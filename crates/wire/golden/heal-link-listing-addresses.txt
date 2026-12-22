@@ -1,0 +1,11 @@
+= {"form":"raft","shape":"link","verb":"listing","number":"300","listing":["addresses",["10.0.0.7:47101","10.0.0.8:47101"]]}
+08                        # SHAPES 7.2 field 1 verb: 0x08, LISTING (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+22 00 00 00               # SHAPES 7.2 field 3 length: u32, 34 bytes of body
+ac 02                     # SHAPES 7.3 LISTING: the lookup number, varint, 300
+01                        # SHAPES 7.3 LISTING kind: u8, 1, addresses, as the lookup's kind
+02                        # SHAPES 7.3 LISTING: a varint count, 2
+0e                        # SHAPES 7.3 LISTING kind 1 an address: text, varint length 14
+31 30 2e 30 2e 30 2e 37 3a 34 37 31 30 31  # SHAPES 7.3 LISTING kind 1 an address: its UTF-8
+0e                        # SHAPES 7.3 LISTING kind 1 an address: text, varint length 14
+31 30 2e 30 2e 30 2e 38 3a 34 37 31 30 31  # SHAPES 7.3 LISTING kind 1 an address: its UTF-8

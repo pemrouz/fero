@@ -1,0 +1,6 @@
+= {"form":"raft","shape":"link","refused":"LongVarint"}
+07                        # SHAPES 7.2 field 1 verb: 0x07, LOOKUP (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+03 00 00 00               # SHAPES 7.2 field 3 length: u32, 3 bytes of body
+81 00                     # SHAPES 1 varint: 1 in two bytes, not its shortest form
+02                        # SHAPES 7.3 LOOKUP kind: u8, 2, the machines

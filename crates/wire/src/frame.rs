@@ -77,6 +77,17 @@ pub const DOOR: u8 = 0x02;
 pub const PING: u8 = 0x03;
 /// `DIAG` (7.3), slice 7.
 pub const DIAG: u8 = 0x04;
+/// `ANNOUNCE`, slice 2's (SHAPES 11.1): read by [`crate::link_heal`], not
+/// yet by the frame's walk.
+pub const ANNOUNCE: u8 = 0x05;
+/// `WITHDRAW`, slice 2's: read by [`crate::link_heal`].
+pub const WITHDRAW: u8 = 0x06;
+/// `LOOKUP`, slice 2's: read by [`crate::link_heal`].
+pub const LOOKUP: u8 = 0x07;
+/// `LISTING`, slice 2's: read by [`crate::link_heal`].
+pub const LISTING: u8 = 0x08;
+/// `HINT`, slice 2's: read by [`crate::link_heal`].
+pub const HINT: u8 = 0x09;
 /// `VOTE`, the first of the Raft family (7.4), `0x10` to `0x18`.
 pub const VOTE: u8 = 0x10;
 /// `VOTED` (7.4).

@@ -21,9 +21,10 @@ mod golden_common;
 
 use std::fs;
 
-use golden_common::json::{hex, list, num};
+use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
 use wire::journal::Row;
+use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::raft::{self, Raft};
 use wire::raft_heal::{self, Leave, Message, Peers, Quiet, Snapshot, Verb};
 use wire::rows::{put_any_row, Body, Change};
@@ -99,6 +100,41 @@ const CASES: &[&str] = &[
     "bad-heal-said-appended-refused-heartbeat",
     "bad-heal-said-timeout-now-flag-1",
     "bad-heal-said-timeout-now-incarnation",
+    "heal-link-announce-machine",
+    "heal-link-announce-machine-bare",
+    "heal-link-announce-resource",
+    "heal-link-announce-resource-unicode",
+    "heal-link-hint-gone",
+    "heal-link-hint-lead",
+    "heal-link-hint-place",
+    "heal-link-listing-addresses",
+    "heal-link-listing-machines",
+    "heal-link-listing-none",
+    "heal-link-lookup-machines",
+    "heal-link-lookup-resource",
+    "heal-link-withdraw-machine",
+    "heal-link-withdraw-resource",
+    "bad-heal-link-announce-flag-0",
+    "bad-heal-link-announce-hashes-short",
+    "bad-heal-link-announce-kind-3",
+    "bad-heal-link-announce-name-not-utf8",
+    "bad-heal-link-announce-trailing",
+    "bad-heal-link-hint-flag-0",
+    "bad-heal-link-hint-gone-two",
+    "bad-heal-link-hint-group-twice",
+    "bad-heal-link-hint-groups-order",
+    "bad-heal-link-hint-kind-4",
+    "bad-heal-link-hint-lead-none",
+    "bad-heal-link-hint-no-group",
+    "bad-heal-link-hint-place-none",
+    "bad-heal-link-listing-count-past",
+    "bad-heal-link-listing-kind-0",
+    "bad-heal-link-lookup-kind-3",
+    "bad-heal-link-lookup-number-long",
+    "bad-heal-link-verb-hello",
+    "bad-heal-link-withdraw-empty",
+    "bad-heal-link-withdraw-kind-0",
+    "bad-heal-link-withdraw-machine-trailing",
 ];
 
 fn group(g: &Group) -> String {
@@ -295,6 +331,78 @@ fn said(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> 
     Ok((line, out))
 }
 
+fn machine(m: &Machine<'_>) -> String {
+    format!(
+        "{{\"peer\":{},\"address\":{},\"copies\":{},\"room\":{},\"hashes\":{}}}",
+        num(m.peer),
+        text(m.address),
+        num(m.copies),
+        num(m.room),
+        list(m.hashes().map(hex))
+    )
+}
+
+/// One of slice 2's link messages: its meaning line and its bytes again,
+/// a list written from its items.
+fn link(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
+    let m = link_heal::read(verb, flags, body)?;
+    let mut out = Vec::new();
+    let (name, own) = match m {
+        Link::AnnounceResource { name, id, address } => (
+            "announce",
+            format!(
+                ",\"announce\":[\"resource\",{{\"name\":{},\"id\":{},\"address\":{}}}]",
+                text(name),
+                hex(&id),
+                text(address)
+            ),
+        ),
+        Link::AnnounceMachine(x) => ("announce", format!(",\"announce\":[\"machine\",{}]", machine(&x))),
+        Link::WithdrawResource(name) => {
+            ("withdraw", format!(",\"withdraw\":[\"resource\",{{\"name\":{}}}]", text(name)))
+        }
+        Link::WithdrawMachine => ("withdraw", ",\"withdraw\":[\"machine\"]".into()),
+        Link::LookupResource { number, name } => {
+            ("lookup", format!(",\"number\":{},\"lookup\":[\"resource\",{{\"name\":{}}}]", num(number), text(name)))
+        }
+        Link::LookupMachines { number } => ("lookup", format!(",\"number\":{},\"lookup\":[\"machines\"]", num(number))),
+        Link::ListingAddresses { number, addresses } => {
+            let a: Vec<&str> = addresses.texts().collect();
+            link_heal::put_listing_addresses(&mut out, number, &a)?;
+            let own =
+                format!(",\"number\":{},\"listing\":[\"addresses\",{}]", num(number), list(a.iter().map(|x| text(x))));
+            ("listing", own)
+        }
+        Link::ListingMachines { number, machines } => {
+            let ms: Vec<Machine<'_>> = machines.machines().collect();
+            link_heal::put_listing_machines(&mut out, number, &ms)?;
+            let own =
+                format!(",\"number\":{},\"listing\":[\"machines\",{}]", num(number), list(ms.iter().map(machine)));
+            ("listing", own)
+        }
+        Link::Hint(h) => {
+            let (groups, machines): (Vec<u16>, Vec<u64>) = (h.groups.groups().collect(), h.machines.peers().collect());
+            link_heal::put_hint(&mut out, h.kind, &h.resource, &groups, &machines)?;
+            let kind = match h.kind {
+                HintKind::Gone => "gone",
+                HintKind::Lead => "lead",
+                HintKind::Place => "place",
+            };
+            let own = format!(
+                ",\"kind\":\"{kind}\",\"resource\":{},\"groups\":{},\"machines\":{}",
+                hex(&h.resource),
+                list(groups.iter().map(num)),
+                list(machines.iter().map(num))
+            );
+            ("hint", own)
+        }
+    };
+    if out.is_empty() {
+        link_heal::put(&mut out, &m)?;
+    }
+    Ok((format!("{{\"form\":\"raft\",\"shape\":\"link\",\"verb\":\"{name}\"{own}}}"), out))
+}
+
 /// A file's bytes read as `shape`: its meaning line and its bytes written
 /// again from what the read gave, or the refusal's name. A refused read
 /// must leave the reader where it was.
@@ -304,10 +412,14 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         "row" => r.any_journal_row().map(|x| row(&x)).map_err(|e| format!("{e:?}")),
         // A message's reader takes its body, not a reader: so the test's
         // own reader moves past it only once it reads.
-        "raft" | "said" => {
+        "raft" | "said" | "link" => {
             let mut w = r;
             let got = message(&mut w)
-                .and_then(|(v, f, b)| if shape == "raft" { heal_raft(v, f, b) } else { said(v, f, b) })
+                .and_then(|(v, f, b)| match shape {
+                    "raft" => heal_raft(v, f, b),
+                    "said" => said(v, f, b),
+                    _ => link(v, f, b),
+                })
                 .map_err(|e| format!("{e:?}"));
             if got.is_ok() {
                 r = w;
@@ -340,7 +452,7 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" => "journal-row",
-        "raft" | "said" => "raft",
+        "raft" | "said" | "link" => "raft",
         _ => "",
     }
 }
@@ -390,7 +502,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good >= 25 && bad >= 40, "{good} good and {bad} bad files");
+    assert!(good >= 39 && bad >= 63, "{good} good and {bad} bad files");
 }
 
 #[test]

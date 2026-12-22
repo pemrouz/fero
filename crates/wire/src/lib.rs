@@ -60,7 +60,9 @@
 //! - `raft_heal`: slice 2's Raft verbs (SHAPES 7.4), `SNAPSHOT`, `QUIET`,
 //!   `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`, with the group's
 //!   incarnation in their head, and the new bits of `APPENDED` and
-//!   `TIMEOUT-NOW`.
+//!   `TIMEOUT-NOW`;
+//! - `link_heal`: slice 2's link verbs (SHAPES 7.3), the soft directory's
+//!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -93,6 +95,7 @@ pub mod frame;
 pub mod hand;
 pub mod journal;
 pub mod link;
+pub mod link_heal;
 pub mod num;
 pub mod parts;
 pub mod raft;
@@ -296,6 +299,6 @@ pub enum Refused {
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
     /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field
-    /// 5).
+    /// 5); a `HINT`'s groups (7.3).
     BadList,
 }

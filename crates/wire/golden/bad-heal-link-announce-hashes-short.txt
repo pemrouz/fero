@@ -1,0 +1,11 @@
+= {"form":"raft","shape":"link","refused":"PastEnd"}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+1c 00 00 00               # SHAPES 7.2 field 3 length: u32, 28 bytes of body
+02                        # SHAPES 7.3 ANNOUNCE kind: u8, 2, the sender as a machine
+09 00 00 00 00 00 00 00   # SHAPES 7.3 ANNOUNCE kind 2: the peer id u64, 9
+00                        # SHAPES 7.3 ANNOUNCE kind 2 the member address: text, varint length 0
+00                        # SHAPES 7.3 ANNOUNCE kind 2: the copies it holds, varint, 0
+00                        # SHAPES 7.3 ANNOUNCE kind 2: its room u8, 0 of 256 free
+01                        # SHAPES 7.3 ANNOUNCE kind 2: a count of 1 code hash
+a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1  # SHAPES 7.3 HELLO field 8: 15 bytes of a 16-byte hash
