@@ -455,6 +455,8 @@ pub(crate) struct Drive {
     turns: Vec<Vec<Key>>,
     /// How many turns have passed since `ticked`.
     passed: u64,
+    /// How many entries were given to Node to apply, of every copy.
+    given: u64,
     /// The next row's chain number.
     next: u64,
     /// The durable mark: the last chain number a flush covers.
@@ -596,6 +598,7 @@ impl Drive {
             ticked: None,
             turns: vec![Vec::new(); ix(if grouped { TURNS } else { 1 })],
             passed: 0,
+            given: 0,
             next: dials.first_chain,
             durable: dials.first_chain.saturating_sub(1),
             needs: 0,
@@ -928,7 +931,9 @@ impl Drive {
         let turns = len64(&self.turns);
         // Turns since `last`: turn t falls at each one that leaves t over
         // the count of turns; `before` of them passed at ticks before.
-        let (before, by) = (self.passed, now.saturating_sub(last) * turns / len);
+        // A time before the last tick's passes none.
+        let before = self.passed;
+        let by = (now.saturating_sub(last) * turns / len).max(before);
         if n > ELECTION_TICK {
             (self.ticked, self.passed) = (Some(now), 0);
         } else {
@@ -1108,6 +1113,11 @@ impl Drive {
             applied: c.applied,
             told: c.known,
         })
+    }
+
+    /// How many entries it gave Node to apply, of every copy.
+    pub(crate) fn given(&self) -> u64 {
+        self.given
     }
 
     /// How many Raft ticks a copy took since it opened.
@@ -1314,6 +1324,7 @@ impl Drive {
                 assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
+                self.given += 1;
                 self.said.push((key, Said::Apply(own(e))));
             }
             self.applied.extend(m.responses.drain(..).map(|r| (key, r)));

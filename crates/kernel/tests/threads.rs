@@ -2265,6 +2265,23 @@ fn a_thread_s_raft_ticks_go_in_turns() {
         first.push((101..=103).map(|r| t.node.raft_ticks(r, home(r)).unwrap()).sum::<u64>());
     }
     assert_eq!(first, [0, 0, 1, 1, 1, 1, 1, 1, 1, 3], "two in the first turn, the third where there was room");
+    // Copies of every turn close and open again: each still has one turn.
+    let mut now: Vec<u64> = (1..=100).filter(|r| ![3, 4].contains(r)).chain(101..=103).collect();
+    for (n, i) in (201..).zip([0, 40, 41, 70, 97, 98]) {
+        t.form(&Hand::Close { resource: now[i] });
+        let name = format!("r{}", now[i]);
+        t.open(n, home(now[i]), &name);
+        now[i] = n;
+    }
+    let group = |r: u64| [0, 1].into_iter().find(|&g| t.node.raft_ticks(r, g).is_some()).unwrap();
+    let on: Vec<(u64, u16)> = now.iter().map(|&r| (r, group(r))).collect();
+    let all = |t: &T| -> Vec<u64> { on.iter().map(|&(r, g)| t.node.raft_ticks(r, g).unwrap()).collect() };
+    let before = all(&t);
+    for k in 1..=10 {
+        t.tick(251 + 5 * k);
+    }
+    let took: Vec<u64> = all(&t).iter().zip(&before).map(|(a, b)| a - b).collect();
+    assert!(took.iter().all(|&n| n == 1), "one each: {took:?}");
 }
 
 /// S9's last part: past 320 copies the turns stay level.
@@ -2287,6 +2304,8 @@ fn a_late_tick_gives_each_copy_its_own_count() {
     // 15, as often.
     let late = ticked(&mut t, 100, 121);
     assert!(late[..32].iter().all(|&n| n == 2) && late[32..].iter().all(|&n| n == 3), "{late:?}");
+    let back = ticked(&mut t, 100, 60);
+    assert!(back.iter().all(|&n| n == 0), "a time gone back gives none: {back:?}");
     let next: Vec<u64> = (1..=10).map(|k| ticked(&mut t, 100, 121 + 5 * k).iter().sum()).collect();
     assert_eq!(next, [0, 0, 0, 0, 0, 32, 32, 32, 4, 0], "and then each on time");
     // A second later: an election timeout's worth, and no more owed.

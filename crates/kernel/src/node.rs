@@ -1501,6 +1501,13 @@ impl Node {
         self.drive.as_ref().expect(IN).view((id, group))
     }
 
+    /// How many log entries this Node applied, of every group it held. A
+    /// view, for a server's meter.
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.drive.as_ref().expect(IN).given()
+    }
+
     /// How many Raft ticks the copy of a group took since its resource
     /// opened, by the resource's number. A view, for tests.
     #[must_use]
