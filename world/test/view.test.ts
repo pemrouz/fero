@@ -474,18 +474,19 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
 
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15, "As built at HT6: the
 // picks", 4; spec/DEBUGGER.md 4, rule 1): what the ends of the tapes that lost them can hold, and no
-// more. The runs are a seed's, read as a real run's, each tape ended as a clean stop ends it or cut.
+// more. The runs are a seed's, read as a real run's, each tape ended as a clean stop ends it or cut:
+// seed 2, whose runs hold every case under both settings.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)
   let trace: SeedTrace
   try {
     await r.load()
-    ;({ trace } = await seedTrace(r, sim, 'base', 1))
+    ;({ trace } = await seedTrace(r, sim, 'base', 2))
   } finally {
     r.close()
   }
-  const src = worldSource(sim, 'base-1', trace)
+  const src = worldSource(sim, 'base-2', trace)
   const FRAME = 1, LINK_DOWN = 10, PART = 25, HAND = 23, DIGEST = 17
   type Events = ReturnType<typeof events>
   const lives = src.servers.map((ls) => ls.map((x) => ({ x, views: x.views(), evs: x.threads.map((th) => events(th.tape)) })))
@@ -508,7 +509,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
    * down comes last, whether its one digest is the clean stop's own, and its sent view.
    */
   interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
-  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
+  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-2', {
     run: null,
     history: undefined,
     servers: lives.map((ls, i) => ls.map(({ x, views, evs }) => {

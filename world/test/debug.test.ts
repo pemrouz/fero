@@ -355,10 +355,9 @@ for (const threads of THREADS) test(`a forward's cause is the copy on its link's
   // because pairing by copy number alone puts some forwards under the other server's copy.
   let forwards = 0
   for (const seed of [1, 3]) {
-    // Client 1's two scripted frames in another form (a float of 2.0, a NaN): the server reads each in
-    // its legal form and may forward it, and the client's strict reader reads no copy of it, so its
-    // forward has no copy to come from.
-    let unread = 0
+    // Client 1's two scripted frames in another form (a float of 2.0, a NaN; `scripted.ts`): the server
+    // reads each in its legal form and may forward it, and the client's strict reader reads no copy of
+    // it, so its forward has no copy to come from. Each has a stream of its own; no other write may.
     const o = await opened('two', seed, threads)
     const log = logOf(o.tr)
     for (const e of log.entries) {
@@ -368,7 +367,7 @@ for (const threads of THREADS) test(`a forward's cause is the copy on its link's
       const p = follow(o.tr, w)
       const hs = steps(o.tr, p)
       if (p.arrivals.length > 0 && p.arrivals.every((a) => a.via === 'member')) {
-        unread++
+        assert.match(e.id, /\/00000100000000(14|15)\//, `two ${seed} #${e.n}: forwarded with no copy of it read`)
         continue
       }
       for (const [i, h] of hs.entries()) {
@@ -387,7 +386,6 @@ for (const threads of THREADS) test(`a forward's cause is the copy on its link's
         assert.equal(senderOf(o.tr, p, { ...f, ask: f.ask + 2 ** 40 }), null, `two ${seed} #${e.n}: no copy on another thread`)
       }
     }
-    assert.ok(unread <= (threads === 'one' ? 0 : 2), `two ${seed}: ${unread} writes forwarded with no copy of them read`)
   }
   assert.ok(forwards > 100, `two: ${forwards} forwards`)
 })
