@@ -519,9 +519,9 @@ fn r2_a_room_write_that_makes_no_record_logs_one_outcome() {
 
 /// R3: all or none. A `room.set` whose second row is `undefined` is
 /// refused `unencodable` whole: no record, the slot's sequence and the
-/// log end as before. A row nested past 60 never reaches the judge: the
-/// read refuses the room's value `TooDeep` (spec/SURFACE.md 5.9, as
-/// built).
+/// log end as before. A row nested 60 deep, past a room's row's 59, never
+/// reaches the judge: the read refuses the room's value `TooDeep`
+/// (spec/SURFACE.md 5.9, as built).
 #[test]
 fn r3_a_room_write_is_all_or_none() {
     let (mut j, _) = ready();
@@ -533,12 +533,34 @@ fn r3_a_room_write_is_all_or_none() {
     let m = j.ask(set("x", &[], int(2)));
     assert_eq!(j.records(), vec![row_set(3, "x", &int(2))]);
     assert_eq!(j.answer(m), done(m, 3));
-    let mut deep = int(1);
-    for _ in 0..60 {
-        deep = Value::Array(vec![deep]);
-    }
-    let w = room_set(&[("x", int(1)), ("y", deep)]).bytes();
+    let w = room_set(&[("x", int(1)), ("y", nested(60))]).bytes();
     assert_eq!(Reader::new(&w).ask_write(&mut Keys::new()).map(|_| ()), Err(wire::Refused::TooDeep));
+}
+
+/// A row nested `n` deep around an int.
+fn nested(n: usize) -> Value {
+    let mut v = int(1);
+    for _ in 0..n {
+        v = Value::Array(vec![v]);
+    }
+    v
+}
+
+/// R3's limit, stated exactly: a room write's value is one value, the
+/// object of its rows, and a value nests at most 60 deep with that object
+/// counting one. So a room's row nests at most 59 deep, where the same row
+/// written alone nests 60 (spec/SURFACE.md 5.9, as built, stated at the
+/// step's review).
+#[test]
+fn r3_a_room_s_row_nests_at_most_59_deep() {
+    let read = |a: A| Reader::new(&a.bytes()).ask_write(&mut Keys::new()).map(|_| ());
+    assert_eq!(read(room_set(&[("y", nested(59))])), Ok(()));
+    assert_eq!(read(room_set(&[("y", nested(60))])), Err(wire::Refused::TooDeep));
+    assert_eq!(read(set("y", &[], nested(60))), Ok(()), "the same row alone nests 60");
+    let mut j = J::new();
+    let n = j.ask(room_set(&[("y", nested(59))]));
+    assert_eq!(j.records(), vec![row_set(1, "y", &nested(59))]);
+    assert_eq!(j.through(1), vec![done(n, 1)]);
 }
 
 /// Gives `count` rows to room `P`, a batch for each 4,000, applied: the

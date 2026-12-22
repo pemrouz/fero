@@ -130,6 +130,30 @@ test('C3: each refusal of room.set and room.remove at issue rejects with its cod
   assert.equal(s.kind('write').length, n, 'nothing sent')
 })
 
+test('C3: a room\'s row nests at most 59 deep, one less than the same row written alone', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const room = keyIn(0)
+  const data = f.data as Any
+  const nested = (n: number): unknown => {
+    let d: unknown = 1
+    for (let i = 0; i < n; i++) d = [d]
+    return d
+  }
+  const n = s.kind('write').length
+  // The room's value is one value, the object of its rows, and that object counts one of the 60.
+  const e = await fails(data[room].set({ u1: nested(60) }))
+  assert.deepEqual([e.code, e.outcome], ['unencodable', 'refused'])
+  await settle()
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+  await data[room].set({ u1: nested(59) })
+  assert.equal(s.kind('write').length, n + 1)
+  assert.equal(lastWrite(s).write.room, true)
+  await data[room].u1.set(nested(60))
+  assert.equal(s.kind('write').length, n + 2, 'the same row alone nests 60')
+  assert.deepEqual(lastWrite(s).write.change.rows, [room, 'u1'])
+})
+
 test('R5: every other way to write a whole room is bad-path at issue, its hint naming the way; nothing is sent', async () => {
   const s = new Script()
   const f = await opened(s)
