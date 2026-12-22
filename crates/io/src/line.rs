@@ -11,9 +11,10 @@
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
 //!   refused: the shell's tape goes to its writer thread (2.9).
-//! - **The threads** (2.15, as built at HT5, pick 10): a server runs a
-//!   kernel thread a group, so a call goes by the line's hub, which fills
-//!   the caller's buffer on the calling thread. `one`, a single kernel
+//! - **The threads** (2.15, "HT5 on shared threads: the picks", 1): a
+//!   server's groups share a fixed set of kernel threads, so a call goes
+//!   by the line's hub, which fills the caller's buffer on the calling
+//!   thread. `one`, a single kernel
 //!   thread, is a test's: there the kernel thread fills the rooms below.
 //! - **The rooms** (pick 4): the take room, one for the process, made at
 //!   its first start and kept home here between its servers, which
@@ -139,23 +140,31 @@ pub struct Pins {
 
 impl Pins {
     /// The switches, from the environment.
+    ///
+    /// # Errors
+    /// `config` when `FERO_PINS_THREADS` names no setting.
     #[cfg(feature = "pins")]
-    #[must_use]
-    pub fn read() -> Pins {
+    pub fn read() -> Result<Pins, Refused> {
         let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
-        Pins {
+        let threads = std::env::var("FERO_PINS_THREADS").ok().map(|v| {
+            let why = || Refused::config(format!("FERO_PINS_THREADS is `one`, `group` or `shared`, not `{v}`"));
+            Threads::of(&v).ok_or_else(why)
+        });
+        Ok(Pins {
             lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
             split: on("FERO_PINS_SPLIT"),
             report: on("FERO_PINS_REPORT"),
-            threads: std::env::var("FERO_PINS_THREADS").ok().and_then(|v| Threads::of(&v)),
-        }
+            threads: threads.transpose()?,
+        })
     }
 
     /// No switch: a build without the feature `pins`.
+    ///
+    /// # Errors
+    /// None.
     #[cfg(not(feature = "pins"))]
-    #[must_use]
-    pub const fn read() -> Pins {
-        Pins { lead: None, split: false, report: false, threads: None }
+    pub const fn read() -> Result<Pins, Refused> {
+        Ok(Pins { lead: None, split: false, report: false, threads: None })
     }
 
     /// The report's lines, as `bare` says them, each count summed over the
@@ -339,7 +348,7 @@ impl Shell {
     /// before the server starts, another shell of the process holding the
     /// take room.
     pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
-        let threads = Pins::read().threads.unwrap_or_else(Threads::shared);
+        let threads = Pins::read().map_err(Error::Refused)?.threads.unwrap_or_else(Threads::shared);
         Shell::start_on(settings, wake, threads)
     }
 
@@ -351,7 +360,7 @@ impl Shell {
     pub fn start_on(settings: Settings, wake: Wake, threads: Threads) -> Result<Shell, Error> {
         crate::start::check().map_err(Error::Refused)?;
         let take = Held::take()?;
-        let pins = Pins::read();
+        let pins = Pins::read().map_err(Error::Refused)?;
         let server = Server::start(settings.opts(wake, pins, threads))?;
         Ok(Shell { server, take, read: Room::new(0), pins })
     }

@@ -62,7 +62,7 @@ use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut};
-use crate::reader::{ReadAnswer, ReadAsk};
+use crate::reader::{Asked, ReadAnswer, ReadAsk};
 use crate::room::Room;
 use crate::split::{Input, Split, StepTimes};
 use crate::tape::TapeEnd;
@@ -591,6 +591,9 @@ struct Run {
     /// Restores waiting for the mark, each with the last row handed out
     /// when it was asked: every row of its group is at or before that one.
     held: VecDeque<(u64, Restore)>,
+    /// The restores asked of the reader, whose answers Node takes in the
+    /// order asked.
+    asked: Asked,
     /// The pieces of the restores read and not yet stepped, in order.
     pieces: VecDeque<Piece>,
     /// How many were stepped since the last other input.
@@ -709,6 +712,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         chain,
         handed: mark,
         held: VecDeque::new(),
+        asked: Asked::default(),
         pieces: VecDeque::new(),
         stepped: 0,
         share: 0,
@@ -832,7 +836,7 @@ impl Run {
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
             match a {
-                ReadAnswer::Restore(_, pieces) => self.pieces.extend(pieces),
+                ReadAnswer::Restore(r, pieces) => self.pieces.extend(self.asked.answer(&r, pieces)),
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
                         .entries
@@ -1465,6 +1469,9 @@ impl Run {
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {
+        if let ReadAsk::Restore(r, _) = &ask {
+            self.asked.ask(r);
+        }
         if self.k.reads.try_send(ask).is_err() {
             self.halt(Halt::Unnamed("the journal reader has stopped".into()));
         }

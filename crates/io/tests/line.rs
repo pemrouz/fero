@@ -261,7 +261,7 @@ fn drive(threads: Option<Threads>) {
 #[test]
 fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     #[cfg(not(feature = "pins"))]
-    assert_eq!(Pins::read(), Pins::default(), "no switch without the feature");
+    assert_eq!(Pins::read().unwrap(), Pins::default(), "no switch without the feature");
     // Two kernel threads, each count summed, each step in one table.
     let view = |thread: u64, steps: Option<StepTimes>| View {
         thread,

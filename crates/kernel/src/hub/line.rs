@@ -511,8 +511,8 @@ impl Line {
     /// only then the table (spec/SHELL.md 2.15 item 3, "An open and the
     /// table"). A thread that holds another open group gets no form 4: it
     /// stepped every form 2 and 7 itself, and the thread whose lapse waits
-    /// would hold its own sessions' attempts for good, since no form 7
-    /// comes back to it (spec/SHARED.md pick 7).
+    /// would hold its own sessions' attempts for nothing (spec/SHARED.md
+    /// pick 7).
     fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
         if let Some(number) = self.router.number(name) {
             return number;
