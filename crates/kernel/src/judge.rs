@@ -2065,8 +2065,9 @@ impl Group {
 }
 
 /// What a group's room for keys keeps warm of the blocks an `equals`
-/// compare keeps there, its members and their order: 64 KiB, about 4,000
-/// keys of objects out of step at 16 bytes a member (spec/SURFACE.md 5.11,
+/// compare keeps there, its members and their order: 64 KiB, about 2,000
+/// keys out of step at 32 bytes a key past 16 keys an object, or 4,000 in
+/// objects of 16 keys or fewer at 16 bytes a key (spec/SURFACE.md 5.11,
 /// "Fixed at `equals`' review"). The builder's: a compare of any size runs,
 /// and past this one gives its blocks back after it, so one large compare
 /// does not hold them for good. Not a cap a user reads.
