@@ -19,7 +19,11 @@
 //! life, and gives only the group's rows, in pieces that tile chain
 //! numbers from the journal's first row read to that row. And it takes
 //! every restore asked before a pass into that one pass, each segment
-//! read once ([`JournalReader::restores`]).
+//! read once ([`JournalReader::restores`]). Since HT5 (SHELL 2.15, "As
+//! built at HT5: the picks", 13) the reader's thread, asked for one group's
+//! restore, waits [`PAIR_NS`] at most for the resource's other group's,
+//! which its other thread asks a moment later, so a start reads the
+//! journal once and not once a group.
 //!
 //! Since H6 (SHELL 2.2, "As built at H6") it answers Raft's read-backs
 //! too ([`JournalReader::back`]): a group's entries from a first index to
@@ -30,18 +34,20 @@
 //! the newest. And it runs on a thread of its own ([`ReaderThread`]), so a
 //! read holds up neither the kernel thread nor a flush.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use kernel::{Back, Restore, Row, RowBody};
 use wire::tape::Group;
 use wire::Reader;
 
 use crate::boot::{node_row, pieces, read_whole, whole, Booted, Piece, Span};
+use crate::clock;
 use crate::dir::{chain_of, Files, Retired};
 use crate::port::{Bell, PortIn, PortOut, Taker, Weigh};
 use crate::segment::HEAD;
@@ -51,6 +57,12 @@ use crate::Refused;
 /// its range, at least one entry (SHELL 2.2, "As built at H6"), as the
 /// world's disk gives.
 pub const BACK_MOST: u64 = 1 << 20;
+
+/// How long a group's restore waits for its resource's other group's, in
+/// nanoseconds: 50 ms at most, and no longer than the other takes to come.
+/// Two threads of one open ask within a flush of each other; one that never
+/// asks is a group that wrote nothing in a life that began on no journal.
+pub const PAIR_NS: u64 = 50_000_000;
 
 /// A segment the reader reads: a retired one by its folder, or one of this
 /// life's, by its name; its first chain number, and its last when a later
@@ -531,6 +543,8 @@ pub struct ReaderThread {
     /// the reader's thread as the thread is made ([`ReaderThread::join`]).
     joins: Option<Sender<Joined>>,
     stop: Arc<AtomicBool>,
+    /// The segments its restore passes read so far.
+    passed: Arc<AtomicU64>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -544,11 +558,19 @@ impl ReaderThread {
         let (atx, answers) = mpsc::channel();
         let (jtx, joins) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let st = Arc::clone(&stop);
+        let passed = Arc::new(AtomicU64::new(0));
+        let (st, pa) = (Arc::clone(&stop), Arc::clone(&passed));
         let thread = thread::Builder::new()
             .name("fero-reader".into())
-            .spawn(move || serve(reader, (rx, atx, bell), &joins, &st))?;
-        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, thread: Some(thread) })
+            .spawn(move || serve(reader, (rx, atx, bell), &joins, &st, &pa))?;
+        Ok(ReaderThread { tx: Some(tx), answers: Some(answers), joins: Some(jtx), stop, passed, thread: Some(thread) })
+    }
+
+    /// The segments the restore passes read since the thread began
+    /// ([`JournalReader::passed`]): a view for tests.
+    #[must_use]
+    pub fn passed(&self) -> u64 {
+        self.passed.load(Ordering::Acquire)
     }
 
     /// Kernel thread's own ends under a thread a group (spec/SHELL.md
@@ -604,14 +626,38 @@ impl Drop for ReaderThread {
 /// bell.
 type Joined = (Receiver<ReadAsk>, Sender<ReadAnswer>, Bell);
 
+/// The groups whose restore is asked and whose resource's other group's is
+/// not, each with that other group; those of `apart`, which the other's
+/// restore has gone before, are not among them.
+fn alone(asks: &[ReadAsk], apart: &BTreeSet<([u8; 16], u16)>) -> Vec<([u8; 16], u16)> {
+    let asked = |resource: [u8; 16], group: u16| {
+        asks.iter().any(|a| matches!(a, ReadAsk::Restore(r, _) if r.resource == resource && r.group == Some(group)))
+    };
+    asks.iter()
+        .filter_map(|a| match a {
+            ReadAsk::Restore(Restore { resource, group: Some(g), .. }, _) => Some((*resource, *g)),
+            _ => None,
+        })
+        .filter(|key| !apart.contains(key))
+        .map(|(resource, g)| (resource, 1 - g.min(1)))
+        .filter(|&(resource, other)| !asked(resource, other))
+        .collect()
+}
+
 /// The reader's thread: every ask queued when it wakes taken at once, each
 /// kernel thread's, the restores among them read in one pass
 /// (spec/SHELL.md 2.15, as built at HT2, pick 6, and at HT4, pick 13), and
-/// each answered in the order asked, on its thread's queue.
-fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool) {
+/// each answered in the order asked, on its thread's queue. A group's
+/// restore first waits [`PAIR_NS`] at most for its resource's other
+/// group's (as built at HT5, pick 13).
+fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool, passed: &AtomicU64) {
     let mut queues = vec![first];
     let mut asks = Vec::new();
     let mut from = Vec::new();
+    // Until when a restore alone waits for the other group's, once one does;
+    // and the restores that need not, since the other's went without them.
+    let mut until = None;
+    let mut apart = BTreeSet::new();
     loop {
         if stop.load(Ordering::Acquire) {
             return;
@@ -619,8 +665,6 @@ fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, sto
         while let Ok(j) = joins.try_recv() {
             queues.push(j);
         }
-        asks.clear();
-        from.clear();
         let mut gone = 0;
         for (i, (rx, _, _)) in queues.iter().enumerate() {
             loop {
@@ -644,7 +688,25 @@ fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, sto
             thread::park();
             continue;
         }
-        for (answer, &i) in answer_all(&mut reader, core::mem::take(&mut asks)).into_iter().zip(&from) {
+        let others = alone(&asks, &apart);
+        if !others.is_empty() {
+            let now = clock::steady_ns();
+            let end = *until.get_or_insert(now.saturating_add(PAIR_NS));
+            if now < end {
+                thread::park_timeout(Duration::from_nanos(end - now));
+                continue;
+            }
+        }
+        until = None;
+        for ask in &asks {
+            if let ReadAsk::Restore(Restore { resource, group: Some(g), .. }, _) = ask {
+                apart.remove(&(*resource, *g));
+            }
+        }
+        apart.extend(others);
+        let answers = answer_all(&mut reader, std::mem::take(&mut asks));
+        passed.store(reader.passed(), Ordering::Release);
+        for (answer, i) in answers.into_iter().zip(from.drain(..)) {
             let (_, tx, bell) = &queues[i];
             if tx.send(answer).is_ok() {
                 bell.ring();
