@@ -41,6 +41,10 @@ use rule::rule;
 /// to run out.
 pub const NEVER: u64 = u64::MAX;
 
+/// The judge's `due` while stalled: a time no tick reaches, so a stalled
+/// judge's tick is the same one compare as a healthy one's.
+const STALLED: u64 = u64::MAX - 1;
+
 /// SHAPES 10.1's take, the one line call that answers.
 pub const TAKE: u8 = 2;
 
@@ -61,19 +65,18 @@ pub struct Watch {
     /// W, in milliseconds.
     wait_ms: u64,
     /// When the wait runs out: W after the first wait since the last take;
-    /// [`NEVER`] while nothing waits, and once stalled.
+    /// [`NEVER`] while nothing waits, and `STALLED` once stalled, which
+    /// holds the verdict too.
     due: u64,
-    /// When the main thread last took; none before its first take.
-    took: Option<u64>,
-    /// The verdict last given.
-    stalled: bool,
+    /// When the main thread last took; [`NEVER`] before its first take.
+    took: u64,
 }
 
 impl Watch {
     /// A judge that waits `wait_ms`, W, healthy and waiting on nothing.
     #[must_use]
     pub fn new(wait_ms: u64) -> Watch {
-        Watch { wait_ms, due: NEVER, took: None, stalled: false }
+        Watch { wait_ms, due: NEVER, took: NEVER }
     }
 
     /// A line call's record (kind 24): its number `call` (SHAPES 10.1) at
@@ -84,10 +87,10 @@ impl Watch {
         if call != TAKE {
             return None;
         }
-        self.took = Some(now);
+        let stalled = self.due == STALLED;
+        self.took = now;
         self.due = NEVER;
-        if self.stalled {
-            self.stalled = false;
+        if stalled {
             return Some(Verdict::Healthy);
         }
         None
@@ -98,20 +101,19 @@ impl Watch {
     /// the rest move nothing.
     #[inline]
     pub fn woke(&mut self, now: u64) {
-        if self.due == NEVER && !self.stalled {
-            self.due = now.saturating_add(self.wait_ms);
+        if self.due == NEVER {
+            self.due = now.saturating_add(self.wait_ms).min(STALLED - 1);
         }
     }
 
     /// The front's tick at `now`: stalled, once the wait has run out with
-    /// no take. A healthy main thread's tick is one compare.
+    /// no take. A tick is one compare, but the one that gives the stall.
     #[inline]
     pub fn tick(&mut self, now: u64) -> Option<Verdict> {
         if now < self.due {
             return None;
         }
-        self.due = NEVER;
-        self.stalled = true;
+        self.due = STALLED;
         Some(Verdict::Stalled)
     }
 
@@ -119,20 +121,24 @@ impl Watch {
     #[inline]
     #[must_use]
     pub fn stalled(&self) -> bool {
-        self.stalled
+        self.due == STALLED
     }
 
     /// When the main thread last took (health); none before its first.
     #[must_use]
     pub fn took(&self) -> Option<u64> {
-        self.took
+        (self.took != NEVER).then_some(self.took)
     }
 
     /// When the wait runs out, the front's next look; [`NEVER`] while
     /// nothing waits, and while stalled, which only a take ends.
     #[must_use]
     pub fn due(&self) -> u64 {
-        self.due
+        if self.due == STALLED {
+            NEVER
+        } else {
+            self.due
+        }
     }
 
     /// W, in milliseconds.
