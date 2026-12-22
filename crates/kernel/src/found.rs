@@ -506,8 +506,26 @@ impl<'a> Seed<'a> {
             rows.push(Row { slot: change.slot(SLOT_MASK), start, end });
             start = end;
         }
-        // Stable, so one slot's rows keep the seed's order.
-        rows.sort_by_key(|w| w.slot);
+        // By slot, one slot's rows in the seed's order. A seed already in
+        // slot order is kept as read; any other is placed by counting each
+        // slot's rows first, a walk of the rows and one of the slots.
+        if rows.windows(2).any(|w| w[0].slot > w[1].slot) {
+            let mut at = alloc::vec![0u64; ix(u32::from(SLOTS))];
+            for w in &rows {
+                at[ix(u32::from(w.slot))] += 1;
+            }
+            let mut before = 0;
+            for n in &mut at {
+                (*n, before) = (before, before + *n);
+            }
+            let mut placed = alloc::vec![Row { slot: 0, start: 0, end: 0 }; rows.len()];
+            for w in &rows {
+                let k = &mut at[ix(u32::from(w.slot))];
+                placed[ix64(*k)] = *w;
+                *k += 1;
+            }
+            rows = placed;
+        }
         Ok(Seed { bytes: records, rows })
     }
 
