@@ -11,8 +11,8 @@
 //! has them:
 //! - the opener's struct and the code of the opener, the one-box check,
 //!   the first voter's pick, the born check, the vote's gate and the
-//!   seed's share, in `src/found.rs`, name no word that makes or gives back
-//!   a heap block;
+//!   seed's share and its length, in `src/found.rs`, name no word that
+//!   makes or gives back a heap block;
 //! - with the `tally` feature, the seed's index holds a row's 24 bytes and
 //!   at most twice that, as a list that doubles does, and none for no
 //!   seed. Run as the kernel's alloc test is:
@@ -93,6 +93,7 @@ fn the_opener_and_the_checks_name_no_heap_word() {
         "fn v4_loopback(",
         "pub fn first_voter(",
         "fn share(",
+        "fn share_len(",
         "pub fn of(",
         "pub fn born(",
         "pub fn votes(",

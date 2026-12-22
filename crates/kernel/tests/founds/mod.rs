@@ -80,9 +80,21 @@ pub struct Run {
 }
 
 impl Run {
-    /// Opens at `now`.
+    /// Opens at `now`, the founding check passed.
     pub fn open(now: u64, dir: kernel::found::Dir, founded: bool, one_box: bool, drawn: [u8; 16]) -> Run {
-        let (o, out) = Opener::open(now, dir, founded, one_box, drawn, OPTS);
+        Run::checked(now, dir, founded, one_box, Ok(()), drawn)
+    }
+
+    /// Opens at `now` with the founding check's answer `fits`.
+    pub fn checked(
+        now: u64,
+        dir: kernel::found::Dir,
+        founded: bool,
+        one_box: bool,
+        fits: Result<(), Bad>,
+        drawn: [u8; 16],
+    ) -> Run {
+        let (o, out) = Opener::open(now, dir, founded, one_box, fits, drawn, OPTS);
         Run { o, outs: vec![out] }
     }
 

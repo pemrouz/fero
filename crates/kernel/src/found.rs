@@ -12,6 +12,9 @@
 //!   carry out what it asks and step each answer in.
 //! - [`one_box`]: whether an opener's settings name one box, so that it may
 //!   found through the store (`genesis-conditional-create.7`).
+//! - [`check`]: one check of the whole founding, run before an opener may
+//!   write a candidate or ask the store, so nothing is asked that cannot
+//!   be founded.
 //! - [`first_entry`]: the home group's first entry, its records written by
 //!   `wire`'s writers (SHAPES 8): the members, the settings, the slot
 //!   table, the version, a group record of every group, the home group's
@@ -44,7 +47,7 @@ use wire::system::{
 use wire::value::Keys;
 use wire::{Reader, Refused};
 
-use crate::batch::CAP;
+use crate::batch::{CAP, ROOM_MOST};
 use crate::home::Home;
 
 /// What the dir's resource id file holds for the name (SHAPES 6.10's
@@ -99,6 +102,9 @@ pub enum Step {
     Checking,
     /// The id is held; the resource opens with it.
     Open,
+    /// On one box, the founding check failed ([`check`]): nothing was
+    /// written or asked.
+    Refused,
 }
 
 /// An answer, stepped in.
@@ -145,6 +151,8 @@ pub enum Out {
     Lookup,
     /// Dial an address the directories listed and ask its resource check.
     Check,
+    /// Refuse the open: the founding check's answer ([`check`]).
+    Refuse(Bad),
 }
 
 /// One name being opened: its step, and what it waits on.
@@ -169,10 +177,20 @@ impl Opener {
     /// The opener of a name, made at its open: `dir` is what the dir's
     /// resource id file holds; `founded` whether the journal holds a copy
     /// of the home group of the candidate it holds; `one_box` whether the
-    /// settings name one box ([`one_box`]); `drawn` 16 random bytes, the
-    /// candidate it draws if it needs one. With its first output.
+    /// settings name one box ([`one_box`]); `fits` the founding check's
+    /// answer ([`check`]), read only by an opener that may found; `drawn`
+    /// 16 random bytes, the candidate it draws if it needs one. With its
+    /// first output.
     #[must_use]
-    pub fn open(now: u64, dir: Dir, founded: bool, one_box: bool, drawn: [u8; 16], opts: Opts) -> (Opener, Out) {
+    pub fn open(
+        now: u64,
+        dir: Dir,
+        founded: bool,
+        one_box: bool,
+        fits: Result<(), Bad>,
+        drawn: [u8; 16],
+        opts: Opts,
+    ) -> (Opener, Out) {
         let mut o =
             Opener { opts, step: Step::Open, since: now, id: [0; 16], asked: now, due: now, wait: opts.look_ms };
         let out = match dir {
@@ -186,6 +204,12 @@ impl Opener {
             // Founded in a life that ended before it kept the id.
             Dir::Candidate(c) if founded => o.keep(now, c),
             _ if !one_box => o.look(now),
+            // On one box nothing is written or asked unless the whole
+            // founding fits: the store's answer may name this candidate.
+            _ if fits.is_err() => {
+                o.go(Step::Refused, now);
+                fits.err().map_or(Out::Nothing, Out::Refuse)
+            }
             // A candidate already written goes to the store at once: a
             // create of a name already stored answers the stored id.
             Dir::Candidate(c) => {
@@ -484,6 +508,13 @@ impl<'a> Seed<'a> {
         crate::tally::cap(&self.rows)
     }
 
+    /// The bytes of the records of the slots from `first`, `len` of them.
+    fn share_len(&self, first: u16, len: u64) -> u64 {
+        let from = self.rows.partition_point(|w| w.slot < first);
+        let end = u64::from(first) + len;
+        self.rows[from..].iter().take_while(|w| u64::from(w.slot) < end).map(|w| w.end - w.start).sum()
+    }
+
     /// The records of the slots from `first`, `len` of them, in slot order.
     fn share(&self, first: u16, len: u64) -> impl Iterator<Item = &'a [u8]> + '_ {
         let from = self.rows.partition_point(|w| w.slot < first);
@@ -545,6 +576,41 @@ fn fits(out: &mut Vec<u8>, start: u64) -> Result<(), Bad> {
     Ok(())
 }
 
+/// One check of the whole founding (HEAL 2.3, "The founding check"), which
+/// Node runs before an opener on one box may write a candidate or ask the
+/// store: the size hint is 1 to 4,096 groups, and every group's entry fits
+/// one batch's room, the home group's first entry with all its records and
+/// its share's seed rows, and each other group's opening, its placement
+/// record (the founder alone) and its share's seed rows. The seed's own
+/// read ([`Seed::new`]) is the check's first half. It reads the sizes the
+/// entries are made with, so once it has passed [`first_entry`] and
+/// [`opening`] never refuse.
+///
+/// # Errors
+/// [`Bad::Groups`] for a size hint outside 1 to 4,096, and
+/// [`Bad::TooLarge`] for any group's entry past a batch's room.
+pub fn check(f: &Founding<'_>, seed: &Seed<'_>) -> Result<(), Bad> {
+    if f.groups == 0 || f.groups > SLOTS {
+        return Err(Bad::Groups);
+    }
+    let mut scratch = Vec::new();
+    let mut table = Vec::new();
+    runs(f.groups, &mut table);
+    let mut records = Vec::new();
+    system(f, &table, &mut records, &mut scratch);
+    let (first, len) = home_share(&table);
+    if len64(&records) + seed.share_len(first, len) > ROOM_MOST {
+        return Err(Bad::TooLarge);
+    }
+    records.clear();
+    record(&mut records, &mut scratch, |b| put_placement(b, &[f.founder.peer]));
+    let placement = len64(&records);
+    if table.iter().skip(1).any(|r| placement + seed.share_len(r.first, r.len) > ROOM_MOST) {
+        return Err(Bad::TooLarge);
+    }
+    Ok(())
+}
+
 /// Appends the home group's first entry to `out` (HEAL 2.3, "What the
 /// founding makes"): its records, back to back, for Node to seal into one
 /// batch of group 0. Gives how many records.
@@ -552,20 +618,46 @@ fn fits(out: &mut Vec<u8>, start: u64) -> Result<(), Bad> {
 /// # Errors
 /// [`Bad::Groups`] for a size hint outside 1 to 4,096, and
 /// [`Bad::TooLarge`] for an entry past a batch's 1 MiB. Nothing is
-/// appended then.
+/// appended then. Neither comes once [`check`] has passed: after it, a
+/// refusal is a kernel fault.
 pub fn first_entry(f: &Founding<'_>, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
     if f.groups == 0 || f.groups > SLOTS {
         return Err(Bad::Groups);
     }
     let start = len64(out);
-    let me = f.founder.peer;
     let mut scratch = Vec::new();
     let mut table = Vec::new();
     runs(f.groups, &mut table);
-    record(out, &mut scratch, |b| put_members(b, &[f.founder]));
-    record(out, &mut scratch, |b| put_settings(b, &f.settings));
-    record(out, &mut scratch, |b| put_slot_table(b, &table));
-    record(out, &mut scratch, |b| put_version(b, f.version));
+    let mut count = system(f, &table, out, &mut scratch);
+    // The home group's share, and no seed row of another group's slots.
+    let (first, len) = home_share(&table);
+    for row in seed.share(first, len) {
+        out.extend_from_slice(row);
+        count += 1;
+    }
+    fits(out, start)?;
+    Ok(count)
+}
+
+/// The home group's share of the slots: its run's first slot and length,
+/// every slot for one group.
+fn home_share(table: &[Run]) -> (u16, u64) {
+    let (first, home) = table.first().map_or((0, u64::from(SLOTS)), |r| (r.first, r.len));
+    // `genesis-conditional-create.4`: the home group's share alone. Off,
+    // every seed row.
+    (first, rule!("genesis-conditional-create.4", home, off = u64::from(SLOTS)))
+}
+
+/// Appends the first entry's system records to `out`, `table` its slot
+/// table, each body written in `scratch`: the members, the settings, the
+/// slot table, the version, a group record of every group and the home
+/// group's placement. Gives how many.
+fn system(f: &Founding<'_>, table: &[Run], out: &mut Vec<u8>, scratch: &mut Vec<u8>) -> u32 {
+    let me = f.founder.peer;
+    record(out, scratch, |b| put_members(b, &[f.founder]));
+    record(out, scratch, |b| put_settings(b, &f.settings));
+    record(out, scratch, |b| put_slot_table(b, table));
+    record(out, scratch, |b| put_version(b, f.version));
     // `genesis-conditional-create.4`: a record of every group the size hint
     // asks for. Off, the home group's alone.
     let made = rule!("genesis-conditional-create.4", f.groups, off = 1);
@@ -590,20 +682,10 @@ pub fn first_entry(f: &Founding<'_>, seed: &Seed<'_>, out: &mut Vec<u8>) -> Resu
             kind: GroupKind::Founding,
             at: 0,
         };
-        record(out, &mut scratch, |b| put_group(b, &g));
+        record(out, scratch, |b| put_group(b, &g));
     }
-    record(out, &mut scratch, |b| put_placement(b, &[me]));
-    let mut count = 5 + u32::from(made);
-    // The home group's share, and no seed row of another group's slots.
-    // `genesis-conditional-create.4`: off, every seed row.
-    let (first, home) = table.first().map_or((0, u64::from(SLOTS)), |r| (r.first, r.len));
-    let len = rule!("genesis-conditional-create.4", home, off = u64::from(SLOTS));
-    for row in seed.share(first, len) {
-        out.extend_from_slice(row);
-        count += 1;
-    }
-    fits(out, start)?;
-    Ok(count)
+    record(out, scratch, |b| put_placement(b, &[me]));
+    5 + u32::from(made)
 }
 
 /// The groups other than the home group whose record is still founding's
@@ -628,7 +710,8 @@ pub fn makes<'h>(home: &'h Home, me: u64) -> impl Iterator<Item = u16> + 'h {
 /// # Errors
 /// [`Bad::Group`] for the home group, whose first entry opens its share,
 /// or a group with no record; [`Bad::TooLarge`] for an entry past a
-/// batch's 1 MiB. Nothing is appended then.
+/// batch's 1 MiB. Nothing is appended then. A founding [`check`] passed
+/// makes openings that fit: after it, [`Bad::TooLarge`] is a kernel fault.
 pub fn opening(home: &Home, group: u16, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
     let rec = home.record(group).filter(|_| group != 0).ok_or(Bad::Group)?;
     let start = len64(out);

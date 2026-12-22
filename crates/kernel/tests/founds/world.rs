@@ -8,7 +8,10 @@
 //! A server restarts at any step: a drawn number of the asks it made land
 //! first, the rest and every answer are lost, and a new opener starts from
 //! its dir and its journal. The directories list the servers that opened,
-//! or, when the draw says so, nothing.
+//! or, when the draw says so, nothing. One run in ten draws a seed with
+//! eleven rows of 100 KB in one slot, so one group's entry is past a
+//! batch's room and the founding check (`found::check`), which each opener
+//! is given at its open, refuses.
 //!
 //! What it holds, from the page's words and the model's properties
 //! (`models/heal-founding`, `OneId` and `Adopt`): at most one first entry
@@ -17,13 +20,16 @@
 //! store or founds; once the world calms (answers come, directories list,
 //! time passes) every opener holds the store's id in its dir and opens with
 //! it, and one first entry has landed. Each first entry that lands is read
-//! back as the page says, with each group's opening (`super::whole`).
+//! back as the page says, with each group's opening (`super::whole`). When
+//! the check refuses, nothing is written or asked by any opener: the store
+//! holds nothing, no first entry lands, and each opener on one box ends
+//! refused.
 
 use alloc::collections::VecDeque;
 
-use kernel::found::{one_box, Dir, In, Opener, Out};
+use kernel::found::{check, one_box, Bad, Dir, In, Opener, Out, Step};
 
-use super::{whole, Draw, Rows, A, B, C, D, OPTS};
+use super::{founding_by, row_of, slot_of_number, whole, Draw, Rows, A, B, C, D, OPTS};
 
 /// One life of a server: its opener, what it asked and is not yet carried
 /// out, and the answers on their way.
@@ -48,6 +54,8 @@ struct Server {
     life: Life,
     /// The id it opened with in this life.
     opened: Option<[u8; 16]>,
+    /// The founding check's answer for its founding.
+    fits: Result<(), Bad>,
 }
 
 /// What a run found wrong, by what it breaks.
@@ -61,8 +69,12 @@ pub struct Found {
     pub held: Vec<String>,
     /// An opener told another box that wrote, asked the store or founded.
     pub boxes: Vec<String>,
-    /// An opener that did not end holding the store's id.
+    /// An opener that did not end holding the store's id, or, when the
+    /// check refuses, one on one box that did not end refused.
     pub ends: Vec<String>,
+    /// An opener that wrote a candidate, asked the store or founded while
+    /// its founding check had failed.
+    pub unfit: Vec<String>,
     /// A first entry or an opening the page does not say.
     pub entries: Vec<String>,
     /// How often the runs reached each case worth reaching.
@@ -89,6 +101,8 @@ pub struct Reached {
     pub late: u64,
     /// A directory's listing of nothing.
     pub unlisted: u64,
+    /// A life on one box whose founding check refused its open.
+    pub refused: u64,
 }
 
 /// Settings of one box: loopback, or this machine's own address.
@@ -120,6 +134,17 @@ impl World {
         let groups = [1, 2, 3, 4, 7, 16][usize::try_from(d.below(6)).unwrap()];
         let rows = d.below(24);
         let numbers: Vec<u64> = (0..rows).map(|_| d.below(1_000_000)).collect();
+        let mut seed = Rows::of(&numbers);
+        if d.one_in(10) {
+            // Eleven rows of 100 KB in one slot: one group's entry is past
+            // a batch's room.
+            let n = d.below(1_000_000);
+            for _ in 0..11 {
+                let r = row_of(n, &[7; 100_000]);
+                seed.bytes.extend_from_slice(&r);
+                seed.rows.push((slot_of_number(n), r));
+            }
+        }
         let mut w = World {
             d,
             now: 1_000,
@@ -128,25 +153,45 @@ impl World {
             landed: Vec::new(),
             lists: true,
             groups,
-            seed: Rows::of(&numbers),
+            seed,
             lose: true,
             found: Found::default(),
         };
         for (k, peer) in [A, B, C, D].into_iter().take(usize::try_from(n).unwrap()).enumerate() {
             let two = k > 0 && w.d.one_in(4);
             let (addresses, own) = if two { (TWO, TWO_OWN) } else { (ONE, ONE_OWN) };
-            let life = w.life(Dir::Nothing, false, addresses, own);
-            w.servers.push(Server { peer, addresses, own, dir: Dir::Nothing, home: None, life: life.0, opened: None });
+            let fits = check(&founding_by(peer, w.groups), &w.seed.seed());
+            let life = w.life(Dir::Nothing, false, addresses, own, fits);
+            w.servers.push(Server {
+                peer,
+                addresses,
+                own,
+                dir: Dir::Nothing,
+                home: None,
+                life: life.0,
+                opened: None,
+                fits,
+            });
             w.after(k, life.1);
         }
         w
     }
 
     /// A new life's opener, and its first output.
-    fn life(&mut self, dir: Dir, founded: bool, addresses: &[&str], own: &[&str]) -> (Life, Out) {
+    fn life(
+        &mut self,
+        dir: Dir,
+        founded: bool,
+        addresses: &[&str],
+        own: &[&str],
+        fits: Result<(), Bad>,
+    ) -> (Life, Out) {
         let drawn = self.d.bytes();
-        let (o, out) = Opener::open(self.now, dir, founded, one_box(addresses, own), drawn, OPTS);
+        let (o, out) = Opener::open(self.now, dir, founded, one_box(addresses, own), fits, drawn, OPTS);
         let r = &mut self.found.reached;
+        if matches!(out, Out::Refuse(_)) {
+            r.refused += 1;
+        }
         match dir {
             Dir::Id(_) => r.held += 1,
             Dir::Candidate(_) if founded => r.founded += 1,
@@ -166,8 +211,11 @@ impl World {
         if founds && s.addresses == TWO {
             self.found.boxes.push(format!("{:x} asked {out:?} across boxes", s.peer));
         }
+        if founds && s.fits.is_err() {
+            self.found.unfit.push(format!("{:x} asked {out:?} with its check failed", s.peer));
+        }
         match out {
-            Out::Nothing => {}
+            Out::Nothing | Out::Refuse(_) => {}
             Out::Open(id) => {
                 if s.addresses == TWO {
                     self.found.reached.checked += 1;
@@ -225,7 +273,7 @@ impl World {
                 In::Listed(u32::try_from(n).unwrap())
             }
             Out::Check => self.servers.iter().find_map(|s| s.opened).map_or(In::Failed, In::Checked),
-            Out::Nothing | Out::Open(_) => return,
+            Out::Nothing | Out::Open(_) | Out::Refuse(_) => return,
         };
         if keep && self.lose && self.d.one_in(6) {
             self.found.reached.lost += 1;
@@ -257,8 +305,8 @@ impl World {
         }
         let s = &self.servers[k];
         let founded = matches!(s.dir, Dir::Candidate(c) if s.home == Some(c));
-        let (dir, addresses, own) = (s.dir, s.addresses, s.own);
-        let (life, out) = self.life(dir, founded, addresses, own);
+        let (dir, addresses, own, fits) = (s.dir, s.addresses, s.own, s.fits);
+        let (life, out) = self.life(dir, founded, addresses, own, fits);
         self.servers[k].life = life;
         self.servers[k].opened = None;
         self.after(k, out);
@@ -305,7 +353,7 @@ impl World {
                     self.answer(k, 0);
                 }
             }
-            if self.servers.iter().all(|s| s.opened.is_some()) {
+            if self.servers.iter().all(|s| s.opened.is_some() || s.life.o.at() == Step::Refused) {
                 return;
             }
             self.now += 5_000;
@@ -317,6 +365,9 @@ impl World {
 
     /// What must hold at the end.
     fn end(&mut self) {
+        if self.servers.iter().any(|s| s.fits.is_err()) {
+            return self.end_refused();
+        }
         let Some(id) = self.store else {
             self.found.ids.push("the store holds no id at the end".into());
             self.found.ends.push("no opener holds an id at the end".into());
@@ -330,6 +381,22 @@ impl World {
                 self.found
                     .ends
                     .push(format!("{:x} ends opened {:?}, its dir {:?}, the id {id:?}", s.peer, s.opened, s.dir));
+            }
+        }
+    }
+}
+
+impl World {
+    /// What must hold at the end of a run whose check refuses: nothing was
+    /// stored or founded, and each opener on one box ended refused, with
+    /// nothing in its dir.
+    fn end_refused(&mut self) {
+        if self.store.is_some() || !self.landed.is_empty() {
+            self.found.unfit.push(format!("the check refused, the store holding {:?}", self.store));
+        }
+        for s in self.servers.iter().filter(|s| s.addresses != TWO) {
+            if s.life.o.at() != Step::Refused || s.dir != Dir::Nothing || s.fits.is_ok() {
+                self.found.ends.push(format!("{:x} ends at {:?}, its dir {:?}, refused", s.peer, s.life.o.at(), s.dir));
             }
         }
     }
@@ -351,6 +418,7 @@ pub fn runs(runs: u64, steps: u64) -> Found {
         all.boxes.extend(tag(w.found.boxes));
         all.ends.extend(tag(w.found.ends));
         all.entries.extend(tag(w.found.entries));
+        all.unfit.extend(tag(w.found.unfit));
         let (a, r) = (&mut all.reached, w.found.reached);
         a.adopted += r.adopted;
         a.checked += r.checked;
@@ -360,6 +428,7 @@ pub fn runs(runs: u64, steps: u64) -> Found {
         a.lost += r.lost;
         a.late += r.late;
         a.unlisted += r.unlisted;
+        a.refused += r.refused;
     }
     all
 }

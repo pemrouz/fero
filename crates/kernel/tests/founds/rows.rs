@@ -2,7 +2,7 @@
 //! kernel"). `tests/found.rs` runs them all with every rule on;
 //! `tests/found_plants.rs` runs them with one rule off at a time.
 
-use kernel::found::{born, first_voter, makes, one_box, runs, votes, Bad, Dir, Frame, In, Out, Seed, Step};
+use kernel::found::{born, check, first_voter, makes, one_box, runs, votes, Bad, Dir, Frame, In, Out, Seed, Step};
 use kernel::home::Home;
 use wire::answer::Run as SlotRun;
 use wire::raft_heal::{put_peers, Head, Message, Snapshot, SnapshotHead, Verb};
@@ -37,6 +37,8 @@ pub const ROWS: &[Row] = &[
     ("a_late_or_doubled_answer_founds_once", a_late_or_doubled_answer_founds_once),
     ("a_zero_candidate_gets_its_last_byte_1", a_zero_candidate_gets_its_last_byte_1),
     ("health_shows_the_step_and_when_it_began", health_shows_the_step_and_when_it_began),
+    ("a_failed_check_refuses_the_open_and_asks_nothing", a_failed_check_refuses_the_open_and_asks_nothing),
+    ("the_check_is_read_only_by_an_opener_that_may_found", the_check_is_read_only_by_an_opener_that_may_found),
     // The opener across boxes.
     ("across_boxes_it_never_writes_asks_the_store_or_founds", across_boxes_it_never_writes_asks_the_store_or_founds),
     ("a_listing_with_an_address_asks_a_check", a_listing_with_an_address_asks_a_check),
@@ -67,6 +69,10 @@ pub const ROWS: &[Row] = &[
     ("a_seed_record_that_is_no_data_change_is_refused", a_seed_record_that_is_no_data_change_is_refused),
     ("a_first_entry_past_a_batch_is_refused_and_nothing_kept", a_first_entry_past_a_batch_is_refused_and_nothing_kept),
     ("an_entry_goes_after_what_the_buffer_holds", an_entry_goes_after_what_the_buffer_holds),
+    // The founding check.
+    ("the_check_refuses_any_groups_share_past_a_batch", the_check_refuses_any_groups_share_past_a_batch),
+    ("the_check_and_the_entries_agree", the_check_and_the_entries_agree),
+    ("no_name_is_stored_that_cannot_be_founded", no_name_is_stored_that_cannot_be_founded),
     // The first voter, and who makes each group.
     ("the_first_voter_is_the_listed_machine_of_fewest_groups", the_first_voter_is_the_listed_machine_of_fewest_groups),
     ("first_voters_spread_as_groups_are_made", first_voters_spread_as_groups_are_made),
@@ -99,6 +105,7 @@ pub const ROWS: &[Row] = &[
     ("drawn_runs_never_found_from_a_dir_that_holds_the_id", drawn_runs_never_found_from_a_dir_that_holds_the_id),
     ("drawn_runs_never_found_across_boxes", drawn_runs_never_found_across_boxes),
     ("drawn_runs_first_entries_read_back_as_the_page_says", drawn_runs_first_entries_read_back_as_the_page_says),
+    ("drawn_runs_ask_nothing_a_failed_check_refuses", drawn_runs_ask_nothing_a_failed_check_refuses),
     ("drawn_runs_reach_each_case", drawn_runs_reach_each_case),
 ];
 
@@ -307,6 +314,39 @@ fn health_shows_the_step_and_when_it_began() -> Result<(), String> {
         (Step::Open, T0 + 3_000),
     ];
     same("each step and its start", seen, want)
+}
+
+/// On one box, a failed founding check refuses the open: no candidate is
+/// written and the store is never asked, whatever comes after.
+fn a_failed_check_refuses_the_open_and_asks_nothing() -> Result<(), String> {
+    for dir in [Dir::Nothing, Dir::Candidate(id(9))] {
+        let mut r = Run::checked(T0, dir, false, true, Err(Bad::TooLarge), id(5));
+        same("the first output", r.first(), Out::Refuse(Bad::TooLarge))?;
+        same("the step", (r.o.at(), r.o.since()), (Step::Refused, T0))?;
+        let mut t = T0;
+        for input in [In::Tick, In::Written(id(5)), In::Stored(id(9)), In::Founded, In::Kept(id(9)), In::Tick] {
+            t += 2_000;
+            same("an input once refused", r.step(t, input), Out::Nothing)?;
+        }
+        hold(!r.founds(), "a refused opener wrote, asked the store or founded")?;
+        same("the id held", r.o.id(), None)?;
+    }
+    let r = Run::checked(T0, Dir::Nothing, false, true, Err(Bad::Groups), id(5));
+    same("a size hint refused", r.first(), Out::Refuse(Bad::Groups))
+}
+
+/// An opener that holds the id, keeps a founded candidate or looks across
+/// boxes founds nothing, so a failed check changes nothing for it.
+fn the_check_is_read_only_by_an_opener_that_may_found() -> Result<(), String> {
+    let bad = Err(Bad::TooLarge);
+    same("the id held", Run::checked(T0, Dir::Id(id(3)), false, true, bad, id(5)).first(), Out::Open(id(3)))?;
+    same(
+        "a founded candidate",
+        Run::checked(T0, Dir::Candidate(id(9)), true, true, bad, id(5)).first(),
+        Out::Keep(id(9)),
+    )?;
+    same("across boxes", Run::checked(T0, Dir::Nothing, false, false, bad, id(5)).first(), Out::Lookup)?;
+    same("one box, passed", Run::checked(T0, Dir::Nothing, false, true, Ok(()), id(5)).first(), Out::Write(id(5)))
 }
 
 // ---- The opener across boxes ----
@@ -579,13 +619,16 @@ fn a_first_entry_past_a_batch_is_refused_and_nothing_kept() -> Result<(), String
     let mut out = vec![9, 9];
     same("past 1 MiB", kernel::found::first_entry(&founding(2), &s, &mut out), Err(Bad::TooLarge))?;
     same("the buffer", out, vec![9, 9])?;
-    // Ten rows fit: the same rows in another group's share are no weight.
+    // Ten rows fit.
     let ten = big(10, 5);
     let s = Seed::new(&ten).map_err(|e| format!("{e:?}"))?;
     bad(kernel::found::first_entry(&founding(2), &s, &mut Vec::new())).map(|_| ())?;
+    // The same eleven rows in another group's share are that group's
+    // weight: the first entry fits, and the founding check refuses.
     let other = big(11, 4_000);
     let s = Seed::new(&other).map_err(|e| format!("{e:?}"))?;
-    bad(kernel::found::first_entry(&founding(2), &s, &mut Vec::new())).map(|_| ())
+    bad(kernel::found::first_entry(&founding(2), &s, &mut Vec::new())).map(|_| ())?;
+    same("the check of another group's share past a batch", check(&founding(2), &s), Err(Bad::TooLarge))
 }
 
 fn an_entry_goes_after_what_the_buffer_holds() -> Result<(), String> {
@@ -602,6 +645,79 @@ fn an_entry_goes_after_what_the_buffer_holds() -> Result<(), String> {
     let mut out = vec![4];
     same("an opening's count", bad(kernel::found::opening(&h, 1, &s.seed(), &mut out))?, count)?;
     same("the opening after it", (&out[..1], &out[1..]), (&[4][..], &opened[..]))
+}
+
+// ---- The founding check ----
+
+/// The founding check weighs every group's entry: a share past a batch's
+/// room in the home group or in any other refuses, ten rows of 100 KB fit
+/// in any group, and a size hint out of 1 to 4,096 is refused.
+fn the_check_refuses_any_groups_share_past_a_batch() -> Result<(), String> {
+    for (groups, slot) in [(1, 3_000), (2, 5), (2, 3_000), (3, 2_000), (16, 4_095)] {
+        let eleven = big(11, slot);
+        let s = Seed::new(&eleven).map_err(|e| format!("{e:?}"))?;
+        same(
+            &format!("{groups} groups, eleven rows in slot {slot}"),
+            check(&founding(groups), &s),
+            Err(Bad::TooLarge),
+        )?;
+        let ten = big(10, slot);
+        let s = Seed::new(&ten).map_err(|e| format!("{e:?}"))?;
+        same(&format!("{groups} groups, ten rows in slot {slot}"), check(&founding(groups), &s), Ok(()))?;
+    }
+    for groups in [0, 4_097] {
+        same("a size hint", check(&founding(groups), &Seed::none()), Err(Bad::Groups))?;
+    }
+    same("4,096 groups, a row in every slot", check(&founding(4_096), &seed().seed()), Ok(()))
+}
+
+/// Whether the first entry and every other group's opening of `groups`
+/// groups with `seed` are made.
+fn entries_made(groups: u16, seed: &Seed<'_>) -> Result<bool, String> {
+    let mut out = Vec::new();
+    if kernel::found::first_entry(&founding(groups), seed, &mut out).is_err() {
+        return Ok(false);
+    }
+    let h = home_of(&out)?;
+    Ok((1..groups).all(|g| kernel::found::opening(&h, g, seed, &mut Vec::new()).is_ok()))
+}
+
+/// The check passes exactly when the first entry and every opening are
+/// made, across group counts and the 1 MiB line.
+fn the_check_and_the_entries_agree() -> Result<(), String> {
+    for groups in [1, 2, 3, 16] {
+        for slot in [0, 1_000, 2_100, 4_095] {
+            for n in [9, 10, 11] {
+                let rows = big(n, slot);
+                let s = Seed::new(&rows).map_err(|e| format!("{e:?}"))?;
+                let made = entries_made(groups, &s)?;
+                same(&format!("{groups} groups, {n} rows in slot {slot}"), check(&founding(groups), &s).is_ok(), made)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The review's state, and others like it: an opener on one box with the
+/// check's answer founds only a founding whose first entry and every
+/// opening are made, so the store never holds a name that never opens
+/// whole.
+fn no_name_is_stored_that_cannot_be_founded() -> Result<(), String> {
+    for (groups, n, slot) in [(2, 11, 3_000), (2, 11, 5), (1, 11, 9), (3, 12, 4_000), (2, 10, 3_000)] {
+        let rows = big(n, slot);
+        let s = Seed::new(&rows).map_err(|e| format!("{e:?}"))?;
+        let mut r = Run::checked(T0, Dir::Nothing, false, true, check(&founding(groups), &s), id(5));
+        r.step(T0 + 1, In::Written(id(5)));
+        let found = r.step(T0 + 2, In::Stored(id(5))) == Out::Found(id(5));
+        let asked = r.outs.iter().any(|o| matches!(o, Out::Write(_) | Out::Create(_)));
+        let made = entries_made(groups, &s)?;
+        hold(
+            !asked || made,
+            &format!("{groups} groups, {n} rows in slot {slot}: the store was asked for a founding never made whole"),
+        )?;
+        same(&format!("{groups} groups, {n} rows in slot {slot}: founded"), found, made)?;
+    }
+    Ok(())
 }
 
 // ---- The first voter, and who makes each group ----
@@ -914,6 +1030,10 @@ fn drawn_runs_first_entries_read_back_as_the_page_says() -> Result<(), String> {
     none("a founding the page does not say", &found.entries)
 }
 
+fn drawn_runs_ask_nothing_a_failed_check_refuses() -> Result<(), String> {
+    none("a write, a create or a found with the founding check failed", &standard().unfit)
+}
+
 /// The runs reach each case the checks above need: an adopter, a check
 /// across boxes, lives that start with the id, with a founded candidate
 /// and with a stored one not founded, lost and late answers, and empty
@@ -929,6 +1049,7 @@ fn drawn_runs_reach_each_case() -> Result<(), String> {
         ("lost", r.lost),
         ("late", r.late),
         ("unlisted", r.unlisted),
+        ("refused", r.refused),
     ];
     match all.iter().find(|(_, n)| *n == 0) {
         Some((what, _)) => Err(format!("no run reached {what}: {all:?}")),
