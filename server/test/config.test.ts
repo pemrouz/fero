@@ -713,13 +713,27 @@ const OWED: Readonly<Record<string, RegExp>> = { 'server/line.ts': /process\.env
 /** Test and tool reads left (pick 12): skipped by the scan. */
 const LEFT = (rel: string): boolean => rel === 'client/src/rule-env.ts' || /(^|\/)test\//.test(rel) || /(^|\/)bench\//.test(rel)
 
-const READS: readonly [RegExp, string][] = [
-  [/\bprocess\s*\.\s*(env|argv|execArgv)\b/, 'process.env, argv or execArgv'],
-  [/\bprocess\s*\[/, 'process taken by a computed name'],
-  [/['"]node:process['"]|from\s+['"]process['"]/, 'node:process taken'],
-  [/FERO_/, 'a FERO_ variable named'],
-  [/fero\.opt\b/, 'a fero.opt file named'],
-]
+/**
+ * The members of `process` the product reads today, none of them config: any other member, and
+ * `process` taken whole, are reads the scan names (A1's review, fix 6).
+ */
+const MEMBERS = new Set(['on', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath'])
+
+/** The reads in one file's text, comments masked, each where it starts and what it is. */
+const readsIn = (text: string, strings: Uint8Array): [number, string][] => {
+  const out: [number, string][] = []
+  for (const m of text.matchAll(/\bprocess\b/g)) {
+    // A word inside a string is text: the string itself is judged below.
+    if (strings[m.index] === 1) continue
+    const after = /^\s*\.\s*([A-Za-z_$][\w$]*)/.exec(text.slice(m.index + m[0].length))
+    if (after === null) out.push([m.index, 'process taken whole'])
+    else if (!MEMBERS.has(after[1] ?? '')) out.push([m.index, `process.${after[1]}`])
+  }
+  for (const m of text.matchAll(/(['"`])(?:node:)?process\1/g)) out.push([m.index, 'process named in a string'])
+  for (const m of text.matchAll(/FERO_/g)) out.push([m.index, 'a FERO_ variable named'])
+  for (const m of text.matchAll(/fero\.opt\b/g)) out.push([m.index, 'a fero.opt file named'])
+  return out
+}
 
 /** The scan of `root`: each read outside the reader, and each owed reader gone. */
 const scan = (root: string): string[] => {
@@ -733,20 +747,17 @@ const scan = (root: string): string[] => {
   for (const f of files) {
     const rel = path.relative(root, f).split(path.sep).join('/')
     if (rel === READER || LEFT(rel)) continue
-    const text: string = mask(fs.readFileSync(f, 'utf8'), false)
+    const raw = fs.readFileSync(f, 'utf8')
+    const strings = new Uint8Array(raw.length)
+    // The whole text, comments masked: a read split across lines is still one read.
+    let text: string = mask(raw, false, strings)
     const owed = OWED[rel]
     if (owed !== undefined) {
-      const raw = fs.readFileSync(f, 'utf8')
-      if (!owed.test(raw)) out.push(`${rel}: its owed read is gone: take it off the owed list (5.7 pick 11)`)
+      const m = owed.exec(text)
+      if (m === null) out.push(`${rel}: its owed read is gone: take it off the owed list (5.7 pick 11)`)
+      else text = text.slice(0, m.index) + ' '.repeat(m[0].length) + text.slice(m.index + m[0].length)
     }
-    const lines = text.split('\n')
-    lines.forEach((line, k) => {
-      for (const [re, what] of READS) {
-        if (!re.test(line)) continue
-        if (owed !== undefined && owed.test(line)) continue
-        out.push(`${rel}:${k + 1}: ${what}`)
-      }
-    })
+    for (const [at, what] of readsIn(text, strings)) out.push(`${rel}:${text.slice(0, at).split('\n').length}: ${what}`)
   }
   return out
 }
@@ -774,12 +785,22 @@ test('T9: the scan catches each planted reader, and a stale owed one, in a scrat
       else assert.ok(got.some((x) => want.test(x)), `planted ${JSON.stringify(text)} in ${rel}: ${JSON.stringify(got)}`)
     }
     plant('server/open.ts', '\nexport const planted = process.env.HOME\n', /server\/open\.ts:\d+: process\.env/)
-    plant('client/src/client.ts', '\nexport const planted = process.argv[2]\n', /client\/src\/client\.ts:\d+: process\.env, argv/)
+    plant('client/src/client.ts', '\nexport const planted = process.argv[2]\n', /client\/src\/client\.ts:\d+: process\.argv/)
     plant('server/open.ts', '\nexport const planted = \'FERO_X\'\n', /a FERO_ variable named/)
     plant('server/open.ts', '\nexport const planted = \'./fero.opt.ts\'\n', /a fero\.opt file named/)
-    plant('server/open.ts', '\nimport { env } from \'node:process\'\n', /node:process taken/)
-    plant('server/open.ts', '\nexport const planted = process[\'env\']\n', /process taken by a computed name/)
+    plant('server/open.ts', '\nimport { env } from \'node:process\'\n', /process named in a string/)
+    plant('server/open.ts', '\nexport const planted = process[\'env\']\n', /process taken whole/)
     plant('server/line.ts', '\nexport const planted = process.env.FERO_WASM\n', /server\/line\.ts:\d+:/)
+    // The review's seven, each a read the line-by-line scan let through.
+    plant('server/open.ts', '\nconst { env } = process\nexport const planted = env\n', /server\/open\.ts:\d+: process taken whole/)
+    plant('server/open.ts', '\nexport const planted = process?.env\n', /process taken whole/)
+    plant('server/open.ts', '\nexport const planted = process\n  .env\n', /server\/open\.ts:\d+: process\.env/)
+    plant('server/open.ts', '\nexport const planted = (globalThis as any)[\'process\'].env\n', /process named in a string/)
+    plant('server/open.ts', '\nexport const planted = Reflect.get(process, \'env\')\n', /process taken whole/)
+    plant('client/src/client.ts', '\nconst pr = process; export const planted = pr.argv\n', /client\/src\/client\.ts:\d+: process taken whole/)
+    plant('server/open.ts', '\nexport const planted = import(\'process\')\n', /process named in a string/)
+    // The members the product reads are not config, nor is the word inside a message.
+    plant('server/open.ts', '\nexport const planted = [process.platform, globalThis.process.execPath, \'no process runs\']\n', null)
     // A comment naming them all is no read.
     plant('server/open.ts', '\n// process.env, process.argv, node:process, FERO_X, fero.opt.ts\n/* process.execArgv */\n', null)
     // The reader and the test and tool reads left may read.
