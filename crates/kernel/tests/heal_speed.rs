@@ -87,8 +87,10 @@
 //!   that returns the place, a time an input, beside that index too;
 //! - `cap`: an ask, the grant it lets go and that grant's return, with 0,
 //!   100 or 4,096 asks waiting and three of the four places held, beside a
-//!   walk of that many words for the most, the least a scan of the waiting
-//!   asks could cost.
+//!   plain heap of as many words, a word pushed and the top popped, the
+//!   least a heap of the waiting asks could cost. (Its yardstick was a walk
+//!   of that many words for the most, which with none waiting timed no work
+//!   at all.)
 //!
 //! The faster form tried for the cap, and kept: the waiting asks in a heap
 //! ordered by rank and then by order, so a grant takes the top, in place
@@ -106,6 +108,9 @@
 
 #![allow(clippy::print_stdout)]
 
+extern crate alloc;
+
+use alloc::collections::BinaryHeap;
 use core::hint::black_box;
 use std::time::Instant;
 
@@ -759,21 +764,26 @@ fn pull_and_cap() {
             cap.ask(Key { resource: 1, group: g }, u64::MAX, at);
         }
         while cap.grant().is_some() {}
-        let mut d = 1u64;
-        let mut draw = move || {
-            d = d.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            d >> 40
+        let drawn = || {
+            let mut d = 1u64;
+            move || {
+                d = d.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+                d >> 40
+            }
         };
+        let mut draw = drawn();
         for g in 0..waiting {
             cap.ask(Key { resource: 2, group: u16::try_from(g % 4_096).unwrap() }, draw(), at);
         }
         assert_eq!((cap.held(), cap.waiting()), (3, waiting));
+        // The yardstick: a plain heap of as many drawn words, a word pushed
+        // and the top popped, the least a heap of the asks could cost.
+        let mut plain_draw = drawn();
+        let mut plain: BinaryHeap<u64> = (0..waiting).map(|_| plain_draw()).collect();
         let n = if waiting > 100 { 200_000 } else { 2_000_000 };
-        let most = usize::try_from(waiting).unwrap();
-        let w = &words;
         read(
             &format!("cap, {waiting} waiting"),
-            "the most of as many words",
+            "a plain heap's push and pop",
             n,
             || {
                 timed(n, |k| {
@@ -783,8 +793,9 @@ fn pull_and_cap() {
                 })
             },
             || {
-                timed(n, |k| {
-                    black_box(w[..most].iter().max().copied().unwrap_or(u64::from(k)));
+                timed(n, |_| {
+                    plain.push(black_box(plain_draw()));
+                    black_box(plain.pop());
                 })
             },
         );
