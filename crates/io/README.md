@@ -214,7 +214,8 @@ its start check alone, which refuses to start a server with
   `trace` (`cargo run --release -p io --example trace -- --out <folder>
   <dir>...`, SHELL 2.9) reads a life of several kernel threads: each
   thread replayed once for its views, a life's threads at once on the
-  box's processors, and the life's line view made from them. It ends `ok
+  box's processors, and the life's line view made from them. Its folder is a
+  new one: it refuses to write beside an earlier run's files. It ends `ok
   trace: <s> servers, <l> lives, <t> threads, <g> gaps`. `tests/lines.rs`
   holds that line view to what the calling thread was given on a real
   server, every take's bytes and, under `one`, every read's, then ends it

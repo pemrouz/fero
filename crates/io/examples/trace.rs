@@ -21,6 +21,10 @@
 //! line view, or `<E>.gap`, why it has none; and `<E>.end`, when a hard
 //! kill lost a tape's end, where the line view ends and why.
 //!
+//! Each `s<k>` is new or empty: files of an earlier run left in it would
+//! be read as this one's, a `.gap` or an `.end` among them, so a folder that
+//! holds any is refused and nothing is written to it.
+//!
 //! It ends `ok trace: <s> servers, <l> lives, <t> threads, <g> gaps`, a gap
 //! a thread with no replay, or a life with no line view whose threads all
 //! have one. The threads' replays run at once, as many as the box has
@@ -144,6 +148,9 @@ mod linux {
             }
             seen.push(me);
             let folder = out.join(format!("s{me}"));
+            if fs::read_dir(&folder).is_ok_and(|mut held| held.next().is_some()) {
+                return Err(format!("{}: holds files already; give --out a new folder", folder.display()));
+            }
             fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
             for (k, life) in trace.lives.iter().enumerate() {
                 if life.made.me != me {

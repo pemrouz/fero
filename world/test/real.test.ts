@@ -234,6 +234,10 @@ const oneRun = async (t: { after: (f: () => void) => void }, threads: Threads): 
   const cutAt = HEADER + Math.floor((size - HEADER) / BUFFER / 2) * BUFFER
   assert.ok(cutAt > HEADER && cutAt < size, `a buffer to cut in ${size} bytes`)
   truncateSync(file, cutAt)
+  // Not into the folder of the run before, whose files would be read as this one's.
+  const over = new Proc(path.join(RELEASE, 'examples', 'trace'), ['--out', views, path.join(at, 's1')])
+  assert.equal(await over.ended, 1, over.out)
+  assert.match(over.out, /^FAIL trace: .*s1: holds files already; give --out a new folder$/m)
   const cutViews = path.join(at, 'views-cut')
   await traced(at, cutViews, threads)
   const cut = readReal(cutViews)
