@@ -229,7 +229,7 @@ pub enum Refused {
     /// A bare mark's output slot of 4,096 or more (SHAPES 2, 5.2 field
     /// 11, 7.5 field 14).
     BadSlot,
-    /// An outcome other than 1 to 3, a refusal code of 0, which means done,
+    /// An outcome other than 1 to 4, a refusal code of 0, which means done,
     /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).
     BadOutcome,
     /// A batch whose length is not its entry's, or is shorter than an empty

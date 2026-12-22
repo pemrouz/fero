@@ -688,7 +688,7 @@ const CASES: &[(&str, Case)] = &[
     ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
     ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
     ("bad-outcome-path", Bad(Form::Outcome, Refused::BadOutcome)),
-    ("bad-outcome-4", Bad(Form::Outcome, Refused::BadOutcome)),
+    ("bad-outcome-5", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-code-0", Bad(Form::Outcome, Refused::BadOutcome)),
     (
         "record-change",

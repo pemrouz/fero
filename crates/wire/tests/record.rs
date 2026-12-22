@@ -80,6 +80,7 @@ fn again(rec: &Record<'_>) -> Vec<u8> {
                 Outcome::Refusal(code) => body.extend_from_slice(&[1, code]),
                 Outcome::Nothing => body.push(2),
                 Outcome::CallTaken => body.push(3),
+                Outcome::RoomNothing => body.push(4),
             }
             let kind = (1 << 2) | mark_bit(&numbers) | more_bit;
             lay(kind, rec.more, rec.seq, Some(&numbers), &body, rec.tail)
@@ -137,7 +138,9 @@ fn a_change_record_round_trips_and_carries_the_change_whole() {
 
 #[test]
 fn an_outcome_record_round_trips_for_each_outcome() {
-    for outcome in [Outcome::Refusal(50), Outcome::Refusal(255), Outcome::Nothing, Outcome::CallTaken] {
+    for outcome in
+        [Outcome::Refusal(50), Outcome::Refusal(255), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing]
+    {
         let rows = steps_bytes(&[Step::Text("eu"), Step::Text("u1")]);
         let row = Reader::new(&rows).steps().unwrap();
         let mut out = Vec::new();
@@ -174,7 +177,7 @@ fn head_most_bounds_a_records_fields_before_its_body() {
         let mut out = Vec::new();
         put_change_record(&mut out, seq, &n, &change);
         assert!(len64(&out) <= HEAD_MOST + len64(&bytes), "a change record of {} bytes", out.len());
-        for outcome in [Outcome::Refusal(50), Outcome::Nothing, Outcome::CallTaken] {
+        for outcome in [Outcome::Refusal(50), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing] {
             out.clear();
             put_outcome_record(&mut out, seq, &n, &row, outcome);
             assert!(len64(&out) <= HEAD_MOST + len64(&rows) + 3, "an outcome record of {} bytes", out.len());
@@ -310,7 +313,8 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (lay((2 << 2) | HAS_MARK, &[], 1, m, &[], &[]), Refused::PastEnd),
         // Bad outcomes.
         (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x00], &[]), Refused::BadOutcome),
-        (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x04], &[]), Refused::BadOutcome),
+        (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x05], &[]), Refused::BadOutcome),
+        (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0xff], &[]), Refused::BadOutcome),
         (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x00, 0x01, 0x00], &[]), Refused::BadOutcome),
         (lay(1 << 2, &[], 1, n, &[0x01, 0x01, 0x01, 0x61, 0x01, 0x02, 0x00, 0x02], &[]), Refused::BadOutcome),
         // An outcome whose key names no row.
@@ -441,8 +445,13 @@ impl Rng {
                 }
             }
             3 => {
-                let outcome =
-                    *self.pick(&[Outcome::Refusal(1), Outcome::Refusal(144), Outcome::Nothing, Outcome::CallTaken]);
+                let outcome = *self.pick(&[
+                    Outcome::Refusal(1),
+                    Outcome::Refusal(144),
+                    Outcome::Nothing,
+                    Outcome::CallTaken,
+                    Outcome::RoomNothing,
+                ]);
                 let rows = steps_bytes(&self.steps(1));
                 let row = Reader::new(&rows).steps().unwrap();
                 if plain {

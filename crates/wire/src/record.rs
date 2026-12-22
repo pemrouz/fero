@@ -33,7 +33,8 @@
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code
 //! (since V5-54 a session's end in a group among them, its first `lapsed`),
-//! 2 a remove of nothing, or 3 a call taken; 2 a bare mark, which has a mark
+//! 2 a remove of nothing, 3 a call taken, or 4 a room write that made no
+//! record (since slice 4's room writes; spec/SURFACE.md 5.9); 2 a bare mark, which has a mark
 //! and no change, only its output slot. 5 and 6 may be skipped: the read gives
 //! [`Body::Skipped`]. 3, an expiry (since slice 4's A3; spec/SURFACE.md
 //! 5.13 pick 3), is a remove the writer makes when writer time passes a
@@ -133,6 +134,9 @@ const OUTCOME_REFUSAL: u8 = 1;
 const OUTCOME_NOTHING: u8 = 2;
 /// Outcome 3: a call taken.
 const OUTCOME_CALL_TAKEN: u8 = 3;
+/// Outcome 4: a room write that made no record (since slice 4's room
+/// writes; spec/SURFACE.md 5.9, "The answers").
+const OUTCOME_ROOM_NOTHING: u8 = 4;
 
 /// The record kind of a kind byte: bits 2 to 4.
 #[inline]
@@ -174,6 +178,12 @@ pub enum Outcome {
     Nothing,
     /// 3: a call taken.
     CallTaken,
+    /// 4: a room write that made no record, `room.remove()` on an empty
+    /// room or `room.set({})` on one; its key is the room's one step
+    /// (since slice 4's room writes; spec/SURFACE.md 5.9, "The answers").
+    /// A copy keeps a remove of nothing's answer as its row's version
+    /// before it, and this one's as the record's own version.
+    RoomNothing,
 }
 
 impl Outcome {
@@ -182,7 +192,7 @@ impl Outcome {
     const fn len(self) -> u64 {
         match self {
             Outcome::Refusal(_) => 2,
-            Outcome::Nothing | Outcome::CallTaken => 1,
+            Outcome::Nothing | Outcome::CallTaken | Outcome::RoomNothing => 1,
         }
     }
 }
@@ -419,6 +429,7 @@ pub fn put_outcome(out: &mut Vec<u8>, row: &Steps<'_>, outcome: Outcome) {
         }
         Outcome::Nothing => out.push(OUTCOME_NOTHING),
         Outcome::CallTaken => out.push(OUTCOME_CALL_TAKEN),
+        Outcome::RoomNothing => out.push(OUTCOME_ROOM_NOTHING),
     }
 }
 
@@ -469,7 +480,7 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadOutcome`] for a field-path step, an outcome other than
-    /// 1 to 3 or a refusal code of 0, and as [`Reader::key`].
+    /// 1 to 4 or a refusal code of 0, and as [`Reader::key`].
     pub fn outcome(&mut self) -> Result<(Steps<'a>, Outcome), Refused> {
         let mut r = *self;
         let (row, path) = r.key()?;
@@ -483,6 +494,7 @@ impl<'a> Reader<'a> {
             },
             OUTCOME_NOTHING => Outcome::Nothing,
             OUTCOME_CALL_TAKEN => Outcome::CallTaken,
+            OUTCOME_ROOM_NOTHING => Outcome::RoomNothing,
             _ => return Err(Refused::BadOutcome),
         };
         *self = r;
