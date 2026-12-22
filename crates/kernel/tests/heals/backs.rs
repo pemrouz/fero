@@ -52,6 +52,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_lead_hint_to_a_stalled_machine_waits", a_lead_hint_to_a_stalled_machine_waits),
     ("a_lead_hint_to_a_learner_waits", a_lead_hint_to_a_learner_waits),
     ("a_later_lead_hint_replaces_the_first", a_later_lead_hint_replaces_the_first),
+    ("a_later_lead_hint_sends_its_record_at_once", a_later_lead_hint_sends_its_record_at_once),
     ("a_lead_hints_record_goes_while_a_change_is_in_flight", a_lead_hints_record_goes_while_a_change_is_in_flight),
     ("a_lead_hints_record_waits_for_the_groups_record", a_lead_hints_record_waits_for_the_groups_record),
     (
@@ -78,6 +79,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_grant_sends_transfer_to_the_leader", a_grant_sends_transfer_to_the_leader),
     ("a_grant_no_longer_wanted_is_returned_at_once", a_grant_no_longer_wanted_is_returned_at_once),
     ("a_grant_to_a_copy_that_does_not_wait_is_returned", a_grant_to_a_copy_that_does_not_wait_is_returned),
+    ("a_late_grant_leaves_the_copys_due_as_it_was", a_late_grant_leaves_the_copys_due_as_it_was),
     ("a_waiting_copy_waits_on_for_its_grant", a_waiting_copy_waits_on_for_its_grant),
     ("a_place_not_won_within_won_is_returned", a_place_not_won_within_won_is_returned),
     ("a_place_is_returned_once_the_copy_leads", a_place_is_returned_once_the_copy_leads),
@@ -400,6 +402,26 @@ fn a_later_lead_hint_replaces_the_first() -> Result<(), String> {
     same("a step after", b.step(NOW + WON + 1), Got::Rest)
 }
 
+/// A second hint, to a machine the table does not name yet, sends its
+/// own record at once: the first hint's wait between records is its own.
+fn a_later_lead_hint_sends_its_record_at_once() -> Result<(), String> {
+    let w = W {
+        voters: vec![A, B, C, D],
+        placement: vec![A, B, C, D],
+        config_at: 14,
+        applied: 14,
+        commit: 14,
+        record: Some(updated(&[A, B, C, D], &[], &[A, B, C, D], 14)),
+        preferred: Some(B),
+        lead_hint: Some(C),
+        ..healthy()
+    };
+    let mut b = w.build();
+    same("the step", b.step(NOW), Got::Hint(C))?;
+    b.heal.lead_hint(peer(D));
+    same("a step after a hint naming D", b.step(NOW + 1), Got::Hint(D))
+}
+
 fn a_lead_hints_record_goes_while_a_change_is_in_flight() -> Result<(), String> {
     expect(&W { busy: Some(13), lead_hint: Some(C), ..handing() }, Got::Hint(C))
 }
@@ -627,6 +649,20 @@ fn a_grant_to_a_copy_that_does_not_wait_is_returned() -> Result<(), String> {
     let mut p = holding()?;
     same("a second grant", p.granted(&wants(NOW + 1)), PullOut::Return)?;
     same("its state", p.state(), PullState::Holding { since: NOW })
+}
+
+/// A grant that comes late, to a copy idle, settling or holding, leaves
+/// its due as it was: an idle copy is never stepped for it.
+fn a_late_grant_leaves_the_copys_due_as_it_was() -> Result<(), String> {
+    let mut p = Pull::new(OPTS);
+    same("a grant to an idle copy", p.granted(&wants(NOW)), PullOut::Return)?;
+    same("its due", p.due(), u64::MAX)?;
+    pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
+    same("a grant to a settling copy", p.granted(&wants(NOW + 1)), PullOut::Return)?;
+    same("its due", p.due(), NOW + SETTLE)?;
+    let mut p = holding()?;
+    same("a second grant", p.granted(&wants(NOW + 1)), PullOut::Return)?;
+    same("its due", p.due(), NOW + WON)
 }
 
 fn a_waiting_copy_waits_on_for_its_grant() -> Result<(), String> {

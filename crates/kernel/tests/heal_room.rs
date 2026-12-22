@@ -154,6 +154,7 @@ fn a_step_names_no_heap_word() {
         "pub fn close(",
         "fn settle(",
         "fn idle(",
+        "fn to(",
         "fn back(",
     ] {
         let found = heap_words(body(pull, head));

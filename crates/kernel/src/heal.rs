@@ -1309,8 +1309,7 @@ impl Pull {
                 if !rule!("handback.1", f.now >= since.saturating_add(self.settle_ms), off = true) {
                     return None;
                 }
-                self.state = PullState::Waiting;
-                self.due = NEVER;
+                self.to(PullState::Waiting);
                 Some(PullOut::Ask { writes: self.writes(f.now) })
             }
             PullState::Waiting => None,
@@ -1338,8 +1337,7 @@ impl Pull {
             self.idle();
             return PullOut::Return;
         }
-        self.state = PullState::Holding { since: f.now };
-        self.due = f.now.saturating_add(self.won_ms);
+        self.to(PullState::Holding { since: f.now });
         PullOut::Transfer { to: f.leader }
     }
 
@@ -1409,13 +1407,22 @@ impl Pull {
     }
 
     fn settle(&mut self, now: u64) {
-        self.state = PullState::Settling { since: now };
-        self.due = now.saturating_add(self.settle_ms);
+        self.to(PullState::Settling { since: now });
     }
 
     fn idle(&mut self) {
-        self.state = PullState::Idle;
-        self.due = NEVER;
+        self.to(PullState::Idle);
+    }
+
+    /// The ask moves to `state`, and its due with it: the one place
+    /// either changes, so a due never stands for a state left behind.
+    fn to(&mut self, state: PullState) {
+        self.state = state;
+        self.due = match state {
+            PullState::Idle | PullState::Waiting => NEVER,
+            PullState::Settling { since } => since.saturating_add(self.settle_ms),
+            PullState::Holding { since } => since.saturating_add(self.won_ms),
+        };
     }
 
     /// After a return: it settles again from the start while it wants the
