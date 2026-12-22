@@ -108,6 +108,7 @@ fn the_first_entry_makes_every_record() -> Result<(), String> {
 fn each_apply_tells_what_moved() -> Result<(), String> {
     let mut h = Home::new();
     same("members", apply(&mut h, FIRST, &members(&[(A, "a:1", false)]))?, Applied::Members)?;
+    same("the same members again", apply(&mut h, FIRST, &members(&[(A, "a:1", false)]))?, Applied::Nothing)?;
     same("settings", apply(&mut h, FIRST, &settings(1, 1, None))?, Applied::Settings)?;
     same("slots", apply(&mut h, FIRST, &even_slots(2))?, Applied::Slots)?;
     same("version", apply(&mut h, FIRST, &version(1))?, Applied::Version)?;

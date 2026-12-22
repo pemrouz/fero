@@ -225,6 +225,13 @@ impl Home {
     /// When `index` is below the last record's: the caller's fault.
     pub fn apply(&mut self, index: u64, record: &[u8]) -> Result<Applied, Refused> {
         assert!(index >= self.index, "a home record applied below the last one's index: the caller's fault");
+        // The members record as held, again: it was read and taken when it
+        // came, so it changes nothing and is not read again. Any other
+        // record differs in length or bytes at once.
+        if !self.record.is_empty() && record == self.record.as_slice() {
+            self.index = index;
+            return Ok(Applied::Nothing);
+        }
         let s = read(record)?;
         self.index = index;
         // Every copy of every group keeps the home records: switched off,
