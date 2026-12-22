@@ -1050,6 +1050,18 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `tests/snap_plants.rs` switches each of its seven marked ids off in turn,
   `tests/snap_room.rs` and `tests/snap_speed.rs` hold its heap calls and
   time it.
+- `home.rs` (step G5's home records; HEAL 2.2): the home table a thread
+  keeps for a resource (`Home`: the members, the settings, the slot
+  table, the version and each group's record, by its four kinds, with
+  the first placement's order and pick, and each peer's count of
+  preferred groups) and a group's own records (`Own`), each applied one
+  system record at a time in log order, with lookups by group number,
+  by slot and by peer id. `tests/home.rs` runs its rows
+  (`tests/homes/`, a plain model of the page's rules among them),
+  `tests/home_plants.rs` switches each of its six marked ids off in
+  turn, `tests/home_room.rs` holds its lookups to no heap word and, with
+  `tally`, a warm table's room and a small table's, and
+  `tests/home_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
