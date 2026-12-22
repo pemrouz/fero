@@ -139,7 +139,7 @@ test('due() of a client with only not-now waits is the earliest of them, and non
   assert.equal(c.due(), null, 'none is left')
 })
 
-test('with the option off, a write answered unknown waits its span, and a HELLO is sent', async () => {
+test('with the option off, a write answered unknown waits 50 ms, and a HELLO is sent', async () => {
   const s = new Script()
   const f = await opened(s)
   s.auto.writes = false
@@ -153,10 +153,10 @@ test('with the option off, a write answered unknown waits its span, and a HELLO 
   const n = s.kind('write').length
   s.tick(0)
   assert.equal(s.kind('write').length, n, 'no resend at once')
-  s.tick(s.client.span - 1)
-  assert.equal(s.kind('write').length, n, 'none a tick before its span')
+  s.tick(49)
+  assert.equal(s.kind('write').length, n, 'none a tick before')
   s.tick(1)
-  assert.equal(s.kind('write').length, n + 1, 'it goes again at its span')
+  assert.equal(s.kind('write').length, n + 1, 'it goes again at 50 ms (2.4)')
 })
 
 test('a HELLO on the line is a fault of the line link, though it names the project and a member', () => {

@@ -381,17 +381,31 @@ test('moved: where becomes the group\'s leader, and the write goes again there (
   assert.equal(s.last().address, 'c', 'the next write of the group goes to the new leader')
 })
 
-test('unknown on a write: again after its timer, with the same number', async () => {
-  const { s, f } = await manual()
-  const h = f.set([keyIn(0)], 1)
-  await settle()
-  const n = s.got.length
-  await answer(s, s.last(), { code: 91 })
-  s.tick(s.client.span - 1)
-  assert.deepEqual(sent(s, n), [])
-  s.tick(1)
-  assert.deepEqual(sent(s, n), [[1, 1, 'a']])
-  assert.equal(await settled(h), false)
+test('unknown on a write: again after 50 ms, with the same number, and at once at a new leader of its group (2.4)', async () => {
+  {
+    const { s, f } = await manual()
+    const h = f.set([keyIn(0)], 1)
+    await settle()
+    const n = s.got.length
+    await answer(s, s.last(), { code: 91 })
+    s.tick(NOT_NOW_MS - 1)
+    assert.deepEqual(sent(s, n), [])
+    s.tick(1)
+    assert.deepEqual(sent(s, n), [[1, 1, 'a']])
+    assert.equal(await settled(h), false)
+  }
+  {
+    const { s, f } = await manual()
+    f.set([keyIn(0)], 1)
+    f.set([keyIn(0, 1)], 2)
+    await settle()
+    const [a, b] = s.kind('write')
+    await answer(s, a!, { code: 91 })
+    const n = s.got.length
+    await answer(s, b!, { code: 141, where: 'c', retryAfter: 0 })
+    const went = s.got.slice(n).map((g) => [slotOfAsk(g.ask), g.ask.copy, g.address])
+    assert.ok(went.some((x) => x[0] === slotOfAsk(a!.ask) && x[1] === 1 && x[2] === 'c'), 'it went at once, to the new leader')
+  }
 })
 
 test('unknown on a call: final, outcome unknown, and its number a hole (stream-numbers.14)', async () => {

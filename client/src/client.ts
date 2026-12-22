@@ -58,8 +58,8 @@ export const AGAIN_MS = 200
  */
 export const GAP_MS = 1
 /**
- * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's,
- * goes again this long after, or at once when the client learns a new leader of its group: the
+ * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's, or
+ * a write's told `unknown` goes again this long after, or at once when the client learns a new leader of its group: the
  * line's wait (client DESIGN 2.4, "The wait after not now"; spec/SHELL.md 2.8, H8 pick 13).
  */
 export const NOT_NOW_MS = 50
@@ -1381,8 +1381,9 @@ export class Client {
         this.#again(a, ans.retryAfter ?? 0)
         return
       case UNKNOWN:
+        // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
         if (a.kind !== 'call') {
-          this.#again(a, this.span)
+          this.#again(a, 0, true)
           return
         }
         if (unknownIsFinal()) {
@@ -1460,8 +1461,9 @@ export class Client {
 
   /**
    * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
-   * refused `retry` or `no-leader` (`notNow`), which waits the line wait (pick 13). Off the line
-   * such a copy told a retry after of 0 waits `NOT_NOW_MS`, or less at a new leader (2.4).
+   * refused `retry` or `no-leader`, or a write's told `unknown` (`notNow`), which waits the line
+   * wait (pick 13). Off the line such a copy told a retry after of 0, or `unknown`, waits
+   * `NOT_NOW_MS`, or less at a new leader (2.4).
    */
   #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
