@@ -14,7 +14,9 @@
 //! group or more, rising strictly ([`Refused::BadCount`] for none,
 //! [`Refused::BadList`] for an order that does not rise), and one machine
 //! for gone and lead, one or more for place ([`Refused::BadCount`]); its
-//! machines are in placement order, so they need not rise. Each text is a
+//! machines are in placement order, so they need not rise, but no machine
+//! is named twice ([`Refused::BadList`]), as in a placement record
+//! (SHAPES 8). Each text is a
 //! `text` (UTF-8, its length in its shortest form). The whole body is read
 //! ([`Refused::Trailing`]).
 
@@ -22,6 +24,7 @@ use alloc::vec::Vec;
 
 use crate::frame::{begin_message, end_message, ANNOUNCE, HINT, LISTING, LOOKUP, WITHDRAW};
 use crate::num::{len64, put_u16, put_u64, put_varint};
+use crate::system::twice;
 use crate::text::put_text;
 use crate::{Reader, Refused};
 
@@ -140,7 +143,7 @@ pub struct Hint<'a> {
     pub resource: [u8; 16],
     /// Field 3: the groups, one or more, rising.
     pub groups: List<'a>,
-    /// Field 4: the machines' peer ids, in placement order.
+    /// Field 4: the machines' peer ids, in placement order, none twice.
     pub machines: List<'a>,
 }
 
@@ -373,6 +376,9 @@ fn hint<'a>(r: &mut Reader<'a>) -> Result<Hint<'a>, Refused> {
         return Err(Refused::BadCount);
     }
     let machines = r.list(count, |r| r.u64().map(|_| ()))?;
+    if twice(machines.count, machines.bytes) {
+        return Err(Refused::BadList);
+    }
     Ok(Hint { kind, resource, groups, machines })
 }
 

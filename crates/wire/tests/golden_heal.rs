@@ -133,6 +133,7 @@ const CASES: &[&str] = &[
     "bad-heal-link-hint-lead-none",
     "bad-heal-link-hint-no-group",
     "bad-heal-link-hint-place-none",
+    "bad-heal-link-hint-place-twice",
     "bad-heal-link-listing-count-past",
     "bad-heal-link-listing-kind-0",
     "bad-heal-link-lookup-kind-3",
@@ -1033,7 +1034,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 190, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 191, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1342,4 +1343,44 @@ fn the_bad_marks_writer_writes_only_their_one_form() {
     let m = BadMarks { header, group, marks: vec![mark(5, 1), mark(6, 1)] };
     marks::put_bad_marks(&mut out, &m).unwrap();
     assert_eq!(marks::read_bad_marks(&out), Ok(m));
+}
+
+#[test]
+fn a_long_list_that_names_a_peer_twice_is_refused_as_a_short_one_is() {
+    // Lists past 16 peers are checked by a sort, shorter ones pair by
+    // pair: a place HINT and a placement record refuse a peer named twice
+    // at either length, its two places near or far apart.
+    let hint = |machines: &[u64]| {
+        let mut out = Vec::new();
+        link_heal::put_hint(&mut out, HintKind::Place, &[1; 16], &[2], machines).unwrap();
+        link_heal::read(out[0], out[1], &out[6..]).map(|_| ())
+    };
+    let ask = |placement: &[u64]| {
+        let g = GroupRecord {
+            group: 1,
+            incarnation: 2,
+            voters: &[3],
+            learners: &[],
+            leader: 3,
+            placement,
+            preferred: 0,
+            kind: GroupKind::Update,
+            at: 9,
+        };
+        let mut out = Vec::new();
+        system::put_system_ask(&mut out, 7, &[1; 16], 5000, &g).unwrap();
+        system::system_ask(out[1], &out[6..]).map(|_| ())
+    };
+    for n in [2_u64, 3, 16, 17, 40, 1000] {
+        let distinct: Vec<u64> = (0..n).map(|i| (i * 7919) % 1_000_003 + 1).collect();
+        assert_eq!(hint(&distinct), Ok(()), "{n}");
+        assert_eq!(ask(&distinct), Ok(()), "{n}");
+        let last = distinct.len() - 1;
+        for (a, b) in [(0, last), (last - 1, last), (0, 1)] {
+            let mut twice = distinct.clone();
+            twice[b] = twice[a];
+            assert_eq!(hint(&twice), Err(Refused::BadList), "{n} {a} {b}");
+            assert_eq!(ask(&twice), Err(Refused::BadList), "{n} {a} {b}");
+        }
+    }
 }

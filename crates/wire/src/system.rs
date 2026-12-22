@@ -437,11 +437,20 @@ pub fn put_placement(out: &mut Vec<u8>, peers: &[u64]) {
     put_peers(out, peers);
 }
 
-/// Whether `bytes`, `count` peer ids back to back, names a peer twice.
-fn twice(count: u64, bytes: &[u8]) -> bool {
+/// Whether `bytes`, `count` peer ids back to back, names a peer twice: a
+/// placement record's list (SHAPES 8) and a place `HINT`'s (SHAPES 7.3).
+/// A short list, as a group's is, is checked pair by pair, with no heap
+/// call; a long one is sorted once, so a list near a frame's length
+/// costs a sort, not the square of its length.
+pub(crate) fn twice(count: u64, bytes: &[u8]) -> bool {
     let ids = Ids { count, bytes };
-    let twice = ids.iter().enumerate().any(|(i, p)| ids.iter().skip(i + 1).any(|q| q == p));
-    twice
+    if count <= 16 {
+        return ids.iter().enumerate().any(|(i, p)| ids.iter().skip(i + 1).any(|q| q == p));
+    }
+    let mut sorted: Vec<u64> = ids.iter().collect();
+    sorted.sort_unstable();
+    let mut last = None;
+    sorted.into_iter().any(|p| last.replace(p) == Some(p))
 }
 
 /// Whether a group record's fields fit its kind (SHAPES 8).
