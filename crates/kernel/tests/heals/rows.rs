@@ -49,6 +49,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("with_no_spare_three_voters_rest", with_no_spare_three_voters_rest),
     ("the_placed_machine_is_added_as_a_learner", the_placed_machine_is_added_as_a_learner),
     ("a_placed_machine_not_reached_is_dialled_before_its_add", a_placed_machine_not_reached_is_dialled_before_its_add),
+    ("the_dial_before_an_add_waits_its_time", the_dial_before_an_add_waits_its_time),
     ("a_learner_behind_the_commit_waits", a_learner_behind_the_commit_waits),
     ("a_learner_that_answered_long_ago_waits", a_learner_that_answered_long_ago_waits),
     ("a_full_learner_does_not_answer_now", a_full_learner_does_not_answer_now),
@@ -407,6 +408,14 @@ fn a_placed_machine_not_reached_is_dialled_before_its_add() -> Result<(), String
     expect(&healed().st(D, St::Listed), Got::Dial(D))
 }
 
+fn the_dial_before_an_add_waits_its_time() -> Result<(), String> {
+    let mut b = healed().st(D, St::Listed).build();
+    same("the first step", b.step(NOW), Got::Dial(D))?;
+    b.reach(D, NOW);
+    same("a step soon after", b.step(NOW + 1), Got::Wait)?;
+    same("a step a dial's time after", b.step(NOW + AGAIN), Got::Dial(D))
+}
+
 /// [`healed`], `D` added as a learner.
 fn learning() -> W {
     W {
@@ -436,8 +445,9 @@ fn a_retiring_learners_place_goes_to_a_pick() -> Result<(), String> {
 }
 
 fn a_retiring_learner_is_not_promoted() -> Result<(), String> {
-    // D retiring, and no spare to take its place.
-    expect(&learning().says(D, RETIRING), Got::Rest)
+    // D retiring, and no spare to take its place: C is gone, with no
+    // address to dial it at.
+    expect(&learning().says(D, RETIRING).with(C, M { st: St::Gone, address: false, ..UP }), Got::Rest)
 }
 
 fn a_ready_learner_goes_from_three_voters_to_four() -> Result<(), String> {

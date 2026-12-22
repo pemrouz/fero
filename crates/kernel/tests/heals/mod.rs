@@ -152,7 +152,8 @@ pub fn updated(voters: &[u8], learners: &[u8], placement: &[u8], at: u64) -> Rec
 pub struct W {
     /// This server, the group's leader.
     pub me: u8,
-    /// How many groups the resource has: the group is group 0.
+    /// How many groups the resource has: the group is group 0, and while
+    /// it has no record, 1 here means the resource's table has none.
     pub groups: u16,
     /// The group's config, as its last applied config entry left it.
     pub voters: Vec<u8>,
@@ -726,7 +727,7 @@ pub fn model(w: &W) -> Got {
                 return Got::Dial(d);
             }
         }
-        if p.len() < 3 {
+        if p.len() < 3 && w.record.is_some() {
             let mut new = p.clone();
             for &x in v {
                 if !new.contains(&x) {
@@ -945,7 +946,7 @@ impl Draw {
         let place_hint = if !calm && self.one_in(10) { Some(self.some(&all, 1, 4)) } else { None };
         W {
             me,
-            groups: 1 + u16::try_from(self.below(2)).unwrap(),
+            groups: if record.is_some() { 1 + u16::try_from(self.below(2)).unwrap() } else { 1 },
             voters,
             learners,
             placement,

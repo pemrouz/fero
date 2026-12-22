@@ -22,8 +22,18 @@
 
 use alloc::vec::Vec;
 
+use rule::rule;
+use wire::num::{ix, len64};
+
 use crate::home::{Home, Own};
-use crate::members::Machines;
+use crate::members::{Machine, Machines, FULL, RETIRING};
+
+/// The index of a change Node has not told the index of yet: in flight
+/// until [`Heal::proposed`] or [`Heal::dropped`].
+const PENDING: u64 = u64::MAX;
+
+/// The most gone hints kept; the oldest goes first.
+const HINTS: u64 = 16;
 
 /// The step's times, in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,22 +66,27 @@ impl Codes {
     /// Machine `n` said it can run `hashes`, 16 bytes each, back to back:
     /// they replace what it said before.
     pub fn said(&mut self, n: u32, hashes: &[u8]) {
-        let _ = (n, hashes);
+        if self.rows.get(ix(n)).is_none() {
+            self.rows.resize_with(ix(n) + 1, Vec::new);
+        }
+        let row = &mut self.rows[ix(n)];
+        row.clear();
+        row.extend_from_slice(hashes);
     }
 
     /// Whether machine `n` said it can run one of `allowed`, 16 bytes
     /// each, back to back. False for a machine that said nothing.
     #[must_use]
     pub fn runs(&self, n: u32, allowed: &[u8]) -> bool {
-        let _ = (n, allowed, &self.rows);
-        false
+        self.rows.get(ix(n)).is_some_and(|said| said.chunks_exact(16).any(|h| allowed.chunks_exact(16).any(|a| a == h)))
     }
 
     /// The room its lists hold, in bytes.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> u64 {
-        0
+        use crate::tally::cap;
+        cap(&self.rows) + self.rows.iter().map(cap).sum::<u64>()
     }
 }
 
@@ -128,6 +143,14 @@ pub enum Out {
     Dial(u32),
 }
 
+impl Out {
+    /// Whether it goes into the group's own log, so it is in flight until
+    /// applied.
+    fn logged(self) -> bool {
+        !matches!(self, Out::First | Out::Update { .. } | Out::Dial(_))
+    }
+}
+
 /// A step's room: the placement a [`Out::Place`] or an [`Out::First`]
 /// names.
 #[derive(Clone, Debug, Default)]
@@ -156,62 +179,168 @@ impl Fx {
     }
 }
 
+/// A follower's last answer.
+#[derive(Clone, Copy, Debug)]
+struct Seat {
+    peer: u64,
+    /// The highest index it said it holds.
+    matched: u64,
+    /// When its last answer came.
+    answered: u64,
+}
+
 /// One group's growth and healing, while this copy leads it.
 #[derive(Clone, Debug)]
 pub struct Heal {
     opts: Opts,
+    /// The index of the change in flight: in flight until the group has
+    /// applied it.
+    busy: Option<u64>,
+    /// Each follower's last answer, the config's members' kept at each
+    /// config entry.
+    seats: Vec<Seat>,
+    /// The config entry the seats were kept at.
+    config_at: u64,
+    /// A place hint not yet stored; empty for none.
+    place: Vec<u64>,
+    /// The gone hints, oldest first.
+    hinted: Vec<u64>,
+    /// The last update asked of the home group: its `at` and when.
+    asked: Option<(u64, u64)>,
+    /// The last first placement asked: its length and when.
+    first: Option<(u64, u64)>,
+    /// When the last dial was asked.
+    dialled: Option<u64>,
+    /// Whether the last step left it at rest.
+    rest: bool,
 }
 
 impl Heal {
     /// A group's heal, before its first gain.
     #[must_use]
     pub fn new(opts: Opts) -> Heal {
-        Heal { opts }
+        Heal {
+            opts,
+            busy: None,
+            seats: Vec::new(),
+            config_at: 0,
+            place: Vec::new(),
+            hinted: Vec::new(),
+            asked: None,
+            first: None,
+            dialled: None,
+            rest: false,
+        }
     }
 
     /// This copy gained the group's leadership, its log ending at `last`:
     /// every entry up to it counts as in flight, as Raft's pending config
     /// index does, and what the last term asked or heard is forgotten.
     pub fn lead(&mut self, last: u64) {
-        let _ = (last, self.opts);
+        self.busy = Some(last);
+        self.seats.clear();
+        self.place.clear();
+        self.hinted.clear();
+        self.asked = None;
+        self.first = None;
+        self.dialled = None;
+        self.rest = false;
     }
 
     /// A follower's answer (an `APPENDED`): `peer` holds the log up to
     /// `matched`, at `now`. Once an answer, on the hot path: no heap call
     /// once its seat is made.
+    #[inline]
     pub fn answer(&mut self, peer: u64, matched: u64, now: u64) {
-        let _ = (peer, matched, now);
+        if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
+            s.matched = s.matched.max(matched);
+            s.answered = s.answered.max(now);
+            return;
+        }
+        self.seats.push(Seat { peer, matched, answered: now });
     }
 
     /// The change the last step gave went into the log at `index`.
     pub fn proposed(&mut self, index: u64) {
-        let _ = index;
+        self.busy = Some(index);
     }
 
     /// Raft dropped the change the last step gave.
-    pub fn dropped(&mut self) {}
+    pub fn dropped(&mut self) {
+        self.busy = None;
+        self.rest = false;
+    }
 
     /// A planner's gone hint for machine `peer` (`planner-hints.1`, `.2`).
     pub fn gone_hint(&mut self, peer: u64) {
-        let _ = peer;
+        if !self.hinted.contains(&peer) {
+            if len64(&self.hinted) >= HINTS {
+                self.hinted.remove(0);
+            }
+            self.hinted.push(peer);
+        }
+        self.rest = false;
     }
 
     /// A planner's place hint: the placement `peers`, in its order
-    /// (`planner-hints.5`).
+    /// (`planner-hints.5`). A placement names one machine or more, each
+    /// once (SHAPES 8), so a hint that does not is dropped.
     pub fn place_hint(&mut self, peers: &[u64]) {
-        let _ = peers;
+        self.place.clear();
+        let twice = peers.iter().any(|p| peers.iter().filter(|q| *q == p).nth(1).is_some());
+        if !peers.is_empty() && !twice {
+            self.place.extend_from_slice(peers);
+        }
+        self.rest = false;
     }
 
     /// The step, every item read (HEAL 2.5, "The order of a step"): at
     /// most one change, its placement in `fx`.
     pub fn step(&mut self, f: &Facts<'_>, fx: &mut Fx) -> Option<Out> {
-        let _ = (f, fx);
+        fx.clear();
+        self.rest = false;
+        if self.config_at != f.config_at {
+            self.config_at = f.config_at;
+            self.seats.retain(|s| member(f, s.peer));
+        }
+        if !self.hinted.is_empty() {
+            // `planner-hints.1`: a gone hint for a machine this server's
+            // own link reaches is stale, dropped so that it never counts
+            // once the link goes down. Off, it is kept.
+            rule!("planner-hints.1", {
+                self.hinted
+                    .retain(|&p| f.machines.server(p).and_then(|n| f.machines.get(n)).is_none_or(|m| m.link.is_none()));
+            });
+        }
+        if self.busy.is_some_and(|b| f.applied >= b) {
+            self.busy = None;
+        }
+        let mut wait = self.busy.is_some();
+        if !wait {
+            if let Some(out) = self.change(f, fx, &mut wait) {
+                if out.logged() {
+                    self.busy = Some(PENDING);
+                }
+                if let Out::Dial(_) = out {
+                    self.dialled = Some(f.now);
+                }
+                return Some(out);
+            }
+        }
+        if let Some(out) = self.record(f, &mut wait) {
+            return Some(out);
+        }
+        self.rest = !wait;
         None
     }
 
     /// The step at a tick: nothing at once while at rest, else
     /// [`Heal::step`].
+    #[inline]
     pub fn tick(&mut self, f: &Facts<'_>, fx: &mut Fx) -> Option<Out> {
+        if self.rest {
+            return None;
+        }
         self.step(f, fx)
     }
 
@@ -219,13 +348,446 @@ impl Heal {
     /// nothing that time or an answer alone can move.
     #[must_use]
     pub fn at_rest(&self) -> bool {
-        false
+        self.rest
     }
 
     /// The room its lists hold, in bytes.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> u64 {
-        0
+        use crate::tally::cap;
+        cap(&self.seats) + cap(&self.place) + cap(&self.hinted)
     }
+
+    /// Items 1 to 7 of a step: a change for the group's log, an ask of
+    /// the home group, or a dial. `wait` is set when a change waits on
+    /// time or an answer.
+    #[allow(clippy::too_many_lines)]
+    fn change(&mut self, f: &Facts<'_>, fx: &mut Fx, wait: &mut bool) -> Option<Out> {
+        let me = f.machines.get(0).map_or(0, |m| m.peer);
+        let p = f.own.placement();
+        let (v, l) = (f.voters, f.learners);
+        let allowed = f.home.settings().map_or(&[][..], |s| s.hashes.as_slice());
+        // 1. A place hint is written as it is, and dropped once stored.
+        if !self.place.is_empty() {
+            if self.place.as_slice() == p {
+                self.place.clear();
+            } else if rule!("planner-hints.5", true, off = false) {
+                // `planner-hints.5`: a place hint becomes the stored
+                // placement. Off, it is passed over.
+                fx.placement.extend_from_slice(&self.place);
+                return Some(Out::Place);
+            }
+        }
+        // 2. The record's longer placement goes into the log (HEAL 2.2).
+        let rec = f.home.record(f.own.group());
+        if let Some(r) = rec {
+            if len64(r.placement) > len64(p) {
+                fx.placement.extend_from_slice(r.placement);
+                return Some(Out::Place);
+            }
+        }
+        // 3. A placed machine gone or retiring gives its place to a pick.
+        if let Some(k) = (0u32..).zip(p).find(|&(_, &x)| x != me && self.leaving(f, x)).map(|(k, _)| k) {
+            if let Some(q) = self.pick(f, p, allowed) {
+                // `healing-self.15`: the new placement goes into the log
+                // before any add. Off, the pick is added at once.
+                return Some(rule!(
+                    "healing-self.15",
+                    {
+                        fx.placement.extend_from_slice(p);
+                        fx.placement[ix(k)] = q;
+                        Out::Place
+                    },
+                    off = Out::Learner(q)
+                ));
+            }
+            if let Some(n) = self.dial(f, p, allowed, wait) {
+                return Some(Out::Dial(n));
+            }
+        }
+        // 4. Growth's placement: fewer than three placed grows to three,
+        // keeping its order, then the voters it leaves out, then picks;
+        // with no record yet, it waits for one. `growth.1`: off, a
+        // placement never grows.
+        if len64(p) < 3 && rec.is_some() && rule!("growth.1", true, off = false) {
+            fx.placement.extend_from_slice(p);
+            for &x in v {
+                if !fx.placement.contains(&x) {
+                    fx.placement.push(x);
+                }
+            }
+            while len64(&fx.placement) < 3 {
+                match self.pick(f, &fx.placement, allowed) {
+                    Some(q) => fx.placement.push(q),
+                    None => break,
+                }
+            }
+            let len = len64(&fx.placement);
+            if len > len64(p) {
+                match rec {
+                    None => {}
+                    Some(r) if !r.placed => {
+                        if len > len64(r.placement) {
+                            let again = self.opts.again_ms;
+                            if self.first.is_some_and(|(n, at)| n == len && f.now < at.saturating_add(again)) {
+                                *wait = true;
+                            } else {
+                                self.first = Some((len, f.now));
+                                return Some(Out::First);
+                            }
+                        }
+                    }
+                    Some(_) => return Some(Out::Place),
+                }
+                fx.placement.clear();
+            } else {
+                fx.placement.clear();
+                if let Some(n) = self.dial(f, p, allowed, wait) {
+                    return Some(Out::Dial(n));
+                }
+            }
+        }
+        // 5. At four voters, a gone voter goes; else a voter the placement
+        // leaves out, once the others answer now and hold the commit.
+        // `healing-self.8`: a gone voter is removed only from four. Off,
+        // from any count.
+        if rule!("healing-self.8", len64(v) == 4, off = true) {
+            // `healing-self.6`: only a voter is removed. Off, a learner
+            // too, in peer order with them.
+            let seats = if rule!("healing-self.6", true, off = false) { &[][..] } else { l };
+            // `healing-self.7`: only a voter gone to the leader. Off, any.
+            let out = v
+                .iter()
+                .chain(seats)
+                .copied()
+                .filter(|&x| x != me && rule!("healing-self.7", self.gone(f, x), off = true))
+                .min();
+            if let Some(x) = out {
+                return Some(Out::Remove(x));
+            }
+        }
+        // `healing-self.10`: a surplus removal only from four. Off, from
+        // any count.
+        if rule!("healing-self.10", len64(v) == 4, off = true) {
+            for &x in v {
+                // `healing-self.11`: the voter the placement leaves out.
+                // Off, any voter but the leader.
+                if x == me || !rule!("healing-self.11", !p.contains(&x), off = true) {
+                    continue;
+                }
+                let others = v.iter().all(|&y| y == x || y == me || self.holds(f, y));
+                // `healing-self.12`: once the voters left answer now and
+                // hold the commit index. Off, at once.
+                if rule!("healing-self.12", others, off = true) {
+                    return Some(Out::Remove(x));
+                }
+                *wait = true;
+            }
+        }
+        // 6. A gone learner goes; then, with two or more groups, one the
+        // placement leaves out. `growth.4`: off, a gone learner stays.
+        if let Some(&x) = l.iter().find(|&&x| self.gone(f, x)) {
+            if rule!("growth.4", true, off = false) {
+                return Some(Out::Remove(x));
+            }
+        }
+        if let Some(&x) = l.iter().find(|&&x| !p.contains(&x)) {
+            // `healing-self.20`: a resource of two or more groups keeps no
+            // standby. Off, it keeps one. With one group, `standbys` is
+            // the owner's (HEAL 7.3 item 9): the learner stays.
+            if f.home.groups().nth(1).is_some() && rule!("healing-self.20", true, off = false) {
+                return Some(Out::Remove(x));
+            }
+        }
+        // 7. The step back, a promotion, an add.
+        let (count, live) = if len64(v) <= 2 { self.count(f, allowed) } else { (0, 0) };
+        if let [a, b] = *v {
+            if live < 3 && count > 2 && !self.retiring(f, a) && !self.retiring(f, b) && (a == me || b == me) {
+                // `growth.3`: two voters with fewer than three live
+                // machines step back to one. Off, they stay at two.
+                if rule!("growth.3", true, off = false) {
+                    return Some(Out::Demote(if a == me { b } else { a }));
+                }
+            }
+        }
+        // `healing-self.4`: a promotion from three voters to four, never
+        // from four. Off, from any count.
+        if rule!("healing-self.4", len64(v) <= 3, off = true) {
+            let mut first = None;
+            let mut all = true;
+            for &x in p {
+                // `healing-self.3`: only a learner is promoted. Off, a
+                // voter too.
+                if v.contains(&x) && rule!("healing-self.3", true, off = false) {
+                    continue;
+                }
+                if !v.contains(&x) && !l.contains(&x) {
+                    all = false;
+                    continue;
+                }
+                // `meta-members.2`: never a machine that said it is
+                // retiring. Off, one is.
+                if rule!("meta-members.2", self.retiring(f, x), off = false) {
+                    all = false;
+                    continue;
+                }
+                if x != me && !self.ready(f, x) {
+                    all = false;
+                    *wait = true;
+                    continue;
+                }
+                first = first.or(Some(x));
+            }
+            // `growth.2`: from one voter, only once every placed machine is
+            // a learner ready to promote, two back to back, and only alone
+            // while the resource has two machines. Off, one at once.
+            let ok = len64(v) >= 2 || rule!("growth.2", all && (len64(p) >= 3 || count <= 2), off = true);
+            if let (Some(x), true) = (first, ok) {
+                return Some(Out::Promote(x));
+            }
+        }
+        for &x in p {
+            // `healing-self.1`: only a machine outside the config is
+            // added. Off, any placed machine.
+            if !rule!("healing-self.1", !v.contains(&x) && !l.contains(&x), off = true) {
+                continue;
+            }
+            let Some((n, m)) = row(f, x) else { continue };
+            if self.gone_row(n, m) || full(m) {
+                continue;
+            }
+            // `meta-members.2` and `meta-catalog.3`: never a machine that
+            // is retiring, nor one that cannot run an allowed hash.
+            if rule!("meta-members.2", retiring(n, m), off = false) {
+                continue;
+            }
+            if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
+                continue;
+            }
+            // `healing-self.16`: only a machine the leader's own link
+            // reached within `evict.after`. Off, any.
+            if rule!("healing-self.16", self.reached(f, n, m), off = true) {
+                // `healing-self.2`: the add makes a learner. Off, a voter.
+                return Some(rule!("healing-self.2", Out::Learner(x), off = Out::Promote(x)));
+            }
+            // `healing-self.17`: one not reached is dialled first. Off,
+            // never.
+            if m.link.is_none() && !m.address.is_empty() && rule!("healing-self.17", true, off = false) {
+                if self.dial_waits(f) {
+                    *wait = true;
+                    continue;
+                }
+                return Some(Out::Dial(n));
+            }
+        }
+        None
+    }
+
+    /// Item 8: the group's record differs from its committed config or its
+    /// stored placement, so an update goes to the home group, once its
+    /// index is above the record's `at`.
+    fn record(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
+        let r = f.home.record(f.own.group())?;
+        let p = f.own.placement();
+        let raise = f.own.incarnation() > r.incarnation;
+        let differs = r.voters != f.voters
+            || r.learners != f.learners
+            || (r.placement != p && len64(p) >= len64(r.placement))
+            || raise;
+        if !differs {
+            self.asked = None;
+            return None;
+        }
+        let at = f.config_at.max(f.own.placed());
+        // `meta-directory.1`: a record that differs from the config is
+        // written again. Off, it is left.
+        if !(raise || at > r.at) || !rule!("meta-directory.1", true, off = false) {
+            return None;
+        }
+        let again = self.opts.again_ms;
+        if self.asked.is_some_and(|(a, t)| a == at && f.now < t.saturating_add(again)) {
+            *wait = true;
+            return None;
+        }
+        self.asked = Some((at, f.now));
+        Some(Out::Update { at })
+    }
+
+    /// The best machine to pick for a new copy, among those `placed` does
+    /// not name (HEAL 2.5, "How a pick ranks machines"): the quietest.
+    fn pick(&self, f: &Facts<'_>, placed: &[u64], allowed: &[u8]) -> Option<u64> {
+        let mut best: Option<(Rank, u64)> = None;
+        for (n, m) in f.machines.rows() {
+            if placed.contains(&m.peer) || self.gone_row(n, m) || full(m) {
+                continue;
+            }
+            if !rule!("healing-self.16", self.reached(f, n, m), off = true) {
+                continue;
+            }
+            if rule!("meta-members.2", retiring(n, m), off = false) {
+                continue;
+            }
+            if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
+                continue;
+            }
+            // `healing-self.19`: the quieter first, by the load a directory
+            // listed: the fewest copies, then the most room. Off, by peer
+            // id alone.
+            let key = rule!("healing-self.19", rank(m), off = (0, 0, m.peer));
+            if best.is_none_or(|(k, _)| key < k) {
+                best = Some((key, m.peer));
+            }
+        }
+        best.map(|(_, q)| q)
+    }
+
+    /// The spare to dial, among the machines `placed` does not name with
+    /// an address, no link, and no reach within `evict.after`: the least
+    /// lately dialled, then the quietest. None while the last dial waits
+    /// its time, `wait` set.
+    fn dial(&self, f: &Facts<'_>, placed: &[u64], allowed: &[u8], wait: &mut bool) -> Option<u32> {
+        // `healing-self.17`: a spare is dialled first. Off, never.
+        if !rule!("healing-self.17", true, off = false) {
+            return None;
+        }
+        let mut best: Option<((u64, Rank), u32)> = None;
+        for (n, m) in f.machines.rows().skip(1) {
+            if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
+                continue;
+            }
+            if retiring(n, m) || full(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
+                continue;
+            }
+            let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(m));
+            if best.is_none_or(|(k, _)| key < k) {
+                best = Some((key, n));
+            }
+        }
+        let (_, n) = best?;
+        if self.dial_waits(f) {
+            *wait = true;
+            return None;
+        }
+        Some(n)
+    }
+
+    /// Whether the last dial still waits its time.
+    fn dial_waits(&self, f: &Facts<'_>) -> bool {
+        self.dialled.is_some_and(|t| f.now < t.saturating_add(self.opts.again_ms))
+    }
+
+    /// How many machines the resource has, to the leader, and how many of
+    /// them are live (HEAL 2.5, "Counting machines"): the config's
+    /// members, and each machine not gone, not retiring and able to run an
+    /// allowed hash; the live ones are those not gone.
+    fn count(&self, f: &Facts<'_>, allowed: &[u8]) -> (u64, u64) {
+        let mut count = len64(f.voters) + len64(f.learners);
+        let mut gone = 0;
+        for (n, m) in f.machines.rows() {
+            let g = self.gone_row(n, m);
+            if member(f, m.peer) {
+                gone += u64::from(g);
+            } else if !g && !retiring(n, m) && (n == 0 || f.codes.runs(n, allowed)) {
+                count += 1;
+            }
+        }
+        (count, count - gone)
+    }
+
+    /// Whether follower `x` answers now and holds the commit index, for a
+    /// promotion: `healing-self.14` and `learners.3`.
+    fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
+        let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
+        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
+        // `healing-self.14`: only a learner that answers now. Off, one that
+        // answered once.
+        rule!("healing-self.14", now, off = true)
+            // `learners.3`: only a learner caught up to the commit index.
+            // Off, one behind.
+            && rule!("learners.3", s.matched >= f.commit, off = true)
+    }
+
+    /// Whether voter `y` answers now and holds the commit index, for a
+    /// surplus removal.
+    fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
+        let full = row(f, y).is_some_and(|(_, m)| full(m));
+        self.seats.iter().any(|s| {
+            s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
+        })
+    }
+
+    /// Whether machine `x` is gone to the leader, or said it is retiring.
+    fn leaving(&self, f: &Facts<'_>, x: u64) -> bool {
+        row(f, x).is_some_and(|(n, m)| self.gone_row(n, m) || retiring(n, m))
+    }
+
+    /// Whether machine `x` said it is retiring.
+    fn retiring(&self, f: &Facts<'_>, x: u64) -> bool {
+        row(f, x).is_some_and(|(n, m)| retiring(n, m))
+    }
+
+    /// Whether machine `x` is gone to the leader.
+    fn gone(&self, f: &Facts<'_>, x: u64) -> bool {
+        row(f, x).is_some_and(|(n, m)| self.gone_row(n, m))
+    }
+
+    /// Whether row `n`, `m`, is gone: silent past `evict.after`, or named
+    /// by a gone hint while this server's own link to it is down. This
+    /// server's own row never is.
+    fn gone_row(&self, n: u32, m: &Machine) -> bool {
+        if n == 0 {
+            return false;
+        }
+        if m.gone {
+            return true;
+        }
+        // `planner-hints.2`: a gone hint taken makes the machine gone at
+        // once. Off, hints are passed over. `planner-hints.1`: only while
+        // the leader's own link to it is down. Off, whatever its link.
+        !self.hinted.is_empty()
+            && self.hinted.contains(&m.peer)
+            && rule!("planner-hints.2", true, off = false)
+            && rule!("planner-hints.1", m.link.is_none(), off = true)
+    }
+
+    /// Whether this server's own link reached row `n`, `m`, within
+    /// `evict.after`; this server's own row always.
+    fn reached(&self, f: &Facts<'_>, n: u32, m: &Machine) -> bool {
+        n == 0 || m.reached.is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
+    }
+}
+
+/// Machine `x`'s row and its number, if the table holds one.
+fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
+    let n = f.machines.server(x)?;
+    f.machines.get(n).map(|m| (n, m))
+}
+
+/// Whether `x` is in the group's config.
+fn member(f: &Facts<'_>, x: u64) -> bool {
+    f.voters.binary_search(&x).is_ok() || f.learners.binary_search(&x).is_ok()
+}
+
+/// Whether row `n`, `m`, said it is retiring; this server's own never
+/// does here (its leave hands its leadership over first, HEAL 2.7).
+fn retiring(n: u32, m: &Machine) -> bool {
+    n != 0 && m.says & RETIRING != 0
+}
+
+/// Whether a machine said its disk is too full to take entries (HEAL
+/// 2.11).
+fn full(m: &Machine) -> bool {
+    m.says & FULL != 0
+}
+
+/// A machine's load as a key, the quietest least: its copies, its room
+/// short of full, its peer id.
+type Rank = (u64, u8, u64);
+
+/// A machine's load as a key, the quietest least: the fewest copies, then
+/// the most room, then the lower peer id.
+fn rank(m: &Machine) -> Rank {
+    (m.copies, u8::MAX - m.room, m.peer)
 }

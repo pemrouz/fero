@@ -8,7 +8,6 @@ extern crate alloc;
 mod heals;
 
 #[test]
-#[ignore = "the rows come before the code: heal.rs is a door until its code lands"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in heals::rows::ROWS {

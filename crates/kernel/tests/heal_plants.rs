@@ -1,0 +1,149 @@
+//! Each marker of growth and healing bites (spec/HEAL.md 4; the kernel's
+//! DESIGN 5.4 gate 10, for sites no door input reaches yet): with the rule
+//! switched off, the rows named for it go red, and with every rule on every
+//! row is green.
+//!
+//! Node does not call `heal.rs` until step HT ends (HEAL 6), so no world
+//! reaches these sites, and `sim-run kernel-events --off` turns no table
+//! red for them: these rows are their bites. The switch is one number for
+//! the whole process, so this binary has one test, which switches each
+//! rule off in turn. Run with `--features switch`.
+
+#![cfg(feature = "switch")]
+
+extern crate alloc;
+
+mod heals;
+
+use alloc::collections::BTreeSet;
+use core::panic::AssertUnwindSafe;
+use std::panic::catch_unwind;
+
+/// Each id with a marker in `heal.rs`, and a row its off form must turn
+/// red; an id listed twice must turn both red. HEAL 4's tests, the
+/// kernel's half: G8's pick table (`healing-self.19`: a pick among
+/// machines with one copy and five takes the one with five), and for each
+/// other id the row where its absence makes the change `voters`,
+/// `one-change` or `promote-now` would catch in the world (a voter that
+/// joins unheld, an add before its placement, a live voter removed, a
+/// removal from three voters, a standby kept, a stale hint taken). The
+/// page's model row is red for every id.
+const PLANTS: &[(&str, &str)] = &[
+    ("growth.1", "growth_sends_a_first_placement_of_three"),
+    ("growth.1", "two_voters_grow_again_when_a_machine_comes"),
+    ("growth.1", "the_step_follows_the_pages_model"),
+    ("growth.2", "one_voter_waits_for_both_learners"),
+    ("growth.2", "a_third_machine_known_keeps_one_voter"),
+    ("growth.2", "the_step_follows_the_pages_model"),
+    ("growth.3", "two_voters_with_a_dead_one_step_back"),
+    ("growth.3", "the_leader_is_never_made_a_learner"),
+    ("growth.3", "the_step_follows_the_pages_model"),
+    ("growth.4", "a_gone_learner_is_dropped"),
+    ("growth.4", "the_step_follows_the_pages_model"),
+    ("learners.3", "a_learner_behind_the_commit_waits"),
+    ("learners.3", "one_voter_waits_for_both_learners"),
+    ("learners.3", "the_step_follows_the_pages_model"),
+    ("healing-self.1", "a_healthy_group_rests"),
+    ("healing-self.1", "the_step_follows_the_pages_model"),
+    ("healing-self.2", "the_placed_machine_is_added_as_a_learner"),
+    ("healing-self.2", "growth_adds_each_placed_machine_as_a_learner"),
+    ("healing-self.2", "the_step_follows_the_pages_model"),
+    ("healing-self.3", "a_healthy_group_rests"),
+    ("healing-self.3", "the_step_follows_the_pages_model"),
+    ("healing-self.4", "four_voters_promote_no_learner"),
+    ("healing-self.4", "the_step_follows_the_pages_model"),
+    ("healing-self.6", "a_gone_voter_goes_before_a_gone_learner"),
+    ("healing-self.6", "the_step_follows_the_pages_model"),
+    ("healing-self.7", "a_surplus_removal_waits_for_the_others"),
+    ("healing-self.7", "four_voters_remove_the_gone_one"),
+    ("healing-self.7", "the_step_follows_the_pages_model"),
+    ("healing-self.8", "with_no_spare_three_voters_rest"),
+    ("healing-self.8", "a_learner_behind_the_commit_waits"),
+    ("healing-self.8", "the_step_follows_the_pages_model"),
+    ("healing-self.10", "three_voters_keep_a_voter_the_placement_leaves_out"),
+    ("healing-self.10", "the_step_follows_the_pages_model"),
+    ("healing-self.11", "four_voters_remove_the_one_the_placement_leaves_out"),
+    ("healing-self.11", "the_step_follows_the_pages_model"),
+    ("healing-self.12", "a_surplus_removal_waits_for_the_others"),
+    ("healing-self.12", "the_step_follows_the_pages_model"),
+    ("healing-self.14", "a_learner_that_answered_long_ago_waits"),
+    ("healing-self.14", "a_full_learner_does_not_answer_now"),
+    ("healing-self.14", "the_step_follows_the_pages_model"),
+    ("healing-self.15", "a_gone_voters_place_goes_to_a_pick"),
+    ("healing-self.15", "a_retiring_machines_place_goes_to_a_pick"),
+    ("healing-self.15", "the_step_follows_the_pages_model"),
+    ("healing-self.16", "a_pick_passes_over_a_machine_not_reached"),
+    ("healing-self.16", "a_placed_machine_not_reached_is_dialled_before_its_add"),
+    ("healing-self.16", "the_step_follows_the_pages_model"),
+    ("healing-self.17", "a_spare_known_only_by_the_directory_is_dialled"),
+    ("healing-self.17", "a_placed_machine_not_reached_is_dialled_before_its_add"),
+    ("healing-self.17", "the_step_follows_the_pages_model"),
+    ("healing-self.19", "a_pick_among_one_copy_and_five_takes_the_one_with_one"),
+    ("healing-self.19", "a_pick_of_equal_copies_takes_the_most_room"),
+    ("healing-self.19", "the_step_follows_the_pages_model"),
+    ("healing-self.20", "two_groups_keep_no_standby"),
+    ("healing-self.20", "the_step_follows_the_pages_model"),
+    ("meta-members.2", "a_pick_passes_over_a_retiring_machine"),
+    ("meta-members.2", "a_retiring_learner_is_not_promoted"),
+    ("meta-members.2", "the_step_follows_the_pages_model"),
+    ("meta-catalog.3", "a_pick_passes_over_a_machine_with_no_allowed_hash"),
+    ("meta-catalog.3", "the_step_follows_the_pages_model"),
+    ("planner-hints.1", "a_gone_hint_for_a_machine_linked_is_passed_over"),
+    ("planner-hints.1", "a_gone_hint_stays_stale_after_its_link_came"),
+    ("planner-hints.1", "the_step_follows_the_pages_model"),
+    ("planner-hints.2", "a_gone_hint_heals_at_once"),
+    ("planner-hints.2", "the_step_follows_the_pages_model"),
+    ("planner-hints.5", "a_place_hint_is_written"),
+    ("planner-hints.5", "the_step_follows_the_pages_model"),
+    ("meta-directory.1", "a_record_behind_the_config_is_written_again"),
+    ("meta-directory.1", "a_record_behind_the_placement_is_written_again"),
+    ("meta-directory.1", "the_step_follows_the_pages_model"),
+];
+
+/// The rows that are red now, a panic counted as red.
+fn red() -> Vec<&'static str> {
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let red = heals::rows::ROWS
+        .iter()
+        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
+        .map(|(name, _)| *name)
+        .collect();
+    std::panic::set_hook(hook);
+    red
+}
+
+/// Every id marked in `heal.rs`.
+fn marked() -> BTreeSet<String> {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal.rs")).unwrap();
+    text.split("rule!(")
+        .skip(1)
+        .map(|part| part.trim_start().strip_prefix('"').unwrap().split('"').next().unwrap().to_string())
+        .collect()
+}
+
+/// Each id off in turn: its rows red, and every row green with all on.
+/// Prints, for each id, the rows its off form turns red. Every id the file
+/// marks is in the list, and each listed id is marked, so a marker added
+/// without a plant fails here.
+#[test]
+#[allow(clippy::print_stdout)]
+fn each_marker_bites() {
+    let ids: BTreeSet<String> = PLANTS.iter().map(|(id, _)| (*id).to_string()).collect();
+    assert_eq!(marked(), ids, "the ids heal.rs marks, and the ids with a plant");
+    rule::switch_all_on();
+    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
+    let mut missed = Vec::new();
+    for id in &ids {
+        rule::switch_off(id);
+        let red = red();
+        rule::switch_all_on();
+        println!("{id} off: {} of {} rows red: {}", red.len(), heals::rows::ROWS.len(), red.join(", "));
+        for &(_, row) in PLANTS.iter().filter(|(i, _)| i == id) {
+            if !red.contains(&row) {
+                missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
+            }
+        }
+    }
+    assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
+}
