@@ -359,6 +359,18 @@ impl Group {
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
+        // What a change on a row reaches, made once for the batch.
+        let mut rows = Rows {
+            share,
+            index,
+            big,
+            fold: &mut room.fold,
+            overlay,
+            window,
+            expiry,
+            #[cfg(feature = "tally")]
+            touched: &mut self.tally.touched,
+        };
         let mut made = 0u32;
         for r in tail.front_rows() {
             let v = version(e.index, r.seq);
@@ -366,15 +378,15 @@ impl Group {
             // Where the key is now: a key that left the overlay since it was
             // judged has the place its overlay entry names.
             let spot = match r.spot {
-                Spot::Overlay(o) => overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
+                Spot::Overlay(o) => rows.overlay.moved(o).map_or(Spot::Overlay(o), Spot::Row),
                 s => s,
             };
             let before = match spot {
                 Spot::Row(p) => c.place(p).applied(),
                 Spot::Overlay(_) | Spot::None => Version::ZERO,
             };
-            touch!(self.tally, seqs, 8);
-            touch!(self.tally, streams, 8 + size::<Kept>());
+            touch!(rows, seqs, 8);
+            touch!(rows, streams, 8 + size::<Kept>());
             // A session's end raises no mark and keeps no answer (DESIGN 6,
             // L1's pick 5).
             if matches!(r.kind, Kind::Refusal(LAPSED)) {
@@ -406,17 +418,6 @@ impl Group {
                 // field write the judge took on a row not there, with
                 // `judged-writes.6` off. It changes nothing, as from bytes.
                 Spot::None => continue,
-            };
-            let mut rows = Rows {
-                share,
-                index,
-                big,
-                fold: &mut room.fold,
-                overlay,
-                window,
-                expiry,
-                #[cfg(feature = "tally")]
-                touched: &mut self.tally.touched,
             };
             made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, end));
         }
