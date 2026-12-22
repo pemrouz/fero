@@ -26,8 +26,8 @@
 //! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
 //!   addon"): only with the cargo feature `pins`, which no build that
 //!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`,
-//!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group` from the
-//!   environment ([`Pins`]).
+//!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group|shared` from
+//!   the environment ([`Pins`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -131,8 +131,9 @@ pub struct Pins {
     /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
     /// ([`Pins::report`]).
     pub report: bool,
-    /// `FERO_PINS_THREADS=one|group`: where the groups run, the product's
-    /// `group` when unset (spec/SHELL.md 2.15 item 8).
+    /// `FERO_PINS_THREADS=one|group|shared`: where the groups run, the
+    /// product's `shared` when unset (spec/SHELL.md 2.15 item 8 and "HT5
+    /// on shared threads: the picks", 1).
     pub threads: Option<Threads>,
 }
 
@@ -328,16 +329,17 @@ pub struct Shell {
 
 impl Shell {
     /// Starts the server: the start's check, then the dir, boot and the
-    /// threads, as `bare` does, a kernel thread a group; `wake` is what
-    /// wakes the main thread: a kernel thread calls it, one at a time, or
-    /// the main thread itself at the end of a take.
+    /// threads, as `bare` does, the groups on a fixed set of kernel
+    /// threads that they share ([`Threads::shared`]); `wake` is what wakes
+    /// the main thread: a kernel thread calls it, one at a time, or the
+    /// main thread itself at the end of a take.
     ///
     /// # Errors
     /// As [`Server::start`]: a named refusal, boot's, or the disk's; and,
     /// before the server starts, another shell of the process holding the
     /// take room.
     pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
-        let threads = Pins::read().threads.unwrap_or(Threads::Group);
+        let threads = Pins::read().threads.unwrap_or_else(Threads::shared);
         Shell::start_on(settings, wake, threads)
     }
 
