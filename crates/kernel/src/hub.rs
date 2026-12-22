@@ -477,6 +477,13 @@ impl Router {
         self.held.get(&thread).and_then(|g| g.first().copied())
     }
 
+    /// The groups open on `thread`, each by its resource's id and its own
+    /// number, in the order of their resources' numbers.
+    pub fn on(&self, thread: u64) -> impl Iterator<Item = ([u8; 16], u16)> + '_ {
+        let held = self.held.get(&thread).into_iter().flatten();
+        held.filter_map(|&(n, g)| self.open.get(&n).map(|o| (o.id, g)))
+    }
+
     /// Every group open, by its resource's id and its number, rising.
     pub fn groups(&self) -> impl Iterator<Item = ([u8; 16], u16)> + '_ {
         self.ids.keys().flat_map(|&id| [(id, 0), (id, 1)])

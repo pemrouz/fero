@@ -528,14 +528,17 @@ pub struct Made {
     pub thread: u64,
     /// The group its Node holds, as the record writes it: `all` under
     /// `one`, `none` for the front, `<32 hex resource id>:<group>` for a
-    /// group's thread.
+    /// group's thread, and `opened` for a shared one, whose groups are
+    /// those its tape opens (spec/SHARED.md pick 16).
     pub group: String,
     /// The setting the life runs.
     pub threads: Threads,
 }
 
 /// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
-/// kernel thread, or a kernel thread a group beside the front thread.
+/// kernel thread, or a kernel thread a group beside the front thread, or
+/// (spec/SHARED.md, an experiment) a fixed number of kernel threads that
+/// the groups share, beside the front.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threads {
     /// Every group on one kernel thread, thread 0.
@@ -543,25 +546,37 @@ pub enum Threads {
     One,
     /// A kernel thread a group, and the front, thread 0, which holds none.
     Group,
+    /// At most this many kernel threads that hold groups, 2 or more, and
+    /// the front, thread 0, which holds none.
+    Shared(u64),
 }
 
 impl Threads {
-    /// The setting's word: `one` or `group`.
+    /// `Shared` with a kernel thread for each processor this process may
+    /// use, and at least 2 (spec/SHARED.md pick 1).
+    #[must_use]
+    pub fn shared() -> Threads {
+        Threads::Shared(thread::available_parallelism().map_or(2, |n| n.get() as u64).max(2))
+    }
+
+    /// The setting's word: `one`, `group` or `shared`.
     #[must_use]
     pub const fn word(self) -> &'static str {
         match self {
             Threads::One => "one",
             Threads::Group => "group",
+            Threads::Shared(_) => "shared",
         }
     }
 
-    /// The setting a word names.
+    /// The most kernel threads that hold groups, the front apart: none
+    /// under `group`, whose threads are as many as its groups, and under
+    /// `one`, which has no other thread.
     #[must_use]
-    pub fn of(word: &str) -> Option<Threads> {
-        match word {
-            "one" => Some(Threads::One),
-            "group" => Some(Threads::Group),
-            _ => None,
+    pub const fn most(self) -> Option<u64> {
+        match self {
+            Threads::Shared(t) => Some(t),
+            Threads::One | Threads::Group => None,
         }
     }
 }
@@ -615,8 +630,9 @@ impl Made {
         let f = &self.flow;
         let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
         let transfer = r.transfer.map_or_else(|| "none".to_string(), |(g, s)| format!("{g}:{s}"));
+        let cores = self.threads.most().map_or_else(String::new, |t| format!(" cores={t}"));
         format!(
-            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} held={} thread={} group={} threads={} first={} \
+            "{MADE_HEAD} every={} me={} hosts={} seed={} key={} held={} thread={} group={} threads={}{cores} first={} \
              tick-ms={} committed={} inflight={} uncommitted={} memory={} ping-ms={} ping-most-ms={} \
              restore-at-open={} ping-idle={} transfer={} ring={} queue={} part={} frame={} past={} fresh-ms={} \
              session-ms={} election-ms={} project={}\n",
@@ -693,8 +709,15 @@ impl Made {
         let held = flag("held", next("held")?)?;
         let thread = num("thread", next("thread")?)?;
         let group = next("group")?.to_string();
-        let threads = next("threads")?;
-        let threads = Threads::of(threads).ok_or(format!("node settings: `threads={threads}`"))?;
+        let threads = match next("threads")? {
+            "one" => Threads::One,
+            "group" => Threads::Group,
+            "shared" => match num("cores", next("cores")?)? {
+                t @ 2.. => Threads::Shared(t),
+                t => return Err(format!("node settings: `cores={t}`")),
+            },
+            other => return Err(format!("node settings: `threads={other}`")),
+        };
         let first_chain = num("first", next("first")?)?;
         let mut raft = kernel::Dials { first_chain, held, ..kernel::Dials::default() };
         raft.tick_ms = num("tick-ms", next("tick-ms")?)?;
@@ -785,13 +808,14 @@ impl Made {
             consensus: Consensus::Inside(self.raft),
             threads: match self.threads {
                 Threads::One => kernel::Threads::One,
-                Threads::Group => kernel::Threads::Group { thread: self.thread },
+                Threads::Group | Threads::Shared(_) => kernel::Threads::Group { thread: self.thread },
             },
         }
     }
 
     /// The group its Node holds under `group`: the resource id and the
-    /// group number; none for the front and under `one`.
+    /// group number; none for the front, under `one` and for a shared
+    /// thread.
     #[must_use]
     pub fn holds(&self) -> Option<([u8; 16], u16)> {
         let (id, g) = self.group.split_once(':')?;
@@ -1050,6 +1074,17 @@ mod tests {
         assert_eq!(Made::parse(&one.line()), Ok(one.clone()));
         assert_eq!(one.holds(), None);
         assert!(matches!(one.opts([0; 16], &[]).threads, kernel::Threads::One));
+        // A shared thread's: its T beside the setting, and no group named
+        // (spec/SHARED.md pick 16).
+        let shared = Made { thread: 2, group: "opened".into(), threads: Threads::Shared(3), ..one };
+        assert!(shared.line().contains(" thread=2 group=opened threads=shared cores=3 first=77 "), "{}", shared.line());
+        assert_eq!(Made::parse(&shared.line()), Ok(shared.clone()));
+        assert_eq!(shared.holds(), None);
+        assert!(matches!(shared.opts([0; 16], &[]).threads, kernel::Threads::Group { thread: 2 }));
+        for bad in ["", " cores=1", " cores=x"] {
+            assert!(Made::parse(&shared.line().replace(" cores=3", bad)).is_err(), "a T that is `{bad}`");
+        }
+        assert!(matches!(Threads::shared(), Threads::Shared(2..)));
     }
 
     #[test]

@@ -4,8 +4,10 @@
 //!
 //! The hub keeps the kernel threads: the front, thread 0, made with the
 //! server, and a thread a group, made at the first open of its resource
-//! in the life, keyed by the resource's name and the group, and kept for
-//! the life. A new thread is told to each link thread, whose answers
+//! in the life and kept for the life. Under `shared` (spec/SHARED.md, an
+//! experiment) an open makes threads until there are T, and from then on
+//! its groups go to those; which, `kernel::hub::Seats` says under both. A
+//! new thread is told to each link thread, whose answers
 //! (each link up with its `HELLO`, each member link's last `PING` frame)
 //! go first on its line queue, to the journal, the reader and the tape
 //! writer; and every thread running is told its line queue.
@@ -19,14 +21,13 @@
 //! list empty gathers each woken thread (form 12) and merges their items
 //! (`kernel::hub`).
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{merge, take, Gathered, List, Router, FRONT};
+use kernel::hub::{take, Gathered, List, Router, Seats, FRONT};
 use kernel::Tape;
 use rule::rule;
 use wire::tape::{kind_call, put_body, put_hand, put_rising, Event, Hand, Header};
@@ -197,9 +198,9 @@ impl std::fmt::Debug for Template {
 }
 
 impl Template {
-    /// Kernel thread `k`, holding group `g` of resource `id`, started; the
-    /// threads running are `peers`.
-    fn make(&self, env: Env<'_>, k: u64, id: [u8; 16], g: u16, peers: Vec<(u64, Lane<Lined>)>) -> Option<Kt> {
+    /// Kernel thread `k` started, its node record's `group` field `group`;
+    /// the threads running are `peers`.
+    fn make(&self, env: Env<'_>, k: u64, group: String, peers: Vec<(u64, Lane<Lined>)>) -> Option<Kt> {
         let bell = Bell::new();
         let (mtx, mrx) = mpsc::sync_channel(self.queue);
         let (atx, arx) = mpsc::sync_channel(self.queue);
@@ -211,8 +212,6 @@ impl Template {
         let (journal, said) = env.journal.join(k, self.run.outbox, bell.clone())?;
         let (reads, answers) = env.reader.join(self.run.outbox, bell.clone())?;
         let writer = env.writer.end(k, self.run.outbox)?;
-        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        let group = format!("{hex}:{g}");
         let made = Made { thread: k, group: group.clone(), ..self.made.clone() };
         made.write(&self.files).ok()?;
         let (ltx, lrx) = mpsc::channel();
@@ -257,6 +256,7 @@ impl Template {
                 halting: Arc::clone(&self.halting),
                 front: Arc::clone(&self.front),
                 peers,
+                shared: self.made.threads.most().is_some(),
                 ticked: None,
             }),
         };
@@ -282,7 +282,8 @@ pub struct Kt {
     pub stats: Arc<Stats>,
     /// Its meter, when the meter is on.
     pub meter: Option<Arc<Meter>>,
-    /// The group it holds, as its node record writes it.
+    /// Its node record's `group` field: the group it holds, `none` for the
+    /// front, `opened` for a shared thread.
     pub group: String,
     /// The thread, until a stop joins it.
     pub handle: Option<JoinHandle<()>>,
@@ -293,7 +294,8 @@ pub struct Kt {
 pub struct View {
     /// Its number.
     pub thread: u64,
-    /// The group it holds, as its node record writes it.
+    /// The group it holds, as its node record writes it; for a shared
+    /// thread the groups open on it now, commas between, or `none`.
     pub group: String,
     /// Its stats.
     pub stats: Arc<Stats>,
@@ -301,13 +303,17 @@ pub struct View {
     pub meter: Option<Arc<Meter>>,
 }
 
+/// A group as a node record writes it: its resource's id and its number.
+fn named((id, g): ([u8; 16], u16)) -> String {
+    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{hex}:{g}")
+}
+
 /// The hub.
 pub struct Hub {
     threads: Vec<Kt>,
-    /// Each group's thread, by the resource's name and the group.
-    keys: BTreeMap<(String, u16), u64>,
-    /// The resource number and group each group thread holds last.
-    held: BTreeMap<u64, (u64, u16)>,
+    /// Which thread each group of the life runs on.
+    seats: Seats,
     router: Router,
     list: List,
     /// The last resource number and fresh point number given in the life.
@@ -330,8 +336,7 @@ impl Hub {
     pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str) -> Hub {
         Hub {
             threads: vec![front],
-            keys: BTreeMap::new(),
-            held: BTreeMap::new(),
+            seats: Seats::new(template.made.threads.most()),
             router: Router::new(),
             list: List::default(),
             numbers: (0, 0),
@@ -348,11 +353,30 @@ impl Hub {
             .zip(&self.threads)
             .map(|(k, t)| View {
                 thread: k,
-                group: t.group.clone(),
+                group: self.group_of(k, t),
                 stats: Arc::clone(&t.stats),
                 meter: t.meter.clone(),
             })
             .collect()
+    }
+
+    /// Thread `k`'s groups, as its view names them.
+    fn group_of(&self, k: u64, t: &Kt) -> String {
+        if k == FRONT || self.template.made.threads.most().is_none() {
+            return t.group.clone();
+        }
+        let held: Vec<String> = self.router.on(k).map(named).collect();
+        if held.is_empty() {
+            "none".into()
+        } else {
+            held.join(",")
+        }
+    }
+
+    /// The threads of resource `number`'s groups, while it is open.
+    #[must_use]
+    pub fn seats(&self, number: u64) -> Option<[u64; 2]> {
+        self.router.threads(number)
     }
 
     /// Each thread's bell rung: a stop's.
@@ -390,9 +414,14 @@ impl Hub {
                     let parts = self.wait(gathered.len());
                     let mut views: Vec<Gathered<'_>> = parts
                         .iter()
-                        .map(|a| Gathered { thread: a.thread, from: self.from(a.thread), items: &a.buf, cuts: &a.cuts })
+                        .map(|a| Gathered {
+                            thread: a.thread,
+                            from: self.router.first(a.thread),
+                            items: &a.buf,
+                            cuts: &a.cuts,
+                        })
                         .collect();
-                    merge(&mut views, &mut self.list, &mut self.router.calls);
+                    self.router.merge(&mut views, &mut self.list);
                 }
                 let line = take(&mut self.list, room.bytes_mut());
                 self.template.hook.took();
@@ -496,25 +525,24 @@ impl Hub {
         (0u64..).zip(&self.threads).filter(|(_, t)| self.template.hook.gather(&t.woken)).map(|(k, _)| k).collect()
     }
 
-    /// The resource number and group thread `t` holds; none for the front.
-    fn from(&self, t: u64) -> Option<(u64, u16)> {
-        (t != FRONT).then(|| self.held.get(&t).copied().unwrap_or((u64::MAX, 0)))
-    }
-
-    /// Call 8: the number, the threads found or made, form 10 then form 4
-    /// on each, the table on every copy; the number once every link
-    /// thread holds it.
+    /// Call 8: the number of a name open already; else the next one, its
+    /// groups' threads found or made, form 10 on each, then form 4 on one
+    /// that holds no open group (spec/SHARED.md pick 7), and the table on
+    /// every copy; the number once every link thread holds it.
     fn open(&mut self, env: Env<'_>, name: &str, options: &[u8]) -> u64 {
-        let id = kernel::resource_id(&self.project, name);
-        let mut ts = [0u64; 2];
-        for (g, t) in (0u16..).zip(ts.iter_mut()) {
-            *t = match self.keys.get(&(name.to_string(), g)) {
-                Some(&k) => k,
-                None => self.made(env, name, id, g),
-            };
+        if let Some(number) = self.router.number(name) {
+            return number;
         }
+        let id = kernel::resource_id(&self.project, name);
         self.numbers.0 += 1;
         let number = self.numbers.0;
+        let seat = self.seats.open(number, name);
+        let ts = seat.threads;
+        for (g, (t, made)) in (0u16..).zip(ts.into_iter().zip(seat.made)) {
+            if made {
+                self.made(env, t, (id, g));
+            }
+        }
         for t in &self.threads {
             let _ = t.lane.give(Lined::Route { resource: number, threads: ts });
         }
@@ -526,8 +554,9 @@ impl Hub {
             put_hand(&mut open, &Hand::Open { resource: number, group: g, name, options });
             let lane = &self.threads[ix(t)].lane;
             let _ = lane.give(Lined::Hand(open));
-            let _ = lane.give(Lined::Hand(lapses.clone()));
-            self.held.insert(t, (number, g));
+            if self.router.first(t).is_none() {
+                let _ = lane.give(Lined::Hand(lapses.clone()));
+            }
         }
         self.router.open(number, id, name, ts);
         let told = env.links.tell(|| Ctl::Open { number, id, name: name.to_string(), threads: ts });
@@ -535,20 +564,21 @@ impl Hub {
         number
     }
 
-    /// Group `g` of resource `name`'s thread, made: its number.
-    fn made(&mut self, env: Env<'_>, name: &str, id: [u8; 16], g: u16) -> u64 {
-        let k = self.threads.len() as u64;
+    /// Thread `k`, made for `group`, the first it holds.
+    fn made(&mut self, env: Env<'_>, k: u64, group: ([u8; 16], u16)) {
+        assert!(k == self.threads.len() as u64, "io: kernel thread {k} is made out of its turn");
+        let label = if self.template.made.threads.most().is_some() { "opened".into() } else { named(group) };
         let peers: Vec<(u64, Lane<Lined>)> = (0u64..).zip(&self.threads).map(|(i, t)| (i, t.lane.clone())).collect();
-        let kt = self.template.make(env, k, id, g, peers).expect("io: the kernel thread has stopped");
+        let kt = self.template.make(env, k, label, peers).expect("io: the kernel thread has stopped");
         for t in &self.threads {
             let _ = t.lane.give(Lined::Peer { thread: k, lane: kt.lane.clone() });
         }
         self.threads.push(kt);
-        self.keys.insert((name.to_string(), g), k);
-        k
     }
 
-    /// The close: out of every table first, then form 10's close to both.
+    /// The close: out of the hub's and the links' tables first, then form
+    /// 10's close to both of its threads, then out of each kernel thread's
+    /// table, behind it.
     fn close(&mut self, env: Env<'_>, resource: u64) {
         let Some(ts) = self.router.threads(resource) else {
             // A close of no open resource: the front's, as Node's now.
@@ -556,11 +586,15 @@ impl Hub {
             return;
         };
         self.router.close(resource);
+        self.seats.close(resource);
         let _ = env.links.tell(|| Ctl::Close { number: resource });
         let mut b = Vec::new();
         put_hand(&mut b, &Hand::Close { resource });
         for t in ts {
             let _ = self.threads[ix(t)].lane.give(Lined::Hand(b.clone()));
+        }
+        for t in &self.threads {
+            let _ = t.lane.give(Lined::Unroute { resource });
         }
     }
 

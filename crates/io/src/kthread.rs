@@ -233,6 +233,12 @@ pub enum Lined {
         /// Group 0's thread and group 1's.
         threads: [u64; 2],
     },
+    /// A resource closed, by its number: out of this thread's table, after
+    /// the close itself (spec/SHARED.md pick 17).
+    Unroute {
+        /// The resource's number.
+        resource: u64,
+    },
 }
 
 /// The process's halt under `group` (pick 12): 0 while running, then
@@ -265,6 +271,9 @@ pub struct Grouped {
     pub front: Arc<Stats>,
     /// The other threads' line queues when this one was made, by number.
     pub peers: Vec<(u64, Lane<Lined>)>,
+    /// Whether groups share the threads (spec/SHARED.md): the thread of a
+    /// resource's other group may hold more than that group.
+    pub shared: bool,
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
@@ -363,10 +372,13 @@ pub struct Stats {
     pub commit: [AtomicU64; 2],
     /// Each group's applied index.
     pub applied: [AtomicU64; 2],
-    /// The change records this thread's groups applied, as the last tick
-    /// saw them (`Group::records`; spec/SHELL.md 2.15, as built at HT4,
-    /// pick 15).
+    /// With the meter on, the change records this thread's open groups
+    /// applied, as the last tick saw them (`Group::records`; spec/SHELL.md
+    /// 2.15, as built at HT4, pick 15).
     pub records: AtomicU64,
+    /// How many resources this thread's table holds, as the last tick saw
+    /// it: the open ones (spec/SHARED.md pick 17).
+    pub routes: AtomicU64,
     /// Ticks stepped.
     pub ticks: AtomicU64,
     /// `flow`'s counts as the last tick saw them: batches that joined a
@@ -527,7 +539,7 @@ struct Run {
     marks: Option<Marks>,
     /// With the meter on: each group's applied index after the last step.
     applied: [u64; 2],
-    /// Under `group`, each resource's two threads, by its number.
+    /// Under `group`, each open resource's two threads, by its number.
     routes: BTreeMap<u64, [u64; 2]>,
     /// Under `group`, each other kernel thread's line queue.
     peers: BTreeMap<u64, Lane<Lined>>,
@@ -803,6 +815,9 @@ impl Run {
             Lined::Route { resource, threads } => {
                 self.routes.insert(resource, threads);
             }
+            Lined::Unroute { resource } => {
+                self.routes.remove(&resource);
+            }
         }
     }
 
@@ -962,26 +977,44 @@ impl Run {
         for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
             at.store(n, Ordering::Release);
         }
+        s.routes.store(self.routes.len() as u64, Ordering::Release);
+        let me = self.k.thread;
+        let on_one = self.routes.get(&1).copied();
         // Under `group` the groups of resource 1 publish on the front's
         // stats, where the one thread's publish.
         let s = match &self.k.group {
-            Some(g) if self.routes.get(&1).is_some_and(|t| t.contains(&self.k.thread)) => &g.front,
+            Some(g) if on_one.is_some_and(|t| t.contains(&me)) => &g.front,
             Some(_) => s,
             None => s,
         };
-        let mut first = None;
-        for ((resource, group), v) in self.node.copies() {
-            if first.is_none_or(|f| f == resource) && group < 2 {
-                first = Some(resource);
-                let g = usize::from(group);
-                s.leads[g].store(v.leads, Ordering::Release);
-                s.term[g].store(v.term, Ordering::Release);
-                s.commit[g].store(v.commit, Ordering::Release);
-                s.applied[g].store(v.applied, Ordering::Release);
+        let publish = |group: u16, v: &kernel::CopyView| {
+            let g = usize::from(group);
+            s.leads[g].store(v.leads, Ordering::Release);
+            s.term[g].store(v.term, Ordering::Release);
+            s.commit[g].store(v.commit, Ordering::Release);
+            s.applied[g].store(v.applied, Ordering::Release);
+        };
+        if self.k.group.as_ref().is_some_and(|g| g.shared) {
+            // A shared thread holds groups of many resources, of which
+            // resource 1's alone are published (spec/SHARED.md pick 18).
+            for g in (0..2u16).filter(|&g| on_one.is_some_and(|t| t[usize::from(g)] == me)) {
+                if let Some(v) = self.node.copy(1, g) {
+                    publish(g, &v);
+                }
+            }
+        } else {
+            let mut first = None;
+            for ((resource, group), v) in self.node.copies() {
+                if first.is_none_or(|f| f == resource) && group < 2 {
+                    first = Some(resource);
+                    publish(group, &v);
+                }
             }
         }
+        if self.k.meter.is_none() {
+            return;
+        }
         let mut records = 0;
-        let me = self.k.thread;
         let held: Vec<(u64, u16)> = if self.k.group.is_some() {
             self.routes
                 .iter()
@@ -1209,7 +1242,12 @@ impl Run {
                 }
             }
             HandTo::Others { resource, group } => {
+                // The thread of the resource's other group stepped the same
+                // for itself; a shared one holds other resources' groups
+                // too, so it is told (spec/SHARED.md pick 8).
+                let shared = self.k.group.as_ref().is_some_and(|g| g.shared);
                 let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
+                let other = other.filter(|_| !shared);
                 for (&t, lane) in &self.peers {
                     if t != me && Some(t) != other {
                         let _ = lane.give(Lined::Hand(bytes.clone()));
