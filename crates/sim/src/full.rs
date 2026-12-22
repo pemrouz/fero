@@ -166,6 +166,9 @@ pub struct FullConfig {
     /// client's page 2.21, C9c's pick 9): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
+    /// The link queue cap of each kernel thread, when a server has several
+    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
+    pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
     /// one tick (`disk`).
@@ -200,6 +203,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -230,6 +234,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -291,6 +296,7 @@ impl FullConfig {
         ring_cap: 1 << 10,
         part_cap: 24,
         queue_cap: 12 << 10,
+        thread_queue_cap: 8256,
         frame_budget: 4 << 10,
         ..FullConfig::BASE
     };
@@ -326,13 +332,16 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `flow`'s dials as this configuration sets them; the past cap is
-    /// always `flow`'s own. A replay makes each Node with them.
+    /// `flow`'s dials as this configuration sets them under a setting; the
+    /// past cap is always `flow`'s own. A replay makes each Node with them.
     #[must_use]
-    pub const fn dials(&self) -> Dials {
+    pub const fn dials(&self, setting: Setting) -> Dials {
         Dials {
             ring_cap: self.ring_cap,
-            queue_cap: self.queue_cap,
+            queue_cap: match setting {
+                Setting::One => self.queue_cap,
+                Setting::Group => self.thread_queue_cap,
+            },
             part_cap: self.part_cap,
             frame_budget: self.frame_budget,
             past_cap: kernel::flow::PAST_CAP,
@@ -755,7 +764,7 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: cfg.dials(),
+            dials: cfg.dials(Setting::One),
             plant: None,
             setting: Setting::One,
             next_setting: Setting::One,
@@ -859,7 +868,8 @@ impl FullWorld {
         self.servers[ix(server)].threads.get(ix(thread)).map(|t| &t.node)
     }
 
-    /// How a server lays its groups on kernel threads, in the seeds to come
+    /// How a server lays its groups on kernel threads, in the seeds to come,
+    /// with the configuration's queue cap for it
     /// (spec/SHELL.md 2.15, as built at HT3, pick 1).
     pub fn set_threads(&mut self, setting: Setting) {
         self.next_setting = setting;
@@ -877,6 +887,7 @@ impl FullWorld {
         crate::num::len32(&self.servers[ix(server)].lives[ix(life - 1)])
     }
 
+        self.dials.queue_cap = self.cfg.dials(setting).queue_cap;
     /// The groups a kernel thread of a life held, in the order they opened.
     #[must_use]
     pub fn groups(&self, server: u32, life: u32, thread: u32) -> &[Group] {

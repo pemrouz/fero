@@ -268,7 +268,7 @@ mod tests {
 
     fn opts(cfg: FullConfig, seed: u64, server: u32) -> Opts {
         let setting = Setting::Group;
-        Opts { servers: cfg.servers, seed, server, every: 1, dials: cfg.dials(), plant: None, setting }
+        Opts { servers: cfg.servers, seed, server, every: 1, dials: cfg.dials(setting), plant: None, setting }
     }
 
     /// Under `group`, every thread's tape of every life reads, names the

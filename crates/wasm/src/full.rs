@@ -61,7 +61,8 @@
 //!   calm ticks, for the seeds begun after. Since the client's C9c,
 //!   `full_flow_dial(config, which) -> bytes`: a configuration's `flow` dial, 0
 //!   the ring cap, 1 the part cap, 2 the link queue cap, 3 the frame
-//!   budget.
+//!   budget. Since HT3 under the setting of `full_threads`, which the queue
+//!   cap follows (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
 //! - S4b's, for the seed under way: `full_reader_due(server, tick)` tells
 //!   `finish` what a driver in JavaScript did with a life's local readers:
 //!   the tick they fall due, or `0xffffffff` once made. `full_acked(len)`
@@ -704,7 +705,8 @@ pub extern "C" fn full_ring_cap(cap: u32) {
 pub extern "C" fn full_flow_dial(config: u32, which: u32) -> u32 {
     let k = usize::try_from(config).expect("a u32 fits a usize");
     let name = FullConfig::ALL.get(k).unwrap_or_else(|| panic!("full: no configuration of index {config}"));
-    let d = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration").dials();
+    let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
+    let d = cfg.dials(with(|f| f.threads));
     let n = match which {
         0 => d.ring_cap,
         1 => d.part_cap,
