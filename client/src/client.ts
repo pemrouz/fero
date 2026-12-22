@@ -69,6 +69,8 @@ export const NOT_NOW_MS = 50
  */
 export const QUEUE_MOST = 512
 export const QUEUE_BYTES = 2 ** 26
+/** Where the fault printer says an assignment's `set(fn)` ended refused (`fault.1`). */
+export const ASSIGNED = 'an assignment\'s set(fn)'
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -436,10 +438,11 @@ export class Client {
    * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
    * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
    * (pick 19); a session's number is taken here, and so is one for a stream given with no number
-   * (a server's run stream: the server page's 2.9, as built at S7b).
+   * (a server's run stream: the server page's 2.9, as built at S7b). `assign`: an assignment made
+   * it, so no one reads its handle.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number?: bigint }, told?: Told): unknown {
+    given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
@@ -451,7 +454,7 @@ export class Client {
       if (given !== undefined || told !== undefined || this.#line !== null) {
         return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
       }
-      return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts)
+      return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts, assign)
     }
     // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
@@ -524,9 +527,11 @@ export class Client {
    * `set(fn)` at issue (spec/SURFACE.md 5.10 picks 3 to 7; setfn.ts): its options and its key
    * checked here, a FeroError when they refuse it; else its handle, and its first read. Each try
    * reads as `get({ version: true })` does, calls `fn` and writes through `write`, guarded by
-   * what it read, so a write of it is checked and counted as a set's.
+   * what it read, so a write of it is checked and counted as a set's. An assignment's has no
+   * reader, so what ends it refused goes to the fault printer instead (`fault.1`).
    */
-  #setFn(res: Resource, holder: Holder | null, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
+  #setFn(res: Resource, holder: Holder | null, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown,
+    assign: boolean): Handle<unknown> | FeroError {
     const name = res.name
     const bad = setFnOpts(name, opts, steps.length > depthOf(name))
     if (bad !== null) return bad
@@ -562,7 +567,7 @@ export class Client {
         return w instanceof FeroError ? w : null
       },
       over: () => { this.#setFns-- },
-    }, handle)
+    }, handle, assign ? (e) => { this.#net.print(ASSIGNED, e) } : null)
     return handle
   }
 

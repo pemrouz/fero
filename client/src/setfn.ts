@@ -65,10 +65,11 @@ const currentOf = (e: FeroError): Parts | null => {
 
 /**
  * Runs one `set(fn)` of `key` to its end on `handle`: its tries, each a read, a call of `fn` and
- * a write. `field`: the key names a field of its row.
+ * a write. `field`: the key names a field of its row. `said`, for an assignment's, whose handle
+ * no one reads: takes what ends it refused, a throw from `fn` among them.
  */
 export const runSetFn = (resource: string, key: readonly string[], field: boolean, fn: (now: unknown) => unknown,
-  host: SetFnHost, handle: Handle<unknown>): void => {
+  host: SetFnHost, handle: Handle<unknown>, said: ((e: unknown) => void) | null = null): void => {
   // Off, the first conflict gives up.
   const most = rule('write-surface.7', () => TRIES, 1)
   // A field is guarded by its own absence; off, by its row's version, as a row is.
@@ -78,6 +79,9 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     if (handle.settled) return
     host.over()
     handle.end(ok, value)
+    // An assignment's set(fn) has no reader: its fn's throw, or the refusal that ends it, is one
+    // line of the fault printer (`fault.1`). Off, it is lost.
+    if (!ok && said !== null) rule('fault.1', () => { said(value) })
   }
   const readNow = (): void => {
     if (handle.settled) return

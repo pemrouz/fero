@@ -372,3 +372,36 @@ test('F7: a throw from fn rejects with it; fn giving a function is bad-arg; an a
   await answer(s, writes(s)[0]!, { code: 0, version: { epoch: 0, seq: 7 } })
   await settle()
 })
+
+test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and the refusal that ends it, each go to the fault printer; a verb\'s go to its handle alone (fault.1)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const data = f.data as Any
+  const boom = new Error('boom')
+  data[K] = () => { throw boom }
+  await settle()
+  assert.deepEqual(s.printed, [boom], 'the throw, printed')
+  // A field that holds a value ends it bad-arg, before fn is called.
+  data[K].n = () => 2
+  await settle()
+  assert.equal(s.printed.length, 2)
+  const e = s.printed[1]
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'bad-arg', 'the refusal, printed')
+  // Giving up after 8 conflicts is printed once, at the end.
+  data[K] = (now: { n: number }) => ({ n: now.n + 1 })
+  for (let i = 1; i <= TRIES; i++) {
+    await settle()
+    await answer(s, writes(s)[i - 1]!, { code: CONFLICT, current: at(s.put({ [K]: { n: i } })) })
+  }
+  await settle()
+  assert.equal(s.printed.length, 3)
+  assert.equal((s.printed[2] as FeroError).code, 'conflict')
+  // A verb's handle is the app's to read: nothing is printed for it.
+  const h = f.set([K], () => { throw boom })
+  assert.equal(await fails(h), boom)
+  data[K] = () => undefined
+  await settle()
+  assert.equal(s.printed.length, 3, 'nothing more printed')
+  assert.equal(writes(s).length, TRIES)
+})
