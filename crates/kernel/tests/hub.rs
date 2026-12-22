@@ -2,7 +2,7 @@
 //! the threads' gathers in pick 16's order (row 12's merge half), the take
 //! over the merged list, the router and the splits of a call.
 
-use kernel::hub::{self, merge, split_read, tag, tagged, Calls, Gathered, List, Routed, Router, FRONT};
+use kernel::hub::{self, merge, split_read, tag, tagged, Calls, Gathered, List, Routed, Router, Seat, Seats, FRONT};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{end_message, ANSWER, ASK, END, PING, SUB};
@@ -74,6 +74,17 @@ fn walk(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
 
 fn merged() -> (List, Calls) {
     merged_of(true)
+}
+
+/// The same as [`notices`], of the resource `id`.
+fn notices_of(items: &mut Vec<u8>, cuts: &mut Vec<u64>, id: [u8; 16], g: u16, entries: &[&[u8]]) {
+    let mut one = Vec::new();
+    let mut starts = Vec::new();
+    notices(&mut one, &mut starts, 7, g, entries);
+    one[5..21].copy_from_slice(&id);
+    let base = u64::try_from(items.len()).unwrap();
+    items.extend_from_slice(&one);
+    cuts.extend(starts.iter().map(|c| c + base));
 }
 
 /// The three gathers merged, group 0's root call among them when
@@ -160,6 +171,59 @@ fn row_12_the_merge_orders_two_resources_parts_by_number_then_group() {
         "answer-2-1",
     ];
     assert_eq!(got, want, "by kind, then resource number, then group");
+}
+
+/// S3 (spec/SHARED.md section 4): two threads that each hold one group of
+/// each of two resources, crossed. Each resource's notices lie side by
+/// side, group 0's first, each entry's start carried along, though no
+/// thread's part holds both. Red with kinds 7 and 8 laid out part by part.
+#[test]
+fn s3_a_resource_s_notices_lie_side_by_side_when_threads_hold_groups_of_two() {
+    let (mut a, mut ca) = (Vec::new(), Vec::new());
+    notices_of(&mut a, &mut ca, ID, 0, &[b"o0a", b"o0b"]);
+    notices_of(&mut a, &mut ca, OTHER_ID, 1, &[b"c1a"]);
+    a.extend_from_slice(&item(9, b"answer-a"));
+    let (mut b, mut cb) = (Vec::new(), Vec::new());
+    notices_of(&mut b, &mut cb, ID, 1, &[b"o1a"]);
+    notices_of(&mut b, &mut cb, OTHER_ID, 0, &[b"c0a", b"c0b"]);
+    b.extend_from_slice(&item(9, b"answer-b"));
+    let mut parts = [
+        Gathered { thread: 2, from: Some((1, 1)), items: &b, cuts: &cb },
+        Gathered { thread: 1, from: Some((1, 0)), items: &a, cuts: &ca },
+    ];
+    let mut list = List::default();
+    merge(&mut parts, &mut list, &mut Calls::new());
+    let got: Vec<(u8, u8, u8)> =
+        walk(&list.items).iter().filter(|(k, _)| *k == 7).map(|(k, b)| (*k, b[0], b[16])).collect();
+    assert_eq!(got, [(7, 3, 0), (7, 3, 1), (7, 4, 0), (7, 4, 1)], "resource by resource, group by group");
+    let entries: Vec<&[u8]> = list
+        .cuts
+        .iter()
+        .map(|&c| {
+            let at = usize::try_from(c).unwrap();
+            &list.items[at..at + 3]
+        })
+        .collect();
+    let want: [&[u8]; 6] = [b"o0a", b"o0b", b"o1a", b"c0a", b"c0b", b"c1a"];
+    assert_eq!(entries, want, "each entry's start, rising with the items");
+}
+
+/// S4 (spec/SHARED.md section 4): a thread that holds groups of two
+/// resources gives a root call of each. The hub keeps each under the
+/// resource its own `ASK` names, so a close of one leaves the other's end
+/// its way. Red with a call's resource read from the part it came in.
+#[test]
+fn s4_a_close_leaves_the_root_calls_of_the_thread_s_other_resource() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    r.open(2, OTHER_ID, "carts", [3, 4]);
+    let items = [call_item(1, &call_ask(5, "orders", None)), call_item(1, &call_ask(6, "carts", None))].concat();
+    let mut parts = [Gathered { thread: 3, from: Some((1, 0)), items: &items, cuts: &[] }];
+    r.merge(&mut parts, &mut List::default());
+    r.close(1);
+    let mut to = |ask| r.split_hand_in(&root_end(1, ask)).keys().copied().collect::<Vec<_>>();
+    assert_eq!(to(6), [3], "`carts`' call still ends on its thread");
+    assert_eq!(to(5), [FRONT], "`orders`' went with its close");
 }
 
 #[test]
@@ -495,4 +559,119 @@ fn an_answer_goes_by_its_tag_only_on_a_member_link_to_a_thread_the_table_names()
     r.open(2, ID, "orders", [3, 4]);
     r.down(2);
     assert_eq!(r.route(2, ANSWER, 0, &answer(tag(4, 1))), Routed::To(FRONT));
+}
+
+/// The open groups each thread holds, the app's and the system's, from the
+/// names open and their seats, counted apart from the placer.
+fn counted(threads: u64, open: &[(String, [u64; 2])]) -> Vec<[u64; 2]> {
+    let mut held = vec![[0, 0]; usize::try_from(threads).unwrap()];
+    for (name, seats) in open {
+        for t in seats {
+            held[usize::try_from(*t - 1).unwrap()][usize::from(name.starts_with('#'))] += 1;
+        }
+    }
+    held
+}
+
+/// S1 (spec/SHARED.md 4), only opens: whatever the limit and the names, no
+/// resource has both groups on one thread, no more threads are made than
+/// the limit, each is said to be made once and in order, and the counts of
+/// each kind differ by at most one between threads. Red with group 1
+/// allowed on group 0's thread.
+#[test]
+fn s1_groups_are_spread_evenly_and_never_two_of_one_resource_together() {
+    for most in 2..=9u64 {
+        for seed in 0..200u64 {
+            let mut seats = Seats::new(Some(most));
+            let mut open: Vec<(String, [u64; 2])> = Vec::new();
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            for n in 0..40u64 {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                let name = if x.is_multiple_of(5) { format!("#s{n}") } else { format!("r{n}") };
+                let made = seats.made();
+                let Seat { threads, made: new } = seats.open(n, &name);
+                assert_ne!(threads[0], threads[1], "{name} at T = {most}");
+                let news = new.iter().filter(|&&m| m).count();
+                assert_eq!(seats.made(), made + u64::try_from(news).unwrap());
+                let mut next = made;
+                for (t, m) in threads.iter().zip(new) {
+                    next += u64::from(m);
+                    assert!((1..=most).contains(t) && (!m || *t == next), "{name} on {t}, made {m}, at T = {most}");
+                }
+                open.push((name, threads));
+                assert_eq!(seats.made(), most.min(2 * (n + 1)), "a new thread while there are fewer than T");
+                let held = counted(seats.made(), &open);
+                for kind in 0..2 {
+                    let (low, high) = (held.iter().map(|h| h[kind]).min(), held.iter().map(|h| h[kind]).max());
+                    assert!(high.unwrap() - low.unwrap() <= 1, "kind {kind} at T = {most}: {held:?}");
+                }
+                for (t, h) in (1u64..).zip(&held) {
+                    assert_eq!(seats.held(t), h[0] + h[1]);
+                }
+            }
+        }
+    }
+}
+
+/// S1, closes and reopens: a reopen goes back to its two threads whatever
+/// came and went between, and makes none; a closed resource counts for
+/// nothing, so the next one goes where it left room; and the same opens
+/// and closes give the same threads. Red with a close that keeps its
+/// count, with a reopen seated again, and with the homes not weighed.
+#[test]
+fn s1_a_reopen_goes_back_and_a_closed_group_leaves_its_room() {
+    let mut seats = Seats::new(Some(4));
+    assert_eq!(seats.open(1, "#sessions"), Seat { threads: [1, 2], made: [true, true] });
+    assert_eq!(seats.open(2, "a"), Seat { threads: [3, 4], made: [true, true] });
+    // The threads with no app's group, though each has as many groups; its
+    // home goes to 2, since 1 has a group 0.
+    assert_eq!(seats.open(3, "b"), Seat { threads: [2, 1], made: [false, false] });
+    // All level by kind; 3 and 4 hold fewer in all, and 4 has no group 0.
+    assert_eq!(seats.open(4, "c"), Seat { threads: [4, 3], made: [false, false] });
+    seats.close(3);
+    assert_eq!([seats.held(1), seats.held(2)], [1, 1], "#sessions' two");
+    // b's room.
+    assert_eq!(seats.open(5, "d"), Seat { threads: [2, 1], made: [false, false] });
+    seats.close(2);
+    // Seated again it would go to 3 and 4, which hold fewer.
+    assert_eq!(seats.open(3, "b"), Seat { threads: [2, 1], made: [false, false] }, "back where it was");
+    assert_eq!(seats.open(2, "a"), Seat { threads: [3, 4], made: [false, false] });
+    seats.close(99);
+    assert_eq!((1..=4).map(|t| seats.held(t)).collect::<Vec<_>>(), [3, 3, 2, 2]);
+    assert_eq!(seats.held(FRONT), 0);
+}
+
+/// S1, the kinds apart: an app's resource goes where the fewest apps'
+/// groups are, though the system's there make more groups in all. Red with
+/// the fewest of all groups weighed first.
+#[test]
+fn s1_an_app_s_group_does_not_avoid_the_system_s() {
+    let mut seats = Seats::new(Some(4));
+    seats.open(1, "a");
+    seats.open(2, "b");
+    assert_eq!(seats.open(3, "#s").threads, [2, 1]);
+    assert_eq!(seats.open(4, "#t").threads, [4, 3]);
+    seats.close(2);
+    assert_eq!(seats.open(5, "#u").threads, [3, 4]);
+    seats.close(3);
+    // Threads 1 and 2 hold `a` alone, 3 and 4 hold two of the system's.
+    assert_eq!((1..=4).map(|t| seats.held(t)).collect::<Vec<_>>(), [1, 1, 2, 2]);
+    assert_eq!(seats.open(6, "c").threads, [3, 4]);
+}
+
+/// S1, no limit: each group's first open makes its thread, group 0's then
+/// group 1's, and a reopen makes none: `group` (spec/SHELL.md 2.15).
+#[test]
+fn s1_with_no_limit_each_group_has_a_thread_of_its_own() {
+    let mut seats = Seats::new(None);
+    for k in 0..100u64 {
+        let name = format!("r{k}");
+        let seat = Seat { threads: [2 * k + 1, 2 * k + 2], made: [true, true] };
+        assert_eq!(seats.open(k, &name), seat);
+        seats.close(k);
+        assert_eq!(seats.open(100 + k, &name), Seat { made: [false, false], ..seat });
+    }
+    assert_eq!(seats.made(), 200);
 }

@@ -53,6 +53,7 @@ use kernel::{HandTo, LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
 use wire::tape::Hand;
 
+use crate::boot::Piece;
 use crate::clock;
 use crate::journal::{Buffer, Mark, Said, Stop};
 use crate::lease::Toucher;
@@ -235,6 +236,9 @@ pub enum Lined {
         resource: u64,
         /// Group 0's thread and group 1's.
         threads: [u64; 2],
+        /// Whether its name is the first the life opened: its state is
+        /// published (spec/SHARED.md pick 30).
+        first: bool,
     },
     /// A closed resource out of the table, behind its form 10's close
     /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 5
@@ -275,6 +279,9 @@ pub struct Grouped {
     pub front: Arc<Stats>,
     /// The other threads' line queues when this one was made, by number.
     pub peers: Vec<(u64, Lane<Lined>)>,
+    /// Whether groups share the threads (spec/SHARED.md): the thread of a
+    /// resource's other group may hold more than that group.
+    pub shared: bool,
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
@@ -365,6 +372,11 @@ pub struct Stats {
     pub restores: AtomicU64,
     /// Restores held until the durable mark reaches their last row.
     pub held: AtomicU64,
+    /// The most pieces of restores stepped one after another with something
+    /// else waiting (spec/SHARED.md pick 28, the pin under `shared`: 1).
+    pub pieces: AtomicU64,
+    /// Parks with a piece of a restore still to step (the pin: 0).
+    pub owed: AtomicU64,
     /// The most steps a line call waited, from its post to its own step.
     pub call_wait: AtomicU64,
     /// Read-backs asked.
@@ -379,9 +391,9 @@ pub struct Stats {
     pub commit: [AtomicU64; 2],
     /// Each group's applied index.
     pub applied: [AtomicU64; 2],
-    /// The change records this thread's groups applied, as the last tick
-    /// saw them (`Group::records`; spec/SHELL.md 2.15, as built at HT4,
-    /// pick 15), with the meter on; 0 with it off.
+    /// With the meter on, the change records this thread's open groups
+    /// applied, as the last tick saw them (`Group::records`; spec/SHELL.md
+    /// 2.15, as built at HT4, pick 15).
     pub records: AtomicU64,
     /// Ticks stepped.
     pub ticks: AtomicU64,
@@ -515,8 +527,19 @@ struct Run {
     /// The stream's durable mark, a chain number: the reader reads to it
     /// (spec/SHELL.md 2.15, as built at HT2, pick 3).
     chain: u64,
-    /// Restores waiting for the mark to reach their last.
-    held: VecDeque<Restore>,
+    /// This thread's own number of the last row it handed the journal.
+    handed: u64,
+    /// Restores waiting for the mark, each with the last row handed out
+    /// when it was asked: every row of its group is at or before that one.
+    held: VecDeque<(u64, Restore)>,
+    /// The pieces of the restores read and not yet stepped, in order.
+    pieces: VecDeque<Piece>,
+    /// How many were stepped since the last other input.
+    stepped: u64,
+    /// Under `shared`: until when the other inputs have their share of the
+    /// thread after the last piece, in steady nanoseconds
+    /// (spec/SHARED.md pick 28).
+    share: u64,
     /// Items taken from every queue in.
     taken: u64,
     /// When the next tick is due, in steady nanoseconds.
@@ -552,8 +575,10 @@ struct Run {
     /// With the meter on: the entries Node applied, of every group it
     /// holds, after the last step.
     applied: u64,
-    /// Under `group`, each resource's two threads, by its number.
+    /// Under `group`, each open resource's two threads, by its number.
     routes: BTreeMap<u64, [u64; 2]>,
+    /// The number the life's first resource has, at its last open.
+    first: u64,
     /// Under `group`, each other kernel thread's line queue.
     peers: BTreeMap<u64, Lane<Lined>>,
     /// Under `one`, each resource number an open answered.
@@ -621,7 +646,11 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         out: NodeOut::default(),
         mark,
         chain,
+        handed: mark,
         held: VecDeque::new(),
+        pieces: VecDeque::new(),
+        stepped: 0,
+        share: 0,
         taken: 0,
         tick_at: 0,
         touched: clock::steady_ns(),
@@ -638,6 +667,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         marks,
         applied: 0,
         routes: BTreeMap::new(),
+        first: 1,
         peers: BTreeMap::new(),
         opened: Vec::new(),
     };
@@ -683,6 +713,7 @@ impl Run {
                 return;
             }
             self.k.stats.passes.fetch_add(1, Ordering::Relaxed);
+            self.stepped = 0;
             if let Some(m) = &self.k.meter {
                 meter::add(&m.passes, 1);
             }
@@ -702,7 +733,11 @@ impl Run {
                 }
                 busy = true;
                 n += 1;
+                self.stepped = 0;
                 self.line();
+                if !self.pieces.is_empty() && clock::steady_ns() >= self.share {
+                    self.piece();
+                }
             }
             // Work, not a tick alone, lets the next idle spin.
             self.worked |= busy;
@@ -715,7 +750,9 @@ impl Run {
     }
 
     /// Step 1: everything the returns hold, the line looked at after each
-    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many).
+    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many); under
+    /// `shared`, of the restores' pieces the next one alone
+    /// ([`Run::piece`]).
     fn returns(&mut self) -> bool {
         let mut any = false;
         while let Some(s) = self.take(|k| k.said.try_recv()) {
@@ -733,12 +770,7 @@ impl Run {
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
             match a {
-                ReadAnswer::Restore(_, pieces) => {
-                    for p in &pieces {
-                        let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
-                        self.step(Input::Read, input);
-                    }
-                }
+                ReadAnswer::Restore(_, pieces) => self.pieces.extend(pieces),
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
                         .entries
@@ -752,6 +784,12 @@ impl Run {
                 ReadAnswer::Failed(r) => self.halt(Halt::Refused(r)),
             }
             self.line();
+        }
+        while self.piece() {
+            any = true;
+            if self.k.group.as_ref().is_some_and(|g| g.shared) {
+                break;
+            }
         }
         while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
             any = true;
@@ -768,6 +806,20 @@ impl Run {
         any
     }
 
+    /// The next piece of a restore, if one waits. Under `shared` the other
+    /// inputs then have the thread for as long as it took, so a large
+    /// resource that opens and the groups beside it each get about half
+    /// (spec/SHARED.md pick 28).
+    fn piece(&mut self) -> bool {
+        let Some(p) = self.pieces.pop_front() else { return false };
+        let from = clock::steady_ns();
+        self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+        self.line();
+        let to = clock::steady_ns();
+        self.share = to + to.saturating_sub(from);
+        true
+    }
+
     /// A durable mark, `m` this thread's own number: Node hears it, and the
     /// restores it covers go to the reader, which reads to the stream's
     /// mark (`self.chain`, which [`take_mark`] raised).
@@ -778,8 +830,8 @@ impl Run {
         self.mark = m;
         self.k.stats.mark.store(m, Ordering::Release);
         self.step(Input::Mark, NodeIn::Durable { chain: m });
-        while self.held.front().is_some_and(|r| r.last <= self.mark) {
-            if let Some(r) = self.held.pop_front() {
+        while self.held.front().is_some_and(|h| h.0 <= self.mark) {
+            if let Some((_, r)) = self.held.pop_front() {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             }
@@ -837,9 +889,12 @@ impl Run {
             Lined::Peer { thread, lane } => {
                 self.peers.insert(thread, lane);
             }
-            Lined::Route { resource, threads } => {
+            Lined::Route { resource, threads, first } => {
                 self.routes.insert(resource, threads);
                 self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
+                if first {
+                    self.first = resource;
+                }
             }
             Lined::Unroute { resource } => {
                 self.routes.remove(&resource);
@@ -1022,22 +1077,37 @@ impl Run {
         for (at, n) in s.flow.iter().zip([c.batches, c.parts, c.walks]) {
             at.store(n, Ordering::Release);
         }
-        // Under `group` the groups of resource 1 publish on the front's
+        let me = self.k.thread;
+        let on_one = self.routes.get(&self.first).copied();
+        // Under `group` the groups of the first resource publish on the front's
         // stats, where the one thread's publish.
         let s = match &self.k.group {
-            Some(g) if self.routes.get(&1).is_some_and(|t| t.contains(&self.k.thread)) => &g.front,
+            Some(g) if on_one.is_some_and(|t| t.contains(&me)) => &g.front,
             Some(_) => s,
             None => s,
         };
-        let mut first = None;
-        for ((resource, group), v) in self.node.copies() {
-            if first.is_none_or(|f| f == resource) && group < 2 {
-                first = Some(resource);
-                let g = usize::from(group);
-                s.leads[g].store(v.leads, Ordering::Release);
-                s.term[g].store(v.term, Ordering::Release);
-                s.commit[g].store(v.commit, Ordering::Release);
-                s.applied[g].store(v.applied, Ordering::Release);
+        let publish = |group: u16, v: &kernel::CopyView| {
+            let g = usize::from(group);
+            s.leads[g].store(v.leads, Ordering::Release);
+            s.term[g].store(v.term, Ordering::Release);
+            s.commit[g].store(v.commit, Ordering::Release);
+            s.applied[g].store(v.applied, Ordering::Release);
+        };
+        if self.k.group.as_ref().is_some_and(|g| g.shared) {
+            // A shared thread holds groups of many resources, of which
+            // the first one's alone are published (spec/SHARED.md pick 18).
+            for g in (0..2u16).filter(|&g| on_one.is_some_and(|t| t[usize::from(g)] == me)) {
+                if let Some(v) = self.node.copy(self.first, g) {
+                    publish(g, &v);
+                }
+            }
+        } else {
+            let mut first = None;
+            for ((resource, group), v) in self.node.copies() {
+                if first.is_none_or(|f| f == resource) && group < 2 {
+                    first = Some(resource);
+                    publish(group, &v);
+                }
             }
         }
         // Read by the meter's line alone: with the meter off, not summed
@@ -1047,7 +1117,6 @@ impl Run {
         if self.k.meter.is_none() {
             return;
         }
-        let me = self.k.thread;
         let node = &self.node;
         let records = |held: &mut dyn Iterator<Item = (u64, u16)>| -> u64 {
             held.filter_map(|(r, g)| node.group(r, g)).map(|(group, _)| group.records()).sum()
@@ -1068,6 +1137,10 @@ impl Run {
     /// One step, then its effects; `kind` is its input as the split
     /// keeps it.
     fn step(&mut self, kind: Input, input: NodeIn<'_>) {
+        if matches!(input, NodeIn::Boot { .. }) {
+            self.stepped += 1;
+            self.k.stats.pieces.fetch_max(self.stepped, Ordering::Relaxed);
+        }
         self.guarded(kind, |node, tape, out| node.step(input, tape, out));
     }
 
@@ -1195,6 +1268,7 @@ impl Run {
         let mut gone = self.k.writer.after(&mut self.k.tape.buf).is_err();
         if !self.out.rows.is_empty() || self.out.flush {
             let rows = std::mem::take(&mut self.out.rows);
+            self.handed = rows.last().map_or(self.handed, |r| r.chain);
             if self.k.early {
                 if let Some(last) = rows.last() {
                     self.planted = self.planted.max(last.chain);
@@ -1223,7 +1297,7 @@ impl Run {
         let restores = std::mem::take(&mut self.out.restores);
         for r in restores {
             self.k.stats.restores.fetch_add(1, Ordering::Relaxed);
-            if r.last <= self.mark {
+            if self.handed <= self.mark {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             } else {
@@ -1232,7 +1306,7 @@ impl Run {
                 let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
-                self.held.push_back(r);
+                self.held.push_back((self.handed, r));
             }
         }
         if !self.out.hands.is_empty() {
@@ -1267,7 +1341,12 @@ impl Run {
                 }
             }
             HandTo::Others { resource, group } => {
+                // The thread of the resource's other group stepped the same
+                // for itself; a shared one holds other resources' groups
+                // too, so it is told (spec/SHARED.md pick 8).
+                let shared = self.k.group.as_ref().is_some_and(|g| g.shared);
                 let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
+                let other = other.filter(|_| !shared);
                 for (&t, lane) in &self.peers {
                     if t != me && Some(t) != other {
                         let _ = lane.give(Lined::Hand(bytes.clone()));
@@ -1388,6 +1467,7 @@ impl Run {
         let ns = self.tick_at.saturating_sub(now).max(1);
         self.worked = false;
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
+        self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
         if let Some(m) = self.marks.as_mut() {
             m.park = (now, clock::steady_ns());

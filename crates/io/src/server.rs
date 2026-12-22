@@ -114,7 +114,8 @@ pub struct Opts {
     /// goes. `None` in the product.
     pub meter: Option<Arc<Meter>>,
     /// Where the groups run (spec/SHELL.md 2.15, as built at HT4, pick 1):
-    /// `one` kernel thread, or a kernel thread a group beside the front.
+    /// `one` kernel thread, or a kernel thread a group beside the front, or
+    /// at most T that the groups share (spec/SHARED.md).
     pub threads: Threads,
 }
 
@@ -123,6 +124,10 @@ impl std::fmt::Debug for Opts {
         f.debug_struct("Opts").field("hosts", &self.hosts).field("me", &self.me).finish_non_exhaustive()
     }
 }
+
+/// The most a restore's piece holds, in bytes of rows, when groups share
+/// the kernel threads (spec/SHARED.md picks 11 and 22).
+pub const SHARED_PIECE: u64 = 64 << 10;
 
 /// The Node a server runs: made from the life's record, `node-<E>`, as it
 /// was written, so the two cannot differ. The kernel thread's closure is
@@ -257,13 +262,20 @@ impl Server {
     /// `group-tainted`, `dir-version`), or, for the disk's or the system's
     /// error, `config` with the system's words.
     pub fn start(o: Opts) -> Result<Server, Error> {
+        if o.threads.most().is_some_and(|t| t < 2) {
+            let why = "at least 2 kernel threads share the groups: a resource's two are never on one";
+            return Err(Error::Refused(crate::Refused::config(why.into())));
+        }
+        // A piece of a restore is one step, which a shared thread's other
+        // groups wait behind (spec/SHARED.md pick 11).
+        let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
         let peer = cluster.mine().peer;
         let dopts = dir::Opts { project: o.project.clone(), peer, dials: o.lease };
         let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost)?;
         let (life, retired) = (opened.life, opened.retired);
-        let booted = match boot::boot(&retired, life.member(), o.journal.piece) {
+        let booted = match boot::boot(&retired, life.member(), piece) {
             Ok(b) => b,
             Err(BootError::Refused(r)) => return Err(Error::Refused(r.named())),
             Err(BootError::Disk(e)) => return Err(e.into()),
@@ -277,7 +289,7 @@ impl Server {
         }
         let jport = journal.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the journal's port"))?;
         let said = journal.said_port().ok_or_else(|| std::io::Error::other("the journal's marks"))?;
-        let reader = JournalReader::new(retired, &booted, life.files(), o.journal.piece);
+        let reader = JournalReader::new(retired, &booted, life.files(), piece);
         drop(booted);
         let mut reader = ReaderThread::start(reader, bell.clone())?;
         let reads = reader.port(o.run.outbox).ok_or_else(|| std::io::Error::other("the reader's port"))?;
@@ -286,7 +298,7 @@ impl Server {
         // The life's key for its key indexes, apart from the seed, which a
         // peer may learn (kernel DESIGN 2.2, "The key index's hash, keyed").
         let key = clock::random16()?;
-        let grouped = o.threads == Threads::Group;
+        let grouped = o.threads != Threads::One;
         let queue = o.links.queue;
         let (mtx, mrx) = mpsc::sync_channel(o.links.queue);
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
@@ -374,6 +386,7 @@ impl Server {
                 halting: Arc::clone(&halting),
                 front: Arc::clone(&stats),
                 peers: Vec::new(),
+                shared: o.threads.most().is_some(),
                 ticked,
                 downs: Some(front_downs),
             };
@@ -498,6 +511,16 @@ impl Server {
             links: self.links.as_ref().expect(bad),
         };
         hub.lock().unwrap_or_else(PoisonError::into_inner).call(env, call)
+    }
+
+    /// The kernel threads of open resource `number`'s groups 0 and 1: 0 for
+    /// both under `one`, and none for one the hub does not hold.
+    #[must_use]
+    pub fn seats(&self, number: u64) -> Option<[u64; 2]> {
+        match &self.hub {
+            Some(h) => h.lock().unwrap_or_else(PoisonError::into_inner).seats(number),
+            None => Some([0; 2]),
+        }
     }
 
     fn stash(&self) -> MutexGuard<'_, Option<Answer>> {
@@ -906,7 +929,7 @@ pub struct Turn {
 /// link, then the whole `ASK`): its end with an undefined value, and one
 /// write, of `[partition, "called"]` to the call's number, in the group its
 /// partition's slot names; a root call ends with group "none" and no write.
-fn hand_call(item: &[u8], out: &mut Vec<u8>) {
+pub fn hand_call(item: &[u8], out: &mut Vec<u8>) {
     let bad = "io: a call taken that does not read (SHAPES 10.3 kind 2)";
     let mut r = wire::Reader::new(item);
     let link = r.u32().expect(bad);

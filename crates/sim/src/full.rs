@@ -340,7 +340,7 @@ impl FullConfig {
             ring_cap: self.ring_cap,
             queue_cap: match setting {
                 Setting::One => self.queue_cap,
-                Setting::Group => self.thread_queue_cap,
+                Setting::Group | Setting::Shared(_) => self.thread_queue_cap,
             },
             part_cap: self.part_cap,
             frame_budget: self.frame_budget,
@@ -1379,8 +1379,24 @@ impl FullWorld {
         self.store[k].wrote(&o.rows);
         for r in o.restores.drain(..) {
             // The chain number the mark must reach: the own row's named,
-            // or the last row the lives before left, for own row 0.
-            let upto = if r.last < track.first { first - 1 } else { track.chain(r.last).unwrap_or(u64::MAX) };
+            // or the last row the lives before left, for own row 0. A
+            // thread that holds other resources' groups names how many
+            // rows the group itself wrote, and the mark must reach the last
+            // row the thread wrote (spec/SHARED.md pick 9).
+            let upto = if let Setting::Shared(_) = self.setting {
+                let of = Group { resource: r.resource, group: r.group.unwrap_or(u16::MAX) };
+                let its = |c: &&u64| self.journals[k].node_row(**c).is_some_and(|row| row.group == of);
+                let wrote = track.chains.iter().filter(its).fold(0, |n, _| n + 1);
+                if r.last == wrote {
+                    track.chains.last().copied().unwrap_or(first - 1)
+                } else {
+                    u64::MAX
+                }
+            } else if r.last < track.first {
+                first - 1
+            } else {
+                track.chain(r.last).unwrap_or(u64::MAX)
+            };
             assert!(upto < u64::MAX, "monitor: journal: server {server} thread {thread} asks a restore past its rows");
             self.store[k].restore(thread, upto, r);
         }

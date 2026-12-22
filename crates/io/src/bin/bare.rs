@@ -76,15 +76,23 @@
 //! 5.5, "The dials: the picks"): `threads=<n>`, the link threads, 1, 2
 //! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
 //! `Ready` hands out; any other name or value stops it with status 2;
-//! `FERO_BARE_THREADS=one|group` (spec/SHELL.md 2.15, as built at HT4,
-//! pick 1), where the groups run, `group` when unset: a kernel thread a
-//! group beside the front, or every group on one; any other value stops
-//! it with status 2. Under `group` the meter prints a line a kernel
-//! thread, `meter thread=<k> group=<g> at=<ns> ...`, each with its own
-//! counts and `records=<n>`, the change records its groups applied, the
-//! journal's counts and the applied indexes and commits on the front's
-//! (thread 0's) alone; under `one` the one line ends `records=<n>` before
-//! them. The stop line's counts are summed over the kernel threads.
+//! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15, as built at
+//! HT4, pick 1; spec/SHARED.md picks 24 and 32), where the groups run,
+//! `shared` when unset: every group on one kernel thread, a thread a group
+//! beside the front, or at most `FERO_BARE_CORES=<T>` threads that the
+//! groups share beside the front, one a processor this process may use
+//! when unset; any other value, a T under 2, or a T with `one` or `group`
+//! stops it with status 2.
+//! `FERO_BARE_MORE=<name>[,<name>...]` opens those resources too, after
+//! the first, in that order, under any setting.
+//! Under `group` and `shared` it prints `seats <number> <k> <k>` once a
+//! resource is open, its number and its groups' two threads, and the meter
+//! prints a line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...`,
+//! each with its own counts and `records=<n>`, the change records its
+//! groups applied, the journal's counts and the applied indexes and
+//! commits on the front's (thread 0's) alone; under `one` the one line ends
+//! `records=<n>` before them. The stop line's counts are summed over the
+//! kernel threads.
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -221,10 +229,28 @@ mod linux {
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let meter = switch("FERO_BARE_METER").is_some().then(|| Arc::new(Meter::default()));
         let threads = match switch("FERO_BARE_THREADS").as_deref() {
-            None | Some("group") => tape::Threads::Group,
+            None | Some("shared") => tape::Threads::shared(),
+            Some("group") => tape::Threads::Group,
             Some("one") => tape::Threads::One,
             Some(v) => {
-                let _ = writeln!(io::stderr(), "bare: FERO_BARE_THREADS is `one` or `group`, not `{v}`");
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_THREADS is `one`, `group` or `shared`, not `{v}`");
+                std::process::exit(2)
+            }
+        };
+        let threads = match (switch("FERO_BARE_CORES"), threads) {
+            (None, t) => t,
+            (Some(v), tape::Threads::Shared(_)) => match v.parse() {
+                Ok(t @ 2..) => tape::Threads::Shared(t),
+                _ => {
+                    let _ = writeln!(io::stderr(), "bare: FERO_BARE_CORES is a number, 2 or more, not `{v}`");
+                    std::process::exit(2)
+                }
+            },
+            (Some(_), _) => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "bare: FERO_BARE_CORES is for shared threads, not FERO_BARE_THREADS=one or group"
+                );
                 std::process::exit(2)
             }
         };
@@ -308,7 +334,7 @@ mod linux {
         // thread is made at its open, so the view is taken again after it.
         let views = Arc::new(Mutex::new(s.views()));
         let seen = Arc::clone(&views);
-        let grouped = threads == tape::Threads::Group;
+        let grouped = threads != tape::Threads::One;
         thread::spawn(move || {
             // Read in small pieces, a line kept to its first 16 bytes, so
             // input with no line end costs no room.
@@ -354,6 +380,10 @@ mod linux {
             main.unpark();
         });
         let opened = s.call(Call::Open { name: resource, options: vec![8, 0] });
+        let mut numbers = vec![opened.line];
+        for name in switch("FERO_BARE_MORE").iter().flat_map(|v| v.split(',')) {
+            numbers.push(s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line);
+        }
         if let Ok(mut v) = views.lock() {
             *v = s.views();
         }
@@ -361,6 +391,11 @@ mod linux {
             // Call 7 on resource `opened.line`, whole rows: a count of 0
             // fields (kind 12 reads its count; an empty list does not read).
             let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: vec![0] });
+        }
+        for &n in numbers.iter().filter(|_| grouped) {
+            if let Some([home, other]) = s.seats(n) {
+                say(&format!("seats {n} {home} {other}"));
+            }
         }
         say(&format!("up {}", s.first_chain()));
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's

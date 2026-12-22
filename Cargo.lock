@@ -220,6 +220,7 @@ dependencies = [
 name = "sim-run"
 version = "0.0.0"
 dependencies = [
+ "flow",
  "rule",
  "sim",
 ]
@@ -246,6 +247,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 name = "wasm"
 version = "0.0.0"
 dependencies = [
+ "flow",
  "sim",
 ]
 

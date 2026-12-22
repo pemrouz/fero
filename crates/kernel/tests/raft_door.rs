@@ -1330,6 +1330,37 @@ fn d18_a_read_back_answered_in_parts_completes() {
     assert_eq!(t.node.kept(1, 0), Some((13, 12)), "caught up, the pin let go");
 }
 
+/// D18, between two Raft ticks: a read-back's answer that brings only the
+/// top part is asked on at the shell's next tick, with no Raft tick and no
+/// message from the voter in between. The floors look only at the copies
+/// that something stirred, and an answer stirs its copy. Red with the
+/// answer not noted.
+#[test]
+fn d18_the_rest_of_a_read_back_is_asked_at_the_next_tick() {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=6 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+    }
+    t.tick(ms + 1);
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 7, (1, 1)));
+    let mut asked = Vec::new();
+    // Every tick at one time: the first gives Raft its tick, the rest none.
+    t.tick(ms + 2);
+    while let Some(b) = t.out.backs.first().cloned() {
+        asked.push((b.first, b.last));
+        t.answer(&b, 3);
+        t.tick(ms + 2);
+    }
+    assert_eq!(asked, [(1, 7), (1, 5), (1, 3)]);
+}
+
 /// An `APPEND` from PEER in term 1 holding one entry, its batch `batch`.
 fn append_batch(batch: &[u8]) -> Vec<u8> {
     let mut m = Vec::new();

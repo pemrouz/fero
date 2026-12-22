@@ -323,6 +323,13 @@ impl Window {
         }
     }
 
+    /// Whether a switch `Listen` asked for waits for the next take, for
+    /// Node's own check that a gather missed no group.
+    #[cfg(feature = "tally")]
+    pub(crate) fn asked(&self) -> bool {
+        self.next.is_some()
+    }
+
     /// Where a read as of the last take finds `p`'s row: the place as it
     /// is, unless the open window edited it or made it.
     pub(crate) fn then(&self, p: &Place) -> Then {

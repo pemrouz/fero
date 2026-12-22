@@ -79,7 +79,9 @@
 # goes to each server as FERO_BARE_THREADS, and each run checks, at each
 # stop, that every `node-<E>-<k>` file in its servers' dirs names that
 # setting, or ends FAIL; with no setting given it says what the files name
-# (a build whose files name none ran one kernel thread). PINS_BUILD names a
+# (a build whose files name none ran one kernel thread). PINS_THREADS=shared
+# runs a fixed set of threads the groups share (spec/SHARED.md), as many as
+# the server picks, or FERO_BARE_CORES when it is set. PINS_BUILD names a
 # folder `perf/pins/keep.sh` made: its `bare` runs in place of the tree's,
 # with the tree's `load` (not with `tls`). With the meter on, a server whose
 # kernel threads print a line each is read thread by thread, and the
@@ -135,8 +137,8 @@ fi
 kthreads=${PINS_THREADS:-}
 case $kthreads in
 '') unset FERO_BARE_THREADS ;;
-one | group) export FERO_BARE_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
-*) echo "FAIL pins: PINS_THREADS is one or group" && exit 2 ;;
+one | group | shared) export FERO_BARE_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
+*) echo "FAIL pins: PINS_THREADS is one, group or shared" && exit 2 ;;
 esac
 base=${PINS_DIR:-${TMPDIR:-/tmp}}
 mkdir -p "$base"

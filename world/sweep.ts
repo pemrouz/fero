@@ -8,7 +8,7 @@
 // lines; and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed)
 // and its reach lines summed over its shards, each count still at 0 named.
 //
-//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group] [--out <dir>] [--resume]
+//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group|shared2|shared3|shared4] [--out <dir>] [--resume]
 //       ends `ok sweep: <n> configurations, <m> seeds green`, or `FAIL sweep: ...`.
 //       `--out` is `target/world/sweep/` when none is named; `--threads` is the runner's
 //       (a kernel thread a group when none is named), and names each shard's files.

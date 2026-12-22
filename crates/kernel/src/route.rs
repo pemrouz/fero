@@ -107,6 +107,7 @@ impl Node {
     /// `shape-rule.2` and `shape-rule.3` (DESIGN 2.5, "How the judge reads
     /// the log end for `shape-rule.2`"): a handle to each, no byte copied.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
+        self.touch(number);
         let r = self.resources.get_mut(&number).expect(open);
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
@@ -213,8 +214,10 @@ impl Node {
             }
             // Under `Threads::Group`, an attempt of a session whose lapse is
             // coming is held, unjudged, until form 7 (`client-sessions.5`;
-            // spec/SHELL.md 2.15 item 3). Under `one` none is held.
-            if parts.is_some() && self.lapse.holds(a.stream) {
+            // spec/SHELL.md 2.15 item 3). Under `one` none is held. One on
+            // `#sessions` itself never is: a lapse is fed to every other
+            // resource's groups, and a thread may hold both (spec/SHARED.md).
+            if parts.is_some() && self.lapse.holds(a.stream) && !self.sessions.is(number) {
                 self.lapse.held.push((number, link, flags, body.to_vec()));
                 return;
             }
@@ -282,6 +285,7 @@ impl Node {
         // A call that does not fit what is left of the open batch waits for
         // the seal, and is stepped again (`links.4`).
         loop {
+            self.touch(number);
             let r = self.resources.get_mut(&number).expect("kernel: a resource routed to is open");
             r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g.step(
                 &mut r.chunks,
