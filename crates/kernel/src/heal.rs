@@ -29,6 +29,7 @@
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
 
+use alloc::collections::BinaryHeap;
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -1416,12 +1417,33 @@ pub struct Key {
     pub group: u16,
 }
 
-/// An ask the front holds: its group, its recent writes and its order.
+/// An ask the front holds: its group, its rank (its recent writes) and
+/// its order. The higher rank comes first, the earlier of equals.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
     key: Key,
-    writes: u64,
+    rank: u64,
     seq: u64,
+}
+
+impl PartialEq for Asked {
+    fn eq(&self, o: &Asked) -> bool {
+        self.seq == o.seq
+    }
+}
+
+impl Eq for Asked {}
+
+impl PartialOrd for Asked {
+    fn partial_cmp(&self, o: &Asked) -> Option<core::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+
+impl Ord for Asked {
+    fn cmp(&self, o: &Asked) -> core::cmp::Ordering {
+        self.rank.cmp(&o.rank).then(o.seq.cmp(&self.seq))
+    }
 }
 
 /// The front thread's count of the places this server's copies hold, at
@@ -1434,8 +1456,8 @@ pub struct Cap {
     most: u32,
     /// The places granted and not yet given back.
     held: Vec<Key>,
-    /// The asks not yet granted, in the order they came.
-    waiting: Vec<Asked>,
+    /// The asks not yet granted, the next grant on top.
+    waiting: BinaryHeap<Asked>,
     seq: u64,
 }
 
@@ -1443,13 +1465,16 @@ impl Cap {
     /// A count that holds no place, its cap `most`.
     #[must_use]
     pub fn new(most: u32) -> Cap {
-        Cap { most, held: Vec::new(), waiting: Vec::new(), seq: 0 }
+        Cap { most, held: Vec::new(), waiting: BinaryHeap::new(), seq: 0 }
     }
 
     /// A copy asks for a place, with its recent writes. An ask made twice
     /// is kept twice: each grant comes back as a return.
     pub fn ask(&mut self, key: Key, writes: u64) {
-        self.waiting.push(Asked { key, writes, seq: self.seq });
+        // `handback.3`: the busiest first, by recent writes, the earliest
+        // of equals. Off, every ask ranks the same: the earliest first.
+        let rank = rule!("handback.3", writes, off = 0);
+        self.waiting.push(Asked { key, rank, seq: self.seq });
         self.seq += 1;
     }
 
@@ -1473,17 +1498,7 @@ impl Cap {
         if self.waiting.is_empty() || !rule!("handback.3", self.held.len() < ix(self.most), off = true) {
             return None;
         }
-        let mut best = 0;
-        for (k, a) in self.waiting.iter().enumerate().skip(1) {
-            let b = &self.waiting[best];
-            // `handback.3`: the busiest first, by recent writes, the
-            // earliest of equals. Off, the earliest first.
-            if rule!("handback.3", a.writes > b.writes || (a.writes == b.writes && a.seq < b.seq), off = a.seq < b.seq)
-            {
-                best = k;
-            }
-        }
-        let key = self.waiting.remove(best).key;
+        let key = self.waiting.pop()?.key;
         self.held.push(key);
         Some(key)
     }
@@ -1505,6 +1520,8 @@ impl Cap {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.held) + cap(&self.waiting)
+        let room = size_of::<Asked>().saturating_mul(self.waiting.capacity());
+        let waiting = u64::try_from(room).unwrap_or(u64::MAX);
+        cap(&self.held) + waiting
     }
 }
