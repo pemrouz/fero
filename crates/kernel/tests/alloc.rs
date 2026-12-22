@@ -120,7 +120,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     (
         "judge.rs",
-        "fn compared(&mut self) {",
+        "fn give_back(keys: &mut Keys) -> bool {",
         "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
     ),
     ("apply.rs", "mod tests {", "unit tests"),

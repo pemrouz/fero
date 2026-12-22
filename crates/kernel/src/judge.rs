@@ -607,14 +607,13 @@ impl Group {
             let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
             let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
             let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
-            let read = self.read_end(c, end.at, ch.path(), remove, want, held);
-            if equals.is_some() {
-                self.compared();
-            }
-            read
+            self.read_end(c, end.at, ch.path(), remove, want, held)
         } else {
             EndRead::NOTHING
         };
+        if read.gave_back {
+            count!(self, compares_given_back);
+        }
         if let Some(code) = read.refusal {
             self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
             return;
@@ -1882,11 +1881,15 @@ struct EndRead {
     row: u64,
     /// Whether an `equals` guard's operand is what the path holds.
     equal: bool,
+    /// Whether the compare gave its blocks back after it ([`give_back`]),
+    /// for the tally.
+    gave_back: bool,
 }
 
 impl EndRead {
     /// Nothing read: a row not there, or no rule that needs its value.
-    const NOTHING: EndRead = EndRead { refusal: None, there: false, found: Found::Missing, row: 0, equal: false };
+    const NOTHING: EndRead =
+        EndRead { refusal: None, there: false, found: Found::Missing, row: 0, equal: false, gave_back: false };
 }
 
 /// The value at the log end of the key found at `at`, when `need` asks for
@@ -1950,10 +1953,8 @@ impl Group {
     /// (V5-48). Then whether the field is there, and what it holds for an
     /// op, or for a whole row what the row holds; and whether an `equals`
     /// guard's operand is what the path holds (5.11), compared in the
-    /// group's room for keys.
-    ///
-    /// After a compare, [`Group::compared`] gives back what it kept past
-    /// [`COMPARED_KEPT`].
+    /// group's room for keys, which after the compare gives back what it
+    /// kept past [`COMPARED_KEPT`] ([`give_back`]).
     fn read_end<'s>(
         &mut self,
         c: &Chunks,
@@ -1973,6 +1974,7 @@ impl Group {
             read.found = found(Ok(Leaf::Value(value)));
             if let Some(operand) = want.equals {
                 read.equal = equals_in(value, operand, &mut apply.keys);
+                read.gave_back = give_back(&mut apply.keys);
             }
             return read;
         }
@@ -2011,6 +2013,7 @@ impl Group {
                 let keys = &mut apply.keys;
                 read.equal =
                     rule!("field-guards.1", equal_at(leaf, operand, keys), off = equals_in(value, operand, keys));
+                read.gave_back = give_back(keys);
             }
         }
         read
@@ -2044,17 +2047,6 @@ impl Group {
         self.row_after(c, path, at, held) > ROW_CAP
     }
 
-    /// After an `equals` compare: what it kept in the room for keys past
-    /// [`COMPARED_KEPT`] goes back, counted (CP1), so one large compare does
-    /// not hold its blocks for the group's life (spec/SURFACE.md 5.11,
-    /// "Fixed at `equals`' review"). A smaller one keeps them warm.
-    #[inline]
-    fn compared(&mut self) {
-        if self.room.keys.give_back_past(COMPARED_KEPT) {
-            count!(self, compares_given_back);
-        }
-    }
-
     /// The length of the row at `at` after the op's result in
     /// `self.warm.made` is set at `path`, as the apply's fold makes it.
     #[cold]
@@ -2084,6 +2076,18 @@ pub const COMPARED_KEPT: u64 = 64 << 10;
 /// its name's length (a varint, at most 5), the object's tag, and its
 /// count's varint growing (at most 5).
 const STEP_MORE: u64 = 16;
+
+/// After an `equals` compare in `keys`, the group's room for keys: what the
+/// compare kept there past [`COMPARED_KEPT`] goes back, and whether it did,
+/// for the tally (CP1), so one large compare does not hold its blocks for
+/// the group's life (spec/SURFACE.md 5.11, "Fixed at `equals`' review"). A
+/// smaller one keeps them warm. Called inside the read, where its answer
+/// is made: called by the caller after it, the step moved the read's
+/// answer across the call, 13 instructions a guarded write more.
+#[inline]
+fn give_back(keys: &mut Keys) -> bool {
+    keys.give_back_past(COMPARED_KEPT)
+}
 
 /// Whether `operand`, an `equals` guard's value, is what JavaScript reads
 /// at a field's path (spec/SURFACE.md 5.11, the guard's pick 3): a value
