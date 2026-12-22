@@ -461,8 +461,9 @@ fn a_reopen_behind_writes_on_their_way_loses_none() {
 }
 
 /// R7: a resource of over 1,000 pieces, each one row, opens beside a flood
-/// on both of its threads: the pieces and the asks take turns
-/// (spec/SHARED.md pick 28).
+/// on each of its threads: the pieces and the asks take turns
+/// (spec/SHARED.md pick 28). Each flood is of one group, on one thread, so
+/// one thread's asks never wait in a client's window behind the other's.
 #[test]
 fn a_large_open_and_a_flood_beside_it_take_turns() {
     let (dir, halts) = (Scratch::new(), Halts::default());
@@ -480,13 +481,16 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
     let mut o = opts(&dir, &hosts, 0, &halts);
     (o.threads, o.journal.piece) = (Threads::Shared(2), 1);
     let s = Server::start(o).unwrap();
-    let busy = open(&s, "busy");
-    opened(&s, &mut room, &[busy]);
+    let busy = ["busy", "bees"];
+    let numbers = busy.map(|name| open(&s, name));
+    opened(&s, &mut room, &numbers);
+    let homes = numbers.map(|n| s.seats(n).unwrap()[0]);
+    assert_ne!(homes[0], homes[1], "their groups 0 are on one thread");
     let stop = Arc::new(AtomicBool::new(false));
     let flood: Vec<_> = (0..4)
         .map(|i| {
-            let mut o = load::Opts::new("shop", &hosts, "busy", 0x1000 + i);
-            (o.window, o.frame, o.rows, o.spread) = (4_096, 1, 64, true);
+            let mut o = load::Opts::new("shop", &hosts, busy[i % 2], 0x1000 + i as u64);
+            (o.window, o.frame) = (65_536, 1);
             let st = Arc::clone(&stop);
             thread::spawn(move || Load::new(o).run(u64::MAX, &st, false))
         })
@@ -511,7 +515,7 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
         for e in wire::tape::read(&l.tape).unwrap().iter() {
             match e {
                 Event::Hand(wire::tape::Hand::Open { .. }) => opens += 1,
-                Event::Boot { .. } if opens == 2 => between.extend(asks.replace(0)),
+                Event::Boot { .. } if opens == 3 => between.extend(asks.replace(0)),
                 Event::Frame { .. } | Event::Part { .. } => asks = asks.map(|n| n + 1),
                 _ => {}
             }
@@ -562,7 +566,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     let env = |i: usize| {
         let mut e = LEASE.to_vec();
         e.extend([("FERO_BARE_THREADS", "shared"), ("FERO_BARE_CORES", ["2", "3", "4"][i])]);
-        e.push(("FERO_BARE_MORE", "stock,users"));
+        e.extend([("FERO_BARE_MORE", "stock,users"), ("FERO_BARE_METER", "1")]);
         e
     };
     let (hosts, mut procs) = cluster_up(&paths, env);
@@ -571,7 +575,7 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
         .into_iter()
         .map(|(name, stream)| {
             let mut o = load::Opts::new(PROJECT, &hosts, name, stream);
-            (o.window, o.rate) = (8, 500);
+            (o.window, o.rate, o.early) = (8, 500, true);
             let mut l = Load::new(o);
             let (shown, st) = (l.shown(), Arc::clone(&stop));
             let t = thread::spawn(move || l.run(u64::MAX, &st, true).map(|()| l.done().to_vec()));
@@ -603,13 +607,17 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
         .into_iter()
         .map(|(name, stream, _, t)| (name, stream, t.join().unwrap().unwrap().iter().map(|d| d.0).collect()))
         .collect();
+    // Every copy has caught up, those of the resources opened later too:
+    // a server's threads hold as many change records of the six groups as
+    // the others'. (An `at` line tells of the first resource alone, and a
+    // server started again catches up a resource at a time.)
+    let mut held = Vec::new();
     assert!(
         until(|| {
-            let at: Vec<[u64; 4]> = procs.iter().map(Proc::at).collect();
-            at.iter().all(|a| a[0] == a[1] && a[2] == a[3] && a[0] == at[0][0] && a[2] == at[0][2])
+            held = (0..3).map(|i| metered(&mut procs[i], i + 3)[0]).collect();
+            held.iter().all(|&n| n == held[0])
         }),
-        "the three do not settle: {:?}",
-        procs.iter().map(Proc::at).collect::<Vec<_>>()
+        "the three do not settle: {held:?} change records"
     );
     for (i, p) in procs.into_iter().enumerate() {
         assert!(p.stop(), "server {i} did not stop cleanly");
@@ -645,12 +653,12 @@ fn meters(p: &Proc) -> Vec<String> {
     p.lines().into_iter().filter(|l| l.starts_with("meter ")).collect()
 }
 
-/// A reading of its meter: the change records and the entries its threads
-/// applied, each summed.
-fn metered(p: &mut Proc) -> [u64; 2] {
+/// A reading of its meter, a line from each of its `threads` threads: the
+/// change records its groups hold and the entries it applied, each summed.
+fn metered(p: &mut Proc, threads: usize) -> [u64; 2] {
     let had = meters(p).len();
     p.tell("meter");
-    assert!(until(|| meters(p).len() == had + 4), "{:?}", meters(p));
+    assert!(until(|| meters(p).len() == had + threads), "{:?}", meters(p));
     ["records=", "applied="].map(|name| {
         let of = |l: &String| l.split(' ').find_map(|w| w.strip_prefix(name)).unwrap().parse::<u64>().unwrap();
         meters(p)[had..].iter().map(of).sum()
@@ -686,7 +694,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     // rows in both groups, two writes each, one in flight.
     for (name, stream) in [("orders", 0x7363), ("stock", 0x7364), ("users", 0x7365)] {
         thread::sleep(Duration::from_millis(50));
-        let before = metered(&mut p);
+        let before = metered(&mut p, 4);
         let mut o = load::Opts::new(PROJECT, &hosts, name, stream);
         (o.window, o.rows, o.spread) = (1, 20, true);
         let mut l = Load::new(o);
@@ -694,7 +702,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
         assert_eq!(l.done().len(), 40, "each write answered");
         // The counts are as of a thread's last tick.
         thread::sleep(Duration::from_millis(50));
-        let after = metered(&mut p);
+        let after = metered(&mut p, 4);
         assert_eq!(after[0] - before[0], 40, "{name}'s change records");
         // A batch a write; a group's new leader adds an empty entry.
         assert!((40..80).contains(&(after[1] - before[1])), "{name}'s entries: {}", after[1] - before[1]);
