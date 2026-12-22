@@ -1153,6 +1153,67 @@ fn kind_25_each_thread_takes_only_its_listed_messages() {
     }
 }
 
+/// HT4's review fixes, pick 5: a frame taken in part with the link
+/// thread's parts (`Node::step_part`) is walked by them, and Node reads no
+/// frame itself. Lent the good frame's parts beside a frame whose checksum
+/// is broken, each thread takes its own listed write and proposes its
+/// batch, which only a Node that reads no frame does; the tape keeps the
+/// frame as it came with the list, and the parts come back as they went.
+/// Stepped as kind 25 with no parts, Node reads the broken frame itself
+/// and closes the link `bad-shape`.
+#[test]
+fn kind_25_with_the_link_thread_s_parts_reads_no_frame() {
+    use wire::parts::{Limits, Parts};
+    let limits =
+        Limits { version: frame::VERSION, frame: frame::CAP, batch: 1 << 20, bound: wire::raft::MOST, again: true };
+    let (mut a, mut b) = two();
+    a.gain(ORDERS, 0);
+    b.gain(ORDERS, 1);
+    a.client(LINK);
+    b.client(LINK);
+    let (p0, p1) = (part(0), part(1));
+    let mut m = write(1, ORDERS, &[&p1, "r"], 6, 1);
+    m.extend_from_slice(&write(2, ORDERS, &[&p0, "r"], 5, 1));
+    let f = framed(&m);
+    let mut good = Parts::default();
+    wire::parts::read(&f, Role::Client, &limits, &mut Keys::new(), &mut Vec::new(), &mut good).unwrap();
+    let mut broken = f.clone();
+    broken[9] ^= 0xff;
+    assert!(frame::read(&broken, frame::CAP).is_err(), "the planted frame does not read");
+    for (t, place, g) in [(&mut a, 1u64, 0u16), (&mut b, 0, 1)] {
+        let mut list = Vec::new();
+        tape::put_rising(&mut list, &[place]);
+        let mut parts = good.clone();
+        t.node.step_part(LINK, &list, &broken, &mut parts, &mut t.tape, &mut t.out);
+        assert_eq!(parts, good, "the parts come back as they went");
+        assert_eq!(t.out.closed, [], "the lent parts were walked: no frame read");
+        let own = t.out.rows.iter().filter(|r| r.group.group == g);
+        let batches = own.filter(|r| matches!(&r.body, RowBody::Entry { batch, .. } if !batch.is_empty())).count();
+        assert_eq!(batches, 1, "one batch, of its own group");
+        let parts: Vec<_> = t
+            .events()
+            .into_iter()
+            .filter_map(|e| match e {
+                tape::Event::Part { link, list, frame } => {
+                    Some((link, tape::rising(list).collect::<Vec<u64>>(), frame.to_vec()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(parts, [(LINK, vec![place], broken.clone())], "kind 25: the list and the frame as it came");
+        t.done();
+    }
+    // With no parts, Node reads the frame itself: the broken one closes
+    // the link.
+    let (mut c, _) = two();
+    c.gain(ORDERS, 0);
+    c.client(LINK);
+    let mut list = Vec::new();
+    tape::put_rising(&mut list, &[1]);
+    c.step(NodeIn::Part { link: LINK, list: &list, bytes: &broken });
+    assert_eq!(c.out.closed, [(LINK, 5)], "read by Node itself, closed bad-shape");
+}
+
 #[cfg(feature = "switch")]
 #[test]
 fn input_recorder_2_off_at_kind_25_bites() {
