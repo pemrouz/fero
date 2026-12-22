@@ -24,8 +24,8 @@ const planted = (name: string, change: (was: Handler) => Handler): Tables => (re
 const named = (method: string, item: string): RegExp =>
   new RegExp(`^server \\d life \\d+ call \\d+ on link \\d+ \\(${method} on totals\\.p\\d\\): differs at input \\d+ \\(event \\d+\\): ${item}$`)
 
-test('a methods seed\'s every call replays the same; a changed handler is named by the item it changes', async () => {
-  const r = new Runner(module, readArgs([], {}))
+for (const threads of ['group', 'shared2'] as const) test(`a methods seed's every call replays the same; a changed handler is named by the item it changes, under ${threads}`, async () => {
+  const r = new Runner(module, readArgs(['--threads', threads], {}))
   try {
     await r.load()
     const before = { ...r.calls.counts }

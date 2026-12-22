@@ -264,6 +264,10 @@ const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Pr
     console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls} calls same (${r.entries} hand-ins, ${r.asks} own asks)`)
     calls += r.calls
   }
+  if (calls === 0) {
+    console.log(`FAIL calls: ${folders.length} traces, no call in them`)
+    return 1
+  }
   console.log(`ok calls: ${folders.length} traces, ${calls} calls`)
   return 0
 }
