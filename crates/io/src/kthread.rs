@@ -524,6 +524,9 @@ struct Run {
     /// The stop was asked and a queue this thread hands work to was found
     /// gone: the pass ends, and the loop ends as at a clean stop.
     ending: bool,
+    /// A pass since the last park stepped a return, a line item or an
+    /// input: the next idle spins.
+    worked: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
     /// The split's marks, when it is on.
@@ -611,6 +614,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         late: None,
         done: false,
         ending: false,
+        worked: false,
         faulted: false,
         marks,
         applied: [0; 2],
@@ -681,6 +685,8 @@ impl Run {
                 n += 1;
                 self.line();
             }
+            // Work, not a tick alone, lets the next idle spin.
+            self.worked |= busy;
             busy |= self.tick();
             self.give_wake(busy);
             if !busy && !self.done {
@@ -1319,12 +1325,19 @@ impl Run {
     /// item sent is still untaken; while the ask inbox is paused, only an
     /// item counted after `seen`, the count at the pass's start, since
     /// every other untaken item is an ask the pause holds. The spin runs
-    /// to the later of its own length and the wake's window's end.
+    /// to the later of its own length and the wake's window's end, and
+    /// only when a pass since the last park stepped more than a tick: a
+    /// tick says nothing of work to come (spec/SHELL.md 2.15, "HT4's
+    /// second fix round: the picks", item 3).
     fn idle(&mut self, seen: u64) {
         self.lost_wakes();
         let after = if self.paused.is_some() { seen } else { self.taken };
         let from = clock::steady_ns();
-        let until = (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns);
+        let until = if self.worked {
+            (from + self.k.dials.spin_ns).max(self.woke_at + self.k.dials.after_wake_ns)
+        } else {
+            from
+        };
         while clock::steady_ns() < until {
             if self.k.bell.sent() > after || self.k.stop.load(Ordering::Acquire) {
                 self.spun(from);
@@ -1339,6 +1352,7 @@ impl Run {
         }
         let now = clock::steady_ns();
         let ns = self.tick_at.saturating_sub(now).max(1);
+        self.worked = false;
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
         if let Some(m) = self.marks.as_mut() {
