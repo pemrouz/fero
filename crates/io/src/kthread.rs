@@ -51,10 +51,11 @@ use std::time::Duration;
 
 use kernel::{HandTo, LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
-use wire::tape::Hand;
+use wire::tape::{kind_call, put_body, Event, Hand};
 
 use crate::clock;
 use crate::journal::{Buffer, Mark, Said, Stop};
+use crate::lapse::Relay;
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
@@ -164,6 +165,63 @@ pub enum Call {
     },
 }
 
+impl Call {
+    /// The call a line event is, one that fills a buffer into `room`; none
+    /// for an event that is no call of the line's (a drain among them).
+    #[must_use]
+    pub fn of(e: &Event<'_>, room: Room) -> Option<Call> {
+        Some(match *e {
+            Event::HandIn(b) => Call::HandIn(b.to_vec()),
+            Event::Take { .. } => Call::Take(room),
+            Event::Health { .. } => Call::Health(room),
+            Event::Sub { link, message } => Call::Sub { link, message: message.to_vec() },
+            Event::Read { resource, form, operands, .. } => {
+                Call::Read { resource, form, operands: operands.to_vec(), room }
+            }
+            Event::Listen { resource, on, fields } => Call::Listen { resource, on, fields: fields.to_vec() },
+            Event::Open { name, options } => Call::Open { name: name.into(), options: options.to_vec() },
+            Event::Close { resource } => Call::Close { resource },
+            Event::Fresh { resource } => Call::Fresh { resource },
+            _ => return None,
+        })
+    }
+
+    /// The call as SHAPES 10.1 draws it: its number and its input.
+    #[must_use]
+    pub fn drawn(&self) -> (u8, Vec<u8>) {
+        let asked = |r: &Room| r.asked() as u64;
+        let e = match self {
+            Call::HandIn(b) => Event::HandIn(b),
+            Call::Take(r) => Event::Take { room: asked(r) },
+            Call::Health(r) => Event::Health { room: asked(r) },
+            Call::Sub { link, message } => Event::Sub { link: *link, message },
+            Call::Read { resource, form, operands, room } => {
+                Event::Read { resource: *resource, room: asked(room), form: *form, operands }
+            }
+            Call::Listen { resource, on, fields } => Event::Listen { resource: *resource, on: *on, fields },
+            Call::Open { name, options } => Event::Open { name, options },
+            Call::Close { resource } => Event::Close { resource: *resource },
+            Call::Fresh { resource } => Event::Fresh { resource: *resource },
+        };
+        let mut input = Vec::new();
+        put_body(&mut input, &e);
+        (kind_call(e.kind()).expect("io: a line call's event is of a line kind"), input)
+    }
+
+    /// What the call lent: its room, or its bytes.
+    #[must_use]
+    pub fn back(self) -> (Option<Room>, Vec<u8>) {
+        match self {
+            Call::Take(room) | Call::Health(room) | Call::Read { room, .. } => (Some(room), Vec::new()),
+            Call::HandIn(b)
+            | Call::Sub { message: b, .. }
+            | Call::Listen { fields: b, .. }
+            | Call::Open { options: b, .. } => (None, b),
+            Call::Close { .. } | Call::Fresh { .. } => (None, Vec::new()),
+        }
+    }
+}
+
 /// What the kernel thread calls to wake the main thread (SHELL 2.1): an
 /// unpark of a thread for `bare` and the tests, a Node-API threadsafe
 /// function for the addon (2.8, "As built at H8", pick 5). It never waits.
@@ -209,7 +267,8 @@ pub enum Lined {
     /// Form 12, a gather: its items answered on the line's answers, the
     /// thread named unparked.
     Gather(Thread),
-    /// The front's record of a line call (kind 24).
+    /// The front's record of a line call (kind 24), left on its queue with
+    /// no unpark (as built at HT5, pick 3).
     Record {
         /// The call's number.
         call: u8,
@@ -275,6 +334,8 @@ pub struct Grouped {
     pub front: Arc<Stats>,
     /// The other threads' line queues when this one was made, by number.
     pub peers: Vec<(u64, Lane<Lined>)>,
+    /// The server's lapses, where this thread's forms 2, 3 and 7 go.
+    pub relay: Arc<Relay>,
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
@@ -294,8 +355,10 @@ impl std::fmt::Debug for Grouped {
 pub struct Posted {
     /// The call.
     pub call: Call,
-    /// The thread that waits for its answer.
-    pub from: Thread,
+    /// The thread that waits for its answer; none under `group` for a part
+    /// of a call no answer of which is read (spec/SHELL.md 2.15, as built
+    /// at HT5, pick 2).
+    pub from: Option<Thread>,
     /// The loop's steps when it was posted ([`Stats::steps`]).
     pub at: u64,
     /// When it was posted, on the steady clock, with the hop's split on; 0
@@ -484,7 +547,7 @@ fn gather() -> Vec<u8> {
 }
 
 /// A panic's text.
-fn panic_text(p: &(dyn Any + Send)) -> String {
+pub(crate) fn panic_text(p: &(dyn Any + Send)) -> String {
     p.downcast_ref::<&str>()
         .map(|s| (*s).to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())
@@ -806,7 +869,9 @@ impl Run {
         let mut any = false;
         while !self.faulted && !self.done {
             let Some(item) = self.take(|k| k.line.try_recv()) else { break };
-            any = true;
+            // A record is no work: nothing follows it that a spin would
+            // meet sooner (as built at HT5, pick 3).
+            any |= !matches!(item, Lined::Record { .. });
             self.lined(item);
         }
         any
@@ -844,6 +909,11 @@ impl Run {
             Lined::Unroute { resource } => {
                 self.routes.remove(&resource);
                 self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
+                // Its close is stepped: a lapse of it still between its
+                // phases is never applied (as built at HT5, pick 7).
+                if let Some(g) = &self.k.group {
+                    g.relay.closed(self.k.thread, resource);
+                }
             }
         }
     }
@@ -913,6 +983,7 @@ impl Run {
         if self.marks.is_some() {
             split.done_ns = clock::steady_ns();
         }
+        let Some(from) = from else { return };
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
@@ -1254,9 +1325,10 @@ impl Run {
         self.pressure();
     }
 
-    /// One hand-off out (pick 5): on its thread's line queue, or form 9
-    /// back to its link's thread behind the frames sealed before it. A
-    /// thread that has ended takes none. Whether the links' queue is gone.
+    /// One hand-off out (pick 5): on its thread's line queue; forms 2, 3
+    /// and 7 by the lapse's relay (as built at HT5, pick 7); or form 9 back
+    /// to its link's thread behind the frames sealed before it. A thread
+    /// that has ended takes none. Whether the links' queue is gone.
     fn hand_out(&mut self, to: HandTo, bytes: Vec<u8>) -> bool {
         let me = self.k.thread;
         match to {
@@ -1268,17 +1340,22 @@ impl Run {
             }
             HandTo::Others { resource, group } => {
                 let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
-                for (&t, lane) in &self.peers {
-                    if t != me && Some(t) != other {
-                        let _ = lane.give(Lined::Hand(bytes.clone()));
-                    }
+                if let Some(g) = &self.k.group {
+                    g.relay.others(me, other, &bytes);
                 }
             }
             HandTo::Io => {
                 let mut keys = wire::Keys::new();
-                // Form 3 waits for the lapse in `io`, HT5's.
-                if let Ok(Hand::Dropped { link, sub }) = wire::tape::read_hand(&bytes, &mut keys) {
-                    return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
+                match wire::tape::read_hand(&bytes, &mut keys) {
+                    Ok(Hand::Dropped { link, sub }) => {
+                        return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
+                    }
+                    Ok(Hand::Held { resource, sessions }) => {
+                        if let Some(g) = &self.k.group {
+                            g.relay.holds(me, resource, sessions, &bytes);
+                        }
+                    }
+                    h => panic!("io: a step hands `io` {h:?}"),
                 }
             }
         }
@@ -1505,6 +1582,19 @@ impl Run {
         }
     }
 
+    /// At a fault, the records of line calls left on the front's queue
+    /// stepped before its tape goes, so the call that faulted another
+    /// thread is on it (spec/SHELL.md 2.15, as built at HT5, pick 3).
+    fn records(&mut self) {
+        while self.k.thread == kernel::hub::FRONT && !self.faulted {
+            match self.k.line.try_recv() {
+                Ok(Some(r @ Lined::Record { .. })) => self.lined(r),
+                Ok(Some(_)) => {}
+                _ => return,
+            }
+        }
+    }
+
     /// A stop the journal gave, waiting on the returns: its refusal. The
     /// marks before it are dropped, since the thread halts.
     fn stop_said(&mut self) -> Option<Refused> {
@@ -1528,6 +1618,7 @@ impl Run {
         let halting = Arc::clone(&g.halting);
         if halting.state.load(Ordering::Acquire) == HALT_KEEP {
             rule!("input-recorder.5", {
+                self.records();
                 if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
                     self.wait_writer();
                 }

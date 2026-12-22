@@ -1,62 +1,104 @@
 //! The kernel threads under `group` (spec/SHELL.md 2.15 item 3; as built
-//! at HT4, picks 4, 6 and 12): the line's hub on the calling thread, what
-//! makes a group's kernel thread, and the halt they share.
+//! at HT4, picks 4, 6 and 12, and at HT5, picks 1 to 9): the line's hub on
+//! the calling thread, what makes a group's kernel thread, and the halt
+//! they share.
 //!
-//! The hub keeps the kernel threads: the front, thread 0, made with the
-//! server, and a thread a group, made at the first open of its resource
-//! in the life, keyed by the resource's name and the group, and kept for
-//! the life. A new thread is told to each link thread, whose answers
-//! (each link up with its `HELLO`, each member link's last `PING` frame)
-//! go first on its line queue, to the journal, the reader and the tape
-//! writer; and every thread running is told its line queue.
+//! **The line.** Every call runs through `kernel::hub`'s `Line`, the same
+//! pure line the test world runs, over a door of this file's (`At`): a
+//! part of a call goes on its thread's line queue, and each answer comes
+//! back on the hub's one queue, waited for by a spin and then parks, never
+//! in a channel. A gather, a read, health and a local `SUB` or `END` are
+//! waited for, every part queued first; a hand-in, a listen, an open, a
+//! close and a fresh point are queued and no more, since their answers are
+//! known here. A thread takes its queue in order, so a later gather or read
+//! still comes behind them. The caller's buffer is filled here, on the
+//! calling thread; a read's and health's parts fill rooms the hub keeps.
 //!
-//! Every call goes on the front's line queue first as its record (kind 24,
-//! `input-recorder.6`'s `io` site), in the main thread's order; then its
-//! parts go to the threads they are for, and the hub waits for each part's
-//! answer, never in a channel. Call 8 gives the resource its number, hands
-//! each of its two threads form 10 then form 4, and writes the table on
-//! every copy; it returns once every link thread holds it. A take with the
-//! list empty gathers each woken thread (form 12) and merges their items
-//! (`kernel::hub`).
+//! **The front's record** of each call (kind 24, `input-recorder.6`'s `io`
+//! site) goes on the front's queue before any part, with no unpark: nothing
+//! waits on it, and the front takes it at its next pass, a tick later at
+//! most, or, at a fault, before it hands its tape.
 //!
-//! The hub forgets a link's root calls in the front's order (spec/SHELL.md
-//! 2.15, "HT4's second fix round: the picks", item 6 (c)): the front tells
-//! it each link down it steps, with the count of records it had stepped
-//! then. A hand-in made while a root call is kept waits until the front
-//! has stepped the hand-in's record; then the root calls of each link
-//! whose down the front stepped before that record go, those brought up
-//! before the down alone, and their ends go to the front.
+//! **The threads.** The front, thread 0, is made with the server; a thread
+//! a group at the first open of its resource in the life, kept for the
+//! life. `Kernels::place` alone says where a group runs. A new thread is
+//! told to each link thread, whose answers (each link up with its `HELLO`,
+//! each member link's last `PING` frame) go first on its line queue, to
+//! the journal, the reader, the tape writer and the lapses' relay
+//! (`lapse.rs`). An open's hand-offs are queued under the relay's lock,
+//! with form 4's lists read in the same hold.
+//!
+//! **A fault here** (a take too small for its item, operands that do not
+//! read) is a kernel fault, as under `one`: it is caught, every kernel
+//! thread writes its tape, and the process halts with the panic's text. The
+//! binary's panic hook lets a panic inside a call of the hub through
+//! ([`inside`]), and no other of the main thread's.
+//!
+//! **Root calls the front saw end** (spec/SHELL.md 2.15, "HT4's second fix
+//! round: the picks", item 6 (c)): the front tells the hub each link down
+//! it steps, with the count of records it had stepped then. A hand-in made
+//! while a root call is kept waits until the front has stepped the
+//! hand-in's record; then the root calls of each link whose down the front
+//! stepped before that record go, those brought up before the down alone,
+//! and their ends go to the front.
 
+use std::any::Any;
+use std::cell::Cell;
 use std::collections::BTreeMap;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{merge, take, Gathered, List, Router, FRONT};
-use kernel::Tape;
+use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, FRONT};
+use kernel::{resource_id, Tape};
 use rule::rule;
-use wire::tape::{kind_call, put_body, put_hand, put_rising, Event, Hand, Header};
+use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
 
 use crate::clock;
 use crate::dir::Files;
 use crate::journal::Journal;
 use crate::kthread::{
-    self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
+    self, panic_text, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
 };
+use crate::lapse::{Opening, Relay};
 use crate::links::{Ctl, Links, ToLinks, Ups};
 use crate::meter::Meter;
 use crate::names::Cluster;
 use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::ReaderThread;
+use crate::room::Room;
 use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
+use crate::split::StepTimes;
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
 
-/// The name of the resource whose groups hand forms 2 and 7 to every
-/// other thread, as the kernel names it (`kernel::sessions`).
-const SESSIONS: &str = "#sessions";
+/// Call 2's number (SHAPES 10.1), a take.
+const TAKE: u8 = 2;
+
+/// The most rooms out at once: a read asks two threads, health every
+/// thread, in turns of this many.
+const ROOMS: usize = 16;
+
+/// How long a hub that finds a thread of the server gone waits for the halt
+/// that says why, in nanoseconds: 10 s. The journal gives its stop to every
+/// kernel thread, and the first that takes it halts the process.
+const GONE_NS: u64 = 10_000_000_000;
+
+thread_local! {
+    /// Whether this thread is inside a call of the hub.
+    static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Whether this thread is inside a call of the hub: a panic there is caught
+/// and halts the process as a kernel fault, so the binary's panic hook lets
+/// it unwind (spec/SHELL.md 2.15, as built at HT5, pick 6).
+#[must_use]
+pub fn inside() -> bool {
+    INSIDE.get()
+}
 
 /// The threads a new kernel thread is told to, from the server.
 #[derive(Clone, Copy, Debug)]
@@ -106,12 +148,13 @@ impl Halter {
     #[must_use]
     pub fn halt_for(self: &Arc<Self>) -> Box<dyn Fn(Halt) + Send> {
         let h = Arc::clone(self);
-        Box::new(move |x| h.halt(x))
+        Box::new(move |x| h.halt(x, 1))
     }
 
-    /// The first thread's halt: every other thread woken to see it, its
-    /// tape handed or dropped, then the server's halt.
-    fn halt(&self, x: Halt) {
+    /// The first thread's halt: every other kernel thread woken to see it,
+    /// its tape handed or dropped, then the server's halt. `own` is how
+    /// many kernel threads halt here: one, or none when it is the hub's.
+    fn halt(&self, x: Halt, own: u64) {
         // A halt before any step (Node's making faulted) sets the state.
         let state = if matches!(x, Halt::Fault(_)) { HALT_KEEP } else { HALT_DROP };
         let _ = self.halting.state.compare_exchange(0, state, Ordering::AcqRel, Ordering::Acquire);
@@ -119,7 +162,7 @@ impl Halter {
         for b in &bells {
             b.wake();
         }
-        let others = (bells.len() as u64).saturating_sub(1);
+        let others = (bells.len() as u64).saturating_sub(own);
         rule!("input-recorder.5", {
             let until = clock::steady_ns().saturating_add(self.wait_ns);
             while self.halting.handed.load(Ordering::Acquire) < others && clock::steady_ns() < until {
@@ -200,6 +243,10 @@ pub struct Template {
     pub chain: u64,
     /// The line's answers, to the hub.
     pub answers: Sender<Answer>,
+    /// The server's lapses.
+    pub relay: Arc<Relay>,
+    /// Whether the hop's split is on: each thread times its own steps.
+    pub split: bool,
 }
 
 impl std::fmt::Debug for Template {
@@ -209,8 +256,9 @@ impl std::fmt::Debug for Template {
 }
 
 impl Template {
-    /// Kernel thread `k`, holding group `g` of resource `id`, started; the
-    /// threads running are `peers`.
+    /// Kernel thread `k`, holding group `g` of resource `id`, started;
+    /// `peers` are the threads its groups' steps hand to. None when a
+    /// thread of the server it is told to has stopped.
     fn make(
         &self,
         env: Env<'_>,
@@ -246,6 +294,7 @@ impl Template {
         let stats = Arc::new(Stats::default());
         let meter = self.metered.then(|| Arc::new(Meter::default()));
         let woken = Arc::new(AtomicBool::new(false));
+        let steps = self.split.then(|| Arc::new(StepTimes::default()));
         let kit = Kit {
             tape,
             writer,
@@ -270,7 +319,7 @@ impl Template {
             stop: Arc::clone(&self.stop),
             halt: self.halter.halt_for(),
             early: self.early,
-            split: None,
+            split: steps.clone(),
             meter: meter.clone(),
             group: Some(Grouped {
                 hook: Arc::clone(&self.hook),
@@ -278,6 +327,7 @@ impl Template {
                 halting: Arc::clone(&self.halting),
                 front: Arc::clone(&self.front),
                 peers,
+                relay: Arc::clone(&self.relay),
                 ticked: None,
                 downs: None,
             }),
@@ -289,7 +339,7 @@ impl Template {
         bell.wake();
         self.halter.add(bell);
         self.ticks.add(Arc::clone(&stats));
-        Some(Kt { lane, woken, stats, meter, group, handle: Some(handle) })
+        Some(Kt { lane, woken, stats, meter, steps, group, handle: Some(handle) })
     }
 }
 
@@ -304,6 +354,8 @@ pub struct Kt {
     pub stats: Arc<Stats>,
     /// Its meter, when the meter is on.
     pub meter: Option<Arc<Meter>>,
+    /// Its steps' times, when the hop's split is on.
+    pub steps: Option<Arc<StepTimes>>,
     /// The group it holds, as its node record writes it.
     pub group: String,
     /// The thread, until a stop joins it.
@@ -321,41 +373,8 @@ pub struct View {
     pub stats: Arc<Stats>,
     /// Its meter, when the meter is on.
     pub meter: Option<Arc<Meter>>,
-}
-
-/// The hub.
-pub struct Hub {
-    threads: Vec<Kt>,
-    /// Each group's thread, by the resource's name and the group.
-    keys: BTreeMap<(String, u16), u64>,
-    /// The resource number and group each group thread holds last.
-    held: BTreeMap<u64, (u64, u16)>,
-    /// The threads of `#sessions`' groups.
-    sessions: Vec<u64>,
-    router: Router,
-    list: List,
-    /// The last resource number and fresh point number given in the life.
-    numbers: (u64, u64),
-    answers: Receiver<Answer>,
-    template: Template,
-    project: String,
-    /// The line items given to the kernel threads, every one counted
-    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
-    /// check).
-    given: AtomicU64,
-    /// The line's records given to the front; 0 with `input-recorder.6`
-    /// off.
-    records: u64,
-    /// Each root call kept: the record of the take that brought it up.
-    born: BTreeMap<(u32, u64), u64>,
-    /// The records the front stepped, as it counts them.
-    stepped: Arc<AtomicU64>,
-    /// Each link down the front stepped, with the records it had stepped
-    /// before it, as it told them.
-    downs: Receiver<(u64, u32)>,
-    /// The downs told and not yet let go: each waits for the hand-in whose
-    /// record the front stepped after it.
-    pending: Vec<(u64, u32)>,
+    /// Its steps' times, when the hop's split is on.
+    pub steps: Option<Arc<StepTimes>>,
 }
 
 /// What the front tells the hub, so the hub forgets a link's root calls in
@@ -396,9 +415,49 @@ pub fn downs() -> (Downs, Told) {
     (Downs { stepped: Arc::clone(&stepped), tx }, Told { stepped, downs })
 }
 
+/// The hub: the line, and the kernel threads its calls go to.
+pub struct Hub {
+    line: Line,
+    kernels: Kernels,
+}
+
+/// The kernel threads, and what the hub keeps beside the line.
+struct Kernels {
+    threads: Vec<Kt>,
+    /// The two groups' threads of each resource opened in the life, by its
+    /// name.
+    names: BTreeMap<String, [u64; 2]>,
+    /// The line queues of the threads made since the relay last took them.
+    made: Vec<Lane<Lined>>,
+    answers: Receiver<Answer>,
+    template: Template,
+    project: String,
+    /// Form 12's body, a gather's, as the line hands it.
+    gather: Vec<u8>,
+    /// The rooms a read's and health's parts fill, at home.
+    rooms: Vec<Room>,
+    /// The line items given to the kernel threads, every one counted
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
+    /// check).
+    given: AtomicU64,
+    /// The line's records given to the front; 0 with `input-recorder.6`
+    /// off.
+    records: u64,
+    /// Each root call kept: the record of the take that brought it up.
+    born: BTreeMap<(u32, u64), u64>,
+    /// The records the front stepped, as it counts them.
+    stepped: Arc<AtomicU64>,
+    /// Each link down the front stepped, with the records it had stepped
+    /// before it, as it told them.
+    downs: Receiver<(u64, u32)>,
+    /// The downs told and not yet let go: each waits for the hand-in whose
+    /// record the front stepped after it.
+    pending: Vec<(u64, u32)>,
+}
+
 impl std::fmt::Debug for Hub {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Hub").field("threads", &self.threads.len()).finish_non_exhaustive()
+        f.debug_struct("Hub").field("threads", &self.kernels.threads.len()).finish_non_exhaustive()
     }
 }
 
@@ -408,174 +467,391 @@ impl Hub {
     /// ([`downs`]).
     #[must_use]
     pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
+        let mut gather = Vec::new();
+        put_hand(&mut gather, &Hand::Gather);
         Hub {
-            threads: vec![front],
-            keys: BTreeMap::new(),
-            held: BTreeMap::new(),
-            sessions: Vec::new(),
-            router: Router::new(),
-            list: List::default(),
-            numbers: (0, 0),
-            answers,
-            template,
-            project: project.to_string(),
-            given: AtomicU64::new(0),
-            records: 0,
-            born: BTreeMap::new(),
-            stepped: told.stepped,
-            downs: told.downs,
-            pending: Vec::new(),
+            line: Line::new(project),
+            kernels: Kernels {
+                threads: vec![front],
+                names: BTreeMap::new(),
+                made: Vec::new(),
+                answers,
+                template,
+                project: project.to_string(),
+                gather,
+                rooms: Vec::new(),
+                given: AtomicU64::new(0),
+                records: 0,
+                born: BTreeMap::new(),
+                stepped: told.stepped,
+                downs: told.downs,
+                pending: Vec::new(),
+            },
         }
     }
 
     /// The line items given to the kernel threads so far.
     #[must_use]
     pub fn given(&self) -> u64 {
-        self.given.load(Ordering::Relaxed)
+        self.kernels.given.load(Ordering::Relaxed)
     }
 
-    /// An item on thread `t`'s line queue, counted.
-    fn give(&self, t: u64, item: Lined) {
-        self.given.fetch_add(1, Ordering::Relaxed);
-        let _ = self.threads[ix(t)].lane.give(item);
+    /// A hand-off's body on thread `t`'s line queue: a test's
+    /// ([`crate::server::Server::hand`]).
+    pub fn hand(&self, t: u64, body: Vec<u8>) {
+        self.kernels.give(t, Lined::Hand(body));
     }
 
     /// Each kernel thread's view, in number order.
     #[must_use]
     pub fn views(&self) -> Vec<View> {
         (0u64..)
-            .zip(&self.threads)
+            .zip(&self.kernels.threads)
             .map(|(k, t)| View {
                 thread: k,
                 group: t.group.clone(),
                 stats: Arc::clone(&t.stats),
                 meter: t.meter.clone(),
+                steps: t.steps.clone(),
             })
             .collect()
     }
 
     /// Each thread's bell rung: a stop's.
     pub fn wake_all(&self) {
-        for t in &self.threads {
+        for t in &self.kernels.threads {
             t.lane.ring();
         }
     }
 
     /// The kernel threads, the front among them, to join at a stop.
     pub fn handles(&mut self) -> Vec<JoinHandle<()>> {
-        self.threads.iter_mut().filter_map(|t| t.handle.take()).collect()
+        self.kernels.threads.iter_mut().filter_map(|t| t.handle.take()).collect()
     }
 
     /// Whether every kernel thread has ended, the front among them.
     #[must_use]
     pub fn ended(&self) -> bool {
-        self.threads.iter().all(|t| t.handle.as_ref().is_none_or(JoinHandle::is_finished))
+        self.kernels.ended()
     }
 
-    /// One line call, through the hub.
+    /// Call `call` of SHAPES 10.1, its input as 10.1 draws it, into the
+    /// caller's buffer; what the call gives.
     ///
     /// # Panics
-    /// When a kernel thread the call waits on has stopped: the process is
-    /// stopping.
-    pub fn call(&mut self, env: Env<'_>, call: Call) -> Answer {
-        self.told();
-        match call {
-            Call::Take(mut room) => {
-                let gathered = self.gather_woken();
-                self.record(&Event::Take { room: room.asked() as u64 }, &gathered);
-                if !gathered.is_empty() {
-                    for &t in &gathered {
-                        self.give(t, Lined::Gather(thread::current()));
-                    }
-                    let parts = self.wait(gathered.len());
-                    let mut views: Vec<Gathered<'_>> = parts
-                        .iter()
-                        .map(|a| Gathered { thread: a.thread, from: self.from(a.thread), items: &a.buf, cuts: &a.cuts })
-                        .collect();
-                    // A call let go and brought up again is born again.
-                    let calls = &self.router.calls;
-                    self.born.retain(|key, _| calls.contains_key(key));
-                    merge(&mut views, &mut self.list, &mut self.router.calls);
-                    let at = self.records;
-                    for &k in self.router.calls.keys() {
-                        self.born.entry(k).or_insert(at);
-                    }
-                }
-                let line = take(&mut self.list, room.bytes_mut());
-                self.template.hook.took();
-                Answer { line, room: Some(room), ..Answer::default() }
-            }
-            Call::HandIn(bytes) => {
-                self.record(&Event::HandIn(&bytes), &[]);
-                if !self.router.calls.is_empty() {
-                    self.forget_downs();
-                }
-                let split = self.router.split_hand_in(&bytes);
-                for (&t, part) in &split {
-                    self.post(t, Call::HandIn(part.clone()));
-                }
-                let line = self.wait(split.len()).iter().map(|a| a.line).sum();
-                Answer { line, buf: bytes, ..Answer::default() }
-            }
-            Call::Listen { resource, on, fields } => {
-                self.record(&Event::Listen { resource, on, fields: &fields }, &[]);
-                let ts = self.router.threads(resource).map_or_else(|| vec![FRONT], |t| t.to_vec());
-                for &t in &ts {
-                    self.post(t, Call::Listen { resource, on, fields: fields.clone() });
-                }
-                let line = self.wait(ts.len()).first().map_or(0, |a| a.line);
-                Answer { line, buf: fields, ..Answer::default() }
-            }
-            Call::Open { name, options } => {
-                self.record(&Event::Open { name: &name, options: &options }, &[]);
-                let line = self.open(env, &name, &options);
-                Answer { line, buf: options, ..Answer::default() }
-            }
-            Call::Close { resource } => {
-                self.record(&Event::Close { resource }, &[]);
-                self.close(env, resource);
-                Answer::default()
-            }
-            Call::Fresh { resource } => {
-                self.record(&Event::Fresh { resource }, &[]);
-                let Some(ts) = self.router.threads(resource) else {
-                    // One that names no open resource goes to the front as
-                    // the call itself, which faults on it, as Node does.
-                    return self.whole(Call::Fresh { resource });
-                };
-                self.numbers.1 += 1;
-                let point = self.numbers.1;
-                let mut b = Vec::new();
-                put_hand(&mut b, &Hand::Fresh { resource, point });
-                for t in ts {
-                    self.give(t, Lined::Hand(b.clone()));
-                }
-                Answer { line: point, ..Answer::default() }
-            }
-            // Calls 3, 4 and 6 go whole to the front at HT4 (pick 6).
-            Call::Sub { link, message } => {
-                self.record(&Event::Sub { link, message: &message }, &[]);
-                self.whole(Call::Sub { link, message })
-            }
-            Call::Health(room) => {
-                self.record(&Event::Health { room: room.asked() as u64 }, &[]);
-                self.whole(Call::Health(room))
-            }
-            Call::Read { resource, form, operands, room } => {
-                let e = Event::Read { resource, room: room.asked() as u64, form, operands: &operands };
-                self.record(&e, &[]);
-                self.whole(Call::Read { resource, form, operands, room })
+    /// The caller's faults a Node panics on, and a kernel thread the call
+    /// waits on that has stopped. Each halts the process, every kernel
+    /// thread's tape written first; the panic goes on only where the
+    /// server's halt comes back, a test's.
+    pub fn call(&mut self, env: Env<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+        INSIDE.set(true);
+        let n = panic::catch_unwind(AssertUnwindSafe(|| self.run(env, call, input, buf)));
+        INSIDE.set(false);
+        n.unwrap_or_else(|p| self.kernels.fault(p))
+    }
+
+    fn run(&mut self, env: Env<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> u64 {
+        let Hub { line, kernels: k } = self;
+        k.told(&line.router);
+        let relay = Arc::clone(&k.template.relay);
+        // A call that names a resource not open goes whole to the front
+        // behind its record: the front's Node faults on it, as a Node does
+        // under `one` (as built at HT5, pick 5).
+        let e = called(call, input).ok();
+        let named = match &e {
+            Some(
+                Event::Read { resource, .. }
+                | Event::Listen { resource, .. }
+                | Event::Close { resource }
+                | Event::Fresh { resource },
+            ) => Some(*resource),
+            _ => None,
+        };
+        let threads = named.map(|n| line.router.threads(n));
+        if let (Some(e), Some(None)) = (&e, threads) {
+            At { env, k, relay: &relay, opening: None, change: None }.record(call, input, &[]);
+            return k.whole(e, buf);
+        }
+        let closed = match (&e, threads) {
+            (Some(Event::Close { resource }), Some(Some(threads))) => Some((*resource, threads)),
+            _ => None,
+        };
+        if call == TAKE {
+            k.forget_born(&line.router);
+        }
+        let change = closed.map(|(number, _)| Change::Close(number));
+        let n = line.call(call, input, buf, &mut At { env, k, relay: &relay, opening: None, change });
+        if call == TAKE {
+            k.bear(&line.router);
+            k.template.hook.took();
+        }
+        // Out of the two threads' own tables behind form 10's close, after
+        // the hand-offs of every step before it (HT4's second fix round,
+        // item 5 (a)).
+        if let Some((resource, threads)) = closed {
+            for t in threads {
+                k.give(t, Lined::Unroute { resource });
             }
         }
+        n
+    }
+}
+
+/// What a call changes in the routing table, for every link thread's copy.
+enum Change {
+    /// A resource opens.
+    Open { number: u64, id: [u8; 16], name: String, threads: [u64; 2] },
+    /// A resource closes: its number.
+    Close(u64),
+}
+
+/// The line's door for one call: the kernel threads' queues.
+struct At<'a> {
+    env: Env<'a>,
+    k: &'a mut Kernels,
+    relay: &'a Relay,
+    /// An open's hold of the relay, from form 4's reading to its queueing.
+    opening: Option<Opening<'a>>,
+    change: Option<Change>,
+}
+
+impl Door for At<'_> {
+    /// The call's record on the front's line queue, before any part (kind
+    /// 24, `input-recorder.6`'s `io` site). Off, none.
+    fn record(&mut self, call: u8, input: &[u8], threads: &[u64]) {
+        rule!("input-recorder.6", {
+            self.k.records += 1;
+            let mut list = Vec::new();
+            if call == TAKE {
+                put_rising(&mut list, threads);
+            }
+            self.k.leave(FRONT, Lined::Record { call, input: input.to_vec(), threads: list });
+        });
+    }
+
+    fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
+        let mut got = vec![Got::default(); parts.len()];
+        // The parts waited for, each its thread and its place in the list,
+        // in the order they went out.
+        let mut owed: Vec<(u64, usize)> = Vec::new();
+        let mut lent = 0;
+        for (i, part) in parts.into_iter().enumerate() {
+            let lends = matches!(part.ask, Ask::Health { .. } | Ask::Read { .. });
+            while lends && lent == ROOMS {
+                lent -= usize::from(self.k.back(&mut owed, &mut got));
+            }
+            if self.k.ask(part.thread, part.ask) {
+                owed.push((part.thread, i));
+                lent += usize::from(lends);
+            }
+        }
+        // An open's hand-offs are queued.
+        self.opening = None;
+        while !owed.is_empty() {
+            self.k.back(&mut owed, &mut got);
+        }
+        got
+    }
+
+    fn ended(&mut self, calls: &mut Calls) {
+        self.k.forget_downs(calls);
+    }
+
+    /// The woken threads, each one's mark taken off. The hook's count says
+    /// when none is left; a thread that wakes later is counted, and the
+    /// hook's look at the take's end finds it.
+    fn woken(&mut self) -> Vec<u64> {
+        let hook = &self.k.template.hook;
+        let mut out = Vec::new();
+        for (t, kt) in (0u64..).zip(&self.k.threads) {
+            if hook.woken() == 0 {
+                break;
+            }
+            if hook.gather(&kt.woken) {
+                out.push(t);
+            }
+        }
+        out
+    }
+
+    fn threads(&mut self) -> Vec<u64> {
+        (0u64..).zip(&self.k.threads).map(|(t, _)| t).collect()
+    }
+
+    fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
+        let id = resource_id(&self.k.project, name);
+        let threads = self.k.place(self.env, id, name);
+        // Its two threads alone: a hand-off names its own step's resource
+        // (HT4's second fix round, item 2).
+        for t in threads {
+            self.k.give(t, Lined::Route { resource: number, threads });
+        }
+        self.change = Some(Change::Open { number, id, name: name.to_string(), threads });
+        threads
+    }
+
+    fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
+        let threads = match &self.change {
+            Some(Change::Open { threads, .. }) => *threads,
+            _ => panic!("io: form 4 outside an open"),
+        };
+        let opening = self.relay.open(std::mem::take(&mut self.k.made), threads);
+        let lists = opening.lists();
+        self.opening = Some(opening);
+        lists
+    }
+
+    fn durable(&mut self) -> u64 {
+        self.env.journal.durable()
+    }
+
+    /// Every link thread's copy of the table: an open's when its hand-offs
+    /// are queued, a close's before any of its.
+    fn routed(&mut self, _router: &Router) {
+        let told = match self.change.take() {
+            Some(Change::Open { number, id, name, threads }) => {
+                self.env.links.tell(|| Ctl::Open { number, id, name: name.clone(), threads })
+            }
+            Some(Change::Close(number)) => self.env.links.tell(|| Ctl::Close { number }),
+            None => return,
+        };
+        if told.is_none() {
+            self.k.gone();
+        }
+    }
+}
+
+impl Kernels {
+    /// An item on thread `t`'s line queue, counted.
+    fn give(&self, t: u64, item: Lined) {
+        self.given.fetch_add(1, Ordering::Relaxed);
+        let _ = self.threads[ix(t)].lane.give(item);
+    }
+
+    /// An item left on thread `t`'s line queue for its next pass, counted.
+    fn leave(&self, t: u64, item: Lined) {
+        self.given.fetch_add(1, Ordering::Relaxed);
+        let _ = self.threads[ix(t)].lane.leave(item);
+    }
+
+    /// One part of a call on its thread's line queue: whether its answer is
+    /// owed.
+    fn ask(&mut self, t: u64, ask: Ask) -> bool {
+        let (call, owed) = match ask {
+            Ask::Hand(body) if body == self.gather => {
+                self.give(t, Lined::Gather(thread::current()));
+                return true;
+            }
+            Ask::Hand(body) => {
+                self.give(t, Lined::Hand(body));
+                return false;
+            }
+            Ask::HandIn(entries) => (Call::HandIn(entries), false),
+            Ask::Listen { resource, on, fields } => (Call::Listen { resource, on, fields }, false),
+            Ask::Sub(message) => (Call::Sub { link: 0, message }, true),
+            Ask::Health { room } => (Call::Health(self.lend(room)), true),
+            Ask::Read { resource, form, operands, room } => {
+                (Call::Read { resource, form, operands, room: self.lend(room) }, true)
+            }
+        };
+        self.post(t, call, owed);
+        owed
+    }
+
+    /// A part of a call on thread `t`'s line queue, its answer waited for
+    /// when `owed`.
+    fn post(&self, t: u64, call: Call, owed: bool) {
+        let from = owed.then(thread::current);
+        self.give(t, Lined::Call(Posted { call, from, at: 0, posted_ns: 0 }));
+    }
+
+    /// A room that asks `n` bytes, one at home when it holds them.
+    fn lend(&mut self, n: u64) -> Room {
+        let n = usize::try_from(n).expect("io: a buffer past the address space");
+        let mut room = self.rooms.pop().unwrap_or_default();
+        if room.len() < n {
+            room = Room::new(n);
+        }
+        room.ask(n);
+        room
+    }
+
+    /// The next answer of those `owed`, into its place of `got`; whether it
+    /// brought a room home. A thread answers its parts in the order they
+    /// went out, so an answer is its thread's first owed.
+    fn back(&mut self, owed: &mut Vec<(u64, usize)>, got: &mut [Got]) -> bool {
+        let a = self.wait();
+        let at = owed.iter().position(|o| o.0 == a.thread).expect("io: an answer no part of the call is owed");
+        let (_, i) = owed.remove(at);
+        got[i] = Got { line: a.line, items: a.buf, cuts: a.cuts, ..Got::default() };
+        let Some(room) = a.room else { return false };
+        // Form 5's marks that do not fit fill none and say what they need.
+        if a.line <= room.asked() as u64 {
+            got[i].filled = room.filled(a.line).to_vec();
+        }
+        self.rooms.push(room);
+        true
+    }
+
+    /// A call whole to the front, its answer waited for.
+    fn whole(&mut self, e: &Event<'_>, buf: &mut [u8]) -> u64 {
+        let room = self.lend(buf.len() as u64);
+        let call = Call::of(e, room).expect("io: a call that names a resource is the line's");
+        self.post(FRONT, call, true);
+        let a = self.wait();
+        if let Some(room) = a.room {
+            let n = usize::try_from(a.line).unwrap_or(usize::MAX).min(buf.len());
+            buf[..n].copy_from_slice(&room.filled(a.line)[..n]);
+            self.rooms.push(room);
+        }
+        a.line
+    }
+
+    /// The threads of the two groups of the resource `name`, its id `id`:
+    /// the ones it has had since its first open in the life, or two made
+    /// now. The one place that says where a group runs.
+    fn place(&mut self, env: Env<'_>, id: [u8; 16], name: &str) -> [u64; 2] {
+        if let Some(&threads) = self.names.get(name) {
+            return threads;
+        }
+        let first = self.threads.len() as u64;
+        let threads = [first, first + 1];
+        for (g, t) in (0u16..).zip(threads) {
+            // Each is told the other's line queue, and no other thread's: a
+            // step hands to its own resource's other group, and through the
+            // relay to the rest.
+            let peers = if g == 0 { Vec::new() } else { vec![(first, self.threads[ix(first)].lane.clone())] };
+            let Some(kt) = self.template.make(env, t, id, g, peers, &self.given) else { self.gone() };
+            if g == 1 {
+                self.give(first, Lined::Peer { thread: t, lane: kt.lane.clone() });
+            }
+            self.made.push(kt.lane.clone());
+            self.threads.push(kt);
+        }
+        self.names.insert(name.to_string(), threads);
+        threads
     }
 
     /// The downs the front told so far, taken in; with no root call kept
     /// they are let go, since a call brought up later comes after each.
-    fn told(&mut self) {
+    fn told(&mut self, router: &Router) {
         self.pending.extend(self.downs.try_iter());
-        if self.router.calls.is_empty() {
+        if router.calls.is_empty() {
             self.pending.clear();
             self.born.clear();
+        }
+    }
+
+    /// Before a take: a root call let go and brought up again is born
+    /// again.
+    fn forget_born(&mut self, router: &Router) {
+        self.born.retain(|key, _| router.calls.contains_key(key));
+    }
+
+    /// After a take: each root call it brought up is born at its record.
+    fn bear(&mut self, router: &Router) {
+        for &key in router.calls.keys() {
+            self.born.entry(key).or_insert(self.records);
         }
     }
 
@@ -584,7 +860,7 @@ impl Hub {
     /// whose down it stepped before that record go, those brought up
     /// before the down alone. With `input-recorder.6` off there is no
     /// record to wait for, and every down told goes.
-    fn forget_downs(&mut self) {
+    fn forget_downs(&mut self, calls: &mut Calls) {
         let k = self.records;
         let upto = if k == 0 {
             u64::MAX
@@ -595,19 +871,24 @@ impl Hub {
         self.pending.extend(self.downs.try_iter());
         let born = &self.born;
         for &(b, link) in self.pending.iter().filter(|(b, _)| *b < upto) {
-            self.router.calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
+            calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
         }
         self.pending.retain(|(b, _)| *b >= upto);
-        let calls = &self.router.calls;
         self.born.retain(|key, _| calls.contains_key(key));
     }
 
-    /// Waits until the front has stepped `k` records, by a spin and then
-    /// parks of 100 µs; not once the front has ended.
+    /// Waits until the front has stepped `k` records, which it is woken
+    /// for, by a spin and then parks of 100 µs; not once the front has
+    /// ended.
     fn front_stepped(&self, k: u64) {
+        let front = &self.threads[ix(FRONT)];
+        if self.stepped.load(Ordering::Acquire) >= k {
+            return;
+        }
+        front.lane.ring();
         let mut spins = 0u32;
         while self.stepped.load(Ordering::Acquire) < k {
-            if self.threads[ix(FRONT)].handle.as_ref().is_none_or(JoinHandle::is_finished) {
+            if front.handle.as_ref().is_none_or(JoinHandle::is_finished) {
                 return;
             }
             if spins < 1_000 {
@@ -619,166 +900,67 @@ impl Hub {
         }
     }
 
-    /// The call whole to the front, its answer waited for.
-    fn whole(&self, call: Call) -> Answer {
-        self.post(FRONT, call);
-        self.wait(1).pop().unwrap_or_default()
-    }
-
-    /// A part of a call on thread `t`'s line queue; its answer is owed.
-    fn post(&self, t: u64, call: Call) {
-        let p = Posted { call, from: thread::current(), at: 0, posted_ns: 0 };
-        self.give(t, Lined::Call(p));
-    }
-
-    /// The call's record on the front's line queue, before any part
-    /// (kind 24, `input-recorder.6`'s `io` site): the call's number, its
-    /// input as its own kind's body, and a take's threads. Off, none.
-    fn record(&mut self, e: &Event<'_>, threads: &[u64]) {
-        rule!("input-recorder.6", {
-            self.records += 1;
-            let mut input = Vec::new();
-            put_body(&mut input, e);
-            let mut list = Vec::new();
-            if matches!(e, Event::Take { .. }) {
-                put_rising(&mut list, threads);
-            }
-            let call = kind_call(e.kind()).expect("io: a line call's event is of a line kind");
-            self.give(FRONT, Lined::Record { call, input, threads: list });
-        });
-    }
-
-    /// The woken threads, each one's mark taken off, when the list is
-    /// empty: the take's gather. None while the list holds items.
-    fn gather_woken(&self) -> Vec<u64> {
-        if !self.list.is_empty() {
-            return Vec::new();
-        }
-        (0u64..).zip(&self.threads).filter(|(_, t)| self.template.hook.gather(&t.woken)).map(|(k, _)| k).collect()
-    }
-
-    /// The resource number and group thread `t` holds; none for the front.
-    fn from(&self, t: u64) -> Option<(u64, u16)> {
-        (t != FRONT).then(|| self.held.get(&t).copied().unwrap_or((u64::MAX, 0)))
-    }
-
-    /// Call 8: the number, the threads found or made, form 10 then form 4
-    /// on each, the table on every copy; the number once every link
-    /// thread holds it. A name open already answers its number and sends
-    /// nothing, as Node does under `one` (HT4's review fixes, pick 6).
-    fn open(&mut self, env: Env<'_>, name: &str, options: &[u8]) -> u64 {
-        if let Some(number) = self.open_as(name) {
-            return number;
-        }
-        let id = kernel::resource_id(&self.project, name);
-        let mut ts = [0u64; 2];
-        for (g, t) in (0u16..).zip(ts.iter_mut()) {
-            *t = match self.keys.get(&(name.to_string(), g)) {
-                Some(&k) => k,
-                None => self.made(env, name, id, g),
-            };
-        }
-        self.numbers.0 += 1;
-        let number = self.numbers.0;
-        // Its two threads alone: a hand-off names its own step's resource
-        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2).
-        for t in ts {
-            self.give(t, Lined::Route { resource: number, threads: ts });
-        }
-        let mut lapses = Vec::new();
-        // Form 4's lists empty: `io` holds no lapsed set until HT5.
-        put_hand(&mut lapses, &Hand::Lapses { lapsed: &[0], waiting: &[0] });
-        for (g, &t) in (0u16..).zip(&ts) {
-            let mut open = Vec::new();
-            put_hand(&mut open, &Hand::Open { resource: number, group: g, name, options });
-            self.give(t, Lined::Hand(open));
-            self.give(t, Lined::Hand(lapses.clone()));
-            self.held.insert(t, (number, g));
-        }
-        self.router.open(number, id, name, ts);
-        let told = env.links.tell(|| Ctl::Open { number, id, name: name.to_string(), threads: ts });
-        assert!(told.is_some(), "io: the kernel thread has stopped");
-        number
-    }
-
-    /// The number `name` is open as, if it is: the number its group 0's
-    /// thread holds last, while the table holds it.
-    fn open_as(&self, name: &str) -> Option<u64> {
-        let t = self.keys.get(&(name.to_string(), 0))?;
-        let &(number, _) = self.held.get(t)?;
-        self.router.threads(number).is_some().then_some(number)
-    }
-
-    /// Group `g` of resource `name`'s thread, made: its number. It and the
-    /// threads its hand-offs may go to are told each other's line queues:
-    /// the other group's thread of its resource, and every thread of
-    /// `#sessions`, whose forms 2 and 7 go to every other thread; a thread
-    /// of `#sessions` is told every one (spec/SHELL.md 2.15, "HT4's second
-    /// fix round: the picks", item 2). The front is told none: it holds no
-    /// group and hands nothing.
-    fn made(&mut self, env: Env<'_>, name: &str, id: [u8; 16], g: u16) -> u64 {
-        let k = self.threads.len() as u64;
-        let sessions = name == SESSIONS;
-        let partner = self.keys.get(&(name.to_string(), 1 - g)).copied();
-        let told: Vec<u64> = (1..k).filter(|&t| sessions || Some(t) == partner || self.sessions.contains(&t)).collect();
-        let peers: Vec<(u64, Lane<Lined>)> = told.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
-        let kt = self.template.make(env, k, id, g, peers, &self.given).expect("io: the kernel thread has stopped");
-        for &t in &told {
-            self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
-        }
-        self.threads.push(kt);
-        self.keys.insert((name.to_string(), g), k);
-        if sessions {
-            self.sessions.push(k);
-        }
-        k
-    }
-
-    /// The close: out of every table first, then form 10's close to both,
-    /// and the resource out of their own tables behind it, after the
-    /// hand-offs of every step before it.
-    fn close(&mut self, env: Env<'_>, resource: u64) {
-        let Some(ts) = self.router.threads(resource) else {
-            // A close of no open resource: the front's, as Node's now.
-            let _ = self.whole(Call::Close { resource });
-            return;
-        };
-        self.router.close(resource);
-        let _ = env.links.tell(|| Ctl::Close { number: resource });
-        let mut b = Vec::new();
-        put_hand(&mut b, &Hand::Close { resource });
-        for t in ts {
-            self.give(t, Lined::Hand(b.clone()));
-            self.give(t, Lined::Unroute { resource });
-        }
-    }
-
-    /// `n` answers, waited for by a spin and then parks of a millisecond,
-    /// never in a channel.
+    /// The next answer, waited for by a spin and then parks of a
+    /// millisecond, never in a channel.
     ///
     /// # Panics
     /// When the process halts and every kernel thread has ended: a thread
     /// that halted never answers.
-    fn wait(&self, n: usize) -> Vec<Answer> {
-        let mut out = Vec::with_capacity(n);
+    fn wait(&self) -> Answer {
         let mut spins = 0u32;
-        while out.len() < n {
+        loop {
             match self.answers.try_recv() {
-                Ok(a) => out.push(a),
+                Ok(a) => return a,
                 Err(TryRecvError::Disconnected) => panic!("io: the kernel thread has stopped"),
                 Err(TryRecvError::Empty) if spins < 2_000 => {
                     spins += 1;
                     std::hint::spin_loop();
                 }
                 Err(TryRecvError::Empty) => {
-                    let halted = self.template.halting.state.load(Ordering::Acquire) != 0
-                        || self.template.stop.load(Ordering::Acquire);
-                    assert!(!(halted && self.ended()), "io: the kernel thread has stopped");
+                    assert!(!(self.stopping() && self.ended()), "io: the kernel thread has stopped");
                     thread::park_timeout(Duration::from_millis(1));
                 }
             }
         }
-        out
+    }
+
+    /// Whether the process halts, or the server's stop was asked.
+    fn stopping(&self) -> bool {
+        self.template.halting.state.load(Ordering::Acquire) != 0 || self.template.stop.load(Ordering::Acquire)
+    }
+
+    fn ended(&self) -> bool {
+        self.threads.iter().all(|t| t.handle.as_ref().is_none_or(JoinHandle::is_finished))
+    }
+
+    /// A thread of the server the hub hands to has stopped. A kernel thread
+    /// halts the process for it, with the journal's own refusal if it gave
+    /// one: the hub waits for that halt, for [`GONE_NS`] at most.
+    fn gone(&self) -> ! {
+        let until = clock::steady_ns().saturating_add(GONE_NS);
+        while !self.stopping() && clock::steady_ns() < until {
+            thread::park_timeout(Duration::from_millis(1));
+        }
+        panic!("io: a thread the line hands work to has stopped");
+    }
+
+    /// A panic inside a call: a kernel fault, unless the process halts
+    /// already (as built at HT5, pick 6). Every kernel thread hands its
+    /// tape, and the server's halt has the panic's text. Where that halt
+    /// comes back, a test's, the panic goes on once every kernel thread has
+    /// ended.
+    fn fault(&self, p: Box<dyn Any + Send>) -> ! {
+        let t = &self.template;
+        let state = &t.halting.state;
+        let first = !t.stop.load(Ordering::Acquire)
+            && state.compare_exchange(0, HALT_KEEP, Ordering::AcqRel, Ordering::Acquire).is_ok();
+        if first {
+            t.halter.halt(Halt::Fault(panic_text(&*p)), 0);
+        }
+        while !self.ended() {
+            thread::park_timeout(Duration::from_millis(1));
+        }
+        panic::resume_unwind(p)
     }
 }
 
