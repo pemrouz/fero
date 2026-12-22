@@ -8,6 +8,7 @@ use wire::value::{by_value, depth, equals, equals_in, part, put_value, Part, Val
 use wire::{Keys, Reader, Refused};
 
 mod equals_common;
+use equals_common::{deep_pairs, shuffled, sorted, Rng};
 
 fn enc(v: &Value) -> Vec<u8> {
     let mut out = Vec::new();
@@ -459,68 +460,6 @@ fn floats_read_strictly_are_the_same_by_bytes_exactly_as_by_object_is() {
     }
 }
 
-/// A fixed xorshift, so every run draws the same values.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
-    }
-
-    /// A value up to `deep` objects and arrays deep.
-    fn value(&mut self, deep: u32) -> Value {
-        let kinds = if deep == 0 { 7 } else { 10 };
-        match self.below(kinds) {
-            0 => Value::Null,
-            1 => Value::Undefined,
-            2 => Value::Bool(self.below(2) == 1),
-            3 => Value::Int(*self.pick(&[0, 1, -1, 63, -64, 64, 300, i32::MIN, i32::MAX])),
-            4 => text(self.pick(&["", "a", "fero", "caf\u{e9}", "\u{1f600}x"])),
-            5 => Value::Bytes(self.pick::<&[u8]>(&[&[], &[0], &[1, 2, 255]]).to_vec()),
-            6 => Value::Int(i32::try_from(self.next() >> 33).unwrap() - (1 << 30)),
-            7 | 8 => {
-                let mut fields: Vec<(String, Value)> = Vec::new();
-                for _ in 0..self.below(5) {
-                    let key = self.pick(&["a", "b", "c", "0", "1", "length", "", "k\u{e9}"]).to_string();
-                    if fields.iter().all(|(k, _)| *k != key) {
-                        let v = self.value(deep - 1);
-                        fields.push((key, v));
-                    }
-                }
-                Value::Object(fields)
-            }
-            _ => Value::Array((0..self.below(4)).map(|_| self.value(deep - 1)).collect()),
-        }
-    }
-}
-
-/// The value with each object's fields in another order.
-fn shuffled(v: &Value, rng: &mut Rng) -> Value {
-    match v {
-        Value::Object(fields) => {
-            let mut fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.clone(), shuffled(v, rng))).collect();
-            for i in (1..fields.len()).rev() {
-                let j = usize::try_from(rng.below(u64::try_from(i + 1).unwrap())).unwrap();
-                fields.swap(i, j);
-            }
-            Value::Object(fields)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(|v| shuffled(v, rng)).collect()),
-        other => other.clone(),
-    }
-}
-
 #[test]
 fn random_values_round_trip_and_mutated_bytes_are_read_strictly() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
@@ -559,21 +498,6 @@ fn random_values_round_trip_and_mutated_bytes_are_read_strictly() {
     }
     // Both ways were taken often enough for the check to mean something.
     assert!(accepted > 2_000 && refused > 2_000, "{accepted} accepted, {refused} refused");
-}
-
-/// The value with each object's fields sorted by key, so two values equal
-/// as the `equals` guard compares them are equal as trees: the reference
-/// `equals` is checked against.
-fn sorted(v: &Value) -> Value {
-    match v {
-        Value::Object(fields) => {
-            let mut fields: Vec<(String, Value)> = fields.iter().map(|(k, v)| (k.clone(), sorted(v))).collect();
-            fields.sort_by(|x, y| x.0.cmp(&y.0));
-            Value::Object(fields)
-        }
-        Value::Array(items) => Value::Array(items.iter().map(sorted).collect()),
-        other => other.clone(),
-    }
 }
 
 /// An object of `n` keys `k0`, `k1`, ..., each holding its number.
@@ -706,119 +630,28 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
 // `equals` made fast (spec/SURFACE.md 5.11, the speed work's frame, item 7):
 // E1 to E4, written before its code.
 
-/// The keys E1's objects draw from: short ones; ones that differ only past
-/// a zero byte, which share their first 16 bytes as a number; and ones
-/// longer than 16 bytes that share their first 16.
-fn e_keys() -> Vec<String> {
-    let mut keys: Vec<String> =
-        ["a", "a\0", "a\0\0", "b", "n", "next", "", "k\u{e9}", "length"].iter().map(|k| k.to_string()).collect();
-    for tail in ["", "A", "B", "\0", "AB", "BA"] {
-        keys.push(format!("abcdefghijklmnop{tail}"));
-    }
-    keys.extend((0..30).map(|i| format!("k{i}")));
-    keys.extend((0..10).map(|i| format!("abcdefghijklmnop{i}")));
-    keys
-}
-
-/// A value whose spine nests `d` objects and arrays deep, inside `at`
-/// others: each level an object of 1 to 40 keys (mostly few) or an array of
-/// 1 to 4 items, one of its members the level below, the others values up
-/// to 2 deep, so the whole stays within `DEPTH_MAX`.
-fn spine(rng: &mut Rng, keys: &[String], d: u32, at: u32) -> Value {
-    if d == 0 {
-        return rng.value(0);
-    }
-    let side = 2.min(DEPTH_MAX - at - 1);
-    if rng.below(4) == 0 {
-        let n = 1 + rng.below(4);
-        let below = rng.below(n);
-        return Value::Array(
-            (0..n).map(|i| if i == below { spine(rng, keys, d - 1, at + 1) } else { rng.value(side) }).collect(),
-        );
-    }
-    let n = if rng.below(4) == 0 { 1 + rng.below(40) } else { 1 + rng.below(6) };
-    let mut fields: Vec<(String, Value)> = Vec::new();
-    while u64::try_from(fields.len()).unwrap() < n {
-        let key = rng.pick(keys).clone();
-        if fields.iter().all(|(k, _)| *k != key) {
-            fields.push((key, Value::Null));
-        }
-    }
-    let below = usize::try_from(rng.below(n)).unwrap();
-    for (i, f) in fields.iter_mut().enumerate() {
-        f.1 = if i == below { spine(rng, keys, d - 1, at + 1) } else { rng.value(side) };
-    }
-    Value::Object(fields)
-}
-
-/// `v` changed at one place, at any depth: a value, a key or an item.
-fn changed(v: &mut Value, rng: &mut Rng, keys: &[String]) {
-    let here = rng.below(3) == 0;
-    match v {
-        Value::Object(fields) if !fields.is_empty() => {
-            let at = usize::try_from(rng.below(u64::try_from(fields.len()).unwrap())).unwrap();
-            if !here {
-                return changed(&mut fields[at].1, rng, keys);
-            }
-            if rng.below(2) == 0 {
-                fields[at].1 = rng.value(0);
-            } else {
-                let key = rng.pick(keys).clone();
-                if fields.iter().all(|(k, _)| *k != key) {
-                    fields[at].0 = key;
-                }
-            }
-        }
-        Value::Array(items) if !items.is_empty() => {
-            let at = usize::try_from(rng.below(u64::try_from(items.len()).unwrap())).unwrap();
-            if !here {
-                return changed(&mut items[at], rng, keys);
-            }
-            let len = items.len();
-            if len > 1 && rng.below(2) == 0 {
-                items.swap(at, (at + 1) % len);
-            } else {
-                items[at] = rng.value(0);
-            }
-        }
-        other => *other = rng.value(0),
-    }
-}
-
-/// E1's and E3's seeded pairs: a deep value, the same with its keys in
-/// another order at every level, and half the time changed at one place.
-fn deep_pairs(n: u32) -> Vec<(Value, Value)> {
-    let keys = e_keys();
-    let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-    (0..n)
-        .map(|_| {
-            let d = u32::try_from(rng.below(u64::from(DEPTH_MAX) + 1)).unwrap();
-            let v = spine(&mut rng, &keys, d, 0);
-            let mut w = shuffled(&v, &mut rng);
-            if rng.below(2) == 0 {
-                changed(&mut w, &mut rng, &keys);
-            }
-            (v, w)
-        })
-        .collect()
-}
-
 /// E1: on seeded deep values, `equals` and `equals_in` with one room kept
 /// across every pair agree with each other and with the reference, both
-/// ways round. Each of these turns it red: a lookup that compares only a
-/// key's first 16 bytes (`a` and `a` with a zero byte after it, or two
-/// long keys that share their first 16); an array's items compared in
-/// another order; a member's mark that a key found it, left from one
-/// compare and read by the next.
+/// ways round. Its leaves are now and then floats (NaN, -0, both
+/// infinities, 1.5, -1.5, 0.1 and a denormal), drawn by a picker of their
+/// own so the pairs' other draws stay as they were, and a change at a float
+/// leaf makes it another float half the time. Each of these turns it red: a
+/// lookup that compares only a key's first 16 bytes (`a` and `a` with a
+/// zero byte after it, or two long keys that share their first 16); an
+/// array's items compared in another order; a member's mark that a key
+/// found it, left from one compare and read by the next; a float compared
+/// by its low four bytes alone, which takes NaN for Infinity.
 #[test]
 fn e1_equals_agrees_with_the_reference_on_deep_values() {
     let mut room = Keys::new();
     let (mut equal, mut unequal, mut deep, mut same_length) = (0u32, 0u32, 0u32, 0u32);
-    for (v, w) in deep_pairs(1_500) {
-        let (a, b) = (enc(&v), enc(&w));
+    let (mut with_floats, mut float_changed) = (0u32, 0u32);
+    for pair in deep_pairs(1_500, true) {
+        let (v, w) = (&pair.v, &pair.w);
+        let (a, b) = (enc(v), enc(w));
         assert_eq!(Reader::new(&a).value_tree(), Ok(v.clone()), "a legal value");
         assert_eq!(Reader::new(&b).value_tree(), Ok(w.clone()), "a legal value");
-        let want = sorted(&v) == sorted(&w);
+        let want = sorted(v) == sorted(w);
         for (x, y) in [(&a, &b), (&b, &a)] {
             assert_eq!(equals(x, y), want, "{v:?}\n{w:?}");
             assert_eq!(equals_in(x, y, &mut room), want, "{v:?}\n{w:?}");
@@ -830,8 +663,24 @@ fn e1_equals_agrees_with_the_reference_on_deep_values() {
             same_length += u32::from(a.len() == b.len());
         }
         deep += u32::from(depth(&a).unwrap() > 40);
+        with_floats += u32::from(holds_float(v));
+        float_changed += u32::from(pair.float_changed);
     }
     assert!(equal > 600 && unequal > 400 && deep > 200 && same_length > 100, "{equal} {unequal} {deep} {same_length}");
+    assert!(
+        with_floats > 1_000 && float_changed > 40,
+        "{with_floats} pairs with floats, {float_changed} changed at one"
+    );
+}
+
+/// Whether `v` holds a float, at any depth.
+fn holds_float(v: &Value) -> bool {
+    match v {
+        Value::Float(_) => true,
+        Value::Object(fields) => fields.iter().any(|(_, v)| holds_float(v)),
+        Value::Array(items) => items.iter().any(holds_float),
+        _ => false,
+    }
 }
 
 /// E2: a room warmed on one round of the cases keeps its block through a
@@ -875,7 +724,7 @@ fn e3_each_value_is_read_at_most_once() {
             }
         }
     }
-    for (v, w) in deep_pairs(300) {
+    for equals_common::Pair { v, w, .. } in deep_pairs(300, false) {
         let (a, b) = (enc(&v), enc(&w));
         let held = equals_common::values(&v) + equals_common::values(&w);
         let same = equals_in(&a, &b, &mut room);
@@ -895,7 +744,7 @@ fn e4_bytes_that_do_not_parse_equal_nothing() {
     let mut rng = Rng(0x6a09_e667_f3bc_c908);
     let mut room = Keys::new();
     let (mut read, mut refused, mut equal) = (0u32, 0u32, 0u32);
-    for (i, (v, w)) in deep_pairs(400).into_iter().enumerate() {
+    for (i, equals_common::Pair { v, w, .. }) in deep_pairs(400, false).into_iter().enumerate() {
         let (a, b) = (enc(&v), enc(&w));
         for _ in 0..12 {
             let mut bad = if i % 2 == 0 { a.clone() } else { b.clone() };
