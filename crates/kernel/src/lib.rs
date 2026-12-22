@@ -155,6 +155,7 @@ mod lead;
 pub mod line;
 mod link;
 mod live;
+pub mod members;
 pub mod node;
 mod overlay;
 pub mod place;
