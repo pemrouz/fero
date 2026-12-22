@@ -171,5 +171,9 @@ fn a_warm_table_takes_no_room_on_a_record_like_the_last() {
         assert_eq!((h.room(), o.room()), room, "round {k}: the table's room and the group's own");
     }
     assert_eq!(h.groups().count(), usize::from(groups), "no record made again");
-    assert_eq!(h.prefers(A), u32::from(groups), "each group's pick made again, of A");
+    // Each group's pick made again, of A, but the home group's: round 0's
+    // hint named D outside its placement, so its update kept D, and round
+    // 0's recover raised its incarnation above every later update's.
+    assert_eq!(h.prefers(A), u32::from(groups) - 1, "each group's pick made again, of A");
+    assert_eq!(h.preferred(0), D, "the home group keeps round 0's hint");
 }

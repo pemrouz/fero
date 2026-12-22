@@ -41,6 +41,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("handback.5", "a_lead_hint_before_the_first_placement_is_kept"),
     ("handback.5", "an_update_never_undoes_a_lead_hint"),
     ("handback.5", "an_update_whose_placement_keeps_the_preferred_member_keeps_it"),
+    ("handback.5", "an_update_keeps_a_hint_outside_the_placement"),
     ("handback.5", "the_table_follows_the_pages_model"),
     ("handback.6", "a_first_placement_picks_its_least_preferred_machine"),
     ("handback.6", "the_order_breaks_ties_by_the_lower_peer_id"),

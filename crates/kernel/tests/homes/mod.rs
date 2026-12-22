@@ -373,8 +373,11 @@ impl Model {
                 k.at = s.at;
                 k.incarnation = s.incarnation;
                 if raise || s.placement.len() >= k.placement.len() {
+                    // Picked again only once the member has left the
+                    // placement: named before, and not now.
+                    let named = k.placement.contains(&k.preferred);
                     k.placement = s.placement.clone();
-                    if k.preferred != 0 && !k.placement.contains(&k.preferred) {
+                    if k.preferred != 0 && named && !k.placement.contains(&k.preferred) {
                         k.preferred = k.placement[0];
                     }
                 }

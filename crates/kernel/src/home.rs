@@ -514,10 +514,21 @@ impl Home {
                     moved |= moved::INCARNATION;
                 }
                 if raise || g.placement.count() >= len64(&rec.placement) {
-                    moved |= rec.placement(g.placement);
+                    let named = rec.preferred != 0 && rec.placement.contains(&rec.preferred);
+                    let took = rec.placement(g.placement);
+                    moved |= took;
                     // A pick again only once the preferred member has left
-                    // the stored placement; none is made where none was.
-                    if rec.preferred != 0 && rule!("handback.5", !rec.placement.contains(&rec.preferred), off = true) {
+                    // the stored placement: the placement before named it
+                    // and the one taken does not. One it never named, as a
+                    // lead hint may set, has not left it, so the hint is
+                    // never undone; none is made where none was.
+                    if rec.preferred != 0
+                        && rule!(
+                            "handback.5",
+                            named && took != 0 && !rec.placement.contains(&rec.preferred),
+                            off = true
+                        )
+                    {
                         let pick = rule!("handback.6", rec.placement[0], off = rec.preferred);
                         moved |= prefer(&mut self.prefers, rec, pick);
                     }

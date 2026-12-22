@@ -59,6 +59,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_entry_of_a_lower_incarnation_changes_nothing", an_entry_of_a_lower_incarnation_changes_nothing),
     ("only_an_update_raises_the_incarnation", only_an_update_raises_the_incarnation),
     ("a_lead_hint_sets_the_preferred_member", a_lead_hint_sets_the_preferred_member),
+    ("an_update_keeps_a_hint_outside_the_placement", an_update_keeps_a_hint_outside_the_placement),
     (
         "a_removed_copy_may_delete_once_the_record_leaves_it_out",
         a_removed_copy_may_delete_once_the_record_leaves_it_out,
@@ -492,6 +493,26 @@ fn a_lead_hint_sets_the_preferred_member() -> Result<(), String> {
     same("groups that prefer A and E", (h.prefers(A), h.prefers(E)), (0, 1))?;
     same("again", apply(&mut h, 4, &hint(1, 0, E))?, Applied::Nothing)?;
     same("groups that prefer E", h.prefers(E), 1)
+}
+
+/// `handback.5`: a lead hint that names a machine outside the placement is
+/// never undone by a later update, since the member was never in the
+/// stored placement and so has not left it. Once a placement names it and
+/// a later one leaves it out, it has left, and the apply picks again.
+fn an_update_keeps_a_hint_outside_the_placement() -> Result<(), String> {
+    let mut h = founded(2)?;
+    apply(&mut h, 2, &first_placement(1, 0, &[A, B, C]))?;
+    apply(&mut h, 3, &hint(1, 0, E))?;
+    let m = apply(&mut h, 4, &update(1, 0, &[A, B, C], &[], A, &[C, B, A], 6))?;
+    same("what moved", m, Applied::Group { group: 1, moved: moved::CONFIG | moved::PLACEMENT | moved::AT })?;
+    same("the preferred member", rec(&h, 1)?.preferred, E)?;
+    same("groups that prefer C and E", (h.prefers(C), h.prefers(E)), (0, 1))?;
+    apply(&mut h, 5, &update(1, 0, &[A, B, E], &[], A, &[E, B, A], 8))?;
+    same("named by the placement", rec(&h, 1)?.preferred, E)?;
+    let m = apply(&mut h, 6, &update(1, 0, &[A, B, C], &[], A, &[B, C, A], 10))?;
+    hold(matches!(m, Applied::Group { moved, .. } if moved & moved::PREFERRED != 0), "the preferred member moved")?;
+    same("left the placement: picked again", rec(&h, 1)?.preferred, B)?;
+    same("groups that prefer B and E", (h.prefers(B), h.prefers(E)), (1, 0))
 }
 
 /// `meta-directory.4`: a removed copy may delete its files only once the
