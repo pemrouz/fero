@@ -653,11 +653,12 @@ pub fn opening(home: &Home, group: u16, seed: &Seed<'_>, out: &mut Vec<u8>) -> R
 /// and flags.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Frame {
-    /// An `APPEND` of entries.
+    /// An `APPEND` of entries, or of none (a probe).
     Entries,
-    /// An `APPEND` that is a heartbeat.
+    /// An `APPEND` that is a heartbeat (flag bit 0).
     Heartbeat,
-    /// An `APPEND` that asks or gives a read index.
+    /// An `APPEND` that asks for a read index (flag bit 3): a follower's
+    /// ask to its leader.
     ReadIndex,
     /// A `SNAPSHOT`'s first chunk, which carries its head.
     First,
@@ -681,13 +682,18 @@ impl Frame {
 }
 
 /// Whether a frame for a group this server holds no copy of makes one
-/// (HEAL 2.5, "How a new copy is born"): an `APPEND` of entries or a
-/// `SNAPSHOT`'s first chunk, at a term above 0, that came on a live link
-/// whose `HELLO` passed (`linked`), for a resource the server announced
-/// room for (`room`). Any other is dropped, and counted in health.
+/// (HEAL 2.5, "How a new copy is born"): any `APPEND` a leader sends, with
+/// entries or none, a heartbeat among them, or a `SNAPSHOT`'s first chunk,
+/// at a term above 0, that came on a live link whose `HELLO` passed
+/// (`linked`), for a resource the server announced room for (`room`). A
+/// heartbeat must make one: the port stops appending to a learner it
+/// probes once it has sent it entries, and only a heartbeat's answer
+/// starts it again, so a first append lost on its way would leave the
+/// learner unborn for good. Any other frame is dropped, and counted in
+/// health.
 #[must_use]
 pub fn born(frame: Frame, term: u64, linked: bool, room: bool) -> bool {
-    matches!(frame, Frame::Entries | Frame::First) && term > 0 && linked && room
+    matches!(frame, Frame::Entries | Frame::Heartbeat | Frame::First) && term > 0 && linked && room
 }
 
 /// Whether a copy may vote and stand: only once its last applied config,

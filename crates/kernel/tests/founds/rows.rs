@@ -87,8 +87,9 @@ pub const ROWS: &[Row] = &[
     ("the_model_only_the_named_machine_makes_a_group_once", the_model_only_the_named_machine_makes_a_group_once),
     ("the_model_no_group_is_made_before_the_home_group", the_model_no_group_is_made_before_the_home_group),
     // The born copy.
-    ("entries_or_a_first_chunk_make_a_copy", entries_or_a_first_chunk_make_a_copy),
+    ("any_leaders_append_or_a_first_chunk_makes_a_copy", any_leaders_append_or_a_first_chunk_makes_a_copy),
     ("no_other_frame_makes_a_copy", no_other_frame_makes_a_copy),
+    ("a_lost_first_append_leaves_no_learner_unborn", a_lost_first_append_leaves_no_learner_unborn),
     ("term_0_no_link_or_no_room_makes_no_copy", term_0_no_link_or_no_room_makes_no_copy),
     ("a_snapshot_message_is_read_as_its_frame", a_snapshot_message_is_read_as_its_frame),
     ("a_born_copy_votes_only_once_a_config_names_it", a_born_copy_votes_only_once_a_config_names_it),
@@ -823,16 +824,38 @@ fn the_model_no_group_is_made_before_the_home_group() -> Result<(), String> {
 
 // ---- The born copy ----
 
-fn entries_or_a_first_chunk_make_a_copy() -> Result<(), String> {
+/// An `APPEND` a leader sends makes a copy with entries or none, a
+/// heartbeat among them (SHAPES 7.4's flag bit 0), and so does a
+/// snapshot's first chunk.
+fn any_leaders_append_or_a_first_chunk_makes_a_copy() -> Result<(), String> {
     hold(born(Frame::Entries, 1, true, true), "an append of entries made none")?;
+    hold(born(Frame::Heartbeat, 3, true, true), "a heartbeat made none")?;
     hold(born(Frame::First, 7, true, true), "a first chunk made none")
 }
 
+/// A read index ask is a follower's, a later chunk lacks the snapshot's
+/// head, and any other frame starts nothing.
 fn no_other_frame_makes_a_copy() -> Result<(), String> {
-    for f in [Frame::Heartbeat, Frame::ReadIndex, Frame::Chunk, Frame::Other] {
+    for f in [Frame::ReadIndex, Frame::Chunk, Frame::Other] {
         hold(!born(f, 5, true, true), &format!("{f:?} made a copy"))?;
     }
     Ok(())
+}
+
+/// The port run with the born check (`founds/lost.rs`): with the
+/// leader's first append to its new learner lost, a heartbeat makes the
+/// learner's copy, and the copy then takes the leader's whole log; with
+/// nothing lost, the first append makes it.
+fn a_lost_first_append_leaves_no_learner_unborn() -> Result<(), String> {
+    let r = super::lost::run(true, 30);
+    hold(r.lost, "no first append was lost")?;
+    let Some((frame, _)) = r.born else { return Err(format!("the learner was never born: {r:?}")) };
+    same("the frame that made the copy", frame, Frame::Heartbeat)?;
+    hold(r.last.0 > 1 && r.last.1 == r.last.0, &format!("the copy is behind the leader: {r:?}"))?;
+    let r = super::lost::run(false, 30);
+    same("the frame that made the copy, nothing lost", r.born.map(|b| b.0), Some(Frame::Entries))?;
+    same("the frames dropped, nothing lost", r.dropped, 0)?;
+    hold(r.last.1 == r.last.0, &format!("the copy is behind the leader, nothing lost: {r:?}"))
 }
 
 fn term_0_no_link_or_no_room_makes_no_copy() -> Result<(), String> {

@@ -19,6 +19,7 @@
 
 #![allow(dead_code)]
 
+pub mod lost;
 pub mod rows;
 pub mod world;
 
