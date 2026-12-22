@@ -749,6 +749,40 @@ fn e5_the_room_keeps_no_member_for_an_arrays_items() {
     }
 }
 
+/// E6 (spec/SURFACE.md 5.11, "Fixed at `equals`' review"): the caller
+/// gives the compare's blocks back past a size, looked at only when they
+/// grew since its last call: grown by the members, by the order alone (the
+/// members as large already), or not at all.
+#[test]
+fn e6_the_room_gives_its_blocks_back_past_a_size_once_they_grow() {
+    let pair = |v: &Value| match v {
+        Value::Object(fields) => (enc(v), enc(&Value::Object(fields.iter().rev().cloned().collect()))),
+        _ => unreachable!("an object"),
+    };
+    // Members alone: an object out of step whose array holds 600 objects,
+    // a block of three slots each, and no order (none past 16 keys).
+    let items = (0..600).map(|k| obj(&[("p", Value::Int(k)), ("q", Value::Int(k))])).collect();
+    let (x, x_back) = pair(&obj(&[("a", Value::Int(1)), ("b", Value::Array(items))]));
+    let mut room = Keys::new();
+    assert!(equals_in(&x, &x_back, &mut room));
+    let most = room.room();
+    assert!(most >= 1_800 * 16, "the members held: {most}");
+    assert!(!room.give_back_past(most), "not past it");
+    // The order alone: 1,000 keys need fewer members than the room holds.
+    let keys: Vec<(String, Value)> = (0..1_000).map(|k| (format!("k{k}"), Value::Int(k))).collect();
+    let (y, y_back) = pair(&Value::Object(keys));
+    assert!(equals_in(&y, &y_back, &mut room));
+    assert!(room.room() > most, "the order grew: {} against {most}", room.room());
+    assert!(room.give_back_past(most), "past it once the order grew");
+    assert_eq!(room.room(), 0, "every block given back");
+    // Nothing grown since the last call: nothing looked at.
+    assert!(equals_in(&x, &x_back, &mut room));
+    assert!(!room.give_back_past(u64::MAX));
+    assert!(equals_in(&x, &x_back, &mut room));
+    assert!(!room.give_back_past(0), "a compare that grew nothing leaves the blocks warm");
+    assert_eq!(room.room(), most);
+}
+
 // E3, the count of the bytes `equals_in` reads, is the crate's own unit
 // test, in `src/value.rs`: only that build keeps the count of every byte a
 // reader steps over.

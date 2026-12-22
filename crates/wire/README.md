@@ -87,9 +87,10 @@ its reader, the room's type and its maker, and `equals(a, b)`, the deep
 compare with a room of its own for a caller with none (since slice 4's
 `equals` step; the judge calls `equals_in`, which keeps its members in
 the caller's room, so a warm compare makes no heap call; a member for each
-key of an object out of step, 16 bytes, and none for an array's items
-since its review; the caller may give those blocks back past a size,
-`Keys::give_back_past`, which no read calls), and the
+key of an object out of step, 16 bytes, and 16 more for its place in the
+order past 16 keys, and none for an array's items, since its review; the
+caller may give those blocks back past a size, `Keys::give_back_past`,
+which no read calls), and the
 crate's one unit test module, E3's, never shipped. An item is
 left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are

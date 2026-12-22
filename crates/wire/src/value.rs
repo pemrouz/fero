@@ -285,8 +285,11 @@ pub struct Keys {
     /// ([`Keys::give_back_past`]).
     members: Vec<Member>,
     /// The order by key of the members of each block past 16 keys: each
-    /// key's first 16 bytes as a number, and its member's place.
-    order: Vec<(u128, u32)>,
+    /// key's first 8 bytes as a number, and its member's place.
+    order: Vec<(u64, u32)>,
+    /// Whether the members or the order grew since the last
+    /// [`Keys::give_back_past`]: only then can they hold more than before.
+    grown: bool,
 }
 
 impl Keys {
@@ -294,7 +297,7 @@ impl Keys {
     #[inline]
     #[must_use]
     pub const fn new() -> Self {
-        Keys { kept: Vec::new(), members: Vec::new(), order: Vec::new() }
+        Keys { kept: Vec::new(), members: Vec::new(), order: Vec::new(), grown: false }
     }
 
     /// How many keys the room holds without a heap call. A read never makes
@@ -315,10 +318,13 @@ impl Keys {
     }
 
     /// The bytes of the blocks a compare keeps: the members and the order.
+    /// A block holds at most `isize::MAX` bytes, so neither product nor
+    /// their sum passes `usize::MAX`.
+    #[inline]
     fn compared(&self) -> u64 {
         let members = self.members.capacity() * size_of::<Member>();
-        let order = self.order.capacity() * size_of::<(u128, u32)>();
-        u64::try_from(members).unwrap_or(u64::MAX).saturating_add(u64::try_from(order).unwrap_or(u64::MAX))
+        let order = self.order.capacity() * size_of::<(u64, u32)>();
+        u64::try_from(members + order).unwrap_or(u64::MAX)
     }
 
     /// Gives back the blocks a compare keeps, the members and the order,
@@ -326,16 +332,31 @@ impl Keys {
     /// did. No read and no compare calls it: a caller that keeps the room
     /// calls it after a compare, so one compare of a large value does not
     /// hold its block for good, while a compare under `most` keeps its
-    /// block warm. The keys a strict read keeps stay as they are.
+    /// block warm. The keys a strict read keeps stay as they are. It looks
+    /// only when the blocks grew since its last call, so a caller passes
+    /// the same `most` each time; and it is inlined, so a compare that
+    /// grew nothing pays a load and a branch for it.
+    #[inline]
     pub fn give_back_past(&mut self, most: u64) -> bool {
+        if !self.grown {
+            return false;
+        }
+        self.grown = false;
         if self.compared() <= most {
             return false;
         }
+        self.give_back();
+        true
+    }
+
+    /// Gives the compare's blocks back.
+    #[cold]
+    #[inline(never)]
+    fn give_back(&mut self) {
         self.members.clear();
         self.members.shrink_to(0);
         self.order.clear();
         self.order.shrink_to(0);
-        true
     }
 
     /// Where the next object's keys will start.
@@ -373,6 +394,17 @@ fn first16(key: &[u8]) -> u128 {
         to.copy_from_slice(from);
     }
     u128::from_be_bytes(head)
+}
+
+/// A key's first 8 bytes as a number, zeros past its end: the compare's
+/// order of a block's keys, before the whole key ([`Compare::put_in_order`]).
+fn first8(key: &[u8]) -> u64 {
+    let mut head = [0u8; 8];
+    let n = key.len().min(head.len());
+    if let (Some(to), Some(from)) = (head.get_mut(..n), key.get(..n)) {
+        to.copy_from_slice(from);
+    }
+    u64::from_be_bytes(head)
 }
 
 /// How a walk reads: strictly, for bytes from outside, with a room for the
@@ -820,7 +852,9 @@ pub fn equals(a: &[u8], b: &[u8]) -> bool {
 /// hold. `tests/equals_time.rs` reads the bar of 5 (V5-70). A member or a
 /// head is 16 bytes, each place a `u32`: so `b` past `u32::MAX` bytes,
 /// past any value fero holds (a row is at most 64 MiB), equals only the
-/// same bytes.
+/// same bytes. Past 16 keys a key's place in the order is 16 bytes more:
+/// its first 8 bytes as a number, which most keys differ by, and its
+/// member.
 ///
 /// A member found is taken, and a key that finds a member taken equals
 /// nothing: so bytes that name a key twice equal nothing a strict read
@@ -910,6 +944,7 @@ impl<'b> Compare<'b, '_> {
         self.top = end;
         if len64(&self.keys.members) < u64::from(end) {
             self.keys.members.resize(ix(end), BLANK);
+            self.keys.grown = true;
         }
         Some((first, end))
     }
@@ -1007,9 +1042,10 @@ impl<'b> Compare<'b, '_> {
     }
 
     /// The members from `first` to `end`, past 16, put in order by key in
-    /// [`Keys`]' order, at its top: by the key's first 16 bytes as a
-    /// number, then by the whole key, as the strict read sorts its keys.
-    /// Where that order starts.
+    /// [`Keys`]' order, at its top: by the key's first 8 bytes as a number,
+    /// then by the whole key. Where that order starts. Kept out of line,
+    /// so a block of 16 keys or fewer pays nothing for it.
+    #[inline(never)]
     fn put_in_order(&mut self, first: u32, end: u32) -> Option<u32> {
         let start = self.order;
         let stop = start.checked_add(end - first)?;
@@ -1019,11 +1055,12 @@ impl<'b> Compare<'b, '_> {
         let (members, order) = (&self.keys.members, &mut self.keys.order);
         if len64(order) < u64::from(stop) {
             order.resize(ix(stop), (0, 0));
+            self.keys.grown = true;
         }
         let block = order.get_mut(ix(start)..ix(stop)).unwrap_or(&mut []);
         for (slot, i) in block.iter_mut().zip(first..end) {
             let m = members.get(ix(i)).copied().unwrap_or(BLANK);
-            *slot = (first16(key(&m)), i);
+            *slot = (first8(key(&m)), i);
         }
         let key_of = |i: u32| members.get(ix(i)).map_or(&[][..], key);
         block.sort_unstable_by(|x, y| x.0.cmp(&y.0).then_with(|| key_of(x.1).cmp(key_of(y.1))));
@@ -1104,12 +1141,12 @@ impl<'b> Compare<'b, '_> {
         }
         let start = self.member(head).to;
         let order = self.keys.order.get(ix(start)..ix(start + count)).unwrap_or(&[]);
-        let wanted = first16(key);
+        let wanted = first8(key);
         let key_of = |i: u32| {
             let m = self.member(i);
             self.bytes(m.key, m.at)
         };
-        let below = |&(h, i): &(u128, u32)| h < wanted || (h == wanted && key_of(i) < key);
+        let below = |&(h, i): &(u64, u32)| h < wanted || (h == wanted && key_of(i) < key);
         let (h, found) = *order.get(order.partition_point(below))?;
         (h == wanted && key_of(found) == key).then_some(found)
     }
