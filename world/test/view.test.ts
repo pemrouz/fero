@@ -378,8 +378,8 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
   }
   /**
    * The seed read as a real run. `change`, for one life's thread: the events kept, whether its tape
-   * lost its end, one whose list of asks names none, a link whose down comes last, whether its one
-   * digest is the clean stop's own, and its sent view.
+   * lost its end (each link's down went with it), one whose list of asks names none, a link whose
+   * down comes last, whether its one digest is the clean stop's own, and its sent view.
    */
   interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
   const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-1', {
@@ -391,7 +391,7 @@ test('a real run\'s lost tape ends excuse what they can hold alone: an ask, a ha
         ...x,
         threads: x.threads.map((th, at) => {
           const c = of(th.k), own = evs[at] as Events
-          const kept = own.filter((ev, e) => ev.kind !== DIGEST && (c.keep?.(e) ?? true)).map((ev) => (ev === own[c.bare ?? -1] ? bare(ev) : ev.bytes))
+          const kept = own.filter((ev, e) => ev.kind !== DIGEST && !(c.lost === true && ev.kind === LINK_DOWN) && (c.keep?.(e) ?? true)).map((ev) => (ev === own[c.bare ?? -1] ? bare(ev) : ev.bytes))
           if (c.down !== undefined) kept.push(Uint8Array.from([LINK_DOWN, 4, ...new Uint8Array(Uint32Array.of(c.down).buffer)]))
           const first = c.short === true ? [] : [digest(64n)]
           return { ...th, tape: new Uint8Array(Buffer.concat([headOf(th.tape, own), ...first, ...kept, c.lost === true ? Uint8Array.from([HAND, 1, 10]) : digest(c.short === true ? 63n : 64_001n)])) }
