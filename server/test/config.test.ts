@@ -332,6 +332,32 @@ test('T5: the variables that are not config are neither refused nor read (5.7 pi
   assert.equal(notError(openConfig('orders', {}, false, sources({ env }))).server, undefined)
 })
 
+test('T5: FERO_CONFIG=off reads the call alone, with no flag, variable or file read; on, empty or unset reads the layers; any other value is config (V4-10)', () => {
+  // Sources that throw on any read but FERO_CONFIG's: off must read none of them.
+  const untouched = (mode: string): Sources => ({
+    get argv(): string[] { throw new Error('planted: the flags were read') },
+    env: new Proxy({ FERO_CONFIG: mode } as Record<string, string>, { ownKeys: () => { throw new Error('planted: the variables were listed') } }),
+    cwd: '/w/app',
+    home: '/h',
+    read: () => { throw new Error('planted: a file was read') },
+  })
+  for (const mode of ['off', ' OFF ', 'Off']) {
+    assert.equal(notError(openConfig('orders', {}, false, untouched(mode))).server, undefined, mode)
+    assert.deepEqual(notError(serverSettings(BASE, untouched(mode))), BASE, mode)
+    assert.equal(notError(connectProject('shop', untouched(mode))), 'shop', mode)
+  }
+  isConfig(serverSettings(without('dir'), sources({ env: { FERO_CONFIG: 'off', FERO_DIR: '/e' } })), /no dir/)
+  // on, empty or unset: the layers, and FERO_CONFIG is no unknown option.
+  for (const mode of ['on', ' On ', '']) {
+    assert.equal(notError(openConfig('orders', {}, false, sources({ env: { FERO_CONFIG: mode, FERO_SERVER: 'true' } }))).server, true, JSON.stringify(mode))
+    assert.equal(notError(serverSettings(without('dir'), sources({ env: { FERO_CONFIG: mode, FERO_DIR: '/e' } }))).dir, '/e')
+  }
+  const bad = openConfig('orders', {}, false, sources({ env: { FERO_CONFIG: 'no', FERO_SERVER: 'true' } }))
+  isConfig(bad, /FERO_CONFIG "no": it is off \(the call alone\), on, or unset/)
+  assert.match((bad as FeroError).hint, /FERO_CONFIG=off/)
+  isConfig(serverSettings(BASE, sources({ env: { FERO_CONFIG: '0' } })), /FERO_CONFIG "0"/)
+})
+
 // ── T6, the files (pick 4) ──────────────────────────────────────────────────────────────────
 
 test('T6: a good file, with comments, both quotes, escapes, a last comma and nested rungs, is read as data', () => {

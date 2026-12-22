@@ -5,7 +5,8 @@
 // call, a variable (`FERO_<KEY>`), the project's `fero.opt.ts`, the home folder's, then the
 // default (API.md 9, v4's order). Inside each layer but the call, this resource's name rung
 // (`--fero.orders.server`, `FERO_ORDERS_SERVER`, `{ orders: { server } }`) comes before the
-// global one. Each key names the layers that may carry it, and a key met in another layer, a
+// global one. `FERO_CONFIG=off`, v4's switch (V4-10), makes every entry read its call alone,
+// with no flag, other variable or file read. Each key names the layers that may carry it, and a key met in another layer, a
 // key no row holds, or a bad value is refused `config`, naming the key and the layer
 // (`config-cascade.2`); so is a `server: true` above a `false` that any rung of the resource
 // holds, since `server: false` keeps it a client from any layer (V4-10's sticky pin, which
@@ -173,7 +174,7 @@ const readFlags = (argv: readonly string[], resource: string): Entry[] | FeroErr
 const readEnv = (env: Readonly<Record<string, string | undefined>>): Entry[] => {
   const out: Entry[] = []
   for (const k of Object.keys(env).sort()) {
-    if (!k.startsWith('FERO_') || notConfig(k)) continue
+    if (!k.startsWith('FERO_') || k === SWITCH || notConfig(k)) continue
     const v = env[k]
     if (v === undefined) continue
     out.push({ words: k.slice(5).toLowerCase().split('_').filter((w) => w !== ''), value: v, said: k })
@@ -425,10 +426,23 @@ const HOW: Readonly<Record<string, string>> = {
 const missing = (key: string, resource: string): FeroError =>
   config(resource, `no ${key}`, `Give ${key} in ${carriers(rowOf(key))}: --fero.${key}, FERO_${key.toUpperCase()}.`)
 
-/** Every layer read and judged, or the call alone (`config-cascade.1` off, or no sources). */
+/** The reader's own switch (V4-10): `off` is the call alone, `on` or nothing the layers. */
+const SWITCH = 'FERO_CONFIG'
+
+/**
+ * Every layer read and judged, or the call alone (`config-cascade.1` off, no sources, or
+ * `FERO_CONFIG=off`, under which no flag, variable but the switch, or file is read).
+ */
 const layers = (s: Sources | null, rung: string | null, resource: string): Read | null | FeroError =>
   rule('config-cascade.1', () => {
     if (s === null) return null
+    const said = s.env[SWITCH]
+    const mode = (said ?? '').trim().toLowerCase()
+    if (mode === 'off') return null
+    if (mode !== '' && mode !== 'on') {
+      const bad = rule('config-cascade.2', () => config(resource, `${SWITCH} ${show(said)}: it is off (the call alone), on, or unset`, `Set ${SWITCH}=off to read the call alone, or leave it out.`), null)
+      if (bad !== null) return bad
+    }
     const read = readLayers(s, resource)
     if (read instanceof FeroError) return read
     const bad = rule('config-cascade.2', () => judge(read, rung, resource), null)
