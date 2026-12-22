@@ -142,6 +142,7 @@ mod consensus;
 pub mod effect;
 mod end;
 mod fold;
+pub mod found;
 mod fresh;
 pub mod group;
 mod hand;
