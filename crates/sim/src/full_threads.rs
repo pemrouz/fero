@@ -1108,8 +1108,12 @@ mod tests {
 
     impl Small {
         fn new(cfg: FullConfig, seed: u64) -> Small {
+            Small::under(Setting::Group, cfg, seed)
+        }
+
+        fn under(setting: Setting, cfg: FullConfig, seed: u64) -> Small {
             let mut e = Exec::new(FullWorld::new(cfg));
-            e.world_mut().set_threads(Setting::Group);
+            e.world_mut().set_threads(setting);
             e.begin(seed, Chaos::CALM);
             Small {
                 e,
@@ -1605,8 +1609,8 @@ mod tests {
     /// group 0, stopped between the lapse's two phases: every group's thread
     /// has form 2 and the sender not yet form 3, for 200 ticks more. The
     /// first seed whose draws leave such a tick. A client's link to it, with
-    /// ask 1 the lease.
-    fn between_the_phases() -> (Small, u32, u64) {
+    /// ask 1 the lease, the session and the seed.
+    fn between_the_phases() -> (Small, u32, u64, u64) {
         let session = (1u64..).find(|s| of_group(&format!("{s:016x}")) == 0).expect("a session of group 0");
         for seed in 1..40 {
             let mut s = Small::new(FullConfig::SOLO, seed);
@@ -1624,7 +1628,7 @@ mod tests {
             };
             if s.until(1_800, waits) {
                 s.late_hands(0, 200);
-                return (s, link, session);
+                return (s, link, session, seed);
             }
         }
         panic!("no seed of 40 stops between a lapse's phases");
@@ -1643,7 +1647,7 @@ mod tests {
     /// waits.
     #[test]
     fn row_9_a_lapse_is_held_by_every_thread_between_its_phases() {
-        let (mut s, link, session) = between_the_phases();
+        let (mut s, link, session, seed) = between_the_phases();
         s.open(0, "later");
         assert!(s.until(60, |s| s.led("later")));
         s.send(link, &[write(2, "orders", &[&part(0)], session, 1), write(3, "later", &[&part(1)], session, 1)]);
@@ -1655,14 +1659,9 @@ mod tests {
         let mut said = s.codes(link);
         said.sort_unstable();
         assert_eq!(said, [(2, LAPSED), (3, LAPSED)]);
+        assert_eq!(form_4(&s, "later"), vec![(vec![], vec![session]); 2]);
+        assert_eq!(lined(&s, Setting::Group, seed).as_ref(), Ok(&s.given), "the open's lists, from its threads");
         for t in s.places(0, "later") {
-            let waits: Vec<(Vec<u64>, Vec<u64>)> = s.events(0, t, |e| match e {
-                Event::Hand(Hand::Lapses { lapsed, waiting }) => {
-                    Some((sessions(lapsed).collect(), sessions(waiting).collect()))
-                }
-                _ => None,
-            });
-            assert_eq!(waits, [(vec![], vec![session])], "form 4 on thread {t}");
             assert!(s.forms(0, t).contains(&7), "form 7 on thread {t}: {:?}", s.forms(0, t));
         }
         // The sender applied it only once each thread held it: its form 3
@@ -1677,7 +1676,7 @@ mod tests {
     /// the close.
     #[test]
     fn row_9_a_close_of_the_sessions_lets_the_held_attempts_go() {
-        let (mut s, link, session) = between_the_phases();
+        let (mut s, link, session, _) = between_the_phases();
         s.send(link, &[write(2, "orders", &[&part(0)], session, 1)]);
         s.run(10);
         assert_eq!(s.codes(link), [], "it waits");
@@ -1920,19 +1919,17 @@ mod tests {
         let _ = s.line(0, &Event::HandIn(&entry));
         s.run(5);
 
+        assert_eq!(lined(&s, Setting::Group, 1), Ok(s.given));
+    }
+
+    /// What server 0's life gave its main thread, call by call, by the
+    /// replay of its line: a world of `setting` begun from `seed`.
+    fn lined(s: &Small, setting: Setting, seed: u64) -> Result<Vec<Given>, String> {
         let (w, cfg) = (s.w(), *s.w().config());
-        let o = crate::replay::Opts {
-            servers: cfg.servers,
-            seed: 1,
-            server: 0,
-            every: 1,
-            dials: cfg.dials(Setting::Group),
-            plant: None,
-            setting: Setting::Group,
-        };
+        let dials = cfg.dials(setting);
+        let o = crate::replay::Opts { servers: cfg.servers, seed, server: 0, every: 1, dials, plant: None, setting };
         let (mut at, mut view) = ([0; 4], Vec::new());
-        let lives = w.trace(0);
-        crate::replay_hub::replay_line(&o, 1, &lives[0], w.journal(0).bytes(), &mut at, &mut view).expect("the same");
+        crate::replay_hub::replay_line(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, &mut view)?;
         let mut r = wire::num::Reader::new(&view);
         let mut seen: Vec<Given> = Vec::new();
         while !r.is_done() {
@@ -1940,7 +1937,65 @@ mod tests {
             let filled = matches!(kind, tape::kind::TAKE | tape::kind::READ);
             seen.push((0, kind, line, r.take(if filled { line } else { 0 }).unwrap().to_vec()));
         }
-        assert_eq!(seen, s.given);
+        Ok(seen)
+    }
+
+    /// Form 4's lists on each thread of the newest open of `name`: one that
+    /// lapsed, or one whose lapse waits.
+    fn form_4(s: &Small, name: &str) -> Vec<(Vec<u64>, Vec<u64>)> {
+        let told = |t: u32| {
+            let all = s.events(0, t, |e| match e {
+                Event::Hand(Hand::Open { .. }) => Some(None),
+                Event::Hand(Hand::Lapses { lapsed, waiting }) => {
+                    Some(Some((sessions(lapsed).collect(), sessions(waiting).collect())))
+                }
+                _ => None,
+            });
+            all.last().cloned().expect("an open")
+        };
+        s.places(0, name).into_iter().filter_map(told).collect()
+    }
+
+    /// An open after a session has lapsed tells its threads so (form 4),
+    /// and the line's replay reads those lists from the threads that open
+    /// alone: here `orders` opens again after the lapse, and its two
+    /// threads, idle since its close, come before those of `other`, which
+    /// opened again before it. Where every thread holds an open group no
+    /// thread is told. Red with the lists of the first thread whose next
+    /// part is any open, and with none.
+    #[test]
+    fn an_open_after_a_lapse_replays_with_its_own_lists() {
+        let session = (1u64..).find(|s| of_group(&format!("{s:016x}")) == 0).expect("a session of group 0");
+        for (setting, told) in [(Setting::Group, 2), (Setting::Shared(6), 2), (Setting::Shared(2), 0)] {
+            let mut s = Small::under(setting, FullConfig::SOLO, 1);
+            s.run(2);
+            for name in [SESSIONS, "other"] {
+                s.open(0, name);
+            }
+            assert!(s.until(200, |s| [SESSIONS, "orders", "other"].iter().all(|n| s.led(n))));
+            let link = s.dial(0);
+            s.send(link, &[write(1, SESSIONS, &[&format!("{session:016x}")], session, 1)]);
+            s.run(20);
+            assert_eq!(s.codes(link), [(1, DONE)], "the lease");
+            for name in ["orders", "other"] {
+                let resource = s.number(0, name).expect("open");
+                let _ = s.line(0, &Event::Close { resource });
+            }
+            s.open(0, "other");
+            assert_eq!(form_4(&s, "other"), vec![(vec![], vec![]); told], "{setting:?}: before the lapse");
+            assert!(s.until(1_800, |s| s.w().servers[0].hub.lapsed.contains(&session)), "{setting:?}: it lapses");
+            s.open(0, "orders");
+            assert_eq!(form_4(&s, "orders"), vec![(vec![session], vec![]); told], "{setting:?}: after it");
+            // A name whose place hangs on what the closes freed (spec/SHARED.md pick 4), and a read of every thread's health.
+            let resource = s.number(0, "other").expect("open");
+            let _ = s.line(0, &Event::Close { resource });
+            s.open(0, "later");
+            assert!(s.line(0, &Event::Health { room: ROOM }).0 > 0);
+            // A line view holds no call 4, whose answer has the journal's mark; its parts are held all the same.
+            s.given.pop();
+            s.run(30);
+            assert_eq!(lined(&s, setting, 1).as_ref(), Ok(&s.given), "{setting:?}");
+        }
     }
 
     /// `two_threads_full` with a local reader of group 1 in log mode that

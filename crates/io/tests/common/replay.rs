@@ -144,8 +144,8 @@ pub fn line(of: &[Traced], views: Vec<Option<Viewed>>) -> Result<(Vec<u8>, Optio
             return Err(format!("thread {k} has no replay"));
         }
     }
-    let project = of.first().map(|t| t.made.project.clone()).unwrap_or_default();
+    let (project, most) = of.first().map(|t| (t.made.project.clone(), t.made.threads.most())).unwrap_or_default();
     let views = views.into_iter().flatten().collect();
-    catch_unwind(AssertUnwindSafe(|| sim::replay_hub::line_view(&project, views)))
+    catch_unwind(AssertUnwindSafe(|| sim::replay_hub::line_view(&project, most, views)))
         .unwrap_or_else(|p| Err(format!("the line's replay faults: {}", text(p.as_ref()))))
 }

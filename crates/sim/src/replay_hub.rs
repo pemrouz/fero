@@ -17,19 +17,23 @@
 //! cut tape held is missing: the life's line view then ends at that call,
 //! and says so (pick 4). A part missing from a tape that lost nothing is a
 //! fault, and so is a part that is not what the hub asks for.
+//!
+//! Which thread an open's groups go to is worked out again too, by the
+//! hub's own rule ([`Seats`]) over the opens and closes of the front's
+//! record (pick 17): a part of an open is looked for on that thread alone.
 
 use alloc::collections::VecDeque;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use kernel::hub::{Ask, Door, Got, Line, Part};
+use kernel::hub::{Ask, Door, Got, Line, Part, Seats};
 use kernel::NodeOut;
 use wire::tape::{self, Event, Hand};
 
 use crate::full::{Setting, PROJECT};
 use crate::full_threads::{body_of, hand};
-use crate::num::{ix, ix64, len32, len64};
+use crate::num::{ix, ix64, len64};
 use crate::replay::{line_record, read_segments, replay_life, rows_of, said, At, Calls, Opts, Viewed, Views};
 
 /// The parts a thread's steps took of the line's calls, in order: what each
@@ -181,18 +185,29 @@ struct Replayed {
     /// The call under way, and the threads its record says it gathered.
     call: u8,
     gathered: Vec<u64>,
-    /// The threads made so far: the front, and each an open placed.
-    made: Vec<u64>,
+    /// Where the life's groups sit.
+    seats: Seats,
+    /// The threads of the open under way whose next part it is, and whether
+    /// the call under way is the last on the front's tape.
+    opening: Vec<u64>,
+    last: bool,
     stop: Option<Stop>,
 }
 
 impl Replayed {
-    /// The body of the next hand-off waiting at thread `t`.
-    fn next_hand(&self, t: u32, past: u32) -> Option<Hand<'_>> {
-        match self.threads.get(ix(t))?.0.get(ix(past))? {
+    /// The body of the hand-off waiting at thread `t`, `past` parts from its
+    /// next, when that part is one.
+    fn next_hand(&self, t: u64, past: u32) -> Option<Hand<'_>> {
+        match self.of(t)?.0.get(ix(past))? {
             (Ask::Hand(body), _) => Some(hand(body)),
             _ => None,
         }
+    }
+
+    /// Thread `t`'s parts; none for a number no thread of the life has,
+    /// which may not fit a machine's word.
+    fn of(&self, t: u64) -> Option<&Stepped> {
+        self.threads.iter().zip(0u64..).find(|(_, k)| *k == t).map(|(s, _)| s)
     }
 
     /// The call under way stops at its first trouble.
@@ -249,44 +264,43 @@ impl Door for Replayed {
     }
 
     fn threads(&mut self) -> Vec<u64> {
-        self.made.clone()
+        (0..=self.seats.made()).collect()
     }
 
-    /// The threads whose next part is an open of the resource's groups. With
-    /// none, two numbers no life has, so the open goes on and is given
-    /// nothing.
+    /// The threads the hub's rule gives the resource's groups, each held to
+    /// its tape: the open is its next part. Lost when that thread's tape
+    /// lost its end with no part left before it; or when the life has no
+    /// such thread, this open is the last call of a front's tape that lost
+    /// its end, and so the kill came before the thread was made.
     fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
-        let of = |g: u16| {
-            let opens = |t: &u32| matches!(self.next_hand(*t, 0), Some(Hand::Open { resource, group, .. }) if resource == number && group == g);
-            (0..len32(&self.threads)).find(opens).map(u64::from).ok_or(g)
-        };
-        let two = [of(0), of(1)];
-        two.map(|t| match t {
-            Ok(t) => {
-                if let Err(at) = self.made.binary_search(&t) {
-                    self.made.insert(at, t);
-                }
-                t
+        let threads = self.seats.open(number, name).threads;
+        self.opening.clear();
+        for (g, t) in (0u16..).zip(threads) {
+            if matches!(self.next_hand(t, 0), Some(Hand::Open { resource, group, .. }) if resource == number && group == g)
+            {
+                self.opening.push(t);
+                continue;
             }
-            Err(g) => {
-                // Which thread it went to no tape says: a group's thread
-                // whose tape lost its end, with no part left before it; or,
-                // the front's own end lost, one the kill came before it was
-                // made, so the life's dir has no thread that never opened.
-                let lost = self.threads.iter().zip(&self.lost).skip(1).any(|(t, lost)| *lost && t.0.is_empty())
-                    || (self.lost.first() == Some(&true) && self.made.len() == self.threads.len());
-                self.missing(lost, format!("no thread's next part opens group {g} of {name}"));
-                u64::MAX - u64::from(g)
-            }
-        })
+            let lost = match self.of(t) {
+                Some(s) => s.0.is_empty() && (0u64..).zip(&self.lost).any(|(k, lost)| k == t && *lost),
+                None => self.last && self.lost.first() == Some(&true),
+            };
+            self.missing(lost, format!("thread {t}'s next part does not open group {g} of {name}"));
+        }
+        threads
     }
 
-    /// What form 4 told the thread that opens next. With none, empty lists:
-    /// no thread was told, as when each holds an open group already
-    /// (spec/SHARED.md pick 7), or the parts then say what is missing.
+    fn unplace(&mut self, number: u64) {
+        self.seats.close(number);
+    }
+
+    /// What form 4 told the threads this open goes to, behind its open. With
+    /// none, empty lists: no thread was told, as when each holds an open
+    /// group already (spec/SHARED.md pick 7), or the parts then say what is
+    /// missing.
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
-        let told = (0..len32(&self.threads)).find_map(|t| match (self.next_hand(t, 0), self.next_hand(t, 1)) {
-            (Some(Hand::Open { .. }), Some(Hand::Lapses { lapsed, waiting })) => {
+        let told = self.opening.iter().find_map(|t| match self.next_hand(*t, 1) {
+            Some(Hand::Lapses { lapsed, waiting }) => {
                 Some((tape::sessions(lapsed).collect(), tape::sessions(waiting).collect()))
             }
             _ => None,
@@ -305,9 +319,10 @@ impl Door for Replayed {
 /// record of them, `threads[t]` what thread `t`'s replay gave: the life's
 /// line view, laid out as [`crate::replay::replay_lines`] lays it, each
 /// input's number the one of the front's record, put after what `view`
-/// holds. When it ends before the front's record does, or when parts are
+/// holds. `most` is the most threads that hold groups, none under `group`.
+/// When it ends before the front's record does, or when parts are
 /// left over, because a tape of the life lost its end: why.
-fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
+fn hub(project: &str, most: Option<u64>, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
     let cut = threads.iter().any(|t| t.end == End::Cut);
     if let Some(t) = threads.iter().position(|t| !cut && t.end == End::Ahead) {
         return Err(format!("thread {t}'s tape names a row its journal lacks, and no tape of the life lost its end"));
@@ -321,10 +336,12 @@ fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<
         }
     }
     let mut line = Line::new(project);
-    let (gathered, made) = (Vec::new(), alloc::vec![0]);
-    let mut door = Replayed { threads: steps, lost, call: 0, gathered, made, stop: None };
+    let (gathered, opening, seats) = (Vec::new(), Vec::new(), Seats::new(most));
+    let mut door = Replayed { threads: steps, lost, call: 0, gathered, seats, opening, last: false, stop: None };
     let mut room = Vec::new();
-    for c in calls {
+    let mut calls = calls.into_iter().peekable();
+    while let Some(c) = calls.next() {
+        door.last = calls.peek().is_none();
         for link in c.downs {
             line.router.down(link);
         }
@@ -352,7 +369,14 @@ fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<
     }
     let left = (0u32..).zip(&door.threads).find_map(|(t, s)| Some((t, s.0.len(), words(&s.0.front()?.0))));
     match left {
-        None => Ok(None),
+        // A thread is made for an open alone.
+        None => match (door.seats.made() + 1..len64(&door.threads)).next() {
+            None => Ok(None),
+            Some(t) if door.lost.first() == Some(&true) => {
+                Ok(Some(format!("the front's tape lost its end: thread {t} was made past it")))
+            }
+            Some(t) => Err(format!("thread {t} was made, and no open puts a group on it")),
+        },
         Some((t, n, first)) if door.lost.first() == Some(&true) => {
             Ok(Some(format!("the front's tape lost its end: thread {t} took {n} parts past it, the first {first}")))
         }
@@ -363,19 +387,34 @@ fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<
 /// A real life's line view, from its threads' replays, `threads[t]` thread
 /// `t`'s ([`crate::replay::replay_made_views`]), and why it ends early or
 /// leaves parts over, when a hard kill lost a tape's end (spec/SHELL.md
-/// 2.15, "As built at HT6: the picks", 4). A life of one thread's is its
-/// replay's.
+/// 2.15, "As built at HT6: the picks", 4). `most` is the most threads that
+/// groups of the life shared, none under `group` (pick 17). A life of one
+/// thread's is its replay's.
 ///
 /// # Errors
 /// What the hub and the tapes do not agree on.
 ///
 /// # Panics
-/// Where the hub panics: a call no Node of one thread would take.
-pub fn line_view(project: &str, mut threads: Vec<Viewed>) -> Result<(Vec<u8>, Option<String>), String> {
+/// Where the hub panics: a call no Node of one thread would take; and a
+/// `most` under 2.
+pub fn line_view(
+    project: &str,
+    most: Option<u64>,
+    mut threads: Vec<Viewed>,
+) -> Result<(Vec<u8>, Option<String>), String> {
     let mut view = threads.first_mut().map(|t| core::mem::take(&mut t.line)).unwrap_or_default();
     let parts = threads.into_iter().map(|t| t.parts).collect();
-    let end = hub(project, parts, &mut view)?;
+    let end = hub(project, most, parts, &mut view)?;
     Ok((view, end))
+}
+
+/// The most threads that groups share under `setting`; none when they do
+/// not.
+fn most(setting: Setting) -> Option<u64> {
+    match setting {
+        Setting::Shared(n) => Some(u64::from(n)),
+        Setting::One | Setting::Group => None,
+    }
 }
 
 /// Replays each thread's tape of life `life`, thread 0's first, as
@@ -419,7 +458,7 @@ pub fn replay_views(
         parts.end = End::Stopped;
         all.push(parts);
     }
-    hub(PROJECT, all, view).map_err(|e| format!("life {life}: {e}"))?;
+    hub(PROJECT, most(o.setting), all, view).map_err(|e| format!("life {life}: {e}"))?;
     Ok(inputs)
 }
 
@@ -459,7 +498,7 @@ mod tests {
     use alloc::format;
     use alloc::string::String;
     use alloc::vec::Vec;
-    use wire::tape::{put_event, Event};
+    use wire::tape::{put_event, Event, Hand};
 
     fn world(cfg: FullConfig, setting: Setting) -> (Exec<FullWorld>, Driver) {
         let mut w = FullWorld::new(cfg);
@@ -737,7 +776,7 @@ mod tests {
             // and the digest behind it.
             let t = lives[0][1];
             let gather = |at: &(usize, usize)| {
-                matches!(wire::Reader::new(&t[at.0..]).tape_event(), Ok(Event::Hand(wire::tape::Hand::Gather)))
+                matches!(wire::Reader::new(&t[at.0..]).tape_event(), Ok(Event::Hand(Hand::Gather)))
             };
             let cut = ends(t).into_iter().rfind(gather).expect("a gather on the tape").0;
             let mut threads = lives[0].clone();
@@ -745,7 +784,7 @@ mod tests {
             let made = parts(&o, &threads, journal);
             assert!(made.iter().all(|p| (p.end == End::Cut) == (every != 1)), "every {every}: a digest ends each tape");
             let mut view = Vec::new();
-            let said = hub(PROJECT, made, &mut view);
+            let said = hub(PROJECT, None, made, &mut view);
             if every == 1 {
                 let why = said.expect_err("a part missing on whole tapes");
                 assert!(why.contains("call 2: thread 1's tape holds no part for"), "{why}");
@@ -767,7 +806,7 @@ mod tests {
             let cut = ends(t).into_iter().rfind(called).expect("a take on the tape").0;
             let mut threads = lives[0].clone();
             threads[0] = &t[..cut];
-            let said = hub(PROJECT, parts(&o, &threads, journal), &mut Vec::new());
+            let said = hub(PROJECT, None, parts(&o, &threads, journal), &mut Vec::new());
             let why = if every == 1 { said.expect_err("parts left over") } else { said.expect("lost").expect("why") };
             let past = if every == 1 { "parts no line call asked for" } else { "parts past it" };
             assert!(why.ends_with(&format!("{past}, the first a gather")), "{why}");
@@ -796,7 +835,7 @@ mod tests {
                 p.end = ends[t.min(2)];
             }
             change(&mut made);
-            hub(PROJECT, made, &mut Vec::new())
+            hub(PROJECT, None, made, &mut Vec::new())
         };
         let (cut, spaced, stopped) = (End::Cut, End::Spaced, End::Stopped);
         let nothing: &dyn Fn(&mut Vec<Parts>) = &|_| {};
@@ -812,21 +851,30 @@ mod tests {
             assert_eq!(matches!(said, Ok(Some(_))), lost, "{ends:?}: {said:?}");
             assert_eq!(said.is_err(), !lost, "{ends:?}: {said:?}");
         }
+        let opens = "thread 1's next part does not open group 0 of orders";
         // The open of group 0 itself: lost with its thread's end, and a fault with another's.
         let none: &dyn Fn(&mut Vec<Parts>) = &|m| m[1].steps.0.clear();
-        assert!(matches!(line([cut, cut, cut], none), Ok(Some(why)) if why.contains("no thread's next part opens")));
-        assert!(line([cut, stopped, cut], none).is_err_and(|why| why.contains("no thread's next part opens")));
+        assert!(matches!(line([cut, cut, cut], none), Ok(Some(why)) if why.contains(opens)));
+        assert!(line([cut, stopped, cut], none).is_err_and(|why| why.contains(opens)));
         // The same open where the kill came before its thread was made, so
-        // the life's dir has no such thread: lost with the front's end, and
-        // a fault past no end, or while a thread it has never opened.
+        // the life's dir has no such thread: lost with the front's end while
+        // it is the front's last call, and else a fault, as past no end.
         let gone: &dyn Fn(&mut Vec<Parts>) = &|m| m.truncate(1);
-        assert!(matches!(line([cut, cut, cut], gone), Ok(Some(why)) if why.contains("no thread's next part opens")));
-        assert!(line([stopped, cut, cut], gone).is_err_and(|why| why.contains("no thread's next part opens")));
-        let idle: &dyn Fn(&mut Vec<Parts>) = &|m| {
-            m.truncate(2);
-            m[1].steps.0.pop_front();
+        let killed: &dyn Fn(&mut Vec<Parts>) = &|m| {
+            m.truncate(1);
+            let open = m[0].front.calls.iter().position(|c| c.call == 8).expect("an open");
+            m[0].front.calls.truncate(open + 1);
         };
-        assert!(line([cut, stopped, cut], idle).is_err_and(|why| why.contains("no thread's next part opens")));
+        assert!(matches!(line([cut, cut, cut], killed), Ok(Some(why)) if why.contains(opens)));
+        assert!(line([stopped, cut, cut], killed).is_err_and(|why| why.contains(opens)));
+        assert!(line([cut, cut, cut], gone).is_err_and(|why| why.contains(opens)));
+        // A thread the front's record opens nothing on: made past its end, or by no open.
+        let more: &dyn Fn(&mut Vec<Parts>) = &|m| m.push(Parts { end: stopped, ..Parts::default() });
+        assert!(
+            matches!(line([cut, stopped, stopped], more), Ok(Some(why)) if why.ends_with("thread 3 was made past it"))
+        );
+        let why = line([stopped, stopped, stopped], more).expect_err("a thread no open made");
+        assert_eq!(why, "thread 3 was made, and no open puts a group on it");
         // A tape ahead of its journal with a digest at its spacing last: a kill's when another tape lost its end.
         let ahead = End::Ahead;
         assert!(matches!(line([cut, ahead, stopped], missing), Ok(Some(_))));
@@ -848,5 +896,63 @@ mod tests {
             m[0].front.calls.iter_mut().find(|c| c.call != 2).expect("a call but a take").threads = alloc::vec![1];
         };
         assert!(line([cut, cut, cut], named).is_err_and(|why| why.contains("of threads [], and the tape call")));
+    }
+
+    /// Where thread `t`'s parts open a group, each part's place.
+    fn opens(p: &Parts) -> Vec<usize> {
+        let open = |a: &Ask| matches!(a, Ask::Hand(b) if matches!(super::hand(b), Hand::Open { .. }));
+        p.steps.0.iter().enumerate().filter(|(_, s)| open(&s.0)).map(|(k, _)| k).collect()
+    }
+
+    /// Each open goes to the threads the hub's own rule gives, and only
+    /// that thread's lost end excuses it: an open that a running thread
+    /// never took is a fault in a killed life too, whatever its other
+    /// threads lost, and so is one on another thread than the rule's.
+    #[test]
+    fn an_open_is_looked_for_on_the_thread_its_seat_names() {
+        let cfg = FullConfig::METHODS;
+        let every = |made: &mut Vec<Parts>, end: End| made.iter_mut().for_each(|p| p.end = end);
+        for (setting, most) in [
+            (Setting::Group, None),
+            (Setting::Shared(2), Some(2)),
+            (Setting::Shared(3), Some(3)),
+            (Setting::Shared(4), Some(4)),
+        ] {
+            let (mut e, mut d) = world(cfg, setting);
+            run_full_seed(&mut e, &mut d, 1);
+            let w = e.world();
+            let (lives, journal) = (w.trace(0), w.journal(0).bytes());
+            let o = opts(cfg, setting, 1, 0);
+            let made = || parts(&o, &lives[0], journal);
+            let mut seen = 0;
+            for t in 1..lives[0].len() {
+                for at in opens(&made()[t]) {
+                    // The open gone from a thread that runs on.
+                    let mut m = made();
+                    every(&mut m, End::Cut);
+                    drop(m[t].steps.0.remove(at));
+                    let why = hub(PROJECT, most, m, &mut Vec::new()).expect_err("a fault in a killed life");
+                    assert!(why.contains(&format!("thread {t}'s next part does not open group")), "{setting:?}: {why}");
+                    // The thread's tape ends before it: lost with its own end alone.
+                    for (mine, others) in [(End::Cut, End::Stopped), (End::Stopped, End::Cut)] {
+                        let mut m = made();
+                        every(&mut m, others);
+                        (m[t].end, _) = (mine, m[t].steps.0.truncate(at));
+                        let said = hub(PROJECT, most, m, &mut Vec::new());
+                        assert_eq!(matches!(said, Ok(Some(_))), mine == End::Cut, "{setting:?} thread {t}: {said:?}");
+                    }
+                    seen += 1;
+                }
+            }
+            assert_eq!(seen, 2 * cfg.resources.len(), "{setting:?}: every group's open");
+            // Two threads that traded their groups, and a life on more threads than its setting has.
+            let mut m = made();
+            m.swap(1, 2);
+            assert!(hub(PROJECT, most, m, &mut Vec::new()).is_err(), "{setting:?}: traded");
+            if let Some(t) = most.filter(|t| *t > 2) {
+                assert!(hub(PROJECT, Some(t - 1), made(), &mut Vec::new()).is_err(), "{setting:?}: a thread too many");
+            }
+            assert_eq!(hub(PROJECT, most, made(), &mut Vec::new()), Ok(None), "{setting:?}");
+        }
     }
 }
