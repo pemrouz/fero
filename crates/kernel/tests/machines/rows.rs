@@ -20,6 +20,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_hello_finds_the_row_the_record_made", a_hello_finds_the_row_the_record_made),
     ("a_hello_fills_the_row_a_listing_made", a_hello_fills_the_row_a_listing_made),
     ("a_hello_of_this_server_itself_is_refused", a_hello_of_this_server_itself_is_refused),
+    (
+        "a_hello_of_this_servers_name_on_another_disk_is_refused",
+        a_hello_of_this_servers_name_on_another_disk_is_refused,
+    ),
     ("a_member_whose_peer_id_is_not_its_own_is_not_taken", a_member_whose_peer_id_is_not_its_own_is_not_taken),
     ("a_removed_member_stays_marked", a_removed_member_stays_marked),
     ("a_record_fills_the_row_a_listing_made", a_record_fills_the_row_a_listing_made),
@@ -176,6 +180,17 @@ fn a_hello_of_this_server_itself_is_refused() -> Result<(), String> {
     let (mut t, mut fx) = table();
     same("refused", t.up(10, false, who(1, 1), T0, &mut fx), Err(Refused::Me))?;
     same("my link", t.get(0).ok_or("no row 0")?.link, None)?;
+    same("told", told(&mut fx), vec![])
+}
+
+/// A `HELLO` that names this server's own member name with another disk id
+/// is refused too, as `io`'s slice-1 check refuses this server itself on a
+/// link (HEAL 2.1, "The table's rows"): no row is made, nothing is told.
+fn a_hello_of_this_servers_name_on_another_disk_is_refused() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    same("refused", t.up(10, false, who(1, 2), T0, &mut fx), Err(Refused::Me))?;
+    same("count", t.count(), 1)?;
+    same("found by its peer id", t.server(peer(who(1, 2))), None)?;
     same("told", told(&mut fx), vec![])
 }
 

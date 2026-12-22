@@ -170,7 +170,7 @@ pub enum Refused {
     /// Its peer id names a row of another name or disk id: one peer id
     /// would be read as two machines.
     TwoMachines,
-    /// It names this server itself.
+    /// It names this server's own member name, whatever its disk id.
     Me,
 }
 
@@ -320,16 +320,19 @@ impl Machines {
     ///
     /// # Errors
     /// [`Refused::PeerZero`] when the name and disk id make a peer id of
-    /// 0; [`Refused::TwoMachines`] when the peer id they make names a row
-    /// of another name or disk id; [`Refused::Me`] when it is this
-    /// server's own row. Nothing changes then.
+    /// 0; [`Refused::Me`] when it names this server's own member name,
+    /// whatever its disk id, as `io`'s slice-1 check refuses this server
+    /// itself; [`Refused::TwoMachines`] when the peer id they make names a
+    /// row of another name or disk id. Nothing changes then.
     pub fn up(&mut self, link: u32, here: bool, who: Who, now: u64, fx: &mut Fx) -> Result<u32, Refused> {
         let peer = peer_id(&who.name, &who.disk);
         if peer == 0 {
             return Err(Refused::PeerZero);
         }
+        if self.rows[0].who.is_some_and(|me| me.name == who.name) {
+            return Err(Refused::Me);
+        }
         let n = match self.by_peer.get(&peer) {
-            Some(0) => return Err(Refused::Me),
             Some(&n) => {
                 self.fill(n, who)?;
                 n
