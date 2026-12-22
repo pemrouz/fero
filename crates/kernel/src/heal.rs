@@ -567,7 +567,10 @@ impl Heal {
         // from four. Off, from any count.
         if rule!("healing-self.4", len64(v) <= 3, off = true) {
             let mut first = None;
-            let mut all = true;
+            // A placed machine outside the config and not gone, or a
+            // retiring learner, holds back a promotion from one voter; a
+            // gone one is passed over; a learner not ready waits.
+            let (mut held, mut passed, mut unready) = (false, false, false);
             for &x in p {
                 // `healing-self.3`: only a learner is promoted. Off, a
                 // voter too.
@@ -575,28 +578,43 @@ impl Heal {
                     continue;
                 }
                 if !v.contains(&x) && !l.contains(&x) {
-                    all = false;
+                    if self.gone(f, x) {
+                        passed = true;
+                    } else {
+                        held = true;
+                    }
                     continue;
                 }
                 // `meta-members.2`: never a machine that said it is
                 // retiring. Off, one is.
                 if rule!("meta-members.2", self.retiring(f, x), off = false) {
-                    all = false;
+                    held = true;
                     continue;
                 }
                 if x != me && !self.ready(f, x) {
-                    all = false;
-                    *wait = true;
+                    unready = true;
                     continue;
                 }
                 first = first.or(Some(x));
             }
-            // `growth.2`: from one voter, only once every placed machine is
-            // a learner ready to promote, two back to back, and only alone
+            // `growth.2`: from one voter, only once every placed machine
+            // but the voter that is not gone is a learner ready to promote,
+            // two back to back while none placed is gone, and only alone
             // while the resource has two machines. Off, one at once.
-            let ok = len64(v) >= 2 || rule!("growth.2", all && (len64(p) >= 3 || count <= 2), off = true);
-            if let (Some(x), true) = (first, ok) {
-                return Some(Out::Promote(x));
+            let (shaped, together) = if len64(v) < 2 && rule!("growth.2", true, off = false) {
+                (!held && ((len64(p) >= 3 && !passed) || count <= 2), true)
+            } else {
+                (true, false)
+            };
+            // A promotion waits on an answer only when the answers alone
+            // would let it go.
+            if shaped {
+                if let Some(x) = first.filter(|_| !(together && unready)) {
+                    return Some(Out::Promote(x));
+                }
+                if unready {
+                    *wait = true;
+                }
             }
         }
         for &x in p {

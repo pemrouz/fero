@@ -34,6 +34,12 @@ pub const ROWS: &[(&str, Row)] = &[
     ),
     ("a_gone_voter_is_never_made_a_learner", a_gone_voter_is_never_made_a_learner),
     ("one_voter_waits_while_a_listing_counts_a_gone_machine", one_voter_waits_while_a_listing_counts_a_gone_machine),
+    (
+        "one_voter_promotes_alone_once_a_placed_machine_is_gone_for_good",
+        one_voter_promotes_alone_once_a_placed_machine_is_gone_for_good,
+    ),
+    ("a_gone_placed_machine_still_listed_keeps_one_voter", a_gone_placed_machine_still_listed_keeps_one_voter),
+    ("a_promotion_held_back_waits_on_no_answer", a_promotion_held_back_waits_on_no_answer),
     ("a_two_machine_resource_rests_at_two_voters", a_two_machine_resource_rests_at_two_voters),
     ("a_gone_learner_is_dropped", a_gone_learner_is_dropped),
     ("two_voters_grow_again_when_a_machine_comes", two_voters_grow_again_when_a_machine_comes),
@@ -285,6 +291,65 @@ fn one_voter_waits_while_a_listing_counts_a_gone_machine() -> Result<(), String>
     let later = NOW + EVICT;
     b.heal.answer(peer(B), b.commit, later);
     same("once its listing is older than evict.after", b.step(later), Got::Promote(B))
+}
+
+/// One voter, `A`, placed on `A`, `B` and `C`, `B` a learner caught up
+/// and `C` outside the config.
+fn one_ready_of_two_placed() -> W {
+    W {
+        voters: vec![A],
+        learners: vec![B],
+        placement: vec![A, B, C],
+        config_at: 4,
+        placed_at: 3,
+        applied: 4,
+        commit: 4,
+        record: Some(updated(&[A], &[B], &[A, B, C], 4)),
+        ..founding()
+    }
+}
+
+fn one_voter_promotes_alone_once_a_placed_machine_is_gone_for_good() -> Result<(), String> {
+    // C is gone, no listing names it, and no spare can take its place:
+    // the resource has two machines, so B goes alone.
+    let mut b = one_ready_of_two_placed().st(C, St::Gone).build();
+    same("the step", b.step(NOW), Got::Promote(B))?;
+    b.heal.proposed(5);
+    b.config(5, &[A, B], &[]);
+    b.heal.answer(peer(B), 5, NOW + 1);
+    same("then two voters", b.step(NOW + 1), Got::Update(5))?;
+    b.home.apply(3, &group(0, GroupKind::Update, &[A, B], &[], &[A, B, C], 5)).unwrap();
+    same("and they rest", b.step(NOW + 2), Got::Rest)
+}
+
+fn a_gone_placed_machine_still_listed_keeps_one_voter() -> Result<(), String> {
+    // C is gone but still listed: three machines, so B does not go alone,
+    // nor back to back with C; once the listing is older than
+    // `evict.after`, it goes alone.
+    let mut b = one_ready_of_two_placed().st(C, St::GoneListed).build();
+    same("while C is listed", b.step(NOW), Got::Wait)?;
+    let later = NOW + EVICT;
+    b.heal.answer(peer(B), b.commit, later);
+    same("once its listing is old", b.step(later), Got::Promote(B))
+}
+
+fn a_promotion_held_back_waits_on_no_answer() -> Result<(), String> {
+    // B is behind, but C, live and full, is counted and cannot be picked,
+    // so B could not go even caught up: the step rests, and does not run
+    // in full at each tick.
+    let w = W {
+        voters: vec![A],
+        learners: vec![B],
+        placement: vec![A, B],
+        config_at: 4,
+        applied: 4,
+        commit: 4,
+        record: Some(updated(&[A], &[B], &[A, B], 4)),
+        ..founding()
+    };
+    let mut b = w.says(C, FULL).answer(B, 3, Some(0)).build();
+    same("the step", b.step(NOW), Got::Rest)?;
+    same("a tick", b.tick(NOW + 1), Got::Rest)
 }
 
 fn a_two_machine_resource_rests_at_two_voters() -> Result<(), String> {

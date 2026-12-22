@@ -798,14 +798,30 @@ pub fn model(w: &W) -> Got {
         if v.len() <= 3 {
             let placed_learners: Vec<u8> =
                 p.iter().copied().filter(|&x| l.contains(&x) && !v.contains(&x) && !retiring(x)).collect();
-            if placed_learners.iter().any(|&x| !ready(x)) {
-                wait = true;
-            }
+            let unready = placed_learners.iter().any(|&x| !ready(x));
             let first = placed_learners.iter().copied().find(|&x| ready(x));
-            let all = p.iter().filter(|&&x| !v.contains(&x)).all(|&x| l.contains(&x) && !retiring(x) && ready(x));
-            let allowed = v.len() >= 2 || (all && (p.len() >= 3 || count <= 2));
-            if let (Some(x), true) = (first, allowed) {
-                return Got::Promote(x);
+            if v.len() >= 2 {
+                if let Some(x) = first {
+                    return Got::Promote(x);
+                }
+                if unready {
+                    wait = true;
+                }
+            } else {
+                // From one voter: every placed machine but the voter that is
+                // not gone is a learner, not retiring; two back to back
+                // while none placed is gone, or one alone at two machines.
+                let others: Vec<u8> = p.iter().copied().filter(|x| !v.contains(x)).collect();
+                let held = others.iter().any(|&x| if member(x) { retiring(x) } else { !gone(x) });
+                let passed = others.iter().any(|&x| !member(x) && gone(x));
+                if !held && ((p.len() >= 3 && !passed) || count <= 2) {
+                    if let (Some(x), false) = (first, unready) {
+                        return Got::Promote(x);
+                    }
+                    if unready {
+                        wait = true;
+                    }
+                }
             }
         }
         for &x in p.iter().filter(|&&x| !member(x)) {
