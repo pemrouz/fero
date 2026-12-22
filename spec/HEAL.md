@@ -268,7 +268,7 @@ The resource's id is not a record: every batch names its group by the id and the
 
 *What Node and `io` do with each output, after HT.* *Write*: the store thread writes the resource id file, state 1, sealed, under `e<epoch>/resource-<name hash>-<epoch>`, and answers. *Create*: the store thread looks at the lock, makes SHAPES 6.12's exclusive create (`.1`, `store-calls.1`), and answers with the id the store then holds; an object of another project or name is refused there (`.5`'s `io` half). *Found*: Node makes the home group's copy with itself the only voter, or takes the restored copy whose log holds no batch, leads it, proposes the first entry, and steps the flush in once it is flushed; its apply feeds `Home` and `Own` (2.2) and the rows; then for each group `found::makes` names, Node makes its copy or takes the restored one, and proposes its opening entry. *Keep*: the store thread writes the file again, state 2, sealed: a part file renamed over it. *Open*: Node opens the resource with the id; the main thread's open answers, and the server announces the resource and its room (2.13); a joiner holds no group until a leader's frame makes one. *Ask the directories*: a `LOOKUP` to each directory `rendezvous` names; each `LISTING`'s count is stepped in. *Check*: `io` dials a listed address and asks the resource check; the id it names, or a failure once every address failed, is stepped in.
 
-*Where the markers sit.* `.2`, `.3`, `.4`, `.5`, `.6`, `.7`, `.8`, `growth.5` (the first voter's pick and who makes a group) and `soft-directory.10` in `found.rs`. `.1` and `store-calls.1` stay `io`'s: the create itself. `.4` and `.8` sit where the entries are made, not in `home.rs` as 2.2's pick first said: the home table takes the records and checks nothing of them. Section 4's code column names only `io` for `.2`, `.5` and `.7`; the kernel holds their choice now, and that column's edit is owed. No ledger record holds the born check: 2.5 designs it and the `born` monitor checks it, so its rows hold it with no marker.
+*Where the markers sit.* `.2`, `.3`, `.4`, `.5`, `.6`, `.7`, `.8`, `growth.5` (the first voter's pick and who makes a group) and `soft-directory.10` in `found.rs`. `.1` and `store-calls.1` stay `io`'s: the create itself. `.4` and `.8` sit where the entries are made, not in `home.rs` as 2.2's pick first said: the home table takes the records and checks nothing of them. Section 4's code column names `found.rs` for each of them *(edited at G5's founding review)*. No ledger record holds the born check: 2.5 designs it and the `born` monitor checks it, so its rows hold it with no marker.
 
 **Health.** Each name being founded: which step it waits on, and how long.
 
@@ -738,19 +738,19 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `meta-directory.1` | 2.2 | G5 | kernel (`home.rs`, `heal.rs`) | `record` |
 | `meta-directory.4` | 2.2 | G5 | kernel (`home.rs`); io (the delete) | `heal` with F-02: a copy deletes its files before the record drops it |
 | `genesis-conditional-create.1` | 2.3 | G5 | io (`store.rs`) | the store's table: two creates of one name both succeed; `one-id` |
-| `genesis-conditional-create.2` | 2.3 | G5 | io (`store.rs`, `dir.rs`) | the store's table under the power-cut sweep: an id stored that no dir holds; `one-id` |
-| `genesis-conditional-create.3` | 2.3 | G5 | io (`store.rs`); kernel (Node takes the answer) | `one-id` |
-| `genesis-conditional-create.4` | 2.3 | G5 | kernel (`home.rs`) | `grow`: a founded resource whose first entry lacks a record; model 2 |
-| `genesis-conditional-create.5` | 2.3 | G5 | io (`store.rs`) | `one-id`; the store's table: an id of another project or name adopted |
-| `genesis-conditional-create.6` | 2.3 | G5 | io (`store.rs`, `dir.rs`); kernel (the join) | `one-id`: a dir that holds an id adopts another |
-| `genesis-conditional-create.7` | 2.3 | G5 and G7 | io (`store.rs`) | `boxes`: the joining box founds the name again |
-| `genesis-conditional-create.8` | 2.3 | G5 | kernel (`home.rs`) | `grow` with F-04: a group opens a slot that is not its own, or applies a seed row twice |
+| `genesis-conditional-create.2` | 2.3 | G5 | kernel (`found.rs`: the write before the ask); io (`store.rs`, `dir.rs`) | the store's table under the power-cut sweep: an id stored that no dir holds; `one-id` |
+| `genesis-conditional-create.3` | 2.3 | G5 | kernel (`found.rs`: founds only on its own candidate); io (`store.rs`) | `one-id` |
+| `genesis-conditional-create.4` | 2.3 | G5 | kernel (`found.rs`) | `grow`: a founded resource whose first entry lacks a record; model 2 |
+| `genesis-conditional-create.5` | 2.3 | G5 | kernel (`found.rs`: the stored id kept); io (`store.rs`: an object of another project or name refused) | `one-id`; the store's table: an id of another project or name adopted |
+| `genesis-conditional-create.6` | 2.3 | G5 | kernel (`found.rs`); io (`store.rs`, `dir.rs`) | `one-id`: a dir that holds an id adopts another |
+| `genesis-conditional-create.7` | 2.3 | G5 and G7 | kernel (`found.rs`: the one-box check); io (`store.rs`) | `boxes`: the joining box founds the name again |
+| `genesis-conditional-create.8` | 2.3 | G5 | kernel (`found.rs`) | `grow` with F-04: a group opens a slot that is not its own, or applies a seed row twice |
 | `store-calls.1` | 2.3 | G5 | io (`store.rs`) | the store's table: a create that is not one atomic step, or one served across boxes |
 | `growth.1` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` |
 | `growth.2` | 2.4 | G5 | kernel (`heal.rs`) | `voters` (`NoChurn`) and `promote-now` in `grow` |
 | `growth.3` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` with a machine killed at two voters |
 | `growth.4` | 2.4 | G5 | kernel (`heal.rs`) | `voters` in `grow` with a learner killed |
-| `growth.5` | 2.4 | G5 | kernel (`home.rs`) | `handback`'s spread |
+| `growth.5` | 2.4 | G5 | kernel (`found.rs`: the first voter's pick and who makes a group; `home.rs`) | `handback`'s spread |
 | `learners.3` | 2.4 | G5 | kernel (`heal.rs`) | `promote-now` |
 | `healing-self.1` | 2.5 | G8 | kernel (`heal.rs`) | `voters` in `heal`; E-52's properties |
 | `healing-self.2` | 2.5 | G8 | kernel (`heal.rs`) | `voters` and `promote-now` in `heal`: a voter that joins unheld |
@@ -847,7 +847,7 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `soft-directory.7` | 2.13 | G7 | kernel (the announcements); io (`links.rs`) | `boxes`: a seed that knows no copy on the other box |
 | `soft-directory.8` | 2.13 | G7 | TypeScript (`client/`) | `directory` (E-51's D1) |
 | `soft-directory.9` | 2.13 | G7 | TypeScript (`client/`) | `directory` with members killed one by one |
-| `soft-directory.10` | 2.13 | G7 | TypeScript (`client/`); kernel (an opener's ask across boxes) | `boxes`: a lookup given up |
+| `soft-directory.10` | 2.13 | G7 | TypeScript (`client/`); kernel (`found.rs`: an opener's ask across boxes) | `boxes`: a lookup given up |
 | `soft-directory.11` | 2.13 | G7 | `directory` | the crate's table: an old announcer's link drops the new entry |
 | `soft-directory.12` | 2.13 | G7 | `directory` | the crate's table: a clean leave leaves a dead address |
 | `soft-directory.13` | 2.13 | G7 | TypeScript (`client/`) | `directory`: a link of another id taken |

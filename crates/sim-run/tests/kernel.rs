@@ -650,7 +650,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // each id is pinned as turning no table red, and bites in a switched
     // copy of its own plants test instead (`tests/members_plants.rs`,
     // `tests/snap_plants.rs`, `tests/home_plants.rs`, `tests/heal_plants.rs`,
-    // `tests/quiet_plants.rs`).
+    // `tests/quiet_plants.rs`, `tests/found_plants.rs`).
     let healing: [&str; 74] = [
         "disk-incarnation.1",
         "genesis-conditional-create.2",
