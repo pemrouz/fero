@@ -618,6 +618,23 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // pinned as turning no table red, and bites in a switched copy of
     // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L, pick 7).
     let unfed: [&str; 2] = ["client-sessions.5", "client-sessions.9"];
+    // The full API's ids (spec/SURFACE.md 7.2 item 14): no world of the
+    // simulator draws an op, a field's guard, a batch, a merge or a room
+    // write, so each is pinned as turning no table red. A2's four bite in a
+    // switched copy of the kernel's `tests/values.rs` instead,
+    // `writer-judging.6` in one of `tests/batches.rs` and `tests/hand.rs`,
+    // and `field-records.1` and the two `room-write` ids in one of
+    // `tests/expand.rs`.
+    let undrawn: [&str; 8] = [
+        "field-guards.1",
+        "judged-writes.2",
+        "judged-writes.3",
+        "writer-judging.8",
+        "writer-judging.6",
+        "field-records.1",
+        "room-write.1",
+        "room-write.2",
+    ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md 2.6,
     // "Before H4c's switch"): no world of the simulator fills a batch near
     // 1 MiB, so it is pinned as turning no table red, and bites in a
@@ -991,10 +1008,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ids.sort();
     ids.dedup();
     let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
-    named.extend(node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored).map(|id| (*id).to_string()));
+    let quiet = || node_only.iter().chain(&unfed).chain(&undrawn).chain(&unfilled).chain(&unstored);
+    named.extend(quiet().map(|id| (*id).to_string()));
     named.sort();
     assert_eq!(ids, named, "the kernel's ids with a marker, and the ids pinned here");
-    for id in node_only.iter().chain(&unfed).chain(&unfilled).chain(&unstored) {
+    for id in quiet() {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(1), "{out}");
         assert!(out.ends_with(&format!("FAIL kernel-events --off {id}: no table goes red, of 37\n")), "{id}: {out}");
