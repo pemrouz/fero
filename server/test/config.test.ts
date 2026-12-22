@@ -277,6 +277,20 @@ test('T4: a bad me, server, hosts, project or dir is config naming the key and t
   assert.equal(notError(openConfig('orders', {}, false, sources({ env: { FERO_SERVER: '0' } }))).server, false)
 })
 
+test('T4: a file\'s text is no flag\'s: server must be true or false and hosts a list there (config-cascade.2; the frame\'s table)', () => {
+  const file = (o: Record<string, unknown>): Made => ({ files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt(o) } })
+  for (const v of ['true', '1', 'false', '0']) {
+    isConfig(openConfig('orders', {}, false, sources(file({ server: v }))), new RegExp(`server "${v}" from the project's fero\\.opt\\.ts .* at server: in a file it must be true or false`))
+  }
+  isConfig(openConfig('orders', {}, false, sources(file({ orders: { server: 'true' } }))), /at orders\.server: in a file it must be true or false/)
+  isConfig((openConfig('orders', {}, false, sources(file({ hosts: 'a:1,b:2' }))) as OpenConfig).seeds(), /hosts "a:1,b:2" from the project's fero\.opt\.ts .* in a file it must be a list of addresses/)
+  isConfig(serverSettings(without('hosts'), sources({ files: { '/w/app/package.json': '{}', [HOME_FILE]: opt({ hosts: 'a:1' }) } })), /hosts "a:1" from the home folder's .* in a file it must be a list/)
+  // The same texts from a flag or a variable, and true, false and a list in a file, are read.
+  assert.equal(notError(openConfig('orders', {}, false, sources({ argv: ['--fero.server=1'] }))).server, true)
+  assert.equal(notError(openConfig('orders', {}, false, sources(file({ server: false })))).server, false)
+  assert.deepEqual((notError(openConfig('orders', {}, false, sources(file({ hosts: ['a:1', 'b:2'] })))) as OpenConfig).seeds(), ['a:1', 'b:2'])
+})
+
 test('T4: an empty text is no value, and the look goes on down (config-cascade.2)', () => {
   const files = { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ dir: '/p', hosts: HOSTS }) }
   const got = notError(serverSettings({ project: 'shop', me: 0 }, sources({ argv: ['--fero.dir='], env: { FERO_DIR: '', FERO_HOSTS: ' , ' }, files })))

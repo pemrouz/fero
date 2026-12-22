@@ -345,7 +345,12 @@ const layerOf = (key: string, layer: Layer, rung: string | null, e: Entry, resou
 // ── Taking a key (pick 2) ───────────────────────────────────────────────────────────────────
 
 /** A key's value and where it came from. */
-interface Found { readonly value: unknown, readonly said: string, readonly call: boolean }
+interface Found {
+  readonly value: unknown
+  readonly said: string
+  /** The layer: a flag's and a variable's text are read in the text forms; a file's and the call's are what they are. */
+  readonly from: 'flag' | 'call' | 'env' | 'file'
+}
 
 /** Whether a layer's value is no value: an empty text, or a list of hosts with no name in it. */
 const empty = (key: string, v: unknown): boolean =>
@@ -361,11 +366,11 @@ const holders = (read: Read | null, call: Readonly<Record<string, unknown>>, key
     if (read === null) return
     for (const name of rung === null || !rowOf(key).rung ? [null] : [rung, null]) {
       const e = read[layer].find((x) => (name === null ? x.words.length === 1 && x.words[0] === key : x.words.length === 2 && x.words[0] === name && x.words[1] === key))
-      if (e !== undefined && !empty(key, e.value)) out.push({ value: e.value, said: e.said, call: false })
+      if (e !== undefined && !empty(key, e.value)) out.push({ value: e.value, said: e.said, from: layer === 'flag' || layer === 'env' ? layer : 'file' })
     }
   }
   on('flag')
-  if (Object.hasOwn(call, key) && call[key] !== undefined) out.push({ value: call[key], said: 'the call', call: true })
+  if (Object.hasOwn(call, key) && call[key] !== undefined) out.push({ value: call[key], said: 'the call', from: 'call' })
   on('env')
   on('project')
   on('home')
@@ -384,24 +389,29 @@ const show = (v: unknown): string => {
 
 /** A key's value checked against its row (pick 7): the value, or why it is bad. */
 const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
-  const v = typeof f.value === 'string' && !f.call ? f.value.trim() : f.value
+  const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
+  // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
+  // which can carry nothing but text: a file's and the call's values are what they are (the
+  // frame's table; since A1's review, fix 8).
+  const text = f.from === 'flag' || f.from === 'env'
   switch (key) {
     case 'project':
     case 'dir':
       return typeof v === 'string' && v !== '' ? { ok: v } : { why: 'it must be text, not empty' }
     case 'hosts': {
-      const list = typeof v === 'string' && !f.call ? v.split(',').map((x) => x.trim()).filter((x) => x !== '') : v
+      if (typeof v === 'string' && f.from === 'file') return { why: 'in a file it must be a list of addresses, as text only in a flag or a variable' }
+      const list = typeof v === 'string' && text ? v.split(',').map((x) => x.trim()).filter((x) => x !== '') : v
       if (!Array.isArray(list) || list.length === 0) return { why: 'it must be a list of addresses, not empty' }
       if (!list.every((x) => typeof x === 'string' && x !== '')) return { why: 'each address must be text, not empty' }
       return { ok: Object.freeze([...list as string[]]) }
     }
     case 'me':
-      if (typeof v === 'string' && !f.call && /^\d+$/.test(v) && Number.isSafeInteger(Number(v))) return { ok: Number(v) }
+      if (typeof v === 'string' && text && /^\d+$/.test(v) && Number.isSafeInteger(Number(v))) return { ok: Number(v) }
       return Number.isSafeInteger(v) && (v as number) >= 0 ? { ok: v } : { why: 'it must be a whole number, 0 or more' }
     case 'server':
-      if (v === true || v === 'true' || v === '1') return { ok: true }
-      if (v === false || v === 'false' || v === '0') return { ok: false }
-      return { why: 'it must be true or false' }
+      if (v === true || (text && (v === 'true' || v === '1'))) return { ok: true }
+      if (v === false || (text && (v === 'false' || v === '0'))) return { ok: false }
+      return { why: f.from === 'file' && typeof v === 'string' ? 'in a file it must be true or false, not text' : 'it must be true or false' }
     default:
       return { ok: v }
   }
@@ -506,7 +516,7 @@ export const PIN_HINT = 'server: false keeps a resource a client from any layer:
 
 /** Whether a rung's `server` reads `false`: the call's as it is, another layer's as its row reads it. */
 const readsFalse = (f: Found): boolean => {
-  if (f.call) return f.value === false
+  if (f.from === 'call') return f.value === false
   const r = valueOf('server', f)
   return 'ok' in r && r.ok === false
 }
@@ -520,11 +530,11 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   if (read === null) return CALL_ALONE
   const one = (key: string): unknown => {
     const f = take(read, call, key, rung)
-    return f === undefined || f.call ? undefined : checked(key, f, resource)
+    return f === undefined || f.from === 'call' ? undefined : checked(key, f, resource)
   }
   const all = holders(read, call, 'server', rung)
   const top = all[0]
-  const server = top === undefined ? undefined : top.call ? top.value : checked('server', top, resource)
+  const server = top === undefined ? undefined : top.from === 'call' ? top.value : checked('server', top, resource)
   if (server instanceof FeroError) return server
   // The client pin is sticky (V4-10): `server: true` over a `false` that any rung of this
   // resource holds is refused, naming both. Off, the higher rung's true is read, as the order says.
@@ -532,7 +542,7 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
     const pin = rule('config-cascade.2', () => all.find((f) => f !== top && readsFalse(f)), undefined)
     if (pin !== undefined) return config(resource, `server true from ${top?.said}, while server false from ${pin.said} keeps it a client`, PIN_HINT)
   }
-  if (top === undefined || top.call) return { server: undefined, from: undefined, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
+  if (top === undefined || top.from === 'call') return { server: undefined, from: undefined, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
   return { server: server as boolean, from: top.said, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
 }
 
