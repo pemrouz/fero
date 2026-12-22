@@ -23,7 +23,7 @@
 //! number is never used again.
 #![allow(clippy::float_arithmetic)]
 
-use kernel::judge::{ABSENT_ROW, CONFLICT, LEFT_OUT, TOO_LARGE};
+use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
@@ -647,6 +647,54 @@ fn v6_an_op_on_what_is_not_a_number_is_conflict() {
         assert_eq!(j.answer(n, 0), conflict(n, seq), "field {k}");
     }
     assert_eq!(j.records(), 0);
+}
+
+/// V6, parts: a byte of bytes and bytes' `length`, which JavaScript reads
+/// as numbers, are not numbers to an op: `conflict` with the row's
+/// version, as on bytes. An op at a text's `length` or unit, or at an
+/// array's `length`, is refused `bad-shape` by `shape-rule.2` before it
+/// reads anything (A2's "decided while building", item 1, as corrected at
+/// its review).
+#[test]
+fn v6_an_op_on_a_part_of_bytes_is_conflict_and_on_a_text_or_an_arrays_length_bad_shape() {
+    let mut j = J::new();
+    let row = obj(&[("b", Value::Bytes(vec![7, 8])), ("s", text("ab")), ("a", Value::Array(vec![Value::Int(1)]))]);
+    j.ask(set("x", &[], row));
+    j.through(1);
+    let seq = j.end_seq("x");
+    for path in [["b", "0"], ["b", "length"]] {
+        let n = j.ask(add("x", &path, Value::Int(1)));
+        assert_eq!(j.answer(n, 0), conflict(n, seq), "{path:?}");
+    }
+    for path in [["s", "length"], ["s", "0"], ["a", "length"]] {
+        let n = j.ask(add("x", &path, Value::Int(1)));
+        assert_eq!(j.answer(n, 0), refused(n, BAD_SHAPE), "{path:?}");
+    }
+    assert_eq!(j.records(), 0);
+}
+
+/// V1, parts: for a field's `absent` and `present`, a part of a text or
+/// of bytes (a `length`, a unit, a byte) is there, and so is a name below
+/// bytes that is not an index or `length`, which JavaScript reads from a
+/// prototype (`wire`'s `Inherited`). Each is read by a remove, which
+/// `shape-rule.2` and `shape-rule.3` take there, each on a row of its own.
+#[test]
+fn v1_a_part_of_a_text_or_of_bytes_is_there() {
+    let paths = [["s", "length"], ["s", "0"], ["b", "length"], ["b", "0"], ["b", "foo"]];
+    let mut j = J::new();
+    for k in 0..paths.len() {
+        j.ask(set(&format!("x{k}"), &[], obj(&[("b", Value::Bytes(vec![7, 8])), ("s", text("ab"))])));
+    }
+    j.through(1);
+    for (k, path) in paths.iter().enumerate() {
+        let row = format!("x{k}");
+        let seq = j.end_seq(&row);
+        let n = j.ask(remove(&row, path).guard(G::Absent));
+        assert_eq!(j.answer(n, 0), conflict(n, seq), "{path:?}: there");
+        let n = j.ask(remove(&row, path).guard(G::Present));
+        assert_eq!(j.answer(n, 0).2, 0, "{path:?}: there");
+    }
+    j.through(2);
 }
 
 /// V7: one row written by ops many times: inside one open batch, across a
