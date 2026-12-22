@@ -1,0 +1,10 @@
+= {"form":"raft","shape":"link","verb":"announce","announce":["machine",{"peer":"9","address":"","copies":"0","room":"0","hashes":[]}]}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+0d 00 00 00               # SHAPES 7.2 field 3 length: u32, 13 bytes of body
+02                        # SHAPES 7.3 ANNOUNCE kind: u8, 2, the sender as a machine
+09 00 00 00 00 00 00 00   # SHAPES 7.3 ANNOUNCE kind 2: the peer id u64, 9
+00                        # SHAPES 7.3 ANNOUNCE kind 2 the member address: text, varint length 0
+00                        # SHAPES 7.3 ANNOUNCE kind 2: the copies it holds, varint, 0
+00                        # SHAPES 7.3 ANNOUNCE kind 2: its room u8, 0 of 256 free
+00                        # SHAPES 7.3 ANNOUNCE kind 2: its code hashes as HELLO field 8, varint count 0

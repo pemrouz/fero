@@ -1,0 +1,8 @@
+= {"form":"raft","shape":"link","verb":"lookup","number":"300","lookup":["resource",{"name":"orders"}]}
+07                        # SHAPES 7.2 field 1 verb: 0x07, LOOKUP (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+0a 00 00 00               # SHAPES 7.2 field 3 length: u32, 10 bytes of body
+ac 02                     # SHAPES 7.3 LOOKUP: the lookup number, varint, 300
+01                        # SHAPES 7.3 LOOKUP kind: u8, 1, a resource
+06                        # SHAPES 7.3 LOOKUP kind 1 the name: text, varint length 6
+6f 72 64 65 72 73         # SHAPES 7.3 LOOKUP kind 1 the name: its UTF-8

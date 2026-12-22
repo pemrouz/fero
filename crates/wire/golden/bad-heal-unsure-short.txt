@@ -1,0 +1,3 @@
+= {"form":"journal","shape":"unsure","refused":"Field(PastEnd)"}
+f5 46 45 52 08 01 00 00 03 00 00 00 00 00 00 00 a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.11: the file cut 2 bytes short, inside the checksum
+9e d2 a0 8e 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 01 00 d8 a4  # SHAPES 6.11: the file cut 2 bytes short, inside the checksum

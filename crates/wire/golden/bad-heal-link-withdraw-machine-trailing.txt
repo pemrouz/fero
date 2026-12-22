@@ -1,0 +1,6 @@
+= {"form":"raft","shape":"link","refused":"Trailing"}
+06                        # SHAPES 7.2 field 1 verb: 0x06, WITHDRAW (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+02 00 00 00               # SHAPES 7.2 field 3 length: u32, 2 bytes of body
+02                        # SHAPES 7.3 WITHDRAW kind: u8, 2, the machine itself
+00                        # SHAPES 7.3 WITHDRAW kind 2: a byte past its kind, not drawn

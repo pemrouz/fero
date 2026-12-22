@@ -1,0 +1,7 @@
+= {"form":"raft","shape":"link","verb":"withdraw","withdraw":["resource",{"name":"orders"}]}
+06                        # SHAPES 7.2 field 1 verb: 0x06, WITHDRAW (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+08 00 00 00               # SHAPES 7.2 field 3 length: u32, 8 bytes of body
+01                        # SHAPES 7.3 WITHDRAW kind: u8, 1, a resource no longer held
+06                        # SHAPES 7.3 WITHDRAW kind 1 the name: text, varint length 6
+6f 72 64 65 72 73         # SHAPES 7.3 WITHDRAW kind 1 the name: its UTF-8

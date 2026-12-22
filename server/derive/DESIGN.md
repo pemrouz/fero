@@ -211,7 +211,7 @@ SHAPES edits, for S0.1; none is made here.
 
 ### 4.1 Ids held, their plants and catches
 
-The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client page 4.1); Rust uses `rule!`. One switch per id; a plant switches one off. 17 ids are held *(counted)*. A catch counts only on a seed green with no plant.
+The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client page 4.1); Rust uses `rule!`. One switch per id; a plant switches one off. 19 ids are held *(counted)*. A catch counts only on a seed green with no plant.
 
 | Id | Site | Off form | Plant runs in | First catch | E-61 |
 |---|---|---|---|---|---|
@@ -224,6 +224,8 @@ The TypeScript marker is `rule('id', ...)` from `client/src/rule.ts` (the client
 | `derive-loop.7` | `derive.ts`, after reading the marks again; since R5 also `marks.ts`, the done marks read (6.5 pick 2) | stops, even at or past the floor; since R5 also the done marks not read, so a cursor is the lowest mark's alone | `cut` | R-loop; D-stop | `resync.jump` |
 | `derive-loop.8` | `derive.ts`, below the floor | jumps to the floor | `cut-one` | R-loop; D-fold (no stop, and the skipped records' outputs are missing) | `expire.stop`, `skip-ahead` |
 | `derive-loop.9` | `derive.ts`, at a life's end | the next life starts where this one last read (K16) | `part` | R-loop; D-once | K16 |
+| `subscribe.21` | `derive.ts`, at the reader's stop (slice 2's GC, [HEAL](../../spec/HEAL.md) 4) | a batch that does not read is taken as `expired` | none | R-loop | none |
+| `subscribe.22` | `reader.ts`, a `SUB`'s end (slice 2's GC) | `END expired` passed over: the reader reads on, the loop is not told | none | R-loop | none |
 | `joined-slots.1` | `issue.ts`, a write to a new slot | the join sent, not awaited | `crash` | R-issue; D-lost | `marks-joined`'s joins |
 | `joined-slots.2` | `marks.ts`, before the first record (6.2 pick 3) | no home row, no barrier | `base` | R-marks; D-done | `no-bare` on a slot with no output |
 | `srchi-marks.6` | `judge.rs`, `refuse` (2.9) | logged as a plain refusal: never on a first send | `crash` | M3; D-once (STAND) | `refuse.mark` |

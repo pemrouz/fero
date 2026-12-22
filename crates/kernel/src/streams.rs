@@ -469,6 +469,40 @@ impl Streams {
         id
     }
 
+    /// The number of `(slot, stream)` if the table has it, with no stream
+    /// made: the probe of [`Streams::find`], read only. A cut's `keep`
+    /// finds by it the streams an entry notes before the apply does
+    /// (HEAL 2.10, "As built in the kernel").
+    pub(crate) fn id_of(&self, slot: u16, stream: u64) -> Option<u32> {
+        let mask = self.size - 1;
+        let mut at = start(&self.key, slot, stream, mask);
+        loop {
+            match self.slots[ix(at)] {
+                0 => return None,
+                e => {
+                    let s = &self.list[ix(e - 1)];
+                    if s.slot == slot && s.stream == stream {
+                        return Some(e - 1);
+                    }
+                }
+            }
+            at = (at + 1) & mask;
+        }
+    }
+
+    /// How many streams the table holds: a cut copies those its open
+    /// finds, a piece at a time (HEAL 2.10).
+    pub(crate) fn count(&self) -> u32 {
+        len32(&self.list).unwrap_or(u32::MAX)
+    }
+
+    /// The stream numbered `id`, its name and both layers, to read: a cut
+    /// copies its applied layer from it (HEAL 2.10).
+    pub(crate) fn layers(&self, id: u32) -> &Stream {
+        self.hand(1);
+        &self.list[ix(id)]
+    }
+
     /// The stream numbered `id`.
     #[cfg(test)]
     pub(crate) fn get(&self, id: u32) -> &Stream {
@@ -835,7 +869,7 @@ mod tests {
         }
         // A way's name, a call of it on stream 2, and the streams it hands out.
         type Way = (&'static str, fn(&mut Streams), u64);
-        let ways: [Way; 12] = [
+        let ways: [Way; 13] = [
             ("note", |s| s.note(2, Side::End, 0, kept(1), true), 1),
             ("kept", |s| assert!(s.kept(2, Side::End, 1).is_some()), 1),
             ("settle", |s| s.settle(2, Side::End, 1, BATCH, 4), 1),
@@ -844,6 +878,7 @@ mod tests {
             ("each, as applied", |s| assert_eq!(s.each(2, Side::Applied).count(), 0), 1),
             ("mark", |s| assert_eq!(s.mark(2), 0), 1),
             ("get, in tests", |s| assert_eq!(s.get(2).slot, 2), 1),
+            ("layers", |s| assert_eq!(s.layers(2).slot, 2), 1),
             ("stream_of", |s| assert_eq!(s.stream_of(2), 7), 1),
             ("all", |s| assert_eq!(s.all().len(), 5), 5),
             ("reset_ends", Streams::reset_ends, 5),

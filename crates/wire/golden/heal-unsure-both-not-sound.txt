@@ -1,0 +1,11 @@
+= {"form":"journal","shape":"unsure","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"sound":false,"checksum":"d9a472b1","header_checksum":"9fd2a08e"}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+08                        # SHAPES 6.2 field 2 file kind: 8 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+9f d2 a0 8e               # SHAPES 6.2 field 7 checksum: one bit off the crc over fields 1 to 6
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.11 unsure mark group: the resource id, 16 bytes
+01 00                     # SHAPES 6.11 unsure mark group: the group number u16, 1
+d9 a4 72 b1               # SHAPES 6.11 unsure mark: crc over the group, 0xb172a4d9, one bit off

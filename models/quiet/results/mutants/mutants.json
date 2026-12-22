@@ -6835,7 +6835,8492 @@
       "bound": "w"
      }
     ]
-   }
+   },
+   "rule": true
+  },
+  {
+   "id": "s094",
+   "kind": "guard",
+   "line": 260,
+   "text": "pend[l] > 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "unbounded",
+    "at": "w",
+    "runs": [
+     {
+      "verdict": "unbounded",
+      "distinct": 73270,
+      "line": "471426 states generated, 73270 distinct states found, 0 states left on queue.",
+      "secs": 34.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "unbounded",
+      "distinct": 172830,
+      "line": "1021571 states generated, 172830 distinct states found, 0 states left on queue.",
+      "secs": 82.0,
+      "bound": "cut"
+     },
+     {
+      "verdict": "unbounded",
+      "distinct": 271440,
+      "line": "1887005 states generated, 271440 distinct states found, 0 states left on queue.",
+      "secs": 132.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "tlc-failed",
+      "line": "exit 1: Progress(15) at 2026-12-20 22:44:26: 2,830,343 states generated (948,733 s/min), 825,595 distinct states found (266,795 ds/min), 445,803 states left on queue. Error: when writing the disk (StatePoo...",
+      "secs": 243.1,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s095",
+   "kind": "update",
+   "line": 261,
+   "text": "log' = [log EXCEPT ![l] = Append(@, term[l])]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 1987,
+      "line": "4681 states generated, 1987 distinct states found, 0 states left on queue.",
+      "secs": 1.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.1,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 45.5,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       1987
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s096",
+   "kind": "update",
+   "line": 262,
+   "text": "match' = [match EXCEPT ![l][l] = Len(log[l]) + 1]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6241,
+      "line": "18078 states generated, 6241 distinct states found, 0 states left on queue.",
+      "secs": 3.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.1,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.8,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 46.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       6241
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s097",
+   "kind": "update",
+   "line": 263,
+   "text": "pend' = [pend EXCEPT ![l] = @ - 1]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "unbounded",
+    "at": "w",
+    "runs": [
+     {
+      "verdict": "unbounded",
+      "distinct": 73270,
+      "line": "461678 states generated, 73270 distinct states found, 0 states left on queue.",
+      "secs": 34.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 42.5,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s098",
+   "kind": "update",
+   "line": 264,
+   "text": "idle' = [idle EXCEPT ![l] = 0]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 16039,
+      "line": "48906 states generated, 16039 distinct states found, 0 states left on queue.",
+      "secs": 5.3,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 7.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 45.3,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       16039
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s099",
+   "kind": "guard",
+   "line": 269,
+   "text": "up[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.4,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.6,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 50.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s100",
+   "kind": "guard",
+   "line": 270,
+   "text": "role[f] # \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "ill-formed",
+    "at": "w",
+    "runs": [
+     {
+      "verdict": "ill-formed",
+      "depth": 2,
+      "line": "java.lang.RuntimeException : Attempted to apply function: ({1, 2} :> TRUE @@ {1, 3} :> TRUE @@ {2, 3} :> TRUE) to argument {1}, which is not in the domain of the function.",
+      "secs": 0.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 7.6,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 40.6,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s101",
+   "kind": "guard",
+   "line": 271,
+   "text": "~quiet[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: WakeBeforeJudge",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "WakeBeforeJudge",
+      "depth": 10,
+      "line": "Error: Action property WakeBeforeJudge is violated.",
+      "secs": 1.1,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s102",
+   "kind": "guard",
+   "line": 272,
+   "text": "pend[f] > 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "unbounded",
+    "at": "w",
+    "runs": [
+     {
+      "verdict": "unbounded",
+      "distinct": 73270,
+      "line": "533300 states generated, 73270 distinct states found, 0 states left on queue.",
+      "secs": 31.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "unbounded",
+      "distinct": 172830,
+      "line": "1199019 states generated, 172830 distinct states found, 0 states left on queue.",
+      "secs": 70.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "unbounded",
+      "distinct": 271440,
+      "line": "1994348 states generated, 271440 distinct states found, 0 states left on queue.",
+      "secs": 128.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "unbounded",
+      "distinct": 1726160,
+      "line": "13758164 states generated, 1726160 distinct states found, 0 states left on queue.",
+      "secs": 826.5,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s103",
+   "kind": "guard",
+   "line": 273,
+   "text": "lead[f] # 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.7,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 43.7,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s104",
+   "kind": "guard",
+   "line": 274,
+   "text": "up[lead[f]] /\\ Link(f, lead[f])",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s105",
+   "kind": "update",
+   "line": 275,
+   "text": "pend' = [pend EXCEPT ![f] = @ - 1, ![lead[f]] = @ + 1]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 32,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 5.6,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s106",
+   "kind": "guard",
+   "line": 280,
+   "text": "up[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 7.3,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 36.8,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s107",
+   "kind": "guard",
+   "line": 281,
+   "text": "quiet[m]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 32,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 12.4,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s108",
+   "kind": "guard",
+   "line": 282,
+   "text": "pend[m] > 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 11,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 1.5,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s109",
+   "kind": "update",
+   "line": 283,
+   "text": "quiet' = [quiet EXCEPT ![m] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 2.1,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s110",
+   "kind": "update",
+   "line": 284,
+   "text": "Upd({}, OnWake(m))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 2.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 47.9,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 567,
+       "steps": 1987
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 567,
+       "steps": 1987
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s111",
+   "kind": "guard",
+   "line": 289,
+   "text": "up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 10.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 46.0,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s112",
+   "kind": "guard",
+   "line": 290,
+   "text": "role[l] = \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 10.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 45.9,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s113",
+   "kind": "guard",
+   "line": 291,
+   "text": "~quiet[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 11,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 1.9,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s114",
+   "kind": "guard",
+   "line": 292,
+   "text": "idle[l] = 2",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: NoStuck",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7797,
+      "line": "22624 states generated, 7797 distinct states found, 0 states left on queue.",
+      "secs": 3.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 24,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 8.9,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s115",
+   "kind": "guard",
+   "line": 293,
+   "text": "pend[l] = 0",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 15.8,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s116",
+   "kind": "guard",
+   "line": 294,
+   "text": "commit[l] = Len(log[l])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.7,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 43.6,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s117",
+   "kind": "guard",
+   "line": 295,
+   "text": "\\A v \\in M \\ {l} : Heard(l, v) => match[l][v] >= commit[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.7,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 6.7,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 39.7,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s118",
+   "kind": "guard",
+   "line": 296,
+   "text": "\"leaderwake\" \\in Fix => Cardinality(MadeUp(l) \\cup {l}) * 2 > N",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 10.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 255137,
+      "line": "1202304 states generated, 255137 distinct states found, 0 states left on queue.",
+      "secs": 74.5,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       255137
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s119",
+   "kind": "update",
+   "line": 297,
+   "text": "quiet' = [quiet EXCEPT ![l] = TRUE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 13.8,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s120",
+   "kind": "update",
+   "line": 298,
+   "text": "msgs' = msgs \\cup UNION {Send(Msg(\"quiet\", l, v, commit[l], term[l])) : v \\in M \\ {l}}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 11,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 1.8,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s121",
+   "kind": "guard",
+   "line": 304,
+   "text": "x \\in msgs /\\ x.k = \"quiet\" /\\ x.d = f /\\ up[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 13,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 2.3,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s122",
+   "kind": "guard",
+   "line": 305,
+   "text": "<<x.s, f>> \\notin hb",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s123",
+   "kind": "guard",
+   "line": 306,
+   "text": "term[f] = x.t",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.7,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 7.6,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 41.2,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s124",
+   "kind": "guard",
+   "line": 307,
+   "text": "lead[f] = x.s",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: NoStuck",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.6,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 22,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 4.2,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s125",
+   "kind": "guard",
+   "line": 308,
+   "text": "Len(log[f]) >= x.n",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.9,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.4,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 39.7,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s126",
+   "kind": "update",
+   "line": 309,
+   "text": "quiet' = [quiet EXCEPT ![f] = TRUE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 13,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 1.8,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s127",
+   "kind": "update",
+   "line": 310,
+   "text": "elapsed' = [elapsed EXCEPT ![f] = ZeroOnQuiet(@)]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17390,
+      "line": "58051 states generated, 17390 distinct states found, 0 states left on queue.",
+      "secs": 6.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 21,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 25.5,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s128",
+   "kind": "update",
+   "line": 311,
+   "text": "qlead' = [qlead EXCEPT ![f] = x.s]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "crash: Elects",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 6841,
+      "line": "20569 states generated, 6841 distinct states found, 0 states left on queue.",
+      "secs": 3.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 12386,
+      "line": "42811 states generated, 12386 distinct states found, 0 states left on queue.",
+      "secs": 4.6,
+      "bound": "cut"
+     },
+     {
+      "verdict": "caught",
+      "prop": "Elects",
+      "depth": 19,
+      "line": "Error: Invariant Elects is violated.",
+      "secs": 5.8,
+      "bound": "crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s129",
+   "kind": "update",
+   "line": 312,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: TimeGoes",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 9.1,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s130",
+   "kind": "guard",
+   "line": 316,
+   "text": "x \\in msgs /\\ x.k = \"quiet\" /\\ x.d = f /\\ up[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.7,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 43.7,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s131",
+   "kind": "guard",
+   "line": 317,
+   "text": "<<x.s, f>> \\notin hb",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s132",
+   "kind": "guard",
+   "line": 318,
+   "text": "term[f] = x.t",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.3,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.7,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 50.6,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s133",
+   "kind": "guard",
+   "line": 319,
+   "text": "lead[f] = x.s",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.3,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 178436,
+      "line": "724766 states generated, 178436 distinct states found, 0 states left on queue.",
+      "secs": 45.0,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       178436
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s134",
+   "kind": "guard",
+   "line": 320,
+   "text": "Len(log[f]) < x.n",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 42,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 15.7,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s135",
+   "kind": "update",
+   "line": 321,
+   "text": "msgs' = (msgs \\ {x}) \\cup Send(Msg(\"wake\", f, x.s, 0, term[f]))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 2.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.9,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 7.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 37.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s136",
+   "kind": "guard",
+   "line": 325,
+   "text": "x \\in msgs /\\ x.k = \"quiet\" /\\ x.d = f /\\ up[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: NoStuck",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.5,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 38278,
+      "line": "265379 states generated, 38278 distinct states found, 0 states left on queue.",
+      "secs": 17.4,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 70347,
+      "line": "791364 states generated, 70347 distinct states found, 0 states left on queue.",
+      "secs": 37.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 33,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 141.1,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s137",
+   "kind": "guard",
+   "line": 326,
+   "text": "<<x.s, f>> \\notin hb",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s138",
+   "kind": "guard",
+   "line": 327,
+   "text": "term[f] # x.t \\/ lead[f] # x.s",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 13,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 2.8,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s139",
+   "kind": "update",
+   "line": 328,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.6,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 16.5,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s140",
+   "kind": "guard",
+   "line": 333,
+   "text": "x \\in msgs /\\ x.k = \"wake\" /\\ x.d = l /\\ up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 38,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 19.3,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s141",
+   "kind": "guard",
+   "line": 334,
+   "text": "role[l] = \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.5,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.2,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104526 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 46.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s142",
+   "kind": "update",
+   "line": 335,
+   "text": "quiet' = [quiet EXCEPT ![l] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17301,
+      "line": "57778 states generated, 17301 distinct states found, 0 states left on queue.",
+      "secs": 5.4,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 173291,
+      "line": "701340 states generated, 173291 distinct states found, 0 states left on queue.",
+      "secs": 53.0,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17301
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s143",
+   "kind": "update",
+   "line": 336,
+   "text": "Upd({}, OnWake(l))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.3,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.7,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172708,
+      "line": "699526 states generated, 172708 distinct states found, 0 states left on queue.",
+      "secs": 48.8,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 28,
+       "steps": 94
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 28,
+       "steps": 94
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s144",
+   "kind": "update",
+   "line": 337,
+   "text": "Upd(@, 0)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 8.5,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s145",
+   "kind": "update",
+   "line": 338,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 6.0,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s146",
+   "kind": "guard",
+   "line": 342,
+   "text": "x \\in msgs /\\ x.k = \"wake\" /\\ x.d = l /\\ up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 13,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 3.1,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s147",
+   "kind": "guard",
+   "line": 343,
+   "text": "role[l] # \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17423,
+      "line": "58220 states generated, 17423 distinct states found, 0 states left on queue.",
+      "secs": 7.2,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27640,
+      "line": "107222 states generated, 27640 distinct states found, 0 states left on queue.",
+      "secs": 8.3,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 175679,
+      "line": "715838 states generated, 175679 distinct states found, 0 states left on queue.",
+      "secs": 39.6,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17423
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s148",
+   "kind": "update",
+   "line": 344,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "crash: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.4,
+      "bound": "cut"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 42,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 12.5,
+      "bound": "crash"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s149",
+   "kind": "guard",
+   "line": 350,
+   "text": "up[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 46.3,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s150",
+   "kind": "guard",
+   "line": 351,
+   "text": "quiet[f]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 7.2,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s151",
+   "kind": "guard",
+   "line": 352,
+   "text": "role[f] # \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.9,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 55,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 16.2,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s152",
+   "kind": "guard",
+   "line": 353,
+   "text": "qlead[f] \\in M",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s153",
+   "kind": "guard",
+   "line": 354,
+   "text": "PingAge(f, qlead[f]) >= E",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 11,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 2.4,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s154",
+   "kind": "update",
+   "line": 355,
+   "text": "quiet' = [quiet EXCEPT ![f] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 36,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 6.9,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s155",
+   "kind": "update",
+   "line": 356,
+   "text": "msgs' = msgs \\cup Send(Msg(\"wake\", f, qlead[f], 0, term[f]))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.2,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17113,
+      "line": "57238 states generated, 17113 distinct states found, 0 states left on queue.",
+      "secs": 7.0,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 25464,
+      "line": "96134 states generated, 25464 distinct states found, 0 states left on queue.",
+      "secs": 8.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 167625,
+      "line": "676158 states generated, 167625 distinct states found, 0 states left on queue.",
+      "secs": 44.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17113
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s156",
+   "kind": "guard",
+   "line": 362,
+   "text": "x \\in msgs /\\ x.k = \"ends\" /\\ x.d = l /\\ up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 12475,
+      "line": "43065 states generated, 12475 distinct states found, 0 states left on queue.",
+      "secs": 5.3,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 20655,
+      "line": "91266 states generated, 20655 distinct states found, 0 states left on queue.",
+      "secs": 9.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 30950,
+      "line": "139006 states generated, 30950 distinct states found, 0 states left on queue.",
+      "secs": 10.4,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 236544,
+      "line": "1183882 states generated, 236544 distinct states found, 0 states left on queue.",
+      "secs": 72.9,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       12475
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s157",
+   "kind": "guard",
+   "line": 363,
+   "text": "role[l] = \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "60592 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 28520,
+      "line": "118886 states generated, 28520 distinct states found, 0 states left on queue.",
+      "secs": 10.5,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 175920,
+      "line": "748794 states generated, 175920 distinct states found, 0 states left on queue.",
+      "secs": 49.9,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       28520
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s158",
+   "kind": "guard",
+   "line": 364,
+   "text": "x.n < Len(log[l])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 20147,
+      "line": "70942 states generated, 20147 distinct states found, 0 states left on queue.",
+      "secs": 6.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 28452,
+      "line": "109500 states generated, 28452 distinct states found, 0 states left on queue.",
+      "secs": 11.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 210212,
+      "line": "892416 states generated, 210212 distinct states found, 0 states left on queue.",
+      "secs": 66.0,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       20147
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s159",
+   "kind": "update",
+   "line": 365,
+   "text": "quiet' = [quiet EXCEPT ![l] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17153,
+      "line": "57198 states generated, 17153 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 26068,
+      "line": "99086 states generated, 26068 distinct states found, 0 states left on queue.",
+      "secs": 11.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172508,
+      "line": "688964 states generated, 172508 distinct states found, 0 states left on queue.",
+      "secs": 48.5,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17153
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s160",
+   "kind": "update",
+   "line": 366,
+   "text": "Upd({}, OnWake(l))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 5.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 16903,
+      "line": "55910 states generated, 16903 distinct states found, 0 states left on queue.",
+      "secs": 7.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 26392,
+      "line": "100310 states generated, 26392 distinct states found, 0 states left on queue.",
+      "secs": 11.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 166916,
+      "line": "666778 states generated, 166916 distinct states found, 0 states left on queue.",
+      "secs": 49.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       16903
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s161",
+   "kind": "update",
+   "line": 367,
+   "text": "Upd(@, 0)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 5.0,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 20041,
+      "line": "65454 states generated, 20041 distinct states found, 0 states left on queue.",
+      "secs": 8.4,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 45944,
+      "line": "187588 states generated, 45944 distinct states found, 0 states left on queue.",
+      "secs": 15.8,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 248480,
+      "line": "1015388 states generated, 248480 distinct states found, 0 states left on queue.",
+      "secs": 72.2,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       20041
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s162",
+   "kind": "update",
+   "line": 368,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 42,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 17.1,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s163",
+   "kind": "guard",
+   "line": 372,
+   "text": "x \\in msgs /\\ x.k = \"ends\" /\\ x.d = l /\\ up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 13,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 2.7,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s164",
+   "kind": "guard",
+   "line": 373,
+   "text": "role[l] # \"L\" \\/ x.n >= Len(log[l])",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.9,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 18271,
+      "line": "57952 states generated, 18271 distinct states found, 0 states left on queue.",
+      "secs": 7.2,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 32434,
+      "line": "104566 states generated, 32434 distinct states found, 0 states left on queue.",
+      "secs": 10.5,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 198980,
+      "line": "735838 states generated, 198980 distinct states found, 0 states left on queue.",
+      "secs": 54.1,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       18271
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s165",
+   "kind": "update",
+   "line": 374,
+   "text": "msgs' = msgs \\ {x}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 32,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 17.7,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s166",
+   "kind": "guard",
+   "line": 381,
+   "text": "\"leaderwake\" \\in Fix",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s167",
+   "kind": "guard",
+   "line": 382,
+   "text": "up[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "equivalent",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 10.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 49.4,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s168",
+   "kind": "guard",
+   "line": 383,
+   "text": "quiet[l]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.9,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 11.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 35,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 43.4,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s169",
+   "kind": "guard",
+   "line": 384,
+   "text": "role[l] = \"L\"",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.7,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.0,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 28136,
+      "line": "108832 states generated, 28136 distinct states found, 0 states left on queue.",
+      "secs": 10.3,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 174739,
+      "line": "709470 states generated, 174739 distinct states found, 0 states left on queue.",
+      "secs": 49.6,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       28136
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s170",
+   "kind": "guard",
+   "line": 385,
+   "text": "~(Cardinality(MadeUp(l) \\cup {l}) * 2 > N)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 11,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 2.6,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s171",
+   "kind": "update",
+   "line": 386,
+   "text": "quiet' = [quiet EXCEPT ![l] = FALSE]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: TimeGoes",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.9,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.9,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.7,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "TimeGoes",
+      "depth": 37,
+      "line": "Error: Invariant TimeGoes is violated.",
+      "secs": 46.9,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s172",
+   "kind": "update",
+   "line": 387,
+   "text": "Upd(@, 0)",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 192448,
+      "line": "789890 states generated, 192448 distinct states found, 0 states left on queue.",
+      "secs": 47.1,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       192448
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s173",
+   "kind": "update",
+   "line": 417,
+   "text": "elapsed' = [m \\in M |-> IF ~Ticked(m) THEN elapsed[m] ELSE IF role[m] = \"L\" THEN (IF Ch...",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "cut: NoStuck",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7183,
+      "line": "21458 states generated, 7183 distinct states found, 0 states left on queue.",
+      "secs": 3.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 20,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 1.9,
+      "bound": "cut"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s174",
+   "kind": "update",
+   "line": 420,
+   "text": "Upd(role[m], \"F\")",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: NoDeafLeader",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.1,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 6.6,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.9,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoDeafLeader",
+      "depth": 14,
+      "line": "Error: Invariant NoDeafLeader is violated.",
+      "secs": 10.3,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s175",
+   "kind": "update",
+   "line": 421,
+   "text": "lead' = [m \\in M |-> IF Checks(m) /\\ ~Quorate(m) THEN 0 ELSE lead[m]]",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.8,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 7.2,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 9.0,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 43.7,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       27144
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       75754,
+       75754
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "iso",
+      "states": [
+       172616,
+       172616
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       504260,
+       504260
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 5884,
+       "steps": 19374
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 5884,
+       "steps": 19374
+      },
+      "same": false
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s176",
+   "kind": "update",
+   "line": 424,
+   "text": "Upd(active[m], {})",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "iso: NoDeafLeader",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.9,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 15108,
+      "line": "47981 states generated, 15108 distinct states found, 0 states left on queue.",
+      "secs": 6.3,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 26808,
+      "line": "102924 states generated, 26808 distinct states found, 0 states left on queue.",
+      "secs": 8.1,
+      "bound": "crash"
+     },
+     {
+      "verdict": "caught",
+      "prop": "NoDeafLeader",
+      "depth": 14,
+      "line": "Error: Invariant NoDeafLeader is violated.",
+      "secs": 7.1,
+      "bound": "iso"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s177",
+   "kind": "update",
+   "line": 426,
+   "text": "Upd({}, Answers(m))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.4,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 16437,
+      "line": "53938 states generated, 16437 distinct states found, 0 states left on queue.",
+      "secs": 5.8,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27182,
+      "line": "104208 states generated, 27182 distinct states found, 0 states left on queue.",
+      "secs": 7.5,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 174602,
+      "line": "705195 states generated, 174602 distinct states found, 0 states left on queue.",
+      "secs": 40.8,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       16437
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s178",
+   "kind": "update",
+   "line": 428,
+   "text": "hb' = {h \\in M \\X M : h[1] # h[2] /\\ Ticked(h[1]) /\\ Leads(h[1]) /\\ up[h[2]] /\\ Link(h[...",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoFalseElection",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoFalseElection",
+      "depth": 9,
+      "line": "Error: Action property NoFalseElection is violated.",
+      "secs": 1.9,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s179",
+   "kind": "update",
+   "line": 429,
+   "text": "Upd(idle[m], Min(idle[m] + 1, 2))",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "caught",
+    "by": "w: NoStuck",
+    "runs": [
+     {
+      "verdict": "caught",
+      "prop": "NoStuck",
+      "depth": 26,
+      "line": "Error: Invariant NoStuck is violated.",
+      "secs": 2.5,
+      "bound": "w"
+     }
+    ]
+   },
+   "rule": true
+  },
+  {
+   "id": "s180",
+   "kind": "update",
+   "line": 431,
+   "text": "match' = [m \\in M |-> IF Leads(m) THEN match[m] ELSE Zeros]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s181",
+   "kind": "update",
+   "line": 432,
+   "text": "ping' = [p \\in Pairs |-> IF link[p] /\\ \\A x \\in p : up[x] THEN 0 ELSE Min(ping[p] + 1, E)]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s182",
+   "kind": "update",
+   "line": 433,
+   "text": "msgs' = {[x EXCEPT !.age = x.age + 1] : x \\in msgs}",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s183",
+   "kind": "guard",
+   "line": 440,
+   "text": "~up[m]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s184",
+   "kind": "update",
+   "line": 441,
+   "text": "up' = [up EXCEPT ![m] = TRUE]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s185",
+   "kind": "update",
+   "line": 442,
+   "text": "msgs' = msgs \\cup UNION {EndsOn({m, v}) : v \\in {u \\in M \\ {m} : up[u] /\\ Link(m, u)}}",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 3.3,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 17283,
+      "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+      "secs": 5.5,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 6395,
+      "line": "10616 states generated, 6395 distinct states found, 0 states left on queue.",
+      "secs": 3.2,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 172616,
+      "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+      "secs": 42.6,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       17283
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       40834,
+       40834
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "crash",
+      "states": [
+       27144,
+       6395
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
+  },
+  {
+   "id": "s186",
+   "kind": "guard",
+   "line": 447,
+   "text": "~link[p]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s187",
+   "kind": "update",
+   "line": 448,
+   "text": "link' = [link EXCEPT ![p] = TRUE]",
+   "tag": "env",
+   "slice": null
+  },
+  {
+   "id": "s188",
+   "kind": "update",
+   "line": 449,
+   "text": "msgs' = msgs \\cup (IF \\A x \\in p : up[x] THEN EndsOn(p) ELSE {})",
+   "tag": "live",
+   "slice": null,
+   "ablation": {
+    "cls": "survived",
+    "runs": [
+     {
+      "verdict": "holds",
+      "distinct": 7327,
+      "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+      "secs": 4.5,
+      "bound": "w"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 8196,
+      "line": "20018 states generated, 8196 distinct states found, 0 states left on queue.",
+      "secs": 4.2,
+      "bound": "cut"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 27144,
+      "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+      "secs": 8.4,
+      "bound": "crash"
+     },
+     {
+      "verdict": "holds",
+      "distinct": 47057,
+      "line": "122508 states generated, 47057 distinct states found, 0 states left on queue.",
+      "secs": 12.1,
+      "bound": "iso"
+     }
+    ],
+    "check": [
+     {
+      "bound": "w",
+      "states": [
+       7327,
+       7327
+      ],
+      "init": [
+       1,
+       1
+      ],
+      "steps": [
+       16972,
+       16972
+      ],
+      "only_model": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "only_mutant": {
+       "init": 0,
+       "states": 0,
+       "steps": 0
+      },
+      "same": true
+     },
+     {
+      "bound": "cut",
+      "states": [
+       17283,
+       8196
+      ],
+      "same": false,
+      "graph": "not needed: the state counts differ"
+     }
+    ]
+   },
+   "rule": false
   }
- ]
+ ],
+ "problems": [],
+ "mutants": [
+  {
+   "id": "s001.drop",
+   "site": "s001",
+   "kind": "drop-guard",
+   "line": 91,
+   "change": "",
+   "desc": "drop: PingAge(l, v) < E",
+   "cls": "caught",
+   "by": "iso: NoDeafLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 5.6,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 15133,
+     "line": "49504 states generated, 15133 distinct states found, 0 states left on queue.",
+     "secs": 7.9,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 28276,
+     "line": "113694 states generated, 28276 distinct states found, 0 states left on queue.",
+     "secs": 10.1,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoDeafLeader",
+     "depth": 13,
+     "line": "Error: Invariant NoDeafLeader is violated.",
+     "secs": 13.0,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s001.flip1",
+   "site": "s001",
+   "kind": "flip",
+   "line": 91,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ PingAge(l, v) < E",
+   "cls": "caught",
+   "by": "iso: NoDeafLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.3,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 15133,
+     "line": "49504 states generated, 15133 distinct states found, 0 states left on queue.",
+     "secs": 5.1,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 28276,
+     "line": "113694 states generated, 28276 distinct states found, 0 states left on queue.",
+     "secs": 7.1,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoDeafLeader",
+     "depth": 13,
+     "line": "Error: Invariant NoDeafLeader is violated.",
+     "secs": 8.1,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s002.drop",
+   "site": "s002",
+   "kind": "drop-guard",
+   "line": 95,
+   "change": "",
+   "desc": "drop: lead[v] # 0",
+   "cls": "caught",
+   "by": "crash: Elects",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 6.7,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 10.1,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Elects",
+     "depth": 18,
+     "line": "Error: Invariant Elects is violated.",
+     "secs": 8.9,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s009.drop",
+   "site": "s009",
+   "kind": "drop-guard",
+   "line": 112,
+   "change": "",
+   "desc": "drop: Cardinality(Grants(c) \\cup {c}) * 2 > N",
+   "cls": "caught",
+   "by": "cut: Agree",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.4,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Agree",
+     "depth": 13,
+     "line": "Error: Invariant Agree is violated.",
+     "secs": 3.0,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s009.flip1",
+   "site": "s009",
+   "kind": "flip",
+   "line": 112,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ Cardinality(Grants(c) \\cup {c}) * 2 > N",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.2,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 7.0,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 10.9,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 172616,
+     "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+     "secs": 43.2,
+     "bound": "iso"
+    }
+   ],
+   "check": [
+    {
+     "bound": "w",
+     "states": [
+      7327,
+      7327
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      16972,
+      16972
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "cut",
+     "states": [
+      17283,
+      17283
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      40834,
+      40834
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      27144,
+      27144
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      75754,
+      75754
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "iso",
+     "states": [
+      172616,
+      172616
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      504260,
+      504260
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s011.drop",
+   "site": "s011",
+   "kind": "drop-guard",
+   "line": 117,
+   "change": "",
+   "desc": "drop: ~quiet[m]",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.9,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s015.drop",
+   "site": "s015",
+   "kind": "drop-guard",
+   "line": 126,
+   "change": "",
+   "desc": "drop: Cardinality(active[l] \\cup {l}) * 2 > N",
+   "cls": "caught",
+   "by": "iso: NoDeafLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 5.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 7.8,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 10.7,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoDeafLeader",
+     "depth": 14,
+     "line": "Error: Invariant NoDeafLeader is violated.",
+     "secs": 11.3,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s015.flip1",
+   "site": "s015",
+   "kind": "flip",
+   "line": 126,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ Cardinality(active[l] \\cup {l}) * 2 > N",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.8,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 6.6,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 7.4,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 172616,
+     "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+     "secs": 41.3,
+     "bound": "iso"
+    }
+   ],
+   "check": [
+    {
+     "bound": "w",
+     "states": [
+      7327,
+      7327
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      16972,
+      16972
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "cut",
+     "states": [
+      17283,
+      17283
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      40834,
+      40834
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      27144,
+      27144
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      75754,
+      75754
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "iso",
+     "states": [
+      172616,
+      172616
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      504260,
+      504260
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s023.drop",
+   "site": "s023",
+   "kind": "drop-guard",
+   "line": 163,
+   "change": "",
+   "desc": "drop: Wins(c)",
+   "cls": "caught",
+   "by": "cut: Agree",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 6.6,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Agree",
+     "depth": 13,
+     "line": "Error: Invariant Agree is violated.",
+     "secs": 5.7,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s024.drop",
+   "site": "s024",
+   "kind": "drop-update",
+   "line": 164,
+   "change": "",
+   "desc": "drop: Upd(term[m], term[c] + 1)",
+   "cls": "caught",
+   "by": "cut: OneLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 5.8,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneLeader",
+     "depth": 12,
+     "line": "Error: Invariant OneLeader is violated.",
+     "secs": 3.6,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s028.drop",
+   "site": "s028",
+   "kind": "drop-update",
+   "line": 168,
+   "change": "",
+   "desc": "drop: log' = [log EXCEPT ![c] = Append(@, term[c] + 1)]",
+   "cls": "caught",
+   "by": "iso: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 7.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 14205,
+     "line": "49762 states generated, 14205 distinct states found, 0 states left on queue.",
+     "secs": 7.9,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 22990,
+     "line": "98304 states generated, 22990 distinct states found, 0 states left on queue.",
+     "secs": 11.7,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 23,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 23.4,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s031.drop",
+   "site": "s031",
+   "kind": "drop-update",
+   "line": 173,
+   "change": "",
+   "desc": "drop: Upd(elapsed[m], 0)",
+   "cls": "caught",
+   "by": "cut: TypeOK",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 5.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TypeOK",
+     "depth": 15,
+     "line": "Error: Invariant TypeOK is violated.",
+     "secs": 4.3,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s037.drop",
+   "site": "s037",
+   "kind": "drop-guard",
+   "line": 182,
+   "change": "",
+   "desc": "drop: elapsed[c] >= E",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 5.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s037.flip1",
+   "site": "s037",
+   "kind": "flip",
+   "line": 182,
+   "change": ">= to >",
+   "desc": ">= to > in: /\\ elapsed[c] >= E",
+   "cls": "survived",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.8,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 11893,
+     "line": "38571 states generated, 11893 distinct states found, 0 states left on queue.",
+     "secs": 5.4,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 23312,
+     "line": "89673 states generated, 23312 distinct states found, 0 states left on queue.",
+     "secs": 7.2,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 135866,
+     "line": "561209 states generated, 135866 distinct states found, 0 states left on queue.",
+     "secs": 37.1,
+     "bound": "iso"
+    }
+   ],
+   "check": [
+    {
+     "bound": "w",
+     "states": [
+      7327,
+      7327
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      16972,
+      16972
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "cut",
+     "states": [
+      17283,
+      11893
+     ],
+     "same": false,
+     "graph": "not needed: the state counts differ"
+    }
+   ]
+  },
+  {
+   "id": "s038.drop",
+   "site": "s038",
+   "kind": "drop-guard",
+   "line": 183,
+   "change": "",
+   "desc": "drop: ~Wins(c)",
+   "cls": "caught",
+   "by": "crash: Elects",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.0,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 41577,
+     "line": "143372 states generated, 41577 distinct states found, 0 states left on queue.",
+     "secs": 11.1,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Elects",
+     "depth": 14,
+     "line": "Error: Invariant Elects is violated.",
+     "secs": 4.5,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s040.drop",
+   "site": "s040",
+   "kind": "drop-update",
+   "line": 185,
+   "change": "",
+   "desc": "drop: lead' = [lead EXCEPT ![c] = 0]",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.3,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 22,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 4.2,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s041.drop",
+   "site": "s041",
+   "kind": "drop-update",
+   "line": 186,
+   "change": "",
+   "desc": "drop: elapsed' = [elapsed EXCEPT ![c] = 0]",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.2,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 5.6,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s042.drop",
+   "site": "s042",
+   "kind": "drop-update",
+   "line": 187,
+   "change": "",
+   "desc": "drop: Upd(quiet[m], FALSE)",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.5,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 23,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 3.1,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s043.drop",
+   "site": "s043",
+   "kind": "drop-update",
+   "line": 188,
+   "change": "",
+   "desc": "drop: Upd(idle[m], 0)",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 29,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 8.6,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s045.drop",
+   "site": "s045",
+   "kind": "drop-guard",
+   "line": 195,
+   "change": "",
+   "desc": "drop: <<l, f>> \\in hb",
+   "cls": "caught",
+   "by": "crash: NoStuck",
+   "runs": [
+    {
+     "verdict": "unbounded",
+     "distinct": 73270,
+     "line": "722080 states generated, 73270 distinct states found, 0 states left on queue.",
+     "secs": 40.0,
+     "bound": "w"
+    },
+    {
+     "verdict": "unbounded",
+     "distinct": 172830,
+     "line": "1477276 states generated, 172830 distinct states found, 0 states left on queue.",
+     "secs": 82.3,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 106.2,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s047.drop",
+   "site": "s047",
+   "kind": "drop-guard",
+   "line": 197,
+   "change": "",
+   "desc": "drop: term[f] <= term[l]",
+   "cls": "caught",
+   "by": "iso: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.2,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 5.1,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 8.0,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 24,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 33.4,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s047.flip1",
+   "site": "s047",
+   "kind": "flip",
+   "line": 197,
+   "change": "<= to <",
+   "desc": "<= to < in: /\\ term[f] <= term[l]",
+   "cls": "caught",
+   "by": "w: deadlock",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "deadlock",
+     "depth": 8,
+     "line": "Error: Deadlock reached.",
+     "secs": 1.9,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s048.drop",
+   "site": "s048",
+   "kind": "drop-update",
+   "line": 198,
+   "change": "",
+   "desc": "drop: hb' = {h \\in hb : h # <<l, f>> /\\ h[1] # f}",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 33,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 2.9,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s051.drop",
+   "site": "s051",
+   "kind": "drop-update",
+   "line": 201,
+   "change": "",
+   "desc": "drop: role' = [role EXCEPT ![f] = \"F\"]",
+   "cls": "caught",
+   "by": "cut: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.0,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 20,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 4.0,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s052.drop",
+   "site": "s052",
+   "kind": "drop-update",
+   "line": 202,
+   "change": "",
+   "desc": "drop: lead' = [lead EXCEPT ![f] = l]",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.6,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 30,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 5.6,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s053.drop",
+   "site": "s053",
+   "kind": "drop-update",
+   "line": 203,
+   "change": "",
+   "desc": "drop: elapsed' = [elapsed EXCEPT ![f] = 0]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 2.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s060.drop",
+   "site": "s060",
+   "kind": "drop-guard",
+   "line": 216,
+   "change": "",
+   "desc": "drop: role[l] = \"L\"",
+   "cls": "caught",
+   "by": "w: TypeOK",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TypeOK",
+     "depth": 5,
+     "line": "Error: Invariant TypeOK is violated.",
+     "secs": 2.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s062.drop",
+   "site": "s062",
+   "kind": "drop-guard",
+   "line": 218,
+   "change": "",
+   "desc": "drop: match[l][f] < Len(log[l])",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 2.4,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s062.flip1",
+   "site": "s062",
+   "kind": "flip",
+   "line": 218,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ match[l][f] < Len(log[l])",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 3.5,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s064.drop",
+   "site": "s064",
+   "kind": "drop-update",
+   "line": 220,
+   "change": "",
+   "desc": "drop: log' = [log EXCEPT ![f] = log[l]]",
+   "cls": "caught",
+   "by": "w: TypeOK",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TypeOK",
+     "depth": 5,
+     "line": "Error: Invariant TypeOK is violated.",
+     "secs": 1.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s067.drop",
+   "site": "s067",
+   "kind": "drop-update",
+   "line": 223,
+   "change": "",
+   "desc": "drop: role' = [role EXCEPT ![f] = \"F\"]",
+   "cls": "caught",
+   "by": "cut: OneLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 2.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneLeader",
+     "depth": 13,
+     "line": "Error: Invariant OneLeader is violated.",
+     "secs": 1.6,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s069.drop",
+   "site": "s069",
+   "kind": "drop-update",
+   "line": 225,
+   "change": "",
+   "desc": "drop: elapsed' = [elapsed EXCEPT ![f] = 0]",
+   "cls": "caught",
+   "by": "iso: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7381,
+     "line": "21914 states generated, 7381 distinct states found, 0 states left on queue.",
+     "secs": 3.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 6.1,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27228,
+     "line": "104298 states generated, 27228 distinct states found, 0 states left on queue.",
+     "secs": 9.2,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 23,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 28.6,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s070.drop",
+   "site": "s070",
+   "kind": "drop-update",
+   "line": 226,
+   "change": "",
+   "desc": "drop: Upd(@, Len(log[l]))",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 9.5,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s072.drop",
+   "site": "s072",
+   "kind": "drop-update",
+   "line": 228,
+   "change": "",
+   "desc": "drop: Upd(commit[l], NewCommit(l, [match[l] EXCEPT ![f] = Len(log[l])]))",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 30,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.3,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s081.drop",
+   "site": "s081",
+   "kind": "drop-guard",
+   "line": 243,
+   "change": "",
+   "desc": "drop: term[f] > term[l]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 6.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s081.flip1",
+   "site": "s081",
+   "kind": "flip",
+   "line": 243,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ term[f] > term[l]",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "unbounded",
+     "distinct": 73270,
+     "line": "339950 states generated, 73270 distinct states found, 0 states left on queue.",
+     "secs": 26.2,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 16,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 22.8,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s084.drop",
+   "site": "s084",
+   "kind": "drop-update",
+   "line": 246,
+   "change": "",
+   "desc": "drop: role' = [role EXCEPT ![l] = \"F\"]",
+   "cls": "caught",
+   "by": "iso: OneLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 2.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 7.6,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 9.9,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "OneLeader",
+     "depth": 9,
+     "line": "Error: Invariant OneLeader is violated.",
+     "secs": 2.1,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s092.drop",
+   "site": "s092",
+   "kind": "drop-guard",
+   "line": 258,
+   "change": "",
+   "desc": "drop: role[l] = \"L\"",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 16,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 2.7,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s093.drop",
+   "site": "s093",
+   "kind": "drop-guard",
+   "line": 259,
+   "change": "",
+   "desc": "drop: ~quiet[l]",
+   "cls": "caught",
+   "by": "w: WakeBeforeJudge",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "WakeBeforeJudge",
+     "depth": 8,
+     "line": "Error: Action property WakeBeforeJudge is violated.",
+     "secs": 1.2,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s101.drop",
+   "site": "s101",
+   "kind": "drop-guard",
+   "line": 271,
+   "change": "",
+   "desc": "drop: ~quiet[f]",
+   "cls": "caught",
+   "by": "w: WakeBeforeJudge",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "WakeBeforeJudge",
+     "depth": 10,
+     "line": "Error: Action property WakeBeforeJudge is violated.",
+     "secs": 1.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s105.drop",
+   "site": "s105",
+   "kind": "drop-update",
+   "line": 275,
+   "change": "",
+   "desc": "drop: pend' = [pend EXCEPT ![f] = @ - 1, ![lead[f]] = @ + 1]",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 5.6,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s105.swap1",
+   "site": "s105",
+   "kind": "swap",
+   "line": 275,
+   "change": "parts 1 and 2",
+   "desc": "swap parts 1 and 2 in: pend' = [pend EXCEPT ![f] = @ - 1, ![lead[f]] = @ + 1]",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.4,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 5.8,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 7.0,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 172616,
+     "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+     "secs": 41.8,
+     "bound": "iso"
+    }
+   ],
+   "check": [
+    {
+     "bound": "w",
+     "states": [
+      7327,
+      7327
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      16972,
+      16972
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "cut",
+     "states": [
+      17283,
+      17283
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      40834,
+      40834
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      27144,
+      27144
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      75754,
+      75754
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "iso",
+     "states": [
+      172616,
+      172616
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      504260,
+      504260
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s107.drop",
+   "site": "s107",
+   "kind": "drop-guard",
+   "line": 281,
+   "change": "",
+   "desc": "drop: quiet[m]",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 12.4,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s108.drop",
+   "site": "s108",
+   "kind": "drop-guard",
+   "line": 282,
+   "change": "",
+   "desc": "drop: pend[m] > 0",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.5,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s108.flip1",
+   "site": "s108",
+   "kind": "flip",
+   "line": 282,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ pend[m] > 0",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.3,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s109.drop",
+   "site": "s109",
+   "kind": "drop-update",
+   "line": 283,
+   "change": "",
+   "desc": "drop: quiet' = [quiet EXCEPT ![m] = FALSE]",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 2.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s113.drop",
+   "site": "s113",
+   "kind": "drop-guard",
+   "line": 291,
+   "change": "",
+   "desc": "drop: ~quiet[l]",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.9,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s114.drop",
+   "site": "s114",
+   "kind": "drop-guard",
+   "line": 292,
+   "change": "",
+   "desc": "drop: idle[l] = 2",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7797,
+     "line": "22624 states generated, 7797 distinct states found, 0 states left on queue.",
+     "secs": 3.8,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 24,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 8.9,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s115.drop",
+   "site": "s115",
+   "kind": "drop-guard",
+   "line": 293,
+   "change": "",
+   "desc": "drop: pend[l] = 0",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 15.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s119.drop",
+   "site": "s119",
+   "kind": "drop-update",
+   "line": 297,
+   "change": "",
+   "desc": "drop: quiet' = [quiet EXCEPT ![l] = TRUE]",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 13.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s120.drop",
+   "site": "s120",
+   "kind": "drop-update",
+   "line": 298,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\cup UNION {Send(Msg(\"quiet\", l, v, commit[l], term[l])) : v \\in M \\ {l}}",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 11,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 1.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s121.drop",
+   "site": "s121",
+   "kind": "drop-guard",
+   "line": 304,
+   "change": "",
+   "desc": "drop: x \\in msgs /\\ x.k = \"quiet\" /\\ x.d = f /\\ up[f]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 2.3,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s124.drop",
+   "site": "s124",
+   "kind": "drop-guard",
+   "line": 307,
+   "change": "",
+   "desc": "drop: lead[f] = x.s",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.6,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 22,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 4.2,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s126.drop",
+   "site": "s126",
+   "kind": "drop-update",
+   "line": 309,
+   "change": "",
+   "desc": "drop: quiet' = [quiet EXCEPT ![f] = TRUE]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 1.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s127.drop",
+   "site": "s127",
+   "kind": "drop-update",
+   "line": 310,
+   "change": "",
+   "desc": "drop: elapsed' = [elapsed EXCEPT ![f] = ZeroOnQuiet(@)]",
+   "cls": "caught",
+   "by": "iso: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.7,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17390,
+     "line": "58051 states generated, 17390 distinct states found, 0 states left on queue.",
+     "secs": 6.8,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 8.2,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 21,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 25.5,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s128.drop",
+   "site": "s128",
+   "kind": "drop-update",
+   "line": 311,
+   "change": "",
+   "desc": "drop: qlead' = [qlead EXCEPT ![f] = x.s]",
+   "cls": "caught",
+   "by": "crash: Elects",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 6841,
+     "line": "20569 states generated, 6841 distinct states found, 0 states left on queue.",
+     "secs": 3.0,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 12386,
+     "line": "42811 states generated, 12386 distinct states found, 0 states left on queue.",
+     "secs": 4.6,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Elects",
+     "depth": 19,
+     "line": "Error: Invariant Elects is violated.",
+     "secs": 5.8,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s129.drop",
+   "site": "s129",
+   "kind": "drop-update",
+   "line": 312,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "w: TimeGoes",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 9.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s134.drop",
+   "site": "s134",
+   "kind": "drop-guard",
+   "line": 320,
+   "change": "",
+   "desc": "drop: Len(log[f]) < x.n",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 42,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 15.7,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s134.flip1",
+   "site": "s134",
+   "kind": "flip",
+   "line": 320,
+   "change": "< to <=",
+   "desc": "< to <= in: /\\ Len(log[f]) < x.n",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 42,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 14.3,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s136.drop",
+   "site": "s136",
+   "kind": "drop-guard",
+   "line": 325,
+   "change": "",
+   "desc": "drop: x \\in msgs /\\ x.k = \"quiet\" /\\ x.d = f /\\ up[f]",
+   "cls": "caught",
+   "by": "iso: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.5,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 38278,
+     "line": "265379 states generated, 38278 distinct states found, 0 states left on queue.",
+     "secs": 17.4,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 70347,
+     "line": "791364 states generated, 70347 distinct states found, 0 states left on queue.",
+     "secs": 37.0,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 33,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 141.1,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s138.drop",
+   "site": "s138",
+   "kind": "drop-guard",
+   "line": 327,
+   "change": "",
+   "desc": "drop: term[f] # x.t \\/ lead[f] # x.s",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 2.8,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s139.drop",
+   "site": "s139",
+   "kind": "drop-update",
+   "line": 328,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.6,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 16.5,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s140.drop",
+   "site": "s140",
+   "kind": "drop-guard",
+   "line": 333,
+   "change": "",
+   "desc": "drop: x \\in msgs /\\ x.k = \"wake\" /\\ x.d = l /\\ up[l]",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 38,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 19.3,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s144.drop",
+   "site": "s144",
+   "kind": "drop-update",
+   "line": 337,
+   "change": "",
+   "desc": "drop: Upd(@, 0)",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.2,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 8.5,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s145.drop",
+   "site": "s145",
+   "kind": "drop-update",
+   "line": 338,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.4,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 6.0,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s146.drop",
+   "site": "s146",
+   "kind": "drop-guard",
+   "line": 342,
+   "change": "",
+   "desc": "drop: x \\in msgs /\\ x.k = \"wake\" /\\ x.d = l /\\ up[l]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 3.1,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s148.drop",
+   "site": "s148",
+   "kind": "drop-update",
+   "line": 344,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "crash: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.0,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 7.4,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 42,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 12.5,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s150.drop",
+   "site": "s150",
+   "kind": "drop-guard",
+   "line": 351,
+   "change": "",
+   "desc": "drop: quiet[f]",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.7,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 7.2,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s151.drop",
+   "site": "s151",
+   "kind": "drop-guard",
+   "line": 352,
+   "change": "",
+   "desc": "drop: role[f] # \"L\"",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 55,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 16.2,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s153.drop",
+   "site": "s153",
+   "kind": "drop-guard",
+   "line": 354,
+   "change": "",
+   "desc": "drop: PingAge(f, qlead[f]) >= E",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.4,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s153.flip1",
+   "site": "s153",
+   "kind": "flip",
+   "line": 354,
+   "change": ">= to >",
+   "desc": ">= to > in: /\\ PingAge(f, qlead[f]) >= E",
+   "cls": "caught",
+   "by": "crash: Elects",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.5,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 13950,
+     "line": "46543 states generated, 13950 distinct states found, 0 states left on queue.",
+     "secs": 5.5,
+     "bound": "cut"
+    },
+    {
+     "verdict": "caught",
+     "prop": "Elects",
+     "depth": 19,
+     "line": "Error: Invariant Elects is violated.",
+     "secs": 4.8,
+     "bound": "crash"
+    }
+   ]
+  },
+  {
+   "id": "s154.drop",
+   "site": "s154",
+   "kind": "drop-update",
+   "line": 355,
+   "change": "",
+   "desc": "drop: quiet' = [quiet EXCEPT ![f] = FALSE]",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.4,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 36,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 6.9,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s162.drop",
+   "site": "s162",
+   "kind": "drop-update",
+   "line": 368,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 42,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 17.1,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s163.drop",
+   "site": "s163",
+   "kind": "drop-guard",
+   "line": 372,
+   "change": "",
+   "desc": "drop: x \\in msgs /\\ x.k = \"ends\" /\\ x.d = l /\\ up[l]",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 13,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 2.7,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s165.drop",
+   "site": "s165",
+   "kind": "drop-update",
+   "line": 374,
+   "change": "",
+   "desc": "drop: msgs' = msgs \\ {x}",
+   "cls": "caught",
+   "by": "cut: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.4,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 32,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 17.7,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s168.drop",
+   "site": "s168",
+   "kind": "drop-guard",
+   "line": 383,
+   "change": "",
+   "desc": "drop: quiet[l]",
+   "cls": "caught",
+   "by": "iso: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 7.8,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 11.2,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 35,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 43.4,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s170.drop",
+   "site": "s170",
+   "kind": "drop-guard",
+   "line": 385,
+   "change": "",
+   "desc": "drop: ~(Cardinality(MadeUp(l) \\cup {l}) * 2 > N)",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 11,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.6,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s170.flip1",
+   "site": "s170",
+   "kind": "flip",
+   "line": 385,
+   "change": "> to >=",
+   "desc": "> to >= in: /\\ ~(Cardinality(MadeUp(l) \\cup {l}) * 2 > N)",
+   "cls": "equivalent",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.7,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 5.5,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 7.5,
+     "bound": "crash"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 172616,
+     "line": "699274 states generated, 172616 distinct states found, 0 states left on queue.",
+     "secs": 40.6,
+     "bound": "iso"
+    }
+   ],
+   "check": [
+    {
+     "bound": "w",
+     "states": [
+      7327,
+      7327
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      16972,
+      16972
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "cut",
+     "states": [
+      17283,
+      17283
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      40834,
+      40834
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "crash",
+     "states": [
+      27144,
+      27144
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      75754,
+      75754
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    },
+    {
+     "bound": "iso",
+     "states": [
+      172616,
+      172616
+     ],
+     "init": [
+      1,
+      1
+     ],
+     "steps": [
+      504260,
+      504260
+     ],
+     "only_model": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "only_mutant": {
+      "init": 0,
+      "states": 0,
+      "steps": 0
+     },
+     "same": true
+    }
+   ]
+  },
+  {
+   "id": "s171.drop",
+   "site": "s171",
+   "kind": "drop-update",
+   "line": 386,
+   "change": "",
+   "desc": "drop: quiet' = [quiet EXCEPT ![l] = FALSE]",
+   "cls": "caught",
+   "by": "iso: TimeGoes",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 6.9,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 9.7,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "TimeGoes",
+     "depth": 37,
+     "line": "Error: Invariant TimeGoes is violated.",
+     "secs": 46.9,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s173.drop",
+   "site": "s173",
+   "kind": "drop-update",
+   "line": 417,
+   "change": "",
+   "desc": "drop: elapsed' = [m \\in M |-> IF ~Ticked(m) THEN elapsed[m] ELSE IF role[m] = \"L\" THEN (IF Ch...",
+   "cls": "caught",
+   "by": "cut: NoStuck",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7183,
+     "line": "21458 states generated, 7183 distinct states found, 0 states left on queue.",
+     "secs": 3.8,
+     "bound": "w"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 20,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 1.9,
+     "bound": "cut"
+    }
+   ]
+  },
+  {
+   "id": "s174.drop",
+   "site": "s174",
+   "kind": "drop-update",
+   "line": 420,
+   "change": "",
+   "desc": "drop: Upd(role[m], \"F\")",
+   "cls": "caught",
+   "by": "iso: NoDeafLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 4.1,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 17283,
+     "line": "57756 states generated, 17283 distinct states found, 0 states left on queue.",
+     "secs": 6.6,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 27144,
+     "line": "104142 states generated, 27144 distinct states found, 0 states left on queue.",
+     "secs": 8.9,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoDeafLeader",
+     "depth": 14,
+     "line": "Error: Invariant NoDeafLeader is violated.",
+     "secs": 10.3,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s176.drop",
+   "site": "s176",
+   "kind": "drop-update",
+   "line": 424,
+   "change": "",
+   "desc": "drop: Upd(active[m], {})",
+   "cls": "caught",
+   "by": "iso: NoDeafLeader",
+   "runs": [
+    {
+     "verdict": "holds",
+     "distinct": 7327,
+     "line": "21786 states generated, 7327 distinct states found, 0 states left on queue.",
+     "secs": 3.9,
+     "bound": "w"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 15108,
+     "line": "47981 states generated, 15108 distinct states found, 0 states left on queue.",
+     "secs": 6.3,
+     "bound": "cut"
+    },
+    {
+     "verdict": "holds",
+     "distinct": 26808,
+     "line": "102924 states generated, 26808 distinct states found, 0 states left on queue.",
+     "secs": 8.1,
+     "bound": "crash"
+    },
+    {
+     "verdict": "caught",
+     "prop": "NoDeafLeader",
+     "depth": 14,
+     "line": "Error: Invariant NoDeafLeader is violated.",
+     "secs": 7.1,
+     "bound": "iso"
+    }
+   ]
+  },
+  {
+   "id": "s178.drop",
+   "site": "s178",
+   "kind": "drop-update",
+   "line": 428,
+   "change": "",
+   "desc": "drop: hb' = {h \\in M \\X M : h[1] # h[2] /\\ Ticked(h[1]) /\\ Leads(h[1]) /\\ up[h[2]] /\\ Link(h[...",
+   "cls": "caught",
+   "by": "w: NoFalseElection",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoFalseElection",
+     "depth": 9,
+     "line": "Error: Action property NoFalseElection is violated.",
+     "secs": 1.9,
+     "bound": "w"
+    }
+   ]
+  },
+  {
+   "id": "s179.drop",
+   "site": "s179",
+   "kind": "drop-update",
+   "line": 429,
+   "change": "",
+   "desc": "drop: Upd(idle[m], Min(idle[m] + 1, 2))",
+   "cls": "caught",
+   "by": "w: NoStuck",
+   "runs": [
+    {
+     "verdict": "caught",
+     "prop": "NoStuck",
+     "depth": 26,
+     "line": "Error: Invariant NoStuck is violated.",
+     "secs": 2.5,
+     "bound": "w"
+    }
+   ]
+  }
+ ],
+ "score": {
+  "made": 84,
+  "equivalent": 4,
+  "frame_dead": 0,
+  "caught": 79,
+  "of": 80,
+  "pct": 98.8,
+  "classes": {
+   "caught": 79,
+   "ill-formed": 0,
+   "unbounded": 0,
+   "timeout": 0,
+   "tlc-failed": 0,
+   "survived": 1,
+   "equivalent": 4,
+   "frame-dead": 0
+  },
+  "drops": {
+   "made": 72,
+   "equivalent": 0,
+   "frame_dead": 0,
+   "caught": 72,
+   "of": 72,
+   "pct": 100.0,
+   "classes": {
+    "caught": 72,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 0,
+    "equivalent": 0,
+    "frame-dead": 0
+   }
+  },
+  "others": {
+   "made": 12,
+   "equivalent": 4,
+   "frame_dead": 0,
+   "caught": 7,
+   "of": 8,
+   "pct": 87.5,
+   "classes": {
+    "caught": 7,
+    "ill-formed": 0,
+    "unbounded": 0,
+    "timeout": 0,
+    "tlc-failed": 0,
+    "survived": 1,
+    "equivalent": 4,
+    "frame-dead": 0
+   }
+  },
+  "ok": true,
+  "rules": 72
+ },
+ "line": "ok mutants Quiet: rules 72, made 84, equivalent 4, frame-dead 0, caught 79 of 80 (98.8 %), bar 85 %; flips and swaps 7 of 8 (87.5 %)"
 }

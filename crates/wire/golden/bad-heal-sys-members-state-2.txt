@@ -1,0 +1,12 @@
+= {"form":"journal-row","shape":"system","refused":"BadCode"}
+2f                        # SHAPES 5.2 field 1 length: varint, 47 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+05                        # SHAPES 8 body code: u8, 5 (11.11)
+01                        # SHAPES 8 code 5 members: a varint count, 1
+03 00 00 00 00 00 00 00   # SHAPES 8 code 5 member: its peer id u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 8 code 5 member: member name id16
+c0 c1 c2 c3 c4 c5 c6 c7 c8 c9 ca cb cc cd ce cf  # SHAPES 8 code 5 member: disk id id16
+01                        # SHAPES 8 code 5 member: address text, length 1
+61                        # SHAPES 8 code 5 member: the address's UTF-8
+02                        # SHAPES 8 code 5 member: state u8, 2 (which does not decode)

@@ -23,6 +23,7 @@
 //! built at compile time, then added to the CRC of `b`.
 
 use crate::num::{ix, ix8};
+use crate::slot::FNV_PRIME;
 
 /// The polynomial, reflected.
 const POLY: u32 = 0xedb8_8320;
@@ -87,6 +88,37 @@ pub fn update(crc: u32, bytes: &[u8]) -> u32 {
         c = (c >> 8) ^ t[0][ix8(c.to_le_bytes()[0] ^ b)];
     }
     !c
+}
+
+/// [`update`], and FNV-1a 64 ([`crate::slot::fnv1a64`]) carried on from
+/// `fnv`, over the same bytes in one pass: the CRC's table steps run while
+/// the hash's multiplies, each waiting on the last, are under way. A local
+/// snapshot's rows take both (SHAPES 9 fields 7 and 9).
+#[must_use]
+pub fn update_fnv(crc: u32, fnv: u64, bytes: &[u8]) -> (u32, u64) {
+    let t = &TABLES;
+    let mut c = !crc;
+    let mut h = fnv;
+    let (steps, tail) = bytes.as_chunks::<8>();
+    for &[b0, b1, b2, b3, b4, b5, b6, b7] in steps {
+        let [l0, l1, l2, l3] = (c ^ u32::from_le_bytes([b0, b1, b2, b3])).to_le_bytes();
+        c = t[7][ix8(l0)]
+            ^ t[6][ix8(l1)]
+            ^ t[5][ix8(l2)]
+            ^ t[4][ix8(l3)]
+            ^ t[3][ix8(b4)]
+            ^ t[2][ix8(b5)]
+            ^ t[1][ix8(b6)]
+            ^ t[0][ix8(b7)];
+        for b in [b0, b1, b2, b3, b4, b5, b6, b7] {
+            h = (h ^ u64::from(b)).wrapping_mul(FNV_PRIME);
+        }
+    }
+    for &b in tail {
+        c = (c >> 8) ^ t[0][ix8(c.to_le_bytes()[0] ^ b)];
+        h = (h ^ u64::from(b)).wrapping_mul(FNV_PRIME);
+    }
+    (!c, h)
 }
 
 /// `a` times `b` modulo the polynomial, both reflected: bit 31 is x^0.

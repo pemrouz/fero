@@ -1,0 +1,12 @@
+= {"form":"raft","shape":"raft","refused":"RaftTooBig"}
+17                        # SHAPES 7.2 field 1 verb: 0x17, REPAIR (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+3b 00 00 00               # SHAPES 7.2 field 3 length: u32, 59 bytes of body
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 7.4 REPAIR field 1 group: the resource id, 16 bytes
+01 00                     # SHAPES 7.4 REPAIR field 1 group: the group number, u16, 1
+02                        # SHAPES 7.4 REPAIR field 5 incarnation: varint, 2, after field 1 since slice 2's draft
+b2 31 5f 0e a8 7a 4c 1d   # SHAPES 7.4 REPAIR field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
+05 6f d4 c2 17 0b 3e 9a   # SHAPES 7.4 REPAIR field 3 to: u64, peer id 0x9a3e0b17c2d46f05
+06 00 00 00 00 00 00 00   # SHAPES 7.4 REPAIR field 4 term: u64, 6
+11 00 00 00 00 00 00 00   # SHAPES 7.4 REPAIR: the bad batch's index u64, 17
+00 00 00 00 00 00 00 40   # SHAPES 7.4 REPAIR: its term u64, 4611686018427387904, from its row's head

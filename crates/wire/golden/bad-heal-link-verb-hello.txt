@@ -1,0 +1,5 @@
+= {"form":"raft","shape":"link","refused":"BadVerb"}
+01                        # SHAPES 7.2 field 1 verb: 0x01, HELLO (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+01 00 00 00               # SHAPES 7.2 field 3 length: u32, 1 bytes of body
+02                        # SHAPES 7.3 HELLO kind: u8, 2, not one of the five

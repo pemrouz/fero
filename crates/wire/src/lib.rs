@@ -55,7 +55,25 @@
 //! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
 //!   hands down: the group, the ask it answers, how the turn ended, and
 //!   its changes, each its number in the run and one write as an ask holds
-//!   it (the kernel's stage D).
+//!   it (the kernel's stage D);
+//! - `rows`: slice 2's journal rows (SHAPES 6.3, 6.7): a repair, an
+//!   install and a member change, and a reader of a row of any kind;
+//! - `raft_heal`: slice 2's Raft verbs (SHAPES 7.4), `SNAPSHOT`, `QUIET`,
+//!   `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`, with the group's
+//!   incarnation in their head, and the new bits of `APPENDED` and
+//!   `TIMEOUT-NOW`;
+//! - `link_heal`: slice 2's link verbs (SHAPES 7.3), the soft directory's
+//!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`;
+//! - `system`: slice 2's system records (SHAPES 8), one record read alone
+//!   and each body written, and the `ASK` of kind 6 that carries a group
+//!   record to the home group;
+//! - `snapshot`: a local snapshot's file (SHAPES 6.8, 9), its head
+//!   checked by its own checksum, its rows and L2's five tables in blocks;
+//! - `groupseg`: a group segment (SHAPES 6.9), a group's own rows with an
+//!   index by entry that their replay must give;
+//! - `ids`: the resource id file (SHAPES 6.10) and the store's id object
+//!   (SHAPES 6.12);
+//! - `marks`: a group copy's bad marks and its unsure mark (SHAPES 6.11).
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -85,15 +103,23 @@ pub mod edit;
 pub mod file;
 pub mod flow;
 pub mod frame;
+pub mod groupseg;
 pub mod hand;
+pub mod ids;
 pub mod journal;
 pub mod link;
+pub mod link_heal;
+pub mod marks;
 pub mod num;
 pub mod op;
 pub mod parts;
 pub mod raft;
+pub mod raft_heal;
 pub mod record;
+pub mod rows;
 pub mod slot;
+pub mod snapshot;
+pub mod system;
 pub mod tape;
 pub mod text;
 pub mod value;
@@ -231,7 +257,8 @@ pub enum Refused {
     /// [`Refused::BadCount`].
     NotZero,
     /// A frame whose body is past the cap its reader's caller gives (SHAPES
-    /// 7.1 field 4): it ends the link.
+    /// 7.1 field 4): it ends the link. Slice 2's: a `SNAPSHOT` chunk past
+    /// 64 KiB (7.4).
     TooBig,
     /// A message whose verb SHAPES 11.1 does not list: it ends the link
     /// (7.2).
@@ -298,4 +325,18 @@ pub enum Refused {
     /// other than none, or a room write in a batch; or a hand-in's change
     /// that is a room write, since a handler's room write is an own ask.
     BadRoom,
+    /// Slice 2's: a list the shape says rises strictly that does not, or
+    /// a peer named in two lists that share no peer: a snapshot's voters
+    /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field
+    /// 5); a `HINT`'s groups (7.3); a group record's voters, learners or
+    /// placement, the members record's members, a recover's kept copies or
+    /// a placement record's peers (8).
+    BadList,
+    /// Slice 2's: a group record whose fields do not fit its kind (SHAPES
+    /// 8, "The group record's kinds"): a founding with no voter, an empty
+    /// placement or an `at` that is not 0; a first placement with anything
+    /// but its placement, or an empty one; an update with no voter, no
+    /// leader hint, an empty placement, a preferred member or an `at` of 0;
+    /// a lead hint with anything but a preferred member, or none.
+    BadGroup,
 }

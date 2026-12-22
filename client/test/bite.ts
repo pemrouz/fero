@@ -6,7 +6,7 @@
 //   node --experimental-strip-types client/test/bite.ts [id ...]
 //
 // It ends `ok bite: N of N ids go red` or `FAIL bite`. It is slow (a process per file per id),
-// so gate 18 does not run it; a change that adds or moves a C4 or C5 marker does.
+// so gate 18 does not run it; a change that adds or moves a marker in its list does.
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -24,8 +24,8 @@ const filesOf = (id: string): readonly string[] => [...FILES, ...(OWN[id] ?? [])
 /**
  * The 56 ids C4's, C4b's, C5's and C7's files mark (2.12 pick 12, 2.13 pick 6, 2.14 pick 19, 2.19 pick 11),
  * `subscribe.42`, the codec's (C2, C3), `get.3` and `connect.9`, AV's (spec/SURFACE.md 5.5), the
- * batches' three (5.8), the rooms' `write-surface.5` (5.9), and A8's eight (5.10), `.5` among
- * them: 70 in all.
+ * batches' three (5.8), the rooms' `write-surface.5` (5.9), A8's eight (5.10), `.5` among
+ * them, and slice 2's GC's two (spec/HEAL.md 4): 72 in all.
  */
 export const IDS = [
   'lens.2', 'lens.3', 'write-surface.1', 'write-surface.2', 'write-surface.3', 'write-surface.13', 'links.3', 'error-shape.1', 'error-shape.3',
@@ -50,6 +50,8 @@ export const IDS = [
   // write.ts, batch.ts and setfn.ts).
   'write-surface.4', 'write-surface.5', 'write-surface.7', 'write-surface.8', 'write-surface.9',
   'write-surface.12', 'write-surface.14', 'write-surface.15',
+  // Slice 2's GC: select.ts (spec/HEAL.md 4).
+  'subscribe.21', 'subscribe.22',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */

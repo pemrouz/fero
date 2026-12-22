@@ -1,0 +1,6 @@
+= {"form":"journal-row","shape":"system","refused":"BadKind"}
+04                        # SHAPES 5.2 field 1 length: varint, 4 bytes of the rest
+11                        # SHAPES 5.2 field 2 kind: 0x11, change type 1 in a system record
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+03                        # SHAPES 8 body code: u8, 3 (11.11)
+01                        # SHAPES 8 code 3 version: u8, 1

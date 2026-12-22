@@ -309,7 +309,15 @@ export class Loop implements Runner {
       if (ended === null) {
         reader = new Reader({
           feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
-          stopped: (x) => { finish(x.kind === 'fault' ? { kind: 'fail', error: x.error } : x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) }) },
+          stopped: (x) => {
+            if (x.kind === 'end') {
+              finish(x.end.code === EXPIRED ? { kind: 'expired', end: x.end } : { kind: 'fail', error: this.#ended(x.end) })
+              return
+            }
+            // A batch that does not read is no answer of the server's: only its END says expired
+            // (`subscribe.21`). Off, the life takes the fault for one.
+            finish(rule<Over>('subscribe.21', () => ({ kind: 'fail', error: x.error }), { kind: 'expired', end: { sub: 0, code: EXPIRED, where: null, earliest: [] } }))
+          },
         })
       }
     } catch (e) {

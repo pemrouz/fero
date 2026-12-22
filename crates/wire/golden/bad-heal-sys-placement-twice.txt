@@ -1,0 +1,9 @@
+= {"form":"journal-row","shape":"system","refused":"BadList"}
+1c                        # SHAPES 5.2 field 1 length: varint, 28 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+84                        # SHAPES 8 body code: u8, 132 (11.11)
+03                        # SHAPES 8 code 132 placement: a varint count, 3
+09 00 00 00 00 00 00 00   # SHAPES 8 code 132 placement: a peer id u64, 9, in the placement's order
+03 00 00 00 00 00 00 00   # SHAPES 8 code 132 placement: a peer id u64, 3, in the placement's order
+09 00 00 00 00 00 00 00   # SHAPES 8 code 132 placement: a peer id u64, 9, in the placement's order
