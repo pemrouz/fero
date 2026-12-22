@@ -149,7 +149,9 @@ export const pictureWrite = (removes: readonly string[], puts: readonly { key: s
 /**
  * Applies one write in one `lane()` call, and gives one entry per row it changed, its version the
  * row's after the commit as `data`'s diff gives it (`data-sink.4`): the version column's for a row
- * there, the version its remove named for a row removed, none for a picture's remove. With
+ * there, the version its remove named for a row removed, none for a picture's remove. A row whose
+ * writes in the run cancel out is a new object that `data`'s diff leaves out: its version is the
+ * column's, read from the store. With
  * `places`, pushes each entry's place there, at the entry's index, the same version as an epoch
  * and a sequence (a commit's `c.version`, made when read; `connect.9`).
  */
@@ -186,8 +188,10 @@ export const fold = (f: Folder, w: Write, places?: (Parts | undefined)[]): Entry
     const type = before === undefined ? 'add' : row === undefined ? 'remove' : 'update'
     // Off, prev is the row after the commit.
     const was = rule('commit-object.2', () => before, row)
+    // A row the diff leaves out: the run's writes on it cancel out, so `data` sends no update,
+    // but its store holds a new row object and its column the run's last version on it.
     // A picture's remove named 0, no record's version: its entry has none.
-    const v = versions.get(key)
+    const v = versions.has(key) ? versions.get(key) : f.store.version(key)
     const at = v === undefined || v === 0 ? undefined : partsOf(v)
     entries.push(Object.freeze({ type, key, partition: key, row: freeze(row), prev: freeze(was), version: at === undefined ? undefined : versionText(at.epoch, at.seq) }))
     places?.push(at)

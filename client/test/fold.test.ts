@@ -449,3 +449,46 @@ test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last re
   assert.equal(r.version, versionText(0, 4), 'c.version: the same')
   assert.equal(await f.data[K].get({ version: true }), undefined)
 })
+
+// ---- The review of the pin's move: each test red on the code before its fix ----
+
+test('a run whose writes on a row cancel out gives its entry and c.version the row\'s version after the run, as get({ version: true }) does (data-sink.4)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } })] }])
+  // (a) n to 2 at 2, then back to 1 at 3: every leaf the run wrote reads as before, so data's
+  // diff leaves the row out, while its version column holds 3.
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], path: ['n'], value: 2 }), rec(3, { rows: [K], path: ['n'], value: 1 })] }])
+  const a = k.got.at(-1)!.c
+  assert.deepEqual(a.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 3)]], 'the entry: the version column\'s')
+  assert.equal(a.version, versionText(0, 3), 'c.version: the same')
+  assert.deepEqual(await f.data[K].get({ version: true }), { value: { n: 1 }, version: versionText(0, 3) }, 'get({ version: true }) agrees')
+  // (b) a field x set at 4, then removed at 5.
+  await delta(s, [{ step: 1, records: [rec(4, { rows: [K], path: ['x'], value: 5 }), rec(5, { rows: [K], type: 'remove', path: ['x'] })] }])
+  const b = k.got.at(-1)!.c
+  assert.deepEqual(b.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 5)]], 'the entry: the version column\'s')
+  assert.equal(b.version, versionText(0, 5), 'c.version: the same')
+  assert.deepEqual(await f.data[K].get({ version: true }), { value: { n: 1 }, version: versionText(0, 5) }, 'get({ version: true }) agrees')
+  assert.equal(s.faults.length, 0)
+})
+
+test('a fold whose fault throws past its commit leaves no version behind for a later run to read', async () => {
+  const { runtime, store } = await import('../src/data.ts')
+  const { fold, runWrite } = await import('../src/fold.ts')
+  // As a server's life's client: a fault throws (server/main.ts's maker).
+  const fault = (e: unknown): never => { throw e }
+  const st = store(runtime(), fault)
+  const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0 }, fault }
+  const at = (seq: number, type: Change['type'], path: string[], value?: unknown): { change: Change, version: { epoch: number, seq: number } } =>
+    ({ change: { type, rows: [K], path, at: null, value }, version: { epoch: 0, seq } })
+  fold(f, runWrite([at(1, 'update', [], { n: 1 })]))
+  // n to 5 at 6, then a nested insert at 7, which data refuses: the fault throws out of the fold.
+  assert.throws(() => fold(f, runWrite([at(6, 'update', ['n'], 5), at(7, 'insert', ['x'], 1)])), /nested insert/)
+  assert.equal(st.version(K), 6)
+  // n to 8 at 8, then back to 5 at 9: data's diff leaves the row out; its column holds 9.
+  const got = fold(f, runWrite([at(8, 'update', ['n'], 8), at(9, 'update', ['n'], 5)]))
+  assert.deepEqual(got.map((e) => [e.type, e.key, e.version]), [['update', K, versionText(0, 9)]])
+  assert.equal(st.version(K), 9)
+})

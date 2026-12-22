@@ -65,7 +65,10 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   // keys kept 100,000 handles (C5's review; 7.2 item 17).
   return {
     apply: (records, versions, safe) => {
-      (safe ? guarded : bare)(records, versions)
+      // A commit kept from a call whose fold threw before `changed()` is not this call's: a call
+      // that commits nothing (its writes cancel out) would read it.
+      last = null
+      ;(safe ? guarded : bare)(records, versions)
     },
     changed: () => {
       const out = new Map<string, number | undefined>()
