@@ -1,0 +1,5 @@
+{"variant":"step","file":"","rooms":300,"ok":0,"refused":2400,"broken":0,"dials":"{}","spread":"0","why":{"threw: taken":2400},"runs":2565,"clashes":0}
+{"variant":"step","file":"","rooms":300,"ok":0,"refused":2400,"broken":0,"dials":"{\"check\":false}","spread":"0","why":{"threw: taken":2400},"runs":2655,"clashes":0}
+{"variant":"step","file":"","rooms":1600,"ok":1123,"refused":11677,"broken":0,"dials":"{}","spread":"6","why":{"threw: taken":11677},"runs":14245,"clashes":285}
+{"variant":"step","file":"","rooms":1600,"ok":1249,"refused":11551,"broken":198,"dials":"{\"check\":false}","spread":"6","why":{"threw: taken":11551},"runs":12805,"clashes":0}
+{"variant":"careful","file":"","rooms":1600,"ok":1542,"refused":11258,"broken":628,"dials":"{}","spread":"6","why":{"threw: taken":11258},"runs":0,"clashes":0}

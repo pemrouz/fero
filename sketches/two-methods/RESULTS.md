@@ -67,3 +67,19 @@ B's batch.
 ## Not tried
 
 A call sent again after its leader is lost: both answer `unknown`. The laptop. A model of the hold.
+
+## Asked at the review of the decision (2026-12-22)
+
+Some numbers above had no kept row, so they were run again (`dials.sh`, `results/dials.txt`), one dial
+changed at a time:
+
+- **No line**: a busy room answered 1,415 to 1,527 calls a second, where the form as built answered
+  7,027 to 7,379, at 2.4 runs a call.
+- **Committed reads** in place of the log end: 5.3 runs a call, and 4 calls in 10 given up.
+- **No check** (the control): 532 restocks lost in one run.
+- **A big partition**: as built 0 of 130 calls given up, without the hold 29 of 109, B 44 of 93.
+
+**The outsider test was too easy on A.** Its other booking was always stored before a step read, so a
+step's gap was never met: with A's check switched off it broke nothing either. With the other booking
+sent at a random time in the 6 ms after the callers, 1,600 rooms (`results/outsider.jsonl`): A 0
+broken and 285 clashes caught; A with its check off 198; B 628.

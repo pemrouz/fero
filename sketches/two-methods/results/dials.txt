@@ -1,0 +1,63 @@
+# as built
+rooms step {"calls":28255,"ok":8595,"refused":19660,"busy":0,"unknown":0,"rate":7027,"p50":7.94,"p99":21.62,"most":41.26,"others":0}
+servers {"reads":1519,"steps":28257,"clashes":0,"gaveUp":0,"runs":28257,"calls":28257,"waited":0,"tries":0,"rounds":1541,"holds":0}
+no broken rule
+# no line
+rooms step {"calls":5732,"ok":2010,"refused":3715,"busy":7,"unknown":0,"rate":1415,"p50":41.73,"p99":112.62,"most":176.63,"others":0}
+servers {"reads":2433,"steps":13939,"clashes":8205,"gaveUp":7,"runs":13932,"calls":5734,"waited":0,"tries":0,"rounds":2442,"holds":1031}
+no broken rule
+# committed reads
+rooms step {"calls":4246,"ok":971,"refused":1651,"busy":1624,"unknown":0,"rate":1040,"p50":65.48,"p99":145.99,"most":175.02,"others":0}
+servers {"reads":12929,"steps":23915,"clashes":19667,"gaveUp":1624,"runs":22291,"calls":4248,"waited":0,"tries":0,"rounds":14556,"holds":11570}
+no broken rule
+# as built
+rooms step {"calls":29095,"ok":8831,"refused":20264,"busy":0,"unknown":0,"rate":7229,"p50":7.58,"p99":22.88,"most":44.8,"others":0}
+servers {"reads":1607,"steps":29097,"clashes":0,"gaveUp":0,"runs":29097,"calls":29097,"waited":0,"tries":0,"rounds":1633,"holds":0}
+no broken rule
+# no line
+rooms step {"calls":6181,"ok":2077,"refused":4093,"busy":11,"unknown":0,"rate":1527,"p50":38.71,"p99":97.33,"most":168.16,"others":0}
+servers {"reads":2513,"steps":14873,"clashes":8690,"gaveUp":11,"runs":14862,"calls":6183,"waited":0,"tries":0,"rounds":2526,"holds":1050}
+no broken rule
+# committed reads
+rooms step {"calls":4469,"ok":1053,"refused":1651,"busy":1765,"unknown":0,"rate":1103,"p50":62.76,"p99":142.91,"most":197.32,"others":0}
+servers {"reads":13645,"steps":25153,"clashes":20682,"gaveUp":1765,"runs":23388,"calls":4471,"waited":0,"tries":0,"rounds":15414,"holds":12248}
+no broken rule
+# as built
+rooms step {"calls":29660,"ok":8971,"refused":20689,"busy":0,"unknown":0,"rate":7379,"p50":7.52,"p99":21.44,"most":38.67,"others":0}
+servers {"reads":1561,"steps":29662,"clashes":0,"gaveUp":0,"runs":29662,"calls":29662,"waited":0,"tries":0,"rounds":1581,"holds":0}
+no broken rule
+# no line
+rooms step {"calls":5804,"ok":1871,"refused":3921,"busy":12,"unknown":0,"rate":1436,"p50":40.78,"p99":102.65,"most":162.82,"others":0}
+servers {"reads":2278,"steps":13828,"clashes":8022,"gaveUp":12,"runs":13816,"calls":5806,"waited":0,"tries":0,"rounds":2294,"holds":928}
+no broken rule
+# committed reads
+rooms step {"calls":4464,"ok":977,"refused":1682,"busy":1805,"unknown":0,"rate":1103,"p50":62.67,"p99":148.6,"most":173.81,"others":0}
+servers {"reads":13829,"steps":25536,"clashes":21070,"gaveUp":1805,"runs":23731,"calls":4466,"waited":0,"tries":0,"rounds":15637,"holds":12393}
+no broken rule
+# other writers: as built
+stock step {"calls":43691,"ok":43266,"refused":425,"busy":0,"unknown":0,"rate":10914,"p50":4.78,"p99":18.75,"most":40.98,"others":2000}
+servers {"reads":3227,"steps":57147,"clashes":13454,"gaveUp":0,"runs":57147,"calls":43693,"waited":0,"tries":0,"rounds":3228,"holds":112}
+no broken rule
+# other writers: committed reads
+stock step {"calls":13329,"ok":6526,"refused":119,"busy":6684,"unknown":0,"rate":3321,"p50":17.15,"p99":68.62,"most":83.8,"others":2000}
+servers {"reads":39110,"steps":74909,"clashes":61578,"gaveUp":6684,"runs":68225,"calls":13331,"waited":0,"tries":0,"rounds":45795,"holds":35018}
+no broken rule
+# other writers: the control, no check
+stock step {"calls":55958,"ok":55396,"refused":562,"busy":0,"unknown":0,"rate":13987,"p50":4,"p99":10.56,"most":16.98,"others":2000}
+servers {"reads":1792,"steps":55960,"clashes":0,"gaveUp":0,"runs":55960,"calls":55960,"waited":0,"tries":0,"rounds":1793,"holds":0}
+BROKEN 1: p0: 4406 left, not 4938 to 4938: lost 532
+# a big partition: as built
+rooms step {"calls":130,"ok":63,"refused":67,"busy":0,"unknown":0,"rate":28,"p50":2163.62,"p99":4055.8,"most":4068.51,"others":2000}
+servers {"reads":282,"steps":312,"clashes":176,"gaveUp":0,"runs":312,"calls":136,"waited":0,"tries":0,"rounds":288,"holds":58}
+no broken rule
+# a big partition: no hold
+rooms step {"calls":109,"ok":38,"refused":42,"busy":29,"unknown":0,"rate":22,"p50":3042.62,"p99":4557.89,"most":4571.7,"others":2000}
+servers {"reads":296,"steps":347,"clashes":232,"gaveUp":29,"runs":318,"calls":115,"waited":0,"tries":0,"rounds":332,"holds":0}
+no broken rule
+# a big partition: the plan
+rooms careful {"calls":93,"ok":22,"refused":27,"busy":44,"unknown":0,"rate":15,"p50":3915.73,"p99":5780.91,"most":5780.91,"others":2000}
+servers {"reads":41,"steps":0,"clashes":0,"gaveUp":0,"runs":0,"calls":0,"waited":0,"tries":0,"rounds":0,"holds":0}
+no broken rule
+# a writer that does not know the shared row
+{"variant":"step","file":"","rooms":300,"ok":0,"refused":2400,"broken":0}
+{"variant":"careful","file":"","rooms":300,"ok":275,"refused":2125,"broken":275}
