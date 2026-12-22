@@ -481,6 +481,8 @@ pub fn file(o: &GroupOpts, cut: &Cut, term: u64, rows: &[Owned]) -> Vec<u8> {
         streams: &streams,
         writer_time: t.writer_time(),
         sessions: t.sessions(),
+        lapsed: &[],
+        leases: &[],
     };
     let mut out = Vec::new();
     put_snapshot(&mut out, &s, rows.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));

@@ -97,6 +97,8 @@ fn file(rows: &[Owned], n: u64) -> Vec<u8> {
         streams: &[],
         writer_time: 0,
         sessions: &[],
+        lapsed: &[],
+        leases: &[],
     };
     let mut out = Vec::new();
     put_snapshot(&mut out, &s, rows.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));
@@ -324,6 +326,8 @@ fn reading(n: u32) {
             streams: &[],
             writer_time: 0,
             sessions: &[],
+            lapsed: &[],
+            leases: &[],
         };
         let start = Instant::now();
         put_snapshot(&mut out, &snap, owned.iter().map(|(key, version, bytes)| Row { key, version: *version, bytes }));

@@ -1,4 +1,4 @@
-= {"form":"journal","shape":"snapshot","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"index":"40","term":"5","voters":["3","7","9"],"learners":[],"cursor":[{"slot":"0","version":{"epoch":"0","seq":"0"}}],"digest":"213002438f45eaeb","rows":[],"streams":[],"writer_time":"0","sessions":[]}
+= {"form":"journal","shape":"snapshot","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"index":"40","term":"5","voters":["3","7","9"],"learners":[],"cursor":[{"slot":"0","version":{"epoch":"0","seq":"0"}}],"digest":"213002438f45eaeb","rows":[],"streams":[],"writer_time":"0","sessions":[],"lapsed":[],"leases":[]}
 f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 04                        # SHAPES 6.2 field 2 file kind: 4 (11.4)
 01 00                     # SHAPES 6.2 field 3 format version: u16, 1
@@ -36,3 +36,7 @@ ed 00 72 f1               # SHAPES 9 field 8 (4) writer time: the block's crc ov
 8d ef 02 d2               # SHAPES 9 field 8 (4) writer time, the ending block: the block's crc over its count and entries, 0xd202ef8d
 00                        # SHAPES 9 field 8 (5) sessions, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (5) sessions, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (6) sessions lapsed, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (6) sessions lapsed, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (7) leases, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (7) leases, the ending block: the block's crc over its count and entries, 0xd202ef8d

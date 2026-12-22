@@ -11,8 +11,10 @@
 //! FNV-1a 64 over field 7's bytes, its blocks and checksums, the ending
 //! block among them) and the head's checksum (`crc` over fields 2 to 6
 //! and 9, which lie side by side). Then field 7, the rows, and field 8,
-//! L2's five tables: the streams, the fence table, the caller keys, the
-//! last writer time and the sessions ended. Then the file ends.
+//! L2's seven tables: the streams, the fence table, the caller keys, the
+//! last writer time, the sessions ended and, since G2's review, a
+//! `#sessions` group's sessions lapsed and its leases' writer times. Then
+//! the file ends.
 //!
 //! **Blocks.** The rows, and each table's entries, come in blocks: a
 //! `varint` count, the rows, then a `crc` over the count's bytes and the
@@ -26,8 +28,9 @@
 //! a value: a value is one byte or more, so no row there is read as one.
 //!
 //! **One legal form.** The format is 1. Rows rise by slot, then by their
-//! key's encoded bytes, and no key is there twice, absent or not. Streams rise by slot
-//! then stream, a stream's kept answers by number, sessions by id. A kept
+//! key's encoded bytes, and no key is there twice, absent or not. Streams
+//! rise by slot then stream, a stream's kept answers by number, sessions
+//! ended and lapsed by id, leases by their session's id. A kept
 //! answer's code is one 11.7 names, its flags bits 0 to 2 with not both 1
 //! and 2. The writer time table holds exactly one entry. The fence table
 //! and the caller keys table are empty until slices 4 and 6, which draw
@@ -82,8 +85,8 @@ pub enum Bad {
     BlockCrc,
     /// A block not cut where the rule cuts it.
     Cut,
-    /// Rows, streams, answers or sessions out of their order, or a key
-    /// there twice.
+    /// Rows, streams, answers, sessions or leases out of their order, or a
+    /// key, a session or a lease there twice.
     Order,
     /// A digest that is not the FNV-1a 64 of the rows' bytes.
     Digest,
@@ -177,6 +180,13 @@ pub struct Snapshot<'a> {
     pub writer_time: u64,
     /// The sessions ended in the group, rising.
     pub sessions: &'a [u64],
+    /// In a group of `#sessions`, the sessions its log lapsed, rising;
+    /// none in any other group (table 6, since G2's review).
+    pub lapsed: &'a [u64],
+    /// In a group of `#sessions`, each lease row's session id and the
+    /// writer time of the batch that last wrote it, by id rising; none in
+    /// any other group (table 7, since G2's review).
+    pub leases: &'a [(u64, u64)],
 }
 
 /// Writes one run of entries in blocks, straight into `out`: each block's
@@ -291,7 +301,7 @@ fn put_stream(out: &mut Vec<u8>, st: &&Stream) {
 }
 
 /// Appends a whole snapshot file: the header, the head with its digest
-/// and checksum filled once the rows are written, the rows and the five
+/// and checksum filled once the rows are written, the rows and the seven
 /// tables in blocks. It writes what it is given; the read is the check.
 ///
 /// `rows` are walked twice, once ahead to cut each block, so their
@@ -324,6 +334,17 @@ where
     }
     put_run(out, core::iter::once(s.writer_time), |_| 8, |o, x| put_u64(o, *x), &mut None);
     put_run(out, s.sessions.iter().copied(), |_| 8, |o, x| put_u64(o, *x), &mut None);
+    put_run(out, s.lapsed.iter().copied(), |_| 8, |o, x| put_u64(o, *x), &mut None);
+    put_run(
+        out,
+        s.leases.iter().copied(),
+        |_| 16,
+        |o, &(id, time)| {
+            put_u64(o, id);
+            put_u64(o, time);
+        },
+        &mut None,
+    );
     let digest = digest.unwrap_or_default();
     if let Some(d) = out.get_mut(digest_at..digest_at + 8) {
         d.copy_from_slice(&digest.to_le_bytes());
@@ -362,6 +383,10 @@ pub struct Read<'a> {
     pub writer_time: u64,
     /// Table 5's blocks.
     pub sessions: &'a [u8],
+    /// Table 6's blocks.
+    pub lapsed: &'a [u8],
+    /// Table 7's blocks.
+    pub leases: &'a [u8],
 }
 
 /// The entries of one run of blocks, read again: each block's count, then
@@ -402,6 +427,19 @@ impl<'a> Read<'a> {
     #[must_use]
     pub fn sessions(&self) -> Vec<u64> {
         entries(self.sessions, |r| Ok(r.u64()?))
+    }
+
+    /// The sessions a `#sessions` group's log lapsed, rising.
+    #[must_use]
+    pub fn lapsed(&self) -> Vec<u64> {
+        entries(self.lapsed, |r| Ok(r.u64()?))
+    }
+
+    /// A `#sessions` group's leases: each one's session id and writer
+    /// time, by id rising.
+    #[must_use]
+    pub fn leases(&self) -> Vec<(u64, u64)> {
+        entries(self.leases, |r| Ok((r.u64()?, r.u64()?)))
     }
 }
 
@@ -556,7 +594,7 @@ fn run<'a, K: Ord + Copy>(
 /// As [`Bad`] names: the header's refusal; a field's; a format other than
 /// 1; a head, block or digest that does not check; a block not cut by the
 /// rule; entries out of order; a writer time table without one entry; a
-/// fence or caller key entry; and bytes after the sessions table
+/// fence or caller key entry; and bytes after the leases table
 /// ([`Refused::Trailing`]).
 pub fn read(bytes: &[u8]) -> Result<Read<'_>, Bad> {
     let mut r = Reader::new(bytes);
@@ -605,8 +643,31 @@ pub fn read(bytes: &[u8]) -> Result<Read<'_>, Bad> {
         return Err(Bad::WriterTime);
     }
     let sessions = run(&mut r, &mut None, |r| Ok(r.u64()?))?;
+    let lapsed = run(&mut r, &mut None, |r| Ok(r.u64()?))?;
+    // A lease is ordered by its session's id alone, so an id twice is out
+    // of order whatever its times.
+    let leases = run(&mut r, &mut None, |r| {
+        let id = r.u64()?;
+        r.u64()?;
+        Ok(id)
+    })?;
     if !r.is_done() {
         return Err(Bad::Field(Refused::Trailing));
     }
-    Ok(Read { header, group, index, term, voters, learners, cursor, digest, rows, streams, writer_time, sessions })
+    Ok(Read {
+        header,
+        group,
+        index,
+        term,
+        voters,
+        learners,
+        cursor,
+        digest,
+        rows,
+        streams,
+        writer_time,
+        sessions,
+        lapsed,
+        leases,
+    })
 }

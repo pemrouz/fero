@@ -80,3 +80,7 @@ d2 2a 65 a9               # SHAPES 9 field 8 (1) streams: the block's crc over i
 3a a0 e0 3a               # SHAPES 9 field 8 (5) sessions: the block's crc over its count and entries, 0x3ae0a03a
 00                        # SHAPES 9 field 8 (5) sessions, the ending block: a block, its varint count, 0
 8d ef 02 d2               # SHAPES 9 field 8 (5) sessions, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (6) sessions lapsed, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (6) sessions lapsed, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (7) leases, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (7) leases, the ending block: the block's crc over its count and entries, 0xd202ef8d

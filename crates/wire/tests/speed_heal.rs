@@ -79,6 +79,8 @@ fn snapshot_write_and_read() {
         streams: &[],
         writer_time: 5,
         sessions: &[],
+        lapsed: &[],
+        leases: &[],
     };
     let mut out = Vec::new();
     snapshot::put_snapshot(&mut out, &s, rows.iter().copied());

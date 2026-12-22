@@ -233,6 +233,11 @@ const CASES: &[&str] = &[
     "heal-snapshot-empty",
     "heal-snapshot-absent",
     "bad-heal-snapshot-absent-twice",
+    "heal-snapshot-sessions",
+    "bad-heal-snapshot-lapsed-order",
+    "bad-heal-snapshot-lapsed-twice",
+    "bad-heal-snapshot-leases-order",
+    "bad-heal-snapshot-leases-twice",
     "bad-heal-snapshot-answer-code",
     "bad-heal-snapshot-answer-flag-3",
     "bad-heal-snapshot-answer-flags-both",
@@ -751,7 +756,7 @@ fn version(v: wire::Version) -> String {
 fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
     let (voters, learners): (Vec<u64>, Vec<u64>) = (x.voters.iter().collect(), x.learners.iter().collect());
     let cursor: Vec<_> = x.cursor.collect();
-    let (streams, sessions) = (x.streams(), x.sessions());
+    let (streams, sessions, lapsed, leases) = (x.streams(), x.sessions(), x.lapsed(), x.leases());
     let rows: Vec<_> = x.rows().collect();
     let mut out = Vec::new();
     snapshot::put_snapshot(
@@ -767,6 +772,8 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
             streams: &streams,
             writer_time: x.writer_time,
             sessions: &sessions,
+            lapsed: &lapsed,
+            leases: &leases,
         },
         x.rows(),
     );
@@ -785,7 +792,7 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
         )
     };
     let line = format!(
-        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{}}}",
+        "{{\"form\":\"journal\",\"shape\":\"snapshot\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"index\":{},\"term\":{},\"voters\":{},\"learners\":{},\"cursor\":{},\"digest\":\"{:016x}\",\"rows\":{},\"streams\":{},\"writer_time\":{},\"sessions\":{},\"lapsed\":{},\"leases\":{}}}",
         num(x.header.epoch),
         hex(&x.header.member),
         group(&x.group),
@@ -810,7 +817,9 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
             list(st.answers.iter().map(answer))
         ))),
         num(x.writer_time),
-        ids(&sessions)
+        ids(&sessions),
+        ids(&lapsed),
+        list(leases.iter().map(|&(id, time)| format!("{{\"session\":{},\"time\":{}}}", num(id), num(time))))
     );
     (line, out)
 }
@@ -1040,7 +1049,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 84 && bad == 196, "{good} good and {bad} bad files");
+    assert!(good == 85 && bad == 200, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1301,6 +1310,8 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         streams: &[],
         writer_time: 5,
         sessions: &[],
+        lapsed: &[],
+        leases: &[],
     };
     let mut good = Vec::new();
     snapshot::put_snapshot(&mut good, &s, rows.iter().copied());
