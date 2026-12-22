@@ -177,6 +177,7 @@ pub mod tally;
 pub mod tape;
 mod time;
 pub mod view;
+pub mod watch;
 mod whole;
 mod window;
 
