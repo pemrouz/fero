@@ -1,4 +1,4 @@
-= {"form":"journal","shape":"unsure","refused":"Header(HeaderCrc)"}
+= {"form":"journal","shape":"unsure","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"sound":false,"header_checksum":"9fd2a08e"}
 f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
 08                        # SHAPES 6.2 field 2 file kind: 8 (11.4)
 01 00                     # SHAPES 6.2 field 3 format version: u16, 1

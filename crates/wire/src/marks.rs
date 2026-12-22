@@ -8,8 +8,10 @@
 //!
 //! **The unsure mark** (file kind 8). The file header, the group and a
 //! `crc` over the group. Its being there is the mark, so a checksum that
-//! fails does not refuse it: the read says the bytes are not sound
-//! ([`Unsure::sound`]), and a copy that cannot tell stays unsure.
+//! fails, the header's own or the group's, does not refuse it: the read
+//! says the bytes are not sound ([`Unsure::sound`]), and a copy that cannot
+//! tell stays unsure. A header of another kind or version is still
+//! refused: it is not this mark's file.
 //!
 //! Each file is the whole of its bytes: bytes after the checksum are
 //! refused.
@@ -74,12 +76,13 @@ pub struct BadMarks {
 /// The unsure mark (SHAPES 6.11).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unsure {
-    /// The file header's epoch and member id.
+    /// The file header's epoch and member id. Trust them only when
+    /// [`Unsure::sound`].
     pub header: Header,
     /// The group the bytes name. Trust it only when [`Unsure::sound`].
     pub group: Group,
-    /// Whether the checksum is the CRC of the group. A mark whose bytes are
-    /// not sound is still the mark.
+    /// Whether both checksums hold: the header's own, and the one over the
+    /// group. A mark whose bytes are not sound is still the mark.
     pub sound: bool,
 }
 
@@ -168,15 +171,34 @@ pub fn read_bad_marks(bytes: &[u8]) -> Result<BadMarks, Bad> {
     Ok(BadMarks { header, group, marks })
 }
 
-/// The unsure mark, read whole. A checksum that fails gives the mark with
-/// `sound` false, never a refusal.
+/// A header [`Reader::file_header`] refused for its own checksum alone, so
+/// whole, of the kind and version asked: its epoch and member id, read with
+/// no check, the reader moved past it.
+fn header_unchecked(r: &mut Reader<'_>) -> Result<Header, Refused> {
+    // The magic, the kind, the version and the reserved byte.
+    r.take(8)?;
+    let epoch = r.u64()?;
+    let member = r.take16()?;
+    r.u32()?;
+    Ok(Header { epoch, member })
+}
+
+/// The unsure mark, read whole. A checksum that fails, the header's own or
+/// the group's, gives the mark with `sound` false, never a refusal.
 ///
 /// # Errors
-/// The header's refusal, bytes that end inside the group or the checksum,
-/// or bytes after it.
+/// The header's refusal for a wrong magic, kind, version or reserved byte,
+/// or bytes that end inside it; bytes that end inside the group or the
+/// checksum, or bytes after it.
 pub fn read_unsure(bytes: &[u8]) -> Result<Unsure, Bad> {
     let mut r = Reader::new(bytes);
-    let header = r.file_header(UNSURE_KIND, FILE_VERSION).map_err(Bad::Header)?;
+    let (header, head_sound) = match r.file_header(UNSURE_KIND, FILE_VERSION) {
+        Ok(h) => (h, true),
+        // Every other field was read and judged first, so the header is
+        // whole and the mark's: its checksum alone failed.
+        Err(file::Bad::HeaderCrc) => (header_unchecked(&mut r)?, false),
+        Err(e) => return Err(Bad::Header(e)),
+    };
     let from = r;
     let group = group(&mut r)?;
     let covered = r.since(from);
@@ -184,5 +206,5 @@ pub fn read_unsure(bytes: &[u8]) -> Result<Unsure, Bad> {
     if r.left() != 0 {
         return Err(Bad::Field(Refused::Trailing));
     }
-    Ok(Unsure { header, group, sound: crc32(covered) == crc })
+    Ok(Unsure { header, group, sound: head_sound && crc32(covered) == crc })
 }

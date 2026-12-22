@@ -494,7 +494,7 @@ and slice 1's readers taking the new rows, verbs, bits and records) wait
 for the second half.
 
 Their golden files are `golden/heal-*.txt` and `golden/bad-heal-*.txt`,
-read by `tests/golden_heal.rs`: 80 good and 184 bad. They are made by
+read by `tests/golden_heal.rs`: 82 good and 184 bad. They are made by
 hand, as the others are, by a script outside the repo that shares no
 code with this crate. A meaning line's `form` is one that the readers of
 slice 1's files already leave alone (`journal-row`, `raft`, `journal`),

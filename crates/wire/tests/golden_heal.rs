@@ -298,11 +298,13 @@ const CASES: &[&str] = &[
     "bad-heal-bad-marks-same-index",
     "bad-heal-bad-marks-trailing",
     "heal-unsure",
+    "heal-unsure-both-not-sound",
+    "heal-unsure-header-not-sound",
     "heal-unsure-not-sound",
     "bad-heal-unsure-file-kind",
-    "bad-heal-unsure-header-crc",
     "bad-heal-unsure-short",
     "bad-heal-unsure-trailing",
+    "bad-heal-unsure-version",
 ];
 
 fn group(g: &Group) -> String {
@@ -875,8 +877,9 @@ fn bad_marks_line(x: &BadMarks) -> (String, Vec<u8>) {
 }
 
 /// The unsure mark: its meaning line and its bytes again. A mark whose
-/// checksum fails is still the mark: its line names the checksum it holds,
-/// which is written back as it was.
+/// checksum fails, the header's or the group's, is still the mark: its line
+/// names each checksum that fails as it is held, and each is written back
+/// as it was.
 fn unsure_line(x: &marks::Unsure, bytes: &[u8]) -> (String, Vec<u8>) {
     let mut out = Vec::new();
     marks::put_unsure(&mut out, &x.header, &x.group);
@@ -887,10 +890,18 @@ fn unsure_line(x: &marks::Unsure, bytes: &[u8]) -> (String, Vec<u8>) {
         x.sound
     );
     if !x.sound {
-        let held = &bytes[bytes.len() - 4..];
-        out.truncate(out.len() - 4);
-        out.extend_from_slice(held);
-        line.push_str(&format!(",\"checksum\":{}", hex(held)));
+        let (head, held) = (&bytes[32..36], &bytes[bytes.len() - 4..]);
+        let head_fails = out[32..36] != *head;
+        let group_fails = wire::crc::crc32(&bytes[36..bytes.len() - 4]).to_le_bytes() != *held;
+        out[32..36].copy_from_slice(head);
+        let end = out.len() - 4;
+        out[end..].copy_from_slice(held);
+        if group_fails {
+            line.push_str(&format!(",\"checksum\":{}", hex(held)));
+        }
+        if head_fails {
+            line.push_str(&format!(",\"header_checksum\":{}", hex(head)));
+        }
     }
     line.push('}');
     (line, out)
@@ -1014,7 +1025,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 80 && bad == 184, "{good} good and {bad} bad files");
+    assert!(good == 82 && bad == 184, "{good} good and {bad} bad files");
 }
 
 #[test]
