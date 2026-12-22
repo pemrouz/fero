@@ -14,7 +14,6 @@ fn red(rows: &[(&str, stops::Row)]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "the code comes in the next commit"]
 fn every_row_is_green() {
     let red = red(stops::rows::ROWS);
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));

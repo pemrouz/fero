@@ -7,20 +7,22 @@
 //! - every group is led, at rest, by a machine not stopping, once one can
 //!   lead it;
 //! - no group loses its majority to a leave: a removal never takes a group
-//!   below a majority of live voters, and the leaver goes with a live
-//!   majority left in each group that had one with it;
+//!   below a majority of live voters, a yes comes only while the voters
+//!   but the leaver that answered within `answer.ms` are a majority, and
+//!   the leaver goes leading no group, the voters but it a majority of
+//!   each (the model's `ExitSafe`);
 //! - the leaver goes only as `clean-stop.2` says: every voter left holds
 //!   every entry it holds;
 //! - a drained server leads nothing at rest that another voter could lead.
 
-use std::collections::BTreeMap;
+use alloc::collections::BTreeMap;
 
 use kernel::heal::Heal;
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{self, Exit, Going, Kind, Report, Stop};
 
 use super::{dials, LEAVE};
-use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, M, NOW, OPTS, UP, W};
+use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, M, NOW, OPTS, UP, W};
 
 /// The most machines.
 const MOST: u8 = 5;
@@ -44,6 +46,8 @@ struct World {
     up: [bool; MOST as usize],
     /// A crashed machine silent past `evict.after`.
     gone: [bool; MOST as usize],
+    /// When each machine last went down.
+    down_at: [u64; MOST as usize],
     cut: [[bool; MOST as usize]; MOST as usize],
     /// What the others last heard each machine's pings say.
     heard: [u8; MOST as usize],
@@ -115,6 +119,19 @@ impl World {
         live * 2 > voters.len()
     }
 
+    /// Whether the voters but `without` that are up, or went down within
+    /// `answer.ms`, are a majority of the voters.
+    fn lately_majority(&self, voters: &[u8], without: u8) -> bool {
+        let live = voters
+            .iter()
+            .filter(|&&v| {
+                let i = usize::from(v);
+                v != without && (self.up[i] || self.t <= self.down_at[i] + ANSWER)
+            })
+            .count();
+        live * 2 > voters.len()
+    }
+
     /// Machine `m`'s flags, as its pings say them.
     fn flags(&self, m: u8) -> u8 {
         if m == self.stopper {
@@ -135,6 +152,7 @@ fn run(seed: u64) -> Result<(), String> {
         n,
         up: [true; MOST as usize],
         gone: [false; MOST as usize],
+        down_at: [0; MOST as usize],
         cut: [[false; MOST as usize]; MOST as usize],
         heard: [0; MOST as usize],
         groups: Vec::new(),
@@ -204,6 +222,7 @@ fn run(seed: u64) -> Result<(), String> {
                     let i = usize::from(m);
                     if w.up[i] {
                         w.up[i] = false;
+                        w.down_at[i] = w.t;
                         w.gone[i] = d.one_in(3);
                     } else if !(m == w.stopper && w.exited) {
                         w.up[i] = true;
@@ -278,6 +297,15 @@ fn run(seed: u64) -> Result<(), String> {
             core::mem::swap(&mut b.heal, &mut w.groups[g].heal);
             if let Some((p, index)) = yes {
                 let s = w.stopper;
+                // A yes only while the voters but the leaver that answered
+                // within `answer.ms` are a majority (`clean-stop.2`, can
+                // commit without it).
+                if !w.lately_majority(&w.groups[g].voters, s) {
+                    return Err(format!(
+                        "a yes for group {g} without a live majority but the leaver: voters {:?} leader {l} up {:?} cut {:?} t {} index {index}",
+                        w.groups[g].voters, w.up, w.cut, w.t
+                    ));
+                }
                 if peer(s) == p && w.reach(s, l) {
                     let last = w.groups[g].log[usize::from(s)];
                     w.going[g].yes(index, last);
@@ -331,9 +359,11 @@ fn report(w: &mut World) -> Option<Report> {
                 let view = w.view(s, g).build();
                 !stop::free(peer(s), leader, &peers(&grp.voters), &view.machines)
             }
+            // A group it leads is held until handed over, as a group it is
+            // in is until its yes holds (the model's `Exit`).
             Kind::Leave => {
                 let last = grp.log[usize::from(s)];
-                member && !w.going[g].kept(last)
+                member && (grp.leader == Some(s) || !w.going[g].kept(last))
             }
         };
         if held {
@@ -349,6 +379,16 @@ fn report(w: &mut World) -> Option<Report> {
 /// A step's change, applied to the world at once.
 fn apply(w: &mut World, g: usize, l: u8, got: Got) -> Result<(), String> {
     let before = w.live_majority(&w.groups[g].voters, None);
+    let was = format!(
+        "voters {:?} learners {:?} leader {l} up {:?} gone {:?} leaver {:?} stopper {} {:?}",
+        w.groups[g].voters,
+        w.groups[g].learners,
+        w.up,
+        w.gone,
+        w.groups[g].heal.leaver(),
+        w.stopper,
+        w.kind
+    );
     let what = format!("{got:?}");
     let grp = &mut w.groups[g];
     let next = grp.cfg.max(grp.commit) + 1;
@@ -394,6 +434,7 @@ fn apply(w: &mut World, g: usize, l: u8, got: Got) -> Result<(), String> {
         _ => return Ok(()),
     }
     let grp = &mut w.groups[g];
+    grp.heal.proposed(next);
     grp.cfg = next;
     let top = grp.log[usize::from(l)].max(next);
     grp.log[usize::from(l)] = top;
@@ -404,7 +445,7 @@ fn apply(w: &mut World, g: usize, l: u8, got: Got) -> Result<(), String> {
         }
     }
     if before && !w.live_majority(&w.groups[g].voters, None) {
-        return Err(format!("{what} left group {g} without a live majority"));
+        return Err(format!("{what} left group {g} without a live majority: {was}"));
     }
     Ok(())
 }
@@ -419,8 +460,12 @@ fn exits_clean(w: &World) -> Result<(), String> {
         if w.kind == Kind::Drain {
             continue;
         }
-        if !w.live_majority(&grp.voters, Some(s)) && w.live_majority(&grp.voters, None) {
-            return Err(format!("the leaver took group {g}'s live majority with it"));
+        if grp.leader == Some(s) {
+            return Err(format!("the leaver went still leading group {g}"));
+        }
+        let left = grp.voters.iter().filter(|&&v| v != s).count();
+        if left * 2 <= grp.voters.len() {
+            return Err(format!("the leaver went from group {g} with the voters left no majority: {:?}", grp.voters));
         }
         let mine = grp.log[usize::from(s)];
         for &v in grp.voters.iter().filter(|&&v| v != s) {
@@ -453,8 +498,10 @@ fn at_rest(w: &World) -> Result<(), String> {
             .any(|&v| v != s && w.up[usize::from(v)] && w.heard[usize::from(v)] & (DRAINING | RETIRING) == 0);
         if other {
             let drained = w.stop.as_ref().is_some_and(|x| x.flags() & DRAINED != 0);
+            let logs: Vec<u64> = grp.voters.iter().map(|&v| grp.log[usize::from(v)]).collect();
             return Err(format!(
-                "at rest the stopping server (drained {drained}) still leads group {g}, which voter could lead"
+                "at rest the stopping server {s} ({:?}, drained {drained}) still leads group {g}, which another voter could lead: voters {:?} logs {logs:?} heard {:?} up {:?} t {}",
+                w.kind, grp.voters, w.heard, w.up, w.t
             ));
         }
     }

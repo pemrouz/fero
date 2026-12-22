@@ -22,6 +22,8 @@
 
 use alloc::vec::Vec;
 
+use rule::rule;
+
 use crate::heal::Codes;
 use crate::home::{Home, Own, Settings};
 use crate::members::Machines;
@@ -56,15 +58,13 @@ impl Build {
     /// every build speaks.
     #[must_use]
     pub fn speaks(&self, v: u8) -> bool {
-        let _ = v;
-        true
+        v == 0 || (self.lowest <= v && v <= self.highest)
     }
 
     /// Whether it runs fold version `pair`.
     #[must_use]
     pub fn runs(&self, pair: Pair) -> bool {
-        let _ = pair;
-        true
+        self.folds.contains(&pair)
     }
 
     /// The fold versions it runs.
@@ -112,8 +112,42 @@ impl Gate {
     }
 
     /// Reads the gate again from what it depends on.
+    ///
+    /// The version in force in a group is the one its own log took up
+    /// (the home group's: its own version record, which the home table
+    /// holds), and its held log may name a later one not yet applied; the
+    /// fold in force at the next apply is the group's applied fold record.
     pub fn read(&mut self, home: &Home, own: &Own, build: &Build, held: Held) {
-        let _ = (home, own, build, held);
+        let taken = if own.group() == 0 { home.version() } else { own.version().map_or(0, |(v, _)| v) };
+        let named = taken.max(held.version);
+        let fold = held.fold.or(own.fold().map(|f| (f.schedule, f.fold)));
+        // The format model's `rtake`: a write is judged by the version the
+        // group took up, not by the home table's, which can lag.
+        let writes = build.speaks(named) && fold.is_none_or(|p| build.runs(p));
+        // `fold-version.5` and the format model's `stand`: a copy whose
+        // build cannot run what its own logs name, the home log's version
+        // among them, does not stand. Off, it stands.
+        self.stands = rule!("fold-version.5", writes && build.speaks(home.version()), off = true);
+        // The settings the group took up past the home table's, or a
+        // version, mean the table lags: the gate it would read is not yet
+        // known, so the write waits.
+        let set = home.settings().map_or(0, |s| s.version);
+        let lags = own.settings().is_some_and(|(v, _)| v > set) || taken > home.version();
+        let shut = home.settings().is_some_and(|s| s.read_only);
+        self.refuse = if !self.stands || lags {
+            RETRY
+        } else if rule!("meta-catalog.4", shut, off = false) {
+            // `meta-catalog.4`: while the write gate is read-only, every
+            // group refuses every write, with the reason. Off, it judges.
+            READ_ONLY
+        } else {
+            0
+        };
+        self.fold = own.fold().map(|f| (f.schedule, f.fold));
+        // `fold-version.4`: a copy never folds an entry under another
+        // version than the one in force, so it applies only under one its
+        // build runs. Off, it applies under any.
+        self.applies = rule!("fold-version.4", self.fold.is_none_or(|p| build.runs(p)), off = true);
     }
 
     /// A write's refusal code, or 0 to judge it (`meta-catalog.4`).
@@ -157,17 +191,40 @@ pub enum Take {
 /// Whether the home group's leader may raise the resource version to `v`
 /// (`cluster-version.2`, `.5`).
 #[must_use]
+///
+/// Every copy in every group's config, as the home table's records name
+/// them, voters and learners, must have said by a `HELLO` of the life it
+/// runs now that it speaks `v`: a copy that is down has said nothing
+/// (`Codes::down`), so it holds the raise (the format model's `now`).
 pub fn raise(v: u8, home: &Home, machines: &Machines, codes: &Codes) -> bool {
-    let _ = (v, home, machines, codes);
-    true
+    // `cluster-version.5`: a version is never raised to or below the one
+    // in force. Off, it may be.
+    if !rule!("cluster-version.5", v > home.version(), off = true) {
+        return false;
+    }
+    // `cluster-version.2`: only once every copy speaks it. Off, at once.
+    rule!(
+        "cluster-version.2",
+        home.groups().all(|(_, r)| {
+            r.voters.iter().chain(r.learners).all(|&p| machines.server(p).is_some_and(|n| codes.speaks(n, v)))
+        }),
+        off = true
+    )
 }
 
 /// Whether a group's leader may raise its fold version to `pair`
 /// (`fold-version.6`).
 #[must_use]
 pub fn fold_raise(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, codes: &Codes) -> bool {
-    let _ = (pair, voters, learners, machines, codes);
-    true
+    // `fold-version.6`: only once every copy in the config, voters and
+    // learners, said by a `HELLO` of its life now that it runs it. Off, at
+    // once.
+    rule!("fold-version.6", every(pair, voters, learners, machines, codes), off = true)
+}
+
+/// Whether every copy of a config said it runs `pair`.
+fn every(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, codes: &Codes) -> bool {
+    voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| codes.folds(n, pair)))
 }
 
 /// The fold version a group's leader appends when its log names none
@@ -181,23 +238,45 @@ pub fn fold_due(
     machines: &Machines,
     codes: &Codes,
 ) -> Option<Pair> {
-    let _ = (held, build, voters, learners, machines, codes);
-    None
+    if held.fold.is_some() {
+        return None;
+    }
+    // `fold-version.1`: each group's log names the fold version in force,
+    // the highest this build and every copy of its config run. Off, it
+    // names none.
+    let pick = build.folds.iter().copied().filter(|&p| every(p, voters, learners, machines, codes)).max();
+    rule!("fold-version.1", pick, off = None)
 }
 
 /// The take-up a group's leader appends next, if any (`meta-catalog.5`).
 #[must_use]
+///
+/// The home table holds only what the home log committed, so a take-up is
+/// of a committed record; the settings go first, then the version, which
+/// is taken up only under a leader whose build speaks it (the format
+/// model's `rtake`).
 pub fn take(home: &Home, own: &Own, build: &Build) -> Option<Take> {
-    let _ = (home, own, build);
-    None
+    // `meta-catalog.5`: each group takes up a settings version, and a
+    // raised version, by an entry in its own log. Off, it takes none up.
+    if !rule!("meta-catalog.5", true, off = false) {
+        return None;
+    }
+    let set = home.settings().map_or(0, |s| s.version);
+    if set > own.settings().map_or(0, |(v, _)| v) {
+        return Some(Take::Settings(set));
+    }
+    let v = home.version();
+    (own.group() != 0 && v > own.version().map_or(0, |(x, _)| x) && build.speaks(v)).then_some(Take::Version(v))
 }
 
 /// Whether machine `n` may become a copy of a resource at version `v`
 /// (`cluster-version.3`, the join's half).
 #[must_use]
 pub fn joins(codes: &Codes, n: u32, v: u8) -> bool {
-    let _ = (codes, n, v);
-    true
+    // `cluster-version.3`: a server that cannot speak the resource's
+    // version is refused as a copy. Off, any is taken. Row 0 is this
+    // server, whose own build the resource check holds.
+    rule!("cluster-version.3", n == 0 || codes.speaks(n, v), off = true)
 }
 
 /// Why a build is refused at the resource check.
@@ -215,8 +294,12 @@ pub struct Unfit {
 /// # Errors
 /// [`Unfit`] when `build` cannot speak the table's version.
 pub fn check(build: &Build, home: &Home) -> Result<(), Unfit> {
-    let _ = (build, home);
-    Ok(())
+    let needs = home.version();
+    if rule!("cluster-version.3", build.speaks(needs), off = true) {
+        Ok(())
+    } else {
+        Err(Unfit { lowest: build.lowest, highest: build.highest, needs })
+    }
 }
 
 /// What an open differs in.
@@ -233,28 +316,67 @@ pub enum Differs {
 ///
 /// # Errors
 /// [`Differs`] when the open is refused.
+///
+/// The newer record is the one checked (the format model's `peerset`): a
+/// copy that was down while an alter added a hash reads the old record
+/// in its own home log. An alter is in progress while the record allows
+/// more than one hash, and then an open whose hash it allows is taken
+/// whatever its options.
 pub fn open(options: &[u8], hash: &[u8; 16], own: Option<&Settings>, peer: Option<&Settings>) -> Result<(), Differs> {
-    let _ = (options, hash, own, peer);
-    Ok(())
+    let s = match (own, peer) {
+        (Some(a), Some(b)) => {
+            if b.version > a.version {
+                b
+            } else {
+                a
+            }
+        }
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return Ok(()),
+    };
+    let allowed = s.hashes.as_chunks::<16>().0;
+    // `meta-catalog.1`: a later open whose options differ from the
+    // settings record is refused, unless an alter in progress allows its
+    // code hash. Off, any open is taken.
+    if !rule!("meta-catalog.1", allowed.contains(hash), off = true) {
+        return Err(Differs::Hash);
+    }
+    if options == s.options.as_slice() || allowed.len() > 1 || !rule!("meta-catalog.1", true, off = false) {
+        Ok(())
+    } else {
+        Err(Differs::Options)
+    }
 }
 
 /// Whether an alter may set the allowed hashes to `hashes` (`meta-catalog.2`).
 #[must_use]
+///
+/// Every copy in every group's config must have said it runs a hash of
+/// the new list, so a roll adds the new hash first and drops the old one
+/// only after every copy runs the new.
 pub fn alter(hashes: &[u8], home: &Home, machines: &Machines, codes: &Codes) -> bool {
-    let _ = (hashes, home, machines, codes);
-    true
+    // `meta-catalog.2`: off, any list is taken.
+    rule!(
+        "meta-catalog.2",
+        home.groups().all(|(_, r)| {
+            r.voters.iter().chain(r.learners).all(|&p| machines.server(p).is_some_and(|n| codes.runs(n, hashes)))
+        }),
+        off = true
+    )
 }
 
 /// Whether a version record `new` is taken over `old` (`cluster-version.5`).
 #[must_use]
 pub fn raised(old: u8, new: u8) -> bool {
-    let _ = (old, new);
-    true
+    // `cluster-version.5`: once raised, never lowered. Off, any is taken.
+    rule!("cluster-version.5", new >= old, off = true)
 }
 
 /// Whether a settings take-up `new` is taken over `old` (`meta-catalog.5`).
 #[must_use]
 pub fn taken_up(old: u64, new: u64) -> bool {
-    let _ = (old, new);
-    true
+    // `meta-catalog.5`: a group takes up settings only above what it took.
+    // Off, any is taken.
+    rule!("meta-catalog.5", new > old, off = true)
 }

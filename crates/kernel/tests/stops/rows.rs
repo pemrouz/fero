@@ -68,6 +68,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
     ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
+    ("no_voter_is_removed_for_a_leaver_that_does_not_answer", no_voter_is_removed_for_a_leaver_that_does_not_answer),
     ("no_dead_voter_is_removed_once_the_leave_has_its_yes", no_dead_voter_is_removed_once_the_leave_has_its_yes),
     ("a_gain_forgets_the_last_terms_ask", a_gain_forgets_the_last_terms_ask),
     ("drawn_runs_keep_the_pages_stop_properties", super::world::drawn_runs_keep_the_pages_stop_properties),
@@ -200,8 +201,13 @@ fn a_draining_follower_goes_once_its_leaders_link_closes() -> Result<(), String>
 /// The clean-stop model's `keepmajority`: `B` and `C` stay, a majority
 /// of three without `A`.
 fn a_draining_follower_goes_when_the_voters_that_stay_are_a_majority() -> Result<(), String> {
-    hold(free_of(&healthy().says(B, DRAINING)), "a follower waits though the voters that stay are a majority")?;
-    hold(free_of(&healthy()), "a follower waits though no other voter drains")
+    hold(free_of(&healthy()), "a follower waits though no other voter drains")?;
+    // Five voters, the leader `B` draining: `C`, `D` and `E` stay.
+    let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).build();
+    let five = peers(&[A, B, C, D, E]);
+    hold(free(peer(A), peer(B), &five, &b.machines), "a follower waits though three of five stay")?;
+    let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).says(C, DRAINING).build();
+    hold(!free(peer(A), peer(B), &five, &b.machines), "a follower left with two of five staying")
 }
 
 /// The clean-stop model's third finding: pings lag, so `B` may drain
@@ -309,7 +315,7 @@ fn a_stopping_leader_hands_to_no_draining_voter() -> Result<(), String> {
 fn a_stopping_leader_hands_nothing_when_every_other_voter_drains() -> Result<(), String> {
     let mut b = stopping(&healthy().says(B, DRAINING).says(C, DRAINING), Kind::Drain);
     same("the step", b.step(NOW), Got::Rest)?;
-    let mut b = stopping(&healthy().says(B, DRAINING).st(C, St::Gone), Kind::Drain);
+    let mut b = stopping(&healthy().says(B, DRAINING).st(C, St::Gone).answer(C, 12, None), Kind::Drain);
     same("one draining, one gone", b.step(NOW), Got::Rest)
 }
 
@@ -492,6 +498,15 @@ fn no_dead_voter_is_removed_while_a_majority_answers() -> Result<(), String> {
     let mut b = asked(&five_one_behind(), B, LEAVE, dials(false));
     let got = b.step(NOW);
     hold(got != Got::Remove(E), "a dead voter removed while a majority answers")
+}
+
+/// A leaver that stopped as a crash after its ask, with `C` cut from the
+/// leader: removing `C` would leave the leader alone among live voters,
+/// so nothing is removed while the leaver does not answer.
+fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String> {
+    let w = three_one_dead().answer(B, 12, Some(5_000));
+    let mut b = asked(&w, B, LEAVE, dials(false));
+    same("the step", b.step(NOW), Got::Wait)
 }
 
 /// The clean-stop model's `deadask`: once the ask has its yes, a voter

@@ -20,7 +20,10 @@
 
 use alloc::vec::Vec;
 
-use crate::members::Machines;
+use rule::rule;
+use wire::num::{ix, len64};
+
+use crate::members::{Machine, Machines, DRAINED, DRAINING, RETIRING};
 
 /// What kind of stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,8 +108,14 @@ impl Stop {
     /// process of `threads` kernel threads.
     #[must_use]
     pub fn new(kind: Kind, now: u64, leave_ms: u64, threads: u32) -> Stop {
-        let _ = (now, leave_ms);
-        Stop { kind, due: 0, said: false, reports: Vec::new(), sum: Report::default(), unheard: threads }
+        Stop {
+            kind,
+            due: now.saturating_add(leave_ms),
+            said: false,
+            reports: alloc::vec![None; ix(threads)],
+            sum: Report::default(),
+            unheard: threads,
+        }
     }
 
     /// Its kind.
@@ -116,29 +125,64 @@ impl Stop {
     }
 
     /// A ping with [`Stop::flags`] has gone out.
-    pub fn said(&mut self) {}
+    pub fn said(&mut self) {
+        self.said = true;
+    }
 
-    /// The flags each ping says of this server.
+    /// The flags each ping says of this server: draining for a drain,
+    /// retiring for a leave, and drained once a ping has said it and no
+    /// thread has an ask out or a call running (HEAL 2.7, "A whole project
+    /// stops at once").
     #[must_use]
     pub fn flags(&self) -> u8 {
-        0
+        let flag = match self.kind {
+            Kind::Drain => DRAINING,
+            Kind::Leave => RETIRING,
+        };
+        let quiet = self.said && self.unheard == 0 && self.sum.asks == 0 && self.sum.calls == 0;
+        if quiet {
+            flag | DRAINED
+        } else {
+            flag
+        }
     }
 
-    /// Whether the threads' parts may start (`meta-members.1`).
+    /// Whether the threads' parts may start: `meta-members.1`, a leaving
+    /// server says retiring first, in its pings, before anything else.
+    /// Off, they start at once.
     #[must_use]
     pub fn goes(&self) -> bool {
-        true
+        rule!("meta-members.1", self.said, off = true)
     }
 
-    /// Whether the server takes a new ask from a client.
+    /// Whether the server takes a new ask from a client: not once a ping
+    /// has said it stops (HEAL 2.7, "Calls are not cut off").
     #[must_use]
     pub fn takes(&self) -> bool {
-        true
+        !self.said
     }
 
-    /// Thread `thread` reports `r`.
+    /// Thread `thread` reports `r`: its last report is replaced, and the
+    /// sum moved by the difference, so a report costs the same however
+    /// many threads there are.
     pub fn told(&mut self, thread: u32, r: Report) {
-        let _ = (thread, r);
+        let Some(slot) = self.reports.get_mut(ix(thread)) else { return };
+        let old = slot.replace(r);
+        match old {
+            Some(o) => {
+                self.sum.asks = self.sum.asks - o.asks + r.asks;
+                self.sum.calls = self.sum.calls - o.calls + r.calls;
+                self.sum.held = self.sum.held - o.held + r.held;
+                self.sum.carried = self.sum.carried - o.carried + r.carried;
+            }
+            None => {
+                self.unheard -= 1;
+                self.sum.asks += r.asks;
+                self.sum.calls += r.calls;
+                self.sum.held += r.held;
+                self.sum.carried += r.carried;
+            }
+        }
     }
 
     /// The sum of the threads' last reports (health).
@@ -150,8 +194,22 @@ impl Stop {
     /// Whether to exit at `now`.
     #[must_use]
     pub fn exit(&self, now: u64) -> Exit {
-        let _ = now;
-        Exit::Wait
+        let r = self.sum;
+        if self.unheard == 0 && r.asks == 0 && r.calls == 0 && r.held == 0 {
+            return Exit::Clean;
+        }
+        if now < self.due {
+            return Exit::Wait;
+        }
+        match self.kind {
+            Kind::Drain => Exit::Due,
+            // `clean-stop.3`: at `leave.ms`, a leaver stops as a crash
+            // would only if nothing can carry a group it holds without it;
+            // else it waits while a hand-over can still finish. Off, it
+            // stops at `leave.ms` whatever it holds.
+            Kind::Leave if rule!("clean-stop.3", r.carried > 0, off = false) => Exit::Wait,
+            Kind::Leave => Exit::Due,
+        }
     }
 }
 
@@ -159,32 +217,67 @@ impl Stop {
 /// leader is `leader` and whose hand-over goes to `target` (0 for none).
 #[must_use]
 pub fn refusal(me: u64, leader: u64, target: u64) -> Refusal {
-    let _ = (me, leader, target);
-    Refusal::NoLeader
+    if target != 0 {
+        Refusal::Moved(target)
+    } else if leader != 0 && leader != me {
+        Refusal::Moved(leader)
+    } else {
+        Refusal::NoLeader
+    }
 }
 
 /// Whether this server, `me`, following a group led by `leader` (0 for
 /// none known) with voters `voters`, may go in a drain (`clean-stop.7`).
 #[must_use]
 pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
-    let _ = (me, leader, voters, machines);
-    true
+    if leader == 0 || leader == me {
+        return true;
+    }
+    let Some(m) = row(machines, leader) else { return true };
+    if m.says & DRAINED != 0 || m.link.is_none() || m.gone {
+        return true;
+    }
+    // `clean-stop.7`: a draining follower stays while its leader may still
+    // need it to commit, unless the voters other than it that neither say
+    // draining nor are gone are a majority without it (the clean-stop
+    // model's `keepmajority`). It waits on any leader, heard draining or
+    // not, since pings lag. Off, it goes at once.
+    rule!(
+        "clean-stop.7",
+        {
+            let stay = voters
+                .iter()
+                .filter(|&&v| v != me)
+                .filter(|&&v| row(machines, v).is_some_and(|m| !m.gone && m.says & DRAINING == 0))
+                .fold(0u64, |n, _| n + 1);
+            stay * 2 > len64(voters)
+        },
+        off = true
+    )
 }
 
 /// Whether a hand-over can still finish a group with voters `voters` that
 /// leaver `me` is in (the clean-stop model's `Carry`, `clean-stop.3`).
 #[must_use]
 pub fn carried(me: u64, voters: &[u64], machines: &Machines) -> bool {
-    let _ = (me, voters, machines);
-    false
+    let mut heard = 1u64;
+    let mut stays = false;
+    for &v in voters.iter().filter(|&&v| v != me) {
+        if let Some(m) = row(machines, v).filter(|m| m.link.is_some() && !m.gone) {
+            heard += 1;
+            stays |= m.says & RETIRING == 0;
+        }
+    }
+    stays && heard * 2 > len64(voters)
 }
 
 /// Whether a leader `me` whose last appended config has voters `voters`
 /// takes a write (`clean-stop.6`).
 #[must_use]
 pub fn writes(me: u64, voters: &[u64]) -> bool {
-    let _ = (me, voters);
-    true
+    // `clean-stop.6`: a leader that has appended its own removal takes no
+    // new write. Off, it takes one.
+    rule!("clean-stop.6", voters.contains(&me), off = true)
 }
 
 /// A leaver's part in one group: its ask of the group's leader, and the
@@ -211,22 +304,34 @@ impl Going {
     /// Whether to send the leader an ask at `now`: none sent yet, or the
     /// last `again_ms` ago with no yes.
     pub fn ask(&mut self, now: u64, again_ms: u64) -> bool {
-        let _ = (now, again_ms);
-        false
+        if self.done || self.asked.is_some_and(|at| now < at.saturating_add(again_ms)) {
+            return false;
+        }
+        self.asked = Some(now);
+        true
     }
 
     /// The leader's yes naming `index`, while this copy's log ends at
     /// `last`: whether the group is done (`clean-stop.2`).
     pub fn yes(&mut self, index: u64, last: u64) -> bool {
-        let _ = (index, last);
-        false
+        self.index = index;
+        self.done = true;
+        self.kept(last)
     }
 
     /// At each report, while this copy's log ends at `last`: whether the
     /// group is still done. A done group whose log has grown past the yes's
     /// index drops the yes and asks again at once (`clean-stop.2`).
     pub fn kept(&mut self, last: u64) -> bool {
-        let _ = last;
+        // `clean-stop.2`, the clean-stop model's `goindex`: the leaver goes
+        // only while its own copy holds no more than the index the yes
+        // names, the least the voters left hold; a write it took after the
+        // yes would leave with it. Off, any yes ends the group.
+        if self.done && !rule!("clean-stop.2", last <= self.index, off = true) {
+            self.done = false;
+            self.asked = None;
+            self.dropped += 1;
+        }
         self.done
     }
 
@@ -240,5 +345,59 @@ impl Going {
     #[must_use]
     pub fn dropped(&self) -> u32 {
         self.dropped
+    }
+}
+
+/// A machine's row by its peer id; none for no row.
+fn row(machines: &Machines, peer: u64) -> Option<&Machine> {
+    machines.server(peer).and_then(|n| machines.get(n))
+}
+
+/// What a leader's heal reads of a stop (HEAL 2.7), each at its marker.
+pub(crate) mod sites {
+    use rule::rule;
+
+    use super::Kind;
+
+    /// `clean-stop.7`: whether a stopping leader hands its group away now:
+    /// once the group's calls at it have ended. Off, it never does.
+    #[inline]
+    pub(crate) fn hands_over(kind: Option<Kind>, calls: bool) -> bool {
+        kind.is_some() && rule!("clean-stop.7", !calls, off = false)
+    }
+
+    /// `clean-stop.4`: whether a leaving only voter promotes a learner
+    /// before it hands over. Off, it does not.
+    #[inline]
+    pub(crate) fn promotes_first(kind: Option<Kind>, voters: u64) -> bool {
+        kind == Some(Kind::Leave) && voters == 1 && rule!("clean-stop.4", true, off = false)
+    }
+
+    /// `clean-stop.4`'s last part: whether a retiring leaver is removed
+    /// from two voters. Off, it stays.
+    #[inline]
+    pub(crate) fn removes_from_two(voters: u64) -> bool {
+        voters == 2 && rule!("clean-stop.4", true, off = false)
+    }
+
+    /// `clean-stop.1`: a retiring voter that no spare can replace stays in
+    /// the config, absent. Off, it is removed.
+    #[inline]
+    pub(crate) fn stays() -> bool {
+        rule!("clean-stop.1", true, off = false)
+    }
+
+    /// `clean-stop.5`: whether a dead voter is removed for a leave whose
+    /// ask has waited unanswered past `leave.ms`. Off, never.
+    #[inline]
+    pub(crate) fn removes_dead(due: bool) -> bool {
+        rule!("clean-stop.5", due, off = false)
+    }
+
+    /// `clean-stop.2` at the leader: whether every voter left that counts
+    /// holds the commit index. Off, a yes is given without it.
+    #[inline]
+    pub(crate) fn holds(all: bool) -> bool {
+        rule!("clean-stop.2", all, off = true)
     }
 }

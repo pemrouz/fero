@@ -79,10 +79,11 @@ fn taken(bytes: &[u8]) -> Option<u8> {
 fn run(seed: u64) -> Result<(), String> {
     let mut d = Draw(seed);
     let mut tables: Built = healthy().build();
-    let mut home = Home::new();
-    home.apply(1, &settings(1, &HASH, None)).expect("settings");
-    home.apply(2, &version_record(1)).expect("a version");
-    let mut index = 3;
+    // The home table holds the group's record, its voters the three copies.
+    let mut home: Home = tables.home.clone();
+    home.apply(100, &settings(1, &HASH, None)).expect("settings");
+    home.apply(101, &version_record(1)).expect("a version");
+    let mut index = 102;
     let mut copies: Vec<Copy> = (0..3)
         .map(|_| Copy {
             build: Build::new(1, 1, &[(1, 1)]),
