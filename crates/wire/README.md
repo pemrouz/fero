@@ -493,13 +493,37 @@ shapes that would move them (the incarnation in slice 1's Raft verbs,
 and slice 1's readers taking the new rows, verbs, bits and records) wait
 for the second half.
 
+The first half's review added four to that list, each in slice 1's code:
+
+- `frame::body_crc` leaves only `APPEND`'s batches out of a frame's
+  checksum, but SHAPES 7.1 field 5 leaves `REPAIRED`'s batch out too.
+  That batch sits after a `varint` incarnation, so `raft`'s loose walk,
+  which steps a fixed 66 bytes, cannot find it, and the 66 itself moves
+  when slice 1's Raft verbs gain the incarnation.
+- `parts::read` must learn the new verbs.
+- `crates/io/src/link.rs` maps every `TooBig` to `too-large`, so a
+  `SNAPSHOT` chunk past 64 KiB would close the link as too large, not as
+  a frame that does not decode.
+- After step HT, slice 1's journal rows (`journal.rs`) can take their
+  checksum as slice 2's rows do, one pass over the head and the bytes
+  under it (`crc::update`), in place of two checksums combined. No byte
+  moves; it is a speed cut, left until HT ends so that slice 1's code
+  does not change under it.
+
 Their golden files are `golden/heal-*.txt` and `golden/bad-heal-*.txt`,
-read by `tests/golden_heal.rs`: 83 good and 187 bad. They are made by
-hand, as the others are, by a script outside the repo that shares no
-code with this crate. A meaning line's `form` is one that the readers of
-slice 1's files already leave alone (`journal-row`, `raft`, `journal`),
-and its second field, `shape`, names the new shape the test reads the
-bytes as. So `tests/golden.rs`, the plain codec and the client's codec
+read by `tests/golden_heal.rs`: 83 good and 195 bad. None is typed by
+hand: Python scripts kept outside the repo write them, one script a
+group of shapes. A script writes each field as SHAPES's table draws it,
+one line a field, its bytes in hex and the field named after `#`, and
+the meaning line from the same values. It takes each CRC-32 from
+Python's `zlib.crc32` and each FNV-1a 64 from the hash's definition,
+byte by byte, and shares no code with this crate, so a fault in the
+crate's writer and the same fault in a file cannot come from one
+source. A bad file is a good one's values with one fault put in, and
+its meaning line names the refusal the reader must give. A meaning
+line's `form` is one that the readers of slice 1's files already leave
+alone (`journal-row`, `raft`, `journal`), and its second field, `shape`,
+names the new shape the test reads the bytes as. So `tests/golden.rs`, the plain codec and the client's codec
 pass over them until they learn the shapes. The test also changes each
 good file at random, 2,000 times: each change is refused by name, with
 the reader where it was, or read and written back as the same bytes.
