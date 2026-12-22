@@ -273,9 +273,21 @@ pub(crate) struct Sub {
     pub(crate) feed: Option<log::Feed>,
     /// Waiting for its picture: the picture's state.
     pub(crate) pic: Option<snap::Pic>,
+    /// Whether it is listed in [`Links::due`].
+    pub(crate) due: bool,
 }
 
 impl Sub {
+    /// Lists the subscription, `at` its place in the links' table, among
+    /// those the next seal looks at. A subscription on the local link is
+    /// never framed, so it is never listed.
+    pub(crate) fn note(&mut self, at: (LinkId, u64), due: &mut Vec<(LinkId, u64)>) {
+        if !self.due && !at.0.local {
+            self.due = true;
+            due.push(at);
+        }
+    }
+
     /// A partition's link's partition, by first step, and its slot.
     pub(crate) fn part(&self) -> Option<(&[u8], u16)> {
         (self.selector == PARTITION).then_some((self.key.as_slice(), self.key_slot))
@@ -412,6 +424,15 @@ pub struct Links {
     pub(crate) groups: BTreeMap<GroupNo, Group>,
     pub(crate) subs: BTreeMap<(LinkId, u64), Sub>,
     pub(crate) links: BTreeMap<LinkId, Link>,
+    /// The subscriptions the next seal looks at: every one with something
+    /// to frame, its last bytes to go before it does, or its link's close
+    /// to follow, is listed, so a seal's work does not rise with the
+    /// subscriptions that have nothing to send. An entry may be stale: a
+    /// subscription gone, or with nothing left to send, is passed.
+    pub(crate) due: Vec<(LinkId, u64)>,
+    /// The pictures whose last part waits for room, for the next seal; an
+    /// entry may be stale here too.
+    pub(crate) ends: Vec<(LinkId, u64)>,
     /// The room a batch's read keeps a wide object's keys in.
     pub(crate) keys: Keys,
     /// Scratch: slots and sequences, for a walk or a merge.
@@ -440,6 +461,8 @@ impl Links {
             groups: BTreeMap::new(),
             subs: BTreeMap::new(),
             links: BTreeMap::new(),
+            due: Vec::new(),
+            ends: Vec::new(),
             keys: Keys::new(),
             scratch: Vec::new(),
             cursor: Vec::new(),
@@ -647,6 +670,7 @@ impl Links {
             queue: VecDeque::new(),
             feed: None,
             pic: None,
+            due: false,
         };
         self.subs.insert((link, s.sub), sub);
         if !link.local {

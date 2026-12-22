@@ -43,6 +43,18 @@ const cli = (args: string[], env: Record<string, string> = {}): { code: number |
   }
 }
 
+test('a batch a kernel thread had applied for a reader before the main thread ended it may still come', async () => {
+  // Server 0's deriver stops and ends its readers. The thread its source's group 1 runs on had
+  // applied a batch for one since its last gather, so the next take gives it.
+  const r = new Runner(module, readArgs(['--threads', 'shared2'], {}))
+  try {
+    await r.load()
+    assert.match(await r.seed('cut-one', 28), /^cut-one 28 /)
+  } finally {
+    r.close()
+  }
+})
+
 test('base seed 355: the clients\' opens resolve after the heal begins, and the heal still writes until one write is done', async () => {
   const r = new Runner(module, readArgs([], {}))
   try {
@@ -139,9 +151,10 @@ test('with the TypeScript clients, seeds are green and run the same with others 
     await r.seed('base', 2)
     assert.equal(await r.seed('base', 1), first)
     assert.equal(await r.seed('solo', 1), solo)
-    // Writes were made and answered, and client 1 sent its six scripted frames on each base seed.
+    // Writes were made and answered, and client 1 sent its six scripted frames on each base seed,
+    // and the one of `endpoint.ts`'s Reuse beside them.
     assert.ok(r.counts.tally.done > 0)
-    assert.equal(r.counts.scripted, 18)
+    assert.equal(r.counts.scripted, 21)
     // The takes were read strictly: items and bytes were counted, and the kinds the world gives
     // without readers were seen (a local reader's batch, kind 1, comes with readers alone).
     assert.ok(r.counts.items > 0 && r.counts.takeBytes > 0)

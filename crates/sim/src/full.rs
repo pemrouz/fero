@@ -47,9 +47,10 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Chaos, Out, World};
-use crate::full_disk::{first_applied, flush_ticks, pieces, Disk as Store, Held, Piece, PIECE};
+use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, PIECE};
 use crate::full_journal::{Journal, Rot};
 use crate::full_monitor::{Monitor, Role, Seen};
+use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
 use crate::trace::{digest, Trace};
@@ -62,7 +63,9 @@ use kernel::flow::Dials;
 use kernel::{resource_id, Consensus, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
-use wire::tape::{Event, Header};
+use wire::tape::{Event, Group, Header};
+
+pub use crate::full_threads::Setting;
 
 /// World time at tick 0, in milliseconds since 1970 (server/DESIGN.md 2.2).
 pub const START_MS: u64 = 1_700_000_000_000;
@@ -76,10 +79,20 @@ pub const ADDRESSES: [&str; 3] = ["s0", "s1", "s2"];
 /// The most servers and clients a configuration has.
 pub const MAX_SERVERS: u32 = 3;
 
-/// The trap table's words a server: the tape's address, its length before
-/// the step under way, the end of the room kept for that step, and the
-/// journal's cell (spec/RECORDER.md 2.5; the fourth since R4).
+/// The trap table's words a kernel thread: the tape's address, its length
+/// before the step under way, the end of the room kept for that step, and
+/// its server's journal's cell (spec/RECORDER.md 2.5; the fourth since R4).
 pub const TRAP_ROW: u32 = 4;
+
+/// The kernel threads a server may have in the trap table, and in a seed
+/// (spec/SHELL.md 2.15, as built at HT3, pick 10).
+pub const TRAP_THREADS: u32 = 16;
+
+/// The first word of the trap row of `thread` of `server`.
+#[must_use]
+pub const fn trap_row(server: u32, thread: u32) -> u32 {
+    TRAP_ROW * (TRAP_THREADS * server + thread)
+}
 pub const MAX_CLIENTS: u32 = 2;
 
 // This world's trace tags. The executive's are below 0x20, the
@@ -125,6 +138,9 @@ const ITEM_BATCH: u8 = 1;
 const ITEM_ENDED: u8 = 11;
 /// SHAPES 10.3's kind 9: the answer to an own ask (since S5a).
 const ITEM_ANSWERS: u8 = 9;
+/// SHAPES 10.3's kind 2, a call, and kind 10, a resource opened.
+const ITEM_CALL: u8 = 2;
+const ITEM_OPENED: u8 = 10;
 /// SHAPES 10.3's kind 12: a fresh point ended (since S5c).
 const ITEM_FRESH: u8 = 12;
 /// SHAPES 10.3's kind 13, "more": the last item of a take that left items
@@ -150,6 +166,9 @@ pub struct FullConfig {
     /// client's page 2.21, C9c's pick 9): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
+    /// The link queue cap of each kernel thread, when a server has several
+    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
+    pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
     /// one tick (`disk`).
@@ -184,6 +203,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -214,6 +234,7 @@ impl FullConfig {
         ring_cap: kernel::flow::RING_CAP,
         part_cap: kernel::flow::PART_CAP,
         queue_cap: kernel::flow::QUEUE_CAP,
+        thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
     };
@@ -275,6 +296,7 @@ impl FullConfig {
         ring_cap: 1 << 10,
         part_cap: 24,
         queue_cap: 12 << 10,
+        thread_queue_cap: 8256,
         frame_budget: 4 << 10,
         ..FullConfig::BASE
     };
@@ -310,13 +332,16 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `flow`'s dials as this configuration sets them; the past cap is
-    /// always `flow`'s own. A replay makes each Node with them.
+    /// `flow`'s dials as this configuration sets them under a setting; the
+    /// past cap is always `flow`'s own. A replay makes each Node with them.
     #[must_use]
-    pub const fn dials(&self) -> Dials {
+    pub const fn dials(&self, setting: Setting) -> Dials {
         Dials {
             ring_cap: self.ring_cap,
-            queue_cap: self.queue_cap,
+            queue_cap: match setting {
+                Setting::One => self.queue_cap,
+                Setting::Group | Setting::Shared(_) => self.thread_queue_cap,
+            },
             part_cap: self.part_cap,
             frame_budget: self.frame_budget,
             past_cap: kernel::flow::PAST_CAP,
@@ -399,9 +424,9 @@ enum Item {
 
 /// A link of the world. End 0 dialed end 1.
 #[derive(Debug)]
-struct Link {
+pub(crate) struct Link {
     ends: [EndAt; 2],
-    member: bool,
+    pub(crate) member: bool,
     /// The next place to send from each end.
     sent: [u32; 2],
     /// The next place each end takes, and what came early.
@@ -417,9 +442,9 @@ struct Link {
     half: Option<u32>,
 }
 
-/// An input for Node, owned, waiting in its server's queue.
+/// An input for Node, owned, waiting in its thread's queue.
 #[derive(Debug)]
-enum In {
+pub(crate) enum In {
     LinkUp {
         link: u32,
         hello: Vec<u8>,
@@ -431,6 +456,14 @@ enum In {
         link: u32,
         bytes: Vec<u8>,
     },
+    /// Under `group`: a frame of which the thread takes the messages at the
+    /// places listed (`wire::tape::put_rising`), and a hand-off's body.
+    Part {
+        link: u32,
+        list: Vec<u8>,
+        bytes: Vec<u8>,
+    },
+    Hand(Vec<u8>),
     LogFrom {
         link: u32,
         sub: u64,
@@ -444,50 +477,127 @@ enum In {
         batch: Vec<u8>,
         chain: u64,
     },
-    /// Under `Inside`: the durable mark, a read-back's answer (each entry
-    /// its index, term, batch and chain number) and a restore's piece.
+    /// Under `Inside`: the durable mark, by the thread's own number, a
+    /// read-back's answer (each entry its index, term, batch and chain
+    /// number) and a restore's piece.
     Durable {
-        chain: u64,
+        own: u64,
     },
     Back {
-        group: wire::tape::Group,
+        group: Group,
         entries: Vec<Held>,
     },
     Boot(Piece),
 }
 
-/// One server.
+impl In {
+    /// Whether it waits on a thread's returns, which a thread reads before
+    /// its links' inboxes: the journal's and the reader's answers, and every
+    /// hand-off but form 9, which goes behind its link's frames (spec/SHELL.md
+    /// 2.15 item 3).
+    pub(crate) fn returned(&self) -> bool {
+        match self {
+            In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
+            In::Durable { .. } | In::Back { .. } | In::Boot(_) => true,
+            _ => false,
+        }
+    }
+}
+
+/// One kernel thread of a server's life (spec/SHELL.md 2.15, as built at
+/// HT3, pick 1): its Node and what waits for it. Its number is its place in
+/// its server's list. Under `one` a server has thread 0 alone.
+#[derive(Debug)]
+pub(crate) struct Thr {
+    pub(crate) node: Node,
+    pub(crate) out: NodeOut,
+    pub(crate) queue: VecDeque<In>,
+    /// Bytes handed out on each link since its last `Sent`.
+    sent: BTreeMap<u32, u64>,
+    /// Bytes of `Past` given in a row.
+    past_run: u64,
+    /// The last durable mark it was given, its own row's number.
+    posted: u64,
+    /// The links its Node holds up, and the clock of the last `PING` it has
+    /// read on each member link (row 7 of 2.15 item 7).
+    pub(crate) links: BTreeSet<u32>,
+    pub(crate) pinged: BTreeMap<u32, u64>,
+}
+
+/// What one kernel thread of a life leaves, kept to the next `reset`.
+#[derive(Debug)]
+struct Track {
+    tape: Tape,
+    /// How much of the tape was read out.
+    read: u64,
+    /// The groups it held in the life, in the order they opened.
+    groups: Vec<Group>,
+    /// The number of its first own row: the life's first chain number under
+    /// `one`, 1 under `group` (as built at HT2, pick 1).
+    first: u64,
+    /// The chain number of each of its own rows, in order.
+    chains: Vec<u64>,
+}
+
+impl Track {
+    /// Its own number of its last row at or before chain number `chain`;
+    /// one less than its first when it has none.
+    fn through(&self, chain: u64) -> u64 {
+        self.first - 1 + len64(&self.chains[..self.chains.partition_point(|&c| c <= chain)])
+    }
+
+    /// The chain number of its own row `own`, none for one it did not
+    /// write.
+    fn chain(&self, own: u64) -> Option<u64> {
+        own.checked_sub(self.first).and_then(|k| self.chains.get(ix64(k)).copied())
+    }
+}
+
+/// One server: what stays one a process, and its kernel threads.
 #[derive(Debug, Default)]
-struct Srv {
+pub(crate) struct Srv {
     up: bool,
     life: u32,
     life_seed: u64,
-    node: Option<Node>,
-    out: NodeOut,
-    /// This life's tape is the last.
-    tapes: Vec<Tape>,
-    /// How much of each life's tape was read out.
-    read: Vec<u64>,
-    /// Node's resource numbers in this life, each its id.
-    numbers: BTreeMap<u64, [u8; 16]>,
+    /// Its kernel threads while it is up.
+    pub(crate) threads: Vec<Thr>,
+    /// What each kernel thread of each life left; this life's are the last.
+    lives: Vec<Vec<Track>>,
+    /// The chain number the life's first row takes.
+    first: u64,
+    /// The resource numbers open in this life, each its id.
+    pub(crate) numbers: BTreeMap<u64, [u8; 16]>,
+    /// The threads of each resource opened in this life, by its number:
+    /// group 0's and group 1's. A closed one's stay.
+    pub(crate) places: BTreeMap<u64, [u32; 2]>,
     next_link: u32,
     /// Node's links, each its world link.
-    ends: BTreeMap<u32, u32>,
+    pub(crate) ends: BTreeMap<u32, u32>,
+    /// The resources whose kind 10 a take has given in this life.
+    opened: BTreeSet<u64>,
     /// Node's links given `LinkUp`.
     upped: BTreeSet<u32>,
-    /// Bytes handed out on each link since its last `Sent`.
-    sent: BTreeMap<u32, u64>,
-    queue: VecDeque<In>,
-    woke: bool,
+    pub(crate) woke: bool,
     /// The tick the main thread asked to step at, outside Rust: a
     /// deriver's pause ends then (the deriver's page 6.4, R4b's pick 5).
     due: Option<u32>,
     /// Whether Node woke the main thread for the last turn phase 8 gave.
     turn_woke: bool,
-    /// Bytes of `Past` given in a row.
-    past_run: u64,
     cut_until: u32,
     peers_until: u32,
+    /// The draws made from this server's own stream this seed: which thread
+    /// steps next, and each hand-off's delay (pick 3).
+    pub(crate) draws: u64,
+    /// What a server of several threads keeps beside them.
+    pub(crate) hub: Hub,
+}
+
+impl Srv {
+    /// The Node that holds group `group` of resource `number`.
+    fn holder(&self, number: u64, group: u16) -> Option<&Node> {
+        let t = self.places.get(&number)?[ix(u32::from(group))];
+        self.threads.get(ix(t)).map(|t| &t.node)
+    }
 }
 
 /// One client's side of the world: what it is told, and its links.
@@ -546,6 +656,9 @@ pub struct Counters {
     pub rows_lost: u64,
     pub restores: u64,
     pub backs: u64,
+    /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
+    /// by the form's number (spec/SHELL.md 2.15, as built at HT3, pick 13).
+    pub hands: [u64; 13],
 }
 
 /// Why a line call was refused before it was an input.
@@ -573,12 +686,12 @@ pub struct LogCut {
 #[derive(Debug)]
 pub struct FullWorld {
     cfg: FullConfig,
-    seed: u64,
+    pub(crate) seed: u64,
     now: u32,
-    servers: Vec<Srv>,
+    pub(crate) servers: Vec<Srv>,
     journals: Vec<Journal>,
     /// Under `Inside`, each server's disk: its flushes and its log views.
-    store: Vec<Store>,
+    pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
     /// rows, before the flush lands (spec/SHELL.md 5.1, as built at H4c).
     early_mark: bool,
@@ -591,18 +704,24 @@ pub struct FullWorld {
     /// The world's cuts of logs, by resource and group (the deriver's R4c
     /// pick 4).
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
-    links: BTreeMap<u32, Link>,
+    pub(crate) links: BTreeMap<u32, Link>,
     next_link: u32,
     clients: Vec<Cli>,
-    monitor: Monitor,
+    pub(crate) monitor: Monitor,
     pub counters: Counters,
     dials: Dials,
     /// The rule a plant switches off, if any.
     plant: Option<&'static str>,
-    /// The trap table: for each server, its tape's address, its length
+    /// How a server lays its groups on kernel threads: this seed's, and the
+    /// next one's.
+    pub(crate) setting: Setting,
+    next_setting: Setting,
+    /// The trap table: a row for each of [`TRAP_THREADS`] kernel threads of
+    /// each server ([`trap_row`]), its tape's address, its length
     /// before the step under way, the end of the room kept for that step's
-    /// record, and, since R4, the address of its journal's cell (the
-    /// journal's address and length). Made once; its address never moves.
+    /// record, and, since R4, the address of its server's journal's cell (the
+    /// journal's address and length); zeros for a thread not made. Made
+    /// once; its address never moves.
     trap: Vec<u64>,
     /// `every` for each tape begun from here; `None` records nothing
     /// (`Tape::off`; spec/RECORDER.md 5.1, as built at R4).
@@ -610,6 +729,11 @@ pub struct FullWorld {
     /// Each local reader in log mode (call 3), by its server and sub, for
     /// the `flow` monitor.
     readers: BTreeMap<(u32, u64), Watch>,
+    /// With several threads, each reader the main thread ended, with the
+    /// index its group's copy had applied then: a batch up to it may still
+    /// come up, since a thread applies after its gather, and the main thread
+    /// passes it over (SHAPES 10.3, kind 1).
+    pub(crate) left: BTreeMap<(u32, u64), (Watch, u64)>,
     /// The buffer a take or a read fills: it only grows, and is never
     /// cleared, so a call's room costs nothing until it is filled.
     room: Vec<u8>,
@@ -630,7 +754,7 @@ pub struct FullWorld {
 /// gets must be a later batch of its group's log on its server's disk, and
 /// none skipped when its cursor starts every slot at 0.
 #[derive(Clone, Copy, Debug)]
-struct Watch {
+pub(crate) struct Watch {
     id: [u8; 16],
     group: u16,
     from_zero: bool,
@@ -659,11 +783,14 @@ impl FullWorld {
             clients: Vec::new(),
             monitor: Monitor::default(),
             counters: Counters::default(),
-            dials: cfg.dials(),
+            dials: cfg.dials(Setting::One),
             plant: None,
-            trap: vec![0; ix(TRAP_ROW * MAX_SERVERS)],
+            setting: Setting::One,
+            next_setting: Setting::One,
+            trap: vec![0; ix(TRAP_ROW * TRAP_THREADS * MAX_SERVERS)],
             every: Some(1),
             readers: BTreeMap::new(),
+            left: BTreeMap::new(),
             room: Vec::new(),
             rot: Rot::default(),
             fresh: BTreeMap::new(),
@@ -682,7 +809,7 @@ impl FullWorld {
     /// life of every server, the lives still up among them (CL5).
     #[must_use]
     pub fn flow_peak(&self) -> u64 {
-        let up = self.servers.iter().filter_map(|s| s.node.as_ref()).map(|n| n.flow().counts().peak);
+        let up = self.servers.iter().flat_map(|s| &s.threads).map(|t| t.node.flow().counts().peak);
         up.fold(self.counters.flow_peak, u64::max)
     }
 
@@ -691,7 +818,7 @@ impl FullWorld {
     /// them (the client's page 2.10, "A picture across steps", pick 9).
     #[must_use]
     pub fn flow_waited(&self) -> u64 {
-        let up = self.servers.iter().filter_map(|s| s.node.as_ref()).map(|n| n.flow().counts().waited);
+        let up = self.servers.iter().flat_map(|s| &s.threads).map(|t| t.node.flow().counts().waited);
         up.fold(self.counters.flow_waited, u64::saturating_add)
     }
 
@@ -755,16 +882,53 @@ impl FullWorld {
         self.servers[ix(server)].life_seed
     }
 
-    /// A server's Node, while it is up.
+    /// The Node of a server's kernel thread, while it is up.
     #[must_use]
-    pub fn node(&self, server: u32) -> Option<&Node> {
-        self.servers[ix(server)].node.as_ref()
+    pub fn node(&self, server: u32, thread: u32) -> Option<&Node> {
+        self.servers[ix(server)].threads.get(ix(thread)).map(|t| &t.node)
+    }
+
+    /// How a server lays its groups on kernel threads, in the seeds to come,
+    /// with the configuration's queue cap for it
+    /// (spec/SHELL.md 2.15, as built at HT3, pick 1).
+    pub fn set_threads(&mut self, setting: Setting) {
+        self.next_setting = setting;
+        self.dials.queue_cap = self.cfg.dials(setting).queue_cap;
+    }
+
+    /// This seed's setting.
+    #[must_use]
+    pub const fn setting(&self) -> Setting {
+        self.setting
+    }
+
+    /// How many kernel threads a server's life made.
+    #[must_use]
+    pub fn threads(&self, server: u32, life: u32) -> u32 {
+        crate::num::len32(&self.servers[ix(server)].lives[ix(life - 1)])
+    }
+
+    /// The groups a kernel thread of a life held, in the order they opened.
+    #[must_use]
+    pub fn groups(&self, server: u32, life: u32, thread: u32) -> &[Group] {
+        &self.track(server, life, thread).groups
+    }
+
+    fn track(&self, server: u32, life: u32, thread: u32) -> &Track {
+        &self.servers[ix(server)].lives[ix(life - 1)][ix(thread)]
     }
 
     /// World time at the tick that is running, in milliseconds.
     #[must_use]
     pub fn now_ms(&self) -> u64 {
         START_MS + u64::from(self.now)
+    }
+
+    /// How many answers a client link or a kind 9 item carried with each
+    /// refusal code this seed (spec/SHELL.md 2.15, HT3's pick 13).
+    #[must_use]
+    pub const fn refused(&self) -> &BTreeMap<u8, u64> {
+        &self.monitor.refused
     }
 
     /// The monitors' counts.
@@ -795,14 +959,14 @@ impl FullWorld {
         &self.trap
     }
 
-    /// A life's tape since its last read, which this read moves on.
-    pub fn tape_since(&mut self, server: u32, life: u32) -> &[u8] {
-        let s = &mut self.servers[ix(server)];
+    /// The tape of a life's kernel thread since its last read, which this
+    /// read moves on.
+    pub fn tape_since(&mut self, server: u32, life: u32, thread: u32) -> &[u8] {
         let k = ix(life.checked_sub(1).expect("lives count from 1"));
-        let from = s.read[k];
-        let t = &s.tapes[k].buf;
-        s.read[k] = len64(t);
-        &t[ix64(from)..]
+        let t = &mut self.servers[ix(server)].lives[k][ix(thread)];
+        let from = t.read;
+        t.read = len64(&t.tape.buf);
+        &t.tape.buf[ix64(from)..]
     }
 
     /// The tick a server's main thread asks to step at, outside Rust, or
@@ -828,10 +992,17 @@ impl FullWorld {
         core::mem::swap(&mut self.trap, &mut other.trap);
     }
 
-    /// A life's whole tape.
+    /// The whole tape of a life's kernel thread.
     #[must_use]
-    pub fn tape(&self, server: u32, life: u32) -> &[u8] {
-        &self.servers[ix(server)].tapes[ix(life - 1)].buf
+    pub fn tape(&self, server: u32, life: u32, thread: u32) -> &[u8] {
+        &self.track(server, life, thread).tape.buf
+    }
+
+    /// The tape each kernel thread of each life of a server left, life 1
+    /// first and thread 0 first in it.
+    #[must_use]
+    pub fn trace(&self, server: u32) -> Vec<Vec<&[u8]>> {
+        self.servers[ix(server)].lives.iter().map(|l| l.iter().map(|t| &t.tape.buf[..]).collect()).collect()
     }
 
     /// The journal of a server.
@@ -847,23 +1018,46 @@ impl FullWorld {
         }
     }
 
-    /// A new life of `server`: a new seed, Node and tape.
+    /// A new life of `server`: a new seed, and its first kernel thread,
+    /// which holds every group under `one` and is the front under `group`.
     fn new_life(&mut self, server: u32) {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
-        let seed16;
-        (s.life_seed, seed16) = life_seed_of(self.seed, server, s.life);
-        let members = members(self.cfg.servers);
+        (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
         // Under `Inside` a life starts one past the last row a flush
         // covered: a crash lost the rest (spec/SHELL.md 5.1, as built at
         // H4c).
         let first = self.store[ix(server)].durable() + 1;
-        let d = inside_dials(first);
+        s.first = first;
+        s.lives.push(Vec::new());
+        s.up = true;
+        s.due = None;
+        s.hub = Hub::new();
+        let life = u64::from(s.life);
+        // A life numbers its points from 1: the last life's are gone.
+        self.fresh.retain(|&(at, _), _| at != server);
+        self.journals[ix(server)].segment_at(life, member_id(server), first);
+        for t in 0..TRAP_THREADS {
+            let at = ix(trap_row(server, t));
+            self.trap[at..at + 4].fill(0);
+        }
+        self.new_thread(server);
+    }
+
+    /// The next kernel thread of a server's life: its Node and its tape.
+    /// Gives its number.
+    pub(crate) fn new_thread(&mut self, server: u32) -> u32 {
+        let s = &mut self.servers[ix(server)];
+        let thread = crate::num::len32(&s.threads);
+        assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
+        let (_, seed) = life_seed_of(self.seed, server, s.life);
+        let members = members(self.cfg.servers);
+        let d = inside_dials(s.first, self.setting);
         let consensus = Consensus::Inside(kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d });
-        let opts = NodeOpts {
+        let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member: member_id(server),
-            seed: seed16,
+            seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
             dials: self.dials,
@@ -871,40 +1065,52 @@ impl FullWorld {
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
             consensus,
-            threads: kernel::Threads::One,
-        };
-        let mut node = Node::new(&opts);
+            threads: self.setting.of(thread),
+        });
         // What each step did in its order, for `after-lapse` (spec/SHELL.md
         // 5.1, "Finishing H4c").
         node.keep_done();
-        s.node = Some(node);
-        // A life numbers its points from 1: the last life's are gone.
-        self.fresh.retain(|&(at, _), _| at != server);
+        s.threads.push(Thr {
+            node,
+            out: NodeOut::default(),
+            queue: VecDeque::new(),
+            sent: BTreeMap::new(),
+            past_run: 0,
+            posted: d.first_chain - 1,
+            links: BTreeSet::new(),
+            pinged: BTreeMap::new(),
+        });
         let header = Header { epoch: u64::from(s.life), member: member_id(server) };
-        s.tapes.push(self.every.map_or_else(Tape::off, |every| Tape::new(&header, every)));
-        self.journals[ix(server)].segment_at(u64::from(s.life), member_id(server), first);
-        s.read.push(0);
-        s.up = true;
-        s.due = None;
-        // The trap table names the new life's tape at once, with no step
+        let tape = self.every.map_or_else(Tape::off, |every| Tape::new(&header, every));
+        // The trap table names the thread's tape at once, with no step
         // under way: an empty room, so a trap before its first step reads
         // none of the old life's tape as this one's.
-        let t = &s.tapes.last().expect("pushed above").buf;
-        let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
-        let at = ix(TRAP_ROW * server);
+        let (ptr, len) = (crate::num::addr(tape.buf.as_ptr()), len64(&tape.buf));
+        let at = ix(trap_row(server, thread));
         let cell = self.journals[ix(server)].cell();
         self.trap[at..at + 4].copy_from_slice(&[ptr, len, len, cell]);
+        let track = Track { tape, read: 0, groups: Vec::new(), first: d.first_chain, chains: Vec::new() };
+        s.lives.last_mut().expect("a life has its threads").push(track);
+        thread
     }
 
     // ---- Node's steps ----
 
     /// One Node step on an input, its record kept in room made first, then
     /// its monitors, then what it handed out.
-    fn node_step(&mut self, server: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
+    pub(crate) fn node_step(&mut self, server: u32, thread: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
         self.arm();
-        self.told(server, &input);
+        self.told(server, thread, &input);
         let kind = kind_of(&input);
         let seen = seen(&input);
+        if let NodeIn::Hand(h) = &input {
+            self.counters.hands[ix(u32::from(h.form()))] += 1;
+            match h {
+                wire::tape::Hand::Open { .. } => self.opens(server, thread),
+                wire::tape::Hand::Dropped { link, sub } => self.drops(server, thread, *link, *sub),
+                _ => {}
+            }
+        }
         let roles: BTreeMap<u32, Role> = {
             let s = &self.servers[ix(server)];
             s.ends
@@ -917,30 +1123,32 @@ impl FullWorld {
         // Under `Inside`, a member frame's bytes, for the `journal`
         // monitor's check of its pointer form after the step (R12).
         let member_frame = match &input {
-            NodeIn::Frame { link, bytes } if roles.get(link) == Some(&Role::Member) => Some(bytes.to_vec()),
+            NodeIn::Frame { link, bytes } | NodeIn::Part { link, bytes, .. }
+                if roles.get(link) == Some(&Role::Member) =>
+            {
+                Some(bytes.to_vec())
+            }
             _ => None,
         };
-        let Srv { node, tapes, out: nout, queue, .. } = &mut self.servers[ix(server)];
+        let Srv { threads, lives, .. } = &mut self.servers[ix(server)];
+        let Thr { node, out: nout, queue, .. } = &mut threads[ix(thread)];
         let waiting = !queue.is_empty();
-        let tape = tapes.last_mut().expect("a life has a tape");
+        let tape = &mut lives.last_mut().expect("a server up has a life")[ix(thread)].tape;
         let len = len64(&tape.buf);
         tape.buf.reserve(ix64(room));
         for b in tape.buf.spare_capacity_mut().iter_mut().take(ix64(room)) {
             b.write(0);
         }
-        let at = ix(TRAP_ROW * server);
+        let at = ix(trap_row(server, thread));
         self.trap[at] = crate::num::addr(tape.buf.as_ptr());
         self.trap[at + 1] = len;
         self.trap[at + 2] = len + room;
-        let node = node.as_mut().expect("a server up has a Node");
         nout.clear();
         node.step(input, tape, nout);
-        if nout.wake {
-            self.monitor.woke(server, out.now);
-        }
         assert!(
             crate::num::addr(tape.buf.as_ptr()) == self.trap[at] && len64(&tape.buf) <= len + room,
-            "monitor: world: server {server}'s tape outgrew the room kept for a step of kind {kind}: {} bytes past {room}",
+            "monitor: world: server {server} thread {thread}'s tape outgrew the room kept for a step of kind {kind}: {} \
+             bytes past {room}",
             len64(&tape.buf) - len
         );
         // The step is done, so no step is under way: the row names the
@@ -954,13 +1162,19 @@ impl FullWorld {
         self.counters.node_steps += 1;
         out.trace.u8(T_NODE);
         out.trace.varint(u64::from(server));
+        if self.setting != Setting::One {
+            out.trace.varint(u64::from(thread));
+        }
         out.trace.u8(kind);
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
-        self.monitor.step(server, &seen, waiting, nout, node, &role);
-        self.handed(server, out);
+        self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
+        if self.setting != Setting::One {
+            self.stepped(server, thread, &seen, &role);
+        }
+        self.handed(server, thread, out);
         if let Some(f) = member_frame {
-            self.pointed(server, len, &f);
+            self.pointed(server, thread, len, &f);
         }
     }
 
@@ -971,26 +1185,41 @@ impl FullWorld {
     /// entry it stands for, and the frame put back from them is the frame
     /// Node took. Each row it names was handed to Node by an input, so the
     /// fault seed's rot never takes it (5.1, "The fault seed under
-    /// `Inside`", as narrowed at step 2's check).
-    fn pointed(&mut self, server: u32, at: u64, frame: &[u8]) {
-        let tape = self.servers[ix(server)].tapes.last().expect("a life has a tape");
-        let mut r = wire::num::Reader::new(&tape.buf[ix64(at)..]);
-        let Ok(Event::Pointed { rows, frame: left, .. }) = r.tape_event() else { return };
+    /// `Inside`", as narrowed at step 2's check). The rows are the
+    /// thread's own, and of a frame taken in part it names only the rows of
+    /// the messages on its list (spec/SHELL.md 2.15, as built at HT2, pick
+    /// 7).
+    fn pointed(&mut self, server: u32, thread: u32, at: u64, frame: &[u8]) {
+        let track = &self.servers[ix(server)].lives.last().expect("a server up has a life")[ix(thread)];
+        let mut r = wire::num::Reader::new(&track.tape.buf[ix64(at)..]);
+        let (list, rows, left) = match r.tape_event() {
+            Ok(Event::Pointed { rows, frame, .. }) => (None, rows, frame),
+            Ok(Event::PartPointed { list, rows, frame, .. }) => (Some(list), rows, frame),
+            _ => return,
+        };
         self.monitor.counts.pointers += 1;
-        for c in wire::tape::chains(rows) {
+        let named: Vec<u64> = wire::tape::chains(rows).map(|own| track.chain(own).unwrap_or(0)).collect();
+        for &c in &named {
             self.rot.read(server, c);
         }
         let journal = &self.journals[ix(server)];
         let mut whole = Vec::new();
-        let put = wire::tape::put_back(left, rows, |c| journal.batch(c), &mut whole);
+        let batch = |own: u64| journal.batch(track.chain(own)?);
+        let put = match list {
+            None => wire::tape::put_back(left, rows, batch, &mut whole),
+            Some(l) => wire::tape::put_back_listed(left, l, rows, batch, &mut whole),
+        };
         assert!(
             put.is_ok() && whole == frame,
             "monitor: journal: server {server}: a frame in its pointer form does not put back whole from the rows its \
              list names ({put:?})"
         );
         let f = frame::read(frame, frame::CAP).expect("a frame in its pointer form read whole");
-        let mut chains = wire::tape::chains(rows);
-        for m in f.messages().filter(|m| m.verb == frame::APPEND) {
+        let mut chains = named.into_iter();
+        let taken: Option<BTreeSet<u64>> = list.map(|l| wire::tape::rising(l).collect());
+        let mine = |place: u64| taken.as_ref().is_none_or(|t| t.contains(&place));
+        let listed = (0u64..).zip(f.messages()).filter(|(place, _)| mine(*place)).map(|(_, m)| m);
+        for m in listed.filter(|m| m.verb == frame::APPEND) {
             let Ok(wire::raft::Raft::Append(a)) = wire::raft::read(m.verb, m.flags, m.body, wire::raft::MOST) else {
                 continue;
             };
@@ -1013,49 +1242,70 @@ impl FullWorld {
         }
     }
 
-    /// What a step handed out: frames, closes, proposals, the wake.
-    fn handed(&mut self, server: u32, out: &mut Out<'_, Msg>) {
-        let s = &mut self.servers[ix(server)];
-        let mut o = core::mem::take(&mut s.out);
+    /// What a step handed out: the wake, its frames, its closes, its rows
+    /// and, under `group`, its hand-offs.
+    fn handed(&mut self, server: u32, thread: u32, out: &mut Out<'_, Msg>) {
+        let mut o = core::mem::take(&mut self.servers[ix(server)].threads[ix(thread)].out);
         if o.wake {
-            s.woke = true;
+            self.thread_woke(server, thread, out.now);
         }
         for (nl, f) in o.frames.drain(..) {
             let s = &mut self.servers[ix(server)];
             let Some(&wl) = s.ends.get(&nl) else { continue };
-            *s.sent.entry(nl).or_insert(0) += len64(&f);
+            *s.threads[ix(thread)].sent.entry(nl).or_insert(0) += len64(&f);
             self.send_item(wl, server, Item::Frame(f), out);
         }
         for (nl, _) in o.closed.drain(..) {
-            let s = &mut self.servers[ix(server)];
-            s.upped.remove(&nl);
-            s.sent.remove(&nl);
-            if let Some(wl) = s.ends.remove(&nl) {
-                self.send_item(wl, server, Item::Fin, out);
-                // This end is gone; the link stays until the other end
-                // takes the frames and the end.
-                if let Some(l) = self.links.get_mut(&wl) {
-                    let d = if l.ends[0].endpoint() == server { 0 } else { 1 };
-                    l.gone[d] = true;
-                }
-            }
+            self.close_end(server, nl, Some(thread), out);
         }
-        self.disk_out(server, &mut o, out);
-        self.watch_copies(server, &o);
-        self.servers[ix(server)].out = o;
+        self.disk_out(server, thread, &mut o, out);
+        self.watch_copies(server, thread, &o);
+        for (to, body) in o.hands.drain(..) {
+            self.hand_off(server, thread, to, body, out);
+        }
+        self.servers[ix(server)].threads[ix(thread)].out = o;
     }
 
-    /// Under `Inside`, the monitors that read Node's copies after a step
-    /// and the world's write of its rows (`raft`, `after-lapse`).
-    fn watch_copies(&mut self, server: u32, o: &NodeOut) {
-        let views = self.views(server);
-        let done = self.servers[ix(server)].node.as_mut().map(Node::take_done).unwrap_or_default();
+    /// A server closes its end of link `nl`: a Node's close, `by` its
+    /// thread, or the routing's. The other threads that hold the link are
+    /// told it is down.
+    pub(crate) fn close_end(&mut self, server: u32, nl: u32, by: Option<u32>, out: &mut Out<'_, Msg>) {
+        let s = &mut self.servers[ix(server)];
+        s.upped.remove(&nl);
+        for t in &mut s.threads {
+            t.sent.remove(&nl);
+        }
+        let Some(wl) = s.ends.remove(&nl) else { return };
+        self.send_item(wl, server, Item::Fin, out);
+        // This end is gone; the link stays until the other end takes the
+        // frames and the end.
+        if let Some(l) = self.links.get_mut(&wl) {
+            let d = if l.ends[0].endpoint() == server { 0 } else { 1 };
+            l.gone[d] = true;
+        }
+        self.link_gone(server, nl, by);
+    }
+
+    /// Under `Inside`, the monitors that read a thread's copies after its
+    /// step and the world's write of its rows (`raft`, `after-lapse`).
+    fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
+        let views = self.views(server, Some(thread));
+        let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
         let (store, journal) = (&self.store[ix(server)], &self.journals[ix(server)]);
         let entry = |(id, group): ([u8; 16], u16), index: u64| {
             let &(term, chain) = store.written.get(&(id, group))?.entries.get(&index)?;
             Some((term, journal.batch(chain)?))
         };
-        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done) {
+        // How far each copy really applied: a `#sessions` thread keeps a
+        // lapse's entry unapplied through its first phase, and one that is
+        // gone applies nothing more.
+        let s = &self.servers[ix(server)];
+        let real = |(id, group): ([u8; 16], u16)| -> u64 {
+            let number = s.numbers.iter().find(|n| *n.1 == id).map(|n| *n.0);
+            let held = number.and_then(|n| s.holder(n, group)?.group(n, group));
+            held.map_or(0, |(g, _)| g.applied())
+        };
+        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done, &real) {
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
@@ -1081,15 +1331,17 @@ impl FullWorld {
         );
     }
 
-    /// Under `Inside`, Node's view of each copy up on `server`, by
-    /// resource number and group.
-    fn views(&self, server: u32) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
+    /// Under `Inside`, the view of each copy up on `server`, on `thread`
+    /// alone when it names one, by resource number and group.
+    fn views(&self, server: u32, thread: Option<u32>) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
         let s = &self.servers[ix(server)];
-        let Some(node) = s.node.as_ref() else { return Vec::new() };
         let mut views = Vec::new();
         for (&number, &id) in &s.numbers {
-            for g in 0..2u16 {
-                if let Some(c) = node.copy(number, g) {
+            for (g, t) in (0u16..).zip(s.places.get(&number).copied().unwrap_or_default()) {
+                if thread.is_some_and(|only| only != t) {
+                    continue;
+                }
+                if let Some(c) = s.threads.get(ix(t)).and_then(|t| t.node.copy(number, g)) {
                     views.push(((id, g), c));
                 }
             }
@@ -1102,29 +1354,58 @@ impl FullWorld {
     /// What a step handed the disk (spec/SHELL.md 5.1, as built at H4c):
     /// its rows written into the life's segment, a flush asked, its
     /// read-backs answered from the rows written, and its restores waiting
-    /// for the mark; each answer into the queue after the step.
-    fn disk_out(&mut self, server: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
+    /// for the mark; each answer into its thread's queue after the step.
+    fn disk_out(&mut self, server: u32, thread: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
         let k = ix(server);
-        for row in &o.rows {
-            // The journal gives the chain number; the world runs `one`
-            // alone until HT3, where a Node's own numbers are its chain
-            // numbers (spec/SHELL.md 2.15, as built at HT2, pick 9).
-            let chain = self.journals[k].put_node_row(row);
-            assert_eq!(chain, row.chain, "full: under one a Node's own row number is its chain number");
+        let first = self.servers[k].first;
+        let track = &mut self.servers[k].lives.last_mut().expect("a server up has a life")[ix(thread)];
+        for row in &mut o.rows {
+            // The journal gives the chain number; the thread's own rows
+            // count from its first (spec/SHELL.md 2.15, as built at HT2,
+            // picks 1 and 9; under `one` the two are the same).
+            let own = track.first + len64(&track.chains);
+            assert!(
+                row.chain == own,
+                "monitor: journal: server {server} thread {thread} handed its row {} where its next is {own}",
+                row.chain
+            );
+            row.chain = self.journals[k].put_node_row(row);
+            assert!(
+                self.setting != Setting::One || row.chain == own,
+                "full: under one a Node's own row number is its chain number"
+            );
+            track.chains.push(row.chain);
         }
         self.store[k].wrote(&o.rows);
         for r in o.restores.drain(..) {
-            self.store[k].restore(r);
+            // The chain number the mark must reach: the own row's named,
+            // or the last row the lives before left, for own row 0. A
+            // thread that holds other resources' groups names how many
+            // rows the group itself wrote, and the mark must reach the last
+            // row the thread wrote (spec/SHARED.md pick 9).
+            let upto = if let Setting::Shared(_) = self.setting {
+                let of = Group { resource: r.resource, group: r.group.unwrap_or(u16::MAX) };
+                let its = |c: &&u64| self.journals[k].node_row(**c).is_some_and(|row| row.group == of);
+                let wrote = track.chains.iter().filter(its).fold(0, |n, _| n + 1);
+                if r.last == wrote {
+                    track.chains.last().copied().unwrap_or(first - 1)
+                } else {
+                    u64::MAX
+                }
+            } else if r.last < track.first {
+                first - 1
+            } else {
+                track.chain(r.last).unwrap_or(u64::MAX)
+            };
+            assert!(upto < u64::MAX, "monitor: journal: server {server} thread {thread} asks a restore past its rows");
+            self.store[k].restore(thread, upto, r);
         }
         if o.flush || self.store[k].owed() {
             self.start_flush(server, out);
         }
         // `durable`'s plant: the mark as the rows are written.
         if o.flush && self.early_mark {
-            let last = self.store[k].last();
-            if let Some(chain) = self.store[k].post(last) {
-                self.servers[k].queue.push_back(In::Durable { chain });
-            }
+            self.post(server, thread, self.store[k].last());
         }
         for b in o.backs.drain(..) {
             let Some(entries) = self.store[k].back(&b, &self.journals[k]) else { continue };
@@ -1137,9 +1418,21 @@ impl FullWorld {
             for e in &entries {
                 self.rot.read(server, e.3);
             }
-            self.servers[k].queue.push_back(In::Back { group: b.group, entries });
+            self.servers[k].threads[ix(thread)].queue.push_back(In::Back { group: b.group, entries });
         }
         self.serve_restores(server, out);
+    }
+
+    /// A thread's own mark, for a flush that covers the rows to chain
+    /// number `covers`, if it rose since the last one it was given.
+    fn post(&mut self, server: u32, thread: u32, covers: u64) {
+        let s = &mut self.servers[ix(server)];
+        let own = s.lives.last().expect("a server up has a life")[ix(thread)].through(covers);
+        let t = &mut s.threads[ix(thread)];
+        if own > t.posted {
+            t.posted = own;
+            t.queue.push_back(In::Durable { own });
+        }
     }
 
     /// A flush asked: one starts, its ticks drawn, when none is under way;
@@ -1157,16 +1450,17 @@ impl FullWorld {
     }
 
     /// At a server's tick, before its `Tick`: the flush under way lands if
-    /// its time has come, Node is given the mark, a flush asked meanwhile
-    /// starts, and the restores the mark now covers are answered.
+    /// its time has come, each thread with rows it covers is given its own
+    /// mark, a flush asked meanwhile starts, and the restores the mark now
+    /// covers are answered.
     fn land(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         let Some(covers) = self.store[k].land(self.now, &self.journals[k]) else { return };
         out.trace.u8(T_LANDED);
         out.trace.varint(u64::from(server));
         out.trace.varint(covers);
-        if let Some(chain) = self.store[k].post(covers) {
-            self.servers[k].queue.push_back(In::Durable { chain });
+        for t in self.drawn_order(server) {
+            self.post(server, t, covers);
         }
         if self.store[k].again() || self.store[k].owed() {
             self.start_flush(server, out);
@@ -1176,27 +1470,38 @@ impl FullWorld {
 
     /// The restores the durable mark covers, answered as `io`'s reader
     /// answers them: every row from chain 1 to the restore's last, in kind
-    /// 6's pieces, into the queue.
+    /// 6's pieces, into its thread's queue. One that names its group (under
+    /// `group`) is given that group's rows alone, in pieces that tile the
+    /// chain numbers (as built at HT2, pick 5).
     fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         let k = ix(server);
-        for r in self.store[k].ready() {
+        for (thread, upto, r) in self.store[k].ready() {
+            let mine =
+                |row: &kernel::Row| r.group.is_none_or(|group| row.group == Group { resource: r.resource, group });
+            let read = |j: &Journal| -> Vec<kernel::Row> {
+                let rows = j.rows_to(upto).expect("full: a restore's rows are all in the journal");
+                rows.into_iter().filter(mine).collect()
+            };
             // The fault seed's rot under `Inside`: the first batch a
             // restore applies goes bad as the disk reads it.
             if self.rot.armed(server) {
-                let rows = self.journals[k].rows_to(r.last).expect("full: a restore's rows are all in the journal");
+                let rows = read(&self.journals[k]);
                 let chain = first_applied(&rows, r.resource, |c| self.rot.unread(c));
                 let _ = self.rot.restore(server, chain, &mut self.journals[k]);
-                self.rot.read_to(server, r.last);
+                match r.group {
+                    None => self.rot.read_to(server, upto),
+                    Some(_) => rows.iter().for_each(|row| self.rot.read(server, row.chain)),
+                }
             }
-            let rows = self.journals[k].rows_to(r.last).expect("full: a restore's rows are all in the journal");
-            let ps = pieces(rows, PIECE);
+            let rows = read(&self.journals[k]);
+            let ps = if r.group.is_none() { pieces(rows, PIECE) } else { spread(rows, PIECE, 1, upto) };
             out.trace.u8(T_RESTORE);
             out.trace.varint(u64::from(server));
-            out.trace.varint(r.last);
+            out.trace.varint(upto);
             out.trace.varint(len64(&ps));
             self.counters.restores += 1;
             for p in ps {
-                self.servers[k].queue.push_back(In::Boot(p));
+                self.servers[k].threads[ix(thread)].queue.push_back(In::Boot(p));
             }
         }
     }
@@ -1224,60 +1529,107 @@ impl FullWorld {
     /// Each copy up on `server`, in the order started: its group, the last
     /// index it was given to apply, and whether it leads.
     fn copies_of(&self, server: u32) -> Vec<(([u8; 16], u16), u64, bool)> {
-        self.views(server).into_iter().map(|(g, c)| (g, c.applied, c.leads)).collect()
+        self.views(server, None).into_iter().map(|(g, c)| (g, c.applied, c.leads)).collect()
     }
 
-    /// Steps the server's Node through its queue and the log feed until
-    /// both are empty.
+    /// Steps the server's Nodes through their queues and their log feeds
+    /// until all are empty: while several threads have work, one of them is
+    /// drawn and steps once (spec/SHELL.md 2.15, as built at HT3, pick 3).
     fn pump(&mut self, server: u32, out: &mut Out<'_, Msg>) {
-        loop {
-            let s = &self.servers[ix(server)];
-            if !s.up || s.node.is_none() {
-                return;
-            }
-            let feed = if s.queue.is_empty() || s.past_run < self.dials.past_cap {
-                self.feed(server)
-            } else {
-                // The inputs waiting go first; count it when a feed waits too.
-                if self.feed(server).is_some() {
-                    self.counters.paced += 1;
-                }
-                None
-            };
-            let next = match feed {
-                Some(i) => {
-                    if let In::Past { batch, .. } = &i {
-                        self.servers[ix(server)].past_run += len64(batch);
-                        let mut keys = wire::value::Keys::default();
-                        let orders = resource_id(PROJECT, "orders");
-                        if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
-                            self.counters.pasts += 1;
-                        }
-                    }
-                    self.counters.feeds += 1;
-                    i
-                }
-                None => {
-                    let s = &mut self.servers[ix(server)];
-                    match s.queue.pop_front() {
-                        Some(i) => {
-                            s.past_run = 0;
-                            i
-                        }
-                        None => return,
-                    }
-                }
-            };
-            self.step_in(server, next, out);
+        while let Some(thread) = self.next_thread(server, &[]) {
+            self.step_next(server, thread, out);
+        }
+        self.all_read(server);
+    }
+
+    /// The pump after something came to a server or its line was called:
+    /// with several threads, in half the draws they are left behind, what
+    /// waits for them to be read later, by the server's next tick at the
+    /// latest (spec/SHELL.md 2.15, as built at HT3, after its review, 3).
+    fn pump_or_not(&mut self, server: u32, out: &mut Out<'_, Msg>) {
+        if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
+            self.pump(server, out);
         }
     }
 
-    /// What the log feed gives next, if anything (server/DESIGN.md 2.11):
-    /// a `LogFrom` owed, or the next entry below a feed's end.
-    fn feed(&self, server: u32) -> Option<In> {
+    /// While a take gathers: the server's threads run on, three draws in
+    /// four for each step. One of `asked`, whose gather it has not stepped
+    /// yet, steps what is on its returns alone, which it reads before its
+    /// line; any other whatever waits for it. A flush whose time has come
+    /// and that its tick left lands first.
+    pub(crate) fn run_on(&mut self, server: u32, asked: &[u32], out: &mut Out<'_, Msg>) {
+        self.land(server, out);
+        while !self.draw(server).is_multiple_of(4) {
+            let Some(thread) = self.next_thread(server, asked) else { return };
+            self.step_next(server, thread, out);
+        }
+    }
+
+    /// The next thing that waits for a thread, or its log feed's next,
+    /// stepped. With several threads, what is on its returns first.
+    fn step_next(&mut self, server: u32, thread: u32, out: &mut Out<'_, Msg>) {
+        let t = &self.servers[ix(server)].threads[ix(thread)];
+        let first = if self.setting == Setting::One { None } else { t.queue.iter().position(In::returned) };
+        let feed = if first.is_some() {
+            None
+        } else if t.queue.is_empty() || t.past_run < self.dials.past_cap {
+            self.feed(server, thread)
+        } else {
+            // The inputs waiting go first; count it when a feed waits too.
+            if self.feed(server, thread).is_some() {
+                self.counters.paced += 1;
+            }
+            None
+        };
+        let t = &mut self.servers[ix(server)].threads[ix(thread)];
+        let next = match feed {
+            Some(i) => {
+                if let In::Past { batch, .. } = &i {
+                    t.past_run += len64(batch);
+                    let mut keys = wire::value::Keys::default();
+                    let orders = resource_id(PROJECT, "orders");
+                    if wire::batch::read(batch, &mut keys).is_ok_and(|b| b.head().resource == orders) {
+                        self.counters.pasts += 1;
+                    }
+                }
+                self.counters.feeds += 1;
+                i
+            }
+            None => {
+                let i = t.queue.remove(first.unwrap_or(0)).expect("a thread drawn has an input or a feed");
+                t.past_run = 0;
+                i
+            }
+        };
+        self.step_in(server, thread, next, out);
+    }
+
+    /// The thread of a server that steps next: the one with an input or a
+    /// log feed waiting, drawn when there are several; none when none has.
+    /// One of `asked` counts only for what is on its returns.
+    fn next_thread(&mut self, server: u32, asked: &[u32]) -> Option<u32> {
         let s = &self.servers[ix(server)];
-        let node = s.node.as_ref()?;
-        for f in node.feeds() {
+        let feeds = |t: &Thr| t.node.feeds().any(|f| f.owed || f.next.is_some_and(|n| n < f.to));
+        let ready = |t: &&(u32, &Thr)| {
+            if asked.contains(&t.0) {
+                t.1.queue.iter().any(In::returned)
+            } else {
+                !t.1.queue.is_empty() || feeds(t.1)
+            }
+        };
+        let with: Vec<u32> = (0u32..).zip(&s.threads).filter(|t| ready(&t)).map(|t| t.0).collect();
+        match with[..] {
+            [] => None,
+            [one] => Some(one),
+            _ => Some(with[ix64(self.draw(server) % len64(&with))]),
+        }
+    }
+
+    /// What a thread's log feed gives next, if anything (server/DESIGN.md
+    /// 2.11): a `LogFrom` owed, or the next entry below a feed's end.
+    fn feed(&self, server: u32, thread: u32) -> Option<In> {
+        let s = &self.servers[ix(server)];
+        for f in s.threads[ix(thread)].node.feeds() {
             if f.owed {
                 // The world's cut of the group's log, if any (the deriver's R4c pick 4).
                 let (first, cut) = s
@@ -1298,53 +1650,51 @@ impl FullWorld {
         None
     }
 
-    /// One queued input as Node's.
-    fn step_in(&mut self, server: u32, i: In, out: &mut Out<'_, Msg>) {
-        match i {
-            In::LinkUp { link, hello } => {
-                self.node_step(server, NodeIn::LinkUp { link, hello: &hello }, room_for(len64(&hello)), out);
+    /// One queued input as its thread's Node's.
+    fn step_in(&mut self, server: u32, thread: u32, i: In, out: &mut Out<'_, Msg>) {
+        let (input, room) = match &i {
+            In::LinkUp { link, hello } => (NodeIn::LinkUp { link: *link, hello }, room_for(len64(hello))),
+            In::LinkDown { link } => (NodeIn::LinkDown { link: *link }, 64),
+            In::Frame { link, bytes } => (NodeIn::Frame { link: *link, bytes }, room_for(len64(bytes))),
+            In::Part { link, list, bytes } => {
+                (NodeIn::Part { link: *link, list, bytes }, room_for(len64(bytes) + len64(list)))
             }
-            In::LinkDown { link } => self.node_step(server, NodeIn::LinkDown { link }, 64, out),
-            In::Frame { link, bytes } => {
-                self.node_step(server, NodeIn::Frame { link, bytes: &bytes }, room_for(len64(&bytes)), out);
-            }
+            In::Hand(body) => (NodeIn::Hand(threads::hand(body)), room_for(len64(body))),
             In::LogFrom { link, sub, first, cut } => {
                 // A cut's positions go on the tape with it: a slot and a sequence each.
                 let room = 64 + 16 * u64::try_from(cut.len()).expect("a count fits 64 bits");
-                let read = LogRead::From { first, cut: &cut };
-                self.node_step(server, NodeIn::Log { link, sub, read }, room, out);
+                (NodeIn::Log { link: *link, sub: *sub, read: LogRead::From { first: *first, cut } }, room)
             }
             In::Past { link, sub, index, batch, chain } => {
-                if chain != 0 {
-                    self.rot.read(server, chain);
+                if *chain != 0 {
+                    self.rot.read(server, *chain);
                 }
-                let read = LogRead::Past { index, batch: &batch, chain };
-                self.node_step(server, NodeIn::Log { link, sub, read }, 64 + len64(&batch), out);
+                let read = LogRead::Past { index: *index, batch, chain: *chain };
+                (NodeIn::Log { link: *link, sub: *sub, read }, 64 + len64(batch))
             }
-            In::Durable { chain } => self.node_step(server, NodeIn::Durable { chain }, 64, out),
+            In::Durable { own } => (NodeIn::Durable { chain: *own }, 64),
             In::Back { group, entries } => {
                 let es: Vec<Entry<'_>> = entries.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
                 let chains: Vec<u64> = entries.iter().map(|e| e.3).collect();
                 let first = entries[0].0;
                 // The chain numbers go on the tape, each at most 10 bytes.
                 let room = 128 + 10 * len64(&chains);
-                self.node_step(server, NodeIn::Back { group, first, entries: &es, chains: &chains }, room, out);
+                let input = NodeIn::Back { group: *group, first, entries: &es, chains: &chains };
+                return self.node_step(server, thread, input, room, out);
             }
-            In::Boot(p) => {
-                let input = NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows };
-                self.node_step(server, input, 128, out);
-            }
-        }
+            In::Boot(p) => (NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows }, 128),
+        };
+        self.node_step(server, thread, input, room, out);
     }
 
     /// The `journal` monitor, on the input Node is about to take, as it
     /// takes it (server/DESIGN.md 2.1 and 5.2; at S4a's recheck fixes):
     /// each journal pointer of a `Past`, its group read from Node's own
     /// feed of that reader.
-    fn told(&mut self, server: u32, input: &NodeIn<'_>) {
+    fn told(&mut self, server: u32, thread: u32, input: &NodeIn<'_>) {
         if let NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain } } = input {
             let s = &self.servers[ix(server)];
-            let feed = s.node.as_ref().and_then(|n| n.feeds().find(|f| f.link == *link && f.sub == *sub));
+            let feed = s.threads[ix(thread)].node.feeds().find(|f| f.link == *link && f.sub == *sub);
             let f = feed.unwrap_or_else(|| {
                 panic!("monitor: journal: server {server}: a log read for reader {sub} on link {link}, which Node feeds no log")
             });
@@ -1418,14 +1768,7 @@ impl FullWorld {
                 continue;
             }
             match e {
-                EndAt::Server { server, link: Some(nl) } => {
-                    let s = &mut self.servers[ix(server)];
-                    s.ends.remove(&nl);
-                    s.sent.remove(&nl);
-                    if s.upped.remove(&nl) {
-                        s.queue.push_back(In::LinkDown { link: nl });
-                    }
-                }
+                EndAt::Server { server, link: Some(nl) } => self.end_gone(server, nl),
                 EndAt::Server { link: None, .. } => {}
                 EndAt::Client { client, link } => {
                     let c = &mut self.clients[ix(client - self.cfg.servers)];
@@ -1435,6 +1778,19 @@ impl FullWorld {
                     }
                 }
             }
+        }
+    }
+
+    /// The other end of a server's link `nl` is gone: its threads are told
+    /// it is down, when they were told it was up.
+    fn end_gone(&mut self, server: u32, nl: u32) {
+        let s = &mut self.servers[ix(server)];
+        s.ends.remove(&nl);
+        for t in &mut s.threads {
+            t.sent.remove(&nl);
+        }
+        if s.upped.remove(&nl) {
+            self.hear(server, nl, Heard::Down);
         }
     }
 
@@ -1478,12 +1834,7 @@ impl FullWorld {
         match (end, item) {
             (EndAt::Server { server, link: Some(nl) }, Item::Fin) => {
                 self.links.remove(&wl);
-                let s = &mut self.servers[ix(server)];
-                s.ends.remove(&nl);
-                s.sent.remove(&nl);
-                if s.upped.remove(&nl) {
-                    s.queue.push_back(In::LinkDown { link: nl });
-                }
+                self.end_gone(server, nl);
             }
             (EndAt::Client { client, link }, Item::Fin) => {
                 self.links.remove(&wl);
@@ -1498,20 +1849,17 @@ impl FullWorld {
                         self.break_link(wl);
                         return;
                     };
-                    let s = &mut self.servers[ix(server)];
-                    s.upped.insert(nl);
-                    s.queue.push_back(In::LinkUp { link: nl, hello });
-                    if let Some(rest) = rest {
-                        s.queue.push_back(In::Frame { link: nl, bytes: rest });
-                    }
+                    self.servers[ix(server)].upped.insert(nl);
+                    self.hear(server, nl, Heard::Up(hello));
                     if r == 0 {
                         // The dialer's own `HELLO` goes back.
-                        let mut f = Vec::new();
-                        s.node.as_ref().expect("a server up has a Node").hello(nl, &mut f);
-                        self.send_item(wl, server, Item::Frame(f), out);
+                        self.say_hello(server, nl, wl, out);
+                    }
+                    if let Some(rest) = rest {
+                        self.hear_frame(server, nl, rest, out);
                     }
                 } else {
-                    self.servers[ix(server)].queue.push_back(In::Frame { link: nl, bytes });
+                    self.hear_frame(server, nl, bytes, out);
                 }
             }
             (EndAt::Client { client, link }, Item::Frame(bytes)) => {
@@ -1572,6 +1920,13 @@ impl FullWorld {
         }
     }
 
+    /// One thread's `Tick` at the tick that is running.
+    pub(crate) fn tick_node(&mut self, server: u32, thread: u32, out: &mut Out<'_, Msg>) {
+        let ms = u64::from(out.now);
+        let tick = NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: START_MS + ms };
+        self.node_step(server, thread, tick, 64, out);
+    }
+
     fn is_cut(&self, server: u32) -> bool {
         let s = &self.servers[ix(server)];
         s.cut_until > self.now || s.peers_until > self.now
@@ -1597,8 +1952,14 @@ impl FullWorld {
         s.next_link += 1;
         l.ends[1] = EndAt::Server { server, link: Some(nl) };
         s.ends.insert(nl, wl);
+        self.say_hello(server, nl, wl, out);
+    }
+
+    /// A server's own `HELLO` on its link `nl`, from the life's seed: the
+    /// first thread's Node writes it.
+    fn say_hello(&mut self, server: u32, nl: u32, wl: u32, out: &mut Out<'_, Msg>) {
         let mut f = Vec::new();
-        s.node.as_ref().expect("a server up has a Node").hello(nl, &mut f);
+        self.servers[ix(server)].threads[0].node.hello(nl, &mut f);
         self.send_item(wl, server, Item::Frame(f), out);
     }
 
@@ -1627,37 +1988,52 @@ impl FullWorld {
         if !r.is_done() {
             return Err(Refusal::Bytes(String::from("bytes after the event")));
         }
-        self.pump(server, out);
+        // A thread reads its line queue before its links, so under several a
+        // call finds them with whatever still waits.
+        if self.setting == Setting::One {
+            self.pump(server, out);
+        }
         self.counters.calls += 1;
-        // The room grows to the largest asked and is never zeroed: Node
-        // writes each byte it fills, and only those are copied out.
-        let mut fill = core::mem::take(&mut self.room);
-        let call = match e {
-            Event::HandIn(b) => LineCall::HandIn(b),
-            Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
-            Event::Sub { link, message } => LineCall::Sub { link, message },
-            Event::Health { room } => LineCall::Health(grown(&mut fill, room)),
-            Event::Drain { room } => LineCall::Drain { room },
-            Event::Read { resource, room, form, operands } => {
-                LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
-            }
-            Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
-            Event::Open { name, options } => LineCall::Open { name, options },
-            Event::Close { resource } => LineCall::Close { resource },
-            Event::Fresh { resource } => LineCall::Fresh { resource },
-            _ => return Err(Refusal::Bytes(String::from("not a line call"))),
-        };
-        let fresh = if let LineCall::Fresh { resource } = &call { Some(self.commits(server, *resource)) } else { None };
-        let opened = if let LineCall::Open { name, .. } = &call { Some(String::from(*name)) } else { None };
-        let closed = if let LineCall::Close { resource } = &call { Some(*resource) } else { None };
-        let local = if let LineCall::Sub { message, .. } = &call { Some(message.to_vec()) } else { None };
-        let took = matches!(call, LineCall::Take(_));
-        let filled = matches!(call, LineCall::Take(_) | LineCall::Read { .. } | LineCall::Health(_));
+        let fresh = if let Event::Fresh { resource } = &e { Some(self.commits(server, *resource)) } else { None };
+        let opened = if let Event::Open { name, .. } = &e { Some(String::from(*name)) } else { None };
+        let closed = if let Event::Close { resource } = &e { Some(*resource) } else { None };
+        let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
+        let took = matches!(e, Event::Take { .. });
+        let filled = took || matches!(e, Event::Read { .. } | Event::Health { .. });
         if took {
             self.monitor.took(server);
         }
-        self.node_step(server, NodeIn::Line(call), room_for(len64(event)), out);
-        let result = self.servers[ix(server)].out.line;
+        // The room grows to the largest asked and is never zeroed: Node
+        // writes each byte it fills, and only those are copied out.
+        let mut fill = core::mem::take(&mut self.room);
+        let result = if self.setting == Setting::One {
+            let call = match e {
+                Event::HandIn(b) => LineCall::HandIn(b),
+                Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
+                Event::Sub { link, message } => LineCall::Sub { link, message },
+                Event::Health { room } => LineCall::Health(grown(&mut fill, room)),
+                Event::Drain { room } => LineCall::Drain { room },
+                Event::Read { resource, room, form, operands } => {
+                    LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
+                }
+                Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
+                Event::Open { name, options } => LineCall::Open { name, options },
+                Event::Close { resource } => LineCall::Close { resource },
+                Event::Fresh { resource } => LineCall::Fresh { resource },
+                _ => return Err(Refusal::Bytes(String::from("not a line call"))),
+            };
+            self.node_step(server, 0, NodeIn::Line(call), room_for(len64(event)), out);
+            self.servers[ix(server)].threads[0].out.line
+        } else {
+            let Some(call) = threads::call_of(&e) else {
+                return Err(Refusal::Bytes(String::from("not a line call")));
+            };
+            let size = match e {
+                Event::Take { room } | Event::Health { room } | Event::Read { room, .. } => room,
+                _ => 0,
+            };
+            self.hub_call(server, call, threads::body_of(event), grown(&mut fill, size), out)
+        };
         if let Some(want) = fresh {
             self.counters.fresh_asked += 1;
             let old = self.fresh.insert((server, result), want);
@@ -1684,12 +2060,11 @@ impl FullWorld {
             }
         }
         if let Some(number) = closed {
-            let s = &mut self.servers[ix(server)];
-            if let Some(id) = s.numbers.remove(&number) {
+            if let Some(id) = self.servers[ix(server)].numbers.remove(&number) {
                 self.monitor.copies_end(server, id);
             }
         }
-        self.pump(server, out);
+        self.pump_or_not(server, out);
         Ok(result)
     }
 
@@ -1730,9 +2105,9 @@ impl FullWorld {
             return;
         }
         self.counters.fresh_reached += 1;
-        let node = self.servers[ix(server)].node.as_ref().expect("a server that took has a Node");
+        let s = &self.servers[ix(server)];
         for (g, w) in (0u16..).zip(want) {
-            let (group, _) = node.group(number, g).unwrap_or_else(|| {
+            let (group, _) = s.holder(number, g).and_then(|n| n.group(number, g)).unwrap_or_else(|| {
                 panic!("monitor: fresh: server {server} reached point {point} of a resource not open")
             });
             assert!(
@@ -1741,7 +2116,49 @@ impl FullWorld {
                  index {w} a copy held at the call",
                 group.applied()
             );
+            if self.setting == Setting::One {
+                continue;
+            }
+            // A read of the rows (call 6) answers as of the group's last
+            // gather, so each change up to `w` must have been in one.
+            let from = s.hub.gathered.get(&(number, g)).copied().unwrap_or(0);
+            let id = s.numbers[&number];
+            for i in from + 1..=w {
+                assert!(
+                    !self.changes(server, id, g, i),
+                    "monitor: fresh: server {server} reached point {point} with group {g} gathered to {from}: a read \
+                     misses the change of entry {i}, committed at the call"
+                );
+            }
         }
+    }
+
+    /// The `fresh` monitor at a take's kind 10 item: with a thread a group,
+    /// a group of the resource that holds rows was gathered, or a read of
+    /// them (call 6) gives none.
+    fn opened_gathered(&self, server: u32, number: u64) {
+        let s = &self.servers[ix(server)];
+        for g in (0..2u16).filter(|_| self.setting != Setting::One) {
+            let Some((group, chunks)) = s.holder(number, g).and_then(|n| n.group(number, g)) else { continue };
+            let mut rows = 0u64;
+            group.rows(chunks, &mut |_, _, _| rows += 1);
+            assert!(
+                rows == 0 || s.hub.gathered.contains_key(&(number, g)),
+                "monitor: fresh: server {server} says resource {number} is open with group {g}, of {rows} rows, never \
+                 gathered"
+            );
+        }
+    }
+
+    /// Whether entry `index` of a group's log on `server` changes a row.
+    fn changes(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> bool {
+        let Some((_, batch, _)) = self.held(server, id, group, index) else { return false };
+        let mut keys = wire::value::Keys::default();
+        !batch.is_empty()
+            && wire::batch::read(batch, &mut keys)
+                .expect("full: a batch of a server's log reads")
+                .records()
+                .any(|r| matches!(r.body, wire::record::Body::Change { .. }))
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends
@@ -1761,14 +2178,21 @@ impl FullWorld {
             }
             _ => {
                 let e = wire::flow::end(body).expect("a call 3 Node took reads");
-                self.readers.remove(&(server, e.sub));
+                let w = self.readers.remove(&(server, e.sub));
+                if let Some(w) = w.filter(|_| self.setting != Setting::One) {
+                    let s = &self.servers[ix(server)];
+                    let number = s.numbers.iter().filter(|n| *n.1 == w.id).map(|n| *n.0).max();
+                    let copy = number.and_then(|n| s.holder(n, w.group)?.group(n, w.group));
+                    self.left.insert((server, e.sub), (w, copy.map_or(0, |(g, _)| g.applied())));
+                }
             }
         }
     }
 
     /// The `flow` monitor on a take's items of kinds 1 and 11: each batch a
     /// local reader gets is a later batch of its group's log on this
-    /// server's disk, and one from 0 skips none; an end ends its watch.
+    /// server's disk, and one from 0 skips none; an end ends its watch, but
+    /// for the batches its thread had applied by then (`left`).
     /// And `node-asks` on its kind 9 items, each the answer to an own ask
     /// or, since S7a, to a write a run handed in. And `world` on kind 13:
     /// only last, with no body, after another item (SHAPES 10.3).
@@ -1795,7 +2219,25 @@ impl FullWorld {
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
                 let number = b.varint().expect("monitor: node-asks: a kind 9 item names its number in a run");
-                self.monitor.took_answer(server, link, ask, number);
+                let (flags, answer) = message_in(&mut b);
+                let mut keys = wire::Keys::new();
+                let a = wire::answer::answer(flags, answer, &mut keys);
+                let code = a.expect("monitor: node-asks: a kind 9 item holds a whole ANSWER").code;
+                self.monitor.took_answer(server, (link, ask, number), code);
+                continue;
+            }
+            if kind == ITEM_OPENED {
+                let number = wire::num::Reader::new(body).varint();
+                let number = number.expect("monitor: world: a kind 10 item names its resource");
+                assert!(
+                    self.servers[ix(server)].opened.insert(number),
+                    "monitor: world: server {server} gave kind 10 of resource {number} twice"
+                );
+                self.opened_gathered(server, number);
+                continue;
+            }
+            if kind == ITEM_CALL {
+                self.called(server, body);
                 continue;
             }
             if kind == ITEM_FRESH {
@@ -1814,9 +2256,10 @@ impl FullWorld {
                 continue;
             }
             self.counters.local_batches += 1;
-            let w = self.readers.get(&(server, sub)).copied();
-            let w =
-                w.unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
+            let open = self.readers.get(&(server, sub)).map(|w| (*w, u64::MAX));
+            let (w, most) = open
+                .or_else(|| self.left.get(&(server, sub)).copied())
+                .unwrap_or_else(|| panic!("monitor: flow: server {server} gave a batch to reader {sub}, not open"));
             let id = b.take(16).expect("monitor: flow: a batch item names its resource");
             let group = b.u16().expect("monitor: flow: a batch item names its group");
             assert!(id == w.id && group == w.group, "monitor: flow: reader {sub} got a batch of another group");
@@ -1838,10 +2281,35 @@ impl FullWorld {
                 );
                 at += 1;
             }
+            assert!(
+                at <= most,
+                "monitor: flow: server {server} gave the batch at index {at} to reader {sub}, ended with {most} applied"
+            );
             if let Some(w) = self.readers.get_mut(&(server, sub)) {
+                w.last = at;
+            } else if let Some((w, _)) = self.left.get_mut(&(server, sub)) {
                 w.last = at;
             }
         }
+    }
+
+    /// The `world` monitor on a take's kind 2 item: a call comes up only
+    /// once its resource's kind 10 has (row 10 of spec/SHELL.md 2.15 item
+    /// 7).
+    fn called(&mut self, server: u32, item: &[u8]) {
+        let mut b = wire::num::Reader::new(item);
+        let link = b.u32().expect("monitor: world: a kind 2 item names its link");
+        let (flags, body) = message_in(&mut b);
+        let mut keys = wire::Keys::new();
+        let a = wire::ask::ask(flags, body, &mut keys).expect("monitor: world: a kind 2 item holds a whole ASK");
+        let id = a.check.map_or(a.resource, |c| resource_id(PROJECT, c.name));
+        let s = &self.servers[ix(server)];
+        let number = s.numbers.iter().find(|n| *n.1 == id).map(|n| *n.0);
+        assert!(
+            number.is_some_and(|n| s.opened.contains(&n)),
+            "monitor: world: server {server} gave call {} of link {link} on a resource with no kind 10 before it",
+            a.ask
+        );
     }
 
     /// One line call given as its tape event's kind and body (the WASM
@@ -1866,10 +2334,28 @@ impl FullWorld {
     }
 
     /// A resource opened in this life: its number. Node starts its own
-    /// copies of its groups, from the journal when it holds rows.
+    /// copies of its groups, from the journal when it holds rows. Under
+    /// `one` thread 0 holds both groups; under `group` the open placed them
+    /// ([`FullWorld::place`]).
     fn start_copies(&mut self, server: u32, number: u64, name: &str) {
         let id = resource_id(PROJECT, name);
+        if self.setting == Setting::One {
+            self.settle_in(server, number, id, [0, 0]);
+        }
         self.servers[ix(server)].numbers.insert(number, id);
+    }
+
+    /// Resource `number`'s groups run on `threads`, from this open on.
+    pub(crate) fn settle_in(&mut self, server: u32, number: u64, id: [u8; 16], threads: [u32; 2]) {
+        let s = &mut self.servers[ix(server)];
+        s.places.insert(number, threads);
+        let life = s.lives.last_mut().expect("a server up has a life");
+        for (group, t) in (0u16..).zip(threads) {
+            let g = Group { resource: id, group };
+            if !life[ix(t)].groups.contains(&g) {
+                life[ix(t)].groups.push(g);
+            }
+        }
     }
 
     // ---- clients, for the driver ----
@@ -1968,8 +2454,11 @@ impl FullWorld {
             if !s.up {
                 return Some(format!("server {k} is down"));
             }
-            if !s.queue.is_empty() {
+            if s.threads.iter().any(|t| !t.queue.is_empty()) {
                 return Some(format!("server {k} has inputs waiting"));
+            }
+            if s.hub.busy() {
+                return Some(format!("server {k} has a hand-off on its way"));
             }
             if s.woke {
                 return Some(format!("server {k}'s main thread is owed a turn"));
@@ -1995,7 +2484,7 @@ impl FullWorld {
         }
         let mut led = BTreeSet::new();
         for k in 0..self.cfg.servers {
-            for (group, v) in self.views(k).into_iter().filter(|c| c.1.leads) {
+            for (group, v) in self.views(k, None).into_iter().filter(|c| c.1.leads) {
                 let held = self.store[ix(k)].written.get(&group).and_then(|l| l.entries.keys().last().copied());
                 let held = held.unwrap_or(0);
                 if v.applied < held {
@@ -2019,16 +2508,18 @@ impl FullWorld {
         let mut t = String::new();
         for (k, s) in self.servers.iter().enumerate() {
             t.push_str(&format!("server {k} life {} up {}:\n", s.life, s.up));
-            if let Some(node) = s.node.as_ref() {
+            if s.up {
                 for (&number, id) in &s.numbers {
                     for g in 0..2u16 {
-                        t.push_str(&format!("  {:02x?} group {g} {:?}\n", &id[..2], node.copy(number, g)));
+                        let copy = s.holder(number, g).and_then(|n| n.copy(number, g));
+                        t.push_str(&format!("  {:02x?} group {g} {copy:?}\n", &id[..2]));
                     }
                 }
                 let d = &self.store[k];
                 t.push_str(&format!("  disk last {} durable {} busy {}\n", d.last(), d.durable(), d.busy()));
             }
-            t.push_str(&format!("  ends {:?} upped {:?} queue {}\n", s.ends, s.upped, s.queue.len()));
+            let queues: Vec<_> = s.threads.iter().map(|t| t.queue.len()).collect();
+            t.push_str(&format!("  ends {:?} upped {:?} queues {queues:?}{}\n", s.ends, s.upped, s.hub.describe()));
         }
         for (k, c) in self.clients.iter().enumerate() {
             t.push_str(&format!("client {k} links {:?} inbox {}\n", c.links, c.inbox.len()));
@@ -2061,10 +2552,11 @@ impl FullWorld {
         let mut rows: BTreeMap<([u8; 16], u16), Rows> = BTreeMap::new();
         for k in 0..self.cfg.servers {
             let s = &self.servers[ix(k)];
-            let node = s.node.as_ref().expect("monitor: finish: a server is down");
+            assert!(s.up, "monitor: finish: a server is down");
             for (number, id) in &s.numbers {
                 for group in 0..2u16 {
-                    let (g, chunks) = node.group(*number, group).expect("an open resource has two groups");
+                    let held = s.holder(*number, group).and_then(|n| n.group(*number, group));
+                    let (g, chunks) = held.expect("an open resource has two groups");
                     let mut mine = BTreeMap::new();
                     g.rows(chunks, &mut |key, v, b| {
                         mine.insert(key.to_vec(), (v, b.to_vec()));
@@ -2085,8 +2577,8 @@ impl FullWorld {
             let s = &self.servers[ix(k)];
             let number = s.numbers.iter().find(|(_, id)| **id == w.id).map(|(n, _)| *n);
             let number = number.expect("monitor: flow: a reader's resource is open");
-            let node = s.node.as_ref().expect("monitor: finish: a server is down");
-            let applied = node.group(number, w.group).expect("an open resource has two groups").0.applied();
+            let held = s.holder(number, w.group).and_then(|n| n.group(number, w.group));
+            let applied = held.expect("an open resource has two groups").0.applied();
             let has = |i: u64| self.entry_data(k, w.id, w.group, i).is_some_and(|e| !e.is_empty());
             let last = (1..=applied).rev().find(|&i| has(i)).unwrap_or(0);
             assert!(
@@ -2145,10 +2637,13 @@ impl FullWorld {
         out.clear();
         let id = resource_id(PROJECT, name);
         let s = &self.servers[0];
-        let node = s.node.as_ref().ok_or_else(|| String::from("server 0 is down"))?;
+        if !s.up {
+            return Err(String::from("server 0 is down"));
+        }
         let number = s.numbers.iter().find(|(_, r)| **r == id).map(|(n, _)| *n);
         let number = number.ok_or_else(|| format!("{name} is not open on server 0"))?;
-        let (g, _) = node.group(number, group).ok_or_else(|| format!("{name} has no group {group} on server 0"))?;
+        let held = s.holder(number, group).and_then(|n| n.group(number, group));
+        let (g, _) = held.ok_or_else(|| format!("{name} has no group {group} on server 0"))?;
         let applied = g.applied();
         if self.hard_commit(0, id, group).is_none() {
             return Err(format!("group {group} of {name} has no disk on server 0"));
@@ -2340,7 +2835,7 @@ fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
 }
 
 /// The room a record of an input of `len` bytes needs, with its digest.
-fn room_for(len: u64) -> u64 {
+pub(crate) fn room_for(len: u64) -> u64 {
     len + 128
 }
 
@@ -2348,10 +2843,15 @@ fn room_for(len: u64) -> u64 {
 /// tick of 1 ms, the world's tick, the shell's other first values, its
 /// first chain number one past the last row a flush covered, and its
 /// copies restored at their open when the journal holds rows
-/// (spec/SHELL.md 5.1, as built at H4c). A replay makes each life's so.
+/// (spec/SHELL.md 5.1, as built at H4c). Under `group` a thread's own rows
+/// count from 1 each life, `first_chain` telling only whether the journal
+/// held rows (spec/SHELL.md 2.15, as built at HT2, pick 1). A replay makes
+/// each life's so.
 #[must_use]
-pub fn inside_dials(first_chain: u64) -> kernel::Dials {
-    kernel::Dials { tick_ms: 1, first_chain, held: first_chain > 1, restore_at_open: true, ..kernel::Dials::default() }
+pub fn inside_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
+    let own = if setting == Setting::One { first_chain } else { 1 };
+    let held = first_chain > 1;
+    kernel::Dials { tick_ms: 1, first_chain: own, held, restore_at_open: true, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.
@@ -2391,7 +2891,8 @@ fn seen<'a>(i: &NodeIn<'a>) -> Seen<'a> {
     match i {
         NodeIn::LinkUp { link, hello } => Seen::LinkUp { link: *link, hello },
         NodeIn::LinkDown { link } => Seen::LinkDown { link: *link },
-        NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes },
+        NodeIn::Frame { link, bytes } => Seen::Frame { link: *link, bytes, list: None },
+        NodeIn::Part { link, list, bytes } => Seen::Frame { link: *link, bytes, list: Some(list) },
         NodeIn::Tick { steady_ns, .. } => Seen::Tick { ms: steady_ns / 1_000_000 },
         NodeIn::Sent { link, count } => Seen::Sent { link: *link, count: *count },
         NodeIn::Log { read: LogRead::Past { batch, .. }, .. } => Seen::Log { past: Some(len64(batch)) },
@@ -2406,6 +2907,17 @@ fn trace_client_in(out: &mut Out<'_, Msg>, client: u32, kind: u8, link: u32) {
     out.trace.varint(u64::from(client));
     out.trace.u8(kind);
     out.trace.varint(u64::from(link));
+}
+
+/// The whole message an item ends with: its flags and its body.
+fn message_in<'a>(b: &mut wire::num::Reader<'a>) -> (u8, &'a [u8]) {
+    let whole = "monitor: world: an item ends with a whole message";
+    let _verb = b.u8().expect(whole);
+    let flags = b.u8().expect(whole);
+    let len = b.u32().expect(whole);
+    let body = b.take(u64::from(len)).expect(whole);
+    assert!(b.is_done(), "{whole}");
+    (flags, body)
 }
 
 /// A link's first frame taken apart, as a socket's reader would: it must
@@ -2450,6 +2962,7 @@ impl World for FullWorld {
     fn reset(&mut self, seed: u64) {
         self.seed = seed;
         self.now = 0;
+        self.setting = self.next_setting;
         self.servers.clear();
         self.servers.resize_with(ix(self.cfg.servers), Srv::default);
         self.journals.clear();
@@ -2461,8 +2974,9 @@ impl World for FullWorld {
         self.next_link = 0;
         self.clients.clear();
         self.clients.resize_with(ix(self.cfg.clients), Cli::default);
-        self.monitor.reset(self.dials.past_cap);
+        self.monitor.reset(self.dials.past_cap, self.setting != Setting::One);
         self.readers.clear();
+        self.left.clear();
         self.fresh.clear();
         self.again.clear();
         self.counters = Counters::default();
@@ -2493,26 +3007,31 @@ impl World for FullWorld {
         // A flush whose time has come lands before the `Tick`, and before
         // the `Sent`s, so the frames its answers send are counted
         // (spec/SHELL.md 5.1, as built at H4c).
-        self.land(server, out);
+        // With several threads it is told now in half the draws, else at the
+        // next tick or in a take before it.
+        self.land_hands(server, out);
+        if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
+            self.land(server, out);
+        }
         self.pump(server, out);
-        self.monitor.sents(server);
-        let s = &mut self.servers[ix(server)];
-        let sent: Vec<(u32, u64)> = s.sent.iter().filter(|(_, n)| **n > 0).map(|(l, n)| (*l, *n)).collect();
-        s.sent.clear();
-        for (link, count) in sent {
-            self.node_step(server, NodeIn::Sent { link, count }, 64, out);
+        // Each thread its `Sent`s and its `Tick`, the threads in an order
+        // drawn (spec/SHELL.md 2.15, as built at HT3, pick 3).
+        for thread in self.drawn_order(server) {
+            self.monitor.sents(server, thread);
+            let t = &mut self.servers[ix(server)].threads[ix(thread)];
+            let sent: Vec<(u32, u64)> = t.sent.iter().filter(|(_, n)| **n > 0).map(|(l, n)| (*l, *n)).collect();
+            t.sent.clear();
+            for (link, count) in sent {
+                self.node_step(server, thread, NodeIn::Sent { link, count }, 64, out);
+                self.pump(server, out);
+            }
+            self.tick_node(server, thread, out);
             self.pump(server, out);
         }
-        let ms = u64::from(out.now);
-        self.node_step(server, NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: START_MS + ms }, 64, out);
-        self.pump(server, out);
-        // `leader`: with the queue empty, each copy's Node was last told
+        // `leader`: with the queues empty, each copy's Node was last told
         // what its Raft knows.
-        let s = &self.servers[ix(server)];
-        if s.queue.is_empty() && s.up {
-            for (g, c) in self.views(server) {
-                self.monitor.told(server, g, c.told, (c.term, c.leader));
-            }
+        for (g, c) in self.views(server, None) {
+            self.monitor.told(server, g, c.told, (c.term, c.leader));
         }
         self.dial_members(server, out);
     }
@@ -2530,7 +3049,7 @@ impl World for FullWorld {
             Msg::Frame { link, seq, bytes } => {
                 self.arrive(link, to, seq, Item::Frame(bytes), out);
                 if to < self.cfg.servers {
-                    self.pump(to, out);
+                    self.pump_or_not(to, out);
                 }
             }
             Msg::Fin { link, seq } => {
@@ -2580,28 +3099,30 @@ impl World for FullWorld {
             self.durable(key, index, term);
         }
         let s = &mut self.servers[ix(server)];
-        if let Some(node) = &s.node {
-            self.counters.flow_peak = self.counters.flow_peak.max(node.flow().counts().peak);
-            self.counters.flow_waited = self.counters.flow_waited.saturating_add(node.flow().counts().waited);
+        for t in s.threads.drain(..) {
+            let c = t.node.flow().counts();
+            self.counters.flow_peak = self.counters.flow_peak.max(c.peak);
+            self.counters.flow_waited = self.counters.flow_waited.saturating_add(c.waited);
         }
         s.up = false;
-        s.node = None;
         s.numbers.clear();
+        s.places.clear();
+        s.opened.clear();
         s.ends.clear();
         s.upped.clear();
-        s.sent.clear();
-        s.queue.clear();
         s.woke = false;
-        s.past_run = 0;
         s.next_link = 0;
-        // The trap row names the last life's tape, whole, with an empty
-        // room: no step is under way while the server is down.
-        let t = &s.tapes.last().expect("a life has a tape").buf;
-        let (ptr, len) = (crate::num::addr(t.as_ptr()), len64(t));
-        let at = ix(TRAP_ROW * server);
-        self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
+        s.hub = Hub::default();
+        // Each thread's trap row names the last life's tape, whole, with
+        // an empty room: no step is under way while the server is down.
+        for (thread, t) in (0u32..).zip(s.lives.last().expect("a life has its threads")) {
+            let (ptr, len) = (crate::num::addr(t.tape.buf.as_ptr()), len64(&t.tape.buf));
+            let at = ix(trap_row(server, thread));
+            self.trap[at..at + 3].copy_from_slice(&[ptr, len, len]);
+        }
         self.monitor.life_ends(server);
         self.readers.retain(|(k, _), _| *k != server);
+        self.left.retain(|(k, _), _| *k != server);
     }
 
     fn restart(&mut self, server: u32, _out: &mut Out<'_, Msg>) {
@@ -2657,9 +3178,9 @@ impl World for FullWorld {
     fn dump(&self, trace: &mut Trace) {
         for (server, s) in (0u32..).zip(&self.servers) {
             trace.varint(u64::from(s.life));
-            for t in &s.tapes {
-                trace.u64(t.digest());
-                trace.varint(t.inputs());
+            for t in s.lives.iter().flatten() {
+                trace.u64(t.tape.digest());
+                trace.varint(t.tape.inputs());
             }
             for ((id, g), applied, _) in self.copies_of(server) {
                 trace.bytes(&id);
@@ -2810,7 +3331,7 @@ mod tests {
         e.act(|w, out| w.client_send(c, 500, &f, out));
         d.run_to_end(&mut e);
         let mut keys = wire::Keys::new();
-        let mut r = wire::num::Reader::new(e.world().tape(0, 1));
+        let mut r = wire::num::Reader::new(e.world().tape(0, 1, 0));
         let _ = r.tape_header().expect("a header");
         let mut seen = Vec::new();
         while !r.is_done() {
@@ -2967,10 +3488,10 @@ mod tests {
             .expect("a SUB writes");
         let before = e.world().counters;
         e.act(|w, out| {
-            w.node_step(0, NodeIn::Line(LineCall::Sub { link: 0, message: &m }), 256, out);
+            w.node_step(0, 0, NodeIn::Line(LineCall::Sub { link: 0, message: &m }), 256, out);
             w.watch(0, &m);
             for _ in 0..3 {
-                w.servers[0].queue.push_back(In::LinkDown { link: 1 << 20 });
+                w.servers[0].threads[0].queue.push_back(In::LinkDown { link: 1 << 20 });
             }
             w.pump(0, out);
         });
@@ -3003,7 +3524,7 @@ mod tests {
         for s in 0..cfg.servers {
             assert!(w.life(s) > 1, "server {s} restarted at the heal");
             for life in 1..=w.life(s) {
-                let t = w.tape(s, life);
+                let t = w.tape(s, life, 0);
                 let start = wire::num::Reader::new(t);
                 let mut r = start;
                 let h = r.tape_header().expect("a tape's header reads");
@@ -3015,8 +3536,8 @@ mod tests {
                 }
                 assert!(n > 0, "server {s} life {life}: a tape with no event");
             }
-            let t = w.tape(s, w.life(s));
-            let trap = &w.trap_table()[ix(TRAP_ROW * s)..ix(TRAP_ROW * s + 3)];
+            let t = w.tape(s, w.life(s), 0);
+            let trap = &w.trap_table()[ix(trap_row(s, 0))..ix(trap_row(s, 0) + 3)];
             assert_eq!(trap[0], crate::num::addr(t.as_ptr()));
             assert_eq!(trap[1..], [len64(t), len64(t)], "server {s}: the whole tape, with an empty room");
         }
@@ -3041,16 +3562,16 @@ mod tests {
         }
         let now = e.now();
         let w = e.world();
-        let whole = len64(w.tape(0, w.life(0)));
+        let whole = len64(w.tape(0, w.life(0), 0));
         assert_eq!(w.trap_table()[1..3], [whole, whole], "the last step done, before the crash: an empty room");
         assert!(e.crash_now(0, now));
         let w = e.world();
-        let t = w.tape(0, w.life(0));
+        let t = w.tape(0, w.life(0), 0);
         let whole = len64(t);
         assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), whole, whole], "at the crash");
         assert!(e.restart_now(0));
         let w = e.world();
-        let t = w.tape(0, w.life(0));
+        let t = w.tape(0, w.life(0), 0);
         let header = len64(t);
         assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
     }

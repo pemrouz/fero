@@ -3,11 +3,12 @@
 //! `replay.rs`'s, on `full.rs`'s buffers.
 //!
 //! - `full_replay_lines(config, seed_lo, seed_hi, server, every, ring_cap,
-//!   life, len) -> len` replays the input buffer's first `len` bytes, in
-//!   `full_trace`'s layout with one tape, life `life`'s, then the server's
-//!   journal, with Node made as `full_replay` makes it. 0 when the life
-//!   replays the same, its line view in the output buffer
-//!   (`sim::replay::replay_lines`: for each line call a `u8` kind, a `u32`
+//!   threads, life, len) -> len` replays the input buffer's first `len`
+//!   bytes, in `full_trace`'s layout with one life, life `life`'s threads'
+//!   tapes, then the server's journal, with each Node made as `full_replay`
+//!   makes it. 0 when the life replays the same, its line view in the output
+//!   buffer (`sim::replay::replay_lines` of a server of one thread,
+//!   `sim::replay_hub::replay_line` of one of several: for each line call a `u8` kind, a `u32`
 //!   input number, a `u64` result, and a take's or a read's bytes); else the
 //!   length of the text that names the first difference there. A fault in
 //!   Node traps; `full_replay_at`'s words then say where.
@@ -15,7 +16,9 @@
 use crate::full::with_io;
 use crate::replay::{opts, split, AT};
 use crate::whole;
+use sim::full::Setting;
 use sim::replay::replay_lines;
+use sim::replay_hub::replay_line;
 
 // Why the export below is sound: `no_mangle` gives the function a fixed
 // symbol name, which is `unsafe` only because two symbols of one name would
@@ -33,14 +36,22 @@ pub extern "C" fn full_replay_lines(
     server: u32,
     every: u32,
     ring_cap: u32,
+    threads: u32,
     life: u32,
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
         let (tapes, journal) = split(bytes, 1);
-        let tape = tapes.first().copied().unwrap_or_default();
-        let o = opts(config, whole(seed_lo, seed_hi), server, every, ring_cap, plant);
-        let r = AT.with_borrow_mut(|at| replay_lines(&o, life, tape, journal, at, output));
+        let tapes = tapes.first().map_or(&[][..], Vec::as_slice);
+        let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
+        let r = AT.with_borrow_mut(|at| {
+            if o.setting == Setting::One {
+                let tape = tapes.first().copied().unwrap_or_default();
+                replay_lines(&o, (life, 0), tape, journal, at, output)
+            } else {
+                replay_line(&o, life, tapes, journal, at, output)
+            }
+        });
         match r {
             Ok(_) => 0,
             Err(text) => {

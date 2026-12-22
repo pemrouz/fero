@@ -42,7 +42,11 @@
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
 //! that file is there, the main thread makes a fresh point of resource
 //! 1,000, never opened, which Node faults on, so the process writes its
-//! tape and aborts with `kernel fault: <text>`; `FERO_BARE_PANIC=<path>`:
+//! tape and aborts with `kernel fault: <text>`;
+//! `FERO_BARE_FAULT_HUB=<path>`: once that file is there, the main thread
+//! hands in three bytes, no whole entry, which the line's hub faults on
+//! under `group`, on the main thread itself (2.15, as built at HT5, pick
+//! 6); `FERO_BARE_PANIC=<path>`:
 //! once that file is there, the main thread starts a thread that panics,
 //! and the shell's panic hook must abort the process; and
 //! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
@@ -75,7 +79,24 @@
 //! `FERO_BARE_DIALS=<name>=<value>,...`, the dials' runs (spec/SHELL.md
 //! 5.5, "The dials: the picks"): `threads=<n>`, the link threads, 1, 2
 //! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
-//! `Ready` hands out; any other name or value stops it with status 2.
+//! `Ready` hands out; any other name or value stops it with status 2;
+//! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15, as built at
+//! HT4, pick 1; spec/SHARED.md picks 24 and 32), where the groups run,
+//! `shared` when unset: every group on one kernel thread, a thread a group
+//! beside the front, or at most `FERO_BARE_CORES=<T>` threads that the
+//! groups share beside the front, one a processor this process may use
+//! when unset; any other value, a T under 2, or a T with `one` or `group`
+//! stops it with status 2.
+//! `FERO_BARE_MORE=<name>[,<name>...]` opens those resources too, after
+//! the first, in that order, under any setting.
+//! Under `group` and `shared` it prints `seats <number> <k> <k>` once a
+//! resource is open, its number and its groups' two threads, and the meter
+//! prints a line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...`,
+//! each with its own counts and `records=<n>`, the change records its
+//! groups applied, the journal's counts and the applied indexes and
+//! commits on the front's (thread 0's) alone; under `one` the one line ends
+//! `records=<n>` before them. The stop line's counts are summed over the
+//! kernel threads.
 //!
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
@@ -99,7 +120,7 @@ mod linux {
     use std::io::{self, Read, Write};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::Duration;
 
@@ -117,7 +138,7 @@ mod linux {
     /// the parts over all calls, the p99 tail (the calls at or past the
     /// p99's bucket) and the calls at or past the room, 12 µs; the slowest
     /// calls; each input's steps.
-    fn say_split(h: &Hop, sums: &Sums, steps: Option<&split::StepTimes>) {
+    fn say_split(h: &Hop, sums: &Sums, views: &[::io::hub::View]) {
         let tail = h.quantile(990_000).saturating_sub(Hop::WIDTH);
         say(&sums.from(0).line("all"));
         say(&sums.from(tail).line("tail"));
@@ -125,9 +146,8 @@ mod linux {
         for p in sums.slowest() {
             say(&split::slow_line(p));
         }
-        let Some(steps) = steps else { return };
-        for (name, input) in split::NAMES.iter().zip(split::ALL) {
-            let t = steps.of(input);
+        let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
+        for (name, t) in split::pooled(&times) {
             say(&format!(
                 "steps {name} {} {} {} {}",
                 t.count(),
@@ -207,10 +227,37 @@ mod linux {
         let hop = switch("FERO_BARE_HOP").is_some();
         let split = hop && switch("FERO_BARE_SPLIT").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
+        let mut fault_hub = switch("FERO_BARE_FAULT_HUB").map(PathBuf::from);
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
         let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let meter = switch("FERO_BARE_METER").is_some().then(|| Arc::new(Meter::default()));
+        let threads = match switch("FERO_BARE_THREADS").as_deref() {
+            None | Some("shared") => tape::Threads::shared(),
+            Some("group") => tape::Threads::Group,
+            Some("one") => tape::Threads::One,
+            Some(v) => {
+                let _ = writeln!(io::stderr(), "bare: FERO_BARE_THREADS is `one`, `group` or `shared`, not `{v}`");
+                std::process::exit(2)
+            }
+        };
+        let threads = match (switch("FERO_BARE_CORES"), threads) {
+            (None, t) => t,
+            (Some(v), tape::Threads::Shared(_)) => match v.parse() {
+                Ok(t @ 2..) => tape::Threads::Shared(t),
+                _ => {
+                    let _ = writeln!(io::stderr(), "bare: FERO_BARE_CORES is a number, 2 or more, not `{v}`");
+                    std::process::exit(2)
+                }
+            },
+            (Some(_), _) => {
+                let _ = writeln!(
+                    io::stderr(),
+                    "bare: FERO_BARE_CORES is for shared threads, not FERO_BARE_THREADS=one or group"
+                );
+                std::process::exit(2)
+            }
+        };
         let tape_off = match switch("FERO_BARE_TAPE").as_deref() {
             None => false,
             Some("off") => true,
@@ -274,6 +321,7 @@ mod linux {
             split,
             tls,
             meter: meter.clone(),
+            threads,
         };
         let s = match Server::start(opts) {
             Ok(s) => s,
@@ -286,6 +334,11 @@ mod linux {
         let st = Arc::clone(&stop);
         let timer = asks.clone();
         let stats = Arc::clone(s.stats());
+        // The kernel threads' views, as the meter reads them: a group's
+        // thread is made at its open, so the view is taken again after it.
+        let views = Arc::new(Mutex::new(s.views()));
+        let seen = Arc::clone(&views);
+        let grouped = threads != tape::Threads::One;
         thread::spawn(move || {
             // Read in small pieces, a line kept to its first 16 bytes, so
             // input with no line end costs no room.
@@ -303,13 +356,20 @@ mod linux {
                                 say("timing");
                             }
                         }
-                        if line.trim_ascii() == b"meter" {
-                            if let Some(m) = &meter {
-                                let mut l = m.line(clock::steady_ns());
-                                for g in 0..2 {
-                                    let applied = stats.applied[g].load(Ordering::Acquire);
-                                    let commit = stats.commit[g].load(Ordering::Acquire);
-                                    l.push_str(&format!(" applied{g}={applied} commit{g}={commit}"));
+                        if line.trim_ascii() == b"meter" && meter.is_some() {
+                            let at = clock::steady_ns();
+                            let vs = seen.lock().map(|v| v.clone()).unwrap_or_default();
+                            for v in &vs {
+                                let Some(m) = &v.meter else { continue };
+                                let thread = grouped.then_some((v.thread, v.group.as_str()));
+                                let mut l = m.line_of(thread, at);
+                                l.push_str(&format!(" records={}", v.stats.records.load(Ordering::Acquire)));
+                                if v.thread == 0 {
+                                    for g in 0..2 {
+                                        let applied = stats.applied[g].load(Ordering::Acquire);
+                                        let commit = stats.commit[g].load(Ordering::Acquire);
+                                        l.push_str(&format!(" applied{g}={applied} commit{g}={commit}"));
+                                    }
                                 }
                                 say(&l);
                             }
@@ -324,9 +384,22 @@ mod linux {
             main.unpark();
         });
         let opened = s.call(Call::Open { name: resource, options: vec![8, 0] });
+        let mut numbers = vec![opened.line];
+        for name in switch("FERO_BARE_MORE").iter().flat_map(|v| v.split(',')) {
+            numbers.push(s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line);
+        }
+        if let Ok(mut v) = views.lock() {
+            *v = s.views();
+        }
         if switch("FERO_BARE_LISTEN").is_some() {
-            // Call 7 on resource `opened.line`, whole rows: no field named.
-            let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: Vec::new() });
+            // Call 7 on resource `opened.line`, whole rows: a count of 0
+            // fields (kind 12 reads its count; an empty list does not read).
+            let _ = s.call(Call::Listen { resource: opened.line, on: true, fields: vec![0] });
+        }
+        for &n in numbers.iter().filter(|_| grouped) {
+            if let Some([home, other]) = s.seats(n) {
+                say(&format!("seats {n} {home} {other}"));
+            }
         }
         say(&format!("up {}", s.first_chain()));
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
@@ -348,6 +421,10 @@ mod linux {
                 // process stops at it.
                 fault = None;
                 s.post(Call::Fresh { resource: 1_000 });
+            }
+            if fault_hub.as_deref().is_some_and(Path::exists) {
+                fault_hub = None;
+                let _ = s.call(Call::HandIn(vec![0; 3]));
             }
             if panic_other.as_deref().is_some_and(Path::exists) {
                 // The plant, once: a thread that is not the kernel thread
@@ -400,7 +477,7 @@ mod linux {
                 say(&line);
             }
             if let Some(sums) = h.split.as_deref() {
-                say_split(h, sums, s.step_times().map(AsRef::as_ref));
+                say_split(h, sums, &s.views());
             }
         }
         if let Some(t) = &asks {
@@ -418,15 +495,17 @@ mod linux {
             say(&line);
             say(&format!("ask-refused {}", t.refusals()));
         }
-        let st = Arc::clone(s.stats());
-        let flow: Vec<String> = st.flow.iter().map(|n| n.load(Ordering::Acquire).to_string()).collect();
+        // Each count summed over the kernel threads (pick 15).
+        let all = s.views();
+        let sum = |f: &dyn Fn(&kthread::Stats) -> u64| all.iter().map(|v| f(&v.stats)).sum::<u64>();
+        let flow: Vec<String> = (0..3).map(|i| sum(&|st| st.flow[i].load(Ordering::Acquire)).to_string()).collect();
         say(&format!("flow {}", flow.join(" ")));
         let tape = Arc::clone(s.tape_counts());
         let released = s.stop();
-        let pauses: Vec<String> = st.pauses.iter().map(|p| p.load(Ordering::Acquire).to_string()).collect();
+        let pauses: Vec<String> = (0..4).map(|i| sum(&|st| st.pauses[i].load(Ordering::Acquire)).to_string()).collect();
         say(&format!(
             "stopped {released} blocks {} pauses {} tape-lost {}",
-            st.blocks.load(Ordering::Acquire),
+            sum(&|st| st.blocks.load(Ordering::Acquire)),
             pauses.join("/"),
             tape.lost.load(Ordering::Acquire)
         ));

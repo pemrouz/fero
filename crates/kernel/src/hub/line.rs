@@ -1,0 +1,539 @@
+//! The line's calls through the hub (spec/SHELL.md 2.15 item 3, "The
+//! line's calls"; as built at HT3, pick 5), pure: which thread each part of
+//! a call goes to, and each part's answer put back as the one answer.
+//!
+//! A [`Line`] is one life's. It holds the routing table, the gathered
+//! list and the resource and point numbers, and asks the threads by one
+//! door ([`Door`]): a list of parts, each a thread and an input of it,
+//! given back as each part's result. The world's door steps the parts'
+//! Nodes inside the call; the shell's may queue them all and then wait; a
+//! replay's gives back what the threads' own replays gave.
+//!
+//! Every call is first recorded whole at the front (tape kind 24,
+//! `input-recorder.6`), so the record holds a call even when a part of it
+//! faults. A part is a pure function of the call, of what the answer of a
+//! part before it said (a pass that goes on into group 1), and of which
+//! resources are open on which threads.
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use wire::flow::{put_end, ENDED};
+use wire::num::{ix, ix64, len64, put_varint};
+use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
+use wire::Reader;
+
+use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
+use crate::node::{resource_id, LOCAL};
+
+/// Call 2's number (SHAPES 10.1), the one call whose record waits for its
+/// threads.
+const TAKE: u8 = 2;
+
+/// A message's head on a link: its verb, its flags and its length (SHAPES
+/// 7.2).
+const MESSAGE_HEAD: u32 = 6;
+
+/// What goes before an entry's message in call 1's buffer: its local link.
+const ENTRY_LINK: u32 = 4;
+
+/// SHAPES 10.5's row kinds: a group, a link, the journal.
+const HEALTH_GROUP: u8 = 1;
+const HEALTH_LINK: u8 = 2;
+const HEALTH_JOURNAL: u8 = 3;
+
+/// What a thread is lent past the caller's room for its health rows: its own
+/// journal row at its longest, 12 bytes, and a group row at its longest, 61.
+const HEALTH_PAST: u64 = 73;
+
+/// One part of a call: the thread that takes it, and what it takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// The thread.
+    pub thread: u64,
+    /// Its input.
+    pub ask: Ask,
+}
+
+/// What a thread is asked, each one input of its Node.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Call 1: its entries, in the buffer's order.
+    HandIn(Vec<u8>),
+    /// Call 3: one whole `SUB` or `END` message, on local link 0.
+    Sub(Vec<u8>),
+    /// Call 4, into a buffer of `room` bytes.
+    Health {
+        /// The buffer's size.
+        room: u64,
+    },
+    /// Call 6, into a buffer of `room` bytes.
+    Read {
+        /// The resource's number.
+        resource: u64,
+        /// The form.
+        form: u8,
+        /// The form's operands, this thread's.
+        operands: Vec<u8>,
+        /// The buffer's size.
+        room: u64,
+    },
+    /// Call 7.
+    Listen {
+        /// The resource's number.
+        resource: u64,
+        /// Whether anything listens.
+        on: bool,
+        /// The fields.
+        fields: Vec<u8>,
+    },
+    /// A hand-off of the hub's (tape kind 23, forms 4 and 10 to 12), its
+    /// body.
+    Hand(Vec<u8>),
+}
+
+impl Ask {
+    /// The hand-off `h`.
+    fn hand(h: &Hand<'_>) -> Ask {
+        let mut body = Vec::new();
+        put_hand(&mut body, h);
+        Ask::Hand(body)
+    }
+}
+
+/// What a thread's step gave for a part.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Got {
+    /// The step's `line`: how many entries it took, or bytes it filled; or,
+    /// for call 6's form 5 whose marks do not fit the room, the bytes they
+    /// need, with none filled.
+    pub line: u64,
+    /// The bytes it filled, for a read and for health.
+    pub filled: Vec<u8>,
+    /// At a gather, its items and where each entry of a kind 7 or 8 item
+    /// starts in them.
+    pub items: Vec<u8>,
+    /// See `items`.
+    pub cuts: Vec<u64>,
+}
+
+/// The hub's door to the threads and to what its process keeps beside them.
+pub trait Door {
+    /// The front's record of call `call`, its input as SHAPES 10.1 draws
+    /// it, and for a take the threads it gathers, rising (tape kind 24).
+    /// It comes before any part of the call; nothing waits on it.
+    fn record(&mut self, call: u8, input: &[u8], threads: &[u64]);
+
+    /// Steps each part on its thread, those of one thread in the list's
+    /// order, and gives each part's result, in the list's order. The line
+    /// reads what a gather, a read and health gave; a door may give any
+    /// other part's result empty, and before its thread has stepped it
+    /// (spec/SHELL.md 2.15, as built at HT5, pick 2).
+    fn step(&mut self, parts: Vec<Part>) -> Vec<Got>;
+
+    /// Call 6 in form `form` whose rows are all `thread`'s: its answer in
+    /// the caller's buffer, and its length, 0 when it does not fit. One
+    /// part by [`Door::step`] unless the door writes its thread's answer
+    /// straight into `buf` (spec/SHELL.md 2.15, as built at HT5, pick 15).
+    fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
+        let ask = Ask::Read { resource, form, operands: operands.to_vec(), room: len64(buf) };
+        self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
+    }
+
+    /// Before a hand-in's entries are routed, its record made, while a root
+    /// call is kept: the calls whose link the front saw end before that
+    /// record leave `calls` (spec/SHELL.md 2.15, as built at HT5, pick 9).
+    /// Nothing by default: a door whose caller lets them go before the call.
+    fn ended(&mut self, _calls: &mut Calls) {}
+
+    /// The woken set, emptied: the threads that woke since each was last
+    /// gathered, rising.
+    fn woken(&mut self) -> Vec<u64>;
+
+    /// Every thread of the life, rising, the front first.
+    fn threads(&mut self) -> Vec<u64>;
+
+    /// The threads of resource `number`'s two groups, `name` its name: made
+    /// at the name's first open in a life, each handed the links that are
+    /// up (as built at HT3, pick 7); the same ones at a reopen. The one
+    /// place that says where a group runs.
+    fn place(&mut self, number: u64, name: &str) -> [u64; 2];
+
+    /// Resource `number` closes: its groups no longer count on their
+    /// threads, for a place that weighs them ([`super::Seats`]).
+    fn unplace(&mut self, _number: u64) {}
+
+    /// The life's lapsed sessions, and those whose lapse waits (form 4).
+    fn lapses(&mut self) -> (Vec<u64>, Vec<u64>);
+
+    /// The journal thread's durable mark, a chain number (call 4).
+    fn durable(&mut self) -> u64;
+
+    /// The routing table changed, by an open whose parts were handed on,
+    /// or by a close whose parts were not yet: what keeps a copy of it
+    /// takes one now.
+    fn routed(&mut self, _router: &Router) {}
+}
+
+/// `out` at the start of the caller's buffer: its length, or 0 with nothing
+/// written when the buffer is too small.
+fn fill(out: &[u8], buf: &mut [u8]) -> u64 {
+    let Some(to) = buf.get_mut(..out.len()) else { return 0 };
+    to.copy_from_slice(out);
+    len64(out)
+}
+
+/// How many entries call 1's buffer holds: a hand-in takes every one
+/// (spec/SHELL.md 2.15 item 3, "1, hand in"). `entries` was walked by its
+/// heads already ([`Router::split_hand_in`]).
+fn count(entries: &[u8]) -> u64 {
+    let (mut n, mut at) = (0, 0);
+    while let Some(len) = entries.get(at + ix(ENTRY_LINK + 2)..at + ix(ENTRY_LINK + MESSAGE_HEAD)) {
+        let len = u32::from_le_bytes(len.try_into().expect("a message's length is 4 bytes"));
+        at += ix(ENTRY_LINK + MESSAGE_HEAD) + ix(len);
+        n += 1;
+    }
+    n
+}
+
+/// One life's line under `group`.
+#[derive(Debug, Default)]
+pub struct Line {
+    project: String,
+    /// The routing table, each link's sub numbers and the root calls handed
+    /// up.
+    pub router: Router,
+    /// The items gathered and not yet handed to the main thread.
+    list: List,
+    /// The last resource number given, and the last point's.
+    resource: u64,
+    point: u64,
+}
+
+impl Line {
+    /// A life's line, for the project its resource ids are made in.
+    #[must_use]
+    pub fn new(project: &str) -> Line {
+        Line { project: String::from(project), ..Line::default() }
+    }
+
+    /// Whether every item gathered went: the next take gathers.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
+    }
+
+    /// Call `call` of SHAPES 10.1, its input as 10.1 draws it, into the
+    /// caller's buffer; what the call gives.
+    ///
+    /// # Panics
+    /// The caller's faults a Node of `Threads::One` panics on: an input
+    /// that does not read, a resource not open, a take too small for its
+    /// next item.
+    pub fn call(&mut self, call: u8, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
+        let e = called(call, input).unwrap_or_else(|b| {
+            panic!("kernel: a line call {call} whose input does not read is the caller's fault (SHAPES 10.1): {b:?}")
+        });
+        self.step(&e, call, input, buf, door)
+    }
+
+    /// [`Line::call`] for a caller that has read the call's input already:
+    /// `e` is what [`called`] gave of `call` and `input`.
+    ///
+    /// # Panics
+    /// As [`Line::call`], but for an input that does not read.
+    pub fn step(&mut self, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
+        if call != TAKE {
+            door.record(call, input, &[]);
+        }
+        match *e {
+            Event::HandIn(entries) => {
+                if !self.router.calls.is_empty() {
+                    door.ended(&mut self.router.calls);
+                }
+                let parts = self.router.split_hand_in(entries);
+                let parts = parts.into_iter().map(|(thread, e)| Part { thread, ask: Ask::HandIn(e) }).collect();
+                door.step(parts);
+                count(entries)
+            }
+            Event::Take { .. } => self.take(input, buf, door),
+            Event::Sub { link, message } => {
+                self.sub(link, message, door);
+                0
+            }
+            Event::Health { .. } => self.health(buf, door),
+            Event::Read { resource, form, operands, .. } => self.read(resource, form, operands, buf, door),
+            Event::Listen { resource, on, fields } => {
+                let parts = self.of(resource, "listen to");
+                let ask = Ask::Listen { resource, on, fields: fields.to_vec() };
+                door.step(parts.map(|thread| Part { thread, ask: ask.clone() }).into());
+                0
+            }
+            Event::Open { name, options } => self.open(name, options, door),
+            Event::Close { resource } => {
+                let threads = self.of(resource, "close of");
+                self.router.close(resource);
+                door.unplace(resource);
+                door.routed(&self.router);
+                let ask = Ask::hand(&Hand::Close { resource });
+                door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
+                0
+            }
+            Event::Fresh { resource } => {
+                let threads = self.of(resource, "fresh point of");
+                self.point += 1;
+                let point = self.point;
+                assert!(
+                    point <= MOST_TARGET,
+                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+                );
+                let ask = Ask::hand(&Hand::Fresh { resource, point });
+                door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
+                point
+            }
+            // Call 5: the front's tape, which the caller copies itself.
+            _ => 0,
+        }
+    }
+
+    /// The threads of resource `number`'s groups.
+    ///
+    /// # Panics
+    /// A resource not open: the caller's fault.
+    fn of(&self, number: u64, what: &str) -> [u64; 2] {
+        self.router.threads(number).unwrap_or_else(|| {
+            panic!("kernel: a {what} a resource not open is the caller's fault (server/DESIGN.md 2.5): {number}")
+        })
+    }
+
+    /// Call 2: with the list empty, a gather of every thread in the woken
+    /// set, merged in pick 16's order; then the take from the list's front.
+    /// A turn gathers at most once: with the list not empty it gathers
+    /// nothing.
+    fn take(&mut self, input: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
+        if self.list.is_empty() {
+            let threads = door.woken();
+            door.record(TAKE, input, &threads);
+            let gather = Ask::hand(&Hand::Gather);
+            let got = door.step(threads.iter().map(|&thread| Part { thread, ask: gather.clone() }).collect());
+            let mut parts: Vec<Gathered<'_>> = threads
+                .iter()
+                .zip(&got)
+                .map(|(&thread, g)| Gathered {
+                    thread,
+                    from: self.router.first(thread),
+                    items: &g.items,
+                    cuts: &g.cuts,
+                })
+                .collect();
+            self.router.merge(&mut parts, &mut self.list);
+        } else {
+            door.record(TAKE, input, &[]);
+        }
+        take(&mut self.list, buf)
+    }
+
+    /// Call 3: a local `SUB` to the group it names, an `END` to the thread
+    /// that holds its number; one that names neither to the front. A `SUB`
+    /// of a number live at another thread first ends it there, as `flow`
+    /// ends it when one thread holds both.
+    fn sub(&mut self, link: u32, message: &[u8], door: &mut impl Door) {
+        assert!(
+            link == 0,
+            "kernel: a call 3 on local link {link}, not local link 0, is the caller's fault (server/DESIGN.md 2.11)"
+        );
+        let bad = "kernel: a call 3 whose message does not read is the caller's fault (server/DESIGN.md 2.11)";
+        let (verb, flags) = (message.first().expect(bad), message.get(1).expect(bad));
+        let body = message.get(ix(MESSAGE_HEAD)..).expect(bad);
+        let to = match self.router.route(LOCAL | link, *verb, *flags, body) {
+            Routed::To(t) => t,
+            Routed::Every => panic!("{bad}"),
+            Routed::Again { held, to } => {
+                let sub = Reader::new(body).varint().expect(bad);
+                let mut end = Vec::new();
+                put_end(&mut end, sub, ENDED, None, None).expect(bad);
+                door.step(vec![Part { thread: held, ask: Ask::Sub(end) }]);
+                to
+            }
+        };
+        door.step(vec![Part { thread: to, ask: Ask::Sub(message.to_vec()) }]);
+    }
+
+    /// Call 4: every thread's rows as one server's (SHAPES 10.5): the
+    /// journal row with the journal thread's mark, each open group's row by
+    /// resource id and group, the front's link rows; whole rows, until the
+    /// first that does not fit. A group no thread gives a row of has no
+    /// copy yet (opened again, its journal being read), and is left out as
+    /// one thread leaves it out. Each thread is lent [`HEALTH_PAST`] bytes
+    /// more than the caller's room, so a row it left out for want of room
+    /// would start past that room here too, where no row goes.
+    fn health(&mut self, buf: &mut [u8], door: &mut impl Door) -> u64 {
+        let room = len64(buf);
+        let threads = door.threads();
+        let got = door.step(
+            threads.iter().map(|&thread| Part { thread, ask: Ask::Health { room: room + HEALTH_PAST } }).collect(),
+        );
+        let mut out = vec![HEALTH_JOURNAL];
+        let mut mark = Vec::new();
+        put_varint(&mut mark, door.durable());
+        put_varint(&mut out, len64(&mark));
+        out.extend_from_slice(&mark);
+        let bad = "kernel: a thread's health rows read";
+        // Each group's row by its body's first 18 bytes, and the front's
+        // link rows, as they came.
+        let mut groups: Vec<(&[u8], &[u8])> = Vec::new();
+        let mut links: Vec<&[u8]> = Vec::new();
+        for (&thread, g) in threads.iter().zip(&got) {
+            let mut rd = Reader::new(&g.filled);
+            while !rd.is_done() {
+                let from = rd;
+                let kind = rd.u8().expect(bad);
+                let len = rd.varint().expect(bad);
+                let body = rd.take(len).expect(bad);
+                match kind {
+                    HEALTH_GROUP => groups.push((&body[..18], rd.since(from))),
+                    HEALTH_LINK if thread == FRONT => links.push(rd.since(from)),
+                    _ => {}
+                }
+            }
+        }
+        let mut rows: Vec<&[u8]> = Vec::new();
+        for (id, group) in self.router.groups() {
+            rows.extend(
+                groups.iter().find(|(k, _)| k[..16] == id && k[16..] == group.to_le_bytes()).map(|(_, row)| *row),
+            );
+        }
+        rows.append(&mut links);
+        if len64(&out) > room {
+            return 0;
+        }
+        for row in rows {
+            if len64(&out) + len64(row) > room {
+                break;
+            }
+            out.extend_from_slice(row);
+        }
+        buf[..out.len()].copy_from_slice(&out);
+        len64(&out)
+    }
+
+    /// Call 6: each form's operands to the threads that hold their rows,
+    /// and the answers put back as one thread's: none that does not fit
+    /// whole, but a pass, which gives the rows that do.
+    fn read(&mut self, resource: u64, form: u8, operands: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
+        let threads = self.of(resource, "read of");
+        let room = len64(buf);
+        let part = |g: u32, operands: &[u8], room: u64| Part {
+            thread: threads[ix(g)],
+            ask: Ask::Read { resource, form, operands: operands.to_vec(), room },
+        };
+        if let Some(g) = one_group(form, operands) {
+            // One thread's rows alone: its answer is the call's.
+            return door.read(threads[ix(u32::from(g))], resource, form, operands, buf);
+        }
+        let out = match form {
+            1 | 2 => {
+                let split = split_read(form, operands).expect("kernel: forms 1 and 2 split");
+                let asked: Vec<u32> = (0..2).filter(|&g| split.order.iter().any(|&o| u32::from(o) == g)).collect();
+                let got = door.step(asked.iter().map(|&g| part(g, &split.groups[ix(g)], room)).collect());
+                if got.iter().any(|g| g.filled.is_empty()) {
+                    return 0;
+                }
+                let mut answers = [&[][..]; 2];
+                for (&g, got) in asked.iter().zip(&got) {
+                    answers[ix(g)] = &got.filled;
+                }
+                join(form, &split.order, answers)
+            }
+            3 => return Self::pass((resource, threads), operands, buf, door),
+            4 => {
+                let got = door.step(vec![part(0, operands, room), part(1, operands, room)]);
+                if got.iter().any(|g| g.filled.is_empty()) {
+                    return 0;
+                }
+                let count = |g: &Got| Reader::new(&g.filled).varint().expect("kernel: a count reads");
+                let mut out = Vec::new();
+                put_varint(&mut out, got.iter().map(count).sum());
+                out
+            }
+            5 => {
+                let got = door.step(vec![part(0, operands, room), part(1, operands, room)]);
+                if got.iter().any(|g| g.line > room) {
+                    return 0;
+                }
+                got.into_iter().flat_map(|g| g.filled).collect()
+            }
+            _ => panic!("kernel: a read in form {form} is the caller's fault (SHAPES 10.1 call 6)"),
+        };
+        fill(&out, buf)
+    }
+
+    /// Call 6's form 3: a pass over one partition, its group's thread's
+    /// alone; or over the whole resource from the cursor's group (above bit
+    /// 32), group 0's going on into group 1's with the room its rows left.
+    fn pass((resource, threads): (u64, [u64; 2]), operands: &[u8], buf: &mut [u8], door: &mut impl Door) -> u64 {
+        let bad = "kernel: a read's operands that do not read are the caller's fault";
+        let mut rd = Reader::new(operands);
+        let from = rd.varint().expect(bad);
+        if rd.u8().expect(bad) != 0 {
+            let slot = rd.steps().expect(bad).slot(MASK).expect("kernel: a partition has its step");
+            return door.read(threads[ix(u32::from(slot >= SPLIT))], resource, 3, operands, buf);
+        }
+        if from >> 32 > 0 {
+            return door.read(threads[1], resource, 3, operands, buf);
+        }
+        let n = ix64(door.read(threads[0], resource, 3, operands, buf));
+        // A pass ends with a 0 and its cursor, whose last byte is 0 only for
+        // the cursor 0: group 0's rows are done, so group 1's go on in the
+        // room left, from its first place.
+        if n == 0 || buf[n - 1] != 0 {
+            return len64(&buf[..n]);
+        }
+        let n = n - 2;
+        // Its operands: group 1's first place, and no partition.
+        let mut on = Vec::new();
+        put_varint(&mut on, 1 << 32);
+        on.push(0);
+        let rest = door.read(threads[1], resource, 3, &on, &mut buf[n..]);
+        if rest > 0 || n == 0 {
+            return len64(&buf[..n]) + rest;
+        }
+        // Group 1's first row does not fit after group 0's.
+        let mut end = vec![0];
+        put_varint(&mut end, 1 << 32);
+        buf[n..n + end.len()].copy_from_slice(&end);
+        len64(&buf[..n + end.len()])
+    }
+
+    /// Call 8, an open: the number of a name open already; else the next
+    /// one, its two groups' threads handed form 10 and then form 4, and
+    /// only then the table (spec/SHELL.md 2.15 item 3, "An open and the
+    /// table"). A thread that holds another open group gets no form 4: it
+    /// stepped every form 2 and 7 itself, and the thread whose lapse waits
+    /// would hold its own sessions' attempts for nothing (spec/SHARED.md
+    /// pick 7).
+    fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
+        if let Some(number) = self.router.number(name) {
+            return number;
+        }
+        self.resource += 1;
+        let number = self.resource;
+        let threads = door.place(number, name);
+        let (lapsed, waiting) = door.lapses();
+        let (mut l, mut w) = (Vec::new(), Vec::new());
+        put_sessions(&mut l, &lapsed);
+        put_sessions(&mut w, &waiting);
+        let mut parts = Vec::new();
+        for (group, thread) in (0u16..).zip(threads) {
+            parts.push(Part { thread, ask: Ask::hand(&Hand::Open { resource: number, group, name, options }) });
+            if self.router.first(thread).is_none() {
+                parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
+            }
+        }
+        door.step(parts);
+        self.router.open(number, resource_id(&self.project, name), name, threads);
+        door.routed(&self.router);
+        number
+    }
+}

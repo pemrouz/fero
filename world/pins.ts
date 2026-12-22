@@ -1,12 +1,15 @@
 // The recorder's counted pins on `still` (spec/RECORDER.md 5.4, as built at R6): RC1, bytes a
 // record; RC2, events a record; and NOTES 52's count, what recording reads costs.
 //
-//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--write]
+//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
-//       closing rule). With `--write` the text goes to world/pins/r6.txt, with the commit it ran
-//       on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
+//       closing rule). `--threads` is how a server's groups sit on its kernel threads (`group`
+//       unless given; spec/SHELL.md 2.15, HT3): a server's tapes are then its threads' together,
+//       and a frame in part (kind 25) counts as a frame. With `--write` the text goes to
+//       world/pins/r6.txt under `one` and to world/pins/ht3.txt under `group`, with the commit it
+//       ran on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
 //       reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
 //       Counts are exact; a time is provisional, on this box.
 // Exit 0 or 1; 2 for a command it cannot run.
@@ -16,9 +19,9 @@ import path from 'node:path'
 import { ASK, HEAD, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { Red, Runner, readArgs } from './run.ts'
-import { CALL_KINDS, type SeedTrace, type ServerTrace, events, segments } from './tape.ts'
+import { CALLED, CALL_KINDS, type SeedTrace, type ServerTrace, calledOf, events, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
-import { ROOT, loadModule, modulePath } from './wasm.ts'
+import { DEFAULT_THREADS, ROOT, THREADS, type Threads, loadModule, modulePath } from './wasm.ts'
 
 /** A count of events and their bytes. */
 export interface Tot { n: number, bytes: number }
@@ -35,7 +38,8 @@ export interface ServerCount {
   digests: number
   /**
    * Events by kind; kind 1 is split in three: `1 ask` holds the frames that carry an `ASK`, `1 pointed`
-   * the rest in their pointer form (since H4c), `1 other` the rest.
+   * the rest in their pointer form (since H4c), `1 other` the rest; and so is kind 25, a frame a
+   * kernel thread takes in part (since HT3).
    */
   kinds: Map<string, Tot>
 }
@@ -84,6 +88,18 @@ export const holdsAsk = (body: Uint8Array): boolean => {
   return false
 }
 
+/** A frame taken in part (SHAPES 10.4, kind 25). */
+const PART = 25
+/** Such an event's body as a frame event's: its link and its frame, with the list of the messages taken left out. */
+const unlisted = (body: Uint8Array): Uint8Array => {
+  const r = new Reader(body, 4)
+  for (let k = r.varint(); k > 0; k--) r.varint()
+  const out = new Uint8Array(4 + body.length - r.at)
+  out.set(body.subarray(0, 4))
+  out.set(body.subarray(r.at), 4)
+  return out
+}
+
 /** The journal's rows: each row's head is 40 bytes and the body's length is the `u32` at its byte 4 (SHAPES 6.3). */
 const rowsOf = (journal: Uint8Array): number => {
   let rows = 0
@@ -98,12 +114,13 @@ const rowsOf = (journal: Uint8Array): number => {
 export const countServer = (t: ServerTrace): ServerCount => {
   const kinds = new Map<string, Tot>()
   let inputs = 0, digests = 0, tape = 0
-  for (const tp of t.tapes) {
+  for (const tp of t.tapes.flat()) {
     tape += tp.length
     for (const e of events(tp)) {
       if (e.kind === 17) digests++
       else inputs++
-      add(kinds, e.kind === 1 ? (holdsAsk(e.body) ? '1 ask' : isPointed(e.body) ? '1 pointed' : '1 other') : String(e.kind), e.bytes.length)
+      const frame = e.kind === 1 ? e.body : e.kind === PART ? unlisted(e.body) : null
+      add(kinds, frame === null ? String(e.kind) : `${e.kind} ${holdsAsk(frame) ? 'ask' : isPointed(frame) ? 'pointed' : 'other'}`, e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
@@ -112,15 +129,16 @@ export const countServer = (t: ServerTrace): ServerCount => {
 const tot = (c: ServerCount, ...ks: string[]): Tot => ks.reduce((a, k) => { const t = c.kinds.get(k); return t === undefined ? a : { n: a.n + t.n, bytes: a.bytes + t.bytes } }, { n: 0, bytes: 0 })
 
 /** Bytes of the ask frames (G), and the tape bytes that are not (R). */
-export const askBytes = (c: ServerCount): number => tot(c, '1 ask').bytes
+export const askBytes = (c: ServerCount): number => tot(c, '1 ask', '25 ask').bytes
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
  * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1, as built at H4c):
  * member frames in their pointer form (R12), boot pieces (6) and log reads (21), read-backs among
- * them. Raft facts (18) held them until H4c's step 4 took `Outside` out.
+ * them, and since HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's
+ * step 4 took `Outside` out.
  */
-export const REF_KINDS = ['1 pointed', '6', '21'] as const
+export const REF_KINDS = ['1 pointed', '25 pointed', '6', '21'] as const
 
 /** The mean bytes of the events that hold batches by reference (`REF_KINDS`). NaN when a server has none. */
 export const refMean = (c: readonly ServerCount[]): number => {
@@ -176,22 +194,28 @@ export const lost = (none: readonly Bar[], other: readonly Bar[]): string[] =>
 /** A phase of server 0's calls (the late listener's two views): its calls, their events with the digest after each, and bytes. */
 export interface Phase { calls: number, byKind: Map<string, Tot>, events: number, bytes: number, asked: number, other: number }
 
-/** Calls `from` to `to` (exclusive), counted from 0 in server 0's life 1: each call event and the digest after it. */
+/**
+ * Calls `from` to `to` (exclusive), counted from 0 in server 0's life 1: each call event and the
+ * digest after it; of several kernel threads, the front's records of them (kind 24).
+ */
 export const phase = (t: ServerTrace, from: number, to: number): Phase => {
-  const evs = events(t.tapes[0] as Uint8Array)
+  const [front, ...more] = t.tapes[0] as Uint8Array[]
+  const evs = events(front as Uint8Array)
   const p: Phase = { calls: 0, byKind: new Map(), events: 0, bytes: 0, asked: 0, other: 0 }
   let c = 0
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i] as (typeof evs)[number]
-    if (!CALL_KINDS.has(e.kind)) continue
+    if (more.length === 0 ? !CALL_KINDS.has(e.kind) : e.kind !== CALLED) continue
+    const call = more.length === 0 ? e : calledOf(e.body)
+    if (call === null) throw new Error(`pins: event ${i} holds no line call`)
     if (c >= from && c < to) {
       const d = evs[i + 1]
       if (d === undefined || d.kind !== 17) throw new Error(`pins: call ${c} has no digest after it`)
       p.calls++
       p.events += 2
       p.bytes += e.bytes.length + d.bytes.length
-      add(p.byKind, String(e.kind), e.bytes.length)
-      if (e.kind === 13) p.asked += Number(readCall(13, e.body)['room'])
+      add(p.byKind, String(call.kind), e.bytes.length)
+      if (call.kind === 13) p.asked += Number(readCall(13, call.body)['room'])
     }
     c++
   }
@@ -201,7 +225,7 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
 /** One run's kept numbers: a seed at a size with a listener. */
 interface Run { seed: number, bytes: number, listen: string, line: string, ms: number, servers: ServerCount[], late: { first: Phase, second: Phase } | null }
 
-const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points' }
+const KINDS: Record<string, string> = { '1 ask': 'frames with an ASK', '1 other': 'other frames', '3': 'ticks', '4': 'durable marks', '6': 'boot pieces', '8': 'hand-ins', '9': 'link up', '10': 'link down', '11': 'takes', '12': 'listens', '13': 'reads', '14': 'opens', '15': 'drains', '17': 'digests', '19': 'local subs', '20': 'bytes sent', '21': 'log reads', '22': 'fresh points', '23': 'hand-offs', '24': 'line calls', '25 ask': 'parts with an ASK', '25 pointed': 'parts by reference', '25 other': 'other parts' }
 
 const share = (x: number, of: number): string => `${f1(100 * x / of)} %`
 
@@ -227,10 +251,10 @@ const table = (r: Run, sets: number): string[] => {
 const phaseText = (what: string, p: Phase): string =>
   `    ${what}: ${p.calls} calls, ${p.events} events with their digests, ${p.bytes} bytes; by kind ${[...p.byKind].map(([k, t]) => `${KINDS[k] ?? k} ${t.n}`).join(', ')}; buffers asked for ${p.asked} bytes`
 
-interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, write: boolean }
+export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads, write: boolean }
 
-const readArgv = (argv: readonly string[]): Args => {
-  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, write: false }
+export const readArgv = (argv: readonly string[]): Args => {
+  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS, write: false }
   for (let k = 0; k < argv.length; k++) {
     const x = argv[k], v = argv[k + 1]
     if (x === '--seeds') {
@@ -246,9 +270,15 @@ const readArgv = (argv: readonly string[]): Args => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error(`${x} is a number above 0`)
       a[x === '--sets' ? 'sets' : 'rows'] = n
       k++
+    } else if (x === '--threads') {
+      if (!(THREADS as readonly string[]).includes(v ?? '')) throw new Error(`--threads is ${THREADS.join(' or ')}`)
+      a.threads = v as Threads
+      k++
     } else if (x === '--write') a.write = true
     else throw new Error(`no option ${x ?? ''}`)
   }
+  // The kept readings are two: `one`'s and `group`'s.
+  if (a.write && a.threads !== 'one' && a.threads !== 'group') throw new Error(`--write keeps a reading under one or group, not ${a.threads}`)
   return a
 }
 
@@ -263,14 +293,14 @@ const main = async (argv: readonly string[]): Promise<number> => {
   try {
     a = readArgv(argv)
   } catch (e) {
-    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--write]\n`)
+    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]\n`)
     return 2
   }
   const module = loadModule(modulePath())
   const runs = new Map<string, Run[]>()
   for (const listen of ['none', 'early', 'late']) {
     for (const bytes of a.sizes) {
-      const r = new Runner(module, readArgs(['--config', 'still', '--sets', String(a.sets), '--rows', String(a.rows), '--bytes', String(bytes), '--listen', listen], {}))
+      const r = new Runner(module, readArgs(['--config', 'still', '--sets', String(a.sets), '--rows', String(a.rows), '--bytes', String(bytes), '--listen', listen, '--threads', a.threads], {}))
       try {
         await r.load()
         for (let seed = a.from; seed <= a.to; seed++) {
@@ -299,7 +329,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   }
   const [small, big] = a.sizes as [number, number]
   const text: string[] = []
-  text.push(`pins: still, seeds ${a.from} to ${a.to}, ${a.sets} sets over ${a.rows} rows, values of ${small} and ${big} bytes`)
+  text.push(`pins: still, seeds ${a.from} to ${a.to}, ${a.sets} sets over ${a.rows} rows, values of ${small} and ${big} bytes, --threads ${a.threads}`)
   text.push(`ran on commit ${commit()}`)
   text.push('Counts are exact. A time is provisional (V5-41): this box.', '')
   let met = 0, total = 0
@@ -341,7 +371,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const out = text.join('\n') + '\n'
   process.stdout.write(out)
   if (a.write) {
-    const file = path.join(ROOT, 'world', 'pins', 'r6.txt')
+    const file = path.join(ROOT, 'world', 'pins', a.threads === 'one' ? 'r6.txt' : 'ht3.txt')
     mkdirSync(path.dirname(file), { recursive: true })
     writeFileSync(file, out)
   }

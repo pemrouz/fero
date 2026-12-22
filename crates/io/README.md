@@ -45,7 +45,7 @@ its start check alone, which refuses to start a server with
 | `src/load.rs` | H6 | a client of one session over real sockets: writes numbered in each slot's stream, a window in flight, a rate, a share of calls, rows in one partition or each in its own (`spread`); a write told "not now" sent again after its wait, `moved` followed, every open write sent again on the next server when a link ends |
 | `src/bin/bare.rs` | H6 | one server and the stand-in main thread, for `three.rs` and the hop; its lines say when it is up, when a copy starts or stops leading, its applied indexes, the hop's buckets and the counted block at its stop; test switches from the environment: the duty's plant, a slow flush, a short lease, the hop, the listen call |
 | `src/bin/load.rs` | H6 | `load`'s client for a set time, printing what it was answered |
-| `src/tape.rs` | H7 | the tape writer thread (SHELL 2.9, "As built at H7"): buffers of 64 KiB or more handed by the kernel thread through a bounded queue it never waits on, each written whole by one positioned write behind the file's header, files `tape-<E>-<n>` named by their first event and rolled at 64 MiB, this life's files kept to a window of 1 GiB, never flushed, the buffers handed back emptied; a failed write ends the tape and counts the bytes let go; `Made`, the `node-<E>` line of what each life's Node was made with; `Trace`, a dir read back as a trace (each life's tape files joined and checked, its `node-<E>`, each folder's journal rows in chain order) |
+| `src/tape.rs` | H7 | the tape writer thread (SHELL 2.9, "As built at H7"): buffers of 64 KiB or more handed by the kernel thread through a bounded queue it never waits on, each written whole by one positioned write behind the file's header, files `tape-<E>-<n>` named by their first event and rolled at 64 MiB, this life's files kept to a window of 1 GiB, never flushed, the buffers handed back emptied; a failed write ends the tape and counts the bytes let go; `Made`, the `node-<E>` line of what each life's Node was made with; `Trace`, a dir read back as a trace (each life's tape files joined and checked, its `node-<E>`, each folder's journal rows in chain order, a segment read only as far as its rows go, a piece of 1 MiB at a time, since HT6); since HT4 one entry a kernel thread of a life; since HT6 a quiet thread's buffer is handed at a tick 200 ms after its last hand, once it holds an input that is no tick (`age_ns`; SHELL 2.15, "As built at HT6: the picks", 14) |
 | `src/kthread.rs` | H7 | the hand-off to the tape writer after each step, its outbox a fourth cause of the ask inbox's pause; the last digest at a clean stop; Node stepped inside `catch_unwind`, and on a fault every buffer written, the faulting input last, before the halt `Fault` (`input-recorder.5`) |
 | `src/server.rs` | H7 | the tape writer started with the other threads and stopped last; `node-<E>` written before the kernel thread starts; `panic_hook()`, which aborts on a panic on any thread but the kernel thread; the halt `Fault` written and aborted on; a call's wait parks 10 ms at most at a time, so a caller sees a kernel thread that ended |
 | `src/bin/bare.rs` | H7 | the panic hook installed first; `FERO_BARE_FAULT=<path>`, R11's plant: once the file is there, a fresh point of a resource never opened; the stop line's fourth pause number (the tape) and `tape-lost <bytes>` |
@@ -65,6 +65,23 @@ its start check alone, which refuses to start a server with
 | `src/journal.rs` | HT2 | chain numbers given here (SHELL 2.15, "As built at HT2"): each `Buffer` names its kernel thread, and its rows take the next chain numbers in the order the buffers come (`journal.1`'s second site; thread 0's own numbers must be the chain numbers, any other thread's run from 1 each life); after a flush, each thread whose rows it newly covers is told `Mark { thread, own, chain }`, its own last row written before the flush began and the stream's mark (`journal.2`) |
 | `src/reader.rs` | HT2 | a restore under `group` asked by the thread's own last row and its group (its own row n is the n-th row of its group in the life), its pieces tiling chain numbers with the group's rows alone, read at least to the chain number before the life's first whatever mark it is given (HT2's review fixes); the restores queued together read in one pass, each segment once (`restores`, `passed`) |
 | `src/kthread.rs` | HT2 | `Durable` stepped with the thread's own mark; a restore held until that mark reaches its last, then asked with the stream's mark; the kit gives the thread's number, its own mark and the stream's mark apart (all three as before under `one`), and a mark that names another thread is not taken (HT2's review fixes) |
+| `src/tape.rs` | HT4 | a node record and tape files a kernel thread (SHELL 2.15, "As built at HT4", pick 2): `node-<E>-<k>`, head `fero-node 3`, with `held`, `thread`, `group` (`all` under `one`; the front's `none`, a group's `<32 hex resource id>:<g>`) and `threads`; `tape-<E>-<k>-<n>`; one writer for the life, an end a thread (`TapeWriter::end`), the window over all the life's files; `Trace` reads every thread's record and tapes of a life and refuses `fero-node 2` |
+| `src/journal.rs`, `src/reader.rs` | HT4 | a port, a marks queue and a bell a kernel thread (`join`), told when the thread is made; a mark to its thread's queue, a stop to every thread's; each restore and read-back answered on its thread's queue (pick 13) |
+| `src/port.rs` | HT4 | `Lane`, a line queue with its bell; `PortOut::another`, a second sender on one queue |
+| `src/wake.rs` | HT4 | the wake hook under `group` (pick 11, `main-wake.1`'s `io` site), the atomics' own file: a thread whose Node wakes marks itself woken, and the main thread is woken only when it has taken since `io`'s last wake; the addon's wake behind a mutex only the winner of the taken flag reaches, since it is not `Sync`; the wakes counted on the front's stats |
+| `src/hub.rs` | HT4 | the hub on the calling thread (pick 6): every line call recorded first on the front's line queue as kind 24 (`input-recorder.6`'s `io` site); call 8 finds or makes each group's thread, sends forms 10 and 4, writes the table to the hub's copy, each group thread and each link thread, and returns once every link thread holds it; call 9 out of every table, then form 10's close; a take gathers the woken threads (form 12), merges by `kernel::hub::merge` and takes by `hub::take`; call 1 split by group; a fresh point form 11 to both threads; calls 3 to 6 whole to the front. `Template` makes a thread (its kit, `node-<E>-<k>`, the link threads' hand-over put first on its line queue); `Halter`, the first halt's wait for every other thread to hand its tape at a fault (`input-recorder.5`'s second site) or drop its tail, counted, at any other halt; a name open already answers its number (HT4's review fixes, pick 6); `Ticks`, `dir-lease.7`'s off form |
+| `src/links.rs` | HT4 | under `group` (`Links::start_routed`) each link thread routes by its copy of the table (pick 7): a frame whose messages all go to one thread whole, any other in part (kind 25), a thread that takes every message of a frame taking it whole; a `PING` to every thread, the last member `PING` kept for a late thread; `Ctl` messages for a new thread (answered with the hand-over: each link up with its `HELLO` and each member link's last `PING`), an open and a close; `links.3`'s second site, call numbers rising on a client link across every thread and on a member link for each of the peer's threads (HT4's review fixes, pick 1); each thread taking a frame in part handed the link thread's parts with it (pick 5); `Links::hold`, a test's switch that holds what the hub tells the link threads; a `SUB` number live at another thread held behind form 9 (pick 9); a client link's frames joined into one (`cluster-version.1`'s `io` site, the checksum combined), each frame's bytes to its own thread's `Sent` |
+| `src/kthread.rs` | HT4 | `Lined`, a line queue's items (a line call, a hand-off, a gather, the front's record, a frame arrived, a peer's queue, a route), taken whole at the head of each pass and after each input; a step's hands sent after its other effects; the halt of every thread (pick 12); stats gain `records` and `ticks`; at a clean stop a group's thread steps its line queue once more, so the front's last records and a close's hand-offs are stepped |
+| `src/kthread.rs`, `src/wake.rs`, `src/hub.rs`, `src/links.rs` | HT4's review | under `group` a thread steps one Tick before anything else, and takes its whole line queue after it takes each inbox item and before it steps it; a frame in part stepped by `Node::step_part` with the link thread's parts; the wake hook's four atomics `SeqCst`; an unnamed halt named by a journal's stop waiting on the returns; `Stats.gap`, a test's switch that holds a pass between its line read and its inbox take; under `one` no allocation each pass that HT4 added (spec/SHELL.md 2.15, HT4's review fixes) |
+| `src/server.rs` | HT4 | `Opts.threads`: `one` (every group on thread 0, as before) or `group` (the front, thread 0, and a thread a group made at its open); its calls through the hub under `group`; `views()`, each kernel thread's number, group, stats and meter; kernel threads named `fero-kernel-<k>` |
+| `src/meter.rs`, `src/bin/bare.rs` | HT4 | `FERO_BARE_THREADS=one\|group`, `group` when unset then, `shared` since (spec/SHARED.md pick 32) (pick 1); under `group` a `meter` line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...` with its counts and `records=<n>`, the journal's counts and the applied indexes on the front's alone (pick 15); the stop line's counts summed over the threads; the listen switch's fields a count of 0 |
+| `src/hub.rs`, `src/kthread.rs`, `src/server.rs` | HT4's second fix round | (SHELL 2.15, "HT4's second fix round is built") a queue found gone once the stop was asked ends the thread as a stop, no halt, and `Stats.gap` at 3 holds through a stop; an open's `Route` to its own two threads and a new thread's line queue to its resource's other thread alone (`#sessions`' threads to every one), the hub counting the line items it gives (`Hub::given`); a pass that stepped only ticks parks with no spin; a close puts `Unroute` on its threads, counted in `Stats.routes`; `records` summed with the meter on alone; the meter's `applied` from `Node::entries`; the front tells the hub its link downs with its count of line records (`Downs`), and a hand-in made while a root call is kept waits for the front to step its record, then lets go the root calls of each link the front saw end before it |
+| `src/hub.rs` | HT5 | every line call by `kernel::hub`'s `Line` over a door of this file's (SHELL 2.15, "As built at HT5", picks 1, 2, 4, 5, 8 and 9): only a gather, a read, health and a local `SUB` or `END` are waited for; the caller's buffer filled on the calling thread; a call that names no open resource whole to the front; a panic inside the call a kernel fault with every tape written (`inside`, `Hub::call`; pick 6); one function, `place`, saying where a group runs |
+| `src/lapse.rs` | HT5 | the `Relay`, a lapse's two phases across the threads: form 2 to every thread but the two of its resource, or but its own under `shared`, form 3 to the thread that waits once each holds it, form 7 after the apply or at a close of `#sessions`; the life's lapsed sessions; an open's form 4 read and its hand-offs queued under the same lock (pick 7) |
+| `src/kthread.rs`, `src/hub.rs` | HT5 | the front's records of line calls left in one buffer the hub and the front swap (`Left`), with no unpark, an item for the front taking the records left before it along; the front steps them before its tape is handed at a fault (picks 3 and 15); forms 2, 3 and 7 by the relay |
+| `src/reader.rs` | HT5 | a group's restore held 50 ms at most for its resource's other group's, so a start reads the journal once, and every other ask answered meanwhile (pick 13 and the review's fix 1; `Pairs`, `passed`) |
+| `src/line.rs`, `src/server.rs`, `src/split.rs` | HT5 | the addon's server on shared threads (`Shell::start`; `start_on` a test's), its calls straight into the caller's buffer (`Server::line`); the feature `pins`' `FERO_PINS_THREADS`; the split and the report summed over the threads (pick 10); the panic hook lets a panic inside the hub's call through |
+| `src/tape.rs`, `src/hub.rs`, `src/kthread.rs`, `src/server.rs`, `src/bin/bare.rs` | shared threads | (spec/SHARED.md) `Threads::Shared(T)`, what the addon runs, and `bare` when nothing is said: at most T threads that hold groups, one a processor unless `FERO_BARE_CORES` says; the hub asks `kernel::hub::Seats` which thread each group of an open runs on, under `group` too, with no limit there; a shared thread is told every other's line queue, publishes the first resource's groups alone, and gives a restore's pieces (64 KiB at most) and its other inputs turns of equal time; the node record's `threads=shared cores=<T>` and `group=opened`; `Server::seats(<number>)` and `bare`'s `seats` line; `FERO_BARE_MORE`, more resources |
 
 ## Its gates
 
@@ -171,6 +188,51 @@ its start check alone, which refuses to start a server with
   over one journal, closed and opened again, their restores read in one
   pass and each tape replayed `same` through `sim`'s map
   (`two_threads_restore_by_own_numbers_and_replay_through_the_map`).
+- `tests/shared.rs` holds shared threads (spec/SHARED.md, R1 to R9): every
+  row of `tests/groups.rs` on 2 and on 4 shared threads with two more
+  resources beside `orders`, opens, closes and reopens whose groups cross
+  on the threads, a large open beside a flood, tapes that replay, three
+  `bare` processes of different T through leader kills, and `bare`'s
+  switches and meter.
+- Since HT4 (SHELL 2.15, "HT4 is built"), `tests/groups.rs` runs item
+  7's rows under `group` on real queues and sockets (`tests/common/grows.rs`:
+  rows 3 to 7, 15 to 18 and 20; `IO_GROUP_ROW=<name>` runs one,
+  `IO_GROUP_OFF=<id>` with that rule off), the five new `io` sites bite
+  in `tests/plants.rs`, `tests/recorder.rs` runs under `group` (each
+  thread's tape replayed on its own, the fault on a group's thread) with
+  a row for `bare`'s listen, and `tests/three.rs` holds
+  `FERO_BARE_THREADS`, its node records and its meter lines. Since HT4's
+  second fix round `tests/opens.rs` holds two timed readings under
+  `group`, ignored in the suite (`opens_answer_in_time`, 1,000 opens and
+  a write on each group; `idle_cpu`, a server's time on a processor with
+  nothing sent): run each alone under the box's timing lock with
+  `-- --ignored --nocapture`; their numbers are provisional (V5-41).
+- Since HT5 (SHELL 2.15, "HT5 is built"), `tests/groups.rs` also runs the
+  line's calls and the lapse's two phases (`tests/common/calls.rs`, 15
+  rows: 8 to 13, 19, the picks' three and the review's three, each red on
+  its wrong build),
+  which hold a thread between its line read and its inbox take by the
+  test's gap; `tests/line.rs` drives the server under `group` and then
+  under `one`; `tests/recorder.rs` holds a real process whose main thread
+  panics inside a call (`FERO_BARE_FAULT_HUB`), every thread's tape
+  written and each replaying the same; `tests/plants.rs` runs, for an id,
+  the one table of the five heavy ones that names its row.
+- Since HT6 (SHELL 2.15, "As built at HT6: the picks"), the example
+  `trace` (`cargo run --release -p io --example trace -- --out <folder>
+  <dir>...`, SHELL 2.9) reads a life of several kernel threads: each
+  thread replayed once for its views, a life's threads at once on the
+  box's processors, and the life's line view made from them. Its folder is a
+  new one: it refuses to write beside an earlier run's files. It ends `ok
+  trace: <s> servers, <l> lives, <t> threads, <g> gaps`. `tests/lines.rs`
+  holds that line view to what the calling thread was given on a real
+  server, every take's bytes and every read's, on one thread, a thread a
+  group and two shared ones, a closed resource's answer in its place among
+  them; then ends it early on a cut tape and refuses one that ends early
+  for no reason; holds a shared thread's record to its tape; and reads a
+  dir of several journal segments. `tests/tape.rs` holds the age a quiet
+  thread's buffer is handed at (and that a steady run of such hands makes
+  no new buffer), and `tests/recorder.rs` copies a quiet server's dir while
+  it runs: each thread's tape there lacks only ticks.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.

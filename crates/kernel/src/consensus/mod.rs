@@ -19,13 +19,14 @@ pub(crate) mod log;
 pub(crate) mod ping;
 pub(crate) mod verbs;
 
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeMap, VecDeque};
+use alloc::vec;
 use alloc::vec::Vec;
 
 use raft::raftpb as pb;
 use raft::{Error, RawNode, StateType};
 use rule::rule;
-use wire::num::{ix, len64};
+use wire::num::{ix, ix64, len64};
 use wire::tape::Group;
 
 use self::log::Log;
@@ -117,6 +118,14 @@ impl Default for Dials {
         }
     }
 }
+
+/// How many turns a Raft tick has under `Threads::Group`: with the shell's
+/// dials one each 5 ms, as often as it ticks.
+const TURNS: u32 = 10;
+
+/// How many copies a turn holds before the next one takes any
+/// (spec/SHARED.md pick 26).
+const TURN_FILL: u64 = 32;
 
 /// An election timeout, in Raft ticks; a heartbeat is one.
 const ELECTION_TICK: u64 = 10;
@@ -259,16 +268,19 @@ pub struct CopyView {
 /// answer is tape kind 6's pieces, in chain order.
 ///
 /// Under `Threads::Group` (spec/SHELL.md 2.15, as built at HT2, picks 4
-/// and 5) it names the one group the thread holds, and `last` is the
-/// thread's own number of its last row: the reader gives the group's rows
-/// to the chain number of that row, the n-th row of the group in the
-/// life being the thread's own row n, in pieces that tile chain numbers.
+/// and 5) it names the one group of the resource the thread holds, and
+/// `last` is how many rows that group handed out in this life: the reader
+/// gives the group's rows to the chain number of its row `last`, in pieces
+/// that tile chain numbers. For a thread that holds one group that is the
+/// thread's own number of its last row; a thread that holds more numbers
+/// the others' rows too (spec/SHARED.md), and its caller asks the reader
+/// once every row the thread handed out before the restore is durable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restore {
     /// The resource whose copies the rows restore.
     pub resource: [u8; 16],
     /// The last row to read: a chain number under `Threads::One`, the
-    /// thread's own number under `Threads::Group`.
+    /// group's own count of its rows in this life under `Threads::Group`.
     pub last: u64,
     /// The group whose rows a thread restores under `Threads::Group`;
     /// none under `Threads::One`, whose restore reads every row.
@@ -379,6 +391,11 @@ struct Copy {
     applied: u64,
     /// Whether a batch proposed has not shown in the log yet.
     proposed: bool,
+    /// Whether it is in [`Drive::stirred`]: its floor may have moved.
+    stirred: bool,
+    /// With the tally: what its last floor read ([`Copy::reads`]).
+    #[cfg(feature = "tally")]
+    floored: u64,
     /// While it leads: each voter's last match index, kept while the
     /// voter is down, by Raft id.
     matches: BTreeMap<u64, u64>,
@@ -432,6 +449,16 @@ pub(crate) struct Drive {
     copies: BTreeMap<Key, Copy>,
     /// The steady time of the last Raft tick; none before the first `Tick`.
     ticked: Option<u64>,
+    /// Which copies take their Raft tick in each of its turns, in key
+    /// order: one turn under `Threads::One`, [`TURNS`] under
+    /// `Threads::Group` (spec/SHARED.md pick 26).
+    turns: Vec<Vec<Key>>,
+    /// How many turns have passed since `ticked`.
+    passed: u64,
+    /// How many entries it gave Node to apply, of every copy: a view
+    /// for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    given: u64,
     /// The next row's chain number.
     next: u64,
     /// The durable mark: the last chain number a flush covers.
@@ -463,6 +490,10 @@ pub(crate) struct Drive {
     /// The copies whose answers the durable mark released, kept with its
     /// room.
     touched: Vec<Key>,
+    /// The copies drained, or given a read-back, since the last floors:
+    /// only their floors can move ([`Drive::floors`]). Each is here once
+    /// ([`Copy`]'s `stirred`); the list keeps its room.
+    stirred: Vec<Key>,
     /// The `Ready` each copy's `ready_into` fills in turn: its lists keep
     /// their room (CP1's cuts).
     rd: raft::Ready,
@@ -470,9 +501,11 @@ pub(crate) struct Drive {
     pub(crate) pings: ping::Pings,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
-    /// Each resource whose copies handed out a row in this life: its
-    /// reopen restores them from the journal.
-    wrote: BTreeSet<[u8; 16]>,
+    /// Each resource whose copies handed out a row in this life, with how
+    /// many: its reopen restores them from the journal, and under
+    /// `Threads::Group`, where a resource has one copy here, the count is
+    /// its restore's last ([`Restore`]).
+    wrote: BTreeMap<[u8; 16], u64>,
     /// The restores under way, in the order asked.
     restoring: VecDeque<Restoring>,
     /// The restores asked since Node last took them.
@@ -500,6 +533,35 @@ fn fnv(mut h: u64, bytes: &[u8]) -> u64 {
 }
 
 impl Copy {
+    /// Puts this copy, `key`, among the stirred, once.
+    fn stir(&mut self, key: Key, stirred: &mut Vec<Key>) {
+        if !self.stirred {
+            self.stirred = true;
+            stirred.push(key);
+        }
+    }
+
+    /// All that a floor reads of this copy, hashed, for the check that a
+    /// tick passed over no copy whose floor could move.
+    #[cfg(feature = "tally")]
+    fn reads(&mut self) -> u64 {
+        let own = [
+            self.node.basic_status().applied,
+            self.lt.map_or(0, |t| t + 1),
+            self.log.first(),
+            self.log.bytes(),
+            self.ticks,
+            self.asked.values().fold(0, |h, last| fnv(h, &last.to_le_bytes())),
+        ];
+        let mut h = own.iter().fold(fnv(0, &[]), |h, n| fnv(h, &n.to_le_bytes()));
+        self.node.with_progress(|id, _, pr| {
+            for n in [id, pr.match_, pr.next, u64::from(pr.recent_active)] {
+                h = fnv(h, &n.to_le_bytes());
+            }
+        });
+        h
+    }
+
     /// While a pin stands: each pinned voter Raft counts recently active
     /// was heard at this count of Raft ticks (2.6, "A pin's release,
     /// fixed").
@@ -524,7 +586,7 @@ impl Drive {
     ///
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
-    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16]) -> Drive {
+    pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16], grouped: bool) -> Drive {
         assert!(peers.iter().all(|&p| p != 0), "kernel: under Inside a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
@@ -536,6 +598,9 @@ impl Drive {
             seed,
             copies: BTreeMap::new(),
             ticked: None,
+            turns: vec![Vec::new(); ix(if grouped { TURNS } else { 1 })],
+            passed: 0,
+            given: 0,
             next: dials.first_chain,
             durable: dials.first_chain.saturating_sub(1),
             needs: 0,
@@ -550,10 +615,11 @@ impl Drive {
             stepping: Vec::new(),
             work: Vec::new(),
             touched: Vec::new(),
+            stirred: Vec::new(),
             rd: raft::Ready::default(),
             pings: ping::Pings::default(),
             backs: Vec::new(),
-            wrote: BTreeSet::new(),
+            wrote: BTreeMap::new(),
             restoring: VecDeque::new(),
             restores: Vec::new(),
             #[cfg(feature = "tally")]
@@ -593,6 +659,7 @@ impl Drive {
             + cap(&self.stepping)
             + cap(&self.work)
             + cap(&self.touched)
+            + cap(&self.stirred)
             + cap(&self.backs)
             + cap(&self.restores)
             + cap(&rd.messages)
@@ -678,8 +745,9 @@ impl Drive {
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         let journal = self.dials.restore_at_open && self.dials.held;
-        if journal || self.wrote.contains(&resource) {
-            let last = self.next - 1;
+        if journal || self.wrote.contains_key(&resource) {
+            let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
+            let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];
             self.restoring.push_back(Restoring { resource: Some(resource), last, next: None, groups, held, group });
             self.restores.push(Restore { resource, last, group });
@@ -722,12 +790,26 @@ impl Drive {
             commit: st.hard_state.get_commit(),
             applied,
             proposed: false,
+            // Its log may hold what a floor lets go: the next tick looks.
+            stirred: true,
+            #[cfg(feature = "tally")]
+            floored: 0,
             matches: BTreeMap::new(),
             pins: BTreeMap::new(),
             ticks: 0,
             asked: BTreeMap::new(),
         };
+        self.stirred.push(key);
         self.copies.insert(key, copy);
+        // The first turn with room; with none, the one that holds the
+        // fewest, the lowest at a tie.
+        let turn = self.turns.iter().position(|t| len64(t) < TURN_FILL).or_else(|| {
+            let fewest = (0..).zip(&self.turns).min_by_key(|&(n, t)| (t.len(), n));
+            fewest.map(|(n, _)| n)
+        });
+        let turn = &mut self.turns[turn.expect("kernel: a Raft tick has a turn or more")];
+        let at = turn.binary_search(&key).unwrap_or_else(|at| at);
+        turn.insert(at, key);
     }
 
     /// One piece of a restore's rows (tape kind 6): every row from chain
@@ -752,7 +834,7 @@ impl Drive {
             "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
              2.6)",
         );
-        // Under `Threads::Group` the restore's last is an own number, which
+        // Under `Threads::Group` the restore's last is a group's own count, which
         // no piece's chain number is held to (HT2, pick 5).
         let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
         assert!(
@@ -820,6 +902,9 @@ impl Drive {
     /// A resource's copies go, with the answers they owe.
     pub(crate) fn close(&mut self, resource: [u8; 16]) {
         self.copies.retain(|k, _| k.0 != resource);
+        for t in &mut self.turns {
+            t.retain(|k| k.0 != resource);
+        }
         for r in self.restoring.iter_mut().filter(|r| r.resource == Some(resource)) {
             r.resource = None;
         }
@@ -829,9 +914,15 @@ impl Drive {
     }
 
     /// A tick at steady time `now` (milliseconds): each copy takes one Raft
-    /// tick for each whole `tick_ms` since the last, at most an election
-    /// timeout's worth; the life's first `Tick` gives none. Then each
-    /// copy's floor, as at every tick after the first.
+    /// tick for each time its turn came round since the last, once each
+    /// whole `tick_ms`, at most an election timeout's worth; the life's
+    /// first `Tick` gives none. Then the floor of each copy stirred, as at
+    /// every tick after the first.
+    ///
+    /// The first turn falls at each whole `tick_ms`, the others evenly
+    /// between, so a thread's many copies do not all take their Raft tick
+    /// in one step, which every other input would wait for (spec/SHARED.md
+    /// picks 26 and 27).
     pub(crate) fn tick(&mut self, now: u64) {
         let Some(last) = self.ticked else {
             self.ticked = Some(now);
@@ -839,12 +930,27 @@ impl Drive {
         };
         let len = self.dials.tick_ms.max(1);
         let n = now.saturating_sub(last) / len;
-        if n > 0 {
-            self.ticked = Some(if n > ELECTION_TICK { now } else { last + n * len });
-            let keys: Vec<Key> = self.copies.keys().copied().collect();
-            for key in keys {
+        let turns = len64(&self.turns);
+        // Turns since `last`: turn t falls at each one that leaves t over
+        // the count of turns; `before` of them passed at ticks before.
+        // A time before the last tick's passes none.
+        let before = self.passed;
+        let by = (now.saturating_sub(last) * turns / len).max(before);
+        if n > ELECTION_TICK {
+            (self.ticked, self.passed) = (Some(now), 0);
+        } else {
+            (self.ticked, self.passed) = (Some(last + n * len), by - n * turns);
+        }
+        for t in 0..turns {
+            let round = |upto: u64| (upto + turns - t) / turns;
+            let due = if n > ELECTION_TICK { ELECTION_TICK } else { (round(by) - round(before)).min(ELECTION_TICK) };
+            if due == 0 {
+                continue;
+            }
+            let keys = core::mem::take(&mut self.turns[ix64(t)]);
+            for &key in &keys {
                 if let Some(c) = self.copies.get_mut(&key) {
-                    for _ in 0..n.min(ELECTION_TICK) {
+                    for _ in 0..due {
                         // Raft clears a voter's recent activity only
                         // inside a tick, so a look before each one misses
                         // no answer.
@@ -855,6 +961,7 @@ impl Drive {
                 }
                 self.drain(key);
             }
+            self.turns[ix64(t)] = keys;
         }
         // The floor at every tick, whether or not a Raft tick went by.
         self.floors();
@@ -877,12 +984,21 @@ impl Drive {
     /// of Raft ticks: the first floor after the check at which Raft itself
     /// counts it not active (2.6, "A pin's release, fixed"). A copy that
     /// stops leading lets every pin go.
+    ///
+    /// Only the copies stirred since the last floors are looked at, in key
+    /// order: all a floor reads moves in a drain, which every message,
+    /// proposal and Raft tick ends in, or in a read-back's answer. So a
+    /// quiet copy costs this nothing between two Raft ticks.
     fn floors(&mut self) {
         let me = self.id();
         let cap = self.dials.memory_cap;
-        let keys: Vec<Key> = self.copies.keys().copied().collect();
-        for key in keys {
+        let mut keys = core::mem::take(&mut self.stirred);
+        // A copy closed and opened again since may be here twice.
+        keys.sort_unstable();
+        keys.dedup();
+        for &key in &keys {
             let Some(c) = self.copies.get_mut(&key) else { continue };
+            c.stirred = false;
             let applied = c.node.basic_status().applied;
             let mut progress = Vec::new();
             if c.lt.is_some() {
@@ -939,6 +1055,16 @@ impl Drive {
                 self.backs.push(Back { group, voter, first, last: floor });
             }
         }
+        #[cfg(feature = "tally")]
+        for (key, c) in &mut self.copies {
+            let now = c.reads();
+            if keys.binary_search(key).is_ok() {
+                c.floored = now;
+            }
+            assert!(c.floored == now, "kernel: the floor of {key:?} may move, and nothing noted its copy");
+        }
+        keys.clear();
+        self.stirred = keys;
     }
 
     /// A read-back's answer: the entries of `key` from `first` on. It ends
@@ -954,6 +1080,7 @@ impl Drive {
         let Some(head) = entries.first() else { return };
         let last = first + len64(entries) - 1;
         c.asked.retain(|_, l| *l != last);
+        c.stir(key, &mut self.stirred);
         let floor = c.log.first() - 1;
         let base = if first == 1 { (0, 0) } else { (first, head.term) };
         if base.0 >= floor || last < floor {
@@ -988,6 +1115,16 @@ impl Drive {
             applied: c.applied,
             told: c.known,
         })
+    }
+
+    /// How many entries it gave Node to apply, of every copy.
+    pub(crate) const fn given(&self) -> u64 {
+        self.given
+    }
+
+    /// How many Raft ticks a copy took since it opened.
+    pub(crate) fn ticks(&self, key: Key) -> Option<u64> {
+        self.copies.get(&key).map(|c| c.ticks)
     }
 
     /// Every copy as [`Drive::view`] gives it, in key order: a view for
@@ -1140,6 +1277,7 @@ impl Drive {
     /// One `Ready` of a copy, if it has one, in the door's order of facts.
     fn ready(&mut self, key: Key) -> bool {
         let Some(c) = self.copies.get_mut(&key) else { return false };
+        c.stir(key, &mut self.stirred);
         if !c.node.has_ready() {
             return false;
         }
@@ -1188,6 +1326,7 @@ impl Drive {
                 assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
+                self.given += 1;
                 self.said.push((key, Said::Apply(own(e))));
             }
             self.applied.extend(m.responses.drain(..).map(|r| (key, r)));
@@ -1278,7 +1417,7 @@ impl Drive {
             self.next += 1;
         }
         if self.next > before {
-            self.wrote.insert(key.0);
+            *self.wrote.entry(key.0).or_default() += self.next - before;
         }
         if must_sync && self.next > before {
             self.needs = self.next - 1;

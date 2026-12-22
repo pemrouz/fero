@@ -72,6 +72,15 @@
 //! - `meter`: where a server's time goes, counted on the kernel thread and
 //!   the journal thread; a test's switch of `bare`.
 //!
+//! Steps HT4 and HT5, a kernel thread a group (SHELL 2.15):
+//! - `hub`: every line call run by `kernel::hub`'s `Line` on the calling
+//!   thread, over the kernel threads' line queues; what makes a group's
+//!   thread; the halt the threads share, a fault in the hub's own call
+//!   among them;
+//! - `lapse`: a session's lapse across the threads, its two phases;
+//! - `wake`: the main thread's one wake until a take;
+//! - `port`'s `Lane`, a thread's line queue with its bell.
+//!
 //! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
@@ -92,9 +101,13 @@ pub mod dir;
 #[cfg(target_os = "linux")]
 pub mod disk;
 #[cfg(target_os = "linux")]
+pub mod hub;
+#[cfg(target_os = "linux")]
 pub mod journal;
 #[cfg(target_os = "linux")]
 pub mod kthread;
+#[cfg(target_os = "linux")]
+pub mod lapse;
 #[cfg(target_os = "linux")]
 pub mod lease;
 #[cfg(target_os = "linux")]
@@ -127,3 +140,5 @@ pub mod split;
 pub mod tape;
 #[cfg(target_os = "linux")]
 pub mod timing;
+#[cfg(target_os = "linux")]
+pub mod wake;

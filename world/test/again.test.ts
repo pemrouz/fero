@@ -44,7 +44,7 @@ test('check 1: a copy whose own writes carry the process\'s id runs A, B, A the 
   t.after(() => { rmSync(at, { recursive: true, force: true }) })
   const r = run(at, wasm, ['--config', 'base', '--seeds', '1..2', '--again'])
   assert.equal(r.code, 1, r.out + r.err)
-  assert.match(r.out, /^FAIL world base seed 1 at its end: monitor: same-bytes: base seed 1 ran in two processes: base 1 [^/]* \(trace [0-9a-f]{16}\) \/ base 1 [^;]*; server \d life \d+ event \d+ kind 8$/m)
+  assert.match(r.out, /^FAIL world base seed 1 at its end: monitor: same-bytes: base seed 1 ran in two processes: base 1 [^/]* \(trace [0-9a-f]{16}\) \/ base 1 [^;]*; server \d life \d+ event \d+ kind 24$/m)
   assert.doesNotMatch(r.out, /^ok world/m)
   // The trace kept here, and the third process's, in a fresh folder of the system's temporary folder.
   assert.match(r.err, /^trace: .*\/base-1$/m)
@@ -54,7 +54,7 @@ test('check 1: a copy whose own writes carry the process\'s id runs A, B, A the 
 })
 
 test('check 2: a second run with the same line and another trace is red, naming where the traces part', () => {
-  const trace = (last: number): SeedTrace => [{ tapes: [new Uint8Array(36)], journal: Uint8Array.of(1, 2, last) }]
+  const trace = (last: number): SeedTrace => [{ tapes: [[new Uint8Array(36)]], journal: Uint8Array.of(1, 2, last) }]
   const a = new Again('solo')
   assert.equal(a.ran({ seed: 4, again: false, filler: false }, 'line', trace(3)), null)
   assert.match(a.ran({ seed: 4, again: true, filler: false }, 'line', trace(9)) ?? '', /^monitor: same-bytes: solo seed 4 ran A, B, A: line \/ line; server 0 journal byte 2$/)

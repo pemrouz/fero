@@ -103,6 +103,17 @@ if sh "$here/ran.sh" group "$fake/r/b" "$fake/r/a" >"$fake/ran3.txt"; then
   exit 1
 fi
 want ran3.txt "FAIL pins: server 1's node files name 'unnamed', not group, so this is no reading"
+# The shared setting (spec/SHARED.md): its files name it, and a run that
+# asked for a thread a group does not pass on them.
+mkdir -p "$fake/r/d"
+echo 'fero-node 3 seed=1 first=1 held=0 thread=1 group=opened threads=shared cores=4' >"$fake/r/d/node-1-1"
+sh "$here/ran.sh" shared "$fake/r/d" >"$fake/ran4.txt"
+want ran4.txt 'server 0: kernel threads: shared'
+if sh "$here/ran.sh" group "$fake/r/d" >"$fake/ran5.txt"; then
+  echo "FAIL pins selftest: ran.sh passed a shared server as one of a thread a group"
+  exit 1
+fi
+want ran5.txt "FAIL pins: server 0's node files name 'shared', not group, so this is no reading"
 # turns.py: each form against the base, a void run leaving its form not judged.
 mkdir -p "$fake/t"
 for form in base one group tree; do

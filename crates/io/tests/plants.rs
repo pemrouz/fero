@@ -8,7 +8,8 @@
 //! the power-cut sweep, run once with every rule on, then only for the ids
 //! that name them (SHELL 2.5, "H3's review fixes"); so do the links
 //! table's rows on sockets (SHELL 2.7, "As built at H5") and the rows on
-//! one server's threads (2.2, "As built at H6"). Since H6's review the
+//! one server's threads (2.2, "As built at H6"), each table alone for an
+//! id that names a row of it. Since H6's review the
 //! kernel's `link-pings.1` bites here too, on three servers' threads.
 
 mod common;
@@ -90,6 +91,15 @@ const PLANTS: &[(&str, &str)] = &[
     ("links.5", "an_ask_in_a_long_form_goes_on_written_again"),
     ("links.6", "one_port_on_this_machine_alone"),
     ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
+    // Under `group` (spec/SHELL.md 2.15, as built at HT4): each new `io`
+    // site, on the rows of `common/grows.rs`.
+    ("links.3", "a_call_number_used_again_across_groups_closes_the_link"),
+    ("cluster-version.1", "a_joined_client_frame_is_read_whole"),
+    ("input-recorder.5", "a_fault_on_a_group_thread_stops_with_every_tape_written"),
+    ("input-recorder.6", "every_line_call_is_on_the_front_s_tape_in_order"),
+    ("main-wake.1", "one_wake_until_a_take"),
+    // HT4's review fixes, pick 7: `dir-lease.7`'s off form under `group`.
+    ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
 ];
 
 /// Ids with a marker whose bite comes at a later step, with that step;
@@ -102,10 +112,22 @@ const LATER: &[(&str, &str)] = &[];
 /// `every_marker_has_a_plant` lists `io`'s own markers.
 const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
 
-/// The rows that are red now, a panic counted as red; the heavy rows (the
-/// power-cut sweep, and the links table's rows on sockets) only when
-/// `heavy`.
-fn red(heavy: bool) -> Vec<&'static str> {
+/// A table of rows.
+type Rows = &'static [(&'static str, common::Row)];
+
+/// The heavy tables: the power-cut sweep, the links table's rows on
+/// sockets, and the rows on servers' threads.
+const HEAVY: [Rows; 5] = [
+    common::jrows::HEAVY_ROWS,
+    common::lrows::SOCKET_ROWS,
+    common::srows::SERVER_ROWS,
+    common::grows::GROUP_ROWS,
+    common::calls::CALL_ROWS,
+];
+
+/// The rows that are red now, a panic counted as red: the light tables'
+/// and those of the `heavy` ones given.
+fn red(heavy: &[Rows]) -> Vec<&'static str> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let red = common::rows::ROWS
@@ -113,9 +135,7 @@ fn red(heavy: bool) -> Vec<&'static str> {
         .chain(common::jrows::JOURNAL_ROWS)
         .chain(common::jrows::BOOT_ROWS)
         .chain(common::lrows::LINK_ROWS)
-        .chain(if heavy { common::jrows::HEAVY_ROWS } else { &[] })
-        .chain(if heavy { common::lrows::SOCKET_ROWS } else { &[] })
-        .chain(if heavy { common::srows::SERVER_ROWS } else { &[] })
+        .chain(heavy.iter().copied().flatten())
         .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
         .map(|(name, _)| *name)
         .collect();
@@ -126,18 +146,18 @@ fn red(heavy: bool) -> Vec<&'static str> {
 #[test]
 fn each_marker_bites() {
     rule::switch_all_on();
-    assert_eq!(red(true), Vec::<&str>::new(), "red with every rule on");
+    assert_eq!(red(&HEAVY), Vec::<&str>::new(), "red with every rule on");
     let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
     let mut missed = Vec::new();
     for &(id, row) in PLANTS.iter().chain(KERNEL_PLANTS).chain(if show { LATER } else { &[] }) {
         rule::switch_off(id);
-        // A heavy row runs only for the id that names it.
-        let heavy = common::jrows::HEAVY_ROWS
-            .iter()
-            .chain(common::lrows::SOCKET_ROWS)
-            .chain(common::srows::SERVER_ROWS)
-            .any(|(name, _)| *name == row);
-        let red = red(heavy);
+        // A heavy table runs only for the id that names a row of it, or
+        // each, to show what goes red.
+        let heavy: Vec<Rows> = HEAVY
+            .into_iter()
+            .filter(|t| t.iter().any(|(name, _)| *name == row) || (show && row_is_heavy(row)))
+            .collect();
+        let red = red(&heavy);
         rule::switch_all_on();
         if show {
             // Shown on request: which rows each id's off form turns red.
@@ -151,6 +171,11 @@ fn each_marker_bites() {
         }
     }
     assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
+}
+
+/// Whether a heavy table holds `row`.
+fn row_is_heavy(row: &str) -> bool {
+    HEAVY.iter().any(|t| t.iter().any(|(name, _)| *name == row))
 }
 
 /// Every id the source marks is in the lists above, and each listed id is

@@ -346,7 +346,9 @@ pub enum HandTo {
         group: u16,
     },
     /// Every thread but the other group of resource `resource`'s, `group`
-    /// being the sender's (forms 2 and 7).
+    /// being the sender's (forms 2 and 7). Where threads are shared, that
+    /// group's thread too, since it may hold another resource's group: every
+    /// thread but the sender (spec/SHARED.md).
     Others {
         /// The resource's number.
         resource: u64,
@@ -482,6 +484,12 @@ impl Resource {
         !self.opened && applied && both
     }
 
+    /// Whether a change a group here applied waits for a gather, so a read
+    /// (call 6) does not give it yet.
+    pub(crate) fn ungathered(&self) -> bool {
+        self.groups.iter().flatten().any(|h| h.made)
+    }
+
     /// Whether this Node holds group `group`.
     pub(crate) fn holds(&self, group: u16) -> bool {
         self.groups.get(ix(u32::from(group))).is_some_and(Option::is_some)
@@ -540,6 +548,13 @@ pub struct Node {
     /// in parts (spec/SHELL.md 2.8, "A resource's notices told in parts").
     /// Kept with its room.
     pub(crate) list: crate::hub::List,
+    /// The numbers of the open resources the step touched: only these can
+    /// owe a seal or a hand-off at its end. And of those touched since the
+    /// last gather: only these can owe the main thread an item. Each rises
+    /// and holds a number once, and keeps its room, so a step's end and a
+    /// take cost nothing for a resource left alone ([`Node::touch`]).
+    pub(crate) touched: Vec<u64>,
+    pub(crate) owing: Vec<u64>,
     /// Whether the main thread has taken since the last wake.
     pub(crate) taken: bool,
     /// Room for one message, and for a check's answer.
@@ -614,6 +629,9 @@ pub struct Node {
     /// with its resource's number, so a close drops them (on the home
     /// thread); the lapse's two phases (`crate::handoff`).
     pub(crate) halves: BTreeMap<u64, (u64, [Option<bool>; 2])>,
+    /// On group 1's thread: the points whose half was reached and not yet
+    /// handed home, each with its resource's number.
+    pub(crate) reached: Vec<(u64, u64)>,
     pub(crate) lapse: crate::handoff::Lapse,
 }
 
@@ -646,7 +664,13 @@ impl Node {
         let mut links = Links::default();
         let Consensus::Inside(dials) = o.consensus;
         links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
-        let drive = Some(Drive::new(dials, cluster.iter().map(|s| s.peer).collect(), me, o.seed));
+        let drive = Some(Drive::new(
+            dials,
+            cluster.iter().map(|s| s.peer).collect(),
+            me,
+            o.seed,
+            matches!(o.threads, Threads::Group { .. }),
+        ));
         Node {
             project: String::from(o.project),
             member: o.member,
@@ -668,6 +692,8 @@ impl Node {
             sending: BTreeMap::new(),
             leads: Vec::new(),
             list: crate::hub::List::default(),
+            touched: Vec::new(),
+            owing: Vec::new(),
             taken: true,
             msg: Vec::new(),
             check: Vec::new(),
@@ -700,6 +726,7 @@ impl Node {
             },
             handing: Vec::new(),
             halves: BTreeMap::new(),
+            reached: Vec::new(),
             lapse: crate::handoff::Lapse::default(),
         }
     }
@@ -725,6 +752,32 @@ impl Node {
     ) {
         self.links.lend_parts(parts);
         self.step(NodeIn::Frame { link, bytes }, tape, out);
+        self.links.give_parts_back(parts);
+    }
+
+    /// Steps on a frame from `link` of which this thread takes the
+    /// messages at the places `list` names (tape kind 25; spec/SHELL.md
+    /// 2.15), with the parts the link thread read it into: as
+    /// [`Node::step`] on `NodeIn::Part`, but Node walks the parts lent for
+    /// the step and reads no frame itself, as [`Node::step_frame`] does for
+    /// a whole frame (HT4's review fixes, pick 5). The tape holds the frame
+    /// and the list, as for any kind 25; a replay reads its parts again
+    /// with the same function. Parts that hold no message leave the frame
+    /// to Node's own read. `parts` comes back as it went in.
+    ///
+    /// # Panics
+    /// As [`Node::step`] on `NodeIn::Part`.
+    pub fn step_part(
+        &mut self,
+        link: u32,
+        list: &[u8],
+        bytes: &[u8],
+        parts: &mut wire::parts::Parts,
+        tape: &mut Tape,
+        out: &mut NodeOut,
+    ) {
+        self.links.lend_parts(parts);
+        self.step(NodeIn::Part { link, list, bytes }, tape, out);
         self.links.give_parts_back(parts);
     }
 
@@ -921,6 +974,48 @@ impl Node {
         self.relays.ended(&self.links);
         self.handed_off(out);
         self.wake(take, out);
+        #[cfg(feature = "tally")]
+        self.none_missed();
+        self.touched.clear();
+    }
+
+    /// Notes that something of resource `number` may have moved: every way
+    /// into a group's state calls it, and so do the hand-offs and calls
+    /// that move what [`Resource::ready`] reads. The step's end and the
+    /// next gather look at the resources noted and no others.
+    pub(crate) fn touch(&mut self, number: u64) {
+        for list in [&mut self.touched, &mut self.owing] {
+            note(list, number);
+        }
+    }
+
+    /// With the tally: a resource the step did not touch owes nothing at
+    /// its end, and one not touched since the last gather owes the main
+    /// thread nothing. The world and the tests run it at every step.
+    #[cfg(feature = "tally")]
+    fn none_missed(&self) {
+        for (n, r) in &self.resources {
+            for h in r.groups.iter().flatten() {
+                if self.touched.binary_search(n).is_err() {
+                    let now = (h.heard.max(h.term.unwrap_or(0)), h.leader);
+                    let owed = h.g.opts().group == 1 && !r.other.halved && !r.ungathered();
+                    let half = owed && h.commit.is_some_and(|c| h.g.applied() >= c);
+                    assert!(
+                        h.term.is_none() || h.waits || h.g.unsealed() == 0,
+                        "kernel: resource {n} has records to seal, and the step did not note it"
+                    );
+                    assert!(
+                        self.thread.is_none() || (h.told == Some(now) && !half),
+                        "kernel: resource {n} owes a hand-off, and the step did not note it"
+                    );
+                }
+                let owes = h.made || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
+                assert!(
+                    !owes || self.owing.binary_search(n).is_ok(),
+                    "kernel: resource {n} owes the main thread an item, and no step since the last take noted it"
+                );
+            }
+        }
     }
 
     /// What a copy said, as a fact into its group (server/DESIGN.md 2.5,
@@ -958,6 +1053,7 @@ impl Node {
             _ => mark,
         };
         let me = self.me;
+        self.touch(number);
         let r = self.resources.get_mut(&number).expect("kernel: an id names an open resource");
         let h = r.groups[ix(u32::from(group))].as_mut().expect(HELD);
         let fx = &mut self.fx;
@@ -1055,9 +1151,11 @@ impl Node {
     /// At the step's end, each group this copy leads whose sealed batch
     /// does not wait for its place seals its open batch, stamped with
     /// `clock`, the writer time ([`Node::writer_clock`]); a batch goes to
-    /// Raft.
+    /// Raft. Only a group the step touched can have one to seal: any other
+    /// sealed at the end of the step that wrote it, or still waits.
     fn seal(&mut self, clock: u64, out: &mut NodeOut) {
-        for r in self.resources.values_mut() {
+        for number in &self.touched {
+            let Some(r) = self.resources.get_mut(number) else { continue };
             for h in r.groups.iter_mut().flatten() {
                 if h.term.is_none() || h.waits {
                     continue;
@@ -1210,6 +1308,7 @@ impl Node {
             }
             Said::Cut { from } => self.fact(resource, group, &Fact::Cut { from: *from }, out),
             Said::Leader { term, leader } => {
+                // `fact` below notes the resource touched.
                 let r = self.ids.get(resource).and_then(|n| self.resources.get_mut(n));
                 if let Some(h) = r.and_then(|r| r.groups[ix(u32::from(group))].as_mut()) {
                     h.heard = *term;
@@ -1234,13 +1333,17 @@ impl Node {
 
     /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
     /// wall clock: while a group is here, or always with
-    /// [`crate::Dials::ping_idle`].
+    /// [`crate::Dials::ping_idle`]. Under `Threads::Group` the front alone,
+    /// every `ping_ms` whatever else it sent, since no thread sees the
+    /// others' frames (spec/SHELL.md 2.15 item 3, "Pings").
     fn pings(&mut self, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
-        if !d.any() && !d.dials().ping_idle {
-            return;
-        }
-        let (ping_ms, most_ms) = (d.dials().ping_ms, d.dials().ping_most_ms);
+        let (ping_ms, most_ms) = match self.thread {
+            Some(crate::hub::FRONT) => (d.dials().ping_ms, d.dials().ping_ms),
+            Some(_) => return,
+            None if !d.any() && !d.dials().ping_idle => return,
+            None => (d.dials().ping_ms, d.dials().ping_most_ms),
+        };
         let mut due = Vec::new();
         for s in self.cluster.iter().filter(|s| s.id != self.member) {
             if let Some(link) = self.links.member(&s.id) {
@@ -1301,10 +1404,8 @@ impl Node {
             || !self.ended.is_empty()
             || !self.later.is_empty()
             || self.going.iter().any(|g| known(&g.0))
-            || self.resources.iter().any(|(n, r)| {
-                r.ready()
-                    || r.groups.iter().flatten().any(|h| h.made)
-                    || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
+            || self.owing.iter().filter_map(|n| self.resources.get(n).map(|r| (n, r))).any(|(n, r)| {
+                r.ready() || r.ungathered() || (known(n) && r.groups.iter().flatten().any(|h| h.g.fresh_calls() > 0))
             })
     }
 
@@ -1426,11 +1527,26 @@ impl Node {
         self.drive.as_ref().expect(IN).view((id, group))
     }
 
+    /// How many Raft ticks the copy of a group took since its resource
+    /// opened, by the resource's number. A view, for tests.
+    #[must_use]
+    pub fn raft_ticks(&self, resource: u64, group: u16) -> Option<u64> {
+        self.drive.as_ref().expect(IN).ticks((self.resources.get(&resource)?.id, group))
+    }
+
     /// Every copy up, by its group's resource id and number, in that
     /// order, each as [`Node::copy`] gives it. A view, for tests and
     /// replays (spec/SHELL.md 5.1, as built at H4c).
     pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
         self.drive.as_ref().expect(IN).views()
+    }
+
+    /// How many log entries this Node applied, of every group it holds. A
+    /// view, for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
+    /// round: the picks", item 5 (c)).
+    #[must_use]
+    pub fn entries(&self) -> u64 {
+        self.drive.as_ref().expect(IN).given()
     }
 
     /// A group of an open resource, by the resource's number. A view, for
@@ -1507,6 +1623,13 @@ pub fn resource_id(project: &str, name: &str) -> [u8; 16] {
     id
 }
 
+/// Puts `number` in a rising list that holds each number once.
+pub(crate) fn note(list: &mut Vec<u64>, number: u64) {
+    if let Err(at) = list.binary_search(&number) {
+        list.insert(at, number);
+    }
+}
+
 /// A resource's group `group`, made: 4,096 slots, its half of them held,
 /// its key index keyed by the life's key `key` ([`Key::group`]).
 pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
@@ -1549,7 +1672,11 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         }),
         NodeIn::Log { link, sub, read } => tape.log(*link, *sub, read),
         NodeIn::Hand(h) => tape.put(&Event::Hand(*h)),
-        NodeIn::Called { call, input, threads } => tape.put(&Event::Called { call: *call, input, threads }),
+        // And the front's record of one, under a thread a group (its parts
+        // are the arm above, on the threads it reached).
+        NodeIn::Called { call, input, threads } => rule!("input-recorder.6", {
+            tape.put(&Event::Called { call: *call, input, threads });
+        }),
         NodeIn::Part { link, list, bytes } => tape.part(*link, list, bytes),
     }
 }

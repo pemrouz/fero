@@ -35,8 +35,8 @@ fn buffer(from: u64, n: u64) -> Vec<u8> {
 fn writer(dials: Dials) -> (Machine, Arc<FaultDisk>, Opened, TapeWriter, TapeEnd) {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let mut w = TapeWriter::start(o.life.files(), dials).unwrap();
-    let end = w.end(1 << 20).unwrap();
+    let w = TapeWriter::start(o.life.files(), dials).unwrap();
+    let end = w.end(0, 1 << 20).unwrap();
     (m, d, o, w, end)
 }
 
@@ -63,7 +63,7 @@ fn tapes(folder: &Path, epoch: u64) -> Vec<(u64, Vec<u8>)> {
         .unwrap()
         .filter_map(|e| {
             let name = e.unwrap().file_name().into_string().unwrap();
-            let n = name.strip_prefix(&format!("tape-{epoch}-"))?.parse().unwrap();
+            let n = name.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().unwrap();
             Some((n, fs::read(folder.join(&name)).unwrap()))
         })
         .collect();
@@ -223,8 +223,8 @@ fn a_failed_write_ends_the_tape_and_the_buffers_still_come_back() {
 fn a_stalled_writer_fills_the_outbox_past_its_cap() {
     let mut m = Machine::new();
     let (d, o) = m.life().unwrap();
-    let mut w = TapeWriter::start(o.life.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
-    let mut end = w.end(2_000).unwrap();
+    let w = TapeWriter::start(o.life.files(), Dials { hand: 1, queue: 2, ..Dials::SHELL }).unwrap();
+    let mut end = w.end(0, 2_000).unwrap();
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     give(&mut end, buffer(0, 50));
     assert!(pause.arrived(), "the writer never came to its write");
@@ -290,6 +290,9 @@ fn made() -> Made {
         session_ms: 1500,
         election_ms: 500,
         project: "shop".into(),
+        thread: 0,
+        group: "all".into(),
+        threads: ::io::tape::Threads::One,
     }
 }
 
@@ -324,7 +327,7 @@ fn a_hole_between_two_tape_files_is_refused() {
     let ok = Trace::read(&RealDisk, dir_of(&o)).unwrap();
     assert_eq!((ok.lives.len(), ok.lives[0].from), (1, 0), "a whole tape reads from event 0");
     let gone = files[1].0;
-    fs::remove_file(o.life.folder().join(format!("tape-{}-{gone}", o.life.epoch()))).unwrap();
+    fs::remove_file(o.life.folder().join(format!("tape-{}-0-{gone}", o.life.epoch()))).unwrap();
     let err = Trace::read(&RealDisk, dir_of(&o)).unwrap_err().to_string();
     assert!(err.contains("begins at event"), "{err}");
 }
@@ -349,6 +352,71 @@ fn a_life_past_the_window_reads_from_its_first_kept_event() {
 /// The ticks of `buffer` with small numbers all have one size.
 fn tick() -> usize {
     buffer(0, 1).len()
+}
+
+/// A quiet thread's buffer is handed by its age (spec/SHELL.md 2.15, "As
+/// built at HT6: the picks", 14): at a look `age_ns` after the last hand and
+/// not one nanosecond before, a hand by size counted from the look that
+/// sees it, ticks alone never, and an empty buffer never.
+#[test]
+fn a_quiet_buffer_is_handed_at_its_age() {
+    let (_m, _d, o, w, mut end) = writer(Dials { hand: 4_096, age_ns: 1_000, ..Dials::SHELL });
+    let mut b = buffer(0, 3);
+    end.aged(&mut b, 5_000).unwrap();
+    assert_eq!(b.len(), 3 * tick(), "ticks alone were handed");
+    end.more();
+    end.aged(&mut b, 5_000).unwrap();
+    assert!(b.is_empty(), "a buffer past its age stayed");
+    b.extend_from_slice(&buffer(3, 1));
+    end.more();
+    end.aged(&mut b, 5_999).unwrap();
+    assert_eq!(b.len(), tick(), "a buffer under its age was handed");
+    end.aged(&mut b, 6_000).unwrap();
+    assert!(b.is_empty(), "a buffer at its age stayed");
+    // The hand took what was more than ticks with it.
+    b.extend_from_slice(&buffer(4, 1));
+    end.aged(&mut b, 9_000).unwrap();
+    assert_eq!(b.len(), tick(), "ticks alone were handed after a hand by age");
+    // A hand by size at some step before 9,500: its look starts the age.
+    while b.len() < 4_096 {
+        b.extend_from_slice(&buffer(5, 1));
+    }
+    end.more();
+    end.after(&mut b).unwrap();
+    assert!(b.is_empty());
+    b.extend_from_slice(&buffer(6, 1));
+    end.more();
+    end.aged(&mut b, 9_500).unwrap();
+    end.aged(&mut b, 10_499).unwrap();
+    assert_eq!(b.len(), tick(), "a buffer was handed under its age after a hand by size");
+    end.aged(&mut b, 10_500).unwrap();
+    assert!(b.is_empty(), "a buffer at its age after a hand by size stayed");
+    // With the tape off the buffer holds nothing.
+    end.more();
+    end.aged(&mut b, 20_000).unwrap();
+    written(&mut end);
+    w.stop();
+    let bytes: usize = tapes(o.life.folder(), o.life.epoch()).iter().map(|(_, b)| b.len()).sum();
+    assert_eq!(bytes % tick(), usize::try_from(wire::file::HEADER).unwrap() % tick(), "whole ticks behind one header");
+}
+
+/// A thread that hands by age for long makes no new buffer: each hand's
+/// next one is a spare or one the writer gave back.
+#[test]
+fn hands_by_age_make_no_new_buffer() {
+    let (_m, _d, _o, w, mut end) = writer(Dials { age_ns: 1_000, keep: 2, ..Dials::SHELL });
+    let (mut b, mut seen) = (Vec::with_capacity(64), std::collections::BTreeSet::new());
+    for k in 1..=60 {
+        b.extend_from_slice(&buffer(k, 2));
+        end.more();
+        end.aged(&mut b, k * 1_000).unwrap();
+        assert!(b.is_empty());
+        seen.insert(b.as_ptr() as usize);
+        written(&mut end);
+    }
+    // The one it began with, given back like the others, and the two spares.
+    assert!(seen.len() <= 3, "{} buffers for 60 hands", seen.len());
+    w.stop();
 }
 
 /// A file rolls when it holds the roll size exactly (the review's plant
@@ -408,7 +476,7 @@ fn a_file_the_window_finds_gone_does_not_end_the_tape() {
     }
     let epoch = o.life.epoch();
     let oldest = tapes(o.life.folder(), epoch)[0].0;
-    fs::remove_file(o.life.folder().join(format!("tape-{epoch}-{oldest}"))).unwrap();
+    fs::remove_file(o.life.folder().join(format!("tape-{epoch}-0-{oldest}"))).unwrap();
     for _ in 0..60 {
         give(&mut end, buffer(from, 30));
         from += 30;

@@ -10,9 +10,10 @@
 //! Every function Node calls here runs on the thread of the environment
 //! that calls it, and no JavaScript of that environment runs meanwhile;
 //! `gone` runs on its environment's thread as Node tears it down; and
-//! `Tsfn::call` runs on the kernel thread. The server belongs to the
-//! environment that started it (`lib.rs`), and a call from any other is
-//! refused before it touches the server.
+//! `Tsfn::call` runs on any of the server's kernel threads, or on that
+//! environment's thread at the end of a take, inside its call. The server
+//! belongs to the environment that started it (`lib.rs`), and a call from
+//! any other is refused before it touches the server.
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -47,7 +48,7 @@ const OK: napi_status = 0;
 const NO_EXTERNAL_BUFFERS: napi_status = 22;
 /// `napi_uint8_array`.
 const UINT8_ARRAY: i32 = 1;
-/// `napi_tsfn_nonblocking`: the kernel thread never waits on the wake.
+/// `napi_tsfn_nonblocking`: no thread ever waits on the wake.
 const TSFN_NONBLOCKING: i32 = 0;
 /// `napi_tsfn_release`.
 const TSFN_RELEASE: i32 = 0;
@@ -200,8 +201,9 @@ fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Optio
     // not leave `f`. Nothing else reads or writes the bytes while `f` holds
     // them: they lie in a plain `ArrayBuffer` (checked above), which only
     // this environment's thread reaches, and no JavaScript runs there
-    // during the call; and they lie apart from the take room (checked
-    // above), which the kernel thread may write.
+    // during the call; `io` fills them on this thread alone, inside the
+    // call, and hands no kernel thread a pointer to them; and they lie
+    // apart from the take room (checked above), which `io` may write.
     let b = unsafe { std::slice::from_raw_parts_mut(data.cast::<u8>(), len) };
     Some(Ok(f(Arg::Own(b))))
 }
@@ -245,7 +247,8 @@ fn null(env: napi_env) -> napi_value {
     out
 }
 
-/// The JavaScript function the kernel thread wakes the main thread with.
+/// The JavaScript function that wakes the main thread, called by the
+/// server's kernel threads through `io`'s wake hook.
 #[derive(Clone, Copy, Debug)]
 struct Tsfn(napi_threadsafe_function);
 
@@ -253,21 +256,24 @@ struct Tsfn(napi_threadsafe_function);
 // napi_release_threadsafe_function may be called from any thread. The
 // handle is only a pointer Node gave. What it points at lives until it is
 // released or its environment is torn down, and neither comes while a
-// thread holds it to call: it is released only after the kernel thread,
-// its one caller, has ended (by `stop` or `gone`, or by a start that
-// failed before that thread began), and the environment's cleanup hook,
-// `gone`, stops the server and releases it before Node frees it.
+// thread holds it to call: its callers are the server's kernel threads,
+// every one of them, and this environment's thread inside a take; it is
+// released only after every kernel thread has ended, joined (by `stop` or
+// `gone`, or by a start that failed before one began), and never inside a
+// take; and the environment's cleanup hook, `gone`, stops the server and
+// releases it before Node frees it.
 #[allow(unsafe_code)]
 unsafe impl Send for Tsfn {}
 
 impl Tsfn {
     #[allow(unsafe_code)] // a call into Node; the block says why it is sound
     fn call(self) {
-        // SAFETY: the handle is live: it is released only after the kernel
-        // thread, its one caller, has ended, and its environment's cleanup
-        // hook (`gone`) ends that thread and releases it before Node frees
-        // it, since Node runs an environment's hooks newest first and the
-        // hook is added after the function is made. A null data pointer is
+        // SAFETY: the handle is live: it is released only after every
+        // kernel thread has ended and outside any take, its only callers,
+        // and its environment's cleanup hook (`gone`) ends those threads
+        // and releases it before Node frees it, since Node runs an
+        // environment's hooks newest first and the hook is added after the
+        // function is made. Threads may call it at once. A null data pointer is
         // allowed with no call_js callback, and Node then calls the
         // function with no arguments. A full queue cannot be: its size is
         // unbounded, and a nonblocking call never waits.
@@ -276,8 +282,8 @@ impl Tsfn {
 
     #[allow(unsafe_code)] // a call into Node; the block says why it is sound
     fn release(self) {
-        // SAFETY: called once a handle, after the only thread that called
-        // it has ended, and before its environment is torn down: by `stop`
+        // SAFETY: called once a handle, after every kernel thread that
+        // called it has ended, and before its environment is torn down: by `stop`
         // or a failed start on that environment's thread, or by its
         // cleanup hook (`gone`), which Node runs before the function's own.
         unsafe { napi_release_threadsafe_function(self.0, TSFN_RELEASE) };
@@ -285,7 +291,8 @@ impl Tsfn {
 }
 
 /// The wake: a threadsafe function over `f`, a JavaScript function, with
-/// an unbounded queue and one thread, the kernel thread.
+/// an unbounded queue and a thread count of 1: the server's one hold on
+/// it, let go once, after every kernel thread has ended.
 #[allow(unsafe_code)] // calls into Node; each block says why it is sound
 fn wake_of(env: napi_env, f: napi_value) -> Option<Tsfn> {
     let label = b"fero-wake";
@@ -329,9 +336,10 @@ fn room_of(env: napi_env, at: *mut u8, len: usize) -> napi_value {
     // bytes as a `&'static mut [u8]` while JavaScript reads and writes them
     // through this buffer. That holds because no Rust code touches them
     // while JavaScript can: this is the process's one view of them (`room`
-    // gives it once), on this environment's thread, and only a call from
-    // the environment that owns the server lends them to the kernel thread,
-    // while this thread waits inside that call.
+    // gives it once), on this environment's thread, and Rust writes them
+    // only inside a call from the environment that owns the server: under
+    // `group` the line's hub, on this thread; under `one` the one kernel
+    // thread, which has them while this thread waits inside that call.
     let st = unsafe { napi_create_external_arraybuffer(env, at.cast(), len, None, ptr::null_mut(), &mut out) };
     match st {
         OK => out,
@@ -387,7 +395,7 @@ extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
             thrown(env, "fero: the server is stopped: Node could not add this environment's cleanup hook")
         }
         Err(f) => {
-            // No kernel thread began, so none calls it.
+            // No kernel thread was given it, so none calls it.
             t.release();
             throw(env, &f)
         }

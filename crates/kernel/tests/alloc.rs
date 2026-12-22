@@ -1269,15 +1269,15 @@ mod room {
 /// batch at most, the buffer Raft keeps; each steady line here is a call
 /// past it, a miss for the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
-    ("mod.rs", "BTreeMap", 9, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back"),
-    ("mod.rs", "BTreeSet", 3, false, "the resources whose copies handed out a row this life: grown at a resource's first row"),
+    ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 13, false, "the drive's lists, made once (11), each kept with its room since the cuts before H4c's switch; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
-    ("mod.rs", "collect(", 6, false, "the copies' keys at a tick (2), a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),
+    ("mod.rs", "Vec::new", 15, false, "the drive's lists, made once (12), and its turns, which grow at an open (1), each kept with its room since the cuts before H4c's switch; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
+    ("mod.rs", "collect(", 4, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),
     ("mod.rs", ".clone()", 5, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
+    ("mod.rs", "vec!", 1, false, "the turns of the Raft tick, made once"),
     ("mod.rs", "with_capacity", 1, false, "a read index's context, one a fresh point"),
-    ("mod.rs", "mem::take", 5, false, "the kept lists taken out of the drive while it calls itself and put back with their room (4); with the tally only, the list of what the steps did, handed to the world (1): no heap block"),
+    ("mod.rs", "mem::take", 7, false, "the kept lists taken out of the drive while it calls itself and put back with their room (5), and a turn's keys while its copies tick (1); with the tally only, the list of what the steps did, handed to the world (1): no heap block"),
     ("log.rs", "Rc<", 1, false, "the log shared by the copy's RawNode and Node, made at an open"),
     ("log.rs", ".clone()", 1, false, "an entry's data handle kept beside its size for the judge's door: a count on the entry's shared bytes, no heap block"),
     ("log.rs", "Default::default", 2, false, "a new or a restored log's voters"),

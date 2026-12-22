@@ -92,7 +92,7 @@ fn a_life_the_heal_starts_gets_its_turn() {
         e.begin(seed, cfg.chaos);
         d.reset(seed);
         d.run_to_end(&mut e);
-        assert!(e.world().node(0).is_none(), "solo seed {seed}: server 0 is down at the heal");
+        assert!(e.world().node(0, 0).is_none(), "solo seed {seed}: server 0 is down at the heal");
         heal_start(&mut e, &mut d);
         d.run_to_end(&mut e);
         let why = e.world().unsettled();

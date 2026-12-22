@@ -56,7 +56,7 @@ pub struct Meter {
     pub sent_bytes: AtomicU64,
     /// Bytes put on the tape.
     pub tape: AtomicU64,
-    /// Entries the first resource's groups applied.
+    /// Entries its groups applied.
     pub applied: AtomicU64,
     /// Steps in which they applied some.
     pub applying: AtomicU64,
@@ -92,8 +92,21 @@ impl Meter {
     /// three counts by input as `<name>.<input>=<value>`.
     #[must_use]
     pub fn line(&self, at_ns: u64) -> String {
+        self.line_of(None, at_ns)
+    }
+
+    /// One kernel thread's line under `group` (spec/SHELL.md 2.15, as
+    /// built at HT4, pick 15), `meter thread=<k> group=<g> at=<ns> ...`:
+    /// the journal's counts only on the front's, thread 0's. With no
+    /// thread, the line of [`Meter::line`].
+    #[must_use]
+    pub fn line_of(&self, thread: Option<(u64, &str)>, at_ns: u64) -> String {
         let r = |c: &AtomicU64| c.load(Ordering::Relaxed);
-        let mut s = format!("meter at={at_ns}");
+        let mut s = match thread {
+            Some((k, g)) => format!("meter thread={k} group={g} at={at_ns}"),
+            None => format!("meter at={at_ns}"),
+        };
+        let journal = thread.is_none_or(|(k, _)| k == 0);
         for (name, by) in [("steps", &self.steps), ("step_ns", &self.step_ns), ("effect_ns", &self.effect_ns)] {
             for (input, c) in NAMES.iter().zip(by.iter()) {
                 s.push_str(&format!(" {name}.{input}={}", r(c)));
@@ -116,14 +129,20 @@ impl Meter {
             ("tape", &self.tape),
             ("applied", &self.applied),
             ("applying", &self.applying),
-            ("rounds", &self.rounds),
-            ("flushes", &self.flushes),
-            ("jrows", &self.jrows),
-            ("jbytes", &self.jbytes),
-            ("write_ns", &self.write_ns),
-            ("flush_ns", &self.flush_ns),
         ] {
             s.push_str(&format!(" {name}={}", r(c)));
+        }
+        if journal {
+            for (name, c) in [
+                ("rounds", &self.rounds),
+                ("flushes", &self.flushes),
+                ("jrows", &self.jrows),
+                ("jbytes", &self.jbytes),
+                ("write_ns", &self.write_ns),
+                ("flush_ns", &self.flush_ns),
+            ] {
+                s.push_str(&format!(" {name}={}", r(c)));
+            }
         }
         s
     }
@@ -155,5 +174,17 @@ mod tests {
             assert!(line.contains(want), "{want:?} not in {line}");
         }
         assert!(line.ends_with(" flush_ns=0"), "{line}");
+    }
+
+    /// Pick 15: a group thread's line names its thread and group and has
+    /// no journal counts; the front's has them.
+    #[test]
+    fn a_thread_s_line_names_it_and_only_the_front_s_has_the_journal() {
+        let m = Meter::default();
+        let g = m.line_of(Some((2, "0f0f:1")), 9);
+        assert!(g.starts_with("meter thread=2 group=0f0f:1 at=9 "), "{g}");
+        assert!(!g.contains(" rounds=") && !g.contains(" flush_ns="), "{g}");
+        let f = m.line_of(Some((0, "none")), 9);
+        assert!(f.starts_with("meter thread=0 group=none at=9 ") && f.ends_with(" flush_ns=0"), "{f}");
     }
 }

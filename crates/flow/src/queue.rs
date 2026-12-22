@@ -138,6 +138,7 @@ impl Links {
         }
         if let Some(s) = self.subs.get_mut(&(link, sub)) {
             s.queue.push_back(item);
+            s.note((link, sub), &mut self.due);
         }
     }
 
@@ -179,6 +180,7 @@ impl Links {
             let _ = put_end(&mut msg, sub, BACKPRESSURE, None, None);
             queued += len64(&msg);
             s.queue.push_back(Item::Msg(msg));
+            s.note((link, sub), &mut self.due);
             if let Some(g) = self.groups.get_mut(&s.group) {
                 g.leave((link, sub), s.part().map(|p| p.0));
             }
@@ -218,6 +220,7 @@ impl Links {
             queue: alloc::collections::VecDeque::new(),
             feed: None,
             pic: None,
+            due: false,
         };
         self.subs.insert((link, sub), s);
         self.queue_end(link, sub, code, earliest);
@@ -240,18 +243,46 @@ impl Links {
 
     /// The round's frames: one for each remote link with something to send,
     /// then [`Effect::Close`] after the frame of a link past its cap. It
-    /// clears `fx` first.
+    /// clears `fx` first. It looks only at the subscriptions listed since
+    /// the last seal, and at those that one left with something to send.
     pub fn seal(&mut self, fx: &mut Effects) {
         fx.clear();
         self.finish_waiting();
-        let links: Vec<LinkId> = self.links.keys().copied().collect();
-        for link in links {
-            self.frame(link, fx);
+        let mut due = core::mem::take(&mut self.due);
+        due.sort_unstable();
+        due.dedup();
+        for of in due.chunk_by(|x, y| x.0 == y.0) {
+            self.frame(of[0].0, of, fx);
+        }
+        // Its room is used again, with what the frames left in `self.due`.
+        due.clear();
+        due.append(&mut self.due);
+        self.due = due;
+        #[cfg(feature = "tally")]
+        self.none_missed();
+    }
+
+    /// Checks the lists a seal looks at against every subscription and
+    /// link: none that has something to send, or a close to come, is
+    /// unlisted. It is the scan the lists save, so only a test build runs
+    /// it.
+    #[cfg(feature = "tally")]
+    fn none_missed(&self) {
+        for (at, s) in self.subs.iter().filter(|(at, _)| !at.0.local) {
+            let work = !s.queue.is_empty() || s.state == State::Ending || self.has_runs(at.0, at.1);
+            assert!(!work || self.due.contains(at), "flow: {at:?} has something to send and is not listed");
+            assert!(!s.due || self.due.contains(at), "flow: {at:?} says it is listed and is not");
+            let ends = s.state == State::Picture && s.pic.as_ref().is_some_and(|p| p.walked);
+            assert!(!ends || self.ends.contains(at), "flow: {at:?} waits to end its picture and is not listed");
+        }
+        for (link, _) in self.links.iter().filter(|(_, l)| l.closing) {
+            assert!(self.due.iter().any(|at| at.0 == *link), "flow: {link:?} is to close and is not listed");
         }
     }
 
-    /// One link's frame.
-    fn frame(&mut self, link: LinkId, fx: &mut Effects) {
+    /// One link's frame, from the subscriptions `due` on it, in the order
+    /// of their numbers.
+    fn frame(&mut self, link: LinkId, due: &[(LinkId, u64)], fx: &mut Effects) {
         let budget = self.dials.frame_budget;
         let first_piece = len64(&fx.pieces);
         let mut used = 0u64;
@@ -259,12 +290,12 @@ impl Links {
         // Whether the cap held some subscription's runs back.
         let mut held_back = false;
         let mut last = None;
-        let mut subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
-        if let Some(after) = self.links.get(&link).and_then(|l| l.after) {
-            let k = subs.partition_point(|&s| s <= after);
-            subs.rotate_left(k);
-        }
-        for sub in subs {
+        let after = self.links.get(&link).and_then(|l| l.after);
+        let (before, from) = due.split_at(after.map_or(0, |after| due.partition_point(|at| at.1 <= after)));
+        let mut subs = from.iter().chain(before);
+        while let Some(&(_, sub)) = subs.next() {
+            // Whether it may still have something to send after this seal.
+            let mut left = true;
             while let Some(s) = self.subs.get_mut(&(link, sub)) {
                 if let Some(Item::Msg(m)) = s.queue.front() {
                     let n = len64(m);
@@ -285,6 +316,7 @@ impl Links {
                     continue;
                 }
                 if !self.has_runs(link, sub) {
+                    left = false;
                     break;
                 }
                 let Some(t) = self.take(link, sub, used) else { break };
@@ -319,12 +351,19 @@ impl Links {
                     }
                 }
             }
-            if let Some(s) = self.subs.get(&(link, sub)) {
+            if let Some(s) = self.subs.get_mut(&(link, sub)) {
                 if s.state == State::Ending && s.queue.is_empty() {
                     self.subs.remove(&(link, sub));
+                } else {
+                    s.due = left;
+                    if left {
+                        self.due.push((link, sub));
+                    }
                 }
             }
             if full {
+                // Those the frame did not reach are due at the next seal.
+                self.due.extend(subs);
                 break;
             }
         }
@@ -338,11 +377,13 @@ impl Links {
             // Nothing framed and nothing for the network to take, so no
             // `Sent` will come to make room for the runs held back.
             self.overflow(link);
-            self.frame(link, fx);
+            let all: Vec<(LinkId, u64)> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&at, _)| at).collect();
+            self.frame(link, &all, fx);
             return;
         }
-        let waiting = self.subs.range((link, 0)..=(link, u64::MAX)).any(|(_, s)| !s.queue.is_empty());
-        if self.links.get(&link).is_some_and(|l| l.closing) && !waiting {
+        if self.links.get(&link).is_some_and(|l| l.closing)
+            && self.subs.range((link, 0)..=(link, u64::MAX)).all(|(_, s)| s.queue.is_empty())
+        {
             fx.list.push(Effect::Close { link });
             let subs: Vec<u64> = self.subs.range((link, 0)..=(link, u64::MAX)).map(|(&(_, s), _)| s).collect();
             for sub in subs {

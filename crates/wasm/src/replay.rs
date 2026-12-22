@@ -3,9 +3,10 @@
 //! on its buffers.
 //!
 //! - `full_replay(config, seed_lo, seed_hi, server, every, ring_cap,
-//!   first, lives, len) -> len` replays the input buffer's first `len`
-//!   bytes, in `full_trace`'s layout: `lives` tapes, each a `u32` length
-//!   then its bytes, the first of life `first`, then the server's journal.
+//!   threads, first, lives, len) -> len` replays the input buffer's first
+//!   `len` bytes, in `full_trace`'s layout: `lives` lives, each its kernel
+//!   threads' tapes, the first of life `first`, then the server's journal,
+//!   of a run under the setting `threads` (`full_threads`'s number).
 //!   Node is made as the world makes it for configuration `config` (its
 //!   index in `FullConfig::ALL`: its cluster and its `flow` dials), the run
 //!   seed, `server` and each life, with `flow`'s ring cap `ring_cap` unless
@@ -15,13 +16,14 @@
 //!   the output buffer; else the length of the text that names the first
 //!   difference there. A fault in Node traps.
 //! - `full_replay_at() -> ptr`: four `u64`s at one address for the
-//!   instance, written before each step of a replay: the life, the input,
-//!   the event and its kind. After a trap a runner reads them with no call.
+//!   instance, written before each step of a replay: the life, with its
+//!   kernel thread's number above bit 32, the input, the event and its
+//!   kind. After a trap a runner reads them with no call.
 //! - `full_rot(config, server)`: in the world of `config`, the server whose
 //!   disk has one batch go bad in each seed to come, `0xffffffff` for none
 //!   (`sim::full_journal::Rot`).
 
-use crate::full::{with_io, with_world};
+use crate::full::{setting, with_io, with_world};
 use crate::whole;
 use sim::full::FullConfig;
 use sim::replay::{replay_server, At, Opts};
@@ -36,39 +38,46 @@ thread_local! {
 /// What a replay makes each Node with: configuration `config`'s cluster,
 /// `flow` dials and Raft path (an index in `FullConfig::ALL`), its ring cap
 /// `ring_cap` unless that is 0, the run's seed, the server and the tapes'
-/// spacing, and the rule switched off.
+/// spacing, the setting's number, and the rule switched off.
 pub(crate) fn opts(
     config: u32,
     seed: u64,
-    server: u32,
-    every: u32,
-    ring_cap: u32,
+    (server, every, ring_cap, threads): (u32, u32, u32, u32),
     plant: Option<&'static str>,
 ) -> Opts {
     let name =
         FullConfig::ALL.get(ix(config)).unwrap_or_else(|| panic!("full_replay: no configuration of index {config}"));
     let cfg = FullConfig::named(name).expect("every name of FullConfig::ALL is a configuration");
-    let mut dials = cfg.dials();
+    let setting = setting(threads);
+    let mut dials = cfg.dials(setting);
     if ring_cap != 0 {
         dials.ring_cap = u64::from(ring_cap);
     }
-    Opts { servers: cfg.servers, seed, server, every, dials, plant }
+    Opts { servers: cfg.servers, seed, server, every, dials, plant, setting }
 }
 
 fn ix(n: u32) -> usize {
     usize::try_from(n).expect("a u32 fits a usize")
 }
 
-/// `full_trace`'s layout: `lives` tapes, each a `u32` length then its
-/// bytes, then the journal.
-pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<&[u8]>, &[u8]) {
-    let mut tapes = Vec::new();
+/// `full_trace`'s layout: `lives` lives, each a `u32` count of tapes and
+/// each tape's `u32` length and its bytes, then the journal.
+pub(crate) fn split(bytes: &[u8], lives: u32) -> (Vec<Vec<&[u8]>>, &[u8]) {
     let mut at = 0usize;
+    let number = |at: &mut usize| {
+        let n = bytes.get(*at..*at + 4).expect("full: a trace's number");
+        *at += 4;
+        ix(u32::from_le_bytes(n.try_into().expect("four bytes")))
+    };
+    let mut tapes = Vec::new();
     for _ in 0..lives {
-        let n = bytes.get(at..at + 4).expect("full_replay: a tape's length");
-        let n = ix(u32::from_le_bytes(n.try_into().expect("four bytes")));
-        tapes.push(bytes.get(at + 4..at + 4 + n).expect("full_replay: a tape's bytes"));
-        at += 4 + n;
+        let mut threads = Vec::new();
+        for _ in 0..number(&mut at) {
+            let n = number(&mut at);
+            threads.push(bytes.get(at..at + n).expect("full: a tape's bytes"));
+            at += n;
+        }
+        tapes.push(threads);
     }
     (tapes, &bytes[at..])
 }
@@ -91,13 +100,14 @@ pub extern "C" fn full_replay(
     server: u32,
     every: u32,
     ring_cap: u32,
+    threads: u32,
     first: u32,
     lives: u32,
     len: u32,
 ) -> u32 {
     with_io(len, |bytes, output, plant| {
         let (tapes, journal) = split(bytes, lives);
-        let o = opts(config, whole(seed_lo, seed_hi), server, every, ring_cap, plant);
+        let o = opts(config, whole(seed_lo, seed_hi), (server, every, ring_cap, threads), plant);
         let r = AT.with_borrow_mut(|at| replay_server(&o, first, &tapes, journal, at));
         output.clear();
         match r {

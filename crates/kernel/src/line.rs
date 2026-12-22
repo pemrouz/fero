@@ -183,11 +183,12 @@ impl LineCall<'_> {
     }
 
     /// The bytes the call filled: the first `line` of its buffer, for a take,
-    /// a read or a read of health; none for the others.
+    /// a read or a read of health; none for the others, and none when `line`
+    /// is the bytes a read needs past its buffer ([`Node::read`]).
     pub(crate) fn filled(&self, line: u64) -> &[u8] {
         match self {
-            LineCall::Take(buf) | LineCall::Read { buf, .. } | LineCall::Health(buf) => {
-                &buf[..ix64(line.min(len64(buf)))]
+            LineCall::Take(buf) | LineCall::Read { buf, .. } | LineCall::Health(buf) if line <= len64(buf) => {
+                &buf[..ix64(line)]
             }
             _ => &[],
         }
@@ -432,6 +433,7 @@ impl Node {
             other: crate::node::Other::default(),
         };
         self.resources.insert(number, r);
+        self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.flow_open(number);
@@ -463,6 +465,7 @@ impl Node {
             other: crate::node::Other::default(),
         };
         self.resources.insert(number, r);
+        self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
         self.next = self.next.max(number + 1);
@@ -495,6 +498,7 @@ impl Node {
 
     /// Call 7, a listen: both groups' notices switch at the next take.
     fn listen(&mut self, number: u64, on: bool) {
+        self.touch(number);
         let r = self
             .resources
             .get_mut(&number)
@@ -506,7 +510,10 @@ impl Node {
 
     /// Call 6, a read, as of the last take, in forms 1 to 4, and in form 5
     /// as the marks stand; the bytes it filled in `buf`, or 0 when they do
-    /// not fit.
+    /// not fit. Under `Threads::Group` marks that do not fit give the bytes
+    /// they need instead, more than `buf` holds, and fill nothing: a name
+    /// with no marks here gives 0 too, and the hub must tell the two apart
+    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 6).
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let two = self.thread.is_some();
         let r = self
@@ -671,6 +678,8 @@ impl Node {
         let filled = if len64(&o) <= len64(buf) {
             buf[..o.len()].copy_from_slice(&o);
             len64(&o)
+        } else if two && form == 5 {
+            len64(&o)
         } else {
             0
         };
@@ -708,7 +717,15 @@ impl Node {
                 put_varint(b, l.term);
             });
         }
-        for (&number, r) in &mut self.resources {
+        // Only a resource touched since the last gather has something to
+        // take: a take of a group left alone since the last changes nothing.
+        let mut owing = core::mem::take(&mut self.owing);
+        for &number in &owing {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
+            // Its form 5 waited for this gather: the step's end looks.
+            if two && !r.other.halved && r.ungathered() {
+                crate::node::note(&mut self.touched, number);
+            }
             for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Take, &mut self.fx);
                 h.made = false;
@@ -781,7 +798,8 @@ impl Node {
             crate::fresh::ended_item(&mut items, point, reached);
         }
         self.gather_local(&mut items);
-        for (&number, r) in &mut self.resources {
+        for &number in &owing {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
             if !r.ready() {
                 continue;
             }
@@ -827,6 +845,8 @@ impl Node {
             false
         });
         self.going = going;
+        owing.clear();
+        self.owing = owing;
         self.list.items = items;
         self.list.cuts = cuts;
     }

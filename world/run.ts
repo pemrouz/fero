@@ -7,9 +7,12 @@
 // driver's scripted clients, whose seed lines must equal `sim-run full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
-//                     [--every <n|off>] [--again] [--keep <dir>] [--digests] [--history <dir>] [--reach]
+//                     [--threads one|group|shared2|shared3|shared4] [--every <n|off>] [--again] [--keep <dir>] [--digests]
+//                     [--history <dir>] [--reach]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
+//       `--threads` is how a server's groups sit on its kernel threads (spec/SHELL.md 2.15, as
+//       built at HT3): `group`, the default, a Node a group and the front; `one`, one Node.
 //       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
 //       (tape.ts; spec/RECORDER.md 5.1, as built at R4), and a red seed's trace is written to
 //       `--keep`'s folder or else target/world/. `--every` is the tapes' digest spacing, 1 unless
@@ -43,6 +46,10 @@
 //       red, and on every other configuration a listened notice or a kind 8 item. It prints
 //       `outputs text-key: captures <n>, ...`; with `--reach`, states compared or kind 8 items at 0
 //       fail it, `FAIL outputs text-key: ...`.
+//       Since HT3 (its pick 13) each configuration prints two lines more on the error stream,
+//       summed over its seeds: `refused <config>: <name> <n>, ...`, the answers that carried each
+//       refusal code to a client or a server's own ask, and `handoffs <config>: 1 <n>, ..., 12 <n>`,
+//       each form of a hand-off between a server's kernel threads as a Node stepped it.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -62,7 +69,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import { offHits, switchAllOn, switchOff } from '../client/src/rule.ts'
-import { RETRY } from '../client/src/error.ts'
+import { RETRY, codeName } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { Reader } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
@@ -87,7 +94,9 @@ import { LapseRed, type LapseCounts, type LeaseCounts, checkLapse, checkLease } 
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
 import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
-import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, SEEDED, START, START_MS, Sim, TURN, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, SEEDED, START, START_MS, Sim, TURN, DEFAULT_THREADS, HAND_FORMS, THREADS, type Threads, type WasmModule, loadModule, modulePath, resourceId } from './wasm.ts'
+
+export { resourceId }
 
 /**
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
@@ -114,6 +123,8 @@ export interface Options {
   shard: { i: number, n: number } | null
   clients: 'typescript' | 'rust'
   readers: boolean
+  /** HT3's: how a server's groups sit on its kernel threads. */
+  threads: Threads
   plant: ConfigName | null
   /** Where each seed's history goes, or null. */
   history: string | null
@@ -144,7 +155,7 @@ export const ledgerIds = (): Set<string> => {
 
 /** The command's options, read; a Usage when they do not read. */
 export const readArgs = (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Options => {
-  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
+  const o: Options = { configs: [...SEEDED], from: 1, to: 20, shard: null, clients: 'typescript', readers: false, threads: DEFAULT_THREADS, plant: null, history: null, off: null, every: 1, again: false, keep: null, digests: false, reach: false, still: { sets: 10_000, rows: 100, bytes: 100, listen: 'none' } }
   let seeds = false
   const config = (s: string | undefined): ConfigName => {
     if (!(CONFIGS as readonly string[]).includes(s ?? '')) throw new Usage(`no configuration ${s ?? ''}; there are ${CONFIGS.join(', ')}`)
@@ -176,6 +187,11 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
       case '--clients':
         if (v !== 'typescript' && v !== 'rust') throw new Usage('--clients is typescript or rust')
         o.clients = v
+        k++
+        break
+      case '--threads':
+        if (!(THREADS as readonly string[]).includes(v ?? '')) throw new Usage(`--threads is ${THREADS.join(' or ')}`)
+        o.threads = v as Threads
         k++
         break
       case '--readers':
@@ -239,19 +255,6 @@ export const readArgs = (argv: readonly string[], env: Readonly<Record<string, s
   return o
 }
 
-/** A resource's id (the kernel's `resource_id`): FNV-1a 64 of project, 0, name, then 0 and 1. */
-export const resourceId = (project: string, name: string): Uint8Array => {
-  const text = new TextEncoder().encode(project + '\0' + name + '\0')
-  const id = new Uint8Array(16)
-  for (let half = 0; half < 2; half++) {
-    text[text.length - 1] = half
-    let h = 0xcbf29ce484222325n
-    for (const b of text) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
-    for (let k = 0; k < 8; k++) id[half * 8 + k] = Number((h >> BigInt(8 * k)) & 0xffn)
-  }
-  return id
-}
-
 /** A resource's name by its id, among those a configuration opens and `#sessions`, or null. */
 const nameOf = (config: ConfigName): ((id: Uint8Array) => string | null) => {
   const ids = [...CONFIG[config].resources, '#sessions'].map((name) => ({ name, id: resourceId(PROJECT, name) }))
@@ -310,6 +313,8 @@ interface Counts {
   stopped: number
   /** Since S6, on `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
+  /** HT3's (its pick 13): the answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
+  refused: number[], hands: number[]
 }
 
 /** A red seed: the tick it reached and the first red check's text. */
@@ -374,7 +379,7 @@ export class Runner {
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
   rowMost = 0
-  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 } }
+  readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
   #planted = false
   /** The recorder's side: each seed's tapes and journals, and their checks (tape.ts). */
@@ -527,8 +532,9 @@ export class Runner {
     switchAllOn()
   }
 
-  /** The instance's dials: readers, the ring cap, the heal's calm ticks, the plant. */
+  /** The instance's dials: the kernel threads, readers, the ring cap, the heal's calm ticks, the plant. */
   #dials(): void {
+    this.sim.threads(this.#o.threads)
     this.sim.readers(this.#o.readers)
     if (this.#o.readers) this.sim.ringCap(1)
     if (this.#o.clients === 'typescript') this.sim.healTicks(this.#config === 'methods' ? METHODS_HEAL_TICKS : HEAL_TICKS)
@@ -728,6 +734,9 @@ export class Runner {
     }
     const c = (k: number): number => this.sim.count(k)
     for (let k = 0; k < 4; k++) this.counts.fresh[k] = (this.counts.fresh[k] ?? 0) + c(7 + k)
+    // HT3's pick 13: the seed's refusals by code and its hand-offs by form.
+    for (let k = 1; k < 256; k++) this.counts.refused[k] = (this.counts.refused[k] ?? 0) + this.sim.refused(k)
+    for (let k = 1; k <= HAND_FORMS; k++) this.counts.hands[k] = (this.counts.hands[k] ?? 0) + this.sim.hand(k)
     // CL5 (client DESIGN 5.5; 2.21, C9c's pick 9): no link's queue in `flow` held more than its
     // cap, on any life of any server; the count is `flow`'s own, given out through the module.
     this.peak = c(11)
@@ -1209,6 +1218,14 @@ const measure = (config: ConfigName, times: readonly number[], ms: number, c: Co
     `the client's monitors ${per(c.monitors - before.monitors)} ms, porcupine ${per(c.porcupine - before.porcupine)} ms\n`)
 }
 
+/** HT3's two lines (its pick 13): the refusals by code, those no answer carried left out, and the hand-offs by form, every form named. */
+const threadLines = (config: ConfigName, c: Counts, before: Counts): string => {
+  const refused = c.refused.map((n, k) => ({ k, n: n - (before.refused[k] ?? 0) })).filter((x) => x.n > 0)
+  const hands = c.hands.map((n, k) => ({ k, n: n - (before.hands[k] ?? 0) })).slice(1)
+  return `refused ${config}: ${refused.length === 0 ? 'none' : refused.map((x) => `${codeName(x.k) ?? x.k} ${x.n}`).join(', ')}\n` +
+    `handoffs ${config}: ${hands.map((x) => `${x.k} ${x.n}`).join(', ')}\n`
+}
+
 /** R4c's pick 8: the rows 5.3 names, each with its own count beside (a) to (e). */
 const REACH_ROWS: Readonly<Partial<Record<ConfigName, keyof Reach | null>>> = { crash: 'f', two: null, behind: 'i', cut: 'g', 'cut-one': 'h' }
 
@@ -1237,7 +1254,7 @@ const reached = (config: ConfigName, sum: Reach, judge: boolean): boolean => {
   return false
 }
 
-const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse }, lease: { ...c.lease }, outputs: { ...c.outputs } })
+const snapshot = (c: Counts): Counts => ({ ...c, tally: { ...c.tally }, kinds: [...c.kinds], fresh: [...c.fresh], lapse: { ...c.lapse }, lease: { ...c.lease }, outputs: { ...c.outputs }, refused: [...c.refused], hands: [...c.hands] })
 
 /** The command: gate 16's run, or a plant's. Gives the exit code. */
 export const main = async (argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<number> => {
@@ -1359,6 +1376,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       red = true
       code = 1
     }
+    process.stderr.write(threadLines(config, r.counts, before))
     process.stderr.write(o.every === null ? `tape ${config}: off, tape-read and tape-calls do not run\n` : tapeLine(config, r.tapes.counts, tapes))
     if (config === 'methods' && o.every !== null && o.clients === 'typescript') process.stderr.write(callsLine(config, r.calls.counts, calls))
     if (o.clients === 'typescript') {

@@ -112,6 +112,15 @@ impl Group {
         self.applied
     }
 
+    /// How many records the group has applied, outcome records among
+    /// them: one less than the offset of the next record to apply (SHAPES
+    /// 5.3 field 5). The meter's `records` under a thread a group
+    /// (spec/SHELL.md 2.15, as built at HT4, pick 15).
+    #[must_use]
+    pub fn records(&self) -> u64 {
+        self.next - 1
+    }
+
     /// The applied index at the last take.
     #[must_use]
     pub fn taken(&self) -> u64 {
@@ -124,6 +133,13 @@ impl Group {
     #[must_use]
     pub fn fresh_calls(&self) -> u32 {
         self.calls.fresh()
+    }
+
+    /// How many records the open batch holds, for Node's own check that a
+    /// step's end missed no group.
+    #[cfg(feature = "tally")]
+    pub(crate) fn unsealed(&self) -> u32 {
+        self.open.count
     }
 
     /// Each row there, applied: its key's bytes (SHAPES 5.1's row-key

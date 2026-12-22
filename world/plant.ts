@@ -129,9 +129,10 @@ const rp11 = (wasm: string): number => {
   return 0
 }
 
-/** RP10's site: how the viewer joins an answer to an ask, as world/view.ts has it. */
-const RP10_SITE = 'const joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.l === c.l && a.link === c.link && a.ask === c.ask\n'
-const RP10 = { set: '// RP10, planted: an answer joined to its ask by the ask number alone.\nconst joins = (a: Answered, c: Arrival): boolean => a.s === c.s && a.ask === c.ask\n', top: '' }
+/** RP10's site: the key by which the viewer joins an answer to an ask, as world/view.ts has it. */
+const RP10_KEY = 'const joinKey = (x: { readonly s: number, readonly l: number, readonly link: number, readonly ask: number }): string => '
+const RP10_SITE = RP10_KEY + '`${x.s}/${x.l}/${x.link}/${x.ask}`\n'
+const RP10 = { set: '// RP10, planted: an answer joined to its ask by the ask number alone.\n' + RP10_KEY + '`${x.s}/${x.ask}`\n', top: '' }
 
 /** RP10: on traces this tree's runner kept, the copy's viewer check red by `its answer`, this tree's green. */
 const rp10 = (wasm: string): number => {
@@ -149,7 +150,7 @@ const rp10 = (wasm: string): number => {
   }
   const planted = check(at), clean = check(ROOT)
   const red = planted.out.split('\n').find((l) => l.startsWith('FAIL view '))
-  if (planted.code !== 1 || red === undefined || !/: its answer: \d+ found to ask \d+ on link \d+ of server \d+ life \d+$/.test(red)) {
+  if (planted.code !== 1 || red === undefined || !/: its answer: \d+ found to ask \d+ on link \d+ of server \d+ life \d+(?: thread \d+)?$/.test(red)) {
     console.log(`FAIL plant RP10: the copy's viewer check was not red by its answer: ${planted.out}; the copy is kept at ${at}, the traces at ${traces}`)
     return 1
   }

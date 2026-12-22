@@ -12,8 +12,10 @@
 //! the caller holds it: Raft's storage inside Node, the sim adapter's and
 //! the bench's own lists. Nothing of a change is copied at the take.
 //!
-//! **When it reads.** Only for a field write or remove on a row there at
-//! the log end. A key at its applied version has no change past it, so
+//! **When it reads.** Only when judging a write or remove needs the value
+//! of a row there at the log end: a field's shape rules, what an op works
+//! on, an `equals` guard's compare, or a whole row's value (the judge's
+//! `read_end`, SURFACE 5.6 and 5.11). A key at its applied version has no change past it, so
 //! the judge reads its applied value in place and never comes here; only
 //! a key past it does ([`Ends::fold`]).
 //!

@@ -178,12 +178,21 @@ enum V {
 
 /// A message to group 0 from `from` to `to` in `term`.
 fn head(from: u64, to: u64, term: u64) -> Head {
-    Head { group: g0(), from, to, term }
+    head_in(0, from, to, term)
+}
+
+/// A message to group `g` from `from` to `to` in `term`.
+fn head_in(g: u16, from: u64, to: u64, term: u64) -> Head {
+    Head { group: Group { resource: id(), group: g }, from, to, term }
 }
 
 fn vote(from: u64, to: u64, term: u64, last: (u64, u64), pre: bool) -> Vec<u8> {
+    vote_in(0, from, to, term, last, pre)
+}
+
+fn vote_in(g: u16, from: u64, to: u64, term: u64, last: (u64, u64), pre: bool) -> Vec<u8> {
     let mut m = Vec::new();
-    let v = Vote { head: head(from, to, term), last_term: last.0, last_index: last.1, pre, transfer: false };
+    let v = Vote { head: head_in(g, from, to, term), last_term: last.0, last_index: last.1, pre, transfer: false };
     rv::put_vote(&mut m, &v).unwrap();
     m
 }
@@ -196,9 +205,21 @@ fn voted(from: u64, to: u64, term: u64, pre: bool) -> Vec<u8> {
 
 /// An `APPEND` of `kind` with Raft's own empty entries at `terms`.
 fn append(from: u64, to: u64, term: u64, prev: (u64, u64), commit: u64, kind: Kind, terms: &[u64]) -> Vec<u8> {
+    append_in(0, (from, to, term), prev, commit, kind, terms)
+}
+
+/// [`append`] to group `g`.
+fn append_in(
+    g: u16,
+    (from, to, term): (u64, u64, u64),
+    prev: (u64, u64),
+    commit: u64,
+    kind: Kind,
+    terms: &[u64],
+) -> Vec<u8> {
     let mut m = Vec::new();
-    let a =
-        AppendHead { head: head(from, to, term), prev_term: prev.0, prev_index: prev.1, commit, kind, context: None };
+    let head = head_in(g, from, to, term);
+    let a = AppendHead { head, prev_term: prev.0, prev_index: prev.1, commit, kind, context: None };
     let at = rv::begin_append(&mut m, &a, u64::try_from(terms.len()).unwrap());
     for &t in terms {
         rv::put_entry(&mut m, t, None);
@@ -450,6 +471,26 @@ fn d3_a_commit_only_hard_state_marks_no_flush() {
     assert_eq!(t.heard(TO_PEER, &beat), [(TO_PEER, answer)]);
     assert_eq!(t.rows(), (vec![hard(3, 1, PEER_ID, 1)], false));
     assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
+}
+
+/// HT4's second fix round, item 5 (c) (spec/SHELL.md 2.15): Node counts
+/// each entry it applies, of every group it holds, a view for a server's
+/// meter, which before followed one resource's applied indexes alone.
+#[test]
+fn node_entries_counts_every_group_s_entries() {
+    let mut t = T::inside();
+    assert_eq!(t.node.entries(), 0);
+    for (g, terms) in [(0u16, &[1u64, 1, 1][..]), (1, &[1, 1][..])] {
+        t.heard(TO_PEER, &vote_in(g, PEER_ID, ME_ID, 1, (0, 0), false));
+        t.heard(TO_PEER, &append_in(g, (PEER_ID, ME_ID, 1), (0, 0), 0, Kind::Entries, terms));
+        let last = *t.journal.keys().last().unwrap();
+        t.durable(last);
+        let n = u64::try_from(terms.len()).unwrap();
+        t.heard(TO_PEER, &append_in(g, (PEER_ID, ME_ID, 1), (1, n), n, Kind::Heartbeat, &[]));
+    }
+    assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 3);
+    assert_eq!(t.node.group(1, 1).unwrap().0.applied(), 2);
+    assert_eq!(t.node.entries(), 5, "every group's entries");
 }
 
 /// D4: the durable mark arriving before the rows it names is the
@@ -1289,6 +1330,37 @@ fn d18_a_read_back_answered_in_parts_completes() {
     assert_eq!(t.node.kept(1, 0), Some((13, 12)), "caught up, the pin let go");
 }
 
+/// D18, between two Raft ticks: a read-back's answer that brings only the
+/// top part is asked on at the shell's next tick, with no Raft tick and no
+/// message from the voter in between. The floors look only at the copies
+/// that something stirred, and an answer stirs its copy. Red with the
+/// answer not noted.
+#[test]
+fn d18_the_rest_of_a_read_back_is_asked_at_the_next_tick() {
+    let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
+    t.durable(2);
+    t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
+    t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
+    assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+    for n in 1..=6 {
+        assert_eq!(client_write_n(&mut t, 7, n), []);
+        let chain = t.out.rows.last().unwrap().chain;
+        t.durable(chain);
+        t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
+    }
+    t.tick(ms + 1);
+    t.heard(TO_OTHER, &refused(OTHER_ID, ME_ID, 1, 7, (1, 1)));
+    let mut asked = Vec::new();
+    // Every tick at one time: the first gives Raft its tick, the rest none.
+    t.tick(ms + 2);
+    while let Some(b) = t.out.backs.first().cloned() {
+        asked.push((b.first, b.last));
+        t.answer(&b, 3);
+        t.tick(ms + 2);
+    }
+    assert_eq!(asked, [(1, 7), (1, 5), (1, 3)]);
+}
+
 /// An `APPEND` from PEER in term 1 holding one entry, its batch `batch`.
 fn append_batch(batch: &[u8]) -> Vec<u8> {
     let mut m = Vec::new();
@@ -1581,11 +1653,6 @@ fn d23_under_the_cap_the_floor_is_the_slowest_voter_s_match() {
     t.tick(ms + 1);
     assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 3);
     assert_eq!(t.node.kept(1, 0), Some((2, 3)), "the floor at the other voter's match, 1");
-}
-
-/// A message to group `g` from `from` to `to` in `term`.
-fn head_in(g: u16, from: u64, to: u64, term: u64) -> Head {
-    Head { group: Group { resource: id(), group: g }, from, to, term }
 }
 
 /// D24 (2.6, "The drain"): under `Inside` a read state whose context names

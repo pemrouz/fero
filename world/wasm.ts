@@ -76,6 +76,20 @@ export const rustIndex = (config: ConfigName): number => CONFIGS.indexOf(CONFIG[
 /** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
 export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }
 
+/**
+ * How a server's groups sit on its kernel threads (spec/SHELL.md 2.15, as built at HT3), by the
+ * module's number: `one`, every group on one Node; `group`, a Node a group and the front; `shared2`
+ * to `shared4`, that many Nodes the groups share and the front (spec/SHARED.md).
+ */
+export const THREADS = ['one', 'group', 'shared2', 'shared3', 'shared4'] as const
+export type Threads = typeof THREADS[number]
+/** The setting a run takes when none is given, the module's own. */
+export const DEFAULT_THREADS: Threads = 'group'
+/** The trap table's rows a server, one a kernel thread (crates/sim's `TRAP_THREADS`). */
+export const TRAP_THREADS = 16
+/** The forms of a hand-off between kernel threads (SHAPES 10.4, kind 23): 1 to this. */
+export const HAND_FORMS = 12
+
 /** The servers' addresses, by server number. */
 export const ADDRESSES = ['s0', 's1', 's2'] as const
 
@@ -84,6 +98,19 @@ export const PARTS = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] as const
 
 /** The project every Node serves. */
 export const PROJECT = 'shop'
+
+/** A resource's id (the kernel's `resource_id`): FNV-1a 64 of project, 0, name, then 0 and 1. */
+export const resourceId = (project: string, name: string): Uint8Array => {
+  const text = new TextEncoder().encode(project + '\0' + name + '\0')
+  const id = new Uint8Array(16)
+  for (let half = 0; half < 2; half++) {
+    text[text.length - 1] = half
+    let h = 0xcbf29ce484222325n
+    for (const b of text) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn
+    for (let k = 0; k < 8; k++) id[half * 8 + k] = Number((h >> BigInt(8 * k)) & 0xffn)
+  }
+  return id
+}
 
 /** World time at tick 0, in milliseconds since 1970 (server/DESIGN.md 2.2). */
 export const START_MS = 1_700_000_000_000
@@ -130,7 +157,7 @@ interface Exports {
   full_hash_lo(): number
   full_hash_hi(): number
   full_count(which: number): number
-  full_tape(server: number, life: number): number
+  full_tape(server: number, life: number, thread: number): number
   full_tapes(): number
   rule_off(len: number): void
   full_readers(on: number): void
@@ -142,13 +169,18 @@ interface Exports {
   full_woke(server: number): number
   full_acked(len: number): void
   full_journal(server: number): number
-  full_trace(server: number, lives: number, every: number, len: number): number
+  full_trace(server: number, lives: number, every: number, threads: number, len: number): number
+  full_threads(threads: number): void
+  full_life_threads(server: number, life: number): number
+  full_refused(code: number): number
+  full_hand(form: number): number
   full_every(n: number): void
   full_log(len: number, group: number): number
-  full_replay(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, first: number, lives: number, len: number): number
+  full_replay(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, first: number, lives: number, len: number): number
   full_replay_at(): number
-  full_replay_lines(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
-  full_replay_sent(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, life: number, len: number): number
+  full_replay_lines(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
+  full_replay_sent(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, thread: number, len: number): number
+  full_replay_views(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
@@ -184,10 +216,12 @@ const u64 = (l: number, h: number): bigint => (BigInt(h >>> 0) << 32n) | BigInt(
  */
 export interface RunInfo {
   config: ConfigName, seed: bigint, every: number | null, ringCap: number | null, ruleOff: string | null, rot: number | null
+  /** How the seed's servers' groups sat on their kernel threads (HT3's pick 10). */
+  threads: Threads
 }
 
-/** Where a replay was when it trapped: the life, the input, the event and its kind. */
-export interface ReplayAt { life: number, input: number, event: number, kind: number }
+/** Where a replay was when it trapped: the life, its kernel thread, the input, the event and its kind. */
+export interface ReplayAt { life: number, thread: number, input: number, event: number, kind: number }
 
 /**
  * One instance of the module, its exports as typed calls. A trap leaves it spent: the caller makes
@@ -205,7 +239,7 @@ export class Sim {
     this.x = Sim.#instance(module)
   }
 
-  static #defaults(): RunInfo { return { config: 'base', seed: 0n, every: 1, ringCap: null, ruleOff: null, rot: null } }
+  static #defaults(): RunInfo { return { config: 'base', seed: 0n, every: 1, ringCap: null, ruleOff: null, rot: null, threads: DEFAULT_THREADS } }
 
   static #instance(module: WasmModule): Exports {
     // The module imports `fero.batch` for probe P2's world; this world never calls it.
@@ -276,9 +310,9 @@ export class Sim {
   openAsks(): number { return this.x.full_open_asks() >>> 0 }
   finish(): number { return this.x.full_finish() >>> 0 }
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
-  /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains. */
+  /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
-  /** One of `flow`'s dials as the Rust half's configuration sets it, in bytes: 0 the ring cap, 1 the part cap, 2 the link queue cap, 3 the frame budget (C9c's pick 9). */
+  /** One of `flow`'s dials as the Rust half's configuration sets it, in bytes: 0 the ring cap, 1 the part cap, 2 the link queue cap, which follows `threads` (the setting of the seeds to come), 3 the frame budget (C9c's pick 9). */
   flowDial(config: ConfigName, which: 0 | 1 | 2 | 3): number { return this.x.full_flow_dial(rustIndex(config), which) >>> 0 }
   ruleOff(id: string | null): void {
     this.x.rule_off(id === null ? 0 : this.input(new TextEncoder().encode(id)))
@@ -299,11 +333,23 @@ export class Sim {
   woke(server: number): boolean { return this.x.full_woke(server) === 1 }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
   // R4's (spec/RECORDER.md 5.1, as built at R4).
-  /** The trap table's address: four u64 a server, read after a trap with no call. */
+  /** The trap table's address: `TRAP_THREADS` rows a server, each four u64, read after a trap with no call. */
   tapes(): number { return this.x.full_tapes() >>> 0 }
-  /** A life's tape since its last read, copied. */
-  tape(server: number, life: number): Uint8Array {
-    const n = this.x.full_tape(server, life)
+  // HT3's (spec/SHELL.md 2.15, as built at HT3).
+  /** How a server's groups sit on its kernel threads, in the seeds begun after. */
+  threads(t: Threads): void {
+    this.x.full_threads(THREADS.indexOf(t))
+    this.#run.threads = t
+  }
+  /** How many kernel threads a server's life made. */
+  lifeThreads(server: number, life: number): number { return this.x.full_life_threads(server, life) >>> 0 }
+  /** The answers a client link or a kind 9 item carried with refusal code `code` in the last seed. */
+  refused(code: number): number { return this.x.full_refused(code) >>> 0 }
+  /** The hand-offs of form `form` a Node stepped in the last seed. */
+  hand(form: number): number { return this.x.full_hand(form) >>> 0 }
+  /** The tape of a life's kernel thread since its last read, copied. */
+  tape(server: number, life: number, thread: number): Uint8Array {
+    const n = this.x.full_tape(server, life, thread)
     return n === 0 ? new Uint8Array(0) : this.output().slice()
   }
   /** A server's stand-in journal whole (SHAPES 6.3, 6.6), copied. */
@@ -312,11 +358,12 @@ export class Sim {
     return this.output().slice()
   }
   /**
-   * `tape-read` on one server's trace (`lives` tapes, each a u32 length then its bytes, then the
-   * journal): its digest, rows and pointers, or the red text.
+   * `tape-read` on one server's trace of a run under `threads` (`lives` lives, each a u32 count of
+   * tapes, one a kernel thread, then each tape's u32 length and its bytes, then the journal): its
+   * digest, rows and pointers, or the red text.
    */
-  trace(server: number, lives: number, every: number, bytes: Uint8Array): { digest: bigint, rows: number, pointers: number } | string {
-    const n = this.x.full_trace(server, lives, every, this.input(bytes))
+  trace(server: number, lives: number, every: number, threads: Threads, bytes: Uint8Array): { digest: bigint, rows: number, pointers: number } | string {
+    const n = this.x.full_trace(server, lives, every, THREADS.indexOf(threads), this.input(bytes))
     const out = this.output()
     if (n !== 0) return new TextDecoder().decode(out)
     const v = new DataView(out.buffer, out.byteOffset, 24)
@@ -337,38 +384,59 @@ export class Sim {
    * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
    */
   replay(run: RunInfo, server: number, first: number, lives: number, bytes: Uint8Array): number | string {
-    const n = this.x.full_replay(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, first, lives, this.input(bytes))
+    const n = this.x.full_replay(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), first, lives, this.input(bytes))
     const out = this.output()
     if (n !== 0) return new TextDecoder().decode(out)
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
   }
   /**
-   * R9's (spec/RECORDER.md 2.8, as built at R9): one life's tape replayed, `bytes` that tape then
+   * R9's (spec/RECORDER.md 2.8, as built at R9): one life replayed, `bytes` that life's tapes then
    * the server's journal in `full_trace`'s layout, and its line view, copied; or the text of the
-   * first difference. A fault in Node traps: read `replayAt` then.
+   * first difference. Of a run under `group` it runs the line's hub again over the front's records,
+   * each part the thread's own replay's (HT3's pick 11). A fault in Node traps: read `replayAt` then.
    */
   replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_lines(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, life, this.input(bytes))
+    const n = this.x.full_replay_lines(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /**
-   * R7's (spec/RECORDER.md 2.10, as built at R7): one life's tape replayed, `bytes` that tape then
-   * the server's journal in `full_trace`'s layout, and its sent view, copied: for each input the
+   * R7's (spec/RECORDER.md 2.10, as built at R7): the tape of one kernel thread of a life replayed,
+   * `bytes` that tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for each input the
    * frames Node handed out and the batches it proposed; or the text of the first difference. A
    * fault in Node traps: read `replayAt` then.
    */
-  replaySent(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_sent(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, life, this.input(bytes))
+  replaySent(run: RunInfo, server: number, life: number, thread: number, bytes: Uint8Array): Uint8Array | string {
+    const n = this.x.full_replay_sent(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, thread, this.input(bytes))
     const out = this.output()
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
+  }
+  /**
+   * HT6's (spec/SHELL.md 2.15, "As built at HT6: the picks", 3): one life replayed, each of its
+   * `count` kernel threads once, `bytes` their tapes then the server's journal in `full_trace`'s
+   * layout: each thread's sent view, in thread order, and the life's line view, copied; or the
+   * text of the first difference. A fault in Node traps: read `replayAt` then.
+   */
+  replayViews(run: RunInfo, server: number, life: number, count: number, bytes: Uint8Array): { sent: Uint8Array[], lines: Uint8Array } | string {
+    const n = this.x.full_replay_views(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
+    if (n !== 0) return new TextDecoder().decode(this.output())
+    const out = this.output().slice()
+    const v = new DataView(out.buffer)
+    const sent: Uint8Array[] = []
+    let at = 0
+    for (let k = 0; k < count; k++) {
+      const len = v.getUint32(at, true)
+      sent.push(out.subarray(at + 4, at + 4 + len))
+      at += 4 + len
+    }
+    return { sent, lines: out.subarray(at) }
   }
   /** The address of a replay's four words: read after a trap with no call (`replayAt`). */
   replayCell(): number { return this.x.full_replay_at() >>> 0 }
   /** Where the replay was when it trapped, from the cell's address taken before. */
   replayAt(cell: number): ReplayAt {
     const v = new BigUint64Array(this.x.memory.buffer, cell, 4)
-    return { life: Number(v[0]), input: Number(v[1]), event: Number(v[2]), kind: Number(v[3]) }
+    return { life: lo(v[0] as bigint), thread: hi(v[0] as bigint), input: Number(v[1]), event: Number(v[2]), kind: Number(v[3]) }
   }
   /** The fault seed's dial in the world of `config`: one batch gone bad on `server`'s disk a seed, or none. */
   rot(config: ConfigName, server: number | null): void {

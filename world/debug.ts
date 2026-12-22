@@ -28,7 +28,7 @@ import { type LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { codeName } from '../client/src/error.ts'
-import { type Arrival, type At, type Path, type Write, LOCAL, Trace, ZERO, follow, hex, idOf, joins, pos, readReal, sealLost, worldSource } from './view.ts'
+import { type Arrival, type At, type Path, type Write, LOCAL, Trace, ZERO, follow, hex, idOf, joins, pos, readReal, realLives, sealLost, whereOf, worldSource } from './view.ts'
 import { type SeedTrace, events, faultText, layout, panicText, readTrace } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
 import { type CallOne, type Draws, replayEachCall, worldTables } from './calls.ts'
@@ -106,27 +106,26 @@ export interface Log {
 /** A step's text: a key part's or path part's, as the user wrote it. */
 const stepText = (x: unknown): string => String(x)
 
-/** Why a write's seal is on no tape, when some copy applied its record: the candidate life and its evidence, or null when it is sealed. */
-export interface Lost { readonly lives: readonly { s: number, l: number }[], readonly why: string }
+/** Why a write's seal is on no tape, when some copy applied its record: the candidate lives, each with its thread, and the evidence, or null when it is sealed. */
+export interface Lost { readonly lives: readonly { s: number, l: number, k: number }[], readonly why: string }
 
-/** Section 4: a committed write with no seal on any tape, and the life whose tape's end lost it. */
+/** Section 4: a committed write with no seal on any tape, and the life and thread whose tape's end lost it. */
 export const lostOf = (tr: Trace, path: Path): Lost | null => {
   const p = path.placed[0]
   if (p === undefined || path.seals.some((b) => b.key === p.key)) return null
   // Rule 1, the one the viewer's check takes.
   const led = sealLost(tr, path)
-  if (led !== null) return { lives: [{ s: led.s, l: led.l }], why: `it led group ${led.group.split(':')[1]} in term ${led.term}; a hard kill loses a tape's last buffer` }
-  const quiet = new Map<string, { s: number, l: number }>()
+  if (led !== null) return { lives: [{ s: led.s, l: led.l, k: led.k }], why: `it led group ${led.group.split(':')[1]} in term ${led.term}; a hard kill loses a tape's last buffer` }
+  const quiet = new Map<string, { s: number, l: number, k: number }>()
   for (const a of path.arrivals) {
-    if (tr.answers.some((x) => joins(x, a))) continue
-    quiet.set(`${a.s}/${a.l}`, { s: a.s, l: a.l })
+    if (tr.answersTo(a).length > 0 || (tr.real && !tr.lostEnd(a))) continue
+    quiet.set(`${a.s}/${a.l}/${a.k}`, { s: a.s, l: a.l, k: a.k })
   }
-  const lives = [...quiet.values()].sort((a, b) => a.s - b.s || a.l - b.l)
+  const lives = [...quiet.values()].sort((a, b) => a.s - b.s || a.l - b.l || a.k - b.k)
   if (lives.length > 0) return { lives, why: 'it took a copy and its tape ends with no answer to it' }
   return { lives: [], why: '' }
 }
 
-/** A lost hop's words: the candidate lives, or none. */
 /**
  * Each member id's server (section 3, step 1): server k's id is the one every other server's
  * `HELLO`s name and k's never do. An id that rule does not settle names no server.
@@ -172,21 +171,24 @@ const startsOf = (tr: Trace): Map<string, number> => {
 
 /**
  * The direct copy a forward forwards (section 3, step 1): the copy of its number on the server at
- * the other end of its link, in the life of that server that ran at the forward's time; null when
- * none is found.
+ * the other end of its link, on the kernel thread its ask number carries (spec/SHELL.md 2.15 item
+ * 10: the thread's number times 2^40, and a count; 0 on a server of one thread), in the life of
+ * that server that ran at the forward's time; null when none is found.
  */
 export const senderOf = (tr: Trace, path: Path, f: Arrival): Arrival | null => {
   const id = tr.members.get(`${f.s}/${f.l}/${f.link}`)
   const s = id === undefined ? undefined : serversOf(tr).get(id)
   if (s === undefined) return null
-  const mine = path.arrivals.filter((a) => a.via !== 'member' && a.s === s && a.copy === f.copy)
+  const thread = Math.floor(f.ask / 2 ** 40)
+  const mine = path.arrivals.filter((a) => a.via !== 'member' && a.s === s && a.k === thread && a.copy === f.copy)
   if (mine.length <= 1) return mine[0] ?? null
   const begun = startsOf(tr)
   const ran = (l: number): boolean => (begun.get(`${s}/${l}`) ?? Infinity) <= f.t && !((begun.get(`${s}/${l + 1}`) ?? Infinity) <= f.t)
   return mine.find((a) => ran(a.l)) ?? null
 }
 
-const lostWords = (lost: Lost): string => (lost.lives.length === 0 ? 'none on any tape' : `lost with the end of ${lost.lives.map((x) => `server ${x.s} life ${x.l}`).join(' or ')}'s tape (${lost.why})`)
+/** A lost hop's words: the candidate lives, each with its thread when it is not thread 0, or none. */
+const lostWords = (lost: Lost): string => (lost.lives.length === 0 ? 'none on any tape' : `lost with the end of ${lost.lives.map(whereOf).join(' or ')}'s tape (${lost.why})`)
 
 /** A write the trace names no `Write` for (a deriver's marked write, a copy with no history): made from its first arrival. */
 const madeWrite = (tr: Trace, id: string): Write => {
@@ -336,10 +338,9 @@ export const steps = (tr: Trace, path: Path): Step[] => {
   const { w } = path
   const p = path.placed[0]
   const out: Step[] = []
-  const where = (a: At): string => `server ${a.s} life ${a.l}`
-  const hop = (step: number, a: At, what: string, at: string, cause?: { s: number, t: number }): Step => ({ step, at: a, t: a.t, who: where(a), what, pos: at, ...(cause === undefined ? {} : { cause }) })
+  const hop = (step: number, a: At, what: string, at: string, cause?: { s: number, t: number }): Step => ({ step, at: a, t: a.t, who: whereOf(a), what, pos: at, ...(cause === undefined ? {} : { cause }) })
   const none = (step: number, what: string): Step => ({ step, at: null, t: null, who: '-', what, pos: '-' })
-  const byPlace = (a: At, b: At): number => a.s - b.s || a.l - b.l || a.n - b.n
+  const byPlace = (a: At, b: At): number => a.s - b.s || a.l - b.l || a.k - b.k || a.n - b.n
   // The call: a client's invoke line, or an own ask's first hand-in; a write the trace names no caller for has none.
   if (!tr.real && (w.process !== null || path.arrivals.some((a) => a.via === 'hand-in'))) out.push({ step: 0, at: null, t: w.invoked, who: w.who, what: w.process === null ? 'the call: an own ask in a hand-in' : 'the call (its invoke line)', pos: '-' })
   // 1. Each direct copy by copy number, then its forwards.
@@ -418,16 +419,29 @@ export const show = (o: Opened, log: Log, e: Entry): string[] => {
   head.push(`the write: ${w.label}, attempt ${w.stream.toString(16).padStart(16, '0')} slot ${w.slot} number ${w.number}`)
   head.push(tr.real ? 'times: each server\'s own clock, in ms from the run\'s first tick' : 'times: the world\'s clock, in ms from its start, as each server\'s tape last told it')
   for (const g of tr.gaps) head.push(`gap: ${g}`)
+  for (const x of tr.ends) head.push(`a lost end: ${x}`)
+  // A place on a thread that is not thread 0 is longer to say.
+  const wide = tr.several ? 24 : 18
   return [...head, ...steps(tr, path).map((h) => {
     const t = h.t === null ? '     -' : String(h.t).padStart(6)
-    return `${t} ms  ${h.who.padEnd(18)}  ${h.what}  ${h.pos}${noteOf(h)}`
+    return `${t} ms  ${h.who.padEnd(wide)}  ${h.what}  ${h.pos}${noteOf(h)}`
   })]
 }
 
 /** Section 3's clock note: where a hop's own clock reads earlier than its cause's on another server. */
 export const noteOf = (h: Step): string => (h.cause !== undefined && h.t !== null && h.t < h.cause.t ? `  (this clock reads ${h.cause.t - h.t} ms before its cause's on server ${h.cause.s})` : '')
 
-/** Each server life replayed (spec/DEBUGGER.md 6): a line a life, and the counts. */
+/** A life's inputs, and how many kernel threads took them when it is more than one. */
+const inputsOf = (tapes: readonly Uint8Array[]): string => {
+  const n = tapes.reduce((sum, tape) => sum + events(tape).filter((ev) => ev.kind !== DIGEST).length, 0)
+  return `${n} inputs${tapes.length === 1 ? '' : ` on ${tapes.length} threads`}`
+}
+
+/**
+ * Each server life replayed (spec/DEBUGGER.md 6): a line a life, and the counts. A life is the same
+ * when each of its threads' tapes is and their line calls join again into the life's (spec/SHELL.md
+ * 2.15, "As built at HT6: the picks", 10); else its line names the first thread that differs.
+ */
 export const replayRun = (o: Opened): { lines: string[], lives: number, same: number } => {
   const lines: string[] = []
   let lives = 0, same = 0
@@ -436,38 +450,40 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     const run = trace.run
     if (run === undefined) throw new Error('debug: the trace has no run.txt')
     for (const [s, t] of trace.entries()) {
-      for (const [k, tape] of t.tapes.entries()) {
+      for (const [i, tapes] of t.tapes.entries()) {
         lives++
         const cell = sim.replayCell()
-        let r: number | string
+        let differs: string | null
         try {
-          r = sim.replay(run, s, k + 1, 1, layout({ tapes: [tape], journal: t.journal }))
+          const r = sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal }))
+          differs = typeof r === 'string' ? r : null
         } catch (e) {
           const text = panicText(sim)
           if (text === '') throw e
-          r = faultText(sim.replayAt(cell), text)
+          differs = faultText(sim.replayAt(cell), text)
           sim.fresh()
           sim.ruleOff(run.ruleOff)
         }
-        if (typeof r === 'number') same++
-        lines.push(`server ${s} life ${k + 1}: ${typeof r === 'number' ? `same (${r} inputs)` : r}`)
+        if (differs === null) same++
+        lines.push(`server ${s} life ${i + 1}: ${differs ?? `same (${inputsOf(tapes)})`}`)
       }
     }
     return { lines, lives, same }
   }
   for (const name of readdirSync(o.folder).filter((n) => /^s\d+$/.test(n)).sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)))) {
     const dir = path.join(o.folder, name)
-    const epochs = readdirSync(dir).map((f) => /^(\d+)\.tape$/.exec(f)?.[1]).filter((x) => x !== undefined).map(Number).sort((a, b) => a - b)
-    for (const l of epochs) {
+    const said = (file: string): string | null => (existsSync(path.join(dir, file)) ? readFileSync(path.join(dir, file), 'utf8').trim() : null)
+    for (const { l, ks } of realLives(dir)) {
       lives++
-      const gap = path.join(dir, `${l}.gap`)
-      if (existsSync(gap)) {
-        lines.push(`server ${name.slice(1)} life ${l}: ${readFileSync(gap, 'utf8').trim()}`)
+      const gone = ks.map((k) => ({ k, why: said(`${l}-${k}.gap`) })).find((x) => x.why !== null)
+      const gap = gone === undefined ? said(`${l}.gap`) : `${gone.k === 0 ? '' : `thread ${gone.k}: `}${gone.why}`
+      if (gap !== null) {
+        lines.push(`server ${name.slice(1)} life ${l}: ${gap}`)
         continue
       }
       same++
-      const inputs = events(new Uint8Array(readFileSync(path.join(dir, `${l}.tape`)))).filter((ev) => ev.kind !== DIGEST).length
-      lines.push(`server ${name.slice(1)} life ${l}: same (${inputs} inputs, replayed by io's example trace)`)
+      const end = said(`${l}.end`)
+      lines.push(`server ${name.slice(1)} life ${l}: same (${inputsOf(ks.map((k) => new Uint8Array(readFileSync(path.join(dir, `${l}-${k}.tape`)))))}, replayed by io's example trace${end === null ? '' : `; ${end}`})`)
     }
   }
   return { lines, lives, same }

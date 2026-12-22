@@ -66,11 +66,13 @@ links that carry Node's frames. Its exports start with `full_` and are listed in
 [src/full.rs](src/full.rs). They are what `world/run.ts` (S4b) drives the world through: the
 next outside step (`full_step`), a line call given as its tape event's kind and body
 (`full_line`), a client's events and its dial, send and close, the heal, `finish`, the tapes and
-the trap table (four `u64` a server since R4, the fourth the address of the server's journal
-cell, at one address for the instance, read after a trap with no call). Since the recorder's step
+the trap table (a row of four `u64` a kernel thread, 16 rows a server since the shell's step HT3,
+all zeros for a thread not made; since R4 the fourth is the address of the server's journal
+cell; at one address for the instance, read after a trap with no call). Since the recorder's step
 R4 ([spec/RECORDER.md](../../spec/RECORDER.md) 5.1) it also gives a server's stand-in journal in
 SHAPES 6.3's bytes (`full_journal`), reads a server's tapes and journal whole and strictly
-(`full_trace`: the input holds each life's length and tape, then the journal; it answers 0 with
+(`full_trace`: the input holds each life's count of tapes, one a kernel thread, and each tape's
+length and bytes, then the journal; it answers 0 with
 the digest, the rows and the pointers, or the length of the text that says why not), and sets the
 tapes' digest spacing for the seeds begun after (`full_every`, 0 for tapes that record nothing). `full_stand_in` runs the Rust driver on the last outside step, which `world/run.ts
 --clients rust` uses, and `full_seed` runs a seed whole with it. Since S4b the module also takes
@@ -83,14 +85,25 @@ told are `done`, for `finish`) and `full_open_asks` (the asks Node has not answe
 one JavaScript writes and one it reads. No new kind of `unsafe` comes with them: each export
 names its symbol, with the same reason as the others.
 
+Since the shell's step HT3 ([spec/SHELL.md](../../spec/SHELL.md) 2.15) a server's groups may each
+sit on a kernel thread of their own: `full_threads(setting)` says how, for the seeds begun after
+(0 `one`, one Node a server; 1 `group`, a Node a group and the front, the module's own setting).
+A life's tape is then one a kernel thread (`full_life_threads`, and `full_tape`'s third number),
+and `full_refused` and `full_hand` count the last seed's refusals by code and its hand-offs
+between kernel threads by form. The replays below take the setting too.
+
 Since the recorder's step R9 ([spec/RECORDER.md](../../spec/RECORDER.md) 2.8), beside R5's
 replay of one server's tapes (`full_replay`, in [src/replay.rs](src/replay.rs)),
 [src/calls.rs](src/calls.rs) gives `full_replay_lines`: one life replayed the same way, and for
-each line call what Node gave the main thread, a take's bytes among them. `world/calls.ts` reads
+each line call what the main thread was given, a take's bytes among them (of a life of several
+kernel threads, by the line's hub run again over the front's records). `world/calls.ts` reads
 it to replay each method call of that life alone. Since R7 ([spec/RECORDER.md](../../spec/RECORDER.md)
-2.10), [src/sent.rs](src/sent.rs) gives `full_replay_sent`: one life replayed the same way, and
+2.10), [src/sent.rs](src/sent.rs) gives `full_replay_sent`: one kernel thread of a life replayed the same way, and
 for each input the frames Node handed out and the batches it proposed. `world/view.ts` reads it
 to follow a write through its seal, its `ANSWER` and its `DELTA`s, which no trace stores.
+Since slice 1b's HT6 ([spec/SHELL.md](../../spec/SHELL.md) 2.15) the same file gives
+`full_replay_views`: every kernel thread's sent view of a life and the life's line view, from
+one replay of each thread, where the two exports above replay the life once a call.
 
 [full.mjs](full.mjs) prints the seed lines of `base` and `solo` through the module, the lines
 `sim-run full` prints: with the Rust driver inside (`seed`), or driven from JavaScript one
@@ -111,10 +124,11 @@ it, since its exports borrow it and the trap leaves it borrowed. By steps it pri
 the seed failed then or in the next tick, before its next outside step. [full-compare.sh](full-compare.sh) builds both, runs seeds 1 to
 `COUNT` (100) of each configuration native, as WASM, as WASM by steps and by `world/run.ts` with
 the Rust stand-in clients, and wants every line the same four times; and with readers, native and
-the runner the same too. No seed may be red, and the client calls and the exports must be
-checked. It ends `ok wasm full compare: 200 seeds, base and solo 1 to 100, native, WASM, WASM by
-steps and the world's runner lines equal, and with readers native and runner; ok client calls:
-solo seed <n>`.
+the runner the same too; and all of it twice, with a kernel thread a group and with one. No seed
+may be red, and the client calls and the exports must be checked. It ends `ok wasm full compare:
+200 seeds, base and solo 1 to 100, a kernel thread a group and one kernel thread each: native,
+WASM, WASM by steps and the world's runner lines equal, and with readers native and runner; ok
+client calls: solo seed <n>`.
 
     sh crates/wasm/full-compare.sh
 

@@ -9,7 +9,7 @@
 // paths and options come already in bytes; each is read here whole and strictly with the
 // client's codec, one by one, so a key cannot run into the next.
 import type { FieldList, Line, ReadQuery } from './line.ts'
-import { Reader, Refused } from '../client/src/codec/num.ts'
+import { Reader, Refused, Writer } from '../client/src/codec/num.ts'
 import { readSteps } from '../client/src/codec/change.ts'
 import { readValue } from '../client/src/codec/value.ts'
 
@@ -30,34 +30,40 @@ const SUB = 0x30, END = 0x33
 
 const refuse = (why: string): never => { throw new Error(`fero: a line call refused: ${why}`) }
 
-/** Bytes written in order, as SHAPES 1 draws its fields. */
+/**
+ * The one buffer every input is written in. An input is a view of it, good until the next call's is
+ * written: a step takes it, or copies it, before it returns (the addon copies; the test world's
+ * line, which keeps inputs, copies too; spec/SHELL.md 2.15, HT5's review fixes, pick 4).
+ */
+const into = new Writer()
+
+/** Bytes written in order, as SHAPES 1 draws its fields, each number checked first. */
 class Out {
-  private b: number[] = []
+  constructor() { into.clear() }
   u8(n: number): this {
     if (!Number.isInteger(n) || n < 0 || n > 0xff) refuse(`${n} is no byte`)
-    this.b.push(n)
+    into.u8(n)
     return this
   }
   /** A little-endian u32. */
   u32(n: number): this {
     if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) refuse(`${n} is no u32`)
-    for (let k = 0; k < 4; k++) this.b.push((n >>> (8 * k)) & 0xff)
+    into.u32(n)
     return this
   }
   /** A little-endian u64, from a number below 2^53. */
   u64(n: number): this {
     if (!Number.isSafeInteger(n) || n < 0) refuse(`${n} is no u64 a JavaScript number holds`)
-    for (let k = 0, v = n; k < 8; k++, v = Math.floor(v / 256)) this.b.push(v % 256)
+    into.u64n(n)
     return this
   }
   /** A varint in its shortest form (SHAPES 1), from a number below 2^53. */
   varint(n: number): this {
     if (!Number.isSafeInteger(n) || n < 0) refuse(`${n} is no varint a JavaScript number holds`)
-    while (n >= 0x80) { this.b.push((n % 0x80) | 0x80); n = Math.floor(n / 0x80) }
-    this.b.push(n)
+    into.varint(n)
     return this
   }
-  raw(bytes: Uint8Array): this { for (const x of bytes) this.b.push(x); return this }
+  raw(bytes: Uint8Array): this { into.raw(bytes); return this }
   /** A text (SHAPES 1): its UTF-8 length, a varint, then its bytes. */
   text(s: string): this {
     const bytes = new TextEncoder().encode(s)
@@ -66,7 +72,8 @@ class Out {
     if (new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) !== s) refuse('a name that is not well-formed text')
     return this.varint(bytes.length).raw(bytes)
   }
-  done(): Uint8Array { return Uint8Array.from(this.b) }
+  /** The bytes written, a view of the one buffer. */
+  done(): Uint8Array { return into.bytes() }
 }
 
 /** Reads `bytes` whole by `read` with the client's codec, or refuses the call, saying what and why. */
@@ -151,14 +158,10 @@ export const closeInput = (res: number): Uint8Array => new Out().u8(2).varint(re
 /** Call 9's input: the resource number (server/DESIGN.md 2.13). */
 export const freshInput = (res: number): Uint8Array => new Out().varint(res).done()
 
-/**
- * Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), copied, so what the
- * tape keeps is what was handed in, whatever the caller writes to its buffer next.
- */
+/** Call 1's input: the buffer's first `len` bytes, whole (SHAPES 10.2), a view of the caller's. */
 export const handInInput = (buf: Uint8Array, len: number): Uint8Array => {
   if (!Number.isInteger(len) || len < 0 || len > buf.length) refuse(`a length of ${len} past the buffer's ${buf.length}`)
-  // A Buffer's slice is a view: Uint8Array.from copies whatever kind of array is given.
-  return Uint8Array.from(buf.subarray(0, len))
+  return buf.subarray(0, len)
 }
 
 /** The line over a step that takes each call in bytes. */

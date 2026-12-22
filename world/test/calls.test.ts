@@ -24,8 +24,8 @@ const planted = (name: string, change: (was: Handler) => Handler): Tables => (re
 const named = (method: string, item: string): RegExp =>
   new RegExp(`^server \\d life \\d+ call \\d+ on link \\d+ \\(${method} on totals\\.p\\d\\): differs at input \\d+ \\(event \\d+\\): ${item}$`)
 
-test('a methods seed\'s every call replays the same; a changed handler is named by the item it changes', async () => {
-  const r = new Runner(module, readArgs([], {}))
+for (const threads of ['group', 'shared2'] as const) test(`a methods seed's every call replays the same; a changed handler is named by the item it changes, under ${threads}`, async () => {
+  const r = new Runner(module, readArgs(['--threads', threads], {}))
   try {
     await r.load()
     const before = { ...r.calls.counts }
@@ -56,6 +56,20 @@ test('a methods seed\'s every call replays the same; a changed handler is named 
     assert.match(spread.red ?? '', named('spread', 'own ask 1 copy 0: its item'))
     // A plant leaves every other call the same: each counts the seed's calls.
     for (const p of [stamp, boom, spread]) assert.equal(p.calls, calls)
+  } finally {
+    r.close()
+  }
+})
+
+test('a step that takes nothing is a step of its own: a hand-in at a later tick', async () => {
+  // On this seed server 1's first life takes and hands nothing in; at a later tick its client is
+  // due, and that step's hand-in has no take before it. A call right after makes its client as the
+  // life's stood in that step. Read as one step with the take's, its own ask's time left is short.
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    await r.seed('methods', 84)
+    assert.equal(r.calls.counts.seeds, 1, 'the runner replayed the seed\'s calls')
   } finally {
     r.close()
   }

@@ -19,6 +19,7 @@ import { refused } from '../client/src/error.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { type LineStep, lineOver } from './calls.ts'
+import { addonNamed } from './config.ts'
 
 /** A row key as SHAPES 5.1's row-key list, in bytes: a count of steps, at least 1, then each. */
 export type RowKey = Uint8Array
@@ -123,7 +124,7 @@ export interface Addon {
  * package's server/, else the repo's release build.
  */
 const addonFile = (): string => {
-  const named = process.env['FERO_ADDON']
+  const named = addonNamed()
   if (named !== undefined && named !== '') return named
   const packed = fileURLToPath(new URL('../native/linux-x64/fero.node', import.meta.url))
   if (existsSync(packed)) return packed
@@ -182,7 +183,7 @@ const views = new WeakMap<Addon, Uint8Array | null>()
 
 /**
  * Starts this process's server and puts the line over the addon in place (pick 11): the
- * settings as one SHAPES 4 object, and `wake`, which the kernel thread calls, through Node's
+ * settings as one SHAPES 4 object, and `wake`, which a kernel thread calls, through Node's
  * loop, when the main thread has a turn to take. Refused under a world, whose line is its own.
  * A refusal at the start throws an Error whose `code` is its SHAPES 11.7 name.
  */
