@@ -67,6 +67,15 @@
 //!   group 0 and sub 5 on group 1 in one frame, group 0's thread held by
 //!   the test's gap: no `END`, and nothing of group 0 for sub 5 once the
 //!   new sub's picture came (the rest of the frame waits for form 9).
+//! - `each_thread_hears_what_its_own_link_sent`: one client link, a sub of
+//!   each group, a queue cap of 16 KiB; each group's thread sends it four
+//!   times that, and each sub gets every `DELTA` and no `END`: each thread
+//!   is told `Sent` for its own bytes.
+//! - `a_take_s_record_names_each_thread_it_gathered`: every thread is
+//!   gathered as often as the takes' records on the front's tape name it.
+//! - `a_late_thread_holds_each_member_s_last_ping`: three servers whose
+//!   fronts ping once in 20 s link up, then server 0 alone opens; each
+//!   thread it makes holds the last `PING` of both member links.
 //! - `a_late_thread_hears_each_link_down`: three servers link up, then
 //!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
 //!   each link down the front's does, the threads made late too.
@@ -162,6 +171,9 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
     ("call_8_returns_once_every_link_thread_holds_the_table", call_8_returns_once_every_link_thread_holds_the_table),
     ("a_sub_number_used_again_in_one_frame_drops_the_old_sub", a_sub_number_used_again_in_one_frame_drops_the_old_sub),
+    ("each_thread_hears_what_its_own_link_sent", each_thread_hears_what_its_own_link_sent),
+    ("a_take_s_record_names_each_thread_it_gathered", a_take_s_record_names_each_thread_it_gathered),
+    ("a_late_thread_holds_each_member_s_last_ping", a_late_thread_holds_each_member_s_last_ping),
     ("a_late_thread_hears_each_link_down", a_late_thread_hears_each_link_down),
     (
         "a_stop_with_a_client_leaving_ends_every_thread_as_a_stop",
@@ -528,8 +540,11 @@ impl Client {
     }
 }
 
-/// One tape event as a row reads it: its kind, its link or call, and
-/// its bytes when the row needs them.
+/// A gather's form among the hand-offs (SHAPES 10.4, kind 23).
+const GATHER: u32 = 12;
+
+/// One tape event as a row reads it: its kind, its link, call or form, and
+/// its bytes when the row needs them; of a call's record, its threads.
 type Seen = (u8, u32, Vec<u8>);
 
 /// Each kernel thread's events of the dir's last life, by thread.
@@ -546,7 +561,8 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
                 Event::Frame { link, frame } => (kind::FRAME, link, frame.to_vec()),
                 Event::LinkUp { link, .. } => (kind::LINK_UP, link, Vec::new()),
                 Event::Part { link, list, .. } => (kind::PART, link, list.to_vec()),
-                Event::Called { call, .. } => (kind::CALL, u32::from(call), Vec::new()),
+                Event::Called { call, threads, .. } => (kind::CALL, u32::from(call), threads.to_vec()),
+                Event::Hand(wire::tape::Hand::Gather) => (kind::HAND, GATHER, Vec::new()),
                 Event::LinkDown { link } => (kind::LINK_DOWN, link, Vec::new()),
                 Event::HandIn(b) => (kind::HAND_IN, 0, b.to_vec()),
                 e => (e.kind(), 0, Vec::new()),
@@ -1133,6 +1149,123 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
     check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn each_thread_hears_what_its_own_link_sent() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let hosts = ports(1);
+    // A link may have 16 KiB of one thread's bytes on its way.
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    o.flow = kernel::flow::Dials { queue_cap: 16 << 10, ..o.flow };
+    let s = Server::start(o).map_err(|e| e.to_string())?;
+    let mut room = Room::new(1 << 20);
+    open_orders(&s);
+    check!(turn_all(&[&s], &mut room, 20_000, || leads(&s)), "both groups led");
+    let mut c = Client::new(&hosts[0]);
+    let id = resource_id("shop", "orders");
+    let mut m = Vec::new();
+    for g in [0u16, 1] {
+        wire::flow::put_sub(&mut m, 5 + u64::from(g), &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+    }
+    c.send(&sealed(&m));
+    let of = |c: &Client, verb: u8, sub: u64| c.flows().iter().filter(|f| f.verb == verb && f.sub == sub).count();
+    let pictures = || of(&c, frame::SNAP, 5) > 0 && of(&c, frame::SNAP, 6) > 0;
+    check!(turn_all(&[&s], &mut room, 10_000, pictures), "both pictures");
+    // Each thread sends the link some 60 KiB, four times the cap: 150
+    // rounds of one write a group, each of a row's 400 bytes.
+    let text = "x".repeat(400);
+    let mut n = 0;
+    for round in 1..=150u64 {
+        let mut m = Vec::new();
+        for g in [0u16, 1] {
+            n += 1;
+            write_row(&mut m, n, (0x500 + u64::from(g), round), (g, &format!("{text}{round}")));
+        }
+        c.send(&sealed(&m));
+        let told = || c.codes(n - 1) == [DONE] && c.codes(n) == [DONE];
+        check!(turn_all(&[&s], &mut room, 10_000, told), "round {round}'s writes are done");
+    }
+    let last = || of(&c, frame::DELTA, 5) == 150 && of(&c, frame::DELTA, 6) == 150;
+    let _ = turn_all(&[&s], &mut room, 5_000, last);
+    let read = [frame::DELTA, frame::END].map(|v| [of(&c, v, 5), of(&c, v, 6)]);
+    check!(s.stop(), "a clean stop");
+    check!(read == [[150, 150], [0, 0]], "the `DELTA`s and `END`s of subs 5 and 6: {read:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_take_s_record_names_each_thread_it_gathered() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let _ = s.call(Call::Listen { resource: 1, on: true, fields: vec![0] });
+    let mut o = load::Opts::new("shop", &hosts, "orders", 0x21);
+    o.spread = true;
+    let stop = AtomicBool::new(false);
+    let writer = thread::spawn(move || Load::new(o).run(200, &stop, true));
+    check!(turn_all(&[&s], &mut room, 30_000, || writer.is_finished()), "the writes end");
+    writer.join().unwrap()?;
+    let _ = turn_all(&[&s], &mut room, 100, || false);
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let events = threads_events(dir.path())?;
+    let front = &events.iter().find(|(t, _)| *t == 0).ok_or("no front's tape")?.1;
+    let mut named = std::collections::BTreeMap::new();
+    for e in front.iter().filter(|e| e.0 == kind::CALL && e.1 == 2) {
+        for t in wire::tape::rising(&e.2) {
+            *named.entry(t).or_insert(0) += 1;
+        }
+    }
+    for (t, ev) in &events {
+        let gathers = ev.iter().filter(|e| e.0 == kind::HAND && e.1 == GATHER).count();
+        let said = named.get(t).copied().unwrap_or(0);
+        check!(gathers == said, "thread {t} was gathered {gathers} times, the takes' records name it {said} times");
+        check!(*t == 0 || *t > 2 || gathers > 0, "thread {t}, of `orders`, was never gathered");
+    }
+    Ok(())
+}
+
+fn a_late_thread_holds_each_member_s_last_ping() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        // Each front pings as its links come up, and then not for 20 s.
+        let mut o = opts(dir, &hosts, me, &halts);
+        o.links.ping_ms = 20_000;
+        o.raft.ping_ms = 20_000;
+        started.push(Server::start(o).map_err(|e| e.to_string())?);
+    }
+    let mut room = Room::new(1 << 20);
+    {
+        let servers: Vec<&Server> = started.iter().collect();
+        let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
+        check!(turn_all(&servers, &mut room, 10_000, linked), "the links come up before any open");
+        let _ = turn_all(&servers, &mut room, 300, || false);
+        // Server 0 alone opens, so no thread made on another pings it.
+        open_orders(servers[0]);
+        let _ = turn_all(&servers, &mut room, 300, || false);
+    }
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    let events = threads_events(dirs[0].path())?;
+    check!(events.len() == 1 + holders(), "{} kernel threads' tapes, not {}", events.len(), 1 + holders());
+    for (t, ev) in &events {
+        let ups: Vec<u32> = ev.iter().filter(|e| e.0 == kind::LINK_UP).map(|e| e.1).collect();
+        check!(ups.len() == 2, "thread {t} holds links {ups:?}, not two");
+        for l in ups {
+            let pinged = ev
+                .iter()
+                .filter(|e| e.0 == kind::FRAME && e.1 == l)
+                .any(|e| frame::read(&e.2, CAP).is_ok_and(|f| f.messages().any(|m| m.verb == frame::PING)));
+            check!(pinged, "thread {t} was not given link {l}'s last `PING`");
+        }
+    }
     Ok(())
 }
 
