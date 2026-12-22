@@ -572,7 +572,12 @@ fn the_members_record_is_taken_whole_each_time() -> Result<(), String> {
         "the record read again",
         again.iter().map(|m| (m.peer, m.gone)).collect::<Vec<_>>(),
         vec![(A, false), (B, true), (D, false)],
-    )
+    )?;
+    // A shorter third: the rows past its count are let go.
+    apply(&mut h, 3, &members(&[(A, "a:3", false), (D, "d:1", false)]))?;
+    let got: Vec<(u64, &str, bool)> = h.members().iter().map(|m| (m.peer, m.address.as_str(), m.gone)).collect();
+    same("the members after a shorter record", got, vec![(A, "a:3", false), (D, "d:1", false)])?;
+    hold(h.member(B).is_none(), "B no longer named")
 }
 
 /// The members record the table keeps is what Node hands to a thread's
@@ -669,8 +674,12 @@ fn a_groups_own_records_keep_the_latest_with_their_index() -> Result<(), String>
     own(&mut o, 10, &fold(5, 1))?;
     same("placement after", (o.placement(), o.placed()), (&[C, A, B, D][..], 9))?;
     same("fold after", o.fold().map(|f| (f.schedule, f.index)), Some((5, 10)))?;
-    same("a lower recover", own(&mut o, 11, &recover(2, 0, &[A]))?, Applied::Nothing)?;
-    same("the index", o.index(), 11)
+    // A second, higher recover keeps its own copies alone.
+    same("a higher recover", own(&mut o, 11, &recover(2, 3, &[B]))?, Applied::Recover)?;
+    same("incarnation and kept after", (o.incarnation(), o.kept()), (3, &[B][..]))?;
+    same("a lower recover", own(&mut o, 12, &recover(2, 2, &[A]))?, Applied::Nothing)?;
+    same("kept after a lower", o.kept(), &[B][..])?;
+    same("the index", o.index(), 12)
 }
 
 /// The home log is also the home group's own: fed to both tables, each
