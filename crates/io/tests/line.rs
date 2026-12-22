@@ -476,8 +476,11 @@ fn the_wake_is_released_after_every_kernel_thread() {
 /// Rows 10 and 12 through the addon's line: a write in each group in a
 /// first life; in the second, `orders`' open is told in one kind 10 that
 /// counts both groups' rows, with no kind 2 before it; then, listening,
-/// two writes more, one a group, whose notices taken through a buffer of
-/// 64 bytes come once each, both groups'.
+/// two writes more, one a group, whose notices, waiting for one take into
+/// a buffer of 40 bytes that holds one of them, come once each, both
+/// groups'. Red with group 1's half of the count left out, with one
+/// thread's gathered items dropped, and with a take that drops what did
+/// not fit its room.
 #[test]
 fn the_addon_s_line_tells_an_open_once_and_a_take_loses_nothing() {
     let _one = one_shell();
@@ -531,13 +534,17 @@ fn the_addon_s_line_tells_an_open_once_and_a_take_loses_nothing() {
     write_message(&mut m, 4, 1);
     c.write_all(&sealed(&m)).unwrap();
     assert_eq!(answers(&mut c, 2), [0, 0], "both writes done");
+    // Both groups' notices wait for one take, into a room that holds one
+    // group's item and kind 13 but not both items (each 25 bytes here):
+    // the other is the next take's, not lost.
+    thread::sleep(Duration::from_millis(200));
     // Each group's notices (kind 7, or kind 8 for rows to read again),
     // by the group their body names after the resource id.
     let mut told = Vec::new();
-    let mut small = [0u8; 64];
+    let mut small = [0u8; 40];
     while count(&mut shell) < 4 || told.len() < 2 {
         assert!(Instant::now() < end + Duration::from_secs(20), "the notices never came: {told:?}");
-        let n = shell.step(kind::TAKE, &varint(64), Buf::Own(&mut small)).unwrap();
+        let n = shell.step(kind::TAKE, &varint(40), Buf::Own(&mut small)).unwrap();
         for i in items(&small[..usize::try_from(n).unwrap()]) {
             if matches!(i.0, 7 | 8) {
                 told.push(u16::from_le_bytes([i.1[16], i.1[17]]));
