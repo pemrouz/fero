@@ -969,11 +969,11 @@ pub fn model(w: &W) -> Got {
             }
         }
         // After item 7: a lead hint's transfer, once the table names its
-        // machine; else, with no hint kept, a hand-back ask not yet `won`
-        // old, from the member the table names preferred.
+        // machine; else, with no hint kept, a hand-back ask kept less than
+        // half of `won`, from the member the table names preferred.
         match (hint, w.ask) {
             (Some(h), _) if named(h) && target(h) => return Got::Transfer(h, false),
-            (None, Some((p, age))) if age < WON && named(p) && target(p) => return Got::Transfer(p, true),
+            (None, Some((p, age))) if age < WON / 2 && named(p) && target(p) => return Got::Transfer(p, true),
             _ => {}
         }
     }
@@ -1181,7 +1181,7 @@ impl Draw {
                 Some(p) if p != w.me && self.below(3) > 0 => p,
                 _ => pick(self, &all),
             };
-            let age = [0, 10, WON - 1, WON][usize::try_from(self.below(4)).unwrap()];
+            let age = [0, 10, WON / 2 - 1, WON / 2, WON - 1][usize::try_from(self.below(5)).unwrap()];
             w.ask = Some((asker, age));
         }
         if self.one_in(4) {

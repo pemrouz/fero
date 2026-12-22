@@ -40,9 +40,9 @@
 //!    draining, retiring or stalled machine;
 //! 10. a transfer only while no change for the group's log is in flight,
 //!     and never within `won` ms of the last;
-//! 11. a hand-back's transfer only to a machine that asked within `won`
-//!     ms, since the gain, and that the home table names preferred at the
-//!     step (`handback.1`);
+//! 11. a hand-back's transfer only to a machine that asked within half
+//!     of `won`, since the gain, and that the home table names preferred
+//!     at the step (`handback.1`);
 //! 12. a transfer with no hand-back bit only to the last lead hint's
 //!     machine, once the home table names it preferred: its record first
 //!     (`planner-hints.3`), and never for a hint dropped;
@@ -307,7 +307,7 @@ impl Run {
         }
         let named = self.one.home.preferred(0) == peer(x);
         if back {
-            if !named || !self.asks.get(&x).is_some_and(|&t| self.now < t + WON) {
+            if !named || !self.asks.get(&x).is_some_and(|&t| self.now < t + WON / 2) {
                 return Err(format!("11: a hand-back to {x}, named {named}, its ask {:?}", self.asks.get(&x)));
             }
             if let Some((h, Hinted::Kept)) = self.hint {

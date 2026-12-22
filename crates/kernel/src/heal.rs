@@ -62,8 +62,9 @@ pub struct Opts {
     pub settle_ms: u64,
     /// `won`: `election.ms` plus the most of Raft's jitter. A place held
     /// this long since its grant is returned (`handback.4`); a leader keeps
-    /// a hand-back ask at most this long, and gives no transfer within it
-    /// of the last.
+    /// a hand-back ask at most half this long, so a transfer it starts
+    /// reaches its asker while the place is held (HEAL 2.6, "Why half of
+    /// `won`"), and gives no transfer within it of the last.
     pub won_ms: u64,
 }
 
@@ -381,7 +382,7 @@ impl Heal {
 
     /// A `TRANSFER` from `peer` at `now`, at this leader's term: the
     /// preferred member asks for the leadership (`handback.1`). Kept until
-    /// a step takes it or drops it, and at most `won` ms.
+    /// a step takes it or drops it, and at most half of `won`.
     pub fn asked(&mut self, peer: u64, now: u64) {
         self.ask = Some((peer, now));
         self.rest = false;
@@ -841,10 +842,11 @@ impl Heal {
     /// After item 7 (HEAL 2.6): a lead hint's transfer, once the home
     /// table names its machine, else a hand-back's; none while a transfer
     /// given within `won` may still run. An ask that cannot be taken is
-    /// dropped; one `won` old is dropped too.
+    /// dropped; one kept half of `won` is dropped too, since its asker
+    /// gives its place up `won` after its grant, before it sent the ask.
     fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let won = self.opts.won_ms;
-        if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won)) {
+        if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won / 2)) {
             self.ask = None;
         }
         if self.moved.is_some_and(|t| f.now < t.saturating_add(won)) {

@@ -28,7 +28,11 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_stalled_flag_is_the_last_answers", a_stalled_flag_is_the_last_answers),
     ("an_ask_waits_while_a_change_is_in_flight", an_ask_waits_while_a_change_is_in_flight),
     ("healings_change_goes_before_the_transfer", healings_change_goes_before_the_transfer),
-    ("an_ask_is_kept_at_most_won", an_ask_is_kept_at_most_won),
+    ("an_ask_is_kept_at_most_half_of_won", an_ask_is_kept_at_most_half_of_won),
+    (
+        "a_hand_back_never_reaches_its_asker_after_it_gave_its_place_up",
+        a_hand_back_never_reaches_its_asker_after_it_gave_its_place_up,
+    ),
     ("a_second_transfer_waits_won_after_the_first", a_second_transfer_waits_won_after_the_first),
     ("a_tick_after_an_ask_steps", a_tick_after_an_ask_steps),
     ("a_gain_forgets_an_ask_and_a_hint", a_gain_forgets_an_ask_and_a_hint),
@@ -196,9 +200,11 @@ fn healings_change_goes_before_the_transfer() -> Result<(), String> {
     same("a step while it is in flight", b.step(NOW + 1), Got::Wait)
 }
 
-fn an_ask_is_kept_at_most_won() -> Result<(), String> {
+/// Kept at most half of `won` from its arrival (HEAL 2.6, "Why half of
+/// `won`").
+fn an_ask_is_kept_at_most_half_of_won() -> Result<(), String> {
     let w = W { busy: Some(13), ..asked() };
-    for (later, want) in [(WON - 1, Got::Transfer(B, true)), (WON, Got::Rest)] {
+    for (later, want) in [(WON / 2 - 1, Got::Transfer(B, true)), (WON / 2, Got::Rest), (WON - 1, Got::Rest)] {
         let mut b = w.build();
         same("the step", b.step(NOW), Got::Wait)?;
         b.applied = 13;
@@ -209,11 +215,48 @@ fn an_ask_is_kept_at_most_won() -> Result<(), String> {
     Ok(())
 }
 
+/// The review's case: `B` is granted its place at `NOW - 5`, its
+/// `TRANSFER` reaches the leader at `NOW` while a change is in flight, and
+/// each frame takes 5 ms. Whenever the change applies, a hand-back the
+/// leader then gives must reach `B` while it still holds its place, so
+/// its `TIMEOUT-NOW` is taken; one that reaches `B` after it gave its
+/// place up `won` after its grant is dropped, and the group refuses
+/// writes until Raft's abort.
+fn a_hand_back_never_reaches_its_asker_after_it_gave_its_place_up() -> Result<(), String> {
+    let d = 5;
+    let grant = NOW - d;
+    let mut given = 0;
+    for later in [0, 10, WON / 2 - 1, WON / 2, WON - 2 * d, WON - d, WON - 1] {
+        let mut p = Pull::new(OPTS);
+        p.step(&wants(grant - SETTLE));
+        same("the ask", p.step(&wants(grant)), Some(PullOut::Ask { writes: 0 }))?;
+        same("the grant", p.granted(&wants(grant)), PullOut::Transfer { to: peer(A) })?;
+        let mut b = W { busy: Some(13), ..asked() }.build();
+        same("the step at the ask", b.step(NOW), Got::Wait)?;
+        b.applied = 13;
+        b.commit = 13;
+        b.heal.answer(peer(B), 13, false, NOW + later);
+        if b.step(NOW + later) == Got::Transfer(B, true) {
+            given += 1;
+            let at = NOW + later + d;
+            p.step(&wants(at));
+            hold(
+                p.takes(true, false, false),
+                &format!("a hand-back given {later} ms after the ask reached B at {} ms after its grant", at - grant),
+            )?;
+        }
+    }
+    hold(given >= 3, &format!("only {given} hand-backs given"))
+}
+
+/// A second ask, kept within its time, waits until `won` has passed since
+/// the first transfer.
 fn a_second_transfer_waits_won_after_the_first() -> Result<(), String> {
     let mut b = asked().build();
     same("the step", b.step(NOW), Got::Transfer(B, true))?;
-    b.heal.asked(peer(B), NOW + 1);
-    same("a step after a second ask", b.step(NOW + 1), Got::Wait)?;
+    let again = NOW + WON - WON / 4;
+    b.heal.asked(peer(B), again);
+    same("a step after a second ask", b.step(again), Got::Wait)?;
     b.heal.answer(peer(B), 12, false, NOW + WON - 1);
     same("a step just before", b.step(NOW + WON - 1), Got::Wait)?;
     b.heal.answer(peer(B), 12, false, NOW + WON);
