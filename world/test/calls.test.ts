@@ -60,3 +60,17 @@ test('a methods seed\'s every call replays the same; a changed handler is named 
     r.close()
   }
 })
+
+test('a step that takes nothing is a step of its own: a hand-in at a later tick', async () => {
+  // On this seed server 1's first life takes and hands nothing in; at a later tick its client is
+  // due, and that step's hand-in has no take before it. A call right after makes its client as the
+  // life's stood in that step. Read as one step with the take's, its own ask's time left is short.
+  const r = new Runner(module, readArgs(['--threads', 'group'], {}))
+  try {
+    await r.load()
+    await r.seed('methods', 84)
+    assert.equal(r.calls.counts.seeds, 1, 'the runner replayed the seed\'s calls')
+  } finally {
+    r.close()
+  }
+})
