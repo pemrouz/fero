@@ -251,6 +251,7 @@ const CASES: &[&str] = &[
     "heal-groupseg-cut-start",
     "heal-groupseg-install",
     "heal-groupseg-install-kept",
+    "heal-groupseg-install-kept-next",
     "heal-groupseg-no-entry",
     "heal-groupseg-overwrite",
     "heal-groupseg-repair",
@@ -259,14 +260,17 @@ const CASES: &[&str] = &[
     "bad-heal-groupseg-count",
     "bad-heal-groupseg-crc",
     "bad-heal-groupseg-cut-below",
+    "bad-heal-groupseg-cut-past",
     "bad-heal-groupseg-file-kind",
     "bad-heal-groupseg-first-entry",
     "bad-heal-groupseg-group",
     "bad-heal-groupseg-hole",
     "bad-heal-groupseg-index",
     "bad-heal-groupseg-install-first",
+    "bad-heal-groupseg-install-kept-first",
     "bad-heal-groupseg-install-late",
     "bad-heal-groupseg-no-row",
+    "bad-heal-groupseg-overwrite",
     "bad-heal-groupseg-places",
     "bad-heal-groupseg-row-crc",
     "bad-heal-groupseg-rows-end",
@@ -1025,7 +1029,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 82 && bad == 184, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 187, "{good} good and {bad} bad files");
 }
 
 #[test]

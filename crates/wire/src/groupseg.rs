@@ -14,12 +14,16 @@
 //! group's hard state row; an install row, and a cut that drops entries
 //! below the first index, end the segment before, so each comes only right
 //! after that hard state row. The index is the log the rows leave, as
-//! their replay gives it: an entry row at an index puts it there and drops
-//! every entry above it, as Raft's log does; a repair row puts itself in
-//! place of the entry its index and term name, and is skipped when they
-//! name none (6.7); a cut drops every entry above the index it keeps. The
-//! log has no hole and starts at the first index; the index must be
-//! exactly that log's places. Each refusal is named by [`Bad`].
+//! their replay gives it: an entry row puts its entry at the log's end, and
+//! at no other index, since a follower writes a cut before the entries
+//! that replace its tail (6.5) and boot taints a group whose entries do not
+//! follow on (`journal.8`); a repair row puts itself in place of the entry
+//! its index and term name, and is skipped when they name none (6.7); a cut
+//! drops every entry above the index it keeps, and keeps no more than the
+//! log holds. An install that keeps the log names an index below the first
+//! index; one that does not, the index just below it. The log has no hole
+//! and starts at the first index; the index must be exactly that log's
+//! places. Each refusal is named by [`Bad`].
 
 use alloc::vec::Vec;
 
@@ -62,8 +66,10 @@ pub enum Bad {
     Bounds,
     /// The checksum over the group and the index's fields does not hold.
     Crc,
-    /// An index that is not the log the rows leave: an entry below the
-    /// first index, a hole, or places that differ.
+    /// An index that is not the log the rows leave, or rows that leave no
+    /// log: an entry anywhere but at the log's end, a cut that keeps more
+    /// than the log holds, an install whose index does not fit the first
+    /// index, or places that differ.
     Index,
 }
 
@@ -94,24 +100,29 @@ impl Replay {
             Body::Member { index, term, .. } => (index, term),
             Body::HardState { .. } => return Ok(()),
             // An install ends the segment before it: it comes right after
-            // the hard state row, and with the whole log gone the first
-            // index is the snapshot's next.
+            // the hard state row. With the whole log gone the first index
+            // is the snapshot's next; with the log kept, it held the
+            // snapshot's entry, so the first index is past it.
             Body::Install { index, kept, .. } => {
                 if self.rows != 2 {
                     return Err(Bad::Ends);
                 }
-                if !kept && index.checked_add(1) != Some(self.first) {
+                let fits = if kept { index < self.first } else { index.checked_add(1) == Some(self.first) };
+                if !fits {
                     return Err(Bad::Index);
                 }
                 return Ok(());
             }
             // A cut keeps the log to its index; one that would drop an
-            // entry below the first index ended an earlier segment.
+            // entry below the first index ended an earlier segment, and
+            // one that keeps past the log's end keeps entries never
+            // written.
             Body::Cut { index, .. } => {
                 let keep = index.checked_add(1).and_then(|n| n.checked_sub(self.first)).ok_or(Bad::Ends)?;
-                if keep < len64(&self.log) {
-                    self.log.truncate(crate::num::ix64(keep));
+                if keep > len64(&self.log) {
+                    return Err(Bad::Index);
                 }
+                self.log.truncate(crate::num::ix64(keep));
                 return Ok(());
             }
             Body::Repair { index, term, .. } => {
@@ -124,11 +135,11 @@ impl Replay {
                 return Ok(());
             }
         };
-        let at = index.checked_sub(self.first).ok_or(Bad::Index)?;
-        if at > len64(&self.log) {
+        // An entry goes at the log's end: one that would write over an
+        // index the log holds comes only after a cut that dropped it.
+        if index.checked_sub(self.first) != Some(len64(&self.log)) {
             return Err(Bad::Index);
         }
-        self.log.truncate(crate::num::ix64(at));
         self.log.push((place, term));
         Ok(())
     }
@@ -138,9 +149,10 @@ impl Replay {
 /// chain number, then the index the rows leave and the fixed tail.
 ///
 /// # Errors
-/// As the replay: [`Bad::Index`] for an entry below `first` or past the
-/// log's end, [`Bad::Ends`] for an install row or a cut below `first` past
-/// the second row; [`Bad::Field`] with [`Refused::TooBig`] for a file past
+/// As the replay: [`Bad::Index`] for an entry anywhere but at the log's
+/// end, a cut that keeps past it, or an install whose index does not fit
+/// `first`; [`Bad::Ends`] for an install row past the second row or a cut
+/// below `first`; [`Bad::Field`] with [`Refused::TooBig`] for a file past
 /// 4 GiB, which a `u32` place cannot name. The bytes are left as far as
 /// they were written.
 pub fn put_segment(
