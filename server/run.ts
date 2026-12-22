@@ -202,6 +202,9 @@ export class Run {
     return {
       name,
       write: (steps, verb, value, opts, assign) => {
+        // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, in any
+        // group (spec/SURFACE.md 5.9, the client's room forms, item 4). An assignment is `bad-path`.
+        if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         if (made instanceof Handle) return assign ? undefined : made
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
@@ -250,6 +253,25 @@ export class Run {
     const handle = h as Handle<Ack>
     this.#asks.push(handle)
     return handle
+  }
+
+  /**
+   * A room write from the handler: checked and encoded once by the client's room path
+   * (client/src/room.ts), an own ask on the run's stream. A hand-in carries no room write, since
+   * its removes are known only once the judge reads the room; so it keeps no order with the run's
+   * hand-in writes before it (spec/SURFACE.md 5.9, the client's room forms, item 4).
+   */
+  #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> {
+    const name = this.place.name
+    if (this.#over || this.#end !== null) {
+      return ended(name, false, refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' }))
+    }
+    const way = this.#ownWay()
+    if (way instanceof Error) return ended(name, false, way)
+    const h = way.client.room(way.resource, steps, type, rows, opts, { stream: way.stream })
+    if (h instanceof FeroError) return ended(name, false, h)
+    this.#asks.push(h)
+    return h
   }
 
   /** One write, checked and encoded at issue as a client's (client/src/write.ts). */

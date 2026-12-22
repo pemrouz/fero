@@ -18,7 +18,7 @@ import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import type { Ack } from '../../client/src/write.ts'
+import { type Ack, DEEP } from '../../client/src/write.ts'
 import { layout, positionBytes } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
@@ -549,6 +549,51 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
     assert.ok(!((await outcome(w!)) instanceof Error))
     assert.deepEqual(step(line, m).hands.map(brief), [[['ended', { ended: true }], []]], 'the end goes once its own ask has ended, its value read then')
   })
+})
+
+test('the rooms\' S2: a handler\'s room.set is an own ask of a room write in the run\'s stream, in its own group too, and its Ack comes back with key [room]; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9)', async () => {
+  // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
+  DEEP.add('orders')
+  try {
+    await withMain(async (line, m) => {
+      let w: PromiseLike<Ack> | null = null
+      let thrown: unknown = null
+      await open(line, m, {
+        fill(_v: unknown, ctx: Ctx) {
+          try {
+            (ctx.data as Record<string, unknown>)[P0] = { u1: 1 }
+          } catch (e) {
+            thrown = e
+          }
+          w = (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set({ u1: 1, u2: 'x' })
+          const out = { ended: false }
+          w.then(() => { out.ended = true }, () => { out.ended = true })
+          return out
+        },
+      })
+      await call(line, m, 0, 'fill', null)
+      assert.equal(code(thrown), 'bad-path refused')
+      const first = step(line, m)
+      assert.deepEqual(first.hands, [], 'no hand-in: the room write is an own ask, and the end waits for it')
+      assert.ok(first.own.length > 0 && first.own.every((o) => o.ask.kind === 'hint'), 'the client asks for its layout first')
+      await answerOwn(line, m, first.own)
+      const second = step(line, m)
+      assert.deepEqual(second.hands, [], 'the end still waits')
+      assert.equal(second.own.length, 1)
+      const run = second.own[0] as Own
+      const item = run.ask.item
+      assert.ok(item?.kind === 'write')
+      assert.deepEqual([item.write.room, item.write.change.type, item.write.change.rows, item.write.change.path, item.write.change.value], [true, 'update', [P0], [], { u1: 1, u2: 'x' }])
+      assert.notEqual(run.ask.numbers.stream, m.client()?.session.id, 'the run\'s room write is in a stream of its own')
+      assert.equal(await outcome(w!), 'waiting')
+      await answerOwn(line, m, [run])
+      const ack = await outcome(w!) as Ack
+      assert.deepEqual([ack.key, ack.version, ack.value], [[P0], versionText(0, 1 + run.ask.ask), undefined])
+      assert.deepEqual(step(line, m).hands.map(brief), [[['ended', { ended: true }], []]])
+    })
+  } finally {
+    DEEP.delete('orders')
+  }
 })
 
 test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s (S7b)', async () => {
