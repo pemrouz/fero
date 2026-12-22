@@ -7,7 +7,9 @@
 //! the order asked, each answer stepped in later, out of order, or lost.
 //! A server restarts at any step: a drawn number of the asks it made land
 //! first, the rest and every answer are lost, and a new opener starts from
-//! its dir and its journal. The directories list the servers that opened,
+//! its dir and its journal. A found that lands then lands whole, or, one
+//! time in two, only as far as the home group's copy, its leader's empty
+//! entry flushed and its first entry not (`Held::Copy`). The directories list the servers that opened,
 //! or, when the draw says so, nothing. One run in ten draws a seed with
 //! eleven rows of 100 KB in one slot, so one group's entry is past a
 //! batch's room and the founding check (`found::check`), which each opener
@@ -27,7 +29,7 @@
 
 use alloc::collections::VecDeque;
 
-use kernel::found::{check, one_box, Bad, Dir, In, Opener, Out, Step};
+use kernel::found::{check, one_box, Bad, Dir, Held, In, Opener, Out, Step};
 
 use super::{founding_by, row_of, slot_of_number, whole, Draw, Rows, A, B, C, D, OPTS};
 
@@ -48,9 +50,11 @@ struct Server {
     addresses: &'static [&'static str],
     own: &'static [&'static str],
     dir: Dir,
-    /// The candidate whose home group its journal holds: its first entry
-    /// flushed.
+    /// The candidate whose home group's first entry its journal holds.
     home: Option<[u8; 16]>,
+    /// The candidate whose home group's copy its journal holds, made and
+    /// led, perhaps with no first entry.
+    copy: Option<[u8; 16]>,
     life: Life,
     /// The id it opened with in this life.
     opened: Option<[u8; 16]>,
@@ -92,6 +96,9 @@ pub struct Reached {
     pub held: u64,
     /// A life that started with a candidate whose first entry had landed.
     pub founded: u64,
+    /// A life that started with a candidate whose home group's copy the
+    /// journal held with no first entry.
+    pub copied: u64,
     /// A life that started with a candidate the store already held, not
     /// founded: a crash between the create and the flush.
     pub between: u64,
@@ -161,13 +168,14 @@ impl World {
             let two = k > 0 && w.d.one_in(4);
             let (addresses, own) = if two { (TWO, TWO_OWN) } else { (ONE, ONE_OWN) };
             let fits = check(&founding_by(peer, w.groups), &w.seed.seed());
-            let life = w.life(Dir::Nothing, false, addresses, own, fits);
+            let life = w.life(Dir::Nothing, Held::Nothing, addresses, own, fits);
             w.servers.push(Server {
                 peer,
                 addresses,
                 own,
                 dir: Dir::Nothing,
                 home: None,
+                copy: None,
                 life: life.0,
                 opened: None,
                 fits,
@@ -178,23 +186,17 @@ impl World {
     }
 
     /// A new life's opener, and its first output.
-    fn life(
-        &mut self,
-        dir: Dir,
-        founded: bool,
-        addresses: &[&str],
-        own: &[&str],
-        fits: Result<(), Bad>,
-    ) -> (Life, Out) {
+    fn life(&mut self, dir: Dir, home: Held, addresses: &[&str], own: &[&str], fits: Result<(), Bad>) -> (Life, Out) {
         let drawn = self.d.bytes();
-        let (o, out) = Opener::open(self.now, dir, founded, one_box(addresses, own), fits, drawn, OPTS);
+        let (o, out) = Opener::open(self.now, dir, home, one_box(addresses, own), fits, drawn, OPTS);
         let r = &mut self.found.reached;
         if matches!(out, Out::Refuse(_)) {
             r.refused += 1;
         }
         match dir {
             Dir::Id(_) => r.held += 1,
-            Dir::Candidate(_) if founded => r.founded += 1,
+            Dir::Candidate(_) if home == Held::First => r.founded += 1,
+            Dir::Candidate(_) if home == Held::Copy => r.copied += 1,
             Dir::Candidate(c) if self.store == Some(c) => r.between += 1,
             _ => {}
         }
@@ -243,6 +245,12 @@ impl World {
                 let peer = self.servers[k].peer;
                 if self.store != Some(c) {
                     self.found.ids.push(format!("{peer:x} founded {c:?}, the store holding {:?}", self.store));
+                }
+                self.servers[k].copy = Some(c);
+                if !keep && self.d.one_in(2) {
+                    // A crash after the copy was made and led, its empty
+                    // entry flushed, before the first entry's flush.
+                    return;
                 }
                 // A found asked twice would make a second first entry:
                 // the second is counted as landed too, and breaks one id.
@@ -304,9 +312,13 @@ impl World {
             self.carry(k, false);
         }
         let s = &self.servers[k];
-        let founded = matches!(s.dir, Dir::Candidate(c) if s.home == Some(c));
+        let home = match s.dir {
+            Dir::Candidate(c) if s.home == Some(c) => Held::First,
+            Dir::Candidate(c) if s.copy == Some(c) => Held::Copy,
+            _ => Held::Nothing,
+        };
         let (dir, addresses, own, fits) = (s.dir, s.addresses, s.own, s.fits);
-        let (life, out) = self.life(dir, founded, addresses, own, fits);
+        let (life, out) = self.life(dir, home, addresses, own, fits);
         self.servers[k].life = life;
         self.servers[k].opened = None;
         self.after(k, out);
@@ -424,6 +436,7 @@ pub fn runs(runs: u64, steps: u64) -> Found {
         a.checked += r.checked;
         a.held += r.held;
         a.founded += r.founded;
+        a.copied += r.copied;
         a.between += r.between;
         a.lost += r.lost;
         a.late += r.late;

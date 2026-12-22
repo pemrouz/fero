@@ -2,7 +2,9 @@
 //! kernel"). `tests/found.rs` runs them all with every rule on;
 //! `tests/found_plants.rs` runs them with one rule off at a time.
 
-use kernel::found::{born, check, first_voter, makes, one_box, runs, votes, Bad, Dir, Frame, In, Out, Seed, Step};
+use kernel::found::{
+    born, check, first_voter, makes, one_box, runs, votes, Bad, Dir, Frame, Held, In, Out, Seed, Step,
+};
 use kernel::home::Home;
 use wire::answer::Run as SlotRun;
 use wire::raft_heal::{put_peers, Head, Message, Snapshot, SnapshotHead, Verb};
@@ -12,8 +14,9 @@ use wire::Reader;
 
 use super::world::{none, runs as drawn, standard};
 use super::{
-    bad, first_entry, founding, founding_by, group_record, hold, home_of, id, opening, outcome_record, own_of,
-    page_first, page_first_entry, page_opening, read_back, row_of, same, whole, Read, Rows, Run, A, B, C, D, FIRST, T0,
+    bad, first_entry, founding, founding_by, group_record, hold, home_of, id, none_held, opening, outcome_record,
+    own_of, page_first, page_first_entry, page_opening, read_back, row_of, same, whole, Read, Rows, Run, A, B, C, D,
+    FIRST, T0,
 };
 
 /// A row: its name and its check.
@@ -31,6 +34,8 @@ pub const ROWS: &[Row] = &[
     ("a_dir_that_holds_the_id_opens_at_once", a_dir_that_holds_the_id_opens_at_once),
     ("a_dir_that_holds_the_id_never_founds_whatever_comes", a_dir_that_holds_the_id_never_founds_whatever_comes),
     ("a_candidate_founded_in_an_earlier_life_is_kept", a_candidate_founded_in_an_earlier_life_is_kept),
+    ("a_home_copy_with_no_first_entry_founds_on_it", a_home_copy_with_no_first_entry_founds_on_it),
+    ("the_leaders_empty_entry_is_no_first_entry", the_leaders_empty_entry_is_no_first_entry),
     ("an_answer_of_another_candidate_or_step_changes_nothing", an_answer_of_another_candidate_or_step_changes_nothing),
     ("an_ask_with_no_answer_is_asked_again_the_same", an_ask_with_no_answer_is_asked_again_the_same),
     ("a_found_is_never_asked_again", a_found_is_never_asked_again),
@@ -81,6 +86,7 @@ pub const ROWS: &[Row] = &[
     ("a_group_placed_or_updated_is_made_no_more", a_group_placed_or_updated_is_made_no_more),
     ("a_record_naming_another_voter_makes_nothing_here", a_record_naming_another_voter_makes_nothing_here),
     ("a_founding_record_in_a_later_entry_makes_nothing", a_founding_record_in_a_later_entry_makes_nothing),
+    ("a_copy_with_no_opening_is_made_again", a_copy_with_no_opening_is_made_again),
     // Each group's opening.
     ("an_opening_holds_its_placement_then_its_shares_rows", an_opening_holds_its_placement_then_its_shares_rows),
     ("every_seed_row_lands_once_in_the_group_of_its_slot", every_seed_row_lands_once_in_the_group_of_its_slot),
@@ -112,7 +118,7 @@ pub const ROWS: &[Row] = &[
 // ---- The opener on one box ----
 
 fn a_dir_with_nothing_writes_a_candidate_first() -> Result<(), String> {
-    let r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     same("the first ask", r.first(), Out::Write(id(5)))?;
     same("the step", r.o.at(), Step::Writing)?;
     same("its start", r.o.since(), T0)?;
@@ -120,7 +126,7 @@ fn a_dir_with_nothing_writes_a_candidate_first() -> Result<(), String> {
 }
 
 fn the_store_is_asked_only_once_the_candidate_is_written() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     same("a tick before the write's answer", r.step(T0 + 10, In::Tick), Out::Nothing)?;
     same("another candidate written", r.step(T0 + 20, In::Written(id(6))), Out::Nothing)?;
     same("a store's answer before the write's", r.step(T0 + 30, In::Stored(id(5))), Out::Nothing)?;
@@ -132,20 +138,20 @@ fn the_store_is_asked_only_once_the_candidate_is_written() -> Result<(), String>
 }
 
 fn a_candidate_in_the_dir_goes_to_the_store_at_once() -> Result<(), String> {
-    let r = Run::open(T0, Dir::Candidate(id(9)), false, true, id(5));
+    let r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
     same("the first ask", r.first(), Out::Create(id(9)))?;
     same("the step", r.o.at(), Step::Asking)
 }
 
 fn its_own_candidate_stored_founds() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Candidate(id(9)), false, true, id(5));
+    let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
     same("its own candidate stored", r.step(T0 + 5, In::Stored(id(9))), Out::Found(id(9)))?;
     same("the step", r.o.at(), Step::Founding)?;
     same("the id held", r.o.id(), None)
 }
 
 fn another_id_stored_is_kept_and_never_founded() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     r.step(T0 + 1, In::Written(id(5)));
     same("another id stored", r.step(T0 + 2, In::Stored(id(8))), Out::Keep(id(8)))?;
     same("the step", r.o.at(), Step::Keeping)?;
@@ -156,7 +162,7 @@ fn another_id_stored_is_kept_and_never_founded() -> Result<(), String> {
 }
 
 fn the_id_is_kept_only_once_the_first_entry_is_flushed() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Candidate(id(9)), false, true, id(5));
+    let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
     r.step(T0 + 1, In::Stored(id(9)));
     for t in [T0 + 1_000, T0 + 5_000, T0 + 60_000] {
         same("a tick while the first entry is not flushed", r.step(t, In::Tick), Out::Nothing)?;
@@ -169,8 +175,8 @@ fn the_id_is_kept_only_once_the_first_entry_is_flushed() -> Result<(), String> {
 }
 
 fn a_dir_that_holds_the_id_opens_at_once() -> Result<(), String> {
-    for (one, founded) in [(true, false), (false, false), (true, true)] {
-        let r = Run::open(T0, Dir::Id(id(3)), founded, one, id(5));
+    for (one, home) in [(true, Held::Nothing), (false, Held::Nothing), (true, Held::Copy), (true, Held::First)] {
+        let r = Run::open(T0, Dir::Id(id(3)), home, one, id(5));
         same("the first output", r.first(), Out::Open(id(3)))?;
         same("the step", r.o.at(), Step::Open)?;
         same("the id held", r.o.id(), Some(id(3)))?;
@@ -181,7 +187,7 @@ fn a_dir_that_holds_the_id_opens_at_once() -> Result<(), String> {
 fn a_dir_that_holds_the_id_never_founds_whatever_comes() -> Result<(), String> {
     // As if the store had lost the name: its answers name the drawn
     // candidate, or nothing comes.
-    let mut r = Run::open(T0, Dir::Id(id(3)), false, true, id(5));
+    let mut r = Run::open(T0, Dir::Id(id(3)), Held::Nothing, true, id(5));
     let inputs = [
         In::Written(id(5)),
         In::Stored(id(5)),
@@ -204,7 +210,7 @@ fn a_dir_that_holds_the_id_never_founds_whatever_comes() -> Result<(), String> {
 
 fn a_candidate_founded_in_an_earlier_life_is_kept() -> Result<(), String> {
     for one in [true, false] {
-        let mut r = Run::open(T0, Dir::Candidate(id(9)), true, one, id(5));
+        let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::First, one, id(5));
         same("the first ask", r.first(), Out::Keep(id(9)))?;
         same("the step", r.o.at(), Step::Keeping)?;
         same("the keep's answer", r.step(T0 + 1, In::Kept(id(9))), Out::Open(id(9)))?;
@@ -213,8 +219,57 @@ fn a_candidate_founded_in_an_earlier_life_is_kept() -> Result<(), String> {
     Ok(())
 }
 
+/// A crash after the home group's copy was made and its leader's empty
+/// entry flushed, before the first entry's flush: the copy is no founding.
+/// The candidate goes to the store again, and on its own answer the opener
+/// founds, on that copy; it is kept as the id only once the first entry is
+/// flushed.
+fn a_home_copy_with_no_first_entry_founds_on_it() -> Result<(), String> {
+    for one in [true, false] {
+        let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Copy, one, id(5));
+        if !one {
+            // Across boxes it never founds: it looks, as with no copy.
+            same("across boxes, the first ask", r.first(), Out::Lookup)?;
+            continue;
+        }
+        same("the first ask", r.first(), Out::Create(id(9)))?;
+        same("the store's answer", r.step(T0 + 1, In::Stored(id(9))), Out::Found(id(9)))?;
+        same("the flush", r.step(T0 + 2, In::Founded), Out::Keep(id(9)))?;
+        same("the keep's answer", r.step(T0 + 3, In::Kept(id(9))), Out::Open(id(9)))?;
+    }
+    Ok(())
+}
+
+/// The port run (`founds/port.rs`): a founder that crashes after leading
+/// its new group, its empty entry flushed, leaves a log of a config entry
+/// and an empty entry, which reads as a copy, not the first entry; one
+/// that crashes after the first entry's flush, its commit not flushed,
+/// reads as the first entry, and the next life's copy applies it once it
+/// stands again.
+fn the_leaders_empty_entry_is_no_first_entry() -> Result<(), String> {
+    let cut = super::port::crash(false, &[]);
+    same(
+        "the log at the crash",
+        cut.log.iter().map(|e| (e.0, e.1 > 0)).collect::<Vec<_>>(),
+        vec![(true, true), (false, false)],
+    )?;
+    same("what the journal holds", cut.held, Held::Copy)?;
+    same("applied in the next life", cut.applied.len(), 0)?;
+    same("the opener", Run::open(T0, Dir::Candidate(id(9)), cut.held, true, id(5)).first(), Out::Create(id(9)))?;
+    let batch = [1, 2, 3];
+    let flushed = super::port::crash(true, &batch);
+    same("what the journal holds, the first entry flushed", flushed.held, Held::First)?;
+    same("applied in the next life", flushed.applied, vec![batch.to_vec()])?;
+    same(
+        "the opener, the first entry flushed",
+        Run::open(T0, Dir::Candidate(id(9)), flushed.held, true, id(5)).first(),
+        Out::Keep(id(9)),
+    )?;
+    same("no copy", super::port::held(None), Held::Nothing)
+}
+
 fn an_answer_of_another_candidate_or_step_changes_nothing() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Candidate(id(9)), false, true, id(5));
+    let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
     for input in [In::Written(id(9)), In::Kept(id(9)), In::Founded, In::Listed(3), In::Checked(id(9)), In::Failed] {
         same("an answer of another step while asking", r.step(T0 + 1, input), Out::Nothing)?;
     }
@@ -232,7 +287,7 @@ fn an_answer_of_another_candidate_or_step_changes_nothing() -> Result<(), String
 }
 
 fn an_ask_with_no_answer_is_asked_again_the_same() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     same("a tick inside 1 s", r.step(T0 + 999, In::Tick), Out::Nothing)?;
     same("a tick at 1 s", r.step(T0 + 1_000, In::Tick), Out::Write(id(5)))?;
     same("a tick inside 1 s of the second", r.step(T0 + 1_999, In::Tick), Out::Nothing)?;
@@ -247,7 +302,7 @@ fn an_ask_with_no_answer_is_asked_again_the_same() -> Result<(), String> {
 }
 
 fn a_found_is_never_asked_again() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Candidate(id(9)), false, true, id(5));
+    let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, true, id(5));
     r.step(T0, In::Stored(id(9)));
     let mut t = T0;
     for _ in 0..100 {
@@ -259,7 +314,7 @@ fn a_found_is_never_asked_again() -> Result<(), String> {
 }
 
 fn a_late_or_doubled_answer_founds_once() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     // Each ask asked twice; each answer comes twice, the second late.
     r.step(T0 + 1_000, In::Tick);
     r.step(T0 + 1_001, In::Written(id(5)));
@@ -280,17 +335,17 @@ fn a_late_or_doubled_answer_founds_once() -> Result<(), String> {
 }
 
 fn a_zero_candidate_gets_its_last_byte_1() -> Result<(), String> {
-    let r = Run::open(T0, Dir::Nothing, false, true, [0; 16]);
+    let r = Run::open(T0, Dir::Nothing, Held::Nothing, true, [0; 16]);
     let mut want = [0; 16];
     want[15] = 1;
     same("a zero draw", r.first(), Out::Write(want))?;
     let mut drawn = [0; 16];
     drawn[0] = 1;
-    same("a draw with a byte set", Run::open(T0, Dir::Nothing, false, true, drawn).first(), Out::Write(drawn))
+    same("a draw with a byte set", Run::open(T0, Dir::Nothing, Held::Nothing, true, drawn).first(), Out::Write(drawn))
 }
 
 fn health_shows_the_step_and_when_it_began() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, true, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, true, id(5));
     let mut seen = vec![(r.o.at(), r.o.since())];
     r.step(T0 + 1_500, In::Tick);
     seen.push((r.o.at(), r.o.since()));
@@ -320,7 +375,7 @@ fn health_shows_the_step_and_when_it_began() -> Result<(), String> {
 /// written and the store is never asked, whatever comes after.
 fn a_failed_check_refuses_the_open_and_asks_nothing() -> Result<(), String> {
     for dir in [Dir::Nothing, Dir::Candidate(id(9))] {
-        let mut r = Run::checked(T0, dir, false, true, Err(Bad::TooLarge), id(5));
+        let mut r = Run::checked(T0, dir, Held::Nothing, true, Err(Bad::TooLarge), id(5));
         same("the first output", r.first(), Out::Refuse(Bad::TooLarge))?;
         same("the step", (r.o.at(), r.o.since()), (Step::Refused, T0))?;
         let mut t = T0;
@@ -331,7 +386,7 @@ fn a_failed_check_refuses_the_open_and_asks_nothing() -> Result<(), String> {
         hold(!r.founds(), "a refused opener wrote, asked the store or founded")?;
         same("the id held", r.o.id(), None)?;
     }
-    let r = Run::checked(T0, Dir::Nothing, false, true, Err(Bad::Groups), id(5));
+    let r = Run::checked(T0, Dir::Nothing, Held::Nothing, true, Err(Bad::Groups), id(5));
     same("a size hint refused", r.first(), Out::Refuse(Bad::Groups))
 }
 
@@ -339,20 +394,24 @@ fn a_failed_check_refuses_the_open_and_asks_nothing() -> Result<(), String> {
 /// boxes founds nothing, so a failed check changes nothing for it.
 fn the_check_is_read_only_by_an_opener_that_may_found() -> Result<(), String> {
     let bad = Err(Bad::TooLarge);
-    same("the id held", Run::checked(T0, Dir::Id(id(3)), false, true, bad, id(5)).first(), Out::Open(id(3)))?;
+    same("the id held", Run::checked(T0, Dir::Id(id(3)), Held::Nothing, true, bad, id(5)).first(), Out::Open(id(3)))?;
     same(
         "a founded candidate",
-        Run::checked(T0, Dir::Candidate(id(9)), true, true, bad, id(5)).first(),
+        Run::checked(T0, Dir::Candidate(id(9)), Held::First, true, bad, id(5)).first(),
         Out::Keep(id(9)),
     )?;
-    same("across boxes", Run::checked(T0, Dir::Nothing, false, false, bad, id(5)).first(), Out::Lookup)?;
-    same("one box, passed", Run::checked(T0, Dir::Nothing, false, true, Ok(()), id(5)).first(), Out::Write(id(5)))
+    same("across boxes", Run::checked(T0, Dir::Nothing, Held::Nothing, false, bad, id(5)).first(), Out::Lookup)?;
+    same(
+        "one box, passed",
+        Run::checked(T0, Dir::Nothing, Held::Nothing, true, Ok(()), id(5)).first(),
+        Out::Write(id(5)),
+    )
 }
 
 // ---- The opener across boxes ----
 
 fn across_boxes_it_never_writes_asks_the_store_or_founds() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     same("the first ask", r.first(), Out::Lookup)?;
     same("the step", r.o.at(), Step::Looking)?;
     let mut t = T0;
@@ -366,7 +425,7 @@ fn across_boxes_it_never_writes_asks_the_store_or_founds() -> Result<(), String>
 }
 
 fn a_listing_with_an_address_asks_a_check() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     same("a listing of nothing", r.step(T0 + 10, In::Listed(0)), Out::Nothing)?;
     same("still looking", r.o.at(), Step::Looking)?;
     same("a listing of two", r.step(T0 + 20, In::Listed(2)), Out::Check)?;
@@ -374,7 +433,7 @@ fn a_listing_with_an_address_asks_a_check() -> Result<(), String> {
 }
 
 fn a_check_keeps_the_id_it_names() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     r.step(T0 + 1, In::Listed(1));
     same("the check's id", r.step(T0 + 2, In::Checked(id(4))), Out::Keep(id(4)))?;
     same("its keep", r.step(T0 + 3, In::Kept(id(4))), Out::Open(id(4)))?;
@@ -384,7 +443,7 @@ fn a_check_keeps_the_id_it_names() -> Result<(), String> {
 /// The times the directories are asked, ticking every 10 ms from the open
 /// for `ms`, with no listing.
 fn lookups(ms: u64) -> Vec<u64> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     let mut at = vec![T0];
     let mut t = T0;
     while t < T0 + ms {
@@ -410,7 +469,7 @@ fn it_never_gives_up_looking() -> Result<(), String> {
 }
 
 fn a_failed_check_looks_again() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     r.step(T0 + 10, In::Listed(1));
     // Failed before the next ask is due: it waits for it.
     same("a fail inside the wait", r.step(T0 + 20, In::Failed), Out::Nothing)?;
@@ -423,14 +482,14 @@ fn a_failed_check_looks_again() -> Result<(), String> {
 }
 
 fn a_check_with_no_answer_is_asked_again() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Nothing, false, false, id(5));
+    let mut r = Run::open(T0, Dir::Nothing, Held::Nothing, false, id(5));
     r.step(T0 + 10, In::Listed(1));
     same("a tick inside 1 s", r.step(T0 + 1_009, In::Tick), Out::Nothing)?;
     same("a tick at 1 s", r.step(T0 + 1_010, In::Tick), Out::Check)
 }
 
 fn an_earlier_lifes_candidate_is_never_sent_across_boxes() -> Result<(), String> {
-    let mut r = Run::open(T0, Dir::Candidate(id(9)), false, false, id(5));
+    let mut r = Run::open(T0, Dir::Candidate(id(9)), Held::Nothing, false, id(5));
     same("the first ask", r.first(), Out::Lookup)?;
     let mut t = T0;
     for input in [In::Tick, In::Listed(1), In::Tick, In::Failed, In::Tick, In::Listed(1), In::Checked(id(4))] {
@@ -706,7 +765,7 @@ fn no_name_is_stored_that_cannot_be_founded() -> Result<(), String> {
     for (groups, n, slot) in [(2, 11, 3_000), (2, 11, 5), (1, 11, 9), (3, 12, 4_000), (2, 10, 3_000)] {
         let rows = big(n, slot);
         let s = Seed::new(&rows).map_err(|e| format!("{e:?}"))?;
-        let mut r = Run::checked(T0, Dir::Nothing, false, true, check(&founding(groups), &s), id(5));
+        let mut r = Run::checked(T0, Dir::Nothing, Held::Nothing, true, check(&founding(groups), &s), id(5));
         r.step(T0 + 1, In::Written(id(5)));
         let found = r.step(T0 + 2, In::Stored(id(5))) == Out::Found(id(5));
         let asked = r.outs.iter().any(|o| matches!(o, Out::Write(_) | Out::Create(_)));
@@ -761,12 +820,12 @@ fn every_group_s_first_voter_at_founding_is_the_founder() -> Result<(), String> 
 fn only_the_machine_a_record_names_makes_the_group() -> Result<(), String> {
     let (entry, _) = first_entry(&founding(4), &Seed::none())?;
     let h = home_of(&entry)?;
-    same("the founder makes", makes(&h, A).collect::<Vec<_>>(), vec![1, 2, 3])?;
+    same("the founder makes", makes(&h, A, none_held).collect::<Vec<_>>(), vec![1, 2, 3])?;
     for p in [B, C, D] {
-        same("another makes", makes(&h, p).count(), 0)?;
+        same("another makes", makes(&h, p, none_held).count(), 0)?;
     }
     let (one, _) = first_entry(&founding(1), &Seed::none())?;
-    same("one group: none made", makes(&home_of(&one)?, A).count(), 0)
+    same("one group: none made", makes(&home_of(&one)?, A, none_held).count(), 0)
 }
 
 fn a_group_placed_or_updated_is_made_no_more() -> Result<(), String> {
@@ -774,10 +833,10 @@ fn a_group_placed_or_updated_is_made_no_more() -> Result<(), String> {
     let mut h = home_of(&entry)?;
     let placed = group_record(2, GroupKind::FirstPlacement, 0, &[], 0, &[A, B, C], 0);
     h.apply(2, &placed).map_err(|e| format!("{e:?}"))?;
-    same("after a first placement", makes(&h, A).collect::<Vec<_>>(), vec![1, 3])?;
+    same("after a first placement", makes(&h, A, none_held).collect::<Vec<_>>(), vec![1, 3])?;
     let update = group_record(3, GroupKind::Update, 0, &[A], A, &[A], 9);
     h.apply(3, &update).map_err(|e| format!("{e:?}"))?;
-    same("after an update", makes(&h, A).collect::<Vec<_>>(), vec![1])
+    same("after an update", makes(&h, A, none_held).collect::<Vec<_>>(), vec![1])
 }
 
 /// A first entry by hand: the founding's of one group by A, but for a
@@ -810,8 +869,8 @@ fn by_hand(voters: &[(u16, u64, &[u64])]) -> Result<Home, String> {
 
 fn a_record_naming_another_voter_makes_nothing_here() -> Result<(), String> {
     let h = by_hand(&[(0, A, &[A]), (1, B, &[B]), (2, A, &[A])])?;
-    same("A makes", makes(&h, A).collect::<Vec<_>>(), vec![2])?;
-    same("B makes", makes(&h, B).collect::<Vec<_>>(), vec![1])
+    same("A makes", makes(&h, A, none_held).collect::<Vec<_>>(), vec![2])?;
+    same("B makes", makes(&h, B, none_held).collect::<Vec<_>>(), vec![1])
 }
 
 fn a_founding_record_in_a_later_entry_makes_nothing() -> Result<(), String> {
@@ -820,8 +879,25 @@ fn a_founding_record_in_a_later_entry_makes_nothing() -> Result<(), String> {
     // A later home leader writes a founding record again, naming itself.
     let again = group_record(1, GroupKind::Founding, 0, &[B], B, &[B], 0);
     h.apply(7, &again).map_err(|e| format!("{e:?}"))?;
-    same("B makes", makes(&h, B).count(), 0)?;
-    same("A makes", makes(&h, A).collect::<Vec<_>>(), vec![1, 2])
+    same("B makes", makes(&h, B, none_held).count(), 0)?;
+    same("A makes", makes(&h, A, none_held).collect::<Vec<_>>(), vec![1, 2])
+}
+
+/// A crash after a group's copy was made and before its opening was
+/// flushed: `makes` lists it again, so Node takes the copy and proposes
+/// the opening; a group whose opening the journal holds is made no more.
+fn a_copy_with_no_opening_is_made_again() -> Result<(), String> {
+    let (entry, _) = first_entry(&founding(4), &Seed::none())?;
+    let h = home_of(&entry)?;
+    let held = |g| match g {
+        1 => Held::First,
+        2 => Held::Copy,
+        _ => Held::Nothing,
+    };
+    same("the founder makes", makes(&h, A, held).collect::<Vec<_>>(), vec![2, 3])?;
+    same("every opening held", makes(&h, A, |_| Held::First).count(), 0)?;
+    same("every copy with no opening", makes(&h, A, |_| Held::Copy).collect::<Vec<_>>(), vec![1, 2, 3])?;
+    same("another makes none", makes(&h, B, |_| Held::Copy).count(), 0)
 }
 
 // ---- Each group's opening ----
@@ -923,19 +999,19 @@ fn the_model_the_first_entry_applies_no_other_groups_row() -> Result<(), String>
 fn the_model_only_the_named_machine_makes_a_group_once() -> Result<(), String> {
     let (entry, _) = first_entry(&founding(3), &Seed::none())?;
     let mut h = home_of(&entry)?;
-    let all: Vec<(u64, Vec<u16>)> = [A, B, C].iter().map(|&p| (p, makes(&h, p).collect())).collect();
+    let all: Vec<(u64, Vec<u16>)> = [A, B, C].iter().map(|&p| (p, makes(&h, p, none_held).collect())).collect();
     same("who makes", all, vec![(A, vec![1, 2]), (B, vec![]), (C, vec![])])?;
     for g in 1..3 {
         let placed = group_record(g, GroupKind::FirstPlacement, 0, &[], 0, &[A, B, C], 0);
         h.apply(2, &placed).map_err(|e| format!("{e:?}"))?;
     }
-    same("made once", makes(&h, A).count(), 0)
+    same("made once", makes(&h, A, none_held).count(), 0)
 }
 
 /// `models/heal-founding`'s home first: no group is made before the home
 /// group's first entry is applied.
 fn the_model_no_group_is_made_before_the_home_group() -> Result<(), String> {
-    same("on an empty table", makes(&Home::new(), A).count(), 0)
+    same("on an empty table", makes(&Home::new(), A, none_held).count(), 0)
 }
 
 // ---- The born copy ----
@@ -958,17 +1034,17 @@ fn no_other_frame_makes_a_copy() -> Result<(), String> {
     Ok(())
 }
 
-/// The port run with the born check (`founds/lost.rs`): with the
+/// The port run with the born check (`founds/port.rs`): with the
 /// leader's first append to its new learner lost, a heartbeat makes the
 /// learner's copy, and the copy then takes the leader's whole log; with
 /// nothing lost, the first append makes it.
 fn a_lost_first_append_leaves_no_learner_unborn() -> Result<(), String> {
-    let r = super::lost::run(true, 30);
+    let r = super::port::lost(true, 30);
     hold(r.lost, "no first append was lost")?;
     let Some((frame, _)) = r.born else { return Err(format!("the learner was never born: {r:?}")) };
     same("the frame that made the copy", frame, Frame::Heartbeat)?;
     hold(r.last.0 > 1 && r.last.1 == r.last.0, &format!("the copy is behind the leader: {r:?}"))?;
-    let r = super::lost::run(false, 30);
+    let r = super::port::lost(false, 30);
     same("the frame that made the copy, nothing lost", r.born.map(|b| b.0), Some(Frame::Entries))?;
     same("the frames dropped, nothing lost", r.dropped, 0)?;
     hold(r.last.1 == r.last.0, &format!("the copy is behind the leader, nothing lost: {r:?}"))
@@ -1035,9 +1111,9 @@ fn drawn_runs_ask_nothing_a_failed_check_refuses() -> Result<(), String> {
 }
 
 /// The runs reach each case the checks above need: an adopter, a check
-/// across boxes, lives that start with the id, with a founded candidate
-/// and with a stored one not founded, lost and late answers, and empty
-/// listings.
+/// across boxes, lives that start with the id, with a founded candidate,
+/// with a home copy and no first entry, and with a stored one not founded,
+/// lost and late answers, empty listings and refused opens.
 fn drawn_runs_reach_each_case() -> Result<(), String> {
     let r = standard().reached;
     let all = [
@@ -1045,6 +1121,7 @@ fn drawn_runs_reach_each_case() -> Result<(), String> {
         ("checked", r.checked),
         ("held", r.held),
         ("founded", r.founded),
+        ("copied", r.copied),
         ("between", r.between),
         ("lost", r.lost),
         ("late", r.late),

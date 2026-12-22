@@ -19,11 +19,11 @@
 
 #![allow(dead_code)]
 
-pub mod lost;
+pub mod port;
 pub mod rows;
 pub mod world;
 
-use kernel::found::{Bad, Founding, Opener, Opts, Out, Seed};
+use kernel::found::{Bad, Founding, Held, Opener, Opts, Out, Seed};
 use kernel::home::{Home, Own};
 use wire::change::{put_change, Type};
 use wire::edit::Step as Key;
@@ -81,20 +81,20 @@ pub struct Run {
 
 impl Run {
     /// Opens at `now`, the founding check passed.
-    pub fn open(now: u64, dir: kernel::found::Dir, founded: bool, one_box: bool, drawn: [u8; 16]) -> Run {
-        Run::checked(now, dir, founded, one_box, Ok(()), drawn)
+    pub fn open(now: u64, dir: kernel::found::Dir, home: Held, one_box: bool, drawn: [u8; 16]) -> Run {
+        Run::checked(now, dir, home, one_box, Ok(()), drawn)
     }
 
     /// Opens at `now` with the founding check's answer `fits`.
     pub fn checked(
         now: u64,
         dir: kernel::found::Dir,
-        founded: bool,
+        home: Held,
         one_box: bool,
         fits: Result<(), Bad>,
         drawn: [u8; 16],
     ) -> Run {
-        let (o, out) = Opener::open(now, dir, founded, one_box, fits, drawn, OPTS);
+        let (o, out) = Opener::open(now, dir, home, one_box, fits, drawn, OPTS);
         Run { o, outs: vec![out] }
     }
 
@@ -115,6 +115,11 @@ impl Run {
     pub fn founds(&self) -> bool {
         self.outs.iter().any(|o| matches!(o, Out::Write(_) | Out::Create(_) | Out::Found(_)))
     }
+}
+
+/// What the journal holds of every group in most rows: nothing.
+pub fn none_held(_: u16) -> Held {
+    Held::Nothing
 }
 
 /// A machine's member record: its name and disk from its peer id, a
@@ -413,10 +418,10 @@ pub fn whole(founder: u64, groups: u16, seed: &Rows, others: &[u64]) -> Result<(
     let (entry, count) = first_entry(&f, &s)?;
     page_first_entry(&f, seed, &entry, count)?;
     let h = home_of(&entry)?;
-    let made: Vec<u16> = kernel::found::makes(&h, founder).collect();
+    let made: Vec<u16> = kernel::found::makes(&h, founder, none_held).collect();
     same("the groups the founder makes", made.clone(), (1..groups).collect::<Vec<u16>>())?;
     for &p in others {
-        same("the groups another machine makes", kernel::found::makes(&h, p).count(), 0)?;
+        same("the groups another machine makes", kernel::found::makes(&h, p, none_held).count(), 0)?;
     }
     let mut landed: Vec<(u16, u16, Vec<u8>)> = Vec::new();
     for r in read_back(&entry)? {

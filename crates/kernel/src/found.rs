@@ -20,8 +20,9 @@
 //!   table, the version, a group record of every group, the home group's
 //!   placement and the seed rows of the home group's share.
 //! - [`makes`] and [`opening`]: the groups a server makes because their
-//!   founding records name it, and each one's opening entry, its placement
-//!   and the seed rows of its own share.
+//!   founding records name it and the journal holds no opening of them
+//!   ([`Held`]), and each one's opening entry, its placement and the seed
+//!   rows of its own share.
 //! - [`born`] and [`votes`]: whether a frame for a group the server does not
 //!   hold makes a copy, and whether a copy may vote and stand.
 //!
@@ -60,6 +61,22 @@ pub enum Dir {
     Candidate([u8; 16]),
     /// State 2: the resource's id, founded or adopted.
     Id([u8; 16]),
+}
+
+/// What the journal holds of one group, as Node reads it from the
+/// group's restored log (HEAL 2.3, "What the journal holds of a group").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// No copy of the group.
+    Nothing,
+    /// A copy whose log holds no batch: made, and perhaps its leader's
+    /// empty entry or a config entry flushed, but not its first entry.
+    Copy,
+    /// A copy whose log or snapshot holds an entry with a batch,
+    /// committed or not: the group's first entry (the home group's first
+    /// entry, or another group's opening), since its leader proposes
+    /// nothing before it.
+    First,
 }
 
 /// The opener's times, in milliseconds.
@@ -175,8 +192,9 @@ pub struct Opener {
 
 impl Opener {
     /// The opener of a name, made at its open: `dir` is what the dir's
-    /// resource id file holds; `founded` whether the journal holds a copy
-    /// of the home group of the candidate it holds; `one_box` whether the
+    /// resource id file holds; `home` what the journal holds of the home
+    /// group of the candidate it holds, founded only by its first entry
+    /// (a copy with none is founded on again); `one_box` whether the
     /// settings name one box ([`one_box`]); `fits` the founding check's
     /// answer ([`check`]), read only by an opener that may found; `drawn`
     /// 16 random bytes, the candidate it draws if it needs one. With its
@@ -185,7 +203,7 @@ impl Opener {
     pub fn open(
         now: u64,
         dir: Dir,
-        founded: bool,
+        home: Held,
         one_box: bool,
         fits: Result<(), Bad>,
         drawn: [u8; 16],
@@ -201,8 +219,10 @@ impl Opener {
                 o.id = id;
                 Out::Open(id)
             }
-            // Founded in a life that ended before it kept the id.
-            Dir::Candidate(c) if founded => o.keep(now, c),
+            // Founded in a life that ended before it kept the id: its
+            // first entry is held. A copy with no first entry is no
+            // founding, as the leader's empty entry makes one.
+            Dir::Candidate(c) if home == Held::First => o.keep(now, c),
             _ if !one_box => o.look(now),
             // On one box nothing is written or asked unless the whole
             // founding fits: the store's answer may name this candidate.
@@ -691,8 +711,10 @@ fn system(f: &Founding<'_>, table: &[Run], out: &mut Vec<u8>, scratch: &mut Vec<
 /// The groups other than the home group whose record is still founding's
 /// (no first placement and no update yet) and names `me` its one voter:
 /// the groups this server makes (`growth.5`: only the machine a record
-/// names makes the group). Node leaves out those it holds a copy of.
-pub fn makes<'h>(home: &'h Home, me: u64) -> impl Iterator<Item = u16> + 'h {
+/// names makes the group), but those whose opening `held` says the
+/// journal holds. A group whose copy the journal holds with no opening
+/// is listed: Node takes that copy and proposes the opening.
+pub fn makes<'h, H: Fn(u16) -> Held + 'h>(home: &'h Home, me: u64, held: H) -> impl Iterator<Item = u16> + 'h {
     home.groups()
         .filter(move |(g, r)| {
             // `growth.5`: only the machine the record names makes the
@@ -700,6 +722,7 @@ pub fn makes<'h>(home: &'h Home, me: u64) -> impl Iterator<Item = u16> + 'h {
             *g != 0 && r.at == 0 && !r.placed && rule!("growth.5", matches!(r.voters, [v] if *v == me), off = true)
         })
         .map(|(g, _)| g)
+        .filter(move |&g| held(g) != Held::First)
 }
 
 /// Appends group `group`'s opening entry to `out` (HEAL 2.3, "Each

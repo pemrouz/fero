@@ -1,8 +1,9 @@
-//! A small scripted run of the Raft port (`crates/raft`) with the born
-//! check between a leader and a learner's server (spec/HEAL.md 2.3, "The
-//! born copy"; 2.5, "How a new copy is born").
+//! Small scripted runs of the Raft port (`crates/raft`) where founding
+//! meets it (spec/HEAL.md 2.3).
 //!
-//! Server 1 leads a group of one voter and adds server 2 as a learner.
+//! [`lost`]: the born check between a leader and a learner's server (2.3,
+//! "The born copy"; 2.5, "How a new copy is born"). Server 1 leads a
+//! group of one voter and adds server 2 as a learner.
 //! Server 2 holds no copy of the group, so it drops every frame for the
 //! group but those `found::born` takes, and its first taken frame makes
 //! its copy, a port with no config, as Node will make one. Each round the
@@ -11,12 +12,17 @@
 //! with entries to server 2: the port stops sending appends to a learner
 //! it probes once it has sent it one, and only a heartbeat's answer starts
 //! them again, so the copy must be born of a heartbeat.
+//!
+//! [`crash`]: what the journal holds of a group (2.3, "What the journal
+//! holds of a group") when a founder crashes after making the group's copy
+//! and before its first entry's flush, or after it, read from the port's
+//! own log, and what the next life's copy applies.
 
 use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::cell::RefCell;
 
-use kernel::found::{born, Frame};
+use kernel::found::{born, Frame, Held};
 use raft::raftpb as pb;
 use raft::raftpb::ConfChangeI;
 use raft::{Config, MemoryStorage, Peer, Rand, RawNode, ReadOnlyOption, Storage};
@@ -64,9 +70,14 @@ struct Copy {
 }
 
 impl Copy {
-    /// A copy of server `id`, a heartbeat every tick.
+    /// A copy of server `id`, a heartbeat every tick, on an empty log.
     fn new(id: u64) -> Copy {
-        let store = Shared::default();
+        Copy::on(id, Shared::default())
+    }
+
+    /// A copy of server `id` on the log `store` holds: a later life's,
+    /// restored.
+    fn on(id: u64, store: Shared) -> Copy {
         let config = Config {
             id,
             election_tick: 10,
@@ -94,6 +105,12 @@ impl Copy {
     /// Takes every ready: its hard state and entries written, its
     /// committed config changes applied, its messages handed out.
     fn ready(&mut self, out: &mut Vec<pb::Message>) {
+        self.ready_applying(out, &mut Vec::new());
+    }
+
+    /// As [`Copy::ready`], with each committed batch's bytes kept in
+    /// `applied`.
+    fn ready_applying(&mut self, out: &mut Vec<pb::Message>, applied: &mut Vec<Vec<u8>>) {
         while self.node.has_ready() {
             let rd = self.node.ready();
             {
@@ -109,6 +126,9 @@ impl Copy {
                 st.append(&rd.entries).expect("the entries are kept");
             }
             for e in &rd.committed_entries {
+                if let Some(d) = e.data.as_ref().filter(|d| e.get_type() == pb::EntryNormal && !d.is_empty()) {
+                    applied.push(d.to_vec());
+                }
                 if e.get_type() == pb::EntryConfChange {
                     let data = e.data.as_ref().expect("a config change has bytes");
                     let cc = pb::ConfChange::unmarshal(data).expect("a config change reads");
@@ -124,6 +144,76 @@ impl Copy {
     fn last(&self) -> u64 {
         self.store.last_index().expect("a last index")
     }
+}
+
+/// What the journal holds of a group whose log is `store` (HEAL 2.3, "What
+/// the journal holds of a group"), as Node reads it: an entry with a batch
+/// is the first entry; the leader's empty entry and a config entry carry
+/// none.
+pub fn held(store: Option<&MemoryStorage>) -> Held {
+    let Some(st) = store else { return Held::Nothing };
+    let (first, last) = (st.first_index().expect("a first index"), st.last_index().expect("a last index"));
+    let entries = if last < first { Vec::new() } else { st.entries(first, last + 1, u64::MAX).expect("the entries") };
+    let batch = |e: &pb::Entry| e.get_type() == pb::EntryNormal && e.data.as_ref().is_some_and(|d| !d.is_empty());
+    if entries.iter().any(batch) || st.snapshot().expect("a snapshot").get_metadata().is_some_and(|m| m.get_index() > 0)
+    {
+        Held::First
+    } else {
+        Held::Copy
+    }
+}
+
+/// What a founder's crash left, and what its next life did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Crashed {
+    /// What the journal held of the group at the crash.
+    pub held: Held,
+    /// The entries the log held, as (is a config entry, its bytes'
+    /// length).
+    pub log: Vec<(bool, u64)>,
+    /// The batches the next life's copy applied, once it stood again.
+    pub applied: Vec<Vec<u8>>,
+}
+
+/// A founder makes a group's copy, itself the only voter, and leads it;
+/// with `proposed`, it proposes `batch` (the first entry) and its flush
+/// lands, but the commit's does not. Then it crashes, and a next life's
+/// copy on the same log stands again.
+pub fn crash(proposed: bool, batch: &[u8]) -> Crashed {
+    let mut founder = Copy::new(1);
+    founder.node.bootstrap(&[Peer { id: 1, context: None }]).expect("a group of one is made");
+    let mut out = Vec::new();
+    founder.ready(&mut out);
+    founder.node.campaign().expect("the one voter stands");
+    // Its vote for itself is flushed, it leads, and its empty entry is
+    // flushed.
+    founder.ready(&mut out);
+    if proposed {
+        founder.node.propose(Some(batch.to_vec())).expect("the first entry is proposed");
+        // Its flush lands; the crash comes before the next ready, which
+        // would carry the commit.
+        let rd = founder.node.ready();
+        founder.store.0.borrow_mut().append(&rd.entries).expect("the first entry is kept");
+    }
+    let st = founder.store.0.borrow().clone();
+    let held = held(Some(&st));
+    let (first, last) = (st.first_index().expect("a first index"), st.last_index().expect("a last index"));
+    let log = st
+        .entries(first, last + 1, u64::MAX)
+        .expect("the entries")
+        .iter()
+        .map(|e| (e.get_type() == pb::EntryConfChange, e.data.as_ref().map_or(0, |d| d.len() as u64)))
+        .collect();
+    // The next life: its config comes back as it applies the committed
+    // config entry, and then the one voter stands again.
+    let mut next = Copy::on(1, Shared(Rc::new(RefCell::new(st))));
+    let mut applied = Vec::new();
+    next.ready_applying(&mut out, &mut applied);
+    next.node.campaign().expect("the one voter stands again");
+    for _ in 0..4 {
+        next.ready_applying(&mut out, &mut applied);
+    }
+    Crashed { held, log, applied }
 }
 
 /// What server 2 reads of a frame, as Node reads its verb and flags.
@@ -152,7 +242,7 @@ pub struct Ran {
 
 /// Server 1 leads, adds server 2 as a learner, and runs `rounds` rounds;
 /// with `lose`, its first append with entries to server 2 is lost.
-pub fn run(lose: bool, rounds: u64) -> Ran {
+pub fn lost(lose: bool, rounds: u64) -> Ran {
     let mut leader = Copy::new(1);
     leader.node.bootstrap(&[Peer { id: 1, context: None }]).expect("a group of one is made");
     let mut out = Vec::new();

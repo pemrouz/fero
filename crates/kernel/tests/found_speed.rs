@@ -44,7 +44,7 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use founds::{founding, home_of, numbers_by_slot, row_of, OPTS};
-use kernel::found::{born, first_entry, opening, Dir, Frame, In, Opener, Seed};
+use kernel::found::{born, first_entry, opening, Dir, Frame, Held, In, Opener, Seed};
 use wire::{Keys, Reader, Refused};
 
 /// About how many records a run of an entry case makes, and how many calls
@@ -275,7 +275,8 @@ fn speed() {
             for k in 0..openers {
                 now += 1;
                 let c = [u8::try_from(k & 0x7f).unwrap() | 1; 16];
-                let (mut o, _) = Opener::open(now, black_box(Dir::Nothing), false, true, Ok(()), black_box(c), OPTS);
+                let (mut o, _) =
+                    Opener::open(now, black_box(Dir::Nothing), Held::Nothing, true, Ok(()), black_box(c), OPTS);
                 black_box(o.step(now, black_box(In::Written(c))));
                 black_box(o.step(now, black_box(In::Stored(c))));
                 black_box(o.step(now, black_box(In::Founded)));
@@ -295,7 +296,7 @@ fn speed() {
     line("step", "one box, open to open", &r, "an index", "");
 
     // A tick of an opener that looks across boxes, 1 ms apart.
-    let (mut o, _) = Opener::open(0, Dir::Nothing, false, false, Ok(()), [7; 16], OPTS);
+    let (mut o, _) = Opener::open(0, Dir::Nothing, Held::Nothing, false, Ok(()), [7; 16], OPTS);
     let mut now = 0u64;
     let r = time(
         &mut || {
