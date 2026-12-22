@@ -874,7 +874,8 @@ impl Heal {
     /// dropped; one kept half of `won` is dropped too, since its asker
     /// gives its place up `won` after its grant, before it sent the ask.
     /// While this server's main thread is stalled (HEAL 2.8), a hint or an
-    /// ask that cannot go yet does not hold the group: it is handed away.
+    /// ask that cannot go yet does not hold the group: it is handed away,
+    /// once a kept hint's record has gone, if it can go.
     fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let won = self.opts.won_ms;
         if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won / 2)) {
@@ -887,7 +888,13 @@ impl Heal {
         let preferred = f.home.preferred(f.own.group());
         let out = match self.asked_for(f, preferred, wait) {
             Some(out) => Some(out),
-            None if self.away => self.hand_away(f, preferred, wait),
+            // A kept hint whose record has never gone holds the hand-away
+            // until it goes, after item 8's update: once the home table
+            // names the machine, its own hand-back brings the group to it
+            // from whoever leads, so the hint outlives this leadership.
+            None if self.away && !(self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)) => {
+                self.hand_away(f, preferred, wait)
+            }
             None => None,
         };
         if out.is_some() && self.away {
@@ -978,12 +985,7 @@ impl Heal {
     /// until the table first names its machine, asked again only after
     /// `again`. With no record of the group, none: it waits for one.
     fn hint_record(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
-        if self.named || f.home.incarnation(f.own.group()).is_none() {
-            return None;
-        }
-        // `planner-hints.3`: the record goes before the transfer. Off, it
-        // is never sent.
-        if !rule!("planner-hints.3", true, off = false) {
+        if !self.hint_goes(f) {
             return None;
         }
         if self.hint_at.is_some_and(|t| f.now < t.saturating_add(self.opts.again_ms)) {
@@ -992,6 +994,18 @@ impl Heal {
         }
         self.hint_at = Some(f.now);
         Some(Out::Hint(self.hint))
+    }
+
+    /// Whether a lead hint's record is still to go to the home group, its
+    /// time aside: the table has not named its machine since the hint
+    /// came, and holds a record of the group to name it in.
+    fn hint_goes(&self, f: &Facts<'_>) -> bool {
+        if self.named || f.home.incarnation(f.own.group()).is_none() {
+            return false;
+        }
+        // `planner-hints.3`: the record goes before the transfer. Off, it
+        // is never sent.
+        rule!("planner-hints.3", true, off = false)
     }
 
     /// Whether machine `x` can take a transfer (HEAL 2.6, "A transfer's

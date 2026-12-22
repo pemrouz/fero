@@ -53,9 +53,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_gain_keeps_the_verdict", a_gain_keeps_the_verdict),
     ("a_hand_back_ask_that_can_go_goes", a_hand_back_ask_that_can_go_goes),
     ("a_kept_hint_does_not_hold_the_hand_away", a_kept_hint_does_not_hold_the_hand_away),
+    ("a_kept_hints_record_goes_before_the_hand_away", a_kept_hints_record_goes_before_the_hand_away),
     ("heal_says_it_handed_the_group_away", heal_says_it_handed_the_group_away),
     ("a_preferred_member_behind_the_commit_is_passed_over", a_preferred_member_behind_the_commit_is_passed_over),
-    ("a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order", a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order),
+    (
+        "a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order",
+        a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order,
+    ),
     ("a_healthy_leaders_transfer_is_not_handed_away", a_healthy_leaders_transfer_is_not_handed_away),
     ("a_stalled_leaders_group_stays_awake_until_handed_away", a_stalled_leaders_group_stays_awake_until_handed_away),
     ("the_judge_follows_its_plain_model", world::the_judge_follows_its_plain_model),
@@ -476,9 +480,31 @@ fn a_hand_back_ask_that_can_go_goes() -> Result<(), String> {
 }
 
 /// A lead hint kept until the home table names its machine does not hold
-/// the hand-away: a stalled leader does not wait on the record.
+/// the hand-away once its record has gone: a stalled leader does not wait
+/// on the table. The record went while healthy; told stalled, the leader
+/// hands the group away at once.
 fn a_kept_hint_does_not_hold_the_hand_away() -> Result<(), String> {
-    same("the hint kept", away(&heals::W { lead_hint: Some(C), ..healthy() }), Got::Transfer(B, false))
+    let mut b = built(&heals::W { lead_hint: Some(C), ..healthy() }, Verdict::Healthy);
+    same("healthy: the record", b.step(NOW), Got::Hint(C))?;
+    b.heal.stalled(told(Verdict::Stalled).hands_away());
+    same("told stalled, the table not naming C yet", b.step(NOW + 1), Got::Transfer(B, false))
+}
+
+/// While stalled, a kept hint's record that has never gone goes before the
+/// hand-away (HEAL 2.8, since G12's review): the record at one step, the
+/// transfer at the next, also when the hint names the hand-away's own
+/// target. Sent after the hand-away, as in the first form, the record was
+/// lost whenever the target won first, and the hint with it. A group the
+/// home table holds no record of has no table to name the hint in: its
+/// hint does not hold the hand-away.
+fn a_kept_hints_record_goes_before_the_hand_away() -> Result<(), String> {
+    for h in [C, B] {
+        let mut b = built(&heals::W { lead_hint: Some(h), ..healthy() }, Verdict::Stalled);
+        same("the record first", b.step(NOW), Got::Hint(h))?;
+        same("then the hand-away", b.step(NOW + 1), Got::Transfer(B, false))?;
+    }
+    let w = heals::W { record: None, lead_hint: Some(C), ..healthy() };
+    same("no record of the group", away(&w), Got::Transfer(B, false))
 }
 
 /// The heal says it handed the group away since it was last told: not
