@@ -17,8 +17,11 @@
 //! changed comes out ([`Applied`]), and every field comes from the records
 //! alone, so two copies fed the same records in the same order hold the
 //! same tables. A group's record, its preferred member, its incarnation and
-//! its leader hint are found by the group's number, with no search and no
-//! heap call.
+//! its leader hint are found by the group's number, and a slot's group by
+//! the slot, each one index into a list, with no search and no heap call;
+//! a member is found by a binary search of the members. A record the same
+//! size as the last of its kind fits the room the last one left
+//! (`tests/home_room.rs`).
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6), with what `wire`'s second half owes:
@@ -30,8 +33,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::Run;
-use wire::num::{ix, len64};
-use wire::raft_heal::Peers;
+use wire::num::{ix, ix64, len64};
 use wire::system::{Body, Gate, GroupKind, GroupRead, Ids, Members, Recover, System};
 use wire::{Reader, Refused};
 
@@ -170,6 +172,9 @@ pub struct Home {
     record: Vec<u8>,
     settings: Option<Settings>,
     runs: Vec<Run>,
+    /// Each slot's group, by slot, as the runs give it: empty while there
+    /// are none, so a slot's group is one index.
+    slots: Vec<u16>,
     version: u8,
     groups: Vec<Rec>,
     /// Each peer some record has named preferred member, rising, with how
@@ -200,7 +205,7 @@ impl Home {
         self.index = index;
         // Every copy of every group keeps the home records: switched off,
         // the table keeps none.
-        Ok(rule!("home-records.1", self.keep(index, record, s), off = Applied::Nothing))
+        Ok(rule!("home-records.1", self.keep(index, record, &s), off = Applied::Nothing))
     }
 
     /// Group `group`'s record, if founding made one.
@@ -292,10 +297,7 @@ impl Home {
     /// The group that holds slot `slot`.
     #[must_use]
     pub fn group_of(&self, slot: u16) -> u16 {
-        // The runs rise by their first slot and cover every slot: the run
-        // that holds `slot` is the last that starts at or below it.
-        let after = self.runs.partition_point(|r| r.first <= slot);
-        after.checked_sub(1).map_or(0, |k| self.runs[k].group)
+        self.slots.get(ix(u32::from(slot))).copied().unwrap_or(0)
     }
 
     /// The resource's version; 0 before a version record.
@@ -332,6 +334,7 @@ impl Home {
             + cap(&self.record)
             + settings
             + cap(&self.runs)
+            + cap(&self.slots)
             + cap(&self.groups)
             + groups
             + cap(&self.prefers)
@@ -343,11 +346,11 @@ impl Home {
     }
 
     /// Keeps one read record of the entry at `index`: what it changed.
-    fn keep(&mut self, index: u64, record: &[u8], s: System<'_>) -> Applied {
+    fn keep(&mut self, index: u64, record: &[u8], s: &System<'_>) -> Applied {
         let first = *self.first.get_or_insert(index) == index;
-        match s.body {
+        match &s.body {
             Body::Members(m) => {
-                self.take_members(m);
+                self.take_members(*m);
                 self.record.clear();
                 self.record.extend_from_slice(record);
                 Applied::Members
@@ -372,21 +375,28 @@ impl Home {
             Body::SlotTable(runs) => {
                 self.runs.clear();
                 self.runs.extend(runs.iter());
+                // The runs cover every slot once, in slot order (`wire`'s
+                // reader holds that), so each slot's group is written once.
+                self.slots.clear();
+                for r in &self.runs {
+                    let len = ix64(r.len);
+                    self.slots.resize(self.slots.len() + len, r.group);
+                }
                 Applied::Slots
             }
             Body::Version(v) => {
-                self.version = v;
+                self.version = *v;
                 Applied::Version
             }
             Body::Group(g) => {
-                let moved = self.group(first, &g);
+                let moved = self.group(first, g);
                 if moved == 0 {
                     Applied::Nothing
                 } else {
                     Applied::Group { group: g.group, moved }
                 }
             }
-            Body::Recover(r) if r.group == 0 => self.recover(&r),
+            Body::Recover(r) if r.group == 0 => self.recover(r),
             // A group's own records, and a code a reader may skip.
             _ => Applied::Other,
         }
@@ -567,11 +577,10 @@ impl Rec {
     /// Takes `g`'s voters, learners and leader hint: the bits that moved.
     fn config(&mut self, g: &GroupRead<'_>) -> u8 {
         let mut moved = 0;
-        if !same(&self.voters, g.voters) || !same(&self.learners, g.learners) {
-            self.voters.clear();
-            self.voters.extend(g.voters.iter());
-            self.learners.clear();
-            self.learners.extend(g.learners.iter());
+        // Both lists are taken, whatever moved: `|`, not `||`.
+        if take(&mut self.voters, g.voters.count(), g.voters.iter())
+            | take(&mut self.learners, g.learners.count(), g.learners.iter())
+        {
             moved |= moved::CONFIG;
         }
         if self.leader != g.leader {
@@ -583,12 +592,11 @@ impl Rec {
 
     /// Takes a placement as it stands: the bit, when it moved.
     fn placement(&mut self, p: Ids<'_>) -> u8 {
-        if len64(&self.placement) == p.count() && p.iter().eq(self.placement.iter().copied()) {
-            return 0;
+        if take(&mut self.placement, p.count(), p.iter()) {
+            moved::PLACEMENT
+        } else {
+            0
         }
-        self.placement.clear();
-        self.placement.extend(p.iter());
-        moved::PLACEMENT
     }
 
     /// Takes `at`: the bit, when it moved.
@@ -601,9 +609,25 @@ impl Rec {
     }
 }
 
-/// Whether a list held equals a read one.
-fn same(held: &[u64], read: Peers<'_>) -> bool {
-    len64(held) == read.count() && read.iter().eq(held.iter().copied())
+/// Takes a read list of `count` peer ids into a held one in one pass,
+/// each written over in place, so the bytes are read once and a list of
+/// the same length makes no heap call: whether it moved.
+fn take(held: &mut Vec<u64>, count: u64, read: impl Iterator<Item = u64>) -> bool {
+    let mut moved = len64(held) != count;
+    let mut kept = 0;
+    for (k, p) in read.enumerate() {
+        match held.get_mut(k) {
+            Some(h) if *h == p => {}
+            Some(h) => {
+                *h = p;
+                moved = true;
+            }
+            None => held.push(p),
+        }
+        kept = k + 1;
+    }
+    held.truncate(kept);
+    moved
 }
 
 /// A fold version, as a group's log names it (SHAPES 8, code 4).
