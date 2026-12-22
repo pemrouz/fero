@@ -534,6 +534,14 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
     let heard = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) > 0);
     let ready = || leads(servers[0]) && heard(servers[1]) && !servers[1].stats().leads[0].load(Ordering::Acquire);
     check!(turn_all(&servers, &mut room, 20_000, ready), "server 0 leads both groups, server 1 follows");
+    // Server 1 may have heard of an earlier leader alone, and answer
+    // `no-leader` until it hears from server 0: a client that sends such a
+    // write again gets one through on both groups first.
+    let mut o = load::Opts::new("shop", &hosts, "orders", 0x79);
+    (o.first, o.rows, o.spread) = (1, 64, true);
+    let first = thread::spawn(move || Load::new(o).run(64, &AtomicBool::new(false), true));
+    check!(turn_all(&servers, &mut room, 20_000, || first.is_finished()), "the first writes end");
+    first.join().map_err(|_| "load panicked".to_string())??;
     let mut c = Client::new(&hosts[1]);
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
