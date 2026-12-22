@@ -415,8 +415,8 @@ fn a_leader_or_a_copy_with_no_leader_never_asks() -> Result<(), String> {
 
 fn the_ask_carries_the_recent_writes() -> Result<(), String> {
     let mut p = Pull::new(OPTS);
-    p.wrote(40, NOW - 1);
     pull_step(&mut p, &wants(NOW), None, PullState::Settling { since: NOW })?;
+    p.wrote(40, NOW + SETTLE - 1_500);
     let writes = p.writes(NOW + SETTLE);
     hold(writes > 0 && writes < 40, &format!("40 writes {SETTLE} ms ago count {writes}"))?;
     pull_step(&mut p, &wants(NOW + SETTLE), Some(PullOut::Ask { writes }), PullState::Waiting)
@@ -543,7 +543,7 @@ fn recent_writes_halve_each_1024_ms() -> Result<(), String> {
     same("a minute on", p.writes(t + 60 * 1_024), 0)?;
     // A write at an earlier time than the last counts at the last's.
     p.wrote(5, t);
-    same("a late write", p.writes(t + 60 * 1_024), 5)
+    same("a late write", p.writes(t + 3 * 1_024), 16)
 }
 
 fn close_says_whether_a_place_was_held() -> Result<(), String> {

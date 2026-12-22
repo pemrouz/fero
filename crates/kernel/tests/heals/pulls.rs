@@ -334,7 +334,7 @@ impl World {
         }
         self.copies[i].leader = ME;
         self.trail.push(format!("{} wins, bit {bit}", key.group));
-        self.saw("won");
+        self.saw(if bit { "won by a hand-back" } else { "won" });
         self.step(i)
     }
 
@@ -366,11 +366,11 @@ impl World {
     fn input(&mut self, d: &mut Draw) -> Result<(), String> {
         let n = u64::try_from(self.copies.len()).unwrap();
         let i = usize::try_from(d.below(n)).unwrap();
-        match d.below(22) {
+        match d.below(24) {
             0..=2 => self.front(d)?,
             3 | 4 => self.deliver_grant(d)?,
             5..=7 => self.wire(d)?,
-            8 | 9 => {
+            8..=10 => {
                 self.now += [1, 500, WON / 2, WON, SETTLE / 2, SETTLE][usize::try_from(d.below(6)).unwrap()];
                 self.trail.push(format!("time to {}", self.now - NOW));
                 for k in 0..self.copies.len() {
@@ -379,12 +379,12 @@ impl World {
                     }
                 }
             }
-            10 => self.step(i)?,
-            11 => {
+            11 => self.step(i)?,
+            12 | 13 => {
                 let (at, n) = (self.now, 1 + d.below(200));
                 self.copies[i].pull.wrote(n, at);
             }
-            12 | 13 => {
+            14 => {
                 // The group's leader moves: another machine wins, or none
                 // is known for a while.
                 let c = &mut self.copies[i];
@@ -392,7 +392,7 @@ impl World {
                 self.trail.push(format!("{} led by {}", c.key.group, c.leader));
                 self.step(i)?;
             }
-            14 => {
+            15 => {
                 let c = &mut self.copies[i];
                 if c.applied < c.commit {
                     c.applied = c.commit;
@@ -401,7 +401,7 @@ impl World {
                 }
                 self.step(i)?;
             }
-            15 => {
+            16 => {
                 let c = &mut self.copies[i];
                 if d.one_in(3) {
                     c.voter = !c.voter;
@@ -411,7 +411,7 @@ impl World {
                 self.trail.push(format!("{} voter {}, preferred {}", c.key.group, c.voter, c.preferred));
                 self.step(i)?;
             }
-            16 | 17 => {
+            17 => {
                 // This server starts or ends a drain or a retire, or its
                 // watchdog's verdict changes: every copy steps.
                 if d.one_in(2) {
@@ -521,6 +521,7 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
         "grant",
         "cap full",
         "transfer sent",
+        "won by a hand-back",
         "won",
         "give back",
         "dropped with no place",

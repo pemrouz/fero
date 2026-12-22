@@ -1,7 +1,8 @@
-//! Each marker of growth and healing bites (spec/HEAL.md 4; the kernel's
-//! DESIGN 5.4 gate 10, for sites no door input reaches yet): with the rule
-//! switched off, the rows named for it fail a check, and with every rule
-//! on every row is green. A row that panics is counted apart: with
+//! Each marker of growth, healing and the hand-back bites (spec/HEAL.md 4;
+//! the kernel's DESIGN 5.4 gate 10, for sites no door input reaches yet):
+//! with the rule switched off, the rows named for it fail a check, and
+//! with every rule on every row is green. The rows are growth's and
+//! healing's (`heals/rows.rs`) and the hand-back's (`heals/backs.rs`). A row that panics is counted apart: with
 //! `meta-directory.1` off, `home.rs`'s site is off too, and most rows
 //! panic in the test's world builder, whose home table then does not hold
 //! the world's record, not in the step.
@@ -114,6 +115,55 @@ const PLANTS: &[(&str, &str)] = &[
     ("planner-hints.5", "a_place_hint_is_written"),
     ("planner-hints.5", "the_step_follows_the_pages_model"),
     ("meta-directory.1", "growth_walks_from_one_voter_to_three"),
+    // The hand-back and the lead hints (HEAL 2.6, G9): for each id a row
+    // at each of its sites (the leader's step, the preferred member's ask,
+    // the taker's check, the front's count), and the drawn rows red by a
+    // property: the leader's model and safety properties, and one member's
+    // threads and front (`heals/pulls.rs`).
+    ("handback.1", "an_ask_from_a_machine_not_preferred_is_dropped"),
+    ("handback.1", "the_preferred_member_asks_after_settle_ms"),
+    ("handback.1", "after_a_return_the_copy_settles_again_before_it_asks"),
+    ("handback.1", "the_caps_properties_hold_on_drawn_runs_of_a_members_threads"),
+    ("handback.1", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("handback.1", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("handback.2", "an_ask_from_a_learner_is_dropped"),
+    ("handback.2", "a_learner_never_asks"),
+    ("handback.2", "the_caps_properties_hold_on_drawn_runs_of_a_members_threads"),
+    ("handback.2", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("handback.2", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("handback.3", "a_preferred_members_ask_is_handed_the_leadership"),
+    ("handback.3", "a_hand_backs_timeout_now_needs_a_place"),
+    ("handback.3", "the_front_grants_at_most_four"),
+    ("handback.3", "the_busiest_ask_is_granted_first"),
+    ("handback.3", "ten_groups_are_handed_back_four_at_a_time_busiest_first"),
+    ("handback.3", "the_caps_properties_hold_on_drawn_runs_of_a_members_threads"),
+    ("handback.3", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("handback.3", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("handback.4", "a_place_not_won_within_won_is_returned"),
+    ("handback.4", "after_a_return_the_copy_settles_again_before_it_asks"),
+    ("planner-hints.3", "a_lead_hint_sends_its_record_first"),
+    ("planner-hints.3", "a_lead_hints_transfer_waits_for_its_record"),
+    ("planner-hints.3", "while_a_lead_hint_is_kept_an_ask_from_another_is_dropped"),
+    ("planner-hints.3", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("planner-hints.3", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("planner-hints.4", "a_lead_hint_moves_the_leadership_at_once_once_recorded"),
+    ("planner-hints.4", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("planner-hints.4", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("planner-hints.6", "an_ask_from_a_draining_machine_is_dropped"),
+    ("planner-hints.6", "an_ask_from_a_retiring_machine_is_dropped"),
+    ("planner-hints.6", "a_lead_hint_to_a_draining_machine_waits"),
+    ("planner-hints.6", "a_draining_or_retiring_copy_never_asks"),
+    ("planner-hints.6", "a_leaving_copy_drops_every_timeout_now"),
+    ("planner-hints.6", "the_caps_properties_hold_on_drawn_runs_of_a_members_threads"),
+    ("planner-hints.6", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("planner-hints.6", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
+    ("watchdog.2", "an_ask_from_a_stalled_machine_is_dropped"),
+    ("watchdog.2", "a_lead_hint_to_a_stalled_machine_waits"),
+    ("watchdog.2", "a_stalled_copy_never_asks"),
+    ("watchdog.2", "a_stalled_copy_drops_every_timeout_now"),
+    ("watchdog.2", "the_caps_properties_hold_on_drawn_runs_of_a_members_threads"),
+    ("watchdog.2", "the_step_with_asks_and_hints_follows_the_pages_model"),
+    ("watchdog.2", "the_hand_backs_safety_properties_hold_on_drawn_runs"),
 ];
 
 /// The rows that are red now: those whose checks failed, and apart from
@@ -123,7 +173,7 @@ fn red() -> (Vec<&'static str>, Vec<&'static str>) {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let (mut failed, mut panicked) = (Vec::new(), Vec::new());
-    for &(name, row) in heals::rows::ROWS {
+    for &(name, row) in heals::rows::ROWS.iter().chain(heals::backs::ROWS) {
         match catch_unwind(AssertUnwindSafe(row)) {
             Ok(Ok(())) => {}
             Ok(Err(_)) => failed.push(name),
@@ -163,7 +213,7 @@ fn each_marker_bites() {
         println!(
             "{id} off: {} of {} rows failed a check: {}; {} panicked{}{}",
             failed.len(),
-            heals::rows::ROWS.len(),
+            heals::rows::ROWS.len() + heals::backs::ROWS.len(),
             failed.join(", "),
             panicked.len(),
             if panicked.is_empty() { "" } else { ": " },

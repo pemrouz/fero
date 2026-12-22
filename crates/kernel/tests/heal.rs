@@ -18,10 +18,8 @@ fn every_row_is_green() {
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
 
-/// The hand-back's rows (HEAL 2.6), ignored until its code lands: on the
-/// door every row is red.
+/// The hand-back's rows (HEAL 2.6).
 #[test]
-#[ignore = "heal.rs's hand-back is a door until its code lands"]
 fn every_hand_back_row_is_green() {
     let red = red(heals::backs::ROWS);
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));

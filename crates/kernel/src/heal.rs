@@ -35,7 +35,7 @@ use rule::rule;
 use wire::num::{ix, len64};
 
 use crate::home::{Home, Own};
-use crate::members::{Machine, Machines, FULL, RETIRING};
+use crate::members::{Machine, Machines, DRAINING, FULL, RETIRING};
 
 /// The index of a change Node has not told the index of yet: in flight
 /// until [`Heal::proposed`] or [`Heal::dropped`].
@@ -284,6 +284,14 @@ pub struct Heal {
     first: Option<(u64, u64)>,
     /// When the last dial was asked.
     dialled: Option<u64>,
+    /// A hand-back ask kept: its asker and when it came.
+    ask: Option<(u64, u64)>,
+    /// A lead hint kept: the machine it names; 0 for none.
+    hint: u64,
+    /// When the lead hint's record was last asked.
+    hint_at: Option<u64>,
+    /// When the last transfer was given.
+    moved: Option<u64>,
     /// Whether the last step left it at rest.
     rest: bool,
 }
@@ -302,6 +310,10 @@ impl Heal {
             asked: None,
             first: None,
             dialled: None,
+            ask: None,
+            hint: 0,
+            hint_at: None,
+            moved: None,
             rest: false,
         }
     }
@@ -317,6 +329,10 @@ impl Heal {
         self.asked = None;
         self.first = None;
         self.dialled = None;
+        self.ask = None;
+        self.hint = 0;
+        self.hint_at = None;
+        self.moved = None;
         self.rest = false;
     }
 
@@ -361,14 +377,19 @@ impl Heal {
     /// preferred member asks for the leadership (`handback.1`). Kept until
     /// a step takes it or drops it, and at most `won` ms.
     pub fn asked(&mut self, peer: u64, now: u64) {
-        let _ = (peer, now);
+        self.ask = Some((peer, now));
+        self.rest = false;
     }
 
     /// A planner's lead hint for this group, naming machine `peer`
     /// (`planner-hints.3`, `.4`): kept until it is done or a later hint
     /// replaces it.
     pub fn lead_hint(&mut self, peer: u64) {
-        let _ = peer;
+        if self.hint != peer {
+            self.hint_at = None;
+        }
+        self.hint = peer;
+        self.rest = false;
     }
 
     /// The change the last step gave went into the log at `index`.
@@ -426,6 +447,13 @@ impl Heal {
         if self.busy.is_some_and(|b| f.applied >= b) {
             self.busy = None;
         }
+        // A lead hint naming this server is done once the table names it.
+        if self.hint != 0
+            && f.machines.get(0).is_some_and(|m| m.peer == self.hint)
+            && f.home.preferred(f.own.group()) == self.hint
+        {
+            self.hint = 0;
+        }
         let mut wait = self.busy.is_some();
         if !wait {
             if let Some(out) = self.change(f, fx, &mut wait) {
@@ -437,9 +465,23 @@ impl Heal {
                 }
                 return Some(out);
             }
+            if self.ask.is_some() || self.hint != 0 {
+                if let Some(out) = self.transfer(f, &mut wait) {
+                    return Some(out);
+                }
+            }
         }
         if let Some(out) = self.record(f, &mut wait) {
             return Some(out);
+        }
+        if self.hint != 0 {
+            if let Some(out) = self.hint_record(f, &mut wait) {
+                return Some(out);
+            }
+        }
+        // An ask or a hint kept is waited on: time or an answer moves it.
+        if self.ask.is_some() || self.hint != 0 {
+            wait = true;
         }
         self.rest = !wait;
         None
@@ -767,6 +809,106 @@ impl Heal {
         Some(Out::Update { at })
     }
 
+    /// After item 7 (HEAL 2.6): a lead hint's transfer, once the home
+    /// table names its machine, else a hand-back's; none while a transfer
+    /// given within `won` may still run. An ask that cannot be taken is
+    /// dropped; one `won` old is dropped too.
+    fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
+        let won = self.opts.won_ms;
+        if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won)) {
+            self.ask = None;
+        }
+        if self.moved.is_some_and(|t| f.now < t.saturating_add(won)) {
+            *wait = true;
+            return None;
+        }
+        let preferred = f.home.preferred(f.own.group());
+        if self.hint != 0 {
+            let h = self.hint;
+            // `planner-hints.3`: the transfer waits until the home table
+            // names the machine, so the hand-back cannot undo it. Off, it
+            // goes at once.
+            let named = rule!("planner-hints.3", preferred == h, off = true);
+            if named && voter(f, h) && self.target(f, h) {
+                self.hint = 0;
+                // `planner-hints.4`: the transfer goes at once, not after
+                // the machine's own hand-back. Off, the hint is done and
+                // the machine is left to ask.
+                if rule!("planner-hints.4", true, off = false) {
+                    self.moved = Some(f.now);
+                    return Some(Out::Transfer { to: h, hand_back: false });
+                }
+            }
+            // `planner-hints.3`: while a hint is kept, an ask from any
+            // other machine is dropped. Off, it is taken as if no hint
+            // were kept.
+            if self.hint != 0 && rule!("planner-hints.3", true, off = false) {
+                if self.ask.is_some_and(|(p, _)| p != h) {
+                    self.ask = None;
+                }
+                return None;
+            }
+        }
+        let (p, _) = self.ask.take()?;
+        // `handback.1`: only the ask of the member the home table names
+        // preferred. Off, anyone's. `handback.2`: only a voter's. Off, a
+        // learner's too.
+        if rule!("handback.1", preferred == p, off = true)
+            && rule!("handback.2", voter(f, p), off = true)
+            && self.target(f, p)
+        {
+            self.moved = Some(f.now);
+            // `handback.3`: its `TIMEOUT-NOW` says it is a hand-back's, so
+            // a copy that holds no place drops it. Off, as a hand-over's.
+            return Some(Out::Transfer { to: p, hand_back: rule!("handback.3", true, off = false) });
+        }
+        None
+    }
+
+    /// Beside item 8 (HEAL 2.6): a lead hint's record for the home group,
+    /// while the table does not name its machine, asked again only after
+    /// `again`. With no record of the group, none: it waits for one.
+    fn hint_record(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
+        let g = f.own.group();
+        if f.home.preferred(g) == self.hint || f.home.incarnation(g).is_none() {
+            return None;
+        }
+        // `planner-hints.3`: the record goes before the transfer. Off, it
+        // is never sent.
+        if !rule!("planner-hints.3", true, off = false) {
+            return None;
+        }
+        if self.hint_at.is_some_and(|t| f.now < t.saturating_add(self.opts.again_ms)) {
+            *wait = true;
+            return None;
+        }
+        self.hint_at = Some(f.now);
+        Some(Out::Hint(self.hint))
+    }
+
+    /// Whether machine `x` can take a transfer (HEAL 2.6, "A transfer's
+    /// target"), but for being a voter: not this server, says neither
+    /// draining nor retiring, its last answer not stalled, and it holds
+    /// the commit index and answers now.
+    fn target(&self, f: &Facts<'_>, x: u64) -> bool {
+        let Some((n, m)) = row(f, x) else { return false };
+        if n == 0 {
+            return false;
+        }
+        // `planner-hints.6`: never to a machine that says draining or
+        // retiring. Off, to one too.
+        if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
+            return false;
+        }
+        let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
+        // `watchdog.2`: never to one whose last answer said its main
+        // thread is stalled. Off, to one too.
+        if rule!("watchdog.2", s.stalled, off = false) {
+            return false;
+        }
+        !full(m) && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
+    }
+
     /// The best machine to pick for a new copy, among those `placed` does
     /// not name (HEAL 2.5, "How a pick ranks machines"): the quietest.
     fn pick(&self, f: &Facts<'_>, placed: &[u64], allowed: &[u8]) -> Option<u64> {
@@ -960,6 +1102,11 @@ fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
     f.machines.get(n).map(|m| (n, m))
 }
 
+/// Whether `x` is a voter of the group.
+fn voter(f: &Facts<'_>, x: u64) -> bool {
+    f.voters.binary_search(&x).is_ok()
+}
+
 /// Whether `x` is in the group's config.
 fn member(f: &Facts<'_>, x: u64) -> bool {
     f.voters.binary_search(&x).is_ok() || f.learners.binary_search(&x).is_ok()
@@ -1065,72 +1212,198 @@ pub enum PullState {
 
 /// One copy's ask for its group's leadership, while this server is the
 /// group's preferred member (HEAL 2.6, "The preferred member's ask").
+/// Pure state: Node steps it at each fact it reads and when it falls due,
+/// and hands its outputs to the front and to the leader.
 #[derive(Clone, Debug)]
 pub struct Pull {
     settle_ms: u64,
     won_ms: u64,
+    state: PullState,
+    /// When it next needs a step with no new fact; [`NEVER`] for never.
+    due: u64,
+    /// Its recent writes, as of `epoch`, the time shifted right by 10.
+    writes: u64,
+    epoch: u64,
 }
 
 impl Pull {
     /// A copy's ask, idle.
     #[must_use]
     pub fn new(opts: Opts) -> Pull {
-        Pull { settle_ms: opts.settle_ms, won_ms: opts.won_ms }
+        Pull { settle_ms: opts.settle_ms, won_ms: opts.won_ms, state: PullState::Idle, due: NEVER, writes: 0, epoch: 0 }
     }
 
     /// The ask's step, at a fact it reads or when [`Pull::due`]: at most
-    /// one output.
+    /// one output. A step that does not want the leadership makes a
+    /// settling copy idle and gives back a place held; a waiting copy waits
+    /// on for its grant. A copy that has wanted it at every step for
+    /// `settle.ms` asks the front for a place.
     pub fn step(&mut self, f: &PullFacts) -> Option<PullOut> {
-        let _ = (f, self.settle_ms, self.won_ms);
-        None
+        let wants = wants(f);
+        match self.state {
+            PullState::Idle => {
+                if wants {
+                    self.settle(f.now);
+                }
+                None
+            }
+            PullState::Settling { since } => {
+                if !wants {
+                    self.idle();
+                    return None;
+                }
+                // `handback.1`: it asks once it has wanted the leadership
+                // for `settle.ms`. Off, at its next step.
+                if !rule!("handback.1", f.now >= since.saturating_add(self.settle_ms), off = true) {
+                    return None;
+                }
+                self.state = PullState::Waiting;
+                self.due = NEVER;
+                Some(PullOut::Ask { writes: self.writes(f.now) })
+            }
+            PullState::Waiting => None,
+            PullState::Holding { since } => {
+                // `handback.4`: a place not won within `won` is given
+                // back. Off, it is held on.
+                let late = rule!("handback.4", f.now >= since.saturating_add(self.won_ms), off = false);
+                if wants && !late {
+                    return None;
+                }
+                self.back(wants, f.now);
+                Some(PullOut::Return)
+            }
+        }
     }
 
-    /// The front granted a place: the `TRANSFER` to send, or the place
-    /// given back at once.
+    /// The front granted a place: the `TRANSFER` to send, to the leader
+    /// this copy knows, if it waits and still wants the leadership; else
+    /// the place given back at once.
     pub fn granted(&mut self, f: &PullFacts) -> PullOut {
-        let _ = f;
-        PullOut::Return
+        if self.state != PullState::Waiting {
+            return PullOut::Return;
+        }
+        if !wants(f) {
+            self.idle();
+            return PullOut::Return;
+        }
+        self.state = PullState::Holding { since: f.now };
+        self.due = f.now.saturating_add(self.won_ms);
+        PullOut::Transfer { to: f.leader }
     }
 
     /// Whether a `TIMEOUT-NOW` that reaches this copy is stepped into its
     /// Raft: `hand_back` is its bit, `leaving` and `stalled` this server's
-    /// state now (`planner-hints.6`, `watchdog.2`, `handback.3`).
+    /// state now. The two fixes of the elections model are here.
+    #[inline]
     #[must_use]
     pub fn takes(&self, hand_back: bool, leaving: bool, stalled: bool) -> bool {
-        let _ = (hand_back, leaving, stalled);
-        true
+        // `planner-hints.6`: a copy that says draining or retiring drops
+        // every one, so a drain that starts while it is on its way does
+        // not win the group (the first fix). Off, it takes it.
+        if rule!("planner-hints.6", leaving, off = false) {
+            return false;
+        }
+        // `watchdog.2`: so does a stalled one. Off, it takes it.
+        if rule!("watchdog.2", stalled, off = false) {
+            return false;
+        }
+        // `handback.3`: a hand-back's only while the copy holds a place,
+        // so a late one, or one a crashed life asked for, cannot pull past
+        // the cap (the second fix). Off, whatever it holds.
+        !hand_back || rule!("handback.3", matches!(self.state, PullState::Holding { .. }), off = true)
     }
 
-    /// The copy applied `n` writes at `now`.
+    /// The copy applied `n` writes at `now`. A write at a time before the
+    /// last one's counts as at the last's.
+    #[inline]
     pub fn wrote(&mut self, n: u64, now: u64) {
-        let _ = (n, now);
+        let epoch = now >> 10;
+        if epoch > self.epoch {
+            self.writes = halved(self.writes, epoch - self.epoch);
+            self.epoch = epoch;
+        }
+        self.writes = self.writes.saturating_add(n);
     }
 
     /// The copy's recent writes at `now`: each write counts one, and the
     /// count halves each 1,024 ms.
     #[must_use]
     pub fn writes(&self, now: u64) -> u64 {
-        let _ = now;
-        0
+        halved(self.writes, (now >> 10).saturating_sub(self.epoch))
     }
 
     /// When the ask next needs a step with no new fact: a settle's end or
-    /// a give-up's time; `u64::MAX` for never.
+    /// a give-up's time; `u64::MAX` for never, while idle or waiting. Node
+    /// compares it with the time at a tick, one field read.
+    #[inline]
     #[must_use]
     pub fn due(&self) -> u64 {
-        u64::MAX
+        self.due
     }
 
     /// Where the ask stands.
     #[must_use]
     pub fn state(&self) -> PullState {
-        PullState::Idle
+        self.state
     }
 
     /// The copy goes, its group closed or its copy removed: whether it
-    /// held a place, which Node gives back.
+    /// held a place, which Node gives back. A waiting ask's grant comes to
+    /// a thread with no copy, which gives it back at once.
     pub fn close(&mut self) -> bool {
-        false
+        let held = matches!(self.state, PullState::Holding { .. });
+        self.idle();
+        held
+    }
+
+    fn settle(&mut self, now: u64) {
+        self.state = PullState::Settling { since: now };
+        self.due = now.saturating_add(self.settle_ms);
+    }
+
+    fn idle(&mut self) {
+        self.state = PullState::Idle;
+        self.due = NEVER;
+    }
+
+    /// After a return: it settles again from the start while it wants the
+    /// leadership.
+    fn back(&mut self, wants: bool, now: u64) {
+        if wants {
+            self.settle(now);
+        } else {
+            self.idle();
+        }
+    }
+}
+
+/// Whether a copy with facts `f` wants its group's leadership (HEAL 2.6):
+/// it is the preferred member, a voter, not the leader, knows a leader,
+/// has applied all it knows committed, and says neither draining nor
+/// retiring nor is stalled.
+fn wants(f: &PullFacts) -> bool {
+    f.preferred == f.me
+        && f.me != 0
+        // `handback.2`: only a voter pulls the leadership back. Off, a
+        // learner too.
+        && rule!("handback.2", f.voter, off = true)
+        && f.leader != f.me
+        && f.leader != 0
+        && f.applied >= f.commit
+        // `planner-hints.6`: never while this server says draining or
+        // retiring. Off, then too.
+        && !rule!("planner-hints.6", f.leaving, off = false)
+        // `watchdog.2`: never while its main thread is stalled. Off, then
+        // too.
+        && !rule!("watchdog.2", f.stalled, off = false)
+}
+
+/// `n` halved `times` times.
+fn halved(n: u64, times: u64) -> u64 {
+    if times >= 64 {
+        0
+    } else {
+        n >> times
     }
 }
 
@@ -1143,48 +1416,95 @@ pub struct Key {
     pub group: u16,
 }
 
+/// An ask the front holds: its group, its recent writes and its order.
+#[derive(Clone, Copy, Debug)]
+struct Asked {
+    key: Key,
+    writes: u64,
+    seq: u64,
+}
+
 /// The front thread's count of the places this server's copies hold, at
-/// most the cap (HEAL 2.6, "The front's count").
+/// most the cap (HEAL 2.6, "The front's count"). It frees a place only at
+/// its return, never by its own clock: the asking thread's time-out
+/// returns it, so the count is the places held plus the returns on their
+/// way (the elections model's `CountRight`).
 #[derive(Clone, Debug)]
 pub struct Cap {
     most: u32,
+    /// The places granted and not yet given back.
+    held: Vec<Key>,
+    /// The asks not yet granted, in the order they came.
+    waiting: Vec<Asked>,
+    seq: u64,
 }
 
 impl Cap {
     /// A count that holds no place, its cap `most`.
     #[must_use]
     pub fn new(most: u32) -> Cap {
-        Cap { most }
+        Cap { most, held: Vec::new(), waiting: Vec::new(), seq: 0 }
     }
 
-    /// A copy asks for a place, with its recent writes.
+    /// A copy asks for a place, with its recent writes. An ask made twice
+    /// is kept twice: each grant comes back as a return.
     pub fn ask(&mut self, key: Key, writes: u64) {
-        let _ = (key, writes);
+        self.waiting.push(Asked { key, writes, seq: self.seq });
+        self.seq += 1;
     }
 
     /// A place given back: false for a key that holds none, which changes
     /// nothing.
     pub fn returned(&mut self, key: Key) -> bool {
-        let _ = key;
-        false
+        match self.held.iter().position(|&k| k == key) {
+            Some(k) => {
+                self.held.swap_remove(k);
+                true
+            }
+            None => false,
+        }
     }
 
     /// The next grant: the busiest waiting ask, the earliest of equals,
-    /// while fewer than the cap are held (`handback.3`).
+    /// while fewer than the cap are held (`handback.3`). Node calls it
+    /// after each input until it gives none.
     pub fn grant(&mut self) -> Option<Key> {
-        let _ = self.most;
-        None
+        // `handback.3`: at most the cap held. Off, no cap.
+        if self.waiting.is_empty() || !rule!("handback.3", self.held.len() < ix(self.most), off = true) {
+            return None;
+        }
+        let mut best = 0;
+        for (k, a) in self.waiting.iter().enumerate().skip(1) {
+            let b = &self.waiting[best];
+            // `handback.3`: the busiest first, by recent writes, the
+            // earliest of equals. Off, the earliest first.
+            if rule!("handback.3", a.writes > b.writes || (a.writes == b.writes && a.seq < b.seq), off = a.seq < b.seq)
+            {
+                best = k;
+            }
+        }
+        let key = self.waiting.remove(best).key;
+        self.held.push(key);
+        Some(key)
     }
 
     /// How many places are held: granted and not yet given back.
     #[must_use]
     pub fn held(&self) -> u32 {
-        0
+        u32::try_from(self.held.len()).unwrap_or(u32::MAX)
     }
 
     /// How many asks wait.
     #[must_use]
     pub fn waiting(&self) -> u32 {
-        0
+        u32::try_from(self.waiting.len()).unwrap_or(u32::MAX)
+    }
+
+    /// The room its lists hold, in bytes.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn room(&self) -> u64 {
+        use crate::tally::cap;
+        cap(&self.held) + cap(&self.waiting)
     }
 }

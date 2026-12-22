@@ -307,6 +307,12 @@ impl Run {
             (self.one.step(self.now), self.twin.step(self.now))
         };
         self.trail.push(format!("{} at {}: {got:?}", if tick { "tick" } else { "step" }, self.now - NOW));
+        // A lead hint naming this server is done once the table names it.
+        if let Some((h, false)) = self.hint {
+            if h == self.me && self.one.home.preferred(0) == peer(h) {
+                self.hint = Some((h, true));
+            }
+        }
         self.check(&got)?;
         let kind = match got {
             Got::Place(_) => "place",
@@ -554,7 +560,8 @@ impl Run {
                 // A lead hint, now and then naming this server.
                 let h = if d.one_in(4) { self.me } else { other };
                 self.both(|b| b.heal.lead_hint(peer(h)));
-                if self.hint.map(|(l, _)| l) != Some(h) {
+                // The same hint still kept keeps its record's time.
+                if self.hint != Some((h, false)) {
                     self.hinted_at = None;
                 }
                 self.hint = Some((h, false));

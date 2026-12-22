@@ -634,12 +634,16 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // copy of its own plants test instead (`tests/members_plants.rs`,
     // `tests/snap_plants.rs`, `tests/home_plants.rs`, `tests/heal_plants.rs`,
     // `tests/quiet_plants.rs`).
-    let healing: [&str; 51] = [
+    let healing: [&str; 59] = [
         "growth.1",
         "growth.2",
         "growth.3",
         "growth.4",
         "growth.5",
+        "handback.1",
+        "handback.2",
+        "handback.3",
+        "handback.4",
         "handback.5",
         "handback.6",
         "healing-self.1",
@@ -670,7 +674,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "meta-members.2",
         "planner-hints.1",
         "planner-hints.2",
+        "planner-hints.3",
+        "planner-hints.4",
         "planner-hints.5",
+        "planner-hints.6",
         "quiet-groups.1",
         "quiet-groups.2",
         "quiet-groups.3",
@@ -686,6 +693,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "raft-snapshot.9",
         "tier.10",
         "tier.8",
+        "watchdog.2",
     ];
     let pinned: [(&str, &[&str]); 37] = [
         (

@@ -1183,7 +1183,14 @@ impl Draw {
             w.ask = Some((asker, age));
         }
         if self.one_in(4) {
-            w.lead_hint = Some(pick(self, &all));
+            // Most often a voter, and then half the time one the table
+            // already names, so that the hint's transfer comes up.
+            let voters: Vec<u8> = w.voters.iter().copied().filter(|&l| l != w.me).collect();
+            let h = if voters.is_empty() || self.one_in(3) { pick(self, &all) } else { pick(self, &voters) };
+            w.lead_hint = Some(h);
+            if w.record.is_some() && self.one_in(2) {
+                w.preferred = Some(h);
+            }
         }
         for &l in w.voters.iter().chain(&w.learners) {
             if l != w.me && self.one_in(6) {
