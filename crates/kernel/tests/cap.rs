@@ -21,7 +21,9 @@
 //!   past the cap;
 //! - since A2's review, a handed-in op is reckoned at its change and 8
 //!   bytes more (`writer-judging.8`), first by the hand-in's bytes and
-//!   write by write past one batch.
+//!   write by write past one batch; and an op whose ask could never fit
+//!   any batch, judged while the batch before waits, is refused
+//!   `too-large` by the check of its record.
 
 use kernel::{Answer, CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_write, Guard};
@@ -517,4 +519,26 @@ fn a_handed_in_op_past_one_batch_stops_8_bytes_before_a_plain_write_would() {
             assert!(t.seal() <= CAP);
         }
     }
+}
+
+/// While the batch before waits, a hand-in is judged past the cap (SHELL
+/// 2.6, item 5), so an op whose ask could never fit any batch reaches the
+/// judge; the check of its record after the result (`writer-judging.8`)
+/// refuses it `too-large`, and it leaves no record.
+#[test]
+fn while_the_batch_before_waits_a_handed_in_op_past_any_batch_is_too_large() {
+    let mut t = called();
+    assert_eq!(t.asks(&[write(1, "a", 9)]), []);
+    t.seal();
+    assert_eq!(t.asks(&[write(2, "b", 9)]), []);
+    let row: &'static str = Box::leak("r".repeat(CAP).into_boxed_str());
+    t.step(Input::HandIn(&hand_of(1, 1, &[HW::Add(row)])));
+    assert_eq!(t.open(), 1, "no record");
+    let mut codes = Vec::new();
+    t.g.waiting_hands(&mut |a, number| {
+        if number != 0 {
+            codes.push((number, a.code));
+        }
+    });
+    assert_eq!(codes, [(1, TOO_LARGE)], "refused, its answer waiting on the open batch");
 }

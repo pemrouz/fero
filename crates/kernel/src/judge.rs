@@ -1166,7 +1166,11 @@ impl Group {
     /// pick 9). The row's value at the log end was `row` bytes long. A
     /// field's result grows the row by at most its path's names, a few
     /// bytes a step and the result; only when that could pass 64 MiB is
-    /// the row after it made, to measure.
+    /// the row after it made, to measure. The record's half is reached only
+    /// by a hand-in's op that could never fit any batch, judged while the
+    /// batch before waits (spec/SHELL.md 2.6, item 5): everywhere else the
+    /// cap has reckoned the op's change and 8 bytes more ([`OP_MORE`]),
+    /// which holds the record (`tests/cap.rs`).
     fn too_big(&mut self, c: &Chunks, ch: &wire::change::Change<'_>, at: At, row: u64, held: &dyn Held) -> bool {
         let made = len64(&self.warm.made);
         if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
