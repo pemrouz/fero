@@ -35,7 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use kernel::resource_id;
-use wire::answer::{answer, DONE};
+use wire::answer::{answer, DONE, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{put_key, Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
@@ -108,6 +108,12 @@ pub struct Opts {
     /// (SHAPES 5.1; spec/SHELL.md 5.5, "The rows on the addon"). It spreads
     /// the rows as `spread` does.
     pub one: bool,
+    /// A server may be started again under this client: one whose links
+    /// are up before it has opened its resources refuses a write
+    /// `wrong-cluster` (spec/HEAL.md 2.13, "An open that comes too early"),
+    /// and the write goes again on the next server. Without it that refusal
+    /// stops the client, as every one it does not know does.
+    pub early: bool,
     /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): each
     /// link under TLS, the server checked against them. `None`: plain.
     pub tls: Option<sock::Keys>,
@@ -136,6 +142,7 @@ impl Opts {
             frame: 0,
             number: false,
             one: false,
+            early: false,
             tls: None,
         }
     }
@@ -582,6 +589,7 @@ impl Load {
             let a = answer(m.flags, m.body, &mut Keys::new()).map_err(|e| format!("load: an answer: {e:?}"))?;
             taken.push((a.ask, a.code, a.skipped, a.retry_after, a.moved_to.map(String::from)));
         }
+        let mut early = false;
         for (ask, code, skipped, retry, moved) in taken {
             let Some(n) = self.asks.remove(&ask) else { continue };
             if self.pending.get(&n).is_none_or(|p| p.ask != Some(ask)) {
@@ -591,7 +599,10 @@ impl Load {
                 self.answered(n, skipped);
                 continue;
             }
-            let again = matches!(code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&code);
+            let not_open = self.o.early && code == WRONG_CLUSTER;
+            early |= not_open;
+            let again =
+                not_open || matches!(code, UNKNOWN | NO_LEADER | RETRY | GAP | MOVED) || (70..=89).contains(&code);
             if !again {
                 return Err(format!("load: write {n} refused with code {code}"));
             }
@@ -607,6 +618,9 @@ impl Load {
                     self.link = None;
                 }
             }
+        }
+        if early && self.link.is_some() {
+            self.next_server();
         }
         Ok(())
     }
@@ -824,5 +838,49 @@ mod tests {
         assert_eq!(asks(&l.frames(u64::MAX)), vec![1]);
         let none = load(|o| o.rows = 10);
         assert!(none.shown().filled.load(Ordering::Acquire), "no fill: filled at once");
+    }
+
+    /// The answer a server gives whose links are up before it has opened
+    /// the resource: the write goes again on the next server when `early`
+    /// says to expect it, once for the frame; else it stops the client.
+    #[test]
+    fn a_write_too_early_goes_again_on_the_next_server_when_expected() {
+        let refused = |l: &mut Load| {
+            assert_eq!(asks(&l.frames(2)), vec![2]);
+            let sock = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let to = sock.local_addr().unwrap();
+            l.link = Some(ClientLink::new(TcpStream::connect(to).unwrap(), None, to.ip()).unwrap());
+            let mut f = Vec::new();
+            begin(&mut f);
+            for ask in [1, 2] {
+                let a = wire::answer::Answer {
+                    ask,
+                    stage: 0,
+                    code: WRONG_CLUSTER,
+                    version: None,
+                    skipped: false,
+                    retry_after: None,
+                    moved_to: None,
+                    current: None,
+                    reason: None,
+                    result: None,
+                    methods: 0,
+                    check: None,
+                };
+                wire::answer::put_answer(&mut f, &a).unwrap();
+            }
+            seal(&mut f, VERSION, &[]).unwrap();
+            l.frame(&f)
+        };
+        let three = |o: &mut Opts| o.hosts = vec!["a".into(), "b".into(), "c".into()];
+        let mut l = load(|o| {
+            three(o);
+            o.early = true;
+        });
+        assert_eq!(refused(&mut l), Ok(()));
+        assert!(l.link.is_none(), "the link is let go");
+        assert_eq!((l.at, l.again.len(), l.pending.len()), (1, 2, 2), "both go again, on the next server");
+        let mut plain = load(three);
+        assert_eq!(refused(&mut plain), Err("load: write 1 refused with code 124".into()));
     }
 }
