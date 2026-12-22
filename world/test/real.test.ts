@@ -9,7 +9,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, truncateSync } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -18,6 +18,14 @@ import { ROOT, type Threads } from '../wasm.ts'
 import { type Entry, logOf, replayRun } from '../debug.ts'
 
 const RELEASE = path.join(ROOT, 'target', 'release')
+/**
+ * The settings it runs, and what `bare` is told for each. `shared2`: two threads that `orders`' groups
+ * share with `#sessions`' and `totals`', one of each on either (spec/SHARED.md).
+ */
+const SETTINGS = ['one', 'group', 'shared2'] as const satisfies readonly Threads[]
+type Setting = typeof SETTINGS[number]
+const told = (threads: Setting): Record<string, string> =>
+  threads === 'shared2' ? { FERO_BARE_THREADS: 'shared', FERO_BARE_CORES: '2', FERO_BARE_MORE: '#sessions,totals' } : { FERO_BARE_THREADS: threads }
 /** The writers' seconds and pace, taken before any run (pick 7). */
 const SECONDS = 3, RATE = 200
 
@@ -57,25 +65,27 @@ class Proc {
 }
 
 /** The example `trace` run on the three dirs: it ends ok, with every life and thread read and no gap. */
-const traced = async (at: string, views: string, threads: Threads): Promise<void> => {
+const traced = async (at: string, views: string, threads: Setting): Promise<void> => {
   const t = new Proc(path.join(RELEASE, 'examples', 'trace'), ['--out', views, ...[0, 1, 2].map((i) => path.join(at, `s${i}`))])
   assert.equal(await t.ended, 0, t.out)
-  // Under `group` a life is a front and a thread for each of `orders`' two groups.
+  // Under `group` a life is a front and a thread for each of `orders`' two groups; under `shared2`, a front and two.
   assert.match(t.out, new RegExp(`^ok trace: 3 servers, 3 lives, ${threads === 'one' ? 3 : 9} threads, 0 gaps$`, 'm'))
+  // What the viewer goes by for a lapse's hand-offs: how each life's groups sat on its threads.
+  for (const s of [0, 1, 2]) assert.equal(readFileSync(path.join(views, `s${s}`, '1.threads'), 'utf8'), threads === 'shared2' ? 'shared 2' : threads)
 }
 
 /**
  * The real run, its dirs read by the example and the viewer: its trace and the writers' count. With
  * `kill`, the leader is ended by SIGKILL at half the writers' time and not started again.
  */
-const realRun = async (at: string, threads: Threads, kill = false): Promise<{ tr: Trace, views: string, answered: number }> => {
+const realRun = async (at: string, threads: Setting, kill = false): Promise<{ tr: Trace, views: string, answered: number }> => {
   const hosts = (await ports()).map((p) => `127.0.0.1:${p}`)
   const servers: Proc[] = []
   const rest: Proc[] = []
   try {
     for (const i of [0, 1, 2]) {
       mkdirSync(path.join(at, `s${i}`))
-      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1', FERO_BARE_THREADS: threads }))
+      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1', ...told(threads) }))
     }
     for (const s of servers) await s.line('up ', 60_000)
     await servers[1]?.line('lead 0 ', 60_000)
@@ -117,7 +127,7 @@ const realRun = async (at: string, threads: Threads, kill = false): Promise<{ tr
 test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
   const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
   assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
-  await Promise.all((['one', 'group'] as const).flatMap((threads) => [
+  await Promise.all(SETTINGS.flatMap((threads) => [
     t.test(`with --threads ${threads}`, (u) => oneRun(u, threads)),
     t.test(`with --threads ${threads}, its leader killed`, (u) => killedRun(u, threads)),
   ]))
@@ -128,7 +138,7 @@ test('TEST-08 on a real run: every write answered done is found once and in time
  * write its clients were told is done is found, a seal the kill took counted and no part of the
  * check red (spec/DEBUGGER.md 4; spec/SHELL.md 2.15, "As built at HT6: the picks", 14).
  */
-const killedRun = async (t: { after: (f: () => void) => void, diagnostic: (m: string) => void }, threads: Threads): Promise<void> => {
+const killedRun = async (t: { after: (f: () => void) => void, diagnostic: (m: string) => void }, threads: Setting): Promise<void> => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-kill-'))
   t.after(() => { rmSync(at, { recursive: true, force: true }) })
   const { tr, answered } = await realRun(at, threads, true)
@@ -145,7 +155,7 @@ const killedRun = async (t: { after: (f: () => void) => void, diagnostic: (m: st
   assert.ok(by.has(1) && by.size >= 2, `sealed by servers ${[...by].join(', ')}`)
 }
 
-const oneRun = async (t: { after: (f: () => void) => void }, threads: Threads): Promise<void> => {
+const oneRun = async (t: { after: (f: () => void) => void }, threads: Setting): Promise<void> => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-view-'))
   t.after(() => { rmSync(at, { recursive: true, force: true }) })
   const { tr, views, answered } = await realRun(at, threads)

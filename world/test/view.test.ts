@@ -12,12 +12,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Runner, readArgs } from '../run.ts'
 import { type SeedTrace, events, writeTrace } from '../tape.ts'
-import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, sealLost, text, whereOf, worldSource } from '../view.ts'
+import { type At, type Counts, type Hop, type Path, type Source, Trace, check, checkTrace, follow, hops, isDone, messagesOf, page, pick, readReal, sealLost, text, whereOf, worldSource } from '../view.ts'
 import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 import { readAsk } from '../../client/src/codec/ask.ts'
@@ -40,7 +40,7 @@ const scratch = (t: { after: (f: () => void) => void }): string => {
 const runner = (t: { after: (f: () => void) => void }, threads: Threads = 'group', dir = scratch(t)): Runner => new Runner(module, readArgs(['--keep', dir, '--threads', threads], {}))
 
 /** Runs one seed with its history kept beside its tapes, and reads it as the viewer does; gives its line too. */
-const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
+const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'derive' | 'disk' | 'lapse', seed: number): Promise<{ tr: Trace, line: string, trace: SeedTrace }> => {
   const line = await r.seed(config, seed)
   const trace = r.tapes.trace as SeedTrace
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
@@ -344,6 +344,61 @@ test('what a life\'s threads had between them: an ask on no list or on two, a ha
   const lapse = (applied: number) => (evs: ReturnType<typeof events>): Uint8Array[] => [...bytes(evs), Uint8Array.from([HAND, 3, 7, 1, applied])]
   assert.equal(with1(0, 1, 1, { tape: lapse(0) }).threads().red, null, 'a lapse never applied')
   red(with1(0, 1, 1, { tape: lapse(1) }), /^view base-1: a hand-off of form 7: server 0 life 1 thread 1 took it at input \d+, and no thread sent it$/, 'a lapse applied that no thread sent')
+})
+
+test('a lapse\'s hand-offs go to every thread but the sender where groups of several resources share the threads, and to neither of `#sessions`\' two under group', async (t) => {
+  const HAND = 23
+  for (const threads of ['shared2', 'group'] as const) {
+    const r = runner(t, threads)
+    const sim = new Sim(module)
+    let trace: SeedTrace, tr: Trace
+    try {
+      await r.load()
+      ;({ tr, trace } = await seedTrace(r, sim, 'lapse', 1))
+    } finally {
+      r.close()
+    }
+    assert.equal(checkTrace(tr).red, null, threads)
+    const src = worldSource(sim, 'lapse-1', trace)
+    const whole = src.servers.map((lives) => lives.map((x) => {
+      const v = x.views()
+      return { ...x, views: () => v }
+    }))
+    const as = (shared: boolean, plant?: { s: number, l: number, k: number, body: Uint8Array }): Trace => new Trace('lapse-1', {
+      ...src,
+      servers: whole.map((lives, s) => lives.map((x) => ({
+        ...x,
+        shared,
+        threads: x.threads.map((th) => (plant === undefined || plant.s !== s || plant.l !== x.l || plant.k !== th.k ? th : { ...th, tape: new Uint8Array(Buffer.concat([th.tape, Uint8Array.from([HAND, plant.body.length, ...plant.body])])) })),
+      }))),
+    })
+    const red = /^a hand-off of form [27]: server \d+ life \d+ thread \d+ took it at input \d+, and no thread sent it$/
+    if (threads === 'shared2') {
+      // Read as a thread a group, the one the other `#sessions` thread took has no sender.
+      assert.match(as(false).threads().red ?? 'green', red, 'shared threads read as a thread a group')
+      continue
+    }
+    // Under group, a lapse fed (form 2) that `#sessions`' other thread took is one no thread sent it.
+    let fed: { s: number, l: number, k: number, body: Uint8Array } | null = null
+    for (const [s, lives] of whole.entries()) for (const x of lives) for (const [k, view] of x.views().sent.entries()) {
+      const one = records(view as Uint8Array).find((y) => y.kind === 6 && y.bytes[20] === 2)
+      if (one === undefined || fed !== null) continue
+      // Under group each resource's two threads are made together: 1 and 2, 3 and 4.
+      fed = { s, l: x.l, k: k % 2 === 1 ? k + 1 : k - 1, body: one.bytes.subarray(20) }
+    }
+    assert.ok(fed !== null && fed.body.length < 128, 'a lapse fed')
+    assert.match(as(false, fed).threads().red ?? 'green', red, 'a lapse at the other thread of the system resource')
+    assert.equal(as(true, fed).threads().red, null, 'the same on shared threads')
+  }
+})
+
+test('a real run\'s folder says how its groups sat on their threads, or is refused', (t) => {
+  const folder = scratch(t)
+  mkdirSync(path.join(folder, 's0'))
+  writeFileSync(path.join(folder, 's0', '1-0.tape'), new Uint8Array(0))
+  assert.throws(() => readReal(folder), /1\.threads: it is not there; make the folder again with io's example trace$/)
+  writeFileSync(path.join(folder, 's0', '1.threads'), 'shared')
+  assert.throws(() => readReal(folder), /1\.threads: it says "shared"; make the folder again/)
 })
 
 // What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15, "As built at HT6: the

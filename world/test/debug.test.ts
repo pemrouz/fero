@@ -274,6 +274,7 @@ test('replay of a real run\'s folder: a life with a thread that has no view is n
   for (const l of [1, 2, 3]) for (const [k, tape] of ((trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[]).slice(0, 3).entries()) put(`${l}-${k}.tape`, tape)
   put('1-2.gap', 'differs at input 7 by its effects\n')
   put('2-0.gap', 'differs at input 9 by its effects\n')
+  for (const l of [1, 2, 3]) put(`${l}.threads`, 'group')
   const r = replayRun({ ...await opened('base', 1), folder, world: null })
   assert.deepEqual([r.lives, r.same], [3, 1])
   assert.deepEqual(r.lines.slice(0, 2), ['server 0 life 1: thread 2: differs at input 7 by its effects', 'server 0 life 2: differs at input 9 by its effects'])

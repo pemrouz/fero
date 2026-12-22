@@ -138,8 +138,11 @@ export interface ThreadIn { readonly k: number, readonly tape: Uint8Array }
  */
 export interface Views { readonly sent: readonly (Uint8Array | string)[], readonly lines: Uint8Array | string, readonly end: string | null }
 
-/** One server life as the viewer reads it: its number (a world life's from 1, a real life's its epoch), its threads and its views. */
-export interface LifeIn { readonly l: number, readonly threads: readonly ThreadIn[], readonly views: () => Views }
+/**
+ * One server life as the viewer reads it: its number (a world life's from 1, a real life's its
+ * epoch), its threads, whether groups of several resources share them (spec/SHARED.md), and its views.
+ */
+export interface LifeIn { readonly l: number, readonly threads: readonly ThreadIn[], readonly shared: boolean, readonly views: () => Views }
 
 /**
  * What a trace is read from: a world's kept trace, replayed by the WASM build (`run` and its
@@ -271,6 +274,7 @@ interface LifeOf {
   readonly s: number
   readonly l: number
   readonly threads: readonly number[]
+  readonly shared: boolean
   /** The threads whose tapes lost their ends to a hard kill (`cutEnds`); a world's lose none. */
   readonly lost: ReadonlySet<number>
   /** The thread each group's open went to (form 10), by `<resource number>/<group>`. */
@@ -375,6 +379,7 @@ export class Trace {
       const of = lives.map(({ x, threads }): LifeOf => ({
         s, l: x.l,
         threads: threads.map((t) => t.k),
+        shared: x.shared,
         lost: this.real ? cutEnds(threads) : new Set(),
         route: new Map(), named: new Map(), numbers: new Map(), closed: new Set(), highest: new Map(), lowest: new Map(), downs: new Set(), sent: [], took: [], parts: new Map(),
       }))
@@ -798,8 +803,10 @@ export class Trace {
           push(lanes, lane, { at: x.at, form: x.body[0] ?? 0, taken: false })
           push(to, handKey(group, x.body), { from: x.at.k, i: (lanes.get(lane)?.length ?? 1) - 1, lane })
         } else if (x.to > TO_GROUP) {
-          const two = [0, 1].map((g) => of.route.get(`${x.resource}/${g}`))
-          for (const k of of.threads) if (!two.includes(k)) push(to, handKey(k, x.body), { from: x.at.k, i: 0, lane: null })
+          // A lapse's: to each thread but `#sessions`' two; on threads that hold other resources'
+          // groups too, to each but the sender (spec/SHARED.md pick 8).
+          const but = of.shared ? [x.at.k] : [0, 1].map((g) => of.route.get(`${x.resource}/${g}`))
+          for (const k of of.threads) if (!but.includes(k)) push(to, handKey(k, x.body), { from: x.at.k, i: 0, lane: null })
         }
       }
       const count = new Map<string, number>()
@@ -1392,6 +1399,7 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
   const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tapes, i): LifeIn => ({
     l: i + 1,
     threads: tapes.map((tape, k) => ({ k, tape })),
+    shared: run.threads !== 'one' && run.threads !== 'group',
     views: () => {
       const all = replay(() => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: st.journal })))
       if (typeof all !== 'string') return { ...all, end: null }
@@ -1422,12 +1430,20 @@ export const readReal = (folder: string): Trace => {
       return {
         l,
         threads: ks.map((k) => ({ k, tape: bytes(`${l}-${k}.tape`) })),
+        shared: settingOf(at(`${l}.threads`)).startsWith('shared '),
         views: () => ({ sent: ks.map((k) => said(`${l}-${k}.gap`) ?? bytes(`${l}-${k}.sent`)), lines: said(`${l}.gap`) ?? bytes(`${l}.lines`), end: said(`${l}.end`) }),
       }
     })
   }
   if (servers.length === 0) throw new Error(`view ${folder}: no server folder (s<k>) in it; make it with io's example trace`)
   return new Trace(folder, { run: null, history: undefined, servers: Array.from(servers, (x) => x ?? []) })
+}
+
+/** How a real life's groups sat on its threads, as its node records name it: `one`, `group` or `shared <T>`. */
+const settingOf = (file: string): string => {
+  const text = existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+  if (!/^(one|group|shared \d+)$/.test(text)) throw new Error(`view ${file}: ${text === '' ? 'it is not there' : `it says "${text}"`}; make the folder again with io's example trace`)
+  return text
 }
 
 /** The lives in a real run's server folder, by their epochs, each with its threads' numbers. */
