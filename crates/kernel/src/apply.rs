@@ -68,9 +68,9 @@
 //! and its lean notice, from what its set did. While something listens,
 //! each notice carries its row after its own record, so each record is
 //! folded alone. The loop from tail rows pays one test for a run, its
-//! path's step count, on a row on a place; the loop from bytes also looks
-//! at the next record's key hash; the rest is away from each loop, in cold
-//! code. From bytes, a run's later records are read once, as the pass
+//! path's step count, on a row on a place, and looks at the listener only
+//! past it; the loop from bytes also looks at the next record's key hash;
+//! the rest is away from each loop, in cold code. From bytes, a run's later records are read once, as the pass
 //! takes their sets, and are not looked up in the key index; from tail
 //! rows each later row's path is read once.
 //!
@@ -439,10 +439,11 @@ impl Group {
             };
             let to = match spot {
                 // A run of field sets one text step deep on this row may
-                // start here (spec/SURFACE.md 5.14): a row whose path is not
-                // one step, or that is not on a place, is past at the one
-                // test this loop pays; the rest is looked at away from it.
-                Spot::Row(p) if path.left() == 1 => {
+                // start here while nothing listens (spec/SURFACE.md 5.14): a
+                // row whose path is not one step, or that is not on a
+                // place, is past at the one test this loop pays; the rest
+                // is looked at away from it.
+                Spot::Row(p) if path.left() == 1 && !rows.window.listening() => {
                     let at = Here { c: &mut *c, e, row: p, slot: r.slot, seq: &mut *seq, streams: &mut *streams };
                     if let Some(n) = rows.run_rows(at, r, path, value, &mut rows_left) {
                         made += n;
