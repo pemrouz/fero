@@ -76,6 +76,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_drawn_run_lets_a_marked_copy_vote_or_stand", no_drawn_run_lets_a_marked_copy_vote_or_stand),
     ("no_drawn_run_clears_a_mark_before_its_batch_is_flushed", no_drawn_run_clears_a_mark_before_its_batch_is_flushed),
     ("every_drawn_run_ends_repaired_but_at_the_edge", every_drawn_run_ends_repaired_but_at_the_edge),
+    (
+        "an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut",
+        an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut,
+    ),
 ];
 
 /// A copy booted at `T0` with what boot found, its marks' write flushed,
@@ -639,4 +643,16 @@ fn no_drawn_run_clears_a_mark_before_its_batch_is_flushed() -> Result<(), String
 fn every_drawn_run_ends_repaired_but_at_the_edge() -> Result<(), String> {
     let reach = drawn(world::Prop::Stuck)?;
     hold(reach.calm > 0, "no run ended repaired")
+}
+
+/// The review's case, run on the world's plain Raft stand-in: a heartbeat
+/// whose commit is held to the unsure copy's last index, below the row boot
+/// cut, leaves it unsure, so it does not stand without the committed batch
+/// once its leader goes down, and the calm part ends repaired.
+fn an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut() -> Result<(), String> {
+    let w = world::unsure_after_a_heartbeat_below_its_cut();
+    if let Some((p, why)) = &w.broke {
+        return Err(format!("{p:?}: {why}"));
+    }
+    hold(w.reach.calm == 1, "the calm part did not end repaired")
 }

@@ -13,7 +13,11 @@
 //! reading it to send, by a peer reading it to answer, by the apply or at
 //! boot; a crash, which loses what no flush covered; a message lost,
 //! late, doubled or garbled; a leader change, by an election or by a
-//! marked leader's hand-over. Each run ends in a calm part: no fault,
+//! marked leader's hand-over. A leader's append may send only part of what
+//! a follower lacks, and a heartbeat carries the leader's commit held to
+//! its match for the follower and, as Node will hold it, to the follower's
+//! last index (HEAL 2.12, "Found beside the page", (b)), so a copy's
+//! commit can land below the row boot cut. Each run ends in a calm part: no fault,
 //! every copy up, time going on, the leader writing until its log passes
 //! every copy's.
 //!
@@ -27,8 +31,8 @@
 //!    index and term hold the same batch there, and the entries before it,
 //!    and each copy applies the committed batch at each index;
 //! 3. `Voted`: a copy that holds a bad batch it was told of, or that lost a
-//!    committed entry at boot's cut and has not got it back, never grants a
-//!    vote or a pre-vote and never stands;
+//!    committed entry at boot's cut and has not got it back on its disk,
+//!    never grants a vote or a pre-vote and never stands;
 //! 4. `Cleared`: a mark goes only once the copy's disk holds a good batch
 //!    of its index and term, or once its entry there was replaced;
 //! 5. `Stuck`: at the calm part's end, a voter leads, the calm part's
@@ -175,6 +179,8 @@ pub struct World {
     draw: u64,
     now: u64,
     learner: bool,
+    /// A leader's append may be drawn short; off in a scripted row.
+    shorts: bool,
     copies: Vec<Copy>,
     /// Each `REPAIR` and `REPAIRED` in flight: to whom, and its bytes.
     bag: Vec<(u64, Vec<u8>)>,
@@ -222,12 +228,25 @@ fn place(id: u64) -> usize {
 }
 
 impl World {
+    /// A world of three voters and no learner, for a scripted row.
+    fn three(seed: u64) -> World {
+        let mut w = World::new(seed);
+        w.learner = false;
+        w.shorts = false;
+        w.copies.truncate(3);
+        for c in &mut w.copies {
+            c.repair.copies(&VOTERS, &[]);
+        }
+        w
+    }
+
     fn new(seed: u64) -> World {
         let mut w = World {
             seed,
             draw: seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1,
             now: 1_000_000,
             learner: false,
+            shorts: true,
             copies: Vec::new(),
             bag: Vec::new(),
             ghost: vec![(1, 1)],
@@ -397,7 +416,7 @@ impl World {
         }
         for &(i, t) in &c.lost {
             let committed = self.ghost.get(slot(i)).is_some_and(|g| g.0 == t);
-            let held = at(&c.log, i).is_some_and(|e| e.term == t);
+            let held = at(&c.disk, i).is_some_and(|e| e.term == t);
             if committed && !held {
                 return Some(format!("{id} lost the committed {i}:{t}"));
             }
@@ -438,6 +457,10 @@ impl World {
         let first = self.cc(l).repair.first();
         if first != NEVER {
             upto = upto.min(first - 1);
+        }
+        // A short append: only part of what the follower lacks.
+        if self.shorts && upto > k && self.below(4) == 0 {
+            upto = k + self.below(upto - k);
         }
         let mut j = k + 1;
         while j <= upto {
@@ -483,6 +506,31 @@ impl World {
             *m = (*m).max(acked);
         }
         self.commit(l);
+        self.apply(f);
+    }
+
+    /// The leader `l`'s heartbeat to `f`: its commit held to its match for
+    /// `f`, which may be stale, and to `f`'s last index, as Node will hold
+    /// it; `f` flushes before it reads it, as after an append.
+    fn heartbeat(&mut self, l: u64, f: u64) {
+        let (lc, fc) = (self.cc(l), self.cc(f));
+        if l == f || !lc.up || !fc.up || lc.lead != l || fc.term > lc.term {
+            return;
+        }
+        let (lterm, lcommit) = (lc.term, lc.commit);
+        let matched = VOTERS.iter().position(|&v| v == f).map_or(0, |v| lc.matches[v]);
+        let c = self.c(f);
+        if c.term < lterm {
+            c.term = lterm;
+            c.voted = 0;
+        }
+        c.lead = l;
+        let to = lcommit.min(matched).min(len(&c.log));
+        if to > c.commit {
+            c.commit = to;
+            c.appended = true;
+        }
+        self.note(format!("{l} beats {f}, its commit to {to}"));
         self.apply(f);
     }
 
@@ -918,7 +966,11 @@ impl World {
             32..=53 => {
                 if let Some(l) = self.leader() {
                     let f = self.pick();
-                    self.sync(l, f);
+                    if self.below(3) == 0 {
+                        self.heartbeat(l, f);
+                    } else {
+                        self.sync(l, f);
+                    }
                 }
             }
             54..=67 => {
@@ -959,8 +1011,10 @@ impl World {
         }
     }
 
-    /// The calm part: no fault, every copy up, a round each `election.ms`.
+    /// The calm part: no fault, every copy up, a round each `election.ms`,
+    /// each append whole.
     fn calm(&mut self) {
+        self.shorts = false;
         for id in 1..=len64(&self.copies) {
             self.boot(id);
         }
@@ -1095,5 +1149,38 @@ pub fn run(seed: u64, steps: u64) -> World {
         }
     }
     w.calm();
+    w
+}
+
+/// The review's case (HEAL 2.12 item 1, fixed at G13's review): leader 1
+/// commits index 3 on copies 1 and 3; copy 3 crashes and its flushed end
+/// row, index 3, goes bad, so boot cuts it and the copy is unsure; leader
+/// 1's heartbeat carries its commit held to its stale match for copy 3 (3)
+/// and to copy 3's last index (2), which lands on entry 2, of the leader's
+/// term; leader 1 goes down, and copy 3 stands for copy 2's vote. Copy 2
+/// never had index 3. Gives the world after the stand and a calm part.
+pub fn unsure_after_a_heartbeat_below_its_cut() -> World {
+    let mut w = World::three(5);
+    w.write(false);
+    w.write(false);
+    w.sync(1, 3);
+    w.flush(3);
+    w.flush(1);
+    w.sync(1, 3);
+    w.flush(1);
+    assert_eq!((w.cc(1).commit, len(&w.cc(2).log)), (3, 1), "3 is committed on 1 and 3, and 2 never had it");
+    w.crash(3);
+    w.c(3).disk[2].bad = true;
+    w.boot(3);
+    assert!(w.cc(3).repair.unsure(), "3 boots unsure");
+    w.heartbeat(1, 3);
+    w.flush(3);
+    w.note(format!("3 unsure after the heartbeat: {}", w.cc(3).repair.unsure()));
+    w.crash(1);
+    w.elect(3, false);
+    w.check();
+    if w.broke.is_none() {
+        w.calm();
+    }
     w
 }
