@@ -99,8 +99,15 @@ pub struct Machine {
     pub link: Option<u32>,
     /// Whether this side dialled `link`.
     pub here: bool,
-    /// When it was last heard from, in milliseconds of the steady clock.
+    /// When it was last heard from, in milliseconds of the steady clock:
+    /// its silence counts from this. A row a members record or a listing
+    /// made counts it from its making.
     pub heard: u64,
+    /// When a frame of it last came over a link, in milliseconds of the
+    /// steady clock; none until its first frame, a `HELLO` among them. A
+    /// pick reads it: only a machine this server's own link has reached
+    /// within `evict.after` (`healing-self.16`, HEAL 2.5, at G8).
+    pub reached: Option<u64>,
     /// What its last `PING` said of it: [`DRAINING`], [`RETIRING`],
     /// [`FULL`] and [`DRAINED`].
     pub says: u8,
@@ -287,6 +294,7 @@ impl Machines {
             link: None,
             here: false,
             heard: 0,
+            reached: None,
             says: 0,
             gone: false,
             dialled: None,
@@ -430,12 +438,13 @@ impl Machines {
     /// The clock, in milliseconds of the steady clock. Each machine
     /// silent past `evict.after` is gone, told once. The first tick of a
     /// life starts every row's silence: a row made before it counts from
-    /// it.
+    /// it, and a frame before it counts as reached at it.
     pub fn tick(&mut self, now: u64, fx: &mut Fx) {
         if !self.clocked {
             self.clocked = true;
             for m in &mut self.rows {
                 m.heard = m.heard.max(now);
+                m.reached = m.reached.map(|at| at.max(now));
             }
             self.soonest = now.saturating_add(self.evict);
             return;
@@ -595,6 +604,7 @@ impl Machines {
             link: None,
             here: false,
             heard: now,
+            reached: None,
             says: 0,
             gone: false,
             dialled: None,
@@ -632,11 +642,13 @@ impl Machines {
     }
 }
 
-/// Machine `n`, row `m`, was heard from at `now`; a gone mark clears, and
-/// no row that is not gone falls due before `soonest` then.
+/// A frame of machine `n`, row `m`, came at `now`: it is heard from and
+/// reached; a gone mark clears, and no row that is not gone falls due
+/// before `soonest` then.
 #[inline]
 fn heard(m: &mut Machine, n: u32, now: u64, soonest: &mut u64, evict: u64, fx: &mut Fx) {
     m.heard = m.heard.max(now);
+    m.reached = Some(m.reached.map_or(now, |at| at.max(now)));
     if m.gone {
         // `link-pings.4`: a peer's gone mark clears as soon as the peer
         // answers again. Off, it stays gone.

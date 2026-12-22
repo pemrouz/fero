@@ -44,6 +44,9 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_short_cut_link_is_no_change_at_all", a_short_cut_link_is_no_change_at_all),
     ("a_long_cut_link_is_gone_once_and_back_once", a_long_cut_link_is_gone_once_and_back_once),
     ("silence_counts_from_the_first_tick", silence_counts_from_the_first_tick),
+    ("a_row_a_record_or_a_listing_made_is_not_reached", a_row_a_record_or_a_listing_made_is_not_reached),
+    ("reached_is_when_the_last_frame_came", reached_is_when_the_last_frame_came),
+    ("a_frame_before_the_first_tick_is_reached_at_it", a_frame_before_the_first_tick_is_reached_at_it),
     ("this_server_is_never_gone", this_server_is_never_gone),
     ("the_flags_are_kept_and_told_once_a_change", the_flags_are_kept_and_told_once_a_change),
     (
@@ -478,6 +481,57 @@ fn silence_counts_from_the_first_tick() -> Result<(), String> {
     same("told at evict.after", told(&mut fx), vec![])?;
     t.tick(T0 + EVICT + 1, &mut fx);
     same("told past it", told(&mut fx), vec![Change::Gone(1)])
+}
+
+/// A row a members record or a listing made has no reached time while no
+/// frame of it came, though its silence counts from its making and it is
+/// not gone for `evict.after`; its first frame, a `HELLO`, reaches it
+/// (HEAL 2.1, "The table's rows"; `healing-self.16` reads it at G8).
+fn a_row_a_record_or_a_listing_made_is_not_reached() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    let mut roll = Roll::new();
+    let at = T0 + 1_000;
+    t.members(&members(&record(&[(peer(who(3, 30)), who(3, 30), A3, false)])), &mut roll, at, &mut fx);
+    t.listing(&listed(&listing(&[(peer(who(5, 50)), "10.0.0.5:7000", 1, 1)])), at, &mut fx);
+    let reached = |t: &Machines, n| t.get(n).map(|m| (m.reached, m.gone));
+    same("the record's row", reached(&t, 1), Some((None, false)))?;
+    same("the listing's row", reached(&t, 2), Some((None, false)))?;
+    t.tick(at + EVICT, &mut fx);
+    same("the record's row at evict.after", reached(&t, 1), Some((None, false)))?;
+    up(&mut t, &mut fx, 10, true, who(3, 30), at + EVICT + 7)?;
+    same("the record's row at its HELLO", reached(&t, 1), Some((Some(at + EVICT + 7), false)))?;
+    same("the listing's row still", reached(&t, 2), Some((None, false)))?;
+    same("this server's own row", t.get(0).map(|m| m.reached), Some(None))
+}
+
+/// A row's reached time is when the last frame of it came, a `HELLO`, a
+/// frame of any verb or a `PING`; a tick, a down and a gone mark leave it.
+fn reached_is_when_the_last_frame_came() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    let reached = |t: &Machines| t.get(1).and_then(|m| m.reached);
+    up(&mut t, &mut fx, 10, true, who(2, 20), T0 + 3)?;
+    same("at its HELLO", reached(&t), Some(T0 + 3))?;
+    t.frame(1, T0 + 5, &mut fx);
+    same("at a frame", reached(&t), Some(T0 + 5))?;
+    t.ping(1, 0, T0 + 9, &mut fx);
+    same("at a PING", reached(&t), Some(T0 + 9))?;
+    t.down(1, 10);
+    t.tick(T0 + 9 + EVICT + 1, &mut fx);
+    same("gone", t.get(1).map(|m| m.gone), Some(true))?;
+    same("after a down, a tick and gone", reached(&t), Some(T0 + 9))
+}
+
+/// A frame before the life's first tick, at Node's clock of 0, counts as
+/// reached at that tick, as its silence does; a row with no frame stays
+/// unreached.
+fn a_frame_before_the_first_tick_is_reached_at_it() -> Result<(), String> {
+    let (mut t, mut fx) = unclocked(who(1, 1));
+    up(&mut t, &mut fx, 10, true, who(2, 20), 0)?;
+    t.listing(&listed(&listing(&[(peer(who(5, 50)), "10.0.0.5:7000", 1, 1)])), 0, &mut fx);
+    same("before the tick", t.get(1).and_then(|m| m.reached), Some(0))?;
+    t.tick(T0, &mut fx);
+    same("at the first tick", t.get(1).and_then(|m| m.reached), Some(T0))?;
+    same("the listing's row", t.get(2).map(|m| m.reached), Some(None))
 }
 
 /// This server's own row is never gone, however long the clock runs.
