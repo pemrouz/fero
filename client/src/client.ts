@@ -59,8 +59,9 @@ export const AGAIN_MS = 200
 export const GAP_MS = 1
 /**
  * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's, or
- * a write's told `unknown` goes again this long after, or at once when the client learns a new leader of its group: the
- * line's wait (client DESIGN 2.4, "The wait after not now"; spec/SHELL.md 2.8, H8 pick 13).
+ * a write's told `unknown` goes again this long after, or at once when the client learns a new
+ * leader of its group: the line's wait (client DESIGN 2.4, "The wait after not now" and "The
+ * wait after `unknown`"; spec/SHELL.md 2.8, H8 pick 13).
  */
 export const NOT_NOW_MS = 50
 /**
