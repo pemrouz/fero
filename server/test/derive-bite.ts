@@ -1,6 +1,6 @@
 // The deriver's switch-off check (server/derive/DESIGN.md 6.1 pick 11, 6.2 pick 8, 6.3 pick
 // 11): runs the tests in server/derive/test/ once with every rule on, which must be green, then
-// once per id issue.ts, marks.ts and derive.ts mark under RULE_OFF=<id>:ts, each file in a
+// once per id issue.ts, marks.ts, derive.ts and reader.ts mark under RULE_OFF=<id>:ts, each file in a
 // process of its own with the client's rule-env.ts loaded first. An id bites when some test goes red with it switched off.
 // It names each id whose run stays green, and each whose marker no test reached.
 //
@@ -18,11 +18,13 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../../client/src/rule-env.ts')
 const FILES = ['issue', 'marks', 'loop'].map((f) => path.resolve(here, '../derive/test', `${f}.test.ts`))
 
-/** The ids of the deriver page's 4.1 that R1's issue.ts, R2's marks.ts and R3's derive.ts hold. */
+/** The ids of the deriver page's 4.1 that R1's issue.ts, R2's marks.ts and R3's derive.ts hold, and GC's two. */
 export const IDS = [
   'derive-loop.3', 'derive-loop.4', 'derive-loop.5', 'joined-slots.1', 'srchi-marks.9', 'srchi-marks.10',
   'derive-loop.1', 'joined-slots.2', 'srchi-marks.11',
   'derive-loop.2', 'derive-loop.6', 'derive-loop.7', 'derive-loop.8', 'derive-loop.9',
+  // Slice 2's GC: derive.ts and reader.ts (spec/HEAL.md 4).
+  'subscribe.21', 'subscribe.22',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
