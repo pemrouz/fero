@@ -72,7 +72,7 @@ use crate::full::{
 use crate::full_journal::node_row;
 use crate::full_threads::groups_of;
 use crate::num::{ix64, len64};
-use crate::replay_hub::Parts;
+use crate::replay_hub::{End, Parts};
 
 /// What a replay makes each life's Node with: the run's settings, as a
 /// trace's `run.txt` names them.
@@ -548,7 +548,7 @@ fn replay_with(
             if span == rest.len() {
                 mine.stop();
                 if mine.buf.get(pos..) == Some(rest) {
-                    views.whole();
+                    views.end(End::Stopped);
                     return Ok(n);
                 }
             }
@@ -650,7 +650,7 @@ fn replay_with(
                 Some(want) if want == effects => {
                     e += 1;
                     if rest.len() == span + effects.len() {
-                        views.whole();
+                        views.end(End::Spaced);
                     }
                 }
                 _ if rest.len() == span => {
@@ -664,10 +664,10 @@ fn replay_with(
 }
 
 impl Views<'_> {
-    /// The tape ends with a digest, as a clean stop leaves it.
-    fn whole(&mut self) {
+    /// The tape ends with a digest.
+    fn end(&mut self, end: End) {
         if let Some(Calls::Parts(p)) = self.line.as_mut() {
-            p.whole = true;
+            p.end = end;
         }
     }
 }

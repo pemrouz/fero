@@ -13,9 +13,10 @@
 //!
 //! Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the picks") a real
 //! life's line view is made the same way ([`line_view`]). A hard kill
-//! loses the last buffer of each thread's tape, so in a life with a tape
-//! that ends without a digest a part may be missing: its line view then
-//! ends at that call, and says so (pick 4).
+//! loses the last buffer of each thread's tape, so a part a thread's own
+//! cut tape held is missing: the life's line view then ends at that call,
+//! and says so (pick 4). A part missing from a tape that lost nothing is a
+//! fault, and so is a part that is not what the hub asks for.
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -124,14 +125,29 @@ impl Front {
     }
 }
 
+/// How a thread's tape ends (RECORDER 2.4): a clean stop puts a digest
+/// last, so a tape without one lost its end to a hard kill.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum End {
+    /// No digest last.
+    #[default]
+    Cut,
+    /// A digest the steps put there at their spacing: a clean stop's when
+    /// no tape of the life is cut, and else a kill's by chance, since a
+    /// kill cuts them all.
+    Spaced,
+    /// A clean stop's own.
+    Stopped,
+}
+
 /// What one thread's replay gave the hub: its parts of the line's calls,
-/// the front's record of them (every other thread's is empty), and whether
-/// its tape ends with a digest, as a clean stop leaves it.
+/// the front's record of them (every other thread's is empty), and how its
+/// tape ends.
 #[derive(Debug, Default)]
 pub(crate) struct Parts {
     steps: Stepped,
     front: Front,
-    pub(crate) whole: bool,
+    pub(crate) end: End,
 }
 
 impl Parts {
@@ -156,8 +172,8 @@ enum Stop {
 /// nothing, and no call is made after it.
 struct Replayed {
     threads: Vec<Stepped>,
-    /// Whether a tape of the life ends without a digest.
-    lost: bool,
+    /// Whether each thread's tape lost its end.
+    lost: Vec<bool>,
     /// The call under way, and the threads its record says it gathered.
     call: u8,
     gathered: Vec<u64>,
@@ -181,8 +197,8 @@ impl Replayed {
     }
 
     /// A part no tape holds: lost with a tape's end, or a fault.
-    fn missing(&mut self, why: String) {
-        self.stop.get_or_insert(if self.lost { Stop::Lost(why) } else { Stop::Wrong(why) });
+    fn missing(&mut self, lost: bool, why: String) {
+        self.stop.get_or_insert(if lost { Stop::Lost(why) } else { Stop::Wrong(why) });
     }
 
     /// One part's answer, from the replay of its thread.
@@ -201,7 +217,8 @@ impl Replayed {
                 Got::default()
             }
             _ => {
-                self.missing(format!("thread {}'s tape holds no part for it, {}", p.thread, words(&p.ask)));
+                let lost = (0u64..).zip(&self.lost).any(|(t, lost)| t == p.thread && *lost);
+                self.missing(lost, format!("thread {}'s tape holds no part for it, {}", p.thread, words(&p.ask)));
                 Got::default()
             }
         }
@@ -248,7 +265,10 @@ impl Door for Replayed {
                 t
             }
             Err(g) => {
-                self.missing(format!("no thread's next part opens group {g} of {name}"));
+                // Which thread it went to no tape says: a group's thread
+                // whose tape lost its end, with no part left before it.
+                let lost = self.threads.iter().zip(&self.lost).skip(1).any(|(t, lost)| *lost && t.0.is_empty());
+                self.missing(lost, format!("no thread's next part opens group {g} of {name}"));
                 u64::MAX - u64::from(g)
             }
         })
@@ -280,7 +300,8 @@ impl Door for Replayed {
 /// holds. When it ends before the front's record does, or when parts are
 /// left over, because a tape of the life lost its end: why.
 fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
-    let lost = threads.iter().any(|t| !t.whole);
+    let cut = threads.iter().any(|t| t.end == End::Cut);
+    let lost: Vec<bool> = threads.iter().map(|t| t.end == End::Cut || (cut && t.end == End::Spaced)).collect();
     let (mut steps, mut calls) = (Vec::with_capacity(threads.len()), Vec::new());
     for (t, p) in (0u32..).zip(threads) {
         steps.push(p.steps);
@@ -321,7 +342,7 @@ fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<
     let left = (0u32..).zip(&door.threads).find_map(|(t, s)| Some((t, s.0.len(), words(&s.0.front()?.0))));
     match left {
         None => Ok(None),
-        Some((t, n, first)) if lost => {
+        Some((t, n, first)) if door.lost.first() == Some(&true) => {
             Ok(Some(format!("the front's tape lost its end: thread {t} took {n} parts past it, the first {first}")))
         }
         Some((t, n, first)) => Err(format!("thread {t}: {n} parts no line call asked for, the first {first}")),
@@ -384,7 +405,7 @@ pub fn replay_views(
         let views = Views { sent: sent.as_mut().and_then(|s| s.get_mut(ix(thread))), line: Some(line) };
         inputs +=
             replay_life(o, (life, thread), t, (&rows.0, rows.1), at, views).map_err(|e| said(life, thread, &e))?;
-        parts.whole = true;
+        parts.end = End::Stopped;
         all.push(parts);
     }
     hub(PROJECT, all, view).map_err(|e| format!("life {life}: {e}"))?;
@@ -411,7 +432,9 @@ pub fn replay_line(
 
 #[cfg(test)]
 mod tests {
-    use super::{hub, replay_line, replay_views, Parts};
+    use kernel::hub::Ask;
+
+    use super::{hub, replay_line, replay_views, End, Parts};
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld, Setting, PROJECT};
     use crate::full_client::{run_full_seed, Driver};
@@ -590,7 +613,7 @@ mod tests {
             let mut threads = lives[0].clone();
             threads[1] = &t[..cut];
             let made = parts(&o, &threads, journal);
-            assert!(made.iter().all(|p| p.whole == (every == 1)), "every {every}: a digest ends each tape");
+            assert!(made.iter().all(|p| (p.end == End::Cut) == (every != 1)), "every {every}: a digest ends each tape");
             let mut view = Vec::new();
             let said = hub(PROJECT, made, &mut view);
             if every == 1 {
@@ -619,5 +642,63 @@ mod tests {
             let past = if every == 1 { "parts no line call asked for" } else { "parts past it" };
             assert!(why.ends_with(&format!("{past}, the first a gather")), "{why}");
         }
+    }
+
+    /// A lost end excuses its own thread alone, and only a part that is
+    /// missing: with another thread's tape cut, a part missing from one
+    /// that stopped cleanly is a fault; one missing from a tape that ends
+    /// at a spaced digest is not, since the kill cut them all; and a part
+    /// that is not what the hub asks for, or a record of a call that names
+    /// threads the hub did not gather, is a fault in a killed life too.
+    #[test]
+    fn a_lost_end_excuses_its_own_thread_alone() {
+        let cfg = FullConfig::SOLO;
+        let (mut e, mut d) = world(cfg);
+        run_full_seed(&mut e, &mut d, 1);
+        let w = e.world();
+        let (lives, journal) = (w.trace(0), w.journal(0).bytes());
+        let o = opts(cfg, 1, 0);
+        // The life's line with the ends of the front, of thread 1 and of the
+        // others as told, and `change` made to what they gave.
+        let line = |ends: [End; 3], change: &dyn Fn(&mut Vec<Parts>)| {
+            let mut made = parts(&o, &lives[0], journal);
+            for (t, p) in made.iter_mut().enumerate() {
+                p.end = ends[t.min(2)];
+            }
+            change(&mut made);
+            hub(PROJECT, made, &mut Vec::new())
+        };
+        let (cut, spaced, stopped) = (End::Cut, End::Spaced, End::Stopped);
+        let nothing: &dyn Fn(&mut Vec<Parts>) = &|_| {};
+        assert_eq!(line([stopped, stopped, stopped], nothing), Ok(None), "nothing missing");
+        let missing: &dyn Fn(&mut Vec<Parts>) = &|m| drop(m[1].steps.0.pop_back());
+        for (ends, lost) in [
+            ([stopped, cut, stopped], true),
+            ([cut, spaced, cut], true),
+            ([cut, stopped, cut], false),
+            ([spaced, spaced, spaced], false),
+        ] {
+            let said = line(ends, missing);
+            assert_eq!(matches!(said, Ok(Some(_))), lost, "{ends:?}: {said:?}");
+            assert_eq!(said.is_err(), !lost, "{ends:?}: {said:?}");
+        }
+        // The open of group 0 itself: lost with its thread's end, and a fault with another's.
+        let none: &dyn Fn(&mut Vec<Parts>) = &|m| m[1].steps.0.clear();
+        assert!(matches!(line([cut, cut, cut], none), Ok(Some(why)) if why.contains("no thread's next part opens")));
+        assert!(line([cut, stopped, cut], none).is_err_and(|why| why.contains("no thread's next part opens")));
+        // Parts left over past the front's end, and past no end.
+        let short: &dyn Fn(&mut Vec<Parts>) = &|m| {
+            let last = m[0].front.calls.iter().rposition(|c| !c.threads.is_empty()).expect("a take that gathered");
+            m[0].front.calls.truncate(last);
+        };
+        assert!(matches!(line([cut, cut, cut], short), Ok(Some(why)) if why.contains("the front's tape lost its end")));
+        assert!(line([stopped, cut, cut], short).is_err_and(|why| why.contains("parts no line call asked for")));
+        // Another part than the hub's, and threads a call but a take names.
+        let other: &dyn Fn(&mut Vec<Parts>) = &|m| m[1].steps.0.back_mut().expect("a part").0 = Ask::Sub(Vec::new());
+        assert!(line([cut, cut, cut], other).is_err_and(|why| why.contains("thread 1 was asked a call 3's message")));
+        let named: &dyn Fn(&mut Vec<Parts>) = &|m| {
+            m[0].front.calls.iter_mut().find(|c| c.call != 2).expect("a call but a take").threads = alloc::vec![1];
+        };
+        assert!(line([cut, cut, cut], named).is_err_and(|why| why.contains("of threads [], and the tape call")));
     }
 }
