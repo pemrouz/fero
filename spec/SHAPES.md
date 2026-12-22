@@ -681,7 +681,7 @@ A system record is a record of kind 4 (11.3); its first body byte says which (11
 | settings | home | The first open's options as a value; the allowed code hashes; the write gate, open or read-only | 2 | S (fields), P (bytes below) |
 | settings version taken up | every group | The settings version this group takes up from this offset (`meta-catalog.5`) | 2 | S (field), P (bytes below) |
 | slot table | home | Runs of: first slot `u16`, run length `varint`, group number `u16`, then the slot's version: epoch, move name, writer incarnation, step. Nothing at all while every slot is in the home group | 2 (fixed), 3 (moves) | S (run-length coded; 56 to 196 B, E-36), P (slice 2's bytes below), O question 13 for the slot's version |
-| group record | home | Per group: its members (its config, as peer ids), its leader as a hint, its incarnation. *Slice 2's draft (HEAL 2.2, 3.4):* and its placement and preferred member, or none | 2 | S (fields), P (bytes; placement and preferred member, slice 2's draft) |
+| group record | home | Per group: its members (its config, as peer ids), its leader as a hint, its incarnation. *Slice 2's draft (HEAL 2.2, 3.4):* and its placement and preferred member, or none; *since G0's review*, a kind, saying which of four writers made the entry, and `at`, the group's own log index the entry reflects | 2 | S (fields), P (bytes; placement, preferred member, kind and `at`, slice 2's draft) |
 | version | home | The protocol version the resource's entries and frames use | 2 | S (field), P (`u8`) |
 | resource version taken up | every group | *Slice 2's draft (HEAL 2.14, 3.4):* the resource's version this group takes up from this offset | 2 | P (bytes below) |
 | fold version | every group | `data`'s schedule version and fero's L2 version in force from this offset (`fold-version.1`) | 2 | S (field, OPS-12), P (bytes below) |
@@ -694,7 +694,7 @@ A system record is a record of kind 4 (11.3); its first body byte says which (11
 | Code | Record | Body |
 |---|---|---|
 | 1 | slot table | a `varint` count of runs, then each run as 7.5 `ANSWER` field 12's (5) draws it, with the slot's version as four zero bytes until question 13 settles it. A count of 0: every slot is in the home group. Otherwise the runs start at slot 0, each where the last ended, and end at exactly 4,096 |
-| 2 | group record | group `u16`; incarnation `varint`; voters: a `varint` count, then a peer id `u64` each, rising; learners: the same; the leader hint, a peer id `u64`, 0 for none; the placement: a `varint` count, then a peer id `u64` each, in its order; the preferred member, a peer id `u64`, 0 for none. A group leader's proposal (HEAL 2.2) sends its placement with no order and no pick; the home group's apply orders it and picks, so a copy reads the placement and the pick from its applied table, never from a proposal's bytes |
+| 2 | group record | group `u16`; incarnation `varint`; voters: a `varint` count, then a peer id `u64` each, rising; learners: the same; the leader hint, a peer id `u64`, 0 for none; the placement: a `varint` count, then a peer id `u64` each, in its order, no peer twice; the preferred member, a peer id `u64`, 0 for none; *since G0's review*, the kind `u8` and `at` `u64`, last, as below. A copy reads a group's record from its applied table, never from an entry's bytes: the home group's apply makes the table from the entries, as HEAL 2.2 says |
 | 3 | version | the version `u8` |
 | 4 | fold version | `data`'s schedule version `varint`, then fero's fold version `varint` |
 | 5 | members | the whole table, each time: a `varint` count, then each member, rising by peer id: its peer id `u64`, member name `id16`, disk id `id16`, address `text`, state `u8` (0 a member, 1 gone; any other does not decode) |
@@ -703,6 +703,17 @@ A system record is a record of kind 4 (11.3); its first body byte says which (11
 | 129 | settings version taken up | the settings version `varint` |
 | 131 | recover | group `u16`; the new incarnation `varint`; the copies kept: a `varint` count, then a peer id `u64` each, rising |
 | 132 | placement | *since G0's review:* a `varint` count, 1 or more, then a peer id `u64` each, in the placement's order, no peer twice |
+
+**The group record's kinds** (code 2; *since G0's review*, HEAL 2.2). One body serves four writers, so its kind says which it is and which fields it carries. A field its kind does not carry is 0 or an empty list, and keeps what the record holds; an entry of that kind with anything else there does not decode. Every kind carries the group and the incarnation its sender holds.
+
+| Kind | Who writes it | Carries | Does not decode with |
+|---|---|---|---|
+| 1 founding | the founder, in the resource's first entry (`genesis-conditional-create.4`) | every field; it makes the record, so its 0s and empty lists are values (no learner, no preferred member), and `at` is 0 | no voter, or an empty placement |
+| 2 first placement | a group's leader, once its placement first names three machines or every listed one (HEAL 2.2) | the placement, in no order: the apply orders it and picks | an empty placement |
+| 3 update | a group's leader, while its record differs from its group (`meta-directory.1`) | its committed config (voters and learners), its leader hint (itself), its placement as its own log holds it (the placement record, code 132), and `at`: the Raft index, in the group's own log, of the newest config or placement entry the update reflects | no voter, a leader hint of 0, an empty placement or an `at` of 0 |
+| 4 lead hint | the leader of a group a lead hint names (`planner-hints.3`; HEAL 2.6) | the preferred member | a preferred member of 0 |
+
+Any other kind does not decode. The kind and `at` go at the body's end, after the fields the record settled, as 11.11 rule 1 asks; the record keeps the highest `at` it took.
 
 Codes 5 and 6 are must-understand, as 1 to 4 are: a client that does not know the members cannot follow the group's addresses, and a resource version it has not taken up may change the bytes that follow. Recover is may skip: a client learns its effect from the new incarnation (7.5 field 13). So is the placement, a group's own: a client follows a group by its members and leader, never by where it should be. The group record's two new fields, the placement and the preferred member, go at its body's end, after the fields the record settled (its members, leader hint and incarnation), as 11.11 rule 1 asks.
 
