@@ -307,7 +307,7 @@ impl Repair {
             }
             self.unsure |= unsure;
         });
-        self.sync();
+        self.reheld();
         if !self.marks().eq(filed.iter().copied()) {
             self.changed(fx);
         }
@@ -321,7 +321,7 @@ impl Repair {
         if !rule!("disk-incarnation.1", self.hold(mark, now), off = false) {
             return;
         }
-        self.sync();
+        self.reheld();
         self.changed(fx);
         self.ask(now, fx);
         self.hand(now, f, fx);
@@ -394,7 +394,7 @@ impl Repair {
         let whole = f.lead != 0 && f.lead != self.me && f.commit > 0 && f.commit_term == f.term;
         if rule!("disk-incarnation.1", whole, off = true) {
             self.unsure = false;
-            self.sync();
+            self.reheld();
             self.changed(fx);
         }
     }
@@ -414,7 +414,7 @@ impl Repair {
             let keep = self.bad.partition_point(|b| b.mark.index < from);
             if keep < self.bad.len() {
                 self.bad.truncate(keep);
-                self.sync();
+                self.reheld();
                 self.changed(fx);
                 self.redue();
             }
@@ -435,7 +435,7 @@ impl Repair {
                 self.bad.clear();
             }
             if self.bad.len() != before {
-                self.sync();
+                self.reheld();
                 self.changed(fx);
                 self.redue();
             }
@@ -497,7 +497,7 @@ impl Repair {
             if let Ok(i) = self.bad.binary_search_by_key(&mark.index, |b| b.mark.index) {
                 self.bad.remove(i);
             }
-            self.sync();
+            self.reheld();
             self.changed(fx);
         }
     }
@@ -569,7 +569,7 @@ impl Repair {
 
     /// Sets `held` again; with no mark left, nothing is due, so a copy
     /// that may stand never needs a look.
-    fn sync(&mut self) {
+    fn reheld(&mut self) {
         self.held = self.unsure || !self.bad.is_empty();
         if self.bad.is_empty() {
             self.down = NEVER;
