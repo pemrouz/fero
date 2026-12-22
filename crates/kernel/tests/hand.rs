@@ -676,7 +676,8 @@ fn a_handed_in_merge_is_a_field_record_a_key_numbered_by_its_first() {
     // Its records are reckoned a key at a time: a hand-in whose bytes fit
     // what is left of the batch, but whose merge's records do not, waits
     // for the seal, nothing of it judged.
-    let keys: Vec<(&'static str, i32)> = (0..1000).map(|k| (&*Box::leak(format!("k{k:03}").into_boxed_str()), 1)).collect();
+    let keys: Vec<(&'static str, i32)> =
+        (0..1000).map(|k| (&*Box::leak(format!("k{k:03}").into_boxed_str()), 1)).collect();
     let keys: &'static [(&'static str, i32)] = Box::leak(keys.into_boxed_slice());
     assert!(t.hand(c, End::Goes, &[set(6, "f", 0).size(1_000_000)]).is_empty());
     let count = t.g.open().1;

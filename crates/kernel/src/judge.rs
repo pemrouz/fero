@@ -848,7 +848,15 @@ impl Group {
     /// refusal, as the whole merge's.
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    fn merge(&mut self, c: &mut Chunks, ask: &Ask<'_>, w: &Write<'_>, at: (u16, u32, u64), held: &dyn Held, fx: &mut Effects) {
+    fn merge(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        at: (u16, u32, u64),
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
         let (slot, _, mark) = at;
         let p = &ask.parts;
         let Some(Ok(Part::Object(fields))) = w.change.value().map(part) else {
