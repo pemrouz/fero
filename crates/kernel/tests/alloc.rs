@@ -188,8 +188,14 @@ const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop("
 
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
 /// passed over with its reason: the file, the text, why.
-const NOT_MAKES: &[(&str, &str, &str)] =
-    &[("judge.rs", "self.repeat(", "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated")];
+const NOT_MAKES: &[(&str, &str, &str)] = &[
+    ("judge.rs", "self.repeat(", "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated"),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.expand)",
+        "a merge's buffer for its records' changes, taken from the warm buffers while each is judged and put back before the merge ends, on every way out: no block is made, none given back",
+    ),
+];
 
 /// How much deeper in brackets the code of a line leaves the file.
 fn depth_change(code: &str) -> i64 {
