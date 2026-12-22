@@ -77,6 +77,10 @@ const CASES: &[&str] = &[
     "msg-ask-call-root",
     "msg-ask-write-call-id-max",
     "msg-ask-hint",
+    "msg-ask-batch-two",
+    "msg-ask-batch-three",
+    "bad-msg-ask-batch-mark",
+    "bad-msg-ask-batch-bare-mark",
     "bad-msg-ask-kind-3",
     "bad-msg-ask-kind-4",
     "bad-msg-ask-stage-3",
@@ -451,15 +455,23 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                     num(c.incarnation)
                 )
             });
-            let items = list(a.item.map(|item| match item {
-                Item::Write(w) => format!(
+            let write = |w: &ask::Write<'_>| {
+                format!(
                     "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}}}]",
                     change(&w.change),
                     guard(w.guard),
                     w.marked,
                     w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o)))
-                ),
-                Item::Mark(slot) => format!("[\"mark\",{}]", num(slot)),
+                )
+            };
+            // A batch's later writes sit beside its first (`Write::next`),
+            // each read strictly with the ask.
+            let items = list(a.item.into_iter().flat_map(|item| match item {
+                Item::Write(w) => {
+                    let more: Vec<String> = w.more().map(|m| write(&m.expect("read strictly with the ask"))).collect();
+                    core::iter::once(write(&w)).chain(more).collect::<Vec<_>>()
+                }
+                Item::Mark(slot) => vec![format!("[\"mark\",{}]", num(slot))],
             }));
             let call = opt(a.call, |c| format!("{{\"method\":{},\"arg\":{}}}", text(c.method), value_of(c.arg)));
             format!(

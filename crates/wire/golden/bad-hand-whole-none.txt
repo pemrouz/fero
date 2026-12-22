@@ -1,0 +1,9 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, all zero
+00 00        # SHAPES 10.2 field 1 group: the group number, u16, 0; all 18 bytes zero, so group "none", a root call's
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+81           # SHAPES 10.2 field 3 outcome 1, with bit 7: taken whole, on group "none", which logs nothing; refused
+01           # SHAPES 10.2 field 5 result: null, never read: the bit is refused first
+00           # SHAPES 10.2 field 7 checks: a count of 0
+00           # SHAPES 10.2 field 6 count: 0

@@ -1,0 +1,8 @@
+= {"form":"hand-in","refused":"BadHand"}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00        # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00  # SHAPES 10.2 field 2 link: u32, 7
+03           # SHAPES 10.2 field 2 ask number: 3
+80           # SHAPES 10.2 field 3 outcome 0, with bit 7: taken whole
+01           # SHAPES 10.2 field 7 checks: a count of 1, but slice 4's A9 has drawn no kind yet; refused
+00           # SHAPES 10.2 field 6 count: 0

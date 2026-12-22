@@ -232,8 +232,13 @@ export interface Attempt {
   /** A call's path (SHAPES 7.5 field 12): its row key, then its field path. Empty for a write. */
   readonly rows: readonly Step[]
   readonly path: readonly Step[]
-  /** The key app code named, for its Ack and FeroError. */
+  /** The key app code named, for its Ack and FeroError; a batch's first item's. */
   readonly key: readonly string[]
+  /**
+   * A batch's items' keys, in its order, one `Ack` each (spec/SURFACE.md 5.8 pick 2); absent on
+   * any other attempt. A batch's FeroError names no key (7.3 item 15).
+   */
+  readonly items?: readonly (readonly string[])[]
   /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
   readonly name: AttemptName
   /** The resource's name. */

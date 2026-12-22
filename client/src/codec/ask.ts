@@ -301,8 +301,8 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // | 10 | number before | varint |
 // | 11 | stage wanted | u8: 0 in slice 1; 1 and 2 are named but not built (NotZero), past 2 BadCode (11.6) |
 // | 12 | path | a key's two lists; both empty on a write and a hint |
-// | 13 | count | varint: 1 on a write, 0 on a call and a hint (BadCount otherwise) |
-// | 14, 15 | a write's one item | as above |
+// | 13 | count | varint: 1 on a write, 2 or more on a batch, 0 on a call and a hint (BadCount otherwise) |
+// | 14, 15 | a write's one item, or a batch's writes one after another | as above |
 // | 18 | a call's method and argument | text, then a value |
 //
 // By kind, as wire reads it: a write has its one item, whose bit 6 must agree with the
@@ -313,7 +313,16 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // the count (V5-49 item 2). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
 // JavaScript numbers on any other, as a record's numbers are. Every whole number kept as a
 // JavaScript number is refused UnsafeNumber from 2^53 once every other check has passed. The
-// count is not a field here: it is 1 when the ask has an item, else 0.
+// count is not a field here: it is 1 when the ask has an item, else 0, and for a batch 1 and
+// the writes in `more`.
+//
+// **A batch** (field 13 above 1, since slice 4's batches; spec/SURFACE.md 5.8 pick 1; wire's
+// `batch`): a write ask of count 2 or more, its writes one after another, all in one partition
+// (which the leader judges). It takes one number, as one write does. It takes no mark
+// (`srchi-marks.15`): a first write with bit 6 is BadMark, a later one BadMark too, and a bare
+// mark among them BadCount; so is a count past the writes given. `item` is its first write and
+// `more` the others. A batch's writes are encoded once together (`encodeAskItems`), and every
+// copy puts a fresh head before them, with the count the body carries.
 //
 // **Resends** (`write-surface.2`; client DESIGN 2.3 step 3). A write's item and a call's method
 // and argument are checked and encoded once where they are issued, and those bytes are kept:
@@ -342,7 +351,10 @@ export type AskNumbers =
   | { mark?: false, stream: bigint, number: number, floor: number, before: number }
   | { mark: true, stream: bigint, number: bigint, floor: bigint, before: bigint }
 
-/** An ASK. `item` is a write's one item, null on a call and a hint; `call` is a call's field 18. */
+/**
+ * An ASK. `item` is a write's one item, or a batch's first, null on a call and a hint; `more` a
+ * batch's later writes, absent or empty on any other ask; `call` is a call's field 18.
+ */
 export interface Ask {
   ask: number
   kind: AskKind
@@ -357,11 +369,12 @@ export interface Ask {
   rows: Step[]
   path: Step[]
   item: AskItem | null
+  more?: AskItem[]
   call: Call | null
 }
 
 /** An ASK's head, fields 1 to 12 and 19, to put before a body encoded once: an ask but its item and call. */
-export type AskHead = Omit<Ask, 'item' | 'call'>
+export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
 
 /**
  * What follows an ASK's head, encoded once where it is issued and kept for resends
@@ -371,7 +384,7 @@ export type AskHead = Omit<Ask, 'item' | 'call'>
  * beginAsk checks again only what a head must agree with: that an item has its kind byte, and
  * that `marked` is that byte's bit 6, the bit it checks against the stream.
  */
-export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array } | { kind: 'call', bytes: Uint8Array }
+export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
 export const HAS_CHECK = 1
@@ -430,12 +443,13 @@ const putCall = (w: Writer, call: Call): void => {
 }
 
 /**
- * Puts the message's head and fields 1 to 13 and 19, the count 1 when `hasItem`, else 0, with every
- * check of those fields and each kind's checks that come before its item or call, in the
+ * Puts the message's head and fields 1 to 13 and 19, the count `items` (0 with no item), with
+ * every check of those fields and each kind's checks that come before its item or call, in the
  * read's order. Gives where the message starts, and whether a number kept as a JavaScript
  * number is 2^53 or more, for the caller to refuse once its own checks pass.
  */
-const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: boolean } => {
+const askHead = (w: Writer, a: AskHead, items: number): { at: number, wide: boolean } => {
+  const hasItem = items > 0
   const at = beginMessage(w, ASK, a.check === null ? 0 : HAS_CHECK)
   let wide = isWide(a.ask, 'ask number')
   w.varint(wide ? 0 : a.ask)
@@ -472,7 +486,7 @@ const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: b
   w.u8(checkStage(a.stage))
   putSteps(w, a.rows)
   putSteps(w, a.path)
-  w.varint(hasItem ? 1 : 0)
+  w.varint(items)
   const noPath = a.rows.length === 0 && a.path.length === 0
   switch (a.kind) {
     case 'write':
@@ -499,6 +513,21 @@ export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
   putAskItem(w, item)
   return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy() })
+}
+
+/**
+ * Encodes a batch's writes once together (field 13 above 1), for heads to come before
+ * (`write-surface.2`): two or more, none marked, as wire's `batch` reads them. Its body carries
+ * the count, which beginAsk puts.
+ */
+export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
+  if (writes.length < 2) throw new Refused('BadCount', 'a batch of fewer than two writes')
+  const w = new Writer(64 * writes.length)
+  for (const x of writes) {
+    if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
+    putAskWrite(w, x)
+  }
+  return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
 }
 
 /** Encodes a call's method and argument once (field 18), for heads to come before (`write-surface.2`). */
@@ -528,7 +557,12 @@ export const beginAsk = (w: Writer, h: AskHead, body: AskBody | null): number =>
     if (body !== null && body.kind === 'item' && (body.bytes.length === 0 || body.marked !== (((body.bytes[0] as number) & HAS_MARK) !== 0))) {
       throw new Refused('Unencodable', 'an item whose bit 6 is not its bytes\' own')
     }
-    const { at, wide } = askHead(w, h, body !== null && body.kind === 'item')
+    // A batch's body carries its count, two or more, and no mark (srchi-marks.15).
+    const items = body === null || body.kind !== 'item' ? 0 : body.count ?? 1
+    if (!(Number.isInteger(items) && items >= 0) || (body !== null && body.kind === 'item' && (items === 0 || (items > 1 && body.marked)))) {
+      throw new Refused('Unencodable', 'a body whose count is not one item, or two or more unmarked')
+    }
+    const { at, wide } = askHead(w, h, items)
     switch (h.kind) {
       case 'write':
         if (body !== null && body.kind === 'item') markAgrees(h.numbers.stream, body.marked)
@@ -558,12 +592,24 @@ export const putAskBody = (w: Writer, body: AskBody): void => w.raw(body.bytes)
 export const putAsk = (w: Writer, a: Ask): void => {
   const start = w.n
   try {
-    const { at, wide } = askHead(w, a, a.item !== null)
+    const more = a.more ?? []
+    if (more.length > 0 && a.item === null) throw new Refused('Unencodable', 'a batch with no first write')
+    const { at, wide } = askHead(w, a, a.item === null ? 0 : 1 + more.length)
     switch (a.kind) {
       case 'write': {
         const item = a.item as AskItem
         putAskItem(w, item)
         checkMark(a.numbers.stream, item)
+        // A batch's writes, as wire's `batch` reads them: no bare mark, no mark (srchi-marks.15).
+        if (more.length > 0) {
+          if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+          if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+          for (const x of more) {
+            if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+            putAskWrite(w, x.write)
+            if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+          }
+        }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
         break
       }
@@ -618,13 +664,27 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   const count = r.varintOrBig()
   const noPath = rows.length === 0 && path.length === 0
   let item: AskItem | null = null
+  const more: AskItem[] = []
   let call: Call | null = null
   switch (kind) {
     case 'write':
-      if (count !== 1 || callId === 0) throw new Refused('BadCount', count !== 1 ? 'a write\'s count other than 1' : 'a write\'s call id of 0')
+      if (count === 0 || callId === 0) throw new Refused('BadCount', count === 0 ? 'a write\'s count of 0' : 'a write\'s call id of 0')
       if (!noPath) throw new Refused('NotZero', 'a write\'s path')
       item = readAskItem(r)
       checkMark(stream, item)
+      if (count > 1) {
+        // A batch, as wire's `batch` reads it: its first item a write with no mark, then each
+        // later one a write with no mark, a bare mark BadCount, and too few BadCount.
+        if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+        if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+        for (let k = 1; k < count; k++) {
+          if (r.done()) throw new Refused('BadCount', 'a batch\'s count past its writes')
+          if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
+          const x: AskItem = { kind: 'write', write: readAskWrite(r) }
+          if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+          more.push(x)
+        }
+      }
       break
     case 'call': {
       if (count !== 0 || callId === 0) throw new Refused('BadCount', count !== 0 ? 'a call\'s count other than 0' : 'a call\'s call id of 0')
@@ -644,5 +704,5 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   if (!(ask < SAFE_END && (check === null || check.incarnation < SAFE_END) && safe(number) && safe(floor) && safe(before) && copy < SAFE_END && callId < SAFE_END && timeLeft < SAFE_END)) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  return { ask, kind, resource, check, numbers, copy, callId, timeLeft, stage, rows, path, item, call }
+  return { ask, kind, resource, check, numbers, copy, callId, timeLeft, stage, rows, path, item, ...(more.length === 0 ? {} : { more }), call }
 }

@@ -304,7 +304,8 @@ test('what slice 1 leaves out is refused where it is called, and its hint says i
   throwsCode(() => lens.at('x'), 'bad-path', /not built yet/)
   throwsCode(() => lens.changes(), 'no-such-method', /not built yet/)
   throwsCode(() => lens.past(), 'no-such-method', /not built yet/)
-  throwsCode(() => lens.batch([]), 'no-such-method', /not built yet/)
+  // batch() is the handle's (spec/SURFACE.md 5.8 pick 9): on a lens, its hint names it there.
+  throwsCode(() => lens.batch([]), 'no-such-method', /f\.batch/)
   throwsCode(() => lens.scan(), 'no-such-method', /not built yet/)
   // get's and connect's options: get() and connect() themselves are built (select.test.ts).
   const g = await fails(lens.get({ consistency: 'any' }))

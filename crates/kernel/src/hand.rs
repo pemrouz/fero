@@ -45,6 +45,22 @@
 //! sends it in the order judged, and a loss and a drop answer it
 //! `unknown`.
 //!
+//! **Taken whole** (field 3's bit 7; `writer-judging.6`, spec/SURFACE.md
+//! 5.8 pick 8): the changes are judged as one, all or none, by the
+//! judge's batch (`whole.rs`). Each change is still numbered and judged
+//! in the own stream, in order, each reading the log end with those
+//! before it. Taken, each is answered on its own at the commit. Refused,
+//! everything the changes before it did is put back and only the refused
+//! change is answered, by its refusal; the run ends the others. A drop, a
+//! loss or a late hand-in answers each change taken `unknown`, as for any
+//! handed-in write, but only the refused change of one put back. Its
+//! changes share a partition, or its first change is answered
+//! `cross-partition`; one that could never fit an empty batch has its
+//! first change answered `too-large`, whatever the open batch holds; one
+//! that does not fit what is left of a batch waits for the seal whole. It is never split, so Node's
+//! line, which rebuilds a hand-in stopped past its first change, never
+//! rebuilds one without its bit.
+//!
 //! **The run.** Its numbers rise from one hand-in to the next: a hand-in
 //! whose first number is not above the run's last is the caller's fault.
 //! Each record a hand-in logs becomes the run's newest. An outcome of 1 or
@@ -62,16 +78,17 @@
 
 use rule::rule;
 use wire::ask::{AskParts, Item, Write};
-use wire::hand::{read, Head, Outcome};
+use wire::hand::{read, Head, Outcome, Writes};
 use wire::num::len64;
 
-use crate::batch::{Fit, RECORD_MOST};
+use crate::batch::{Fit, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, Held};
-use crate::judge::{count, judged, write_most, FORBIDDEN, OP_MORE};
+use crate::judge::{count, judged, write_most, CROSS_PARTITION, FORBIDDEN, OP_MORE, TOO_LARGE};
 use crate::lead::UNKNOWN;
+use crate::streams::Side;
 
 /// The id of a slot leader's own stream, in which a handler's writes to
 /// its own group go (`stream-numbers.12`): the model's pick, which SHAPES
@@ -131,11 +148,16 @@ impl Group {
         // their bounds (an op's 8 counted on every write, since A2), and
         // only when that does not fit by the sum. One that does not fit what is left of a batch
         // that holds records waits for the seal, nothing of it judged; one
-        // that could never fit an empty batch is judged write by write.
+        // that could never fit an empty batch is judged write by write, or,
+        // taken whole, refused.
         let writes = h.writes();
-        let fit = match self.fit(len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE)) {
-            Fit::Fits => Fit::Fits,
-            _ => self.fit(writes.map(|w| write_most(&w.write)).sum()),
+        let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE);
+        let (fit, most) = match self.fit(quick) {
+            Fit::Fits => (Fit::Fits, quick),
+            _ => {
+                let most = writes.map(|w| write_most(&w.write)).sum();
+                (self.fit(most), most)
+            }
         };
         if fit == Fit::Full {
             fx.full = Some(0);
@@ -147,18 +169,29 @@ impl Group {
         let reply = run.map_or_else(|| token(&head), |i| self.calls.reply(i));
         let mut last = 0;
         let mut stopped = false;
-        for (k, w) in (0u32..).zip(h.writes()) {
-            // Past an empty batch's room, the hand-in stops before the
-            // first write that does not fit what is left of a batch that
-            // holds records, its place said; the caller seals, and hands
-            // in the writes left with the outcome.
-            if split && self.fit(write_most(&w.write)) == Fit::Full {
-                fx.full = Some(k);
-                stopped = true;
-                break;
+        if h.whole() {
+            // Taken whole: never split (`writer-judging.6`). One that could
+            // never fit an empty batch is refused `too-large` whatever the
+            // open batch holds: while the batch before waits, the cap's
+            // check says `Wait`, not `Never`, for one past any batch too
+            // (fixed at the batches' review). Read only once that check,
+            // which holds `links.4`, has found it does not fit.
+            let never = split || (fit == Fit::Wait && most > ROOM_MOST);
+            last = self.hand_whole(c, reply, run, h.writes(), never, held, fx);
+        } else {
+            for (k, w) in (0u32..).zip(h.writes()) {
+                // Past an empty batch's room, the hand-in stops before the
+                // first write that does not fit what is left of a batch
+                // that holds records, its place said; the caller seals,
+                // and hands in the writes left with the outcome.
+                if split && self.fit(write_most(&w.write)) == Fit::Full {
+                    fx.full = Some(k);
+                    stopped = true;
+                    break;
+                }
+                self.hand_write(c, reply, run, w.number, &w.write, held, fx);
+                last = w.number;
             }
-            self.hand_write(c, reply, run, w.number, &w.write, held, fx);
-            last = w.number;
         }
         let Some(i) = run else { return };
         if last != 0 {
@@ -194,6 +227,115 @@ impl Group {
         }
     }
 
+    /// A hand-in taken whole, its changes `writes` (`writer-judging.6`;
+    /// the module's "Taken whole"): judged as one, all or none, never
+    /// split. `never`: it could never fit an empty batch. Gives the last
+    /// change's number in the run.
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn hand_whole(
+        &mut self,
+        c: &mut Chunks,
+        reply: Reply,
+        run: Option<u32>,
+        writes: Writes<'_>,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> u64 {
+        let last = writes.map(|w| w.number).last().unwrap_or(0);
+        let Some(first) = { writes }.next() else { return 0 };
+        let part = first.write.change.rows().next();
+        let code = if { writes }.any(|w| w.write.change.rows().next() != part) {
+            Some(CROSS_PARTITION)
+        } else if never {
+            Some(TOO_LARGE)
+        } else {
+            None
+        };
+        if let Some(code) = code {
+            // A first send's final refusal: it rests on the log end, as a
+            // handed-in write's does, and leaves no record.
+            let (answers, stand) = (fx.count(), self.tail.stand());
+            let a = Answer { reply, copy: 0, code, version: None, current: None, skipped: false, server: None };
+            self.tail.rest(a, self.open.count, false, fx);
+            if fx.count() > answers {
+                fx.hand(answers, first.number);
+            } else {
+                self.tail.hand(stand, first.number);
+            }
+            judged(fx, Verdict::Refused(code), None, 0);
+            return last;
+        }
+        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let undo = self.undo_mark(first.write.change.slot(mask));
+        let records = self.open.count;
+        self.whole.begin(false);
+        let mut refused = None;
+        for w in writes {
+            let (answers, stand) = (fx.count(), self.tail.stand());
+            let ask = self.hand_ask(reply, run, &w.write);
+            let Item::Write(one) = ask.parts.item else { continue };
+            let at = self.hand_item(c, &ask, &one, held, fx);
+            if self.whole.fail.is_some() || at.is_none() {
+                refused = Some((w.number, ask, at, answers));
+                break;
+            }
+            self.tail.hand(stand, w.number);
+        }
+        self.whole.on = false;
+        let Some((number, ask, at, answers)) = refused else {
+            // Taken: each change's note, and its answer waits on its row.
+            for i in 0..self.whole.notes.len() {
+                let (sid, floor, kept) = self.whole.notes[i];
+                self.streams.note(sid, Side::End, floor, kept, true);
+            }
+            for t in &self.whole.taken {
+                judged(fx, t.verdict, t.stamped, t.stamped.map_or(0, wire::Version::seq));
+            }
+            if let (Some(i), true) = (run, self.open.count > records) {
+                // The batch's last record is the run's newest.
+                self.calls.logged(i, self.tail.open_mark());
+            }
+            return last;
+        };
+        // Refused: everything put back, and only the refused change is
+        // answered, by its refusal or by its stream's check.
+        self.undo_batch(c, undo);
+        let stand = self.tail.stand();
+        if let (Some(at), Some(f), Item::Write(one)) = (at, self.whole.fail, ask.parts.item) {
+            self.refuse_item(c, &ask, &one, at, f, fx);
+        }
+        if fx.count() > answers {
+            fx.hand(answers, number);
+        } else {
+            self.tail.hand(stand, number);
+        }
+        last
+    }
+
+    /// The ask of one write a hand-in's change `w` is judged as. `run`:
+    /// its call's place in the running calls, none when a late hand-in is
+    /// judged; read only with the rule off.
+    #[cfg_attr(not(feature = "switch"), allow(unused_variables))]
+    fn hand_ask<'a>(&self, reply: Reply, run: Option<u32>, w: &Write<'a>) -> Ask<'a> {
+        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        // The slot's next sequence, which the record takes if the write is
+        // taken (`batch.rs` holds the rule's site).
+        let next = self.seq.end(w.change.slot(mask)) + 1;
+        // The slot leader's own stream, numbered by the slot sequence, its
+        // floor that number. Off, the call's stream and number (the
+        // leader-path page's plant s04).
+        let own = (OWN, next, next);
+        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
+        // Only the guard the write carries. Off, not even that (the
+        // leader-path page's plant M5).
+        let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
+        let write = Write { change: w.change, guard, marked: w.marked, op: w.op, next: &[] };
+        let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
+        Ask { reply, parts }
+    }
+
     /// One change of a hand-in, numbered `number` in its run, judged at
     /// the log end as an ask of one write. `run`: its call's place in the
     /// running calls, none when a late hand-in is judged.
@@ -208,22 +350,9 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
-        // The slot's next sequence, which the record takes if the write is
-        // taken (`batch.rs` holds the rule's site).
-        let next = self.seq.end(w.change.slot(mask)) + 1;
-        // The slot leader's own stream, numbered by the slot sequence, its
-        // floor that number. Off, the call's stream and number (the
-        // leader-path page's plant s04).
-        let own = (OWN, next, next);
-        let (stream, n, floor) = rule!("stream-numbers.12", own, off = run.map_or(own, |i| self.calls.as_call(i)));
-        // Only the guard the write carries. Off, not even that (the
-        // leader-path page's plant M5).
-        let guard = rule!("writer-judging.9", w.guard, off = wire::ask::Guard::None);
-        let write = Write { change: w.change, guard, marked: w.marked, op: w.op };
-        let parts = AskParts { stream, number: n, floor, copy: 0, before: 0, count: 1, item: Item::Write(write) };
+        let ask = self.hand_ask(reply, run, w);
         let (answers, records, stand) = (fx.count(), self.open.count, self.tail.stand());
-        self.asks(c, core::slice::from_ref(&Ask { reply, parts }), true, held, fx);
+        self.asks(c, core::slice::from_ref(&ask), true, held, fx);
         if fx.count() > answers {
             // Answered at once.
             fx.hand(answers, number);

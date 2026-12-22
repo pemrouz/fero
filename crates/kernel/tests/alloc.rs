@@ -64,9 +64,9 @@ use std::fs;
 use std::path::Path;
 
 /// The files a record runs through: the door, the judge and its walk of
-/// the log end, a call's take and the calls that run, a hand-in, the open
-/// batch and the seal, the tail, the apply and the fold, the window and
-/// the take, and the tables they read and write.
+/// the log end, a call's take and the calls that run, a hand-in, a batch
+/// judged whole, the open batch and the seal, the tail, the apply and the
+/// fold, the window and the take, and the tables they read and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
@@ -75,6 +75,7 @@ const FILES: &[&str] = &[
     "calls.rs",
     "run_stream.rs",
     "hand.rs",
+    "whole.rs",
     "end.rs",
     "batch.rs",
     "tail.rs",

@@ -226,6 +226,8 @@ const askOf = (m: J): Ask => {
     numbers, copy: Number(m.copy), callId: Number(m.call_id), timeLeft: Number(m.time_left), stage: Number(m.stage),
     rows: m.rows.map(stepOf), path: m.path.map(stepOf),
     item: m.items.length === 0 ? null : itemOf(m.items[0]),
+    // A batch's later writes (since slice 4's batches).
+    ...(m.items.length > 1 ? { more: m.items.slice(1).map(itemOf) } : {}),
     call: nullOr(m.call, (c: J) => ({ method: c.method, arg: valueOf(c.arg) })),
   }
 }
@@ -234,8 +236,8 @@ const askJson = (a: Ask): J => ({
   check: nullOr(a.check, (c) => ({ name: c.name, version: String(c.version), incarnation: String(c.incarnation) })),
   stream: String(a.numbers.stream), number: String(a.numbers.number), floor: String(a.numbers.floor),
   copy: String(a.copy), call_id: String(a.callId), time_left: String(a.timeLeft), before: String(a.numbers.before), stage: String(a.stage),
-  rows: a.rows.map(stepJson), path: a.path.map(stepJson), count: a.item === null ? '0' : '1',
-  items: a.item === null ? [] : [itemJson(a.item)],
+  rows: a.rows.map(stepJson), path: a.path.map(stepJson), count: a.item === null ? '0' : String(1 + (a.more?.length ?? 0)),
+  items: a.item === null ? [] : [a.item, ...(a.more ?? [])].map(itemJson),
   call: nullOr(a.call, (c) => ({ method: c.method, arg: valueJson(c.arg) })),
 })
 

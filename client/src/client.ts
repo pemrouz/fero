@@ -28,7 +28,8 @@ import { type Parts, versionText } from './codec/version.ts'
 import { Link } from './link.ts'
 import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
-import { Ack, Handle, type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
+import { Ack, Handle, type Tally, bodyOf, carriesOp, depthOf, encodeMark, encodeWrite, ended, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
+import { acksOf, batchAtIssue, encodeItems } from './batch.ts'
 import { opAtIssue } from './op.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
@@ -93,6 +94,9 @@ export interface Resource {
 /** One handle of a resource, as each open gives one: its destroy() closes it alone (`open.6`). */
 export interface Holder { readonly res: Resource, closed: boolean }
 
+/** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
+const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
+
 /** The resource an issue names, and the handle that issued it, if one did. */
 const whose = (at: Resource | Holder): { res: Resource, holder: Holder | null } =>
   'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
@@ -118,7 +122,7 @@ interface Hint {
 }
 
 /** A write's `done` that waits for a selection here to reach its version (`subscribe.25`). */
-interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack }
+interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack | Ack[] }
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -407,7 +411,8 @@ export class Client {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
-    const o = optsOf(name, opts)
+    // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
+    const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     const guard = guardOf(name, o.cond)
     if (guard instanceof FeroError) return guard
@@ -462,6 +467,51 @@ export class Client {
     }
     const slot = slotOfStep(w.rows[0] as Step)
     return this.#issue(res, holder, 'write', given.stream, slot, given.number, marked, body, again, [], [], key.text) as Handle<Ack>
+  }
+
+  /**
+   * A batch at issue (spec/SURFACE.md 5.8 picks 1 and 9; batch.ts): its checks, then, for two
+   * items or more, one attempt of one number whose body holds every item, answered `Ack[]` in
+   * the items' order. A list of no item answers `[]` and sends nothing; a list of one goes as
+   * that one write, answered `[ack]`. A FeroError when a check at issue refuses it. `given` is a
+   * stream a caller gives with no number (a server's run stream), as a write's.
+   */
+  batch(at: Resource | Holder, writes: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack[]> | FeroError {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a batch on a destroyed handle' })
+    const stream = given?.stream ?? this.session
+    // A batch takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
+    if (stream.mark) throw new RangeError('fero: a batch goes on a stream with no mark')
+    const b = batchAtIssue(name, writes, opts)
+    if (b instanceof FeroError) return b
+    const first = b.items[0]
+    if (first === undefined) return ended<Ack[]>(name, true, [])
+    const slot = slotOfStep(first.key.rows[0] as Step)
+    const keys = b.items.map((i) => i.key.text)
+    if (b.body === null) {
+      // One item: the one write it is, its Ack the batch's one.
+      const body = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
+      if (body instanceof FeroError) return body
+      const again = (): typeof body => {
+        const e = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
+        return e instanceof FeroError ? body : e
+      }
+      return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys) as Handle<Ack[]>
+    }
+    this.tally.encodes++
+    const body = b.body
+    const items = b.items
+    const again = (): typeof body => {
+      try {
+        this.tally.encodes++
+        return encodeItems(items)
+      } catch (e) {
+        if (e instanceof Refused) return body
+        throw e
+      }
+    }
+    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys) as Handle<Ack[]>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -522,7 +572,7 @@ export class Client {
   }
 
   #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
-    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told): Handle<unknown> {
+    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told, items?: readonly (readonly string[])[]): Handle<unknown> {
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
     if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
@@ -540,6 +590,7 @@ export class Client {
     const call = ++stream.calls
     const a: Attempt = {
       kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
+      ...(items === undefined ? {} : { items }),
       name: { stream: stream.id, call },
       resource: res.name, holder, made: this.#now, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
@@ -624,7 +675,7 @@ export class Client {
   #oldLives(): void {
     for (const a of this.#open) {
       if (a.state === 'done' || a.life === a.stream.life) continue
-      this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'its stream began a new life' }), false)
+      this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its stream began a new life' }), false)
     }
   }
 
@@ -698,7 +749,7 @@ export class Client {
     if (!rule('client-sessions.5', () => true, false)) {
       for (const a of this.#open) {
         if (a.state === 'done' || a.stream !== old) continue
-        this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'its session lapsed' }), false)
+        this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its session lapsed' }), false)
       }
     }
     this.#leaseRegister()
@@ -722,7 +773,7 @@ export class Client {
     const last = h.res.handles <= 1
     for (const a of this.#open) {
       if (a.state === 'done' || !(a.holder === h || (last && a.resource === h.res.name))) continue
-      const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'destroy() while it was in flight' })
+      const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' })
       this.#end(a, false, error, true)
     }
   }
@@ -760,7 +811,7 @@ export class Client {
       this.#lease?.stop()
       for (const a of this.#open) {
         if (a.state === 'done' || a.resource !== SESSIONS) continue
-        this.#end(a, false, new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: a.key, attempt: a.name, detail: 'destroy() while it was in flight' }), true)
+        this.#end(a, false, new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' }), true)
       }
       this.#hints = []
       for (const link of this.#links.values()) {
@@ -874,7 +925,7 @@ export class Client {
       if (a.kind === 'call') {
         if (this.#now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
       } else if (!a.left && this.#now - a.made >= WRITE_MS) {
-        this.#end(a, false, refused('timeout', a.resource, { key: a.key, attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
+        this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
       }
     }
     if (this.#due()) this.#poke()
@@ -1090,6 +1141,10 @@ export class Client {
     // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
     if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
     if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
+    // A batch's done carries its list, one version an item, or a repeat's nothing (spec/SURFACE.md 5.8 pick 2).
+    const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
+    const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
+    if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
     link.asks.delete(ans.ask)
     const res = this.#resources.get(a.resource)
     // The leader this copy's group had before the answer's check is learned: a copy refused not
@@ -1111,7 +1166,9 @@ export class Client {
         else {
           const version = ans.version === null ? undefined : versionText(ans.version.epoch, ans.version.seq)
           // An op's answer carries the number it made (field 10): `ack.value` (spec/SURFACE.md 5.6 pick 12).
-          const ack = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
+          // A batch's carries a list, an entry an item: its Acks, read above; one of one item is its write's.
+          const one = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
+          const ack = acks ?? (a.items === undefined ? one : [one])
           const at = ans.version
           // Under a selection here, it waits until the selection has its version (`subscribe.25`).
           // Off, it resolves at its answer.
@@ -1175,7 +1232,7 @@ export class Client {
   /** The FeroError of an answer's refusal (`error-shape.1`). */
   #refusal(a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error {
     return fromWire(ans.code, {
-      outcome, resource: a.resource, key: a.key, attempt: a.name,
+      outcome, resource: a.resource, key: keyOf(a), attempt: a.name,
       ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
       ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
       ...(ans.reason === null ? {} : { reason: ans.reason }),
@@ -1330,7 +1387,7 @@ export class Client {
       if (a.slot === null) a.turn++
       if (a.kind !== 'call') this.#again(a, 0)
       else if (unknownIsFinal()) {
-        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: a.key, attempt: a.name, detail: 'its link was lost after a copy left' }), true)
+        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its link was lost after a copy left' }), true)
       } else this.#again(a, 0)
     }
     link.asks.clear()

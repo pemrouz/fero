@@ -7,8 +7,9 @@
 // resolves once both are answered: a server reached, the layout and the leaders learned, no
 // rows (`open.2`'s client half).
 //
-// The handle is `{ name, data, set, remove, destroy }`: `data` is the root lens (lens.ts), `set`
-// and `remove` the array forms (API 3.4). Each open gives a handle of its own, and `destroy()`
+// The handle is `{ name, data, set, remove, batch, destroy }`: `data` is the root lens (lens.ts),
+// `set` and `remove` the array forms (API 3.4), `batch` several changes to one partition, all or
+// none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
 // closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
 // `f.data.connect()` read through the lens (select.ts).
@@ -37,6 +38,8 @@ export interface Opened {
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
   /** The array form of a remove: `f.remove([k])`. */
   remove(path: readonly unknown[], opts?: unknown): Handle<Ack>
+  /** Several changes to one partition, all or none: `f.batch([{ key: [k], value }])` (batch.ts). */
+  batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
   /** Ends this handle. Gives true the first time. */
   destroy(): Promise<boolean>
 }
@@ -132,6 +135,10 @@ const handleOf = (c: Client, res: Resource): Opened => {
     data: lens(host, []),
     set: (path, value, opts) => write(path, 'set', value, opts),
     remove: (path, opts) => write(path, 'remove', undefined, opts),
+    batch: (writes, opts) => {
+      const r = c.batch(holder, writes, opts)
+      return r instanceof FeroError ? ended(name, false, r) : r
+    },
     destroy: () => {
       // Off, the writes and calls in flight are left waiting.
       rule('open.6', () => c.answerDestroyed(holder))

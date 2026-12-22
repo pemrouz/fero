@@ -112,6 +112,7 @@ use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Made, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::size;
+use crate::whole::{Fact, Fail, Taken, Undo};
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code
 /// of SHAPES 11.7 and never ships: their names are owed to the slice's
@@ -147,6 +148,10 @@ pub const GAP: u8 = 144;
 /// `too-large`: since the leader's seal at 1 MiB, a write more than any
 /// batch takes in (`links.4`; SHAPES 11.7 and question 27).
 pub const TOO_LARGE: u8 = 11;
+
+/// `cross-partition`: a batch whose writes are in two partitions or more
+/// (SHAPES 7.5 field 13; spec/SURFACE.md 5.8 pick 3).
+pub const CROSS_PARTITION: u8 = 13;
 
 /// Counts one event in the group's tally, when it is built.
 macro_rules! count {
@@ -262,6 +267,8 @@ impl Group {
                 Item::Write(w) => {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
+                    } else if ask.parts.count != 1 {
+                        self.batch(c, ask, w, own, fit == Fit::Never, held, fx);
                     } else {
                         self.judge(c, ask, w, k, own, fit == Fit::Never, held, fx);
                     }
@@ -442,12 +449,37 @@ impl Group {
         if self.behind(|| ch.rows(), &sent, own, mark, fx) {
             return;
         }
+        let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
+        self.judge_one::<false>(c, ask, w, (slot, sid, mark), found, never, held, fx);
+    }
+
+    /// The judge of one write past its stream's check, `(slot, sid, mark)`
+    /// as the check gave them, its key's hash and what a find of it gave
+    /// in `found`: an ask's one write, or with `B` an item of a batch
+    /// (`whole.rs`), whose refusal is kept, not sent, whose log-end facts
+    /// are written down before each change, and whose stream note waits
+    /// for the batch's end.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments, clippy::inline_always)]
+    fn judge_one<const B: bool>(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        (slot, sid, mark): (u16, u32, u64),
+        (h, found): (u32, Warmed),
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        let p = &ask.parts;
+        let ch = w.change;
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
         // What slice 1 leaves out by anything but a name of the path: left
         // out whatever the path names, so it changes nothing, not even the
         // mark (DESIGN 2.5, as corrected at SR2b's review).
         if left_out(p, w) {
-            leave_out(ask, mark, fx);
+            self.out::<B>(ask, mark, fx);
             return;
         }
         // `shape-rule.2` (DESIGN 2.5, V5-59), one site for its three names:
@@ -463,16 +495,15 @@ impl Group {
             return;
         }
         if names_inherited_but_proto(ch.path()) {
-            leave_out(ask, mark, fx);
+            self.out::<B>(ask, mark, fx);
             return;
         }
         let remove = ch.ty() == Type::Remove;
         let whole = ch.path().left() == 0;
         let key = KeyWords::pack(ch.rows().bytes());
-        let h = self.warm.hashes[ix(k)];
         touch!(self.tally, index, 0);
         let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
-        let end = end_of(store, h, &key, self.warm.found[ix(k)], remove);
+        let end = end_of(store, h, &key, found, remove);
         #[cfg(feature = "tally")]
         {
             if end.differs {
@@ -598,6 +629,11 @@ impl Group {
             match end.at {
                 At::Row(r) => {
                     let p = c.place_mut(r);
+                    if B {
+                        let fact =
+                            Fact::Place { row: r, end: p.end(), here: p.here_at_end(), bytes: p.bytes_pending() };
+                        self.whole.facts.push(fact);
+                    }
                     let settled = p.end() == p.applied();
                     let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
                     p.set_end(ve, here);
@@ -606,6 +642,10 @@ impl Group {
                     touch!(self.tally, places, 16);
                 }
                 At::Overlay(o) => {
+                    if B {
+                        let (end, here) = self.overlay.end(o);
+                        self.whole.facts.push(Fact::Overlay { id: o, end, here, bytes: self.overlay.bytes(o) });
+                    }
                     let bytes = may_hold(false, self.overlay.bytes(o), false, holds);
                     self.overlay.set_end(o, ve, here);
                     self.overlay.set_bytes(o, bytes);
@@ -615,6 +655,9 @@ impl Group {
                     let id = self.overlay.put(key.key(), h, ve, here);
                     self.overlay.set_bytes(id, holds);
                     self.index.put(hole, Id::Overlay(id));
+                    if B {
+                        self.whole.facts.push(Fact::Put { id, hash: h });
+                    }
                     spot = Spot::Overlay(id);
                     touch!(self.tally, overlay, 0);
                     touch!(self.tally, index, 0);
@@ -623,7 +666,12 @@ impl Group {
         }
         let at = self.tail.open_mark();
         let kept = Kept::new(p.number, DONE, false, Some(v), None, at);
-        self.streams.note(sid, Side::End, p.floor, kept, true);
+        if B {
+            self.whole.notes.push((sid, p.floor, kept));
+            self.whole.taken.push(Taken { version: v, made, verdict: Verdict::Taken(v), stamped: Some(v) });
+        } else {
+            self.streams.note(sid, Side::End, p.floor, kept, true);
+        }
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
         let kind = if remove { Kind::Remove } else { Kind::Update(holds) };
@@ -632,7 +680,229 @@ impl Group {
         if self.entered {
             self.enter(c, spot, held);
         }
-        judged(fx, Verdict::Taken(v), Some(v), p.number);
+        if !B {
+            judged(fx, Verdict::Taken(v), Some(v), p.number);
+        }
+    }
+
+    /// Leaves out `ask`, or with `B` keeps that its batch is left out.
+    fn out<const B: bool>(&mut self, ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
+        if B {
+            self.whole.refuse(Fail::LeftOut);
+        } else {
+            leave_out(ask, mark, fx);
+        }
+    }
+
+    /// A client's batch (`writer-judging.6`; spec/SURFACE.md 5.8 picks 1 to
+    /// 6): an ask of `count` writes, `w` its first, the others' bytes in
+    /// `w.next`. The stream check runs once, on the first. Its writes must
+    /// be as many as its count and none marked, else it is left out, as
+    /// slice 1 left out every ask of more than one; and in one partition,
+    /// else it is refused `cross-partition`, a final refusal. One that
+    /// could never fit an empty batch is refused `too-large` whole; `asks`
+    /// reckoned it whole, so it never splits. Then its writes are judged in
+    /// order, each as an ask of one write with the ask's numbers, each
+    /// reading the log end with those before it, and the batch is taken
+    /// whole or refused whole (`whole.rs`).
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn batch(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        never: bool,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) {
+        let p = &ask.parts;
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
+        let Some((slot, sid, mark)) = self.stream(&w.change.rows(), &sent, fx) else { return };
+        if self.behind(|| w.change.rows(), &sent, own, mark, fx) {
+            return;
+        }
+        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let first = w.change.rows().next();
+        let (mut n, mut cross, mut bad) = (1u64, false, w.marked);
+        for m in w.more() {
+            match m {
+                Ok(m) => {
+                    bad |= m.marked;
+                    cross |= m.change.rows().next() != first;
+                }
+                Err(_) => bad = true,
+            }
+            n += 1;
+        }
+        if bad || n != p.count {
+            leave_out(ask, mark, fx);
+            return;
+        }
+        if cross {
+            self.refuse(ask, w, slot, sid, &numbers, Spot::None, CROSS_PARTITION, Version::ZERO, mark, fx);
+            return;
+        }
+        if never {
+            self.too_large(ask, w, slot, sid, &numbers, Spot::None, mark, fx);
+            return;
+        }
+        let undo = self.undo_mark(slot);
+        self.whole.begin(true);
+        let mut refused = None;
+        for m in core::iter::once(Ok(*w)).chain(w.more()) {
+            let Ok(m) = m else { continue };
+            let one = Write { next: &[], ..m };
+            let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
+            let h = self.index.hash(one.change.rows().bytes());
+            let found = self.index.first(h);
+            self.judge_one::<true>(c, &a, &one, (slot, sid, mark), (h, found), false, held, fx);
+            if self.whole.fail.is_some() {
+                refused = Some(one);
+                break;
+            }
+        }
+        self.whole.on = false;
+        match (self.whole.fail, refused) {
+            (Some(f), Some(one)) => {
+                self.undo_batch(c, undo);
+                self.refuse_item(c, ask, &one, (slot, sid, mark), f, fx);
+            }
+            _ => {
+                // Taken: one note, the last write's kept answer, and one
+                // answer, on the last tail row, with each write's version
+                // and an op's result (pick 2).
+                if let Some(&(sid, floor, kept)) = self.whole.notes.last() {
+                    self.streams.note(sid, Side::End, floor, kept, true);
+                }
+                let last = self.whole.taken.last().map_or(Version::ZERO, |t| t.version);
+                let list = self.whole.make_list();
+                if self.tail.pushed() > undo.tail.pushed() {
+                    self.tail.reply_last(ask.reply, p.copy, list, fx);
+                } else {
+                    // No record (a remove of nothing with its record's rule
+                    // off): the answer rests on the log end, as alone.
+                    let a = answer(ask, DONE, Some(last), None, false);
+                    self.tail.rest(a, self.open.count, false, fx);
+                }
+                judged(fx, Verdict::Taken(last), Some(last), p.number);
+            }
+        }
+    }
+
+    /// An item of a whole hand-in (`hand.rs`), an ask of one write in the
+    /// slot leader's own stream: the stream's check, then the judge as a
+    /// batch's item. Gives what the check gave, or none when it answered.
+    pub(crate) fn hand_item(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        held: &dyn Held,
+        fx: &mut Effects,
+    ) -> Option<(u16, u32, u64)> {
+        let p = &ask.parts;
+        let ch = w.change;
+        let sent = Sent {
+            reply: ask.reply,
+            copy: p.copy,
+            stream: p.stream,
+            number: p.number,
+            floor: p.floor,
+            before: p.before,
+            call: false,
+        };
+        let (slot, sid, mark) = self.stream(&ch.rows(), &sent, fx)?;
+        if self.behind(|| ch.rows(), &sent, true, mark, fx) {
+            return None;
+        }
+        let h = self.index.hash(ch.rows().bytes());
+        let found = self.index.first(h);
+        self.judge_one::<true>(c, ask, w, (slot, sid, mark), (h, found), false, held, fx);
+        Some((slot, sid, mark))
+    }
+
+    /// Answers `ask`, whose write `w` was a batch's refused item, once the
+    /// batch is put back: by `f`, its refusal, as a final refusal of the
+    /// ask, or left out. `(slot, sid, mark)` as its stream's check gave.
+    /// The item's key is found again at the log end put back, so a
+    /// `conflict` names the row's version as it stands, never one an item
+    /// before it gave and the put back took away, and a logged refusal's
+    /// tail row names where the key sits now.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn refuse_item(
+        &mut self,
+        c: &mut Chunks,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        at: (u16, u32, u64),
+        f: Fail,
+        fx: &mut Effects,
+    ) {
+        let (slot, sid, mark) = at;
+        let p = &ask.parts;
+        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        match f {
+            Fail::LeftOut => leave_out(ask, mark, fx),
+            Fail::Refused { code } => {
+                let rows = w.change.rows().bytes();
+                let h = self.index.hash(rows);
+                let found = self.index.first(h);
+                let key = KeyWords::pack(rows);
+                let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
+                let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
+                self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+            }
+        }
+    }
+
+    /// Where the group stands before a batch's first item, in slot `slot`.
+    pub(crate) fn undo_mark(&self, slot: u16) -> Undo {
+        Undo { open: self.open.mark(), slot, seq: self.seq.end(slot), tail: self.tail.mark() }
+    }
+
+    /// Puts the group back where `u` was taken, in `u`'s slot: the batch's
+    /// records leave the open batch, the slot's sequence goes back, each
+    /// log-end fact goes back, last first, and the tail rows go
+    /// (`writer-judging.6`). Off, nothing is put back, so the items before
+    /// the refused one stay logged, their notes made (plant B1).
+    pub(crate) fn undo_batch(&mut self, c: &mut Chunks, u: Undo) {
+        if !rule!("writer-judging.6", true, off = false) {
+            for i in 0..self.whole.notes.len() {
+                let (sid, floor, kept) = self.whole.notes[i];
+                self.streams.note(sid, Side::End, floor, kept, true);
+            }
+            return;
+        }
+        self.tail.undo(u.tail, &mut self.overlay);
+        self.open.undo(u.open);
+        self.seq.set_end(u.slot, u.seq);
+        while let Some(f) = self.whole.facts.pop() {
+            match f {
+                Fact::Place { row, end, here, bytes } => {
+                    let p = c.place_mut(row);
+                    p.set_end(end, here);
+                    p.set_bytes_pending(bytes);
+                }
+                Fact::Overlay { id, end, here, bytes } => {
+                    self.overlay.set_end(id, end, here);
+                    self.overlay.set_bytes(id, bytes);
+                }
+                Fact::Put { id, hash } => {
+                    self.index.remove(hash, Id::Overlay(id));
+                    self.overlay.unput(id);
+                }
+            }
+        }
     }
 
     /// The overlay A2 timed (feature `overlay`): the write just kept at
@@ -683,7 +953,13 @@ impl Group {
             version,
             reply: None,
         };
-        self.tail.push(row, ask.reply, ask.parts.copy, made, fx);
+        // An item of a client's batch has no answer of its own: the batch's
+        // goes on its last row (`whole.rs`).
+        if self.whole.on && self.whole.quiet {
+            self.tail.push_quiet(row);
+        } else {
+            self.tail.push(row, ask.reply, ask.parts.copy, made, fx);
+        }
     }
 
     /// An ask at or below its stream's mark: its kept answer once that has
@@ -727,6 +1003,12 @@ impl Group {
         mark: u64,
         fx: &mut Effects,
     ) {
+        // An item of a batch: kept, and the batch answers it once put back
+        // (`whole.rs`).
+        if self.whole.on {
+            self.whole.refuse(Fail::Refused { code });
+            return;
+        }
         let current = (code == CONFLICT).then_some(current);
         let verdict = match current {
             Some(v) => Verdict::Conflict(v),
@@ -773,7 +1055,7 @@ impl Group {
         mark: u64,
         fx: &mut Effects,
     ) {
-        if RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
+        if !self.whole.on && RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
             self.rest(answer(ask, TOO_LARGE, None, None, false), fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
@@ -806,7 +1088,18 @@ impl Group {
             logged = true;
         });
         if !logged {
+            // An item of a client's batch: its answer is the batch's
+            // (`whole.rs`). A whole hand-in's change rests its own.
+            if self.whole.on {
+                self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped: None });
+                if self.whole.quiet {
+                    return;
+                }
+            }
             self.rest(answer(ask, DONE, Some(v), None, false), fx);
+            if self.whole.on {
+                return;
+            }
             judged(fx, Verdict::Nothing(v), None, mark);
             return;
         }
@@ -815,10 +1108,18 @@ impl Group {
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
-        self.streams.note(sid, Side::End, n.floor, kept, true);
+        if self.whole.on {
+            self.whole.notes.push((sid, n.floor, kept));
+            let stamped = Some(version_of(w.seq));
+            self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped });
+        } else {
+            self.streams.note(sid, Side::End, n.floor, kept, true);
+        }
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, slot, sid, n, Kind::Nothing, spot, w, v, None, fx);
-        judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
+        if !self.whole.on {
+            judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
+        }
     }
 
     /// A deriver's bare mark for output slot `slot` (`srchi-marks.12`; the
@@ -916,9 +1217,20 @@ fn spot_of(at: At) -> Spot {
 /// bare mark's slot.
 fn most(a: &Ask<'_>) -> u64 {
     match &a.parts.item {
+        Item::Write(w) if !w.next.is_empty() => batch_most(w),
         Item::Write(w) => write_most(w),
         Item::Mark(_) => RECORD_MOST + 2,
     }
+}
+
+/// [`most`] of a batch, `w` its first write: reckoned whole, each write as
+/// alone (spec/SURFACE.md 5.8 pick 6). A write that does not read is left
+/// out, so counts nothing. Cold, so a plain write's `most` stays small
+/// enough to sit inline in the judge's walk of a step's asks (counted at
+/// the batches' review).
+#[cold]
+fn batch_most(w: &Write<'_>) -> u64 {
+    write_most(w) + w.more().map(|m| m.map_or(0, |m| write_most(&m))).sum::<u64>()
 }
 
 /// The most bytes a write's result can add over its operand: a number is

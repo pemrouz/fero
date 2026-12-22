@@ -124,6 +124,42 @@ impl Made {
     pub(crate) fn bytes(&self) -> &[u8] {
         &self.bytes[..ix(u32::from(self.len))]
     }
+
+    /// The answer of a client's batch (spec/SURFACE.md 5.8 pick 2): its
+    /// items' list, too long to sit here, kept in the tail's lists under
+    /// `key` until its answer goes.
+    pub(crate) fn list(key: u64) -> Made {
+        let mut made = Made { len: LIST, bytes: [0; ix(NUMBER_MOST)] };
+        made.bytes[..8].copy_from_slice(&key.to_le_bytes());
+        made
+    }
+
+    /// The key of the list it names, if it names one.
+    fn list_key(&self) -> Option<u64> {
+        let mut key = [0u8; 8];
+        key.copy_from_slice(&self.bytes[..8]);
+        (self.len == LIST).then_some(u64::from_le_bytes(key))
+    }
+}
+
+/// A [`Made`]'s length that names a batch's list: no number is that long.
+const LIST: u8 = u8::MAX;
+
+/// Where the tail stood before a batch's first item (`writer-judging.6`;
+/// `whole.rs`): a refused item puts it back there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Mark {
+    rows: u32,
+    pushed: u64,
+    rests: u32,
+    made: u32,
+}
+
+impl Mark {
+    /// How many tail rows had ever been pushed when it was taken.
+    pub(crate) fn pushed(&self) -> u64 {
+        self.pushed
+    }
 }
 
 /// Some bytes of a batch: where they start and how many there are.
@@ -222,6 +258,10 @@ pub(crate) struct Tail {
     /// with its row's place in the order judged, in that order (since
     /// slice 4's A2).
     made: VecDeque<(u64, Made)>,
+    /// The lists of client batches' answers that wait, each under its key
+    /// (since slice 4's batches; [`Made::list`]), and the next key.
+    lists: Lists,
+    next_list: u64,
     /// The open batch's number: the next batch sealed takes it.
     open: u64,
     /// How many batch rows at the front have committed, and how many tail
@@ -248,7 +288,13 @@ impl Tail {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + cap(&self.batches) + cap(&self.rests) + cap(&self.spare) + cap(&self.made)
+        cap(&self.rows)
+            + cap(&self.batches)
+            + cap(&self.rests)
+            + cap(&self.spare)
+            + cap(&self.made)
+            + cap(&self.lists.bytes)
+            + cap(&self.lists.at)
     }
 
     /// How many tail rows were ever pushed: the place in the order judged
@@ -316,11 +362,65 @@ impl Tail {
             }
         } else {
             row.reply = None;
-            give(fx, row.answer(reply, copy), 0, made);
+            give(fx, row.answer(reply, copy), 0, made, &mut self.lists);
         }
         self.rows.push_back(row);
         self.pushed += 1;
         touch!(self, tail, size::<Row>());
+    }
+
+    /// Takes the tail row of a record of a client's batch (`whole.rs`),
+    /// with no answer of its own: the batch's last row takes the batch's
+    /// by [`Tail::reply_last`].
+    pub(crate) fn push_quiet(&mut self, row: Row) {
+        self.rows.push_back(row);
+        self.pushed += 1;
+        touch!(self, tail, size::<Row>());
+    }
+
+    /// The answer of a client's batch, `reply`'s of copy `copy`, on its
+    /// last tail row, with `list`, its items' versions and results
+    /// (spec/SURFACE.md 5.8 pick 2): it waits for the commit as a write's
+    /// does, or goes at once when that rule is off.
+    pub(crate) fn reply_last(&mut self, reply: Reply, copy: u64, list: &[u8], fx: &mut Effects) {
+        let key = self.next_list;
+        self.next_list += 1;
+        self.lists.put(key, list);
+        let made = Made::list(key);
+        let g = self.pushed - 1;
+        let Some(row) = self.rows.back_mut() else { panic!("kernel: a batch taken has a tail row") };
+        if rule!("writer-judging.10", true, off = false) {
+            row.reply = Some((reply, copy));
+            self.made.push_back((g, made));
+        } else {
+            give(fx, row.answer(reply, copy), 0, Some(made), &mut self.lists);
+        }
+    }
+
+    /// Where the tail stands, for [`Tail::undo`].
+    pub(crate) fn mark(&self) -> Mark {
+        let n = |len| u32::try_from(len).expect("kernel: a tail holds below 2^32 rows");
+        Mark { rows: n(self.rows.len()), pushed: self.pushed, rests: n(self.rests.len()), made: n(self.made.len()) }
+    }
+
+    /// Puts the tail back where `m` was taken, before a batch's first item
+    /// (`writer-judging.6`): the rows pushed since leave from the back,
+    /// each overlay id they named let go, and the rests and results since
+    /// go. The judge's index of the tail is made again (`shape.rs`).
+    pub(crate) fn undo(&mut self, m: Mark, overlay: &mut Overlay) {
+        self.cuts += 1;
+        for r in self.rows.drain(ix(m.rows)..) {
+            if let Spot::Overlay(o) = r.spot {
+                overlay.release(o);
+            }
+        }
+        self.pushed = m.pushed;
+        self.rests.truncate(ix(m.rests));
+        while self.made.len() > ix(m.made) {
+            if let Some((_, made)) = self.made.pop_back() {
+                forget(&mut self.lists, made);
+            }
+        }
     }
 
     /// Takes the tail row of a take record just put in the open batch
@@ -432,19 +532,19 @@ impl Tail {
     /// order judged.
     pub(crate) fn committed(&mut self, c: u64, streams: &mut Streams, fx: &mut Effects) {
         self.commit = self.commit.max(c);
-        let Tail { rows, batches, rests, made, open, done, done_rows, popped, commit, .. } = self;
+        let Tail { rows, batches, rests, made, lists, open, done, done_rows, popped, commit, .. } = self;
         let (commit, open) = (*commit, *open);
         // The rests are read in order, and those still waiting written back
         // from the front. With none, as for plain writes answered at once,
         // no row reads them.
         let resting = !rests.is_empty();
         let (mut read, mut kept) = (0, 0);
-        let mut pass = |upto: u64, fx: &mut Effects| {
+        let mut pass = |upto: u64, fx: &mut Effects, lists: &mut Lists| {
             while read < rests.len() && rests[read].after <= upto {
                 let r = rests[read];
                 read += 1;
                 if due(batches, commit, open, r.on) {
-                    give(fx, r.answer, r.hand, r.made);
+                    give(fx, r.answer, r.hand, r.made, lists);
                 } else {
                     rests[kept] = r;
                     kept += 1;
@@ -460,19 +560,19 @@ impl Tail {
             for (r, k) in rows.range_mut(from..from + ix(b.rows)).zip(*done_rows..) {
                 let g = *popped + u64::from(k);
                 if resting {
-                    pass(g, fx);
+                    pass(g, fx, lists);
                 }
                 streams.settle(r.sid, Side::End, r.number, BATCH | b.number, b.index);
                 touch!(self, streams, 8);
                 if let Some((reply, copy)) = r.reply.take() {
-                    give(fx, r.answer(reply, copy), 0, take_made(made, g));
+                    give(fx, r.answer(reply, copy), 0, take_made(made, g), lists);
                 }
                 touch!(self, tail, 0);
             }
             *done += 1;
             *done_rows += b.rows;
         }
-        pass(u64::MAX, fx);
+        pass(u64::MAX, fx, lists);
         rests.truncate(kept);
     }
 
@@ -563,6 +663,7 @@ impl Tail {
     pub(crate) fn clear(&mut self) {
         self.clear_rows();
         self.rests.clear();
+        self.lists.clear();
     }
 
     /// E5: every tail row and batch row goes, and the rests stay.
@@ -570,7 +671,9 @@ impl Tail {
         self.cuts += 1;
         self.popped = self.pushed;
         self.rows.clear();
-        self.made.clear();
+        for (_, m) in self.made.drain(..) {
+            forget(&mut self.lists, m);
+        }
         self.batches.clear();
         self.done = 0;
         self.done_rows = 0;
@@ -596,6 +699,7 @@ impl Tail {
         }
         self.made.clear();
         self.rests.clear();
+        self.lists.clear();
     }
 
     /// E8, E5: the tail row of a record folded from the log at a gain or a
@@ -638,7 +742,7 @@ impl Tail {
             Some(&b) if b.index == 0 => b,
             _ => panic!("kernel: a proposal is dropped, and no batch sealed here waits for its place in the log"),
         };
-        let Tail { rows, batches, rests, spare, made, open, done, done_rows, popped, .. } = self;
+        let Tail { rows, batches, rests, spare, made, lists, open, done, done_rows, popped, .. } = self;
         // The rows of the batches that stay come first; the rests made now
         // come after them in the order judged.
         let after = *popped + u64::from(batches.iter().map(|b| b.rows).sum::<u32>() - dropped.rows);
@@ -648,6 +752,9 @@ impl Tail {
             let n = on & !BATCH;
             if on & BATCH != 0 && n >= dropped.number {
                 gone(answer, call, hand);
+                if let Some(m) = made {
+                    forget(lists, m);
+                }
             } else {
                 // An entry's index, or the index of the batch it names: a
                 // batch gone from the tail has applied, so it is due.
@@ -705,17 +812,117 @@ impl Tail {
         }
         self.pushed = self.popped + u64::from(kept);
         while self.made.back().is_some_and(|m| m.0 >= self.pushed) {
-            self.made.pop_back();
+            if let Some((_, m)) = self.made.pop_back() {
+                forget(&mut self.lists, m);
+            }
         }
     }
 }
 
 /// Gives an answer that waited, with its number in the run when it answers
-/// a handed-in write, else 0, and with the result an op made, if any.
-fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>) {
+/// a handed-in write, else 0, and with the result an op made, if any. A
+/// plain write's answer, with none, is the inline path; the rest is cold
+/// (counted at the batches' review).
+#[inline]
+fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>, lists: &mut Lists) {
     match made {
-        Some(m) => fx.give_made(answer, hand, m.bytes()),
+        Some(m) => give_made(fx, answer, hand, m, lists),
         None => fx.give(answer, hand),
+    }
+}
+
+/// [`give`] of an answer with what its write made: an op's result, or a
+/// client batch's list, which goes with its answer and leaves the tail
+/// (spec/SURFACE.md 5.8 pick 2).
+#[cold]
+fn give_made(fx: &mut Effects, answer: Answer, hand: u64, m: Made, lists: &mut Lists) {
+    match m.list_key() {
+        Some(key) => match lists.take(key) {
+            Some((start, len)) => {
+                fx.give_made(answer, hand, &lists.bytes[ix(start)..ix(start + len)]);
+                lists.emptied();
+            }
+            None => fx.give(answer, hand),
+        },
+        None => fx.give_made(answer, hand, m.bytes()),
+    }
+}
+
+/// Lets go of the list `m` names, if it names one, whose answer will not
+/// go.
+fn forget(lists: &mut Lists, m: Made) {
+    if let Some(key) = m.list_key() {
+        if lists.take(key).is_some() {
+            lists.emptied();
+        }
+    }
+}
+
+/// The lists of client batches' answers that wait (spec/SURFACE.md 5.8
+/// pick 2), in one buffer, each by its key, its start and its length, in
+/// the order put, so by key and by start. The buffer keeps its room and
+/// holds at most twice the bytes of the lists that wait: emptied once no
+/// list waits, and packed to the front once the bytes let go pass those
+/// still held. So it stays bounded while the commit lags the judging and a
+/// list always waits, as in a pipeline (fixed at the batches' review: it
+/// was emptied only when no list waited, so it grew with every batch).
+#[derive(Debug, Default)]
+struct Lists {
+    bytes: Vec<u8>,
+    at: VecDeque<(u64, u32, u32)>,
+    /// The bytes of the lists that wait.
+    live: u32,
+}
+
+impl Lists {
+    /// Keeps `list` under `key`, a key above every key put before.
+    fn put(&mut self, key: u64, list: &[u8]) {
+        let start = u32::try_from(self.bytes.len()).expect("kernel: the batches' lists that wait are below 4 GiB");
+        let len = u32::try_from(list.len()).expect("kernel: a batch's list is below 4 GiB");
+        self.bytes.extend_from_slice(list);
+        self.at.push_back((key, start, len));
+        self.live += len;
+    }
+
+    /// The start and the length of the list under `key`, which no longer
+    /// waits. Lists go in the order put, so it is most often the first.
+    fn take(&mut self, key: u64) -> Option<(u32, u32)> {
+        let i = self.at.iter().position(|l| l.0 == key)?;
+        let (_, start, len) = self.at.remove(i)?;
+        self.live -= len;
+        Some((start, len))
+    }
+
+    /// Empties the buffer once no list waits, and packs the lists that wait
+    /// to its front, in order, once the bytes let go pass theirs. Each byte
+    /// let go is counted once before a pack, so the bytes moved are at most
+    /// those let go.
+    fn emptied(&mut self) {
+        if self.at.is_empty() {
+            self.bytes.clear();
+            self.live = 0;
+            return;
+        }
+        if len64(&self.bytes) - u64::from(self.live) <= u64::from(self.live) {
+            return;
+        }
+        let mut to = 0u32;
+        for l in &mut self.at {
+            let (start, len) = (l.1, l.2);
+            if start != to {
+                self.bytes.copy_within(ix(start)..ix(start + len), ix(to));
+                l.1 = to;
+            }
+            to += len;
+        }
+        self.bytes.truncate(ix(to));
+    }
+
+    /// Lets go of every list.
+    fn clear(&mut self) {
+        self.at.clear();
+        self.bytes.clear();
+        self.live = 0;
     }
 }
 

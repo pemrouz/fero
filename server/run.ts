@@ -29,7 +29,8 @@
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, type Tally, carriesOp, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { Ack, Handle, type Tally, carriesOp, depthOf, encodeWrite, ended, guardOf, keyAtIssue, optsOf } from '../client/src/write.ts'
+import { batchAtIssue } from '../client/src/batch.ts'
 import { opAtIssue } from '../client/src/op.ts'
 import type { Change, Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
@@ -53,6 +54,8 @@ export interface Ctx {
   readonly at: unknown
   /** The resource's root lens. */
   readonly data: unknown
+  /** Several changes to one partition, all or none, as `f.batch` (spec/SURFACE.md 5.8 pick 11). */
+  batch(writes: readonly unknown[], opts?: unknown): Handle<Ack[]>
 }
 
 /** A method's handler, as app code gives it in `methods`. */
@@ -85,8 +88,21 @@ export interface Place {
 /** Group "none"'s 16 bytes of resource id: a root call's end (SHAPES 10.2). */
 const NO_RESOURCE = new Uint8Array(16)
 
-/** A write the run made: its number in the run, its item encoded once, its handle and key. */
-interface Made { readonly number: number, readonly body: AskBody, readonly handle: Handle<Ack>, readonly key: readonly string[] }
+/**
+ * A write the run made: its number in the run, its item encoded once, its handle and key; or one
+ * change of a batch, which has its batch (`whole`) and its place there in its handle's stead.
+ */
+type Made =
+  | { readonly number: number, readonly body: AskBody, readonly handle: Handle<Ack>, readonly key: readonly string[], readonly whole: null }
+  | { readonly number: number, readonly body: AskBody, readonly key: readonly string[], readonly whole: Whole, readonly at: number }
+
+/**
+ * A handler's batch of its own group's rows (spec/SURFACE.md 5.8 pick 11): its changes go down in
+ * one hand-in of their own, taken whole. Its handle ends once each change is answered done, or at
+ * the first answer that is not done: a refusal names its item, and the kernel answers no other
+ * change of it then (pick 8); `unknown` names none, and the kernel may answer each change so.
+ */
+interface Whole { readonly handle: Handle<Ack[]>, readonly items: Made[], readonly acks: Ack[], left: number }
 
 /** How a run ended: the handler's value or throw, or a refusal the main thread made. */
 type End = { kind: 'value', value: unknown } | { kind: 'error', error: unknown } | { kind: 'refuse', code: number, reason: string }
@@ -127,6 +143,11 @@ export class Run {
   #waiting: Made[] = []
   /** Writes handed in and not yet answered, by their number. */
   readonly #sent = new Map<number, Made>()
+  /**
+   * The other changes of a batch ended `unknown` in this step: an answer to one of them is taken
+   * and ends nothing, until the step's end (`#wholeAnswered`).
+   */
+  readonly #absorb = new Set<number>()
   #end: End | null = null
   /** Whether its last entry has gone, or a loss or a close ended it: nothing more goes down. */
   #over = false
@@ -151,7 +172,7 @@ export class Run {
     const root = lens(host, [])
     // Off, ctx.at is the root (J1).
     const at = rule('methods.2', () => lens(host, path.map(String)), root)
-    const ctx: Ctx = Object.freeze({ at, data: root })
+    const ctx: Ctx = Object.freeze({ at, data: root, batch: (writes: readonly unknown[], opts?: unknown) => this.#batch(writes, opts) })
     let got: unknown
     try {
       got = handler(arg, ctx)
@@ -237,7 +258,8 @@ export class Run {
     if (this.#over || this.#end !== null) {
       return refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' })
     }
-    const o = optsOf(name, opts)
+    // A field write's ttl or while is field-ttl, as on a client (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
+    const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     const guard = guardOf(name, o.cond)
@@ -260,8 +282,47 @@ export class Run {
     const body = encodeWrite(name, key, change, guard, false, this.#tally, made?.op)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
-    this.#waiting.push({ number: this.#next++, body, handle, key: key.text })
+    this.#waiting.push({ number: this.#next++, body, handle, key: key.text, whole: null })
     return handle
+  }
+
+  /**
+   * A batch from the handler (spec/SURFACE.md 5.8 pick 11), checked at issue as a client's
+   * (client/src/batch.ts). Rows of the run's own group go down in a hand-in of their own, taken
+   * whole: each item a change with the run's next number, encoded as one write. A root call's
+   * run, or rows of the other group, send the batch as an own ask, one ask of its items (pick 1).
+   */
+  #batch(writes: unknown, opts: unknown): Handle<Ack[]> {
+    const name = this.place.name
+    if (this.#over || this.#end !== null) {
+      return ended(name, false, refused('unknown', name, { detail: 'a batch after its run ended', hint: 'Make each batch before the handler returns: this one never left.' }))
+    }
+    const b = batchAtIssue(name, writes, opts)
+    if (b instanceof FeroError) return ended(name, false, b)
+    const first = b.items[0]
+    if (first === undefined) return ended(name, true, [])
+    const group = this.place.group
+    if (group === null || this.place.groupOf(slotOfStep(first.key.rows[0] as Step)) !== group) {
+      const way = this.#ownWay()
+      if (way instanceof Error) return ended(name, false, way)
+      const h = way.client.batch(way.resource, writes, opts, { stream: way.stream })
+      if (h instanceof FeroError) return ended(name, false, h)
+      this.#asks.push(h)
+      return h
+    }
+    const bodies: AskBody[] = []
+    for (const i of b.items) {
+      const body = encodeWrite(name, i.key, i.change, i.guard, false, this.#tally, i.op)
+      if (body instanceof FeroError) return ended(name, false, body)
+      bodies.push(body)
+    }
+    const whole: Whole = { handle: new Handle<Ack[]>(name), items: [], acks: [], left: b.items.length }
+    b.items.forEach((i, at) => {
+      const m: Made = { number: this.#next++, body: bodies[at] as AskBody, key: i.key.text, whole, at }
+      whole.items.push(m)
+      this.#waiting.push(m)
+    })
+    return whole.handle
   }
 
   /**
@@ -269,20 +330,27 @@ export class Run {
    * with no write waiting, one of outcome 0 while it runs with some, and at its end one or two.
    */
   entries(): Uint8Array[] {
+    // The step's turn has ended, and with it every answer a batch ended `unknown` could still get.
+    this.#absorb.clear()
     if (this.#over) return []
     const end = this.#end
     this.#asks = this.#asks.filter((h) => !h.settled)
     // The end waits for each own ask to end (`writer-judging.10`'s half here, S7b); the writes
     // waiting go down meanwhile. Off, it goes at once (J3).
     const waits = end !== null && rule('writer-judging.10', () => this.#asks.length > 0, false)
-    if (end === null || waits) return this.#waiting.length > 0 ? [this.#hand({ kind: 'goes' }, this.#take())] : []
+    // Each batch waiting goes in a hand-in of its own, after the writes made before it (pick 11):
+    // `#wholes()` gives those hand-ins, and leaves waiting the writes after the last batch.
+    if (end === null || waits) {
+      const before = this.#wholes()
+      return this.#waiting.length > 0 ? [...before, this.#hand({ kind: 'goes' }, this.#take())] : before
+    }
     this.#over = true
     switch (end.kind) {
-      case 'refuse': return this.#refuse(end.code, end.reason)
+      case 'refuse': return [...this.#wholes(), ...this.#refuse(end.code, end.reason)]
       case 'value': {
         const v = encode(end.value)
-        if (typeof v === 'string') return this.#refuse(UNENCODABLE, `the return value: ${v}`)
-        return [this.#hand({ kind: 'ended', value: v }, this.#take())]
+        if (typeof v === 'string') return [...this.#wholes(), ...this.#refuse(UNENCODABLE, `the return value: ${v}`)]
+        return [...this.#wholes(), this.#hand({ kind: 'ended', value: v }, this.#take())]
       }
       case 'error': {
         const e = end.error
@@ -290,12 +358,13 @@ export class Run {
         // An `unknown` let through, a write's or a nested call's, is no code of the call's own:
         // the call ran, so it ends `threw` as any other throw (V5-55). Off, it ends `unknown`.
         const own = code > 0 && code !== THREW && rule('methods.10', () => code !== UNKNOWN, true)
-        if (own) return this.#refuse(code, reasonOf(e))
+        if (own) return [...this.#wholes(), ...this.#refuse(code, reasonOf(e))]
         // Any other throw: `threw`, with the writes made before it, which stay (`methods.10`).
         // Off, they are dropped, and their handles never end (J2).
         const keep = rule('methods.10', () => true, false)
+        const before = keep ? this.#wholes() : []
         const writes = this.#take()
-        return [this.#hand({ kind: 'refused', code: THREW, reason: text(reasonOf(e)) }, keep ? writes : [])]
+        return [...before, this.#hand({ kind: 'refused', code: THREW, reason: text(reasonOf(e)) }, keep ? writes : [])]
       }
     }
   }
@@ -314,12 +383,36 @@ export class Run {
     return w
   }
 
-  #hand(o: HandOutcome, writes: readonly Made[]): Uint8Array {
+  /**
+   * The writes waiting up to the last batch among them, as hand-ins in order: the plain writes
+   * between batches each in one of outcome 0, each batch in one of its own, taken whole. The plain
+   * writes after the last batch stay waiting, for the hand-in that goes after them.
+   */
+  #wholes(): Uint8Array[] {
+    const w = this.#waiting
+    let last = -1
+    for (let i = 0; i < w.length; i++) if ((w[i] as Made).whole !== null) last = i
+    if (last < 0) return []
+    this.#waiting = w.slice(last + 1)
+    const out: Uint8Array[] = []
+    let from = 0
+    for (let i = 1; i <= last + 1; i++) {
+      const a = w[from] as Made
+      if (i <= last && (w[i] as Made).whole === a.whole) continue
+      const run = w.slice(from, i)
+      // Off, a batch goes down as plain writes, each judged alone (`writer-judging.6`'s half here).
+      out.push(this.#hand({ kind: 'goes' }, run, a.whole !== null && rule('writer-judging.6', () => true, false)))
+      from = i
+    }
+    return out
+  }
+
+  #hand(o: HandOutcome, writes: readonly Made[], whole = false): Uint8Array {
     const p = this.place
     const w = new Writer(64)
     // A root call's end names group "none": 18 zero bytes (SHAPES 10.2, E3).
     const head = p.group === null ? { resource: NO_RESOURCE, group: 0 } : { resource: p.id, group: p.group }
-    putHandIn(w, { ...head, link: p.link, ask: p.ask }, o, writes.length)
+    putHandIn(w, { ...head, link: p.link, ask: p.ask }, o, writes.length, whole)
     for (const m of writes) {
       putChange(w, m.number, m.body.bytes)
       this.#sent.set(m.number, m)
@@ -329,9 +422,14 @@ export class Run {
 
   /** A kind 9 item for write `number`: its handle ends. False when the run holds no such write. */
   answered(number: number, said: Answer): boolean {
+    if (this.#absorb.delete(number)) return true
     const m = this.#sent.get(number)
     if (m === undefined) return false
     this.#sent.delete(number)
+    if (m.whole !== null) {
+      this.#wholeAnswered(m, said)
+      return true
+    }
     if (said.code === DONE) {
       const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
       // An op's answer carries the number it made (field 10), handed in or not (spec/SURFACE.md 5.6 pick 8).
@@ -347,14 +445,50 @@ export class Run {
   }
 
   /**
+   * A kind 9 item for one change of a batch taken whole (pick 8): done, its Ack waits for the
+   * others'. Refused, the batch's handle ends with it, naming its item, and the run waits for no
+   * other change of it, since the kernel answers only the refused one.
+   *
+   * `unknown` ends the handle with no key: the batch's fate is not known, and no one item is to
+   * blame. The kernel answers EACH change of a batch it took `unknown` when it drops it, loses its
+   * group, or finds the hand-in late (`writer-judging.11`, `stream-numbers.13`), but only the
+   * refused change of one it put back whose refusal waited on a batch that went so, the first
+   * change or another (`crates/kernel/tests/hand.rs`, B7). Each of those answers comes from one
+   * step of the kernel, so in one gather and one turn (spec/SHELL.md 2.15, "a turn gathers at
+   * most once"): the run takes the other changes' answers until the step's end, and owes none
+   * after it.
+   */
+  #wholeAnswered(m: Made & { whole: Whole }, said: Answer): void {
+    const w = m.whole
+    if (said.code === DONE) {
+      const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
+      w.acks[m.at] = new Ack(m.key, version, said.skipped, null, carriesOp(m.body) ? said.result : null)
+      if (--w.left === 0) w.handle.end(true, w.acks)
+      return
+    }
+    const unknown = said.code === UNKNOWN
+    for (const x of w.items) {
+      if (this.#sent.delete(x.number) && unknown) this.#absorb.add(x.number)
+    }
+    w.handle.end(false, fromWire(said.code, {
+      outcome: unknown ? 'unknown' : 'refused', resource: this.place.name, ...(unknown ? {} : { key: m.key }),
+      ...(said.current === null ? {} : { current: versionText(said.current.epoch, said.current.seq) }),
+      ...(said.reason === null ? {} : { reason: said.reason }),
+    }))
+  }
+
+  /**
    * A loss of the run's group, or a close of its resource: nothing more goes down, and each write
-   * waiting ends `unknown`, refused, since it never left. A write handed in waits for its kind 9.
+   * waiting ends `unknown`, refused, since it never left, a batch with no key. A write handed in
+   * waits for its kind 9.
    */
   lose(): void {
     if (this.#over) return
     this.#over = true
     for (const m of this.#take()) {
-      m.handle.end(false, refused('unknown', this.place.name, { key: m.key, detail: 'the call\'s server lost its group before the write left', hint: 'Call again: this write never left.' }))
+      const detail = 'the call\'s server lost its group before the write left'
+      if (m.whole === null) m.handle.end(false, refused('unknown', this.place.name, { key: m.key, detail, hint: 'Call again: this write never left.' }))
+      else m.whole.handle.end(false, refused('unknown', this.place.name, { detail, hint: 'Call again: this batch never left.' }))
     }
   }
 
@@ -365,13 +499,19 @@ export class Run {
   closed(): void {
     this.lose()
     for (const m of this.#sent.values()) {
-      m.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, key: m.key, detail: 'the resource closed before its answer' }))
+      const detail = 'the resource closed before its answer'
+      if (m.whole === null) m.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, key: m.key, detail }))
+      else m.whole.handle.end(false, fromWire(UNKNOWN, { outcome: 'unknown', resource: this.place.name, detail }))
     }
     this.#sent.clear()
+    this.#absorb.clear()
   }
 
-  /** Whether nothing more is owed: its last entry gone, or lost, and every write handed in answered. */
-  get done(): boolean { return this.#over && this.#sent.size === 0 }
+  /**
+   * Whether nothing more is owed: its last entry gone, or lost, every write handed in answered,
+   * and no answer a batch ended `unknown` could still get in this step.
+   */
+  get done(): boolean { return this.#over && this.#sent.size === 0 && this.#absorb.size === 0 }
 
   /** Whether the run's last entry has gone, or a loss ended it. */
   get over(): boolean { return this.#over }

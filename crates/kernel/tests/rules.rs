@@ -61,7 +61,8 @@
 //!
 //! - a change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
 //!   record writer in `batch.rs`. The take's files (`TAKE_FILES`: the
-//!   judge, a call's take, the open batch and the tail) name a word that
+//!   judge, a call's take, the open batch, the tail and, since A2's
+//!   batches, a batch judged whole) name a word that
 //!   copies bytes or makes a buffer to copy
 //!   them into (`COPY_WORDS`) only at the sites `COPY_SITES` lists, each
 //!   with how many times and why it makes no second copy. So a change
@@ -863,7 +864,8 @@ fn kernel_source_keeps_the_rules() {
 /// buffers of its own to read, never into the batch; its sites are listed
 /// so a new one is seen. (Until SR2b the bytes log copied a change a
 /// second time for a key with bytes; it went, DESIGN 2.5.)
-const TAKE_FILES: [&str; 7] = ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "shape.rs", "tail.rs"];
+const TAKE_FILES: [&str; 8] =
+    ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "shape.rs", "tail.rs", "whole.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -913,7 +915,7 @@ const COPY_WORDS: [&str; 36] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 41] = [
+const COPY_SITES: [(&str, &str, usize, &str); 51] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -975,7 +977,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 41] = [
     ),
     ("judge.rs", "vec", 6, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 10, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch"),
+    ("judge.rs", "push", 18, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each"),
     (
         "judge.rs",
         "put",
@@ -996,7 +998,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 41] = [
         "brought in and called: the row after an op's result, made only to measure it when it might pass 64 MiB \
          (`writer-judging.8`, since A2), into the judge's own room, never into the batch",
     ),
-    ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
+    (
+        "judge.rs",
+        "pack",
+        2,
+        "the row key packed into words on the stack, to compare: the key, not the change; since A2's batches also \
+         for a refused item's key, found again once its batch is put back",
+    ),
     ("judge.rs", "repeat", 3, "the judge's own `repeat`, for an ask at or below its mark, defined and called for a write and for a bare mark"),
     ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
     ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
@@ -1051,18 +1059,40 @@ const COPY_SITES: [(&str, &str, usize, &str); 41] = [
     (
         "tail.rs",
         "VecDeque",
-        8,
+        9,
         "the tail rows and batch rows, brought in, held, and read by two helpers; and since A2 the results ops made \
-         whose answers wait, held and taken out by two helpers (the first entry, then a search)",
+         whose answers wait, held and taken out by two helpers (the first entry, then a search); and since the \
+         batches' review the place of each list that waits, in the order put",
     ),
     (
         "tail.rs",
         "copy_from_slice",
-        1,
+        3,
         "an op's result (since A2), at most 9 bytes, kept with its answer until the commit: a number the judge made, \
-         not a change's bytes",
+         not a change's bytes; and since A2's batches the key of a batch's list written into a result's room and \
+         read out of it, 8 bytes",
     ),
-    ("tail.rs", "Vec", 3, "the rests, brought in and held, and the room a drop builds them again in"),
+    (
+        "tail.rs",
+        "Vec",
+        4,
+        "the rests, brought in and held, and the room a drop builds them again in; and since A2's batches the \
+         lists of client batches' answers that wait, in one buffer",
+    ),
+    (
+        "tail.rs",
+        "put",
+        2,
+        "since A2's batches, a client batch's answer list kept until its commit, defined and called: versions \
+         and op results the judge made, never a change",
+    ),
+    (
+        "tail.rs",
+        "extend_from_slice",
+        1,
+        "that list into the one buffer the lists that wait share, its room kept: versions and op results, never \
+         a change",
+    ),
     ("tail.rs", "vec", 1, "the path that brings `Vec` in"),
     (
         "tail.rs",
@@ -1074,9 +1104,36 @@ const COPY_SITES: [(&str, &str, usize, &str); 41] = [
          a change's bytes. Step D2 took one site out (a rest's answer at a commit goes by `Effects::give`, which is \
          not in the take's files) and put `hand`'s in. A2 took two out: an answer sent at once when its rule is off, \
          and a record's answer sent from its tail row at the commit, both now by the file's `give`, which hands an \
-         op's result on with it through `Effects`",
+         op's result on with it through `Effects`. A2's batches put one in, a list's place among those that wait, \
+         which their review took out again (`push_back`, as that place is in a `VecDeque` since)",
+    ),
+    (
+        "tail.rs",
+        "copy_within",
+        1,
+        "since the batches' review, the lists that wait packed to the front of their one buffer, in order, once \
+         the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
+         many bytes moved as were let go",
     ),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
+    ("whole.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "whole.rs",
+        "Vec",
+        6,
+        "brought in; a batch's log-end facts, stream notes and versions, kept while it is judged; its answer list, \
+         and the room of one version in it: numbers, never a change",
+    ),
+    ("whole.rs", "push", 3, "a client batch's answer list: an array's tag for it and for each item, and a bytes tag"),
+    ("whole.rs", "put_varint", 3, "brought in, and the two arrays' lengths written"),
+    ("whole.rs", "put_bytes", 2, "brought in, and an item's version written as bytes"),
+    ("whole.rs", "put_position", 2, "brought in, and an item's version made a position"),
+    (
+        "whole.rs",
+        "extend_from_slice",
+        1,
+        "an op's result the judge made, at most 9 bytes, into the list: a number, not a change's bytes",
+    ),
 ];
 
 /// Where a file of the take names a copy word other than `COPY_SITES`

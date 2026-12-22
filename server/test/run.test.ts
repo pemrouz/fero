@@ -19,7 +19,7 @@ import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/er
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import type { Ack } from '../../client/src/write.ts'
-import { layout } from '../../client/test/script.ts'
+import { layout, positionBytes } from '../../client/test/script.ts'
 import { type Answer, hasReason } from '../../client/src/codec/answer.ts'
 import { op } from '../index.ts'
 
@@ -721,4 +721,221 @@ test('a handler that lets a nested call\'s rule, invalid or schema refusal throu
 test('a handler that lets a nested call\'s empty reason through keeps it empty one level up (methods.10)', async () => {
   const ends = (await nested(() => { throw new Error('') }, null)).map(endOf)
   assert.deepEqual(ends, [[56, ''], [56, ''], [56, '']])
+})
+
+// ---- A2's S1 for batches (spec/SURFACE.md 5.8 picks 7, 8, 10 and 11) ----
+
+/** A handler's ctx.batch, as app code calls it. */
+type Batch = (writes: readonly unknown[], opts?: unknown) => PromiseLike<Ack[]>
+
+/** A turn that takes a kind 9 item for change `number` of the call `ask` on link 9, with `more` on its answer. */
+const answerChange = async (line: Script, m: Main, ask: number, number: number, c: number, more: Partial<Answer>): Promise<void> => {
+  line.takes.push(take([ANSWERS, answerItem(9, answer(ask, c, more), ask, number)]))
+  m.turn()
+  await settle()
+}
+
+test('A2\'s S1: ctx.batch goes down in a hand-in of its own, taken whole with 0 checks, after the hand-in of the writes before it; its Ack[] from the kind 9 items (5.8 picks 7, 8 and 11; writer-judging.6)', async () => {
+  await withMain(async (line, m) => {
+    let b: PromiseLike<Ack[]> | null = null
+    await open(line, m, {
+      bulk(v: number, ctx: Ctx) {
+        const at = ctx.at as Record<string, { set(v: unknown): PromiseLike<Ack> }>
+        void (ctx.at as { set(v: unknown): PromiseLike<Ack> }).set(v)
+        b = (ctx.batch as Batch)([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'n'], value: op.incr(2) }])
+        void at.z!.set(3)
+        return 'ok'
+      },
+    })
+    await call(line, m, 5, 'bulk', 7)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map(brief), [
+      ['goes', [[1, [P0], [], 7]]],
+      ['goes', [[2, [P0], ['a'], 1], [3, [P0], ['n'], 2]]],
+      [['ended', 'ok'], [[4, [P0], ['z'], 3]]],
+    ], 'the write before the batch first, then the batch alone, then the end with the write after it')
+    assert.deepEqual(hands.map((h) => h.whole), [false, true, false], 'only the batch\'s hand-in is taken whole')
+    assert.deepEqual((hands[1] as Hand).changes.map((c) => c.write.op?.kind), [undefined, 'add'])
+    await answerChange(line, m, 5, 2, DONE, { version: { epoch: 0, seq: 6 } })
+    assert.equal(await outcome(b!), 'waiting', 'the batch waits for each change\'s answer')
+    await answerChange(line, m, 5, 3, DONE, { version: { epoch: 0, seq: 7 }, result: { value: 9 } })
+    const acks = await outcome(b!) as Ack[]
+    assert.deepEqual(acks.map((a) => [a.key, a.version, a.value]), [[[P0, 'a'], versionText(0, 6), undefined], [[P0, 'n'], versionText(0, 7), 9]])
+  })
+})
+
+test('A2\'s S1: one change of a whole hand-in refused rejects the batch with that item\'s key, and the run waits for no other change\'s answer, since the kernel answers only the refused one (5.8 picks 8 and 11)', async () => {
+  await withMain(async (line, m) => {
+    let b: PromiseLike<Ack[]> | null = null
+    await open(line, m, {
+      bulk(_v: number, ctx: Ctx) {
+        b = (ctx.batch as Batch)([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2, if: { present: true } }, { key: [P0, 'c'], value: 3 }])
+        return 'ok'
+      },
+    })
+    await call(line, m, 6, 'bulk', 0)
+    const hands = finish(line, m)
+    assert.deepEqual(hands.map((h) => [brief(h), h.whole]), [
+      [['goes', [[1, [P0], ['a'], 1], [2, [P0], ['b'], 2], [3, [P0], ['c'], 3]]], true],
+      [[['ended', 'ok'], []], false],
+    ])
+    await answerChange(line, m, 6, 2, CONFLICT, { current: { epoch: 0, seq: 4 } })
+    const e = await outcome(b!)
+    assert.ok(e instanceof FeroError)
+    assert.deepEqual([e.code, e.outcome, e.key, e.current], ['conflict', 'refused', [P0, 'b'], versionText(0, 4)])
+    // The kernel answers no other change of a refused whole hand-in: the run holds none waiting,
+    // so it is over, and an answer to another of its changes is one no run holds. (An `unknown`
+    // is not so: the rows below.)
+    line.takes.push(take([ANSWERS, answerItem(9, answer(6, DONE, { version: { epoch: 0, seq: 5 } }), 6, 3)]))
+    assert.throws(() => m.turn(), /which no run of this life holds/)
+  })
+})
+
+// The review of A2's batches: the kernel answers EACH change of a whole hand-in it took `unknown`
+// when it drops the batch that holds it, loses its group, or finds the hand-in late (B7 in
+// crates/kernel/tests/hand.rs), all in one of its steps, so in one turn here. Before the fix the
+// run let go of the batch's other changes at the first `unknown`, and the second was "an answer
+// ... which no run of this life holds": the life stopped.
+
+/** Three changes of one batch, as a handler's ctx.batch makes them on P0. */
+const three = (ctx: Ctx): PromiseLike<Ack[]> =>
+  (ctx.batch as Batch)([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: op.incr(1) }, { key: [P0, 'c'], remove: true }])
+
+/** A kind 9 item `unknown` for change `number` of the call `ask` on link 9. */
+const unknownOf = (ask: number, number: number): [number, Uint8Array] => [ANSWERS, answerItem(9, answer(ask, UNKNOWN), ask, number)]
+
+test('A2\'s S1, its review: a whole hand-in\'s batch dropped before its commit, each change answered unknown in one turn, rejects unknown with no key, and the run takes every answer and then ends (writer-judging.11)', async () => {
+  await withMain(async (line, m) => {
+    let b: PromiseLike<Ack[]> | null = null
+    await open(line, m, { bulk(_v: number, ctx: Ctx) { b = three(ctx); return 'ok' } })
+    await call(line, m, 6, 'bulk', 0)
+    assert.deepEqual(finish(line, m).map((h) => h.whole), [true, false], 'the batch, then the end')
+    line.takes.push(take(unknownOf(6, 1), unknownOf(6, 2), unknownOf(6, 3)))
+    m.turn()
+    const e = await outcome(b!)
+    assert.ok(e instanceof FeroError)
+    assert.deepEqual([e.code, e.outcome, e.key], ['unknown', 'unknown', undefined], 'no item is to blame')
+    assert.deepEqual(finish(line, m), [])
+    // The run owes nothing more, so it is gone.
+    line.takes.push(take(unknownOf(6, 3)))
+    assert.throws(() => m.turn(), /answer to write 3 of the call 6 on link 9, which no run of this life holds/)
+  })
+})
+
+test('A2\'s S1, its review: a loss of the group, then each change of the batch it held answered unknown, in the order Node gathers them, ends the batch once (writer-judging.11)', async () => {
+  await withMain(async (line, m) => {
+    let b: PromiseLike<Ack[]> | null = null
+    await open(line, m, { bulk(_v: number, ctx: Ctx) { b = three(ctx); return new Promise(() => {}) } })
+    await call(line, m, 6, 'bulk', 0)
+    assert.deepEqual(finish(line, m).map((h) => h.whole), [true])
+    // A take gives the leadership events first, then the answers (Node's gather, pick 16).
+    line.takes.push(take([LEADERSHIP, leadership(0, false, 1)], unknownOf(6, 1), unknownOf(6, 2), unknownOf(6, 3)))
+    m.turn()
+    assert.equal(code(await outcome(b!)), 'unknown unknown')
+    assert.deepEqual(finish(line, m), [], 'a lost run hands nothing down')
+    line.takes.push(take(unknownOf(6, 2)))
+    assert.throws(() => m.turn(), /which no run of this life holds/)
+  })
+})
+
+test('A2\'s S1, its review: a whole hand-in that came late, each change answered unknown at once, rejects the batch while the handler runs on, and the handler\'s end still goes down (stream-numbers.13)', async () => {
+  await withMain(async (line, m) => {
+    const got: string[] = []
+    await open(line, m, {
+      async bulk(_v: number, ctx: Ctx) {
+        got.push(code(await Promise.resolve(three(ctx)).then(() => 'done', (e: unknown) => e)))
+        return 'after'
+      },
+    })
+    await call(line, m, 6, 'bulk', 0)
+    assert.deepEqual(finish(line, m).map((h) => h.whole), [true])
+    line.takes.push(take(unknownOf(6, 1)), take(unknownOf(6, 2), unknownOf(6, 3)))
+    m.turn()
+    await settle()
+    assert.deepEqual(got, ['unknown unknown'])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', 'after'], []]])
+  })
+})
+
+test('A2\'s S1, its review: a refused change put back whose refusal went unknown is the only change answered, first or not; the run owes no other past the step\'s end', async () => {
+  for (const at of [1, 2]) {
+    await withMain(async (line, m) => {
+      let b: PromiseLike<Ack[]> | null = null
+      await open(line, m, { bulk(_v: number, ctx: Ctx) { b = three(ctx); return 'ok' } })
+      await call(line, m, 6, 'bulk', 0)
+      finish(line, m)
+      line.takes.push(take(unknownOf(6, at)))
+      m.turn()
+      assert.equal(code(await outcome(b!)), 'unknown unknown', `change ${at}`)
+      assert.deepEqual(finish(line, m), [])
+      line.takes.push(take(unknownOf(6, 3)))
+      assert.throws(() => m.turn(), /which no run of this life holds/, `change ${at}: the run ended at the step's end`)
+    })
+  }
+})
+
+test('A2\'s S1: on the root, or on the other group\'s rows, ctx.batch is one own ask of count n in the run\'s stream, its Acks from the answer\'s list (5.8 pick 11)', async () => {
+  await withMain(async (line, m) => {
+    const bs: PromiseLike<Ack[]>[] = []
+    await open(line, m, {
+      bulk(_v: number, ctx: Ctx) {
+        bs.push((ctx.batch as Batch)([{ key: [P1, 'a'], value: 1 }, { key: [P1, 'b'], remove: true }]))
+        return 'ok'
+      },
+    })
+    for (const [ask, row] of [[2, []], [3, [P0]]] as const) {
+      line.takes.push(take([CALL, callItem(9, ask, 'bulk', 0, [...row], [])]))
+      m.turn()
+      await settle()
+    }
+    const first = step(line, m)
+    assert.deepEqual(first.hands.map(brief), [], 'no write of the batches goes in a hand-in')
+    await answerOwn(line, m, first.own.filter((o) => o.ask.kind === 'hint'))
+    const writes = step(line, m).own.filter((o) => o.ask.kind === 'write')
+    assert.equal(writes.length, 2, 'one ask a batch')
+    for (const o of writes) {
+      assert.deepEqual([o.ask.item, ...(o.ask.more ?? [])].map((i) => (i?.kind === 'write' ? [i.write.change.type, i.write.change.path] : null)), [['update', ['a']], ['remove', ['b']]])
+      assert.notEqual(o.ask.numbers.stream, m.client()?.session.id, 'in the run\'s own stream')
+    }
+    line.takes.push(take(...writes.map((o): [number, Uint8Array] => [ANSWERS, answerItem(0, answer(o.ask.ask, DONE, {
+      version: { epoch: 0, seq: 9 }, result: { value: [[positionBytes(0, 8)], [positionBytes(0, 9)]] },
+    }))])))
+    m.turn()
+    await settle()
+    for (const b of bs) {
+      const acks = await outcome(b) as Ack[]
+      assert.deepEqual(acks.map((a) => [a.key, a.version]), [[[P1, 'a'], versionText(0, 8)], [[P1, 'b'], versionText(0, 9)]])
+    }
+  })
+})
+
+test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a field write\'s or a field item\'s ttl or while is field-ttl; nothing goes down (5.8 picks 9 and 10; field-records.2)', async () => {
+  await withMain(async (line, m) => {
+    const got: unknown[] = []
+    await open(line, m, {
+      async bad(_v: number, ctx: Ctx) {
+        const at = ctx.at as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack> }>
+        const batch = ctx.batch as Batch
+        const all = [
+          at.a!.set(1, { ttl: 5 }),
+          at.a!.set(1, { while: 'session' }),
+          batch([{ key: [P0], value: 1 }, { key: [P0, 'a'], value: 2, ttl: 5 }]),
+          batch([{ key: [P0, 'a'], value: 1 }, { key: [P1, 'a'], value: 2 }]),
+          batch([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2 }], { from: {} }),
+          batch([{ key: [P0, 'a'] }]),
+          batch([]),
+        ]
+        for (const p of all) got.push(await Promise.resolve(p).then((v) => v, (e: unknown) => e))
+        return 'ok'
+      },
+    })
+    await call(line, m, 7, 'bad', 0)
+    assert.deepEqual(got.map((x) => (Array.isArray(x) ? x : code(x))), [
+      'field-ttl refused', 'field-ttl refused', 'field-ttl refused', 'cross-partition refused', 'bad-arg refused', 'bad-arg refused', [],
+    ])
+    assert.deepEqual((got[2] as FeroError).key, [P0, 'a'])
+    const s = step(line, m)
+    assert.deepEqual(s.hands.map(brief), [[['ended', 'ok'], []]], 'nothing but the end goes down')
+    assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])
+  })
 })

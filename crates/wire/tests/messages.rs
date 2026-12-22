@@ -1093,3 +1093,63 @@ fn a_frame_reads_back_its_messages_and_each_reads() {
     whole.extend_from_slice(&f[12..]);
     assert_ne!(crc32(&whole), crc32(&covered), "the corpus carries batches");
 }
+
+/// A batch (spec/SURFACE.md 5.8 pick 1; W1): an ask of count 2 or 3 reads
+/// its first write as the item and the others' bytes beside it, which
+/// `Write::more` walks in order and `put_item` writes back whole. A count
+/// past the writes given, a marked write and a bare mark are refused.
+#[test]
+fn a_batch_reads_each_write_and_refuses_a_mark_or_a_short_count() {
+    let lay = |count: u64, writes: &[(&str, Option<&[u8]>)], tail: &dyn Fn(&mut Vec<u8>)| {
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &ask_head(AskKind::Write, count));
+        for (row, value) in writes {
+            let ty = if value.is_some() { Type::Update } else { Type::Remove };
+            put_ask_write(&mut m, ty, &[Step::Text(row)], &[], None, *value, Guard::None);
+        }
+        tail(&mut m);
+        end_message(&mut m, at, 0).unwrap();
+        m
+    };
+    let none = |_: &mut Vec<u8>| {};
+    for n in [2u64, 3] {
+        let writes: Vec<(&str, Option<&[u8]>)> =
+            [("u1", Some(&[0x05, 0x02][..])), ("u2", None), ("u3", Some(&[0x01][..]))][..usize::try_from(n).unwrap()]
+                .to_vec();
+        let bytes = lay(n, &writes, &none);
+        assert_eq!(again(&bytes), Ok(bytes.clone()), "a batch of {n} is written back whole");
+        let msg = Reader::new(&bytes).message().unwrap();
+        let a = ask::ask(msg.flags, msg.body, &mut Keys::new()).unwrap();
+        assert_eq!(a.count, n);
+        let Some(Item::Write(first)) = a.item else { panic!("a batch's item is its first write") };
+        assert_eq!(first.change.rows().collect::<Vec<_>>(), [Step::Text("u1")]);
+        let rest: Vec<_> = first.more().map(Result::unwrap).collect();
+        assert_eq!(rest.len(), usize::try_from(n - 1).unwrap());
+        for (w, (row, value)) in rest.iter().zip(&writes[1..]) {
+            assert_eq!(w.change.rows().collect::<Vec<_>>(), [Step::Text(row)]);
+            assert_eq!(w.change.value(), *value);
+            assert!(w.next.is_empty(), "only the first write holds the others");
+        }
+        let parts: AskParts<'_> = a.parts().unwrap();
+        assert_eq!(parts.count, n);
+    }
+    // One write: no later writes.
+    let one = lay(1, &[("u1", None)], &none);
+    let msg = Reader::new(&one).message().unwrap();
+    let Some(Item::Write(w)) = ask::ask(msg.flags, msg.body, &mut Keys::new()).unwrap().item else { panic!() };
+    assert!(w.next.is_empty() && w.more().next().is_none());
+    // Count 3, two writes: short.
+    assert_eq!(again(&lay(3, &[("u1", None), ("u2", None)], &none)), Err(Refused::BadCount));
+    // A marked write and a bare mark after the first.
+    let marked =
+        |m: &mut Vec<u8>| put_ask_marked_write(m, Type::Remove, &[Step::Text("u2")], &[], None, None, Guard::None);
+    assert_eq!(again(&lay(2, &[("u1", None)], &marked)), Err(Refused::BadMark));
+    assert_eq!(again(&lay(2, &[("u1", None)], &|m: &mut Vec<u8>| put_ask_mark(m, 9))), Err(Refused::BadCount));
+    // A bare mark as the first item of a batch.
+    let mut m = Vec::new();
+    let at = begin_ask(&mut m, &ask_head(AskKind::Write, 2));
+    put_ask_mark(&mut m, 9);
+    put_ask_write(&mut m, Type::Remove, &[Step::Text("u2")], &[], None, None, Guard::None);
+    end_message(&mut m, at, 0).unwrap();
+    assert!(matches!(again(&m), Err(Refused::BadCount | Refused::BadMark)), "{:?}", again(&m));
+}
