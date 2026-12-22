@@ -376,37 +376,61 @@ export const optsOf = (resource: string, opts: unknown, field = false): { cond: 
 }
 
 /** Each `Duration` unit's milliseconds (API 3.1's `Duration`). */
-const UNITS: Readonly<Record<string, bigint>> = { ms: 1n, s: 1000n, m: 60_000n, h: 3_600_000n, d: 86_400_000n }
+const UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
 
-/** A `Duration` written as text: plain digits, maybe a point and more digits, then its unit. */
-const DURATION = /^(\d+)(?:\.(\d+))?(ms|s|m|h|d)$/
+/** A `Duration` text's unit, at its end, `ms` before `s`; its number is the text before it. */
+const UNIT = /(ms|s|m|h|d)$/
+
+/** A number's text in decimal, trimmed, as `Number()` reads one of 0 or more: digits, maybe a point, maybe an exponent. */
+const DECIMAL = /^\+?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/
 
 /** The hint of a ttl that is not a `Duration`. */
 const TTL_HINT = 'Give a ttl as milliseconds, or as text such as \'30s\', \'10m\', \'2h\' or \'7d\': more than 0 and less than 2^53 ms.'
 
 /**
+ * The milliseconds of a `Duration` text's number `t` in a unit of `per` ms, rounded up: the number
+ * as `Number()` reads it (as the type `${number}` takes it), null when that is not finite or is
+ * below 0. A decimal is read exactly from its digits once `Number()` has read it, so `'2.007s'`
+ * and `'2.007e0s'` are 2,007 ms, where a float's product gives 2,008; a hex, octal or binary whole
+ * number from `Number()`, exact below 2^53. Far from the bounds the float decides: none (0), a
+ * part of a millisecond below a half (1), or past 2^54 (past the most).
+ */
+const textMs = (t: string, per: number): number | null => {
+  const n = Number(t)
+  if (!Number.isFinite(n) || n < 0) return null
+  const ms = n * per
+  if (ms === 0) return 0
+  if (ms < 0.5) return 1
+  if (ms > 2 ** 54) return ms
+  const d = DECIMAL.exec(t.trim())
+  if (d === null) return Math.ceil(ms)
+  const frac = d[2] ?? ''
+  const scaled = BigInt(((d[1] ?? '') + frac) || '0') * BigInt(per)
+  const shift = BigInt(d[3] ?? '0') - BigInt(frac.length)
+  if (shift >= 0n) return Number(scaled * 10n ** shift)
+  const scale = 10n ** -shift
+  return Number((scaled + scale - 1n) / scale)
+}
+
+/**
  * A `Duration` (API 3.1; spec/SURFACE.md 5.13 pick 12) in whole milliseconds, rounded up: a
- * number of milliseconds, or a text of plain digits, maybe with a fraction, and one of `ms`, `s`,
- * `m`, `h` or `d`. Read exactly, so `'1.1s'` is 1,100 ms. From 1 to 2^53 − 1 ms once rounded;
- * anything else `bad-arg`, nothing sent.
+ * number of milliseconds, or a text of a number and one of `ms`, `s`, `m`, `h` or `d`, its number
+ * read as the type `Duration` takes it, by `Number()` ([`textMs`]), so `'1e3s'`, `'.5s'`, `'+1s'`,
+ * `' 1s'` and `'0x10s'` are taken. From 1 to 2^53 − 1 ms once rounded; anything else, a negative
+ * or `'NaNs'` among them, `bad-arg`, nothing sent.
  */
 export const durationOf = (resource: string, v: unknown): number | FeroError => {
-  let ms: bigint | null = null
+  let ms: number | null = null
   if (typeof v === 'number') {
-    if (Number.isFinite(v) && v > 0 && v <= TTL_MOST) ms = BigInt(Math.ceil(v))
+    if (Number.isFinite(v) && v > 0) ms = Math.ceil(v)
   } else if (typeof v === 'string') {
-    const m = DURATION.exec(v)
-    if (m !== null) {
-      const frac = m[2] ?? ''
-      const scale = 10n ** BigInt(frac.length)
-      const scaled = BigInt((m[1] as string) + frac) * (UNITS[m[3] as string] as bigint)
-      ms = (scaled + scale - 1n) / scale
-    }
+    const unit = UNIT.exec(v)
+    if (unit !== null) ms = textMs(v.slice(0, unit.index), UNITS[unit[1] as string] as number)
   }
-  if (ms === null || ms < 1n || ms > BigInt(TTL_MOST)) {
+  if (ms === null || ms < 1 || ms > TTL_MOST) {
     return refused('bad-arg', resource, { detail: `a ttl of ${typeof v === 'string' ? JSON.stringify(v.slice(0, 32)) : typeof v === 'number' ? String(v) : typeof v}`, hint: TTL_HINT })
   }
-  return Number(ms)
+  return ms
 }
 
 /**

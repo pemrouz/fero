@@ -274,7 +274,7 @@ test('C3: a batch\'s row item takes its own ttl, as a set\'s, and any item an ex
   for (const [items, code] of [
     [[{ key: [k], remove: true, ttl: 5 }, { key: [k, 'a'], value: 1 }], 'bad-arg'],
     [[{ key: [k], value: 1, ttl: 0 }, { key: [k, 'a'], value: 1 }], 'bad-arg'],
-    [[{ key: [k], value: 1, ttl: '1e3s' }], 'bad-arg'],
+    [[{ key: [k], value: 1, ttl: '-1s' }], 'bad-arg'],
     [[{ key: [k, 'a'], value: 1, ttl: '1s' }], 'field-ttl'],
     [[{ key: [k], value: 1, if: { expired: false } }], 'bad-arg'],
   ] as const) {

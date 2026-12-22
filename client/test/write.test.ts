@@ -1073,7 +1073,12 @@ test('C1: a set\'s ttl, a number of ms or a Duration\'s text, goes as field 20 i
   const k = keyIn(0)
   const data = f.data as Any
   for (const [given, ms] of [[5, 5], [1.2, 2], [0.001, 1], [2 ** 53 - 1, 2 ** 53 - 1], ['250ms', 250], ['30s', 30_000], ['10m', 600_000],
-    ['2h', 7_200_000], ['7d', 604_800_000], ['1.1s', 1100], ['2.007s', 2007], ['0.27m', 16_200], ['1.5ms', 2], ['0.0001s', 1], ['007s', 7000]] as const) {
+    ['2h', 7_200_000], ['7d', 604_800_000], ['1.1s', 1100], ['2.007s', 2007], ['0.27m', 16_200], ['1.5ms', 2], ['0.0001s', 1], ['007s', 7000],
+    // Any number the type `${number}` takes, read as Number() reads it (spec/SURFACE.md 5.13, its review's item 4): exactly for a
+    // decimal, an exponent's among them, and rounded up.
+    ['1e3s', 1_000_000], ['.5s', 500], ['+1s', 1000], [' 1s', 1000], ['0x10s', 16_000], ['1 s', 1000], ['5.s', 5000], ['\n2h', 7_200_000],
+    ['0b11m', 180_000], ['0o17ms', 15], ['+.25s', 250], ['2.007e0s', 2007], ['1E-3s', 1], ['1.0001e0s', 1001], ['1e-4s', 1], ['0.27e0m', 16_200],
+    ['9007199254.740991e6ms', 2 ** 53 - 1], ['9007199254.7409901e3s', 2 ** 53 - 1]] as const) {
     await f.set([k], { a: 1 }, { ttl: given })
     const w = lastWrite(s).write
     assert.deepEqual([w.ttl, w.change.path, w.change.value], [ms, [], { a: 1 }], `the array form, ${String(given)}`)
@@ -1093,7 +1098,10 @@ test('C1: a ttl that is not a Duration of 1 ms to 2^53 - 1, or on a field, an op
   const k = keyIn(0)
   const data = f.data as Any
   const n = s.kind('write').length
-  for (const ttl of [0, -1, '1.5x', '1e3s', 2 ** 53, '9007199254741s', '104249991.4d', '0s', '0.0ms', NaN, Infinity, '', 's', ' 1s', '1 s', '1S', '-1s', '+1s', '.5s', '5.s', null, true, {}, 1n, [5]]) {
+  // A negative and a number that is not finite are what the type cannot keep out; '1e-400s' is a number
+  // Number() reads as 0, so no ttl.
+  for (const ttl of [0, -1, '1.5x', 2 ** 53, '9007199254741s', '104249991.4d', '9007199254740.992s', '0s', '0.0ms', NaN, Infinity, '', 's', ' ms',
+    '1S', '-1s', '-0s', '-0x10s', 'Infinitys', '-Infinitys', 'NaNs', '1e999s', '1e-400s', '1_000s', '1s ', '1.5.5s', '0x1.8s', null, true, {}, 1n, [5]]) {
     const e = await fails(f.set([k], 1, { ttl }))
     assert.equal(e.code, 'bad-arg', String(ttl))
     assert.match(e.hint, /Give a ttl as milliseconds/)
