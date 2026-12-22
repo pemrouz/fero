@@ -26,6 +26,10 @@
 (* in one step by a majority of the voters; the leader sends a follower    *)
 (* what it lacks in one step; the commit is the leader's.                  *)
 (*                                                                         *)
+(* A whole-box power cut (Power) stops every machine at once; each may    *)
+(* lose the rows no flush covered and come back with its last row torn.   *)
+(* Then a row counts toward a commit only once a flush covers it (fl).    *)
+(*                                                                         *)
 (* Lines marked "@rule <id>" hold a ledger rule; "line:" names a line     *)
 (* that is part of how a rule is carried out. Fix names the changes a     *)
 (* variant turns on (README, "What the model found").                     *)
@@ -48,7 +52,13 @@ CONSTANTS
   MaxGarble,  \* REPAIRED messages damaged on the way, in all
   RB,         \* TRUE: a read-back finds a bad batch while the copy runs
   Other,      \* TRUE: other groups' rows land in the same journal
-  Track       \* TRUE: keep the reach checks' ghosts
+  Track,      \* TRUE: keep the reach checks' ghosts
+  MaxTerm,    \* the highest term an election may reach
+  MaxNet,     \* the most REPAIR and REPAIRED messages in flight after an ask
+  Power,      \* whole-box power cuts, in all (0: none)
+  Torn,       \* what a torn row has bad: a subset of {"body", "head"}
+  RotEnd      \* TRUE: a row goes bad only at the end of a stopped copy's
+              \*   journal, after a power cut, and only if a flush covered it
 
 M == 1..N
 Voters0 == 1..3
@@ -86,7 +96,10 @@ VARIABLES
   clog,      \* ghosts: the longest committed log;
   lost,      \*   a commit that does not extend it;
   ways,      \*   what happened, for the reach checks;
-  cw         \*   cw[i]: i crashed with a repaired batch not yet flushed
+  cw,        \*   cw[i]: i crashed with a repaired batch not yet flushed
+  fl,        \* fl[i]: how much of log[i] a flush covers (with Power only)
+  tear,      \* tear[i]: a power cut stopped i with rows no flush covered
+  npow       \* power cuts so far
 
 netv == <<up, gone, ndmg, ncrash, nlose, ngarble>>
 raftv == <<term, lead, log, cmt, after>>
@@ -94,7 +107,8 @@ diskv == <<db, dh, nb>>
 parv == <<mark, mf, uns, pend, done, net>>
 cfgv == <<cfg, lrn, out>>
 ghostv == <<clog, lost, ways, cw>>
-vars == <<netv, raftv, diskv, parv, cfgv, ghostv>>
+pwv == <<fl, tear, npow>>
+vars == <<netv, raftv, diskv, parv, cfgv, ghostv, pwv>>
 
 Upd(old, new) == new
 
@@ -130,7 +144,20 @@ EndBad(i) ==
   /\ log[i] # <<>>
   /\ ~after[i]
   /\ Len(log[i]) \in db[i] \cup dh[i]
-Kept(i) == IF EndBad(i) THEN Len(log[i]) - 1 ELSE Len(log[i])
+\* How much of i's log a flush covers. Only a power cut tells it from the
+\* log: with Power = 0 every row counts as flushed when it is written.
+Flushed(i) == IF Power > 0 THEN fl[i] ELSE Len(log[i])
+\* With "flushed": the bad end row lies past the flushed length's mark, so
+\* no flush covered it. It is a torn row, and journal.5's cut is safe.
+TornEnd(i) == "flushed" \in Fix /\ EndBad(i) /\ Len(log[i]) > Flushed(i)
+\* With "head": the bad end row's head reads and only its batch is bad, so
+\* boot keeps the row's index and term and marks its batch, as below the
+\* tail. A torn row past the flushed mark is still cut.
+HeadEnd(i) == "head" \in Fix /\ EndBad(i) /\ Len(log[i]) \notin dh[i] /\ ~TornEnd(i)
+Kept(i) == IF EndBad(i) /\ ~HeadEnd(i) THEN Len(log[i]) - 1 ELSE Len(log[i])
+\* With "end": boot's cut of a bad end marks the copy unsure (finding F1),
+\* but not a torn row it can tell (with "flushed"), nor a row it keeps.
+Unsure(i) == "end" \in Fix /\ EndBad(i) /\ ~HeadEnd(i) /\ ~TornEnd(i)
 Taints(i) == \E k \in dh[i] : k < Len(log[i]) \/ after[i]
 \* The batches boot finds bad below the tail.
 Below(i) == {k \in db[i] : k <= Kept(i)}
@@ -153,11 +180,19 @@ NewLog(l, f) ==
   ELSE log[f]
 NewCmt(l, f) == Max({cmt[f], Min(cmt[l], Upto(l))})
 Below0(S, c) == {k \in S : k < c}
+\* With "swap": every voter runs and has told the others its kept log's
+\* end and, if unsure, its cut point (the index of the row boot cut); c's
+\* log is as up to date as each kept log and reaches each cut point. Then
+\* an unsure copy may vote for c. (An unsure copy never stands: its own
+\* cut point lies past its log.)
+Swap(c) == "swap" \in Fix /\ \A j \in cfg : up[j] /\ UpToDate(c, j) /\ Len(log[c]) >= uns[j]
 
 \* A REPAIR names the index and the term the asker's row head holds.
 TermAt(i, k) == IF k \in 1..Len(log[i]) THEN log[i][k].t ELSE 0
 Req(f, p, k) == [ty |-> "Q", fr |-> f, to |-> p, k |-> k,
                  b |-> [t |-> TermAt(f, k), v |-> 0, ok |-> FALSE]]
+\* f's REPAIR for k to the group's other copies, but those stopped for good.
+Asks(f, k) == {Req(f, p, k) : p \in {q \in (cfg \cup lrn) \ {f} : ~gone[q]}}
 Rep(p, f, k, b) == [ty |-> "A", fr |-> p, to |-> f, k |-> k, b |-> b]
 Note(w) == IF Track THEN ways \cup {w} ELSE ways
 
@@ -173,6 +208,7 @@ Restart(i) ==
   /\ ~gone[i]                                                   \* env
   /\ i \in Back                                                 \* env
   /\ ~Taints(i)                                                 \* env
+  /\ ~tear[i]                                                   \* env
   /\ up' = [up EXCEPT ![i] = TRUE]                              \* env
   /\ log' = [log EXCEPT ![i] = SubSeq(@, 1, Kept(i))]           \* env
   /\ db' = [db EXCEPT ![i] = {k \in @ : k <= Kept(i)}]          \* env
@@ -181,12 +217,13 @@ Restart(i) ==
   /\ nb' = [nb EXCEPT ![i] = Below(i)]                          \* env
   /\ mark' = [mark EXCEPT ![i] = BootMarks(i)]                 \* @rule disk-incarnation.1
   /\ mf' = [mf EXCEPT ![i] = Below(i) \cup {k \in @ : k <= Kept(i)}]           \* @rule disk-incarnation.1 bad-file
-  /\ uns' = [uns EXCEPT ![i] = IF "end" \in Fix /\ EndBad(i) THEN Len(log[i]) ELSE @]   \* @rule line:end-mark
-  /\ ways' = IF Track /\ EndBad(i) THEN ways \cup {"cut"}       \* env
+  /\ uns' = [uns EXCEPT ![i] = IF Unsure(i) THEN Len(log[i]) ELSE @]   \* @rule line:end-mark
+  /\ fl' = [fl EXCEPT ![i] = IF Power > 0 THEN Kept(i) ELSE @]  \* env
+  /\ ways' = IF Track /\ EndBad(i) /\ ~HeadEnd(i) THEN ways \cup {"cut"} \cup (IF Len(log[i]) > Flushed(i) THEN {"torn"} ELSE {})   \* env
              ELSE IF Track /\ cw[i] /\ BootMarks(i) # {} THEN ways \cup {"crashkept"}
              ELSE ways
   /\ UNCHANGED <<gone, ndmg, ncrash, nlose, ngarble, term, lead, cmt, pend, done, net,
-                 cfgv, clog, lost, cw>>
+                 cfgv, clog, lost, cw, tear, npow>>
 
 \* disk-incarnation.1: a read-back that finds a bad batch while the copy
 \* runs marks it, in the bad file too. When a read-back comes is the
@@ -199,7 +236,7 @@ ReadBack(i, k) ==
   /\ nb' = [nb EXCEPT ![i] = @ \cup {k}]                        \* env
   /\ mark' = [mark EXCEPT ![i] = @ \cup {k}]                    \* @rule disk-incarnation.1 read-back
   /\ mf' = [mf EXCEPT ![i] = @ \cup {k}]                        \* @rule disk-incarnation.1 read-back-file
-  /\ UNCHANGED <<netv, raftv, db, dh, uns, pend, done, net, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, raftv, db, dh, uns, pend, done, net, cfgv, ghostv, pwv>>
 
 \* With "step": a leader that holds a bad batch steps down.
 Resign(l) ==
@@ -207,14 +244,18 @@ Resign(l) ==
   /\ lead[l]                                                    \* env
   /\ mark[l] # {}                                               \* @rule line:step-down
   /\ lead' = [lead EXCEPT ![l] = FALSE]                         \* @rule line:step-down
-  /\ UNCHANGED <<netv, term, log, cmt, after, diskv, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, term, log, cmt, after, diskv, parv, cfgv, ghostv, pwv>>
 
 \* Raft's election, in one step: c stands and the voters Q, a majority, vote
 \* for it at a new term. par-repair.1 and .2: a copy with a bad batch grants
 \* no vote and does not stand. With "end": nor does a copy whose boot cut a
-\* bad end, until a leader's append covers it.
+\* bad end, until a leader's append covers it. MaxTerm is the world's bound
+\* on terms. The power cut's variants: with "head" a copy with a bad batch
+\* votes by its rows' heads; with "swap" an unsure copy votes as Swap
+\* says.
 Elect(c, Q) ==
   /\ ~HasLeader                                                 \* env
+  /\ NewTerm <= MaxTerm                                         \* env
   /\ c \in cfg                                                  \* env
   /\ c \in Q                                                    \* env
   /\ Q \subseteq cfg                                            \* env
@@ -223,13 +264,13 @@ Elect(c, Q) ==
   /\ \A q \in Q : UpToDate(c, q)                                \* env
   /\ mark[c] = {}                                               \* @rule par-repair.2
   /\ uns[c] = 0                                                 \* @rule line:end-nostand
-  /\ \A q \in Q \ {c} : mark[q] = {}                            \* @rule par-repair.1
-  /\ \A q \in Q \ {c} : uns[q] = 0                              \* @rule line:end-novote
+  /\ \A q \in Q \ {c} : mark[q] = {} \/ "head" \in Fix          \* @rule par-repair.1
+  /\ \A q \in Q \ {c} : uns[q] = 0 \/ Swap(c)                    \* @rule line:end-novote
   /\ term' = [i \in M |-> IF i \in Hears THEN NewTerm ELSE term[i]]              \* env
   /\ lead' = [i \in M |-> i = c]                                \* env
   /\ log' = [log EXCEPT ![c] = Append(@, [t |-> NewTerm, v |-> 0])]              \* env
   /\ after' = [i \in M |-> IF i = c THEN FALSE ELSE IF i \in Hears THEN TRUE ELSE after[i]]   \* env
-  /\ UNCHANGED <<netv, cmt, diskv, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, cmt, diskv, parv, cfgv, ghostv, pwv>>
 
 \* Raft's append, in one step: leader l sends follower f what it lacks. f
 \* keeps what matches by term and takes the rest; a row that replaces an
@@ -254,18 +295,21 @@ Send(l, f) ==
   /\ mark' = [mark EXCEPT ![f] = Below0(@, Cut(l, f))]          \* @rule line:cut-clears
   /\ mf' = [mf EXCEPT ![f] = Below0(@, Cut(l, f))]              \* @rule line:cut-clears file
   /\ uns' = [uns EXCEPT ![f] = IF Upto(l) = Len(log[l]) THEN 0 ELSE @]   \* @rule line:end-clears
-  /\ UNCHANGED <<netv, lead, net, cfgv, ghostv>>
+  /\ fl' = [fl EXCEPT ![f] = IF Power > 0 THEN Min(@, Cut(l, f) - 1) ELSE @]   \* env
+  /\ UNCHANGED <<netv, lead, net, cfgv, ghostv, tear, npow>>
 
 \* The copy asks its peers for a batch it holds marked bad (REPAIR): the
 \* group's other copies, voters and learner, but those stopped for good;
 \* and again once none of those asks is on its way. A peer answers when it
-\* can, so an ask may wait there.
+\* can, so an ask may wait there. MaxNet is the world's bound on messages
+\* in flight.
 Ask(f, k) ==
   /\ up[f]                                                      \* env
   /\ k \in mark[f]                                              \* @rule line:ask
   /\ ~\E m \in net : m.ty = "Q" /\ m.fr = f /\ m.k = k           \* env
-  /\ net' = net \cup {Req(f, p, k) : p \in {q \in (cfg \cup lrn) \ {f} : ~gone[q]}}   \* @rule line:ask
-  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
+  /\ Cardinality(net \cup Asks(f, k)) <= MaxNet                 \* env
+  /\ net' = net \cup Asks(f, k)                                 \* @rule line:ask
+  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv, pwv>>
 
 \* par-repair.3 and .4: a peer answers (REPAIRED) only for a batch its
 \* commit covers, and only from its own copy when that is not marked bad.
@@ -280,7 +324,7 @@ Answer(p, m) ==
   /\ cmt[p] >= m.k \/ ("known" \in Fix /\ log[p][m.k].t = m.b.t)  \* @rule par-repair.3
   /\ m.k \notin mark[p]                                         \* @rule par-repair.4
   /\ net' = (net \ {m}) \cup {Rep(p, m.fr, m.k, Serve(p, m.k))} \* @rule line:answer
-  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv, pwv>>
 
 \* par-repair.5: the copy keeps a REPAIRED for a batch it holds marked bad
 \* only if the batch's checksum passes; it writes the batch (the flush
@@ -300,7 +344,7 @@ Keep(f, m) ==
   /\ ways' = IF ~Track THEN ways                                \* env
              ELSE IF m.fr \notin cfg \/ m.fr \in lrn THEN ways \cup {"across", "outside"}
              ELSE IF out # 0 THEN ways \cup {"across"} ELSE ways
-  /\ UNCHANGED <<netv, raftv, db, dh, mark, mf, uns, net, cfgv, clog, lost, cw>>
+  /\ UNCHANGED <<netv, raftv, db, dh, mark, mf, uns, net, cfgv, clog, lost, cw, pwv>>
 
 \* par-repair.6: the mark clears only once a good batch was kept and its
 \* write is flushed; the bad file is written again, flushed.
@@ -313,7 +357,7 @@ Clear(f, k) ==
   /\ mf' = [mf EXCEPT ![f] = @ \ {k}]                           \* @rule par-repair.6 bad-file
   /\ done' = [done EXCEPT ![f] = @ \ {k}]                       \* env
   /\ ways' = Note("repair")                                     \* env
-  /\ UNCHANGED <<netv, raftv, diskv, uns, pend, net, cfgv, clog, lost, cw>>
+  /\ UNCHANGED <<netv, raftv, diskv, uns, pend, net, cfgv, clog, lost, cw, pwv>>
 
 \* MUTATE-END
 
@@ -326,17 +370,18 @@ Clear(f, k) ==
 Agree(a, b) == \A x \in 1..Min(Len(a), Len(b)) : a[x] = b[x]
 
 \* Raft's commit: the leader commits n once a majority of the voters hold
-\* an entry of its term there (counted on their logs as they are).
+\* an entry of its term there, a flush covering it (counted on their logs
+\* as they are).
 Commit(l, n) ==
   /\ lead[l] /\ up[l]
   /\ n \in cmt[l] + 1 .. Len(log[l])
   /\ log[l][n].t = term[l]
-  /\ Maj({j \in M : Len(log[j]) >= n /\ log[j][n].t = term[l]})
+  /\ Maj({j \in M : Flushed(j) >= n /\ log[j][n].t = term[l]})
   /\ cmt' = [cmt EXCEPT ![l] = n]
   /\ after' = [after EXCEPT ![l] = TRUE]
   /\ clog' = IF n > Len(clog) THEN SubSeq(log[l], 1, n) ELSE clog
   /\ lost' = (lost \/ ~Agree(clog, SubSeq(log[l], 1, n)))
-  /\ UNCHANGED <<netv, term, lead, log, diskv, parv, cfgv, ways, cw>>
+  /\ UNCHANGED <<netv, term, lead, log, diskv, parv, cfgv, ways, cw, pwv>>
 
 \* The client sends each batch until it is committed; a leader takes it.
 Write(l, v) ==
@@ -346,7 +391,7 @@ Write(l, v) ==
   /\ ~\E x \in 1..Len(clog) : clog[x].v = v
   /\ log' = [log EXCEPT ![l] = Append(@, [t |-> term[l], v |-> v])]
   /\ after' = [after EXCEPT ![l] = FALSE]
-  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, cfgv, ghostv, pwv>>
 
 \* Check quorum: a leader that does not hear a majority of the voters steps
 \* down.
@@ -354,7 +399,7 @@ StepDown(l) ==
   /\ lead[l]
   /\ ~Maj({j \in M : up[j]})
   /\ lead' = [lead EXCEPT ![l] = FALSE]
-  /\ UNCHANGED <<netv, term, log, cmt, after, diskv, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, term, log, cmt, after, diskv, parv, cfgv, ghostv, pwv>>
 
 \* io flushes a repaired batch: it is on disk, a row after the copy's last
 \* entry row (one journal a process). Where boot then reads it in place of
@@ -368,7 +413,16 @@ Flush(f, p) ==
   /\ dh' = [dh EXCEPT ![f] = @ \ {p[1]}]
   /\ pend' = [pend EXCEPT ![f] = @ \ {p}]
   /\ after' = [after EXCEPT ![f] = TRUE]
-  /\ UNCHANGED <<netv, term, lead, cmt, nb, mark, mf, uns, done, net, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, nb, mark, mf, uns, done, net, cfgv, ghostv, pwv>>
+
+\* io flushes the journal (with Power): a flush covers every row i wrote.
+\* Raft counts a row toward a commit only then (Commit).
+LogSync(i) ==
+  /\ Power > 0
+  /\ up[i]
+  /\ fl[i] < Len(log[i])
+  /\ fl' = [fl EXCEPT ![i] = Len(log[i])]
+  /\ UNCHANGED <<netv, raftv, diskv, parv, cfgv, ghostv, tear, npow>>
 
 \* A REPAIRED the copy will not keep: its checksum fails, or it is for a
 \* batch the copy no longer holds marked bad (a late or doubled answer).
@@ -383,7 +437,7 @@ Drop(f, m) ==
              ELSE IF ~m.b.ok THEN ways \cup {"checksum"}
              ELSE IF m.k \notin mark[f] THEN ways \cup {"ignored"}
              ELSE ways \cup {"term"}
-  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, clog, lost, cw>>
+  /\ UNCHANGED <<netv, raftv, diskv, mark, mf, uns, pend, done, cfgv, clog, lost, cw, pwv>>
 
 \* Healing (2.5), one change at a time, by the leader: a voter it cannot
 \* reach is replaced by the spare: the spare is added as a learner, which a
@@ -405,7 +459,7 @@ AddL(l, v) ==
   /\ up[Spare] /\ ~gone[Spare]
   /\ lrn' = {Spare}
   /\ out' = v
-  /\ UNCHANGED <<netv, raftv, diskv, parv, cfg, ghostv>>
+  /\ UNCHANGED <<netv, raftv, diskv, parv, cfg, ghostv, pwv>>
 Promote(l) ==
   /\ lead[l] /\ up[l]
   /\ Spare \in lrn
@@ -415,7 +469,7 @@ Promote(l) ==
   /\ CfgEntry(l)
   /\ cfg' = cfg \cup {Spare}
   /\ lrn' = {}
-  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, out, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, out, ghostv, pwv>>
 Remove(l) ==
   /\ lead[l] /\ up[l]
   /\ Spare \in cfg
@@ -424,21 +478,23 @@ Remove(l) ==
   /\ Settled(l)
   /\ CfgEntry(l)
   /\ cfg' = cfg \ {out}
-  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, lrn, out, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, cmt, diskv, parv, lrn, out, ghostv, pwv>>
 
 \* Boot finds a row whose head does not read, with a row after it: the
 \* group is tainted and the process stops, for good (journal.16; HEAL 2.12,
 \* "What it does not close").
 Stop(i) ==
-  /\ ~up[i] /\ ~gone[i]
+  /\ ~up[i] /\ ~gone[i] /\ ~tear[i]
   /\ Taints(i)
   /\ gone' = [gone EXCEPT ![i] = TRUE]
   /\ ways' = Note("taint")
-  /\ UNCHANGED <<up, ndmg, ncrash, nlose, ngarble, raftv, diskv, parv, cfgv, clog, lost, cw>>
+  /\ UNCHANGED <<up, ndmg, ncrash, nlose, ngarble, raftv, diskv, parv, cfgv, clog, lost, cw, pwv>>
 
-\* The world: a crash (the disk stays; what memory held goes); a row going
-\* bad on disk; another group's row landing in the journal; a message lost,
-\* or a REPAIRED damaged on the way (it may still come whole as well).
+\* The world: a crash (the disk stays; what memory held goes; rows no flush
+\* covered stay too, in the machine's page cache); a whole-box power cut; a
+\* row going bad on disk; another group's row landing in the journal; a
+\* message lost, or a REPAIRED damaged on the way (it may still come whole
+\* as well).
 Crash(i) ==
   /\ i \in CrashSet /\ up[i] /\ ncrash < MaxCrash
   /\ up' = [up EXCEPT ![i] = FALSE]
@@ -450,8 +506,49 @@ Crash(i) ==
   /\ done' = [done EXCEPT ![i] = {}]
   /\ cw' = [cw EXCEPT ![i] = Track /\ pend[i] # {}]
   /\ UNCHANGED <<gone, ndmg, nlose, ngarble, term, log, cmt, after, db, dh, mf, uns, net,
-                 cfgv, clog, lost, ways>>
+                 cfgv, clog, lost, ways, pwv>>
 
+\* A whole-box power cut: every machine stops at once (a one-box project,
+\* as the first example runs). What memory held goes, and so do messages
+\* on their way. A copy whose journal holds rows no flush covered is torn
+\* next (Tear), before it may boot.
+PowerCut ==
+  /\ npow < Power
+  /\ \E i \in M : up[i]
+  /\ up' = [i \in M |-> FALSE]
+  /\ lead' = [i \in M |-> FALSE]
+  /\ nb' = [i \in M |-> {}]
+  /\ mark' = [i \in M |-> {}]
+  /\ pend' = [i \in M |-> {}]
+  /\ done' = [i \in M |-> {}]
+  /\ net' = {}
+  /\ tear' = [i \in M |-> ~gone[i] /\ fl[i] < Len(log[i])]
+  /\ npow' = npow + 1
+  /\ cw' = [i \in M |-> Track /\ pend[i] # {}]
+  /\ UNCHANGED <<gone, ndmg, ncrash, nlose, ngarble, term, log, cmt, after, db, dh, fl, mf, uns,
+                 cfgv, clog, lost, ways>>
+\* What i's disk kept of the rows no flush covered: the first n rows of its
+\* log stay whole (at least those a flush covered); the rest are gone, but
+\* the row after the n-th may be left torn, its batch or its head bad
+\* (Torn). A commit row past what stayed is gone too. Hard state rows
+\* (term and vote) are flushed before any message that relies on them, so
+\* they stay.
+Tear(i, n, kind) ==
+  /\ tear[i]
+  /\ n \in fl[i]..Len(log[i])
+  /\ kind \in {"none"} \cup Torn
+  /\ kind # "none" => n < Len(log[i])
+  /\ kind = "body" => log[i][n + 1].v # 0
+  /\ log' = [log EXCEPT ![i] = SubSeq(@, 1, IF kind = "none" THEN n ELSE n + 1)]
+  /\ db' = [db EXCEPT ![i] = {k \in @ : k <= n} \cup (IF kind = "body" THEN {n + 1} ELSE {})]
+  /\ dh' = [dh EXCEPT ![i] = {k \in @ : k <= n} \cup (IF kind = "head" THEN {n + 1} ELSE {})]
+  /\ after' = [after EXCEPT ![i] = IF kind = "none" /\ n = Len(log[i]) THEN @ ELSE FALSE]
+  /\ cmt' = [cmt EXCEPT ![i] = Min(@, n)]
+  /\ tear' = [tear EXCEPT ![i] = FALSE]
+  /\ UNCHANGED <<netv, term, lead, nb, parv, cfgv, ghostv, fl, npow>>
+
+\* A row a flush covered goes bad (bit rot). With RotEnd, only the last row
+\* of a stopped copy's journal, after a power cut.
 Rot(i, k, kind) ==
   /\ i \in DmgOn /\ ~gone[i] /\ ndmg < MaxDmg
   /\ kind \in Kinds
@@ -460,27 +557,28 @@ Rot(i, k, kind) ==
   /\ kind = "body" => log[i][k].v # 0
   /\ ~SameRow => \A j \in M : k \notin db[j] \cup dh[j]
   /\ SameRow /\ ndmg > 0 => \E j \in M \ {i} : k \in db[j] \cup dh[j]
+  /\ RotEnd => (~up[i] /\ npow > 0 /\ ~tear[i] /\ k = Len(log[i]) /\ ~after[i] /\ k <= Flushed(i))
   /\ db' = IF kind = "body" THEN [db EXCEPT ![i] = @ \cup {k}] ELSE db
   /\ dh' = IF kind = "head" THEN [dh EXCEPT ![i] = @ \cup {k}] ELSE dh
   /\ ndmg' = ndmg + 1
-  /\ UNCHANGED <<up, gone, ncrash, nlose, ngarble, raftv, nb, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<up, gone, ncrash, nlose, ngarble, raftv, nb, parv, cfgv, ghostv, pwv>>
 
 OtherRow(i) ==
   /\ Other /\ up[i] /\ ~after[i]
   /\ after' = [after EXCEPT ![i] = TRUE]
-  /\ UNCHANGED <<netv, term, lead, log, cmt, diskv, parv, cfgv, ghostv>>
+  /\ UNCHANGED <<netv, term, lead, log, cmt, diskv, parv, cfgv, ghostv, pwv>>
 
 Lose(m) ==
   /\ m \in net /\ nlose < MaxLose
   /\ net' = net \ {m}
   /\ nlose' = nlose + 1
-  /\ UNCHANGED <<up, gone, ndmg, ncrash, ngarble, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
+  /\ UNCHANGED <<up, gone, ndmg, ncrash, ngarble, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv, pwv>>
 
 Garble(m) ==
   /\ m \in net /\ m.ty = "A" /\ m.b.ok /\ ngarble < MaxGarble
   /\ net' = net \cup {[m EXCEPT !.b.ok = FALSE]}
   /\ ngarble' = ngarble + 1
-  /\ UNCHANGED <<up, gone, ndmg, ncrash, nlose, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv>>
+  /\ UNCHANGED <<up, gone, ndmg, ncrash, nlose, raftv, diskv, mark, mf, uns, pend, done, cfgv, ghostv, pwv>>
 
 Init ==
   /\ up = [i \in M |-> TRUE]
@@ -498,6 +596,7 @@ Init ==
   /\ ndmg = 0 /\ ncrash = 0 /\ nlose = 0 /\ ngarble = 0
   /\ clog = <<[t |-> 1, v |-> 0]>>
   /\ lost = FALSE /\ ways = {} /\ cw = [i \in M |-> FALSE]
+  /\ fl = [i \in M |-> Len(log[i])] /\ tear = [i \in M |-> FALSE] /\ npow = 0
 
 \* The design's steps, Raft's, healing's and the client's, with no fault:
 \* the calm steps. A copy asks and answers, keeps, flushes, drops and
@@ -513,14 +612,31 @@ Calm ==
   \/ \E i \in M, m \in net : Answer(i, m) \/ Keep(i, m) \/ Drop(i, m)
   \/ \E i \in M : \E p \in pend[i] : Flush(i, p)
   \/ \E i \in M, k \in 1..8 : Clear(i, k)
+  \/ \E i \in M : LogSync(i)
 World ==
   \/ \E i \in M : Crash(i) \/ Restart(i) \/ Stop(i) \/ OtherRow(i)
+  \/ PowerCut
+  \/ \E i \in M, n \in 0..8, kind \in {"none", "body", "head"} : Tear(i, n, kind)
   \/ \E i \in M, k \in 1..8 : ReadBack(i, k)
   \/ \E i \in M, k \in 1..8, kind \in {"body", "head"} : Rot(i, k, kind)
   \/ \E m \in net : Lose(m) \/ Garble(m)
 
 Next == Calm \/ World
 Spec == Init /\ [][Next]_vars
+
+\* Fairness for the repair's own steps, used with RepairEnds: each copy
+\* asks, answers, keeps and flushes when it can for long enough, and
+\* clears once it can again and again (a doubled answer kept between the
+\* flush and the clear disables the clear for a while). The world's steps
+\* and Raft's are not fair. Per copy, not per index: on the bounds that
+\* check RepairEnds one row goes bad, so a copy holds one mark at most.
+Fairness ==
+  /\ \A f \in M : WF_vars(\E k \in 1..8 : Ask(f, k))
+  /\ \A p, f \in M : WF_vars(\E m \in net : m.fr = f /\ Answer(p, m))
+  /\ \A f \in M : WF_vars(\E m \in net : Keep(f, m))
+  /\ \A f \in M : WF_vars(\E p \in pend[f] : Flush(f, p))
+  /\ \A f \in M : SF_vars(\E k \in 1..8 : Clear(f, k))
+FairSpec == Spec /\ Fairness
 
 (***************************************************************************)
 (* Properties.                                                             *)
@@ -592,6 +708,37 @@ NoStuck ==
     /\ \A i \in cfg \cup lrn : ~gone[i] => (mark[i] = {} /\ uns[i] = 0)
     /\ Spare # 0 => \A v \in cfg : up[v] /\ ~gone[v]
 
+\* The group elects again: at rest with every machine up, unless a
+\* committed batch has no good copy, a voter leads. NoStuck's first line
+\* without the edge's exception. It runs only where no flushed row goes
+\* bad, so the edge (F5), which needs one, is not reached there.
+Elects == (Quiet /\ AllBack /\ ~Lost) => \E l \in cfg : lead[l] /\ up[l]
+
+\* The term bound never binds where it is meant to have room.
+TermRoom == \A i \in M : term[i] < MaxTerm
+
+\* p holds good the entry f holds marked at k: p runs and holds that
+\* entry, its bytes good and not marked.
+GoodFor(p, f, k) ==
+  /\ p # f /\ up[p] /\ ~gone[p]
+  /\ k <= Len(log[p]) /\ k <= Len(log[f])
+  /\ log[p][k] = log[f][k]
+  /\ k \notin db[p] \cup dh[p] \cup nb[p] \cup mark[p]
+  /\ PendAt(p, k) = {}
+\* f's ask for k can reach p: none is on its way, so f asks its group
+\* again, or one is on its way to p. (When the ask to p was lost and
+\* another waits at a peer that cannot answer, f's next ask waits: when a
+\* copy asks again is traffic, which the frame leaves out.)
+Reaches(f, k, p) ==
+  LET q == {m \in net : m.ty = "Q" /\ m.fr = f /\ m.k = k} IN
+  \/ q = {} /\ p \in cfg \cup lrn
+  \/ \E m \in q : m.to = p
+\* f runs and holds k marked, and a good copy of the entry is within reach.
+Waiting(f, k) == up[f] /\ k \in mark[f] /\ \E p \in M : GoodFor(p, f, k) /\ Reaches(f, k, p)
+\* A bad mark clears once a good copy is within reach: no behaviour, fair
+\* to the repair's steps, waits on a repair for ever.
+RepairEnds == []<>~(\E f \in M, k \in 1..8 : Waiting(f, k))
+
 \* The edge (HEAL 2.12), reached: at rest with every machine up, no leader,
 \* and the group blocked by marked batches no copy holds good.
 Edge ==
@@ -625,4 +772,8 @@ NotTaint == "taint" \notin ways
 NotCut == "cut" \notin ways
 \* The edge is reached.
 NotEdge == ~Edge
+\* Boot cuts a torn row (one no flush covered).
+NotTorn == "torn" \notin ways
+\* After a power cut, the group leads again with every machine up.
+NotPowerBack == ~(npow > 0 /\ AllBack /\ \E l \in cfg : lead[l] /\ up[l])
 =============================================================================

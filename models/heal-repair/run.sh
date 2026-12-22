@@ -11,7 +11,8 @@
 #   ./run.sh              the small bounds, the variants, the reach checks
 #   ./run.sh big          also the big bounds (each under one hour)
 #   ./run.sh NAME...      only the named checks, for example: ./run.sh calm asis
-#   ./run.sh mutants      the mutant tool (README, "The mutants")
+#   ./run.sh mutants      the mutant tool (README, "The mutants"); RESUME=--resume
+#                         keeps the runs a stopped run had made
 #
 # Each line names a bound and what the run must end as:
 #   pass      no property fails
@@ -33,14 +34,19 @@ if [ "${1:-}" = "mutants" ]; then
   export TLA_JAR JAVA_MEM
   python3 "$HERE/../tools/mutants.py" run "$HERE/Repair.tla" \
     --cfg "$HERE/calm.cfg" --cfg "$HERE/small.cfg" --cfg "$HERE/wire.cfg" \
-    --out "$HERE/results/mutants" --work "$WORK/mutants" --limit 600 --workers 1
+    --out "$HERE/results/mutants" --work "$WORK/mutants" --limit 1800 --workers 1 ${RESUME:-}
   exit $?
 fi
 
 SMALL="calm:pass small:pass wire:pass voter:pass
 asis:violated no-end:violated no-term:violated no-step:violated no-known:violated
 reach-repair:violated reach-across:violated reach-outside:violated reach-checksum:violated reach-ignored:violated
-reach-crashkept:violated reach-taint:violated reach-cut:violated reach-edge:violated"
+reach-crashkept:violated reach-taint:violated reach-cut:violated reach-edge:violated
+power:violated power-safe:pass power-head:violated power-swap:violated
+power-flushed:pass power-flushed-head:pass power-flushed-swap:pass
+rot:violated rot-safe:pass rot-head:violated rot-swap:violated
+rot-flushed:pass rot-flushed-head:pass rot-flushed-swap:pass
+reach-torn:violated reach-power:violated"
 BIG="edge:pass boot:pass loss:pass"
 
 LIST="$SMALL"; OUT=runs-small.txt
