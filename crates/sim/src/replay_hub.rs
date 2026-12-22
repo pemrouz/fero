@@ -136,6 +136,10 @@ pub(crate) enum End {
     /// no tape of the life is cut, and else a kill's by chance, since a
     /// kill cuts them all.
     Spaced,
+    /// The same, on a tape that names a row its journal lacks
+    /// ([`Viewed::ahead`]): a kill's when another tape of the life is cut,
+    /// and else a fault, since a clean stop writes every row first.
+    Ahead,
     /// A clean stop's own.
     Stopped,
 }
@@ -305,7 +309,10 @@ impl Door for Replayed {
 /// left over, because a tape of the life lost its end: why.
 fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
     let cut = threads.iter().any(|t| t.end == End::Cut);
-    let lost: Vec<bool> = threads.iter().map(|t| t.end == End::Cut || (cut && t.end == End::Spaced)).collect();
+    if let Some(t) = threads.iter().position(|t| !cut && t.end == End::Ahead) {
+        return Err(format!("thread {t}'s tape names a row its journal lacks, and no tape of the life lost its end"));
+    }
+    let lost: Vec<bool> = threads.iter().map(|t| cut && t.end != End::Stopped).collect();
     let (mut steps, mut calls) = (Vec::with_capacity(threads.len()), Vec::new());
     for (t, p) in (0u32..).zip(threads) {
         steps.push(p.steps);
@@ -452,7 +459,7 @@ mod tests {
     use alloc::format;
     use alloc::string::String;
     use alloc::vec::Vec;
-    use wire::tape::Event;
+    use wire::tape::{put_event, Event};
 
     fn world(cfg: FullConfig, setting: Setting) -> (Exec<FullWorld>, Driver) {
         let mut w = FullWorld::new(cfg);
@@ -548,13 +555,24 @@ mod tests {
     }
 
     /// A real life's tape whose journal lacks the last rows it names ends
-    /// before the first event that names one, under both settings, when
+    /// before the first event that names one, under every setting, when
     /// nothing after it says the journal had them; a world's differs there,
-    /// and so does one with a durable mark past the row, or a digest last.
+    /// and so does one with a durable mark past the row, or a clean stop's
+    /// digest last. One the steps put there at their spacing leaves it to
+    /// the life's other tapes, and a life of one thread has none.
     #[test]
     fn a_tape_ahead_of_its_journal_ends_before_the_row_it_lacks() {
-        for (setting, every) in [(Setting::Group, 1 << 20), (Setting::One, 1 << 20), (Setting::Group, 1)] {
-            let cfg = FullConfig::BASE;
+        let (far, base, two) = (1 << 20, FullConfig::BASE, FullConfig::METHODS);
+        for (setting, every, cfg) in [
+            (Setting::Group, far, base),
+            (Setting::One, far, base),
+            (Setting::Group, 1, base),
+            (Setting::One, 1, base),
+            // Two resources, so a thread holds the groups of both.
+            (Setting::Shared(2), far, two),
+            (Setting::Shared(3), far, two),
+            (Setting::Shared(2), 1, two),
+        ] {
             let (mut e, mut d) = world(cfg, setting);
             e.world_mut().set_every(Some(every));
             run_full_seed(&mut e, &mut d, 1);
@@ -605,20 +623,31 @@ mod tests {
         for &&(from, before, n) in &picked {
             let short = &rows[..own[ix64(n) - 1]].to_vec();
             let real = |tape: &[u8]| {
-                let mut ahead = None;
-                let views = Views { ahead: Some(&mut ahead), ..Views::default() };
-                (replay_life(o, who, tape, (short, first), &mut [0; 4], views), ahead)
+                let (mut ahead, mut view, mut p) = (None, Vec::new(), Parts::default());
+                let line = if o.setting == Setting::One { Calls::View(&mut view) } else { Calls::Parts(&mut p) };
+                let views = Views { ahead: Some(&mut ahead), line: Some(line), ..Views::default() };
+                (replay_life(o, who, tape, (short, first), &mut [0; 4], views), ahead, p.end)
             };
             let red = |r: Result<u64, String>| r.is_err_and(|why| why.contains("does not put back whole"));
             let mark = marks.iter().find(|m| m.1 >= n).map(|m| m.0);
-            let (cut, at) = real(&tape[..mark.unwrap_or(tape.len())]);
-            if o.every == 1 {
-                assert!(red(cut) && at.is_none(), "{who:?}: a digest last");
-            } else {
-                assert_eq!((cut, at), (Ok(before), Some(from as u64)), "{who:?}: where it ends");
+            let cut = &tape[..mark.unwrap_or(tape.len())];
+            let early = |end: End| (Ok(before), Some(from as u64), end);
+            match (o.every, o.setting) {
+                (1, Setting::One) => {
+                    let (cut, at, _) = real(cut);
+                    assert!(red(cut) && at.is_none(), "{who:?}: a digest last");
+                }
+                (1, _) => assert_eq!(real(cut), early(End::Ahead), "{who:?}: a digest at its spacing last"),
+                _ => {
+                    assert_eq!(real(cut), early(End::Cut), "{who:?}: where it ends");
+                    let mut stopped = cut.to_vec();
+                    put_event(&mut stopped, &Event::Digest { inputs: before + 1, digest: 0 });
+                    let (stopped, at, _) = real(&stopped);
+                    assert!(red(stopped) && at.is_none(), "{who:?}: a clean stop's digest last");
+                }
             }
             if mark.is_some() {
-                let (whole, at) = real(tape);
+                let (whole, at, _) = real(tape);
                 assert!(red(whole) && at.is_none(), "{who:?}: the row was durable");
             }
             let world = replay_life(o, who, tape, (short, first), &mut [0; 4], Views::default());
@@ -798,6 +827,13 @@ mod tests {
             m[1].steps.0.pop_front();
         };
         assert!(line([cut, stopped, cut], idle).is_err_and(|why| why.contains("no thread's next part opens")));
+        // A tape ahead of its journal with a digest at its spacing last: a kill's when another tape lost its end.
+        let ahead = End::Ahead;
+        assert!(matches!(line([cut, ahead, stopped], missing), Ok(Some(_))));
+        for ends in [[stopped, ahead, stopped], [spaced, ahead, spaced]] {
+            let why = line(ends, nothing).expect_err("a clean stop writes every row first");
+            assert!(why.starts_with("thread 1's tape names a row its journal lacks"), "{why}");
+        }
         // Parts left over past the front's end, and past no end.
         let short: &dyn Fn(&mut Vec<Parts>) = &|m| {
             let last = m[0].front.calls.iter().rposition(|c| !c.threads.is_empty()).expect("a take that gathered");

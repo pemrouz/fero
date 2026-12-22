@@ -453,8 +453,8 @@ pub struct Viewed {
     /// event that names a row of the thread's past the last its journal
     /// holds. A hard kill leaves such a tape, since the tape writer and the
     /// journal thread do not wait for each other (spec/SHELL.md 2.9, "A
-    /// hard kill"); only a tape with no digest last, and no durable mark
-    /// past that row, ends so.
+    /// hard kill"); only a tape with no clean stop's digest last, and no
+    /// durable mark past that row, ends so.
     pub ahead: Option<u64>,
     /// Its side of the line's calls: the line view under `one`, else what
     /// [`crate::replay_hub::line_view`] makes the life's of.
@@ -591,7 +591,7 @@ fn replay_with(
             // Kind 1's pointer form (R12, since H4c): each batch put back
             // from the row the list names, as the life's view holds it.
             Event::Pointed { link, rows: list, frame, .. } => {
-                if views.ahead(&map, list, len64(rows), (t, rest)) {
+                if views.ahead(&map, list, len64(rows), (t, rest), made.every) {
                     return Ok(n - 1);
                 }
                 whole.clear();
@@ -603,7 +603,7 @@ fn replay_with(
             // Kind 25's, since HT2: the listed messages' batches put back
             // through the map, the others in the frame as they came.
             Event::PartPointed { link, list: places, rows: list, frame, .. } => {
-                if views.ahead(&map, list, len64(rows), (t, rest)) {
+                if views.ahead(&map, list, len64(rows), (t, rest), made.every) {
                     return Ok(n - 1);
                 }
                 whole.clear();
@@ -704,11 +704,18 @@ impl Views<'_> {
     /// Whether a real life's tape `t` ends here, before its bytes `rest`,
     /// ahead of its journal: the event names, in `list`, an own row past
     /// the last of the view's `held` rows, and nothing in `rest` says the
-    /// journal had that row ([`had`]).
-    fn ahead(&mut self, map: &Map<'_>, list: &[u8], held: u64, (t, rest): (&[u8], &[u8])) -> bool {
+    /// journal had that row ([`had`]). Whether a digest at its spacing says
+    /// so hangs on the life's other tapes, and is the hub's to judge
+    /// ([`End::Ahead`]); in a life of one thread it does.
+    fn ahead(&mut self, map: &Map<'_>, list: &[u8], held: u64, (t, rest): (&[u8], &[u8]), every: u32) -> bool {
         let Some(at) = self.ahead.as_deref_mut() else { return false };
-        if !tape::chains(list).any(|o| map.past(o, held)) || had(rest, |o| map.past(o, held)) {
+        if !tape::chains(list).any(|o| map.past(o, held)) {
             return false;
+        }
+        match (had(rest, |o| map.past(o, held), every), self.line.as_mut()) {
+            (Had::Not, _) => {}
+            (Had::Spaced, Some(Calls::Parts(p))) => p.end = End::Ahead,
+            _ => return false,
         }
         *at = Some(len64(t) - len64(rest));
         true
@@ -722,20 +729,35 @@ impl Views<'_> {
     }
 }
 
+/// What the rest of a tape says of a row the life's view of the journal
+/// lacks.
+enum Had {
+    /// Nothing.
+    Not,
+    /// The journal had it, unless the kill came right behind a digest: the
+    /// tape ends with one at its spacing.
+    Spaced,
+    /// The journal had it.
+    Row,
+}
+
 /// Whether the rest of a tape says that its journal had a row the life's
 /// view lacks, one that is `past` its last: a digest last, a clean stop's,
 /// which writes every row first; or a durable mark at such a row, which
-/// follows its flush.
-fn had(events: &[u8], past: impl Fn(u64) -> bool) -> bool {
-    let (mut r, mut last) = (Reader::new(events), 0);
+/// follows its flush. The steps put a digest every `every` inputs, so one
+/// there may be theirs ([`Had::Spaced`]).
+fn had(events: &[u8], past: impl Fn(u64) -> bool, every: u32) -> Had {
+    let (mut r, mut said) = (Reader::new(events), Had::Not);
     while !r.is_done() {
-        let Ok(e) = r.tape_event() else { return false };
-        if matches!(e, Event::Fsync { durable } if past(durable)) {
-            return true;
-        }
-        last = e.kind();
+        said = match r.tape_event() {
+            Err(_) => return Had::Not,
+            Ok(Event::Fsync { durable }) if past(durable) => return Had::Row,
+            Ok(Event::Digest { inputs, .. }) if inputs.is_multiple_of(u64::from(every)) => Had::Spaced,
+            Ok(Event::Digest { .. }) => Had::Row,
+            Ok(_) => Had::Not,
+        };
     }
-    last == kind::DIGEST
+    said
 }
 
 /// One record of a line view (see [`replay_lines`]), for an input of kind
