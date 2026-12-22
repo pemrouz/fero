@@ -94,7 +94,7 @@ import { LapseRed, type LapseCounts, type LeaseCounts, checkLapse, checkLease } 
 import { DeriveRed, Derivation, GROUPS, type Reach, livesOf } from './derive.ts'
 import { FeroError } from '../client/src/error.ts'
 import type { Client } from '../client/src/client.ts'
-import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, SEEDED, START, START_MS, Sim, TURN, DEFAULT_THREADS, HAND_FORMS, THREADS, type Threads, type WasmModule, loadModule, modulePath, resourceId } from './wasm.ts'
+import { CLIENT_TICK, CONFIG, CONFIGS, type ConfigName, DELIVER, END, PROJECT, ROOT, SEEDED, START, START_MS, Sim, TURN, DEFAULT_THREADS, HAND_FORMS, THREADS, type Threads, type WasmModule, loadModule, modulePath, resourceId, rests } from './wasm.ts'
 
 export { resourceId }
 
@@ -105,8 +105,6 @@ export { resourceId }
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
 const HEAL_TICKS = 4300
-/** One seed in this many rests (server/DESIGN.md 2.5, "Seeds that rest"): its heal goes on until each lease the chaos left has ended. */
-const REST_EVERY = 4
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
 const REST_TICKS = 1_800
 /**
@@ -364,7 +362,7 @@ export class Runner {
   #tick = 0
   #inStep = false
   #healing = false
-  /** Whether this seed rests: its heal goes on for `REST_TICKS` calm ticks at least. */
+  /** Whether this seed rests (`rests`): its heal goes on for `REST_TICKS` calm ticks at least. */
   #rests = false
   /** The server step running now, for the `turn` monitor. */
   #step: Step | null = null
@@ -581,7 +579,7 @@ export class Runner {
     this.#config = config
     this.#tick = 0
     this.#healing = false
-    this.#rests = seed % REST_EVERY === 0 && config !== 'still' && config !== 'solo'
+    this.#rests = rests(config, BigInt(seed))
     this.#history = new History()
     this.#lag = null
     this.reach = null
@@ -791,7 +789,7 @@ export class Runner {
       // S5b's pick 13: `after-lapse` and `lapse-writer`, over `#sessions`' logs and every other group's.
       const sessions = [0, 1].map((g) => readLog('#sessions', resourceId(PROJECT, '#sessions'), g, this.sim.log('#sessions', g)))
       const stop = this.#endpoints[0]?.stop ?? null
-      if (config === 'lapse' && stop === null) throw new Red(`tick ${this.#tick}`, 'monitor: lapse-writer: client 0 never stopped')
+      if ((config === 'lapse' || this.#rests) && stop === null) throw new Red(`tick ${this.#tick}`, 'monitor: lapse-writer: client 0 never stopped')
       const lapse = checkLapse(sessions, [...folds.values()].flatMap((f) => f.logs), this.#history, stop?.session ?? null)
       this.counts.lapse.removed += lapse.removed
       this.counts.lapse.ended += lapse.ended
@@ -835,7 +833,7 @@ export class Runner {
     if (!this.sim.settled()) return false
     if (this.#o.clients === 'rust') return true
     if (this.#rests && this.sim.count(0) < REST_TICKS) return false
-    // On `lapse`, not while client 0 is stopped: what the world filed for it waits for its stop's end.
+    // On `lapse` and a resting seed, not while client 0 is stopped: what the world filed for it waits for its stop's end.
     if (this.#endpoints.some((p) => p.stop !== null && this.#tick < p.stop.to)) return false
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
     // 1,000-seed reading, C9b: `lapse` seed 903, a register with no answer for 2 s).

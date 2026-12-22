@@ -15,7 +15,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, resourceId } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, resourceId, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10),
@@ -33,13 +33,14 @@ export class WorldClient extends Client {
 }
 
 /**
- * The `lapse` configuration's stop (server DESIGN 2.12, S5b's pick 12): client 0 takes no tick and
- * no delivery for `session.ms`, the world's election timeout of 10 ms and 200 ms more, so its lease
- * lapses while it is stopped. It stops at the first of its steps at or past a tick drawn in [20,
- * 300), within the world's 400 ticks of chaos, at which a write of its app is open and no ask of
- * its lease is: a register or renew in flight would commit in the stop and move the lease's end
- * past it. A client 0 whose opens resolve only in the heal has made no write by then, so on
- * `lapse` it writes on in the heal until its stop begins. (Both found at S5b2's first run.)
+ * The stop of the `lapse` configuration (server DESIGN 2.12, S5b's pick 12) and of a resting seed
+ * (`rests`; its 2.5, "Seeds that rest"): client 0 takes no tick and no delivery for `session.ms`,
+ * the world's election timeout of 10 ms and 200 ms more, so its lease lapses while it is stopped.
+ * It stops at the first of its steps at or past a tick drawn in [20, 300), within the world's 400
+ * ticks of chaos, at which a write of its app is open and no ask of its lease is: a register or
+ * renew in flight would commit in the stop and move the lease's end past it. A client 0 whose
+ * opens resolve only in the heal has made no write by then, so it writes on in the heal until its
+ * stop begins. (Both found at S5b2's first run.)
  */
 export const STOP_MS = SESSION_MS + 10 + 200
 
@@ -47,7 +48,7 @@ export const STOP_MS = SESSION_MS + 10 + 200
 const STOP_FROM = 20
 const STOP_SPAN = 280
 
-/** Client 0's stop on `lapse`: when it began and ends, and the session it held. */
+/** Client 0's stop: when it began and ends, and the session it held. */
 export interface Stop { readonly from: number, readonly to: number, readonly session: bigint }
 
 /** sim's `mix`: splitmix64's output step. */
@@ -85,12 +86,12 @@ export class Endpoint {
   events = 0
   /** The delivery steps this endpoint had. */
   delivers = 0
-  /** On `lapse`, client 0's: the tick its stop may start at, and the stop once it started. */
+  /** On `lapse` and a resting seed, client 0's: the tick its stop may start at, and the stop once it started. */
   readonly #stopAt: number | null
   stop: Stop | null = null
   /** The steps the stop passed over. */
   stopped = 0
-  /** Whether a stop is drawn for this client and has not begun: on `lapse` it writes on in the heal until it begins. */
+  /** Whether a stop is drawn for this client and has not begun: it writes on in the heal until it begins. */
   get stopOwed(): boolean { return this.#stopAt !== null && this.stop === null }
 
   /** Made while the runner has this endpoint current: the client draws its session at once. */
@@ -125,8 +126,8 @@ export class Endpoint {
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
-    // On `lapse`, client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
-    this.#stopAt = config === 'lapse' && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
+    // Client 0's stop draws from a fifth stream, so the other draws stay `base`'s.
+    this.#stopAt = (config === 'lapse' || rests(config, seed)) && index === 0 ? STOP_FROM + new Draw(mix(mix(mix(mix(mix(own)))))).below(STOP_SPAN) : null
     this.scripted = cfg.scripted && index === 1 ? new Scripted(sim, this.at, cfg.servers, draw, config === 'base' && sim.run().threads !== 'one' ? resourceId(PROJECT, 'orders') : null) : null
   }
 

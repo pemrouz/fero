@@ -21,6 +21,16 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key'] as const
 export type ConfigName = typeof CONFIGS[number]
 
+/** One seed in this many rests (server/DESIGN.md 2.5, "Seeds that rest"). */
+const REST_EVERY = 4n
+
+/**
+ * Whether a seed rests: its heal goes on until the leases of sessions that died in the chaos have
+ * ended, and client 0 stops once, as on `lapse`. Not on `solo`, whose one server makes no write of
+ * its own and so holds no lease, nor on `still`, which has no chaos.
+ */
+export const rests = (config: ConfigName, seed: bigint): boolean => seed % REST_EVERY === 0n && config !== 'solo' && config !== 'still'
+
 /**
  * What a deriver's server life does to fall behind (the deriver's page 6.4, R4c's pick 3): stop
  * its deriver, write rows past `flow`'s ring and start it again, with the world's cut of the
