@@ -604,6 +604,53 @@ fn l5_a_gain_builds_the_table_a_loss_drops_it_a_drop_builds_it_again() {
     assert_eq!(recs.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("c")], "built again: c goes");
 }
 
+/// L5, the tail's fold: a gain folds each whole-row set its tail holds
+/// into the end at the log end, on a row with a place and on a key in the
+/// overlay, so the new leader's first seals expire what the log end says,
+/// before the tail is applied.
+#[test]
+fn l5_a_gain_folds_the_ends_its_tail_moves() {
+    let mut t = T::new();
+    t.seal(1_000);
+    t.asks(&[set("a", &[], Value::Int(1)).ttl(500), set("b", &[], Value::Int(1)).ttl(500)]);
+    t.through(1_100);
+    // (a) a row with a place, set again with a later ttl, and (b) one set
+    // again with none, each sealed and not applied; (c) a new key set with
+    // a ttl and then plainly, and (d) one set plainly and then with a ttl,
+    // both in the overlay.
+    t.asks(&[
+        set("a", &[], Value::Int(2)).ttl(10_000),
+        set("b", &[], Value::Int(2)),
+        set("c", &[], Value::Int(1)).ttl(400),
+        set("d", &[], Value::Int(1)),
+    ]);
+    t.seal(1_200).expect("the first sets");
+    t.asks(&[set("c", &[], Value::Int(2)), set("d", &[], Value::Int(2)).ttl(300)]);
+    t.seal(1_300).expect("the second sets");
+    t.switch();
+    let l = t.lead;
+    assert_eq!(t.ends(l, "a"), Some((1_500, 11_100)), "(a) the tail's later end");
+    assert_eq!(t.ends(l, "b"), Some((1_500, 0)), "(b) the tail's plain set clears it");
+    assert_eq!(t.ends(l, "c"), Some((0, 0)), "(c) the plain set after the ttl");
+    assert_eq!(t.ends(l, "d"), Some((0, 1_500)), "(d) the ttl after the plain set");
+    assert_eq!(t.g[l].expiry().3, 2, "two live ends: a's and d's");
+    // The new leader's first seal comes before the tail is applied: only d
+    // has passed its end at the log end.
+    let data = t.seal(1_600).expect("d's expiry");
+    let gone: Vec<Vec<u8>> = records(&data).into_iter().filter(|r| r.reason.is_some()).map(|r| r.key).collect();
+    assert_eq!(gone, [key("d")], "a, b and c stay");
+    t.apply_all();
+    assert_eq!(t.rows(0), t.rows(1));
+    for (row, value) in [("a", Some(2)), ("b", Some(2)), ("c", Some(2)), ("d", None)] {
+        assert_eq!(t.value(l, row), value.map(|x| enc(&Value::Int(x))), "{row}");
+    }
+    assert!(t.seal(11_100).is_none(), "a's end, 11,100, has not passed");
+    let recs = t.through(11_101);
+    assert_eq!(recs.iter().map(|r| r.key.clone()).collect::<Vec<_>>(), [key("a")]);
+    assert_eq!(t.rows(0), t.rows(1));
+    assert_eq!(t.g[l].expiry().3, 0);
+}
+
 /// L6: a batch whose later item is refused puts back the end its earlier
 /// item moved, at the log end and in the heap's reading.
 #[test]
@@ -877,9 +924,10 @@ fn fold(log: &mut BTreeMap<Vec<u8>, (Vec<u8>, u64)>, recs: &[Rec]) {
 
 /// L13: seeded, 200 runs: sets with and without a ttl, field writes,
 /// removes, touches, `expired` guards, seals at rising times, applies at
-/// random lags, and now and then a loss and a gain; every answer, every
-/// expiry, and every row and end on the leader and the follower read as a
-/// plain model reads them.
+/// random lags, and now and then a loss and a gain, the new leader's tail
+/// holding batches not yet applied; every answer, every expiry, and every
+/// row and end on the leader and the follower read as a plain model reads
+/// them.
 #[test]
 fn l13_seeded_runs_read_as_a_plain_model() {
     for seed in 1..=200u64 {
@@ -978,16 +1026,17 @@ fn run(seed: u64) {
             }
             _ => {
                 if r.below(4) == 0 {
-                    // A loss and a gain, once every batch is applied.
+                    // A loss and a gain, with up to two batches sealed and
+                    // not yet applied, which the new leader folds as its
+                    // tail.
                     clock += 1;
-                    if t.seal(clock).is_some() {
-                        m.now = Some(clock);
-                    }
+                    t.seal(clock);
                     m.rows.retain(|_, e| *e == 0 || *e >= clock);
-                    for (_, _, d) in &t.sealed {
-                        fold(&mut log, &records(d));
+                    let lag = usize::try_from(r.below(3)).unwrap();
+                    while t.sealed.len() > lag {
+                        fold(&mut log, &records(&t.sealed[0].2));
+                        t.apply(1);
                     }
-                    t.apply_all();
                     t.switch();
                     m.now = None;
                     check(&t, &m, &log, &ctx);
