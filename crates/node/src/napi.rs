@@ -395,7 +395,7 @@ extern "C" fn start(env: napi_env, info: napi_callback_info) -> napi_value {
             thrown(env, "fero: the server is stopped: Node could not add this environment's cleanup hook")
         }
         Err(f) => {
-            // No kernel thread runs, so none calls it.
+            // No kernel thread was given it, so none calls it.
             t.release();
             throw(env, &f)
         }
