@@ -196,8 +196,10 @@ impl World {
                 if self.store != Some(c) {
                     self.found.ids.push(format!("{peer:x} founded {c:?}, the store holding {:?}", self.store));
                 }
+                // A found asked twice would make a second first entry:
+                // the second is counted as landed too, and breaks one id.
+                self.landed.push((peer, c));
                 if self.servers[k].home.is_none() {
-                    self.landed.push((peer, c));
                     let others: Vec<u64> = self.servers.iter().map(|s| s.peer).filter(|&p| p != peer).collect();
                     if let Err(e) = whole(peer, self.groups, &self.seed, &others) {
                         self.found.entries.push(format!("{peer:x}'s founding: {e}"));

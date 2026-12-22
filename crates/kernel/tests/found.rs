@@ -8,7 +8,6 @@ extern crate alloc;
 mod founds;
 
 #[test]
-#[ignore = "the rows before the code: the door gives nothing yet"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in founds::rows::ROWS {

@@ -30,12 +30,21 @@
 
 use alloc::vec::Vec;
 
+use rule::rule;
 use wire::answer::Run;
-use wire::num::len64;
-use wire::raft_heal::Message;
-use wire::system::{Member, Settings};
-use wire::Refused;
+use wire::batch::EMPTY;
+use wire::num::{ix64, len64};
+use wire::raft_heal::{Message, Snapshot, Verb};
+use wire::record::Body as RecordBody;
+use wire::slot::{SLOTS, SLOT_MASK};
+use wire::system::{
+    put_group, put_members, put_placement, put_record, put_settings, put_slot_table, put_version, GroupKind,
+    GroupRecord, Member, Settings,
+};
+use wire::value::Keys;
+use wire::{Reader, Refused};
 
+use crate::batch::CAP;
 use crate::home::Home;
 
 /// What the dir's resource id file holds for the name (SHAPES 6.10's
@@ -164,17 +173,74 @@ impl Opener {
     /// candidate it draws if it needs one. With its first output.
     #[must_use]
     pub fn open(now: u64, dir: Dir, founded: bool, one_box: bool, drawn: [u8; 16], opts: Opts) -> (Opener, Out) {
-        let o = Opener { opts, step: Step::Open, since: now, id: [0; 16], asked: now, due: now, wait: 0 };
-        let _ = (dir, founded, one_box, drawn);
-        (o, Out::Nothing)
+        let mut o =
+            Opener { opts, step: Step::Open, since: now, id: [0; 16], asked: now, due: now, wait: opts.look_ms };
+        let out = match dir {
+            // `genesis-conditional-create.6`: a dir that holds the id opens
+            // with it and asks nothing, so it never founds. Off, it is
+            // taken as a dir with no id.
+            Dir::Id(id) if rule!("genesis-conditional-create.6", true, off = false) => {
+                o.id = id;
+                Out::Open(id)
+            }
+            // Founded in a life that ended before it kept the id.
+            Dir::Candidate(c) if founded => o.keep(now, c),
+            _ if !one_box => o.look(now),
+            // A candidate already written goes to the store at once: a
+            // create of a name already stored answers the stored id.
+            Dir::Candidate(c) => {
+                o.id = c;
+                o.ask(now)
+            }
+            _ => {
+                o.id = candidate(drawn);
+                o.write(now)
+            }
+        };
+        (o, out)
     }
 
     /// Steps one answer in, at `now`: what to ask next. An answer that
     /// names another candidate or id, or comes at another step, changes
     /// nothing.
     pub fn step(&mut self, now: u64, input: In) -> Out {
-        let _ = (now, input);
-        Out::Nothing
+        match (self.step, input) {
+            (Step::Writing, In::Written(c)) if c == self.id => self.ask(now),
+            (Step::Asking, In::Stored(s)) => {
+                // `genesis-conditional-create.3`: it founds only when the
+                // store holds its own candidate. Off, on any answer.
+                if rule!("genesis-conditional-create.3", s == self.id, off = true) {
+                    self.go(Step::Founding, now);
+                    Out::Found(self.id)
+                } else {
+                    // `genesis-conditional-create.5`: it drops its
+                    // candidate and keeps the id the store holds. Off, it
+                    // keeps its own candidate.
+                    let id = rule!("genesis-conditional-create.5", s, off = self.id);
+                    self.keep(now, id)
+                }
+            }
+            (Step::Founding, In::Founded) => self.keep(now, self.id),
+            (Step::Keeping, In::Kept(id)) if id == self.id => {
+                self.go(Step::Open, now);
+                Out::Open(id)
+            }
+            (Step::Looking, In::Listed(n)) if n > 0 => {
+                self.go(Step::Checking, now);
+                Out::Check
+            }
+            (Step::Checking, In::Checked(id)) => self.keep(now, id),
+            (Step::Checking, In::Failed) => {
+                self.go(Step::Looking, now);
+                if now >= self.due {
+                    self.lookup(now)
+                } else {
+                    Out::Nothing
+                }
+            }
+            (_, In::Tick) => self.tick(now),
+            _ => Out::Nothing,
+        }
     }
 
     /// The step it stands at.
@@ -192,8 +258,81 @@ impl Opener {
     /// The id, once it is held: the resource opens with it.
     #[must_use]
     pub fn id(&self) -> Option<[u8; 16]> {
-        None
+        (self.step == Step::Open).then_some(self.id)
     }
+
+    /// A tick: an ask with no answer within `again_ms` goes again, and the
+    /// directories are asked again once their wait is over.
+    fn tick(&mut self, now: u64) -> Out {
+        let again = now >= self.asked.saturating_add(self.opts.again_ms);
+        let out = match self.step {
+            Step::Writing if again => Out::Write(self.id),
+            Step::Asking if again => Out::Create(self.id),
+            Step::Keeping if again => Out::Keep(self.id),
+            Step::Checking if again => Out::Check,
+            Step::Looking if now >= self.due => return self.lookup(now),
+            _ => return Out::Nothing,
+        };
+        self.asked = now;
+        out
+    }
+
+    /// Moves to `step` at `now`, the step's ask going now.
+    fn go(&mut self, step: Step, now: u64) {
+        if self.step != step {
+            self.since = now;
+        }
+        self.step = step;
+        self.asked = now;
+    }
+
+    /// The candidate is written before the store is asked.
+    fn write(&mut self, now: u64) -> Out {
+        // `genesis-conditional-create.2`: the candidate is on the disk
+        // before any create. Off, the store is asked at once.
+        if rule!("genesis-conditional-create.2", true, off = false) {
+            self.go(Step::Writing, now);
+            Out::Write(self.id)
+        } else {
+            self.ask(now)
+        }
+    }
+
+    fn ask(&mut self, now: u64) -> Out {
+        self.go(Step::Asking, now);
+        Out::Create(self.id)
+    }
+
+    fn keep(&mut self, now: u64, id: [u8; 16]) -> Out {
+        self.id = id;
+        self.go(Step::Keeping, now);
+        Out::Keep(id)
+    }
+
+    fn look(&mut self, now: u64) -> Out {
+        self.go(Step::Looking, now);
+        self.wait = self.opts.look_ms;
+        self.lookup(now)
+    }
+
+    /// Asks the directories, and sets when it asks again.
+    fn lookup(&mut self, now: u64) -> Out {
+        // `soft-directory.10`: asked again after a growing delay, never
+        // given up. Off, it is asked once.
+        self.due = rule!("soft-directory.10", now.saturating_add(self.wait), off = u64::MAX);
+        self.wait = self.wait.saturating_mul(2).min(self.opts.look_most_ms);
+        Out::Lookup
+    }
+}
+
+/// A candidate from 16 random bytes: as drawn, unless all are zero, which
+/// names no id (SHAPES 7.5 field 3); then its last byte is 1.
+fn candidate(drawn: [u8; 16]) -> [u8; 16] {
+    let mut c = drawn;
+    if c == [0; 16] {
+        c[15] = 1;
+    }
+    c
 }
 
 /// Whether settings name one box: each of `addresses`, every `rendezvous`
@@ -203,8 +342,47 @@ impl Opener {
 /// `[host]:port`, or a host alone.
 #[must_use]
 pub fn one_box(addresses: &[&str], own: &[&str]) -> bool {
-    let _ = (addresses, own);
-    false
+    // `genesis-conditional-create.7`: an opener founds through the store
+    // only when its settings name one box. Off, every opener does.
+    rule!(
+        "genesis-conditional-create.7",
+        addresses.iter().all(|a| {
+            let h = host(a);
+            loopback(h) || own.iter().any(|o| host(o) == h)
+        }),
+        off = true
+    )
+}
+
+/// An address's host: inside its brackets, or before its one colon; a
+/// text with two colons or more and no brackets is a host alone.
+fn host(a: &str) -> &str {
+    if let Some(rest) = a.strip_prefix('[') {
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    match a.rsplit_once(':') {
+        Some((h, _)) if !h.contains(':') => h,
+        _ => a,
+    }
+}
+
+/// Whether a host is a loopback one.
+fn loopback(h: &str) -> bool {
+    h.eq_ignore_ascii_case("localhost") || h == "::1" || v4_loopback(h)
+}
+
+/// Whether a host is an IPv4 address in 127.0.0.0/8: four parts of one to
+/// three digits, each at most 255, the first 127.
+fn v4_loopback(h: &str) -> bool {
+    let mut parts = 0u32;
+    for p in h.split('.') {
+        parts += 1;
+        let byte = p.len() <= 3 && p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u8>().is_ok();
+        if !byte || (parts == 1 && p != "127") {
+            return false;
+        }
+    }
+    parts == 4
 }
 
 /// Why a founding's entry was not made.
@@ -271,7 +449,20 @@ impl<'a> Seed<'a> {
     /// [`Bad::Seed`] for a record `wire`'s reader refuses, and
     /// [`Bad::NotChange`] for one that is not a data change.
     pub fn new(records: &'a [u8]) -> Result<Seed<'a>, Bad> {
-        Ok(Seed { bytes: records, rows: Vec::new() })
+        let mut r = Reader::new(records);
+        let mut keys = Keys::new();
+        let mut rows = Vec::new();
+        let mut start = 0;
+        while !r.is_done() {
+            let rec = r.record(&mut keys).map_err(Bad::Seed)?;
+            let RecordBody::Change { change, .. } = rec.body else { return Err(Bad::NotChange) };
+            let end = start + len64(rec.bytes);
+            rows.push(Row { slot: change.slot(SLOT_MASK), start, end });
+            start = end;
+        }
+        // Stable, so one slot's rows keep the seed's order.
+        rows.sort_by_key(|w| w.slot);
+        Ok(Seed { bytes: records, rows })
     }
 
     /// How many rows it holds.
@@ -292,6 +483,17 @@ impl<'a> Seed<'a> {
     pub fn room(&self) -> u64 {
         crate::tally::cap(&self.rows)
     }
+
+    /// The records of the slots from `first`, `len` of them, in slot order.
+    fn share(&self, first: u16, len: u64) -> impl Iterator<Item = &'a [u8]> + '_ {
+        let from = self.rows.partition_point(|w| w.slot < first);
+        let end = u64::from(first) + len;
+        let bytes = self.bytes;
+        self.rows[from..]
+            .iter()
+            .take_while(move |w| u64::from(w.slot) < end)
+            .map(move |w| &bytes[ix64(w.start)..ix64(w.end)])
+    }
 }
 
 /// The founding's slot table for `groups` groups, 1 to 4,096, into `out`:
@@ -299,8 +501,19 @@ impl<'a> Seed<'a> {
 /// so two shares differ by one slot at most. One group: no run, every
 /// slot the home group's.
 pub fn runs(groups: u16, out: &mut Vec<Run>) {
-    let _ = groups;
     out.clear();
+    let n = u64::from(groups.clamp(1, SLOTS));
+    if n == 1 {
+        return;
+    }
+    let all = u64::from(SLOTS);
+    for g in 0..n {
+        let first = all * g / n;
+        let next = all * (g + 1) / n;
+        let first16 = u16::try_from(first).expect("a slot is below 4,096");
+        let group = u16::try_from(g).expect("a group is below 4,096");
+        out.push(Run { first: first16, len: next - first, group });
+    }
 }
 
 /// The listed machine that is first voter or preferred member of the
@@ -309,8 +522,27 @@ pub fn runs(groups: u16, out: &mut Vec<Run>) {
 /// listed.
 #[must_use]
 pub fn first_voter(listed: &[(u64, u32)]) -> Option<u64> {
-    let _ = listed;
-    None
+    // `growth.5`: the machine of the fewest groups. Off, the lowest peer
+    // id whatever its count.
+    listed.iter().min_by_key(|&&(p, load)| rule!("growth.5", (load, p), off = (0, p))).map(|&(p, _)| p)
+}
+
+/// Appends one system record to `out`, its body written into `scratch` by
+/// `write` with `wire`'s writer of that body.
+fn record(out: &mut Vec<u8>, scratch: &mut Vec<u8>, write: impl FnOnce(&mut Vec<u8>)) {
+    scratch.clear();
+    write(scratch);
+    put_record(out, scratch, &[]);
+}
+
+/// Refuses an entry of `out` from `start` that passes a batch's 1 MiB with
+/// its head and checksum, and takes it back out.
+fn fits(out: &mut Vec<u8>, start: u64) -> Result<(), Bad> {
+    if len64(out) - start > CAP - u64::from(EMPTY) {
+        out.truncate(ix64(start));
+        return Err(Bad::TooLarge);
+    }
+    Ok(())
 }
 
 /// Appends the home group's first entry to `out` (HEAL 2.3, "What the
@@ -322,8 +554,56 @@ pub fn first_voter(listed: &[(u64, u32)]) -> Option<u64> {
 /// [`Bad::TooLarge`] for an entry past a batch's 1 MiB. Nothing is
 /// appended then.
 pub fn first_entry(f: &Founding<'_>, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
-    let _ = (f, seed, out);
-    Ok(0)
+    if f.groups == 0 || f.groups > SLOTS {
+        return Err(Bad::Groups);
+    }
+    let start = len64(out);
+    let me = f.founder.peer;
+    let mut scratch = Vec::new();
+    let mut table = Vec::new();
+    runs(f.groups, &mut table);
+    record(out, &mut scratch, |b| put_members(b, &[f.founder]));
+    record(out, &mut scratch, |b| put_settings(b, &f.settings));
+    record(out, &mut scratch, |b| put_slot_table(b, &table));
+    record(out, &mut scratch, |b| put_version(b, f.version));
+    // `genesis-conditional-create.4`: a record of every group the size hint
+    // asks for. Off, the home group's alone.
+    let made = rule!("genesis-conditional-create.4", f.groups, off = 1);
+    // The founder is the one listed machine: every group's first voter.
+    let mut listed = [(me, 0u32)];
+    for group in 0..made {
+        let voter = first_voter(&listed).expect("the founder is listed");
+        for (p, load) in &mut listed {
+            if *p == voter {
+                *load += 1;
+            }
+        }
+        let voters = [voter];
+        let g = GroupRecord {
+            group,
+            incarnation: 0,
+            voters: &voters,
+            learners: &[],
+            leader: voter,
+            placement: &voters,
+            preferred: 0,
+            kind: GroupKind::Founding,
+            at: 0,
+        };
+        record(out, &mut scratch, |b| put_group(b, &g));
+    }
+    record(out, &mut scratch, |b| put_placement(b, &[me]));
+    let mut count = 5 + u32::from(made);
+    // The home group's share, and no seed row of another group's slots.
+    // `genesis-conditional-create.4`: off, every seed row.
+    let (first, home) = table.first().map_or((0, u64::from(SLOTS)), |r| (r.first, r.len));
+    let len = rule!("genesis-conditional-create.4", home, off = u64::from(SLOTS));
+    for row in seed.share(first, len) {
+        out.extend_from_slice(row);
+        count += 1;
+    }
+    fits(out, start)?;
+    Ok(count)
 }
 
 /// The groups other than the home group whose record is still founding's
@@ -331,8 +611,13 @@ pub fn first_entry(f: &Founding<'_>, seed: &Seed<'_>, out: &mut Vec<u8>) -> Resu
 /// the groups this server makes (`growth.5`: only the machine a record
 /// names makes the group). Node leaves out those it holds a copy of.
 pub fn makes<'h>(home: &'h Home, me: u64) -> impl Iterator<Item = u16> + 'h {
-    let _ = me;
-    home.groups().filter(|_| false).map(|(g, _)| g)
+    home.groups()
+        .filter(move |(g, r)| {
+            // `growth.5`: only the machine the record names makes the
+            // group. Off, every copy does.
+            *g != 0 && r.at == 0 && !r.placed && rule!("growth.5", matches!(r.voters, [v] if *v == me), off = true)
+        })
+        .map(|(g, _)| g)
 }
 
 /// Appends group `group`'s opening entry to `out` (HEAL 2.3, "Each
@@ -345,8 +630,23 @@ pub fn makes<'h>(home: &'h Home, me: u64) -> impl Iterator<Item = u16> + 'h {
 /// or a group with no record; [`Bad::TooLarge`] for an entry past a
 /// batch's 1 MiB. Nothing is appended then.
 pub fn opening(home: &Home, group: u16, seed: &Seed<'_>, out: &mut Vec<u8>) -> Result<u32, Bad> {
-    let _ = (home, group, seed, out);
-    Ok(0)
+    let rec = home.record(group).filter(|_| group != 0).ok_or(Bad::Group)?;
+    let start = len64(out);
+    let mut scratch = Vec::new();
+    record(out, &mut scratch, |b| put_placement(b, rec.placement));
+    let mut count = 1u32;
+    for r in home.runs().iter().filter(|r| r.group == group) {
+        // `genesis-conditional-create.8`: a group opens only its own share
+        // of the slot table, and applies only its seed rows. Off, every
+        // slot's.
+        let (first, len) = rule!("genesis-conditional-create.8", (r.first, r.len), off = (0, u64::from(SLOTS)));
+        for row in seed.share(first, len) {
+            out.extend_from_slice(row);
+            count += 1;
+        }
+    }
+    fits(out, start)?;
+    Ok(count)
 }
 
 /// What a frame is, for [`born`]: Node reads it from the message's verb
@@ -372,8 +672,11 @@ impl Frame {
     /// later one, or another.
     #[must_use]
     pub fn of(m: &Message<'_>) -> Frame {
-        let _ = m;
-        Frame::Other
+        match m.verb {
+            Verb::Snapshot(Snapshot::Chunk { first: Some(_), .. }) => Frame::First,
+            Verb::Snapshot(_) => Frame::Chunk,
+            _ => Frame::Other,
+        }
     }
 }
 
@@ -384,8 +687,7 @@ impl Frame {
 /// room for (`room`). Any other is dropped, and counted in health.
 #[must_use]
 pub fn born(frame: Frame, term: u64, linked: bool, room: bool) -> bool {
-    let _ = (frame, term, linked, room);
-    false
+    matches!(frame, Frame::Entries | Frame::First) && term > 0 && linked && room
 }
 
 /// Whether a copy may vote and stand: only once its last applied config,
@@ -393,6 +695,5 @@ pub fn born(frame: Frame, term: u64, linked: bool, room: bool) -> bool {
 /// neither votes nor stands until one names it.
 #[must_use]
 pub fn votes(voters: &[u64], me: u64) -> bool {
-    let _ = (voters, me);
-    false
+    voters.binary_search(&me).is_ok()
 }
