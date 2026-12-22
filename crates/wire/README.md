@@ -24,7 +24,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, and compared deeply (`find_tag`, the search for a tag at any depth the judge used until step B11, went at B11's review with no caller left); the float (tag 6) since step B11, its 8 bytes read as bits, never as a float, in its one legal form (a NaN only as `0x7FF8000000000000`, refused `OtherNan` in other bits; no whole number of `i32` but -0, refused `IntAsFloat`), so two values `by_value` takes are the same by `Object.is` exactly when their bytes are. The walk that reads a value also gives the tags it met at any depth (`Reader::value_tags`), which a change keeps (`Change::holds`), so the kernel needs no second walk to know a value holds bytes |
-| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3) |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3); `set_each`, a run of one-step field sets on an object written in one pass, the bytes `set_at` of each in turn gives (spec/SURFACE.md 5.12) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
 | `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail; `put_set_record` writes an update whose key is a change's and whose value is given apart, the plain set an op is logged as (slice 4's A2) |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum; `check` (since H4b's review) runs the length and the CRC alone, on a batch a member's `APPEND` carries, as it comes |
@@ -325,6 +325,18 @@ in the change's bytes, so an apply makes no copy of it and no heap call
 for it. 20,000 seeded edits check that a change's path gives the same
 answer and the same bytes as its steps in a slice, and `tests/alloc.rs`
 scans `edit.rs`.
+
+`edit::set_each` writes a run of field sets, each one step deep, on an
+object in one pass (since spec/SURFACE.md 5.12, for the kernel's walk
+after a merge): each name and value is copied once into a room the
+caller keeps (`EachRoom`), the names are sorted with no hash, so no
+choice of names makes it slower than `n log n`, and the row is read once
+and copied once. Its row is the one `set_at` of each set in turn gives,
+byte for byte, a refusal changing nothing (an inherited name, a value
+that would nest past 60, a new field set to `undefined`): 2,000 seeded
+runs check it, with keys set twice and three times, values 58 to 60 deep,
+the twelve inherited names, number steps and bytes (`tests/edit.rs`). A
+warm room makes no heap call (`tests/alloc.rs`).
 
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,
