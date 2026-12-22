@@ -52,6 +52,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_retiring_machines_place_goes_to_a_pick", a_retiring_machines_place_goes_to_a_pick),
     ("a_pick_among_one_copy_and_five_takes_the_one_with_one", a_pick_among_one_copy_and_five_takes_the_one_with_one),
     ("a_pick_of_equal_copies_takes_the_most_room", a_pick_of_equal_copies_takes_the_most_room),
+    ("a_pick_takes_a_listed_machine_before_one_never_listed", a_pick_takes_a_listed_machine_before_one_never_listed),
     ("a_pick_of_equal_loads_takes_the_lower_peer", a_pick_of_equal_loads_takes_the_lower_peer),
     ("a_pick_passes_over_a_retiring_machine", a_pick_passes_over_a_retiring_machine),
     ("a_pick_passes_over_a_machine_with_no_allowed_hash", a_pick_passes_over_a_machine_with_no_allowed_hash),
@@ -471,6 +472,13 @@ fn a_pick_among_one_copy_and_five_takes_the_one_with_one() -> Result<(), String>
 
 fn a_pick_of_equal_copies_takes_the_most_room() -> Result<(), String> {
     expect(&healthy().st(C, St::Gone).load(D, 2, 10).load(E, 2, 200), Got::Place(vec![A, B, E]))
+}
+
+fn a_pick_takes_a_listed_machine_before_one_never_listed() -> Result<(), String> {
+    // D is known by its HELLO alone: its load is not known, and reads 0
+    // copies. E, listed with three, is the pick.
+    let w = healthy().st(C, St::Gone).with(D, M { listed: false, ..UP }).load(E, 3, 0);
+    expect(&w, Got::Place(vec![A, B, E]))
 }
 
 fn a_pick_of_equal_loads_takes_the_lower_peer() -> Result<(), String> {

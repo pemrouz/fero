@@ -80,6 +80,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.17", "the_step_follows_the_pages_model"),
     ("healing-self.19", "a_pick_among_one_copy_and_five_takes_the_one_with_one"),
     ("healing-self.19", "a_pick_of_equal_copies_takes_the_most_room"),
+    ("healing-self.19", "a_pick_takes_a_listed_machine_before_one_never_listed"),
     ("healing-self.19", "the_step_follows_the_pages_model"),
     ("healing-self.20", "two_groups_keep_no_standby"),
     ("healing-self.20", "the_step_follows_the_pages_model"),

@@ -121,11 +121,31 @@ pub struct M {
     pub address: bool,
     /// When this server last asked to dial it, so many milliseconds ago.
     pub dialled: Option<u64>,
+    /// Whether a directory's listing named it; one that is up or down and
+    /// no listing named is known by its `HELLO` alone: no load, no
+    /// address.
+    pub listed: bool,
 }
 
 /// A live machine with a link up, its last frame now, empty, able to run
 /// the code, its address known.
-pub const UP: M = M { st: St::Up(0), says: 0, copies: 0, room: 0, code: true, address: true, dialled: None };
+pub const UP: M =
+    M { st: St::Up(0), says: 0, copies: 0, room: 0, code: true, address: true, dialled: None, listed: true };
+
+impl M {
+    /// Whether a directory's listing named it: a machine only listed, or
+    /// gone, is known by a listing alone.
+    #[must_use]
+    pub fn named(&self) -> bool {
+        self.listed || !matches!(self.st, St::Up(_) | St::Down(_))
+    }
+
+    /// Whether its address is known: a listing gives it.
+    #[must_use]
+    pub fn dialable(&self) -> bool {
+        self.address && self.named()
+    }
+}
 
 /// The group's record in the home table.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,7 +346,8 @@ impl W {
         // directory still lists; those reached, by a link.
         let rest: Vec<u8> =
             others.iter().copied().filter(|&l| !matches!(self.m(l).st, St::Gone | St::GoneListed)).collect();
-        let listed: Vec<u8> = others.iter().copied().filter(|&l| self.m(l).st != St::Gone).collect();
+        let listed: Vec<u8> =
+            others.iter().copied().filter(|&l| self.m(l).st != St::Gone && self.m(l).named()).collect();
         if !listed.is_empty() {
             take(&mut t, &list(&listed), NOW - 1_000, &mut mfx);
         }
@@ -356,8 +377,11 @@ impl W {
         for &l in &others {
             if let Some(n) = t.server(peer(l)) {
                 let hash: &[u8] = if self.m(l).code { &HASH } else { &OTHER };
-                let at = if self.m(l).st == St::Gone { T0 } else { NOW - 1_000 };
-                codes.listed(n, hash, at);
+                match self.m(l) {
+                    m if !m.named() => codes.said(n, hash),
+                    M { st: St::Gone, .. } => codes.listed(n, hash, T0),
+                    _ => codes.listed(n, hash, NOW - 1_000),
+                }
             }
         }
         let home = self.home();
@@ -680,10 +704,16 @@ pub fn model(w: &W) -> Got {
     let mut known = w.others();
     known.push(me);
     known.sort_unstable();
-    // The quietest first: the fewest copies, the most room, the lower peer.
+    // The quietest first: one a listing named before one none named (this
+    // server's own, here), then the fewest copies, the most room, the
+    // lower peer.
     let rank = |x: u8| {
-        let m = if x == me { M { copies: 0, room: 0, ..UP } } else { w.m(x) };
-        (m.copies, u8::MAX - m.room, x)
+        let m = w.m(x);
+        if x == me || !m.named() {
+            (u64::MAX, u8::MAX, x)
+        } else {
+            (m.copies, u8::MAX - m.room, x)
+        }
     };
     let pick = |placed: &[u8]| {
         known
@@ -700,7 +730,7 @@ pub fn model(w: &W) -> Got {
                 x != me
                     && !placed.contains(&x)
                     && !linked(x)
-                    && w.m(x).address
+                    && w.m(x).dialable()
                     && !hinted(x)
                     && !retiring(x)
                     && !full(x)
@@ -841,7 +871,7 @@ pub fn model(w: &W) -> Got {
             if reached(x) {
                 return Got::Learner(x);
             }
-            if !linked(x) && w.m(x).address && !hinted(x) {
+            if !linked(x) && w.m(x).dialable() && !hinted(x) {
                 return Got::Dial(x);
             }
         }
@@ -939,8 +969,17 @@ impl Draw {
             let room = u8::try_from(self.below(4) * 80).unwrap();
             let dialled =
                 if self.one_in(6) { Some([10, AGAIN + 10][usize::try_from(self.below(2)).unwrap()]) } else { None };
-            let m =
-                M { st, says, copies: self.below(6), room, code: !self.one_in(7), address: !self.one_in(5), dialled };
+            let listed = !self.one_in(8);
+            let m = M {
+                st,
+                says,
+                copies: self.below(6),
+                room,
+                code: !self.one_in(7),
+                address: !self.one_in(5),
+                dialled,
+                listed,
+            };
             machines.insert(l, m);
         }
         let mut answers = BTreeMap::new();

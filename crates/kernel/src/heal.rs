@@ -716,7 +716,7 @@ impl Heal {
             // `healing-self.19`: the quieter first, by the load a directory
             // listed: the fewest copies, then the most room. Off, by peer
             // id alone.
-            let key = rule!("healing-self.19", rank(m), off = (0, 0, m.peer));
+            let key = rule!("healing-self.19", rank(f, n, m), off = (0, 0, m.peer));
             // A machine that ranks no better than the best so far cannot
             // be the pick, so its filters are not read.
             if best.is_some_and(|(k, _)| key >= k) {
@@ -756,7 +756,7 @@ impl Heal {
             if retiring(n, m) || full(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
-            let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(m));
+            let key = (m.dialled.map_or(0, |t| t.saturating_add(1)), rank(f, n, m));
             if best.is_none_or(|(k, _)| key < k) {
                 best = Some((key, n));
             }
@@ -913,8 +913,13 @@ fn full(m: &Machine) -> bool {
 /// short of full, its peer id.
 type Rank = (u64, u8, u64);
 
-/// A machine's load as a key, the quietest least: the fewest copies, then
-/// the most room, then the lower peer id.
-fn rank(m: &Machine) -> Rank {
-    (m.copies, u8::MAX - m.room, m.peer)
+/// A machine's load as a key, the quietest least: a machine a directory
+/// listed before one no listing named (whose load the leader does not
+/// know), then the fewest copies, then the most room, then the lower peer
+/// id.
+fn rank(f: &Facts<'_>, n: u32, m: &Machine) -> Rank {
+    match f.codes.listed_at(n) {
+        Some(_) => (m.copies.min(NEVER - 1), u8::MAX - m.room, m.peer),
+        None => (NEVER, u8::MAX, m.peer),
+    }
 }
