@@ -269,7 +269,7 @@ fn repaired_case(c: &mut Copies) -> u128 {
             black_box(got);
         },
         |c, k| {
-            c.rs[k].flushed(MARK, &mut c.fx);
+            let _ = c.rs[k].flushed(MARK, &mut c.fx);
             c.rs[k].written(&mut c.fx);
         },
     )

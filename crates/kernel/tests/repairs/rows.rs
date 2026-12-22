@@ -93,6 +93,10 @@ pub const ROWS: &[(&str, Row)] = &[
         "an_old_leaders_late_answer_after_a_replacement_is_dropped",
         an_old_leaders_late_answer_after_a_replacement_is_dropped,
     ),
+    (
+        "a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied",
+        a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied,
+    ),
 ];
 
 /// A copy booted at `T0` with what boot found, its marks' write flushed,
@@ -363,7 +367,7 @@ fn a_good_answer_is_kept_and_waits_for_its_flush() -> Result<(), String> {
     same("first", r.first(0), 5)?;
     hold(!fx.write, "the bad file written before the flush")?;
     same("due", r.due(), NEVER)?;
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared at the flush", r.flushed(mark(5, 2), &mut fx), true)?;
     free(&r, "a copy whose repair row is flushed")?;
     same("marks", marks(&r), vec![])?;
     same("first", r.first(0), NEVER)?;
@@ -372,15 +376,14 @@ fn a_good_answer_is_kept_and_waits_for_its_flush() -> Result<(), String> {
 
 fn the_mark_clears_only_at_its_own_rows_flush() -> Result<(), String> {
     let (mut r, mut fx) = booted(&[mark(5, 2), mark(9, 3)], &[], None);
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared, a flush before any answer", r.flushed(mark(5, 2), &mut fx), false)?;
     same("marks, a flush before any answer", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
-    r.flushed(mark(5, 3), &mut fx);
-    r.flushed(mark(9, 3), &mut fx);
-    r.flushed(mark(6, 2), &mut fx);
+    let others = [mark(5, 3), mark(9, 3), mark(6, 2)].map(|m| r.flushed(m, &mut fx));
+    same("cleared, other flushes", others, [false; 3])?;
     same("marks, other flushes", marks(&r), vec![mark(5, 2), mark(9, 3)])?;
     hold(!fx.write, "the bad file written")?;
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared, its flush", r.flushed(mark(5, 2), &mut fx), true)?;
     same("marks, its flush", marks(&r), vec![mark(9, 3)])?;
     held(&r, "a copy with a mark left")
 }
@@ -419,7 +422,7 @@ fn an_answer_with_no_mark_waiting_is_late() -> Result<(), String> {
     let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     same("never asked", r.repaired(&read(&answer(B, 6, 2, &batch(2, 6))), &mut fx), Taken::Late)?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared", r.flushed(mark(5, 2), &mut fx), true)?;
     same("after the clear", r.repaired(&read(&answer(C, 5, 2, &five())), &mut fx), Taken::Late)?;
     same("late", r.counts().late, 2)?;
     same("marks", marks(&r), vec![])
@@ -436,6 +439,9 @@ fn a_late_answer_of_an_old_history_is_not_kept() -> Result<(), String> {
     same("marks", marks(&r), vec![mark(5, 3)])
 }
 
+/// A repair row whose entry a leader's append replaced before its flush
+/// clears nothing, and says so: Node applies a kept batch only when
+/// `flushed` gives true, and this one is another history's.
 fn a_flush_after_the_entry_was_replaced_changes_nothing() -> Result<(), String> {
     let (mut r, mut fx) = booted(&[mark(5, 2)], &[], None);
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
@@ -443,7 +449,7 @@ fn a_flush_after_the_entry_was_replaced_changes_nothing() -> Result<(), String> 
     same("marks", marks(&r), vec![])?;
     r.written(&mut fx);
     fx.clear();
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared, the kept batch to apply", r.flushed(mark(5, 2), &mut fx), false)?;
     same("marks", marks(&r), vec![])?;
     hold(!fx.write, "the bad file written for nothing")
 }
@@ -525,7 +531,7 @@ fn an_unsure_copy_with_a_bad_batch_waits_for_both() -> Result<(), String> {
     hold(!r.unsure(), "still unsure")?;
     held(&r, "a copy with a bad batch")?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared", r.flushed(mark(5, 2), &mut fx), true)?;
     free(&r, "a copy sure and repaired")
 }
 
@@ -627,7 +633,7 @@ fn a_leader_whose_last_mark_clears_needs_no_look() -> Result<(), String> {
     same("transfer", fx.transfer, Some(C))?;
     r.repaired(&read(&answer(B, 5, 2, &five())), &mut fx);
     same("due, the hand-over again", r.due(), T0 + E)?;
-    r.flushed(mark(5, 2), &mut fx);
+    same("cleared", r.flushed(mark(5, 2), &mut fx), true)?;
     free(&r, "a leader repaired")?;
     same("due", r.due(), NEVER)
 }
@@ -720,5 +726,16 @@ fn an_old_leaders_late_answer_after_a_replacement_is_dropped() -> Result<(), Str
         return Err(format!("{p:?}: {why}"));
     }
     same("answers dropped for their term", w.reach.term, 1)?;
+    hold(w.reach.calm == 1, "the calm part did not end repaired")
+}
+
+/// The world's scripted keep whose entry a leader's append replaced before
+/// its repair row's flush: the batch is not applied, and the calm part ends
+/// repaired. Needs the seam on, which the world sets.
+fn a_kept_batch_whose_entry_was_replaced_before_its_flush_is_not_applied() -> Result<(), String> {
+    let w = world::a_keep_replaced_before_its_flush();
+    if let Some((p, why)) = &w.broke {
+        return Err(format!("{p:?}: {why}"));
+    }
     hold(w.reach.calm == 1, "the calm part did not end repaired")
 }

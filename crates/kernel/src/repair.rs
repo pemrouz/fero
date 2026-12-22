@@ -410,13 +410,19 @@ impl Repair {
         Taken::Keep(b.mark)
     }
 
-    /// The repair row of `mark` is flushed: its mark clears. A mark no
-    /// longer held, or not kept, changes nothing.
-    pub fn flushed(&mut self, mark: Mark, fx: &mut Fx) {
-        if self.find(mark.index).is_some_and(|b| b.kept && b.mark == mark) {
-            self.settle(mark, true, fx);
-            self.redue();
+    /// The repair row of `mark` is flushed: its mark clears, and it gives
+    /// true. A mark no longer held, or not kept, changes nothing and gives
+    /// false: a leader's append or snapshot replaced its entry before the
+    /// row's flush, so the batch is another history's, and Node applies the
+    /// kept batch only on true.
+    #[must_use = "Node applies the kept batch only when its mark cleared"]
+    pub fn flushed(&mut self, mark: Mark, fx: &mut Fx) -> bool {
+        if !self.find(mark.index).is_some_and(|b| b.kept && b.mark == mark) {
+            return false;
         }
+        self.settle(mark, true, fx);
+        self.redue();
+        true
     }
 
     /// A leader's append is flushed, with what the copy's Raft holds after

@@ -170,8 +170,9 @@ struct Copy {
     bad_file: Vec<Mark>,
     unsure_file: bool,
     file_pending: Option<(Vec<Mark>, bool)>,
-    /// Repair rows written, not flushed.
-    kept: Vec<Mark>,
+    /// Repair rows written, not flushed: each mark, and the batch kept (by
+    /// the world's number for it; `None` for bytes no good batch has).
+    kept: Vec<(Mark, Option<u64>)>,
     /// A leader's append replaced the log from here on, not flushed;
     /// `NEVER` for none.
     cut_from: u64,
@@ -648,8 +649,10 @@ impl World {
         if appended {
             self.with(id, |r, f, fx| r.appended(f, fx));
         }
-        for m in kept {
-            self.with(id, |r, _, fx| r.flushed(m, fx));
+        for (m, what) in kept {
+            if self.with(id, |r, _, fx| r.flushed(m, fx)) {
+                self.place(id, m, what);
+            }
         }
         if file.is_some() {
             self.with(id, |r, _, fx| r.written(fx));
@@ -657,6 +660,25 @@ impl World {
         if self.cc(id).lead == id {
             self.commit(id);
         }
+    }
+
+    /// A kept batch whose mark cleared at its repair row's flush takes its
+    /// entry's place, in the log and on disk, as Node takes it, with no
+    /// look at the entry there: the mark's clear is what says it is still
+    /// that entry. Then the copy applies.
+    fn place(&mut self, id: u64, m: Mark, what: Option<u64>) {
+        let c = self.c(id);
+        let Some(old) = at(&c.log, m.index) else {
+            self.fail(Prop::Mixed, format!("{id} cleared {}:{} past its log's end", m.index, m.term));
+            return;
+        };
+        let e = match what {
+            Some(bid) => Entry { term: m.term, id: bid, bad: false },
+            None => Entry { term: m.term, id: old.id, bad: true },
+        };
+        c.log[slot(m.index)] = e;
+        c.disk[slot(m.index)] = e;
+        self.apply(id);
     }
 
     /// The copy stands, if it may; `now` for a `TIMEOUT-NOW`, which skips
@@ -900,15 +922,8 @@ impl World {
                 match got {
                     Taken::Keep(mark) => {
                         self.reach.repaired += 1;
-                        let what = self.batches.get(batch).copied();
-                        let c = self.c(id);
-                        if at(&c.log, index).is_some_and(|e| e.term == mark.term) {
-                            c.log[slot(index)] = match what {
-                                Some((_, bid)) => Entry { term: mark.term, id: bid, bad: false },
-                                None => Entry { term: mark.term, id: c.log[slot(index)].id, bad: true },
-                            };
-                        }
-                        c.kept.push(mark);
+                        let what = self.batches.get(batch).map(|&(_, bid)| bid);
+                        self.c(id).kept.push((mark, what));
                         self.note(format!("{id} keeps {index}:{}", mark.term));
                     }
                     Taken::Term => self.reach.term += 1,
@@ -1299,6 +1314,49 @@ pub fn a_late_answer_after_a_replacement() -> World {
     }
     w.note(format!("2's answer for 2:2 comes to {LEARNER}"));
     w.take(LEARNER, &read(&late));
+    w.flush(LEARNER);
+    w.check();
+    if w.broke.is_none() {
+        w.calm();
+    }
+    w
+}
+
+/// A kept batch whose entry a leader's append replaced before its repair
+/// row's flush (HEAL 2.12, "What Node and `io` do"): copy 2 leads at term
+/// 2 and its new batch, index 2, reaches the learner only; it goes bad
+/// there, and the learner keeps copy 2's answer, its repair row not yet
+/// flushed. Copy 3 leads at term 3 with copy 1's vote, commits its own
+/// batch at index 2 on copies 1 and 3, and its append replaces the
+/// learner's index 2 and carries its commit there before the learner's
+/// flush. The flush's cut drops the mark, and `flushed` gives false, so the
+/// kept batch, another history's, is not applied. Needs the seam on, as
+/// [`a_late_answer_after_a_replacement`] does. Gives the world after the
+/// flush and a calm part.
+pub fn a_keep_replaced_before_its_flush() -> World {
+    let mut w = World::four(11, Opts { by_term: true, ..Opts::new(E) });
+    w.elect(2, false);
+    w.sync(2, LEARNER);
+    w.flush(2);
+    w.flush(LEARNER);
+    spoil(&mut w, LEARNER, 2);
+    for id in [2, 1, 3, LEARNER] {
+        hand_to(&mut w, id);
+    }
+    if w.cc(LEARNER).kept.len() != 1 {
+        w.fail(Prop::Script, "the learner keeps no batch".into());
+        return w;
+    }
+    w.elect(3, false);
+    w.flush(3);
+    w.sync(3, 1);
+    w.flush(1);
+    w.sync(3, 1);
+    if (w.leader(), w.cc(3).commit) != (Some(3), 2) {
+        w.fail(Prop::Script, "3 does not lead and commit its batch at 2".into());
+        return w;
+    }
+    w.sync(3, LEARNER);
     w.flush(LEARNER);
     w.check();
     if w.broke.is_none() {

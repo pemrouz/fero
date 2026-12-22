@@ -172,7 +172,7 @@ fn warm_copies_take_no_room_as_they_go() {
             r.repaired(&read(&garbled), fx);
             r.repaired(&read(&kept), fx);
             r.repaired(&read(&twice), fx);
-            r.flushed(mark(5, 2), fx);
+            let _ = r.flushed(mark(5, 2), fx);
             r.cut(10, fx);
             r.installed(9, true, fx);
             r.written(fx);
