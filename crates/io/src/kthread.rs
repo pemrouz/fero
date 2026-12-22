@@ -995,21 +995,23 @@ impl Run {
                 s.applied[g].store(v.applied, Ordering::Release);
             }
         }
-        let mut records = 0;
+        // Each group this thread holds, walked in place: no allocation at a
+        // tick (HT4's review fixes, pick 8).
         let me = self.k.thread;
-        let held: Vec<(u64, u16)> = if self.k.group.is_some() {
-            self.routes
-                .iter()
-                .flat_map(|(&r, t)| (0..2u16).filter(move |&g| t[usize::from(g)] == me).map(move |g| (r, g)))
-                .collect()
-        } else {
-            self.opened.iter().flat_map(|&r| [(r, 0), (r, 1)]).collect()
+        let node = &self.node;
+        let records = |held: &mut dyn Iterator<Item = (u64, u16)>| -> u64 {
+            held.filter_map(|(r, g)| node.group(r, g)).map(|(group, _)| group.records()).sum()
         };
-        for (r, g) in held {
-            if let Some((group, _)) = self.node.group(r, g) {
-                records += group.records();
-            }
-        }
+        let records = if self.k.group.is_some() {
+            records(
+                &mut self
+                    .routes
+                    .iter()
+                    .flat_map(|(&r, t)| (0..2u16).filter(move |&g| t[usize::from(g)] == me).map(move |g| (r, g))),
+            )
+        } else {
+            records(&mut self.opened.iter().flat_map(|&r| [(r, 0), (r, 1)]))
+        };
         self.k.stats.records.store(records, Ordering::Release);
     }
 

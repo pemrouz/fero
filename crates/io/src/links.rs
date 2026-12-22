@@ -30,7 +30,7 @@
 //! client link after its `HELLO` never is. A member link whose queued bytes
 //! pass `member_cap` is closed and dialled again.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::io::{ErrorKind, IoSlice, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -602,7 +602,7 @@ impl Links {
                 keys: opts.keys.clone(),
                 accept_again: false,
                 routing,
-                woken: BTreeSet::new(),
+                woken: Vec::new(),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -801,7 +801,7 @@ struct Conn {
     done: usize,
     /// The bytes of the kernel's frames written since the last `Sent`, by
     /// the kernel thread whose frames they were.
-    sent: BTreeMap<u64, u64>,
+    sent: Vec<(u64, u64)>,
     /// What waits for room on its thread's inbox, in order.
     held: VecDeque<(u64, Arrived)>,
     /// Under `group`, the peer's `HELLO`, for a thread made later.
@@ -851,7 +851,7 @@ struct Worker {
     /// Under `group`, the routing; none under `one`.
     routing: Option<Routing>,
     /// The kernel threads something went up to this pass.
-    woken: BTreeSet<u64>,
+    woken: Vec<u64>,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
@@ -932,7 +932,21 @@ impl Worker {
             };
             let silence = self.silence();
             let link = out.link();
-            let Some(mut c) = self.conns.remove(&link) else { continue };
+            // Under `group`, form 9 back may route the frame that waits for
+            // it, which needs the link out of the map; anything else is
+            // taken in place, no allocation under `one` (HT4's review fixes,
+            // pick 8).
+            if let Out::Dropped { sub, .. } = out {
+                let Some(mut c) = self.conns.remove(&link) else { continue };
+                if let Some(w) = c.waiting.take_if(|w| w.sub == sub) {
+                    if let Err(why) = self.route(link, &mut c, w.frame, w.parts, w.at) {
+                        self.end_link(link, &mut c, why);
+                    }
+                }
+                self.conns.insert(link, c);
+                continue;
+            }
+            let Some(c) = self.conns.get_mut(&link) else { continue };
             match out {
                 Out::Frame { frame, .. } if c.state != State::Shut => {
                     c.queued += frame.len();
@@ -940,7 +954,7 @@ impl Worker {
                 }
                 Out::Sealed { thread, frame, .. } if c.state != State::Shut => {
                     if c.up == Some(Role::Client) {
-                        join_onto(&mut c, thread, frame);
+                        join_onto(c, thread, frame);
                     } else {
                         c.queued += frame.len();
                         c.queue.push_back(Queued { frame, own: false, from: thread, owners: Vec::new() });
@@ -950,16 +964,8 @@ impl Worker {
                     c.state = State::Closing(now + silence);
                     self.counts.closes[Close::Kernel.ix()].fetch_add(1, Ordering::Relaxed);
                 }
-                Out::Dropped { sub, .. } if c.waiting.as_ref().is_some_and(|w| w.sub == sub) => {
-                    if let Some(w) = c.waiting.take() {
-                        if let Err(why) = self.route(link, &mut c, w.frame, w.parts, w.at) {
-                            self.end_link(link, &mut c, why);
-                        }
-                    }
-                }
                 _ => {}
             }
-            self.conns.insert(link, c);
         }
     }
 
@@ -1114,7 +1120,7 @@ impl Worker {
             queue,
             queued: len,
             done: 0,
-            sent: BTreeMap::new(),
+            sent: Vec::new(),
             held: VecDeque::new(),
             hello: None,
             ping: None,
@@ -1289,7 +1295,7 @@ impl Worker {
                         b.count();
                     }
                     self.woke = true;
-                    self.woken.insert(t);
+                    wake_once(&mut self.woken, t);
                 }
                 Err(TrySendError::Full(back)) => {
                     c.held.push_front((t, back));
@@ -1433,7 +1439,15 @@ impl Worker {
     /// Posts a link's `Sent`, if its socket took any of the kernel's
     /// bytes since the last.
     fn post_sent(&mut self, link: u32, c: &mut Conn) -> Result<(), Halt> {
-        for (t, count) in std::mem::take(&mut c.sent) {
+        let posted = self.post_counts(link, &c.sent);
+        // Cleared, its room kept: no allocation a pass under `one`.
+        c.sent.clear();
+        posted
+    }
+
+    /// Each thread's count of `Sent` on `link`, posted.
+    fn post_counts(&mut self, link: u32, sent: &[(u64, u64)]) -> Result<(), Halt> {
+        for &(t, count) in sent {
             if count == 0 {
                 continue;
             }
@@ -1448,7 +1462,7 @@ impl Worker {
                 b.count();
             }
             self.woke = true;
-            self.woken.insert(t);
+            wake_once(&mut self.woken, t);
         }
         Ok(())
     }
@@ -1461,12 +1475,14 @@ impl Worker {
         self.conns = conns;
         posted?;
         if std::mem::take(&mut self.woke) {
-            for t in std::mem::take(&mut self.woken) {
+            for &t in &self.woken {
                 if let Some(b) = &self.ups_of(t).kernel {
                     b.wake();
                 }
             }
         }
+        // Cleared, its room kept: no allocation a pass under `one`.
+        self.woken.clear();
         Ok(())
     }
 
@@ -1563,6 +1579,21 @@ fn write(c: &mut Conn, times: Option<&AskTimes>) -> Option<Close> {
     }
 }
 
+/// Thread `t`'s `n` bytes more on a link's count since its last `Sent`.
+fn add_sent(sent: &mut Vec<(u64, u64)>, t: u64, n: u64) {
+    match sent.iter_mut().find(|(k, _)| *k == t) {
+        Some((_, at)) => *at += n,
+        None => sent.push((t, n)),
+    }
+}
+
+/// Thread `t` woken this pass, once.
+fn wake_once(woken: &mut Vec<u64>, t: u64) {
+    if !woken.contains(&t) {
+        woken.push(t);
+    }
+}
+
 /// The socket took `n` bytes from the front of the link's queue.
 fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
     while n > 0 {
@@ -1570,13 +1601,13 @@ fn took(c: &mut Conn, mut n: usize, times: Option<&AskTimes>) {
         let len = q.frame.len();
         let part = n.min(len - c.done);
         if !q.own && q.owners.is_empty() {
-            *c.sent.entry(q.from).or_default() += u64::try_from(part).unwrap_or(u64::MAX);
+            add_sent(&mut c.sent, q.from, u64::try_from(part).unwrap_or(u64::MAX));
         }
         c.done += part;
         n -= part;
         if c.done == len {
             for &(t, n) in &q.owners {
-                *c.sent.entry(t).or_default() += n;
+                add_sent(&mut c.sent, t, n);
             }
             if let Some(t) = times.filter(|_| !q.own && !c.asked.is_empty()) {
                 answered(&q.frame, &mut c.asked, t);
