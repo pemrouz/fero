@@ -29,5 +29,5 @@
 81 00                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, its count of steps 1 in a long varint, which the read writes as 01
 01 02 75 31                                      # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, its step, "u1"
 00                                               # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
-05 02                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 2
+05 02                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 1
 00                                               # SHAPES 7.5 field 15 guard kind 0: none

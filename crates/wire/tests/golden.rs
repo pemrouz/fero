@@ -1097,6 +1097,7 @@ const CASES: &[(&str, Case)] = &[
     ),
     ("bad-hand-whole-check", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-whole-none", Bad(Form::Hand, Refused::BadHand)),
+    ("bad-hand-bit-6", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-outcome-3", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-code-0", Bad(Form::Hand, Refused::BadHand)),
     ("bad-hand-code-61", Bad(Form::Hand, Refused::BadHand)),
