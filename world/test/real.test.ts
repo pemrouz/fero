@@ -62,7 +62,9 @@ const realRun = async (at: string): Promise<{ tr: Trace, views: string, answered
   try {
     for (const i of [0, 1, 2]) {
       mkdirSync(path.join(at, `s${i}`))
-      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1' }))
+      // `one` until the trace reader reads a life as several threads' tapes (spec/SHELL.md 2.15,
+      // HT6); `bare` runs `group` unset since HT4, and each thread's tape would read as a life.
+      servers.push(new Proc(path.join(RELEASE, 'bare'), [path.join(at, `s${i}`), hosts.join(','), String(i)], { FERO_BARE_LEAD: '1', FERO_BARE_THREADS: 'one' }))
     }
     for (const s of servers) await s.line('up ', 60_000)
     await servers[1]?.line('lead 0 ', 60_000)

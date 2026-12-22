@@ -2,6 +2,8 @@
 
 **Answered 2026-11-30: A, the awaited handler; a method is not a transaction** (V5-43 in [DECISIONS](../../docs/DECISIONS.md)). Slice 1's shared form is the method's whole form. The row brought up and the hold serve only synchronous app rules (`app-judging.1` to `app-judging.4`, slice 4). V5-42 item 3's promise for method calls is restated: a call whose writes are ops or plain sets never starves; a call that reads and then writes with a version guard can be refused `conflict`, as any guarded write can. The card below is kept as it was asked.
 
+*Changed in part on 2026-12-22 (V5-69, [card 0023](0023-methods-act-alone.md)):* a method called on a row or a partition acts as if it ran alone there, from slice 4. The answer above stays for a method called on the root.
+
 **Open until 2026-11-30.** Under V5-40 it is the owner's twice over: it is the shape of a public call (NOTES E), and one answer moves a promise to a later slice (gate 8). It is due by slice 4, where the method's own form is built; the review of 2026-11-30 asked for it now, because slice 1 builds the method's shared part and V5-42 item 3's promise depends on it. If it waits: slice 1 builds only the form both answers share (below), so no code is lost either way; V5-42 item 3's promise that method calls on hot rows do not starve stays written but unplaced. Silence is never a yes. A method, here, is app code a server runs for a client (`methods:`): in v5 the only way a client changes data (V4-5).
 
 ## What slice 1 builds either way
