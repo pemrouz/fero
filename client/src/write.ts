@@ -295,23 +295,27 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
 }
 
 /**
- * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12), or a FeroError.
+ * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11), or a FeroError.
  * `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds 3 and 4, on
  * any lens too: the leader judges them on the row's presence at the log end on a row's lens
- * (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2). `bad-arg` for
- * any other `if`, `{ equals }` among them (its bar is the owner's, 5.6 held back 1);
- * `bad-position` for a version that is not one version's one text, read strictly (SHAPES 3.2; a
- * number, the old form, included).
+ * (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2). `{ equals: v }`,
+ * guard kind 2, on any lens too (since A2's last part, 5.11): `v` goes as a value, `undefined`
+ * among them, and the leader compares it deeply with the row or the field at the log end. `v` is
+ * encoded once, with the write; a `v` the codec refuses makes the write `unencodable`, nothing
+ * sent. `bad-arg` for any other `if`, one of two keys or more among them; `bad-position` for a
+ * version that is not one version's one text, read strictly (SHAPES 3.2; a number, the old form,
+ * included).
  */
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
   const keys = cond !== null && typeof cond === 'object' ? Object.keys(cond) : []
   const one = keys.length === 1 ? keys[0] : undefined
   if ((one === 'absent' || one === 'present') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
+  if (one === 'equals') return { kind: 'equals', value: (cond as { equals: unknown }).equals }
   if (one !== 'version') {
     return refused('bad-arg', resource, {
-      detail: 'an if that is not { version }, { absent: true } or { present: true }',
-      hint: 'Use if: { version }, if: { absent: true } or if: { present: true }: the other conditions are not built yet.',
+      detail: 'an if that is not { version }, { absent: true }, { present: true } or { equals }',
+      hint: 'Use if: { version }, if: { absent: true }, if: { present: true } or if: { equals: value }: the other conditions are not built yet.',
     })
   }
   const v = (cond as { version: unknown }).version
