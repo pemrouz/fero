@@ -318,6 +318,8 @@ pub struct Hub {
     list: List,
     /// The last resource number and fresh point number given in the life.
     numbers: (u64, u64),
+    /// The first resource the life opened (spec/SHARED.md pick 30).
+    first: Option<[u8; 16]>,
     answers: Receiver<Answer>,
     template: Template,
     project: String,
@@ -340,6 +342,7 @@ impl Hub {
             router: Router::new(),
             list: List::default(),
             numbers: (0, 0),
+            first: None,
             answers,
             template,
             project: project.to_string(),
@@ -543,8 +546,9 @@ impl Hub {
                 self.made(env, t, (id, g));
             }
         }
+        let first = *self.first.get_or_insert(id) == id;
         for t in &self.threads {
-            let _ = t.lane.give(Lined::Route { resource: number, threads: ts });
+            let _ = t.lane.give(Lined::Route { resource: number, threads: ts, first });
         }
         let mut lapses = Vec::new();
         // Form 4's lists empty: `io` holds no lapsed set until HT5.

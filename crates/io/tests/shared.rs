@@ -16,7 +16,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use ::io::disk::RealDisk;
 use ::io::kthread::Call;
@@ -41,6 +41,12 @@ use common::Scratch;
 
 /// A write guarded on a row that is there, and refused for it.
 const CONFLICT: u8 = 50;
+/// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
+/// opened, a fresh point ended, more to take.
+const NOTICES: u8 = 7;
+const OPENED: u8 = 10;
+const FRESH: u8 = 12;
+const MORE: u8 = 13;
 
 #[test]
 fn every_row_of_a_thread_a_group_holds_on_two_shared_threads() {
@@ -103,6 +109,59 @@ fn told(s: &Server, c: &mut Client, room: &mut Room, ask: &mut u64, f: impl Fn(u
     }
 }
 
+/// Turns by hand until `what` holds of the items taken since the call,
+/// each its kind and its body; those items.
+fn taken(s: &Server, room: &mut Room, why: &str, what: impl Fn(&[(u8, Vec<u8>)]) -> bool) -> Vec<(u8, Vec<u8>)> {
+    let mut all = Vec::new();
+    let end = Instant::now() + Duration::from_secs(20);
+    while !what(&all) {
+        assert!(Instant::now() < end, "{why}: not in 20 seconds; {} items", all.len());
+        let _ = s.wait_wake(Duration::from_millis(5));
+        loop {
+            let a = s.call(Call::Take(std::mem::take(room)));
+            *room = a.room.unwrap();
+            let mut items = room.filled(a.line);
+            let mut more = false;
+            while let [kind, l0, l1, l2, l3, rest @ ..] = items {
+                let (item, next) = rest.split_at(usize::try_from(u32::from_le_bytes([*l0, *l1, *l2, *l3])).unwrap());
+                more = *kind == MORE;
+                all.push((*kind, item.to_vec()));
+                items = next;
+            }
+            if !more {
+                break;
+            }
+        }
+    }
+    all
+}
+
+/// The numbers the items of kind `kind` begin with.
+fn named_by(items: &[(u8, Vec<u8>)], kind: u8) -> BTreeSet<u64> {
+    items.iter().filter(|i| i.0 == kind).map(|i| wire::Reader::new(&i.1).varint().unwrap()).collect()
+}
+
+/// Each resource just opened is told (kind 10), and a fresh point of each
+/// is reached (kind 12, its byte 0): asked again while a group has no
+/// leader, which ends a point at once.
+fn opened(s: &Server, room: &mut Room, numbers: &[u64]) {
+    let all: BTreeSet<u64> = numbers.iter().copied().collect();
+    let _ = taken(s, room, "each open told", |items| named_by(items, OPENED).is_superset(&all));
+    for &n in numbers {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            let point = s.call(Call::Fresh { resource: n }).line;
+            let items = taken(s, room, "a point ended", |items| named_by(items, FRESH).contains(&point));
+            let reached = |i: &(u8, Vec<u8>)| i.0 == FRESH && i.1.last() == Some(&0);
+            if items.iter().any(|i| reached(i) && wire::Reader::new(&i.1).varint().unwrap() == point) {
+                break;
+            }
+            assert!(Instant::now() < end, "no point of resource {n} is reached");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
 /// Each kernel thread's `node-1-<k>` in the dir.
 fn node_records(dir: &Path) -> Vec<String> {
     let trace = Trace::read(&RealDisk, dir).unwrap();
@@ -134,6 +193,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
         ["none".into(), named(&[("a", 0), ("b", 1), ("c", 0)]), named(&[("a", 1), ("b", 0), ("c", 1)])]
     );
 
+    opened(&s, &mut room, &numbers);
     // A row in each group of each, then `b` closes.
     let mut c = Client::new(&hosts[0]);
     let mut ask = 0;
@@ -164,6 +224,7 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     // Opened again: a new number, the same threads, its rows back.
     let again = open(&s, "b");
     assert_eq!((again, s.seats(again)), (4, Some([2, 1])));
+    opened(&s, &mut room, &[again]);
     for g in [0u16, 1] {
         assert_eq!(say(&s, &mut room, "b", 20 + u64::from(g), 1, g, true), CONFLICT, "`b`'s row in group {g} is back");
     }
@@ -173,6 +234,14 @@ fn three_resources_open_close_and_open_again_on_two_threads() {
     let d = open(&s, "d");
     assert_eq!(s.seats(d), Some([2, 1]));
     close(&s, d);
+    // The first resource closed and opened again is the one published.
+    close(&s, 1);
+    let first = open(&s, "a");
+    opened(&s, &mut room, &[first]);
+    let _ = turn_all(&[&s], &mut room, 50, || false);
+    let before = applied(&s);
+    assert_eq!(say(&s, &mut room, "a", 10, 3, 0, false), DONE);
+    assert!(turn_all(&[&s], &mut room, 5_000, || applied(&s) > before), "`a`'s state stands at {before}");
 
     // Many opens and closes leave no thread and no entry behind.
     for i in 0..30 {
@@ -216,8 +285,8 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     c.send(&sealed(&m));
     // Taken by hand, so the close comes between the call and its end.
     let mut hands = Vec::new();
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while hands.is_empty() && std::time::Instant::now() < end {
+    let end = Instant::now() + Duration::from_secs(10);
+    while hands.is_empty() && Instant::now() < end {
         let _ = s.wait_wake(Duration::from_millis(5));
         let a = s.call(Call::Take(std::mem::take(&mut room)));
         room = a.room.unwrap();
@@ -289,10 +358,11 @@ fn lives_on_shared_threads_replay_the_same() {
     assert!(s.stop(), "a clean stop");
     // The next life, on another number of threads and in another order.
     let s = start(&dir, &hosts, Threads::Shared(3), &halts);
-    for name in ["c", "a", "b"] {
-        let _ = open(&s, name);
-    }
+    let numbers = ["c", "a", "b"].map(|name| open(&s, name));
     assert_eq!(s.views().len(), 4, "a front and three threads");
+    // `a`'s home is a thread made after the two that were there.
+    opened(&s, &mut room, &numbers);
+    listened(&s, &mut room, &hosts, ("a", numbers[1]));
     let on: BTreeSet<[u64; 2]> = (1..=3).filter_map(|n| s.seats(n)).collect();
     assert!(on.len() == 3 && on.iter().all(|t| t[0] != t[1]), "{on:?}");
     writes(&s, &mut room, &hosts, &["a", "b", "c"], 200, 0x400);
@@ -313,6 +383,150 @@ fn lives_on_shared_threads_replay_the_same() {
     // The six groups' own rows; a piece may end short of its cap by a row.
     assert!(bytes > 8 * SHARED_PIECE, "only {bytes} bytes to restore");
     assert!(pieces as u64 >= bytes / SHARED_PIECE, "{pieces} pieces for {bytes} bytes");
+}
+
+/// The rows of both groups of a resource are listened to: a row written
+/// again gives a notice with its bytes before (bit 2 of its flags) for each
+/// group.
+fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str, u64)) {
+    // Whole rows: a count of 0 fields.
+    let _ = s.call(Call::Listen { resource: number, on: true, fields: vec![0] });
+    let mut c = Client::new(&hosts[0]);
+    let mut ask = 0;
+    let id = resource_id("shop", name);
+    for g in [0u16, 1] {
+        let before =
+            |i: &(u8, Vec<u8>)| i.0 == NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0;
+        for n in 1..=3 {
+            assert_eq!(
+                told(s, &mut c, room, &mut ask, |a| write(name, a, (90 + u64::from(g), n), (g, "l"), false)),
+                DONE
+            );
+        }
+        c.send(&write(name, 1_000 + u64::from(g), (90 + u64::from(g), 4), (g, "l"), false));
+        let _ = taken(s, room, "a notice with the row before", |items| items.iter().any(before));
+    }
+    let _ = s.call(Call::Listen { resource: number, on: false, fields: vec![0] });
+}
+
+/// R9: a resource closed and opened again while its writes are on their
+/// way to the log, beside another whose rows are on the same threads: the
+/// restore waits for the thread's last row, each open is told, and every
+/// write answered `done` is there.
+#[test]
+fn a_reopen_behind_writes_on_their_way_loses_none() {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let hosts = ports(1);
+    let mut room = Room::new(1 << 20);
+    let s = start(&dir, &hosts, Threads::Shared(2), &halts);
+    let _ = open(&s, "b");
+    let mut a = open(&s, "a");
+    opened(&s, &mut room, &[a]);
+    // Rows of `b` first, so each thread's own numbers run ahead of `a`'s.
+    writes(&s, &mut room, &hosts, &["b"], 200, 0x700);
+    let mut c = Client::new(&hosts[0]);
+    let mut ask = 0;
+    for round in 0..40u64 {
+        let asks = || s.views().iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
+        let from = asks();
+        for n in 1..=40u64 {
+            ask += 1;
+            let g = u16::try_from(n % 2).unwrap();
+            c.send(&write("a", ask, (0x800 + 2 * round + u64::from(g), n.div_ceil(2)), (g, &format!("r{ask}")), true));
+        }
+        let end = Instant::now() + Duration::from_secs(10);
+        while asks() < from + 30 {
+            assert!(Instant::now() < end, "round {round}: the writes come");
+            std::hint::spin_loop();
+        }
+        close(&s, a);
+        a = open(&s, "a");
+        opened(&s, &mut room, &[a]);
+        assert!(halted(&halts).is_empty(), "round {round}: {:?}", halted(&halts));
+    }
+    let _ = turn_all(&[&s], &mut room, 200, || false);
+    let done: Vec<u64> = (1..=ask).filter(|&n| c.codes(n) == [DONE]).collect();
+    assert!(done.len() > 40, "only {} writes were answered `done`", done.len());
+    let mut c = Client::new(&hosts[0]);
+    let mut n = 0;
+    for w in done.iter().step_by(7) {
+        let g = u16::try_from(((w - 1) % 40 + 1) % 2).unwrap();
+        let row = format!("r{w}");
+        let code = told(&s, &mut c, &mut room, &mut n, |a| write("a", a, (0x9000 + w, 1), (g, &row), true));
+        assert_eq!(code, CONFLICT, "write {w}, answered `done`, is not there");
+    }
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+    assert_same(dir.path(), false);
+}
+
+/// R7: a resource of over 1,000 pieces, each one row, opens beside a flood
+/// on both of its threads: the pieces and the asks take turns
+/// (spec/SHARED.md pick 28).
+#[test]
+fn a_large_open_and_a_flood_beside_it_take_turns() {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let hosts = ports(1);
+    let mut room = Room::new(1 << 20);
+    let s = start(&dir, &hosts, Threads::Shared(2), &halts);
+    let _ = open(&s, "big");
+    let mut o = load::Opts::new("shop", &hosts, "big", 0x5eed);
+    (o.bytes, o.window, o.rows, o.spread) = (4_000, 16, 200, true);
+    let w = thread::spawn(move || Load::new(o).run(3_000, &AtomicBool::new(false), true));
+    assert!(turn_all(&[&s], &mut room, 60_000, || w.is_finished()), "the load ends");
+    w.join().unwrap().unwrap();
+    assert!(s.stop(), "a clean stop");
+
+    let mut o = opts(&dir, &hosts, 0, &halts);
+    (o.threads, o.journal.piece) = (Threads::Shared(2), 1);
+    let s = Server::start(o).unwrap();
+    let busy = open(&s, "busy");
+    opened(&s, &mut room, &[busy]);
+    let stop = Arc::new(AtomicBool::new(false));
+    let flood: Vec<_> = (0..4)
+        .map(|i| {
+            let mut o = load::Opts::new("shop", &hosts, "busy", 0x1000 + i);
+            (o.window, o.frame, o.rows, o.spread) = (4_096, 1, 64, true);
+            let st = Arc::clone(&stop);
+            thread::spawn(move || Load::new(o).run(u64::MAX, &st, false))
+        })
+        .collect();
+    let asks = || s.views().iter().skip(1).map(|v| v.stats.asks.load(Ordering::Acquire)).min().unwrap();
+    assert!(turn_all(&[&s], &mut room, 30_000, || asks() > 10_000), "the flood comes");
+    let big = open(&s, "big");
+    let _ = taken(&s, &mut room, "`big` told open", |items| named_by(items, OPENED).contains(&big));
+    let most: Vec<u64> = s.views().iter().map(|v| v.stats.pieces.load(Ordering::Acquire)).collect();
+    stop.store(true, Ordering::Release);
+    assert!(turn_all(&[&s], &mut room, 30_000, || flood.iter().all(thread::JoinHandle::is_finished)), "it ends");
+    for w in flood {
+        w.join().unwrap().unwrap();
+    }
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+    assert_eq!(most, [0, 1, 1], "the most pieces in a row on each thread with something waiting");
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    for l in trace.lives.iter().filter(|l| l.epoch == 2 && l.thread > 0) {
+        // The asks between each piece of `big` and the next.
+        let (mut opens, mut between, mut asks) = (0, Vec::new(), None);
+        for e in wire::tape::read(&l.tape).unwrap().iter() {
+            match e {
+                Event::Hand(wire::tape::Hand::Open { .. }) => opens += 1,
+                Event::Boot { .. } if opens == 2 => between.extend(asks.replace(0)),
+                Event::Frame { .. } | Event::Part { .. } => asks = asks.map(|n| n + 1),
+                _ => {}
+            }
+        }
+        between.sort_unstable();
+        let (n, sum): (usize, u64) = (between.len(), between.iter().sum());
+        assert!(n > 500, "thread {}: {n} pieces, under half of 1,000", l.thread);
+        assert!(sum > 0, "thread {}: no ask was stepped between {n} pieces", l.thread);
+        assert!(
+            between[n / 2] < 64,
+            "thread {}: {} asks between two pieces in the middle, {sum} in all",
+            l.thread,
+            between[n / 2]
+        );
+    }
 }
 
 /// S11: a server of 40 resources on two threads, more copies on each than
@@ -432,6 +646,23 @@ fn three_servers_of_different_widths_serve_one_cluster_through_kills() {
     }
 }
 
+/// The meter's lines a server of four kernel threads printed.
+fn meters(p: &Proc) -> Vec<String> {
+    p.lines().into_iter().filter(|l| l.starts_with("meter ")).collect()
+}
+
+/// A reading of its meter: the change records and the entries its threads
+/// applied, each summed.
+fn metered(p: &mut Proc) -> [u64; 2] {
+    let had = meters(p).len();
+    p.tell("meter");
+    assert!(until(|| meters(p).len() == had + 4), "{:?}", meters(p));
+    ["records=", "applied="].map(|name| {
+        let of = |l: &String| l.split(' ').find_map(|w| w.strip_prefix(name)).unwrap().parse::<u64>().unwrap();
+        meters(p)[had..].iter().map(of).sum()
+    })
+}
+
 /// R6: `bare`'s switches, its seats, its meter and what it refuses.
 #[test]
 fn bare_shares_as_many_threads_as_it_is_told() {
@@ -457,13 +688,24 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     let seats: Vec<String> = p.lines().into_iter().filter(|l| l.starts_with("seats ")).collect();
     assert_eq!(seats, ["seats 1 1 2", "seats 2 3 1", "seats 3 2 3"]);
     assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
-    let mut l = Load::new(load::Opts::new(PROJECT, &hosts, "stock", 0x7363));
-    l.run(40, &AtomicBool::new(false), true).unwrap();
-    assert_eq!(l.done().len(), 40, "each write answered");
-    p.tell("meter");
-    let meters = || p.lines().into_iter().filter(|l| l.starts_with("meter ")).collect::<Vec<_>>();
-    assert!(until(|| meters().len() == 4), "{:?}", meters());
-    let groups: Vec<usize> = meters()
+    // Whichever resource is written, both counts move with its writes: 20
+    // rows in both groups, two writes each, one in flight.
+    for (name, stream) in [("orders", 0x7363), ("stock", 0x7364), ("users", 0x7365)] {
+        thread::sleep(Duration::from_millis(50));
+        let before = metered(&mut p);
+        let mut o = load::Opts::new(PROJECT, &hosts, name, stream);
+        (o.window, o.rows, o.spread) = (1, 20, true);
+        let mut l = Load::new(o);
+        l.run(40, &AtomicBool::new(false), true).unwrap();
+        assert_eq!(l.done().len(), 40, "each write answered");
+        // The counts are as of a thread's last tick.
+        thread::sleep(Duration::from_millis(50));
+        let after = metered(&mut p);
+        assert_eq!(after[0] - before[0], 40, "{name}'s change records");
+        // A batch a write; a group's new leader adds an empty entry.
+        assert!((40..80).contains(&(after[1] - before[1])), "{name}'s entries: {}", after[1] - before[1]);
+    }
+    let groups: Vec<usize> = meters(&p)[..4]
         .iter()
         .enumerate()
         .map(|(k, l)| {

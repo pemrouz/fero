@@ -232,6 +232,9 @@ pub enum Lined {
         resource: u64,
         /// Group 0's thread and group 1's.
         threads: [u64; 2],
+        /// Whether its name is the first the life opened: its state is
+        /// published (spec/SHARED.md pick 30).
+        first: bool,
     },
     /// A resource closed, by its number: out of this thread's table, after
     /// the close itself (spec/SHARED.md pick 17).
@@ -353,8 +356,8 @@ pub struct Stats {
     pub restores: AtomicU64,
     /// Restores held until the durable mark reaches their last row.
     pub held: AtomicU64,
-    /// The most pieces of restores stepped in one pass of the loop
-    /// (spec/SHARED.md pick 11, the pin: 1).
+    /// The most pieces of restores stepped one after another with something
+    /// else waiting (spec/SHARED.md pick 28, the pin under `shared`: 1).
     pub pieces: AtomicU64,
     /// Parks with a piece of a restore still to step (the pin: 0).
     pub owed: AtomicU64,
@@ -505,12 +508,14 @@ struct Run {
     /// Restores waiting for the mark, each with the last row handed out
     /// when it was asked: every row of its group is at or before that one.
     held: VecDeque<(u64, Restore)>,
-    /// The pieces of the restores read and not yet stepped, in order. One
-    /// is stepped a turn, so a large resource that opens does not hold up
-    /// what else this thread does (spec/SHARED.md pick 11).
+    /// The pieces of the restores read and not yet stepped, in order.
     pieces: VecDeque<Piece>,
-    /// How many this pass has stepped.
+    /// How many were stepped since the last other input.
     stepped: u64,
+    /// Under `shared`: until when the other inputs have their share of the
+    /// thread after the last piece, in steady nanoseconds
+    /// (spec/SHARED.md pick 28).
+    share: u64,
     /// Items taken from every queue in.
     taken: u64,
     /// When the next tick is due, in steady nanoseconds.
@@ -537,10 +542,13 @@ struct Run {
     faulted: bool,
     /// The split's marks, when it is on.
     marks: Option<Marks>,
-    /// With the meter on: each group's applied index after the last step.
-    applied: [u64; 2],
+    /// With the meter on: how many entries Node had applied after the last
+    /// step.
+    applied: u64,
     /// Under `group`, each open resource's two threads, by its number.
     routes: BTreeMap<u64, [u64; 2]>,
+    /// The number the life's first resource has, at its last open.
+    first: u64,
     /// Under `group`, each other kernel thread's line queue.
     peers: BTreeMap<u64, Lane<Lined>>,
     /// Under `one`, each resource number an open answered.
@@ -612,6 +620,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         held: VecDeque::new(),
         pieces: VecDeque::new(),
         stepped: 0,
+        share: 0,
         taken: 0,
         tick_at: 0,
         touched: clock::steady_ns(),
@@ -624,8 +633,9 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         done: false,
         faulted: false,
         marks,
-        applied: [0; 2],
+        applied: 0,
         routes: BTreeMap::new(),
+        first: 1,
         peers: BTreeMap::new(),
         opened: Vec::new(),
     };
@@ -680,7 +690,11 @@ impl Run {
                 }
                 busy = true;
                 n += 1;
+                self.stepped = 0;
                 self.line();
+                if !self.pieces.is_empty() && clock::steady_ns() >= self.share {
+                    self.piece();
+                }
             }
             busy |= self.tick();
             self.give_wake(busy);
@@ -691,8 +705,9 @@ impl Run {
     }
 
     /// Step 1: everything the returns hold, the line looked at after each
-    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many), but one
-    /// piece of a restore a turn.
+    /// (SHELL 2.2, "H6's review fixes": a long pass gathers many); under
+    /// `shared`, of the restores' pieces the next one alone
+    /// ([`Run::piece`]).
     fn returns(&mut self) -> bool {
         let mut any = false;
         while let Some(s) = self.take(|k| k.said.try_recv()) {
@@ -726,10 +741,11 @@ impl Run {
             }
             self.line();
         }
-        if let Some(p) = self.pieces.pop_front() {
+        while self.piece() {
             any = true;
-            self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
-            self.line();
+            if self.k.group.as_ref().is_some_and(|g| g.shared) {
+                break;
+            }
         }
         while let Some(Returned::Sent { link, count }) = self.take(|k| k.returns.try_recv()) {
             any = true;
@@ -744,6 +760,20 @@ impl Run {
             any = true;
         }
         any
+    }
+
+    /// The next piece of a restore, if one waits. Under `shared` the other
+    /// inputs then have the thread for as long as it took, so a large
+    /// resource that opens and the groups beside it each get about half
+    /// (spec/SHARED.md pick 28).
+    fn piece(&mut self) -> bool {
+        let Some(p) = self.pieces.pop_front() else { return false };
+        let from = clock::steady_ns();
+        self.step(Input::Read, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
+        self.line();
+        let to = clock::steady_ns();
+        self.share = to + to.saturating_sub(from);
+        true
     }
 
     /// A durable mark, `m` this thread's own number: Node hears it, and the
@@ -812,8 +842,11 @@ impl Run {
             Lined::Peer { thread, lane } => {
                 self.peers.insert(thread, lane);
             }
-            Lined::Route { resource, threads } => {
+            Lined::Route { resource, threads, first } => {
                 self.routes.insert(resource, threads);
+                if first {
+                    self.first = resource;
+                }
             }
             Lined::Unroute { resource } => {
                 self.routes.remove(&resource);
@@ -979,8 +1012,8 @@ impl Run {
         }
         s.routes.store(self.routes.len() as u64, Ordering::Release);
         let me = self.k.thread;
-        let on_one = self.routes.get(&1).copied();
-        // Under `group` the groups of resource 1 publish on the front's
+        let on_one = self.routes.get(&self.first).copied();
+        // Under `group` the groups of the first resource publish on the front's
         // stats, where the one thread's publish.
         let s = match &self.k.group {
             Some(g) if on_one.is_some_and(|t| t.contains(&me)) => &g.front,
@@ -996,9 +1029,9 @@ impl Run {
         };
         if self.k.group.as_ref().is_some_and(|g| g.shared) {
             // A shared thread holds groups of many resources, of which
-            // resource 1's alone are published (spec/SHARED.md pick 18).
+            // the first one's alone are published (spec/SHARED.md pick 18).
             for g in (0..2u16).filter(|&g| on_one.is_some_and(|t| t[usize::from(g)] == me)) {
-                if let Some(v) = self.node.copy(1, g) {
+                if let Some(v) = self.node.copy(self.first, g) {
                     publish(g, &v);
                 }
             }
@@ -1077,15 +1110,8 @@ impl Run {
         if self.faulted || self.done {
             return;
         }
-        let mut now = self.applied;
-        let mut first = None;
-        for ((resource, group), v) in self.node.copies() {
-            if first.is_none_or(|f| f == resource) && group < 2 {
-                first = Some(resource);
-                now[usize::from(group)] = v.applied;
-            }
-        }
-        let rise = now[0].saturating_sub(self.applied[0]) + now[1].saturating_sub(self.applied[1]);
+        let now = self.node.entries();
+        let rise = now - self.applied;
         if rise > 0 {
             meter::add(&m.applied, rise);
             meter::add(&m.applying, 1);
