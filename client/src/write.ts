@@ -292,10 +292,10 @@ export const optsOf = (resource: string, opts: unknown, field = false): { cond: 
  * `field-ttl` for a `ttl` or a `while` on a field write or a field batch item (`field-records.2`,
  * its issuing half): a lifetime is a row's (API 3.4). Null when `k` is neither, or not on a field.
  */
-const fieldTie = (resource: string, field: boolean, k: string, key?: readonly string[]): FeroError | null =>
+const fieldTie = (resource: string, field: boolean, k: string): FeroError | null =>
   // Off, it is looked at as any option not built yet: bad-arg.
   field && (k === 'ttl' || k === 'while') && rule('field-records.2', () => true, false)
-    ? refused('field-ttl', resource, { ...(key === undefined ? {} : { key }), detail: `${k} on a field write`, hint: `A ${k} is a row's: a field takes none.` })
+    ? refused('field-ttl', resource, { detail: `${k} on a field write`, hint: `A ${k} is a row's: a field takes none.` })
     : null
 
 /** Counts of the client's work, for the counted pins (CL1, CL2). */
