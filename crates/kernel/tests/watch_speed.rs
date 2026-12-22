@@ -15,39 +15,59 @@
 //! - `tick`: a healthy judge's tick, its wait not run out: a compare;
 //! - `round`: a wait, a tick and a take, what a busy main thread gives the
 //!   front between two takes;
-//! - `told?`: a thread's check (`Told::hands_away`, `stands`, `unhealthy`
-//!   and `busy` in turn): a field read;
-//! - `rest`: a healthy leader's step at rest on healing's healthy world,
-//!   for scale;
-//! - `hand away`: a stalled leader's step that gives the transfer, the
-//!   heal's `won` 2 ms and its answers' time long, so each step may give
-//!   it again, the clock moved on 2 ms after each;
-//! - `no target`: a stalled leader's step whose followers all said they
+//! - `told? ...`: a thread's check, one read of `Told` a loop, each of the
+//!   five reads in a case of its own;
+//! - `rest`: a healthy leader's tick at rest on healing's healthy world,
+//!   its facts built: what Node pays at a tick for each group it leads
+//!   while healthy (`Heal::tick`, which gives nothing at once);
+//! - `hand away`: a stalled leader's tick that gives the transfer, the
+//!   heal's `won` 2 ms and its answers' time long, so each may give it
+//!   again, the clock moved on 2 ms after each;
+//! - `handed, waits`: a stalled leader's tick while its transfer may still
+//!   run (within `won`): it is never at rest, so each tick runs the step;
+//! - `no target`: a stalled leader's tick whose followers all said they
 //!   are stalled, so it leads on and waits.
 //!
 //! The yardstick of each is one index into a plain list of words, the
 //! floor of any input. Each run of a case is timed right after a run of
 //! its yardstick, so a swing of the shared box moves both, and the line
 //! prints the median of 5 of each and the median of the 5 ratios. Before
-//! the 5, the case and the yardstick run in turn until the case's time
-//! holds within 5 % from one run to the next (at most 30 runs). The inputs
-//! go through `black_box`, so none is worked out ahead.
+//! the 5, the cases and the yardstick run in turn until each case's time
+//! holds within 5 % from one run to the next, at least 10 runs and at most
+//! 60. The judge's two forms are read in pairs: warmed together, then in
+//! each of the 5 rounds both run, each after its own yardstick, the kept
+//! form first in rounds 1, 3 and 5 and the first form first in 2 and 4,
+//! so neither always runs second on a warm cache. The inputs go through
+//! `black_box`, so none is worked out ahead, and each case is its own
+//! inlined loop, never a call through a function pointer.
 //!
 //! The faster form tried for the judge, and kept: the verdict held in
 //! `due` (`u64::MAX - 1` while stalled, a time no tick reaches) and the
 //! last take `u64::MAX` before the first, in place of a `bool` and an
-//! `Option` (`Plain` below, the first form, read beside the kept one in
-//! turn): 24 bytes in place of 40, and a take that reads one field and
-//! writes two. Read on this box six times in both orders, the take took
-//! 0.9 to 1.5 ns, 1.8 to 2.5 times a list's index, against 1.3 to 2.1 ns,
-//! 2.5 to 3.25 times; a round 1.0 to 1.1 ns against 1.2 in the runs the
-//! box did not swing; the wait, the tick and another call the same within
-//! the swing (0.5 to 0.8 ns, 1.2 to 2 times).
+//! `Option` (`Plain` below, the first form): 24 bytes in place of 40, and
+//! a take that reads one field and writes two. Read in pairs, the order
+//! changed every round (since the step's review: before, the kept form
+//! always ran first and warming stopped after 3 runs), the take took 1.2
+//! ns, 3.0 times a list's index, against 1.5, 3.75 times; the tick 0.5
+//! against 0.6; another call, the wait and the round the same within the
+//! swing (0.5 to 0.7 ns, 1.2 to 1.3 ns for the round). It still wins on
+//! the take and loses nowhere, so it is kept.
 //!
-//! Read on this box, the leader's step at rest took about 40 ns, the
-//! hand-away 45 to 48 and the step with no target 57 to 63: what they add
-//! to the step at rest is the walk of the followers for a target. A
-//! healthy leader's step reads the verdict as one field.
+//! A thread's check is 0.3 ns, 0.75 times a list's index, for each of the
+//! five reads (since the step's review: the first reading timed a 4-way
+//! `match` beside the read, 0.7 ns).
+//!
+//! Read on this box: a leader's tick at rest 1.7 to 1.9 ns (4.25 to 4.5
+//! times a list's index); a stalled leader's tick that hands the group
+//! away 44 to 48 ns, then, while its transfer may still run, 42 to 45 ns a
+//! tick, and with no target 57.9 to 61.4 ns a tick. So a group a stalled
+//! server leads adds about 40 ns a tick over a healthy one's 2 (the whole
+//! step, run since it is never at rest), and about 56 with no target:
+//! from the stall until the group's target wins, about an `election.ms`
+//! when a follower can take it, and for as long as none can at worst.
+//! (The first reading timed the step at rest, about 40 ns, as the rest
+//! case: but at rest Node calls `Heal::tick`, which gives nothing at
+//! once.)
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test watch_speed -- --ignored --nocapture`.
@@ -120,6 +140,47 @@ impl Plain {
     }
 }
 
+/// The calls the timed cases make, so one case times either form.
+trait Judge {
+    fn called(&mut self, call: u8, now: u64) -> Option<Verdict>;
+    fn woke(&mut self, now: u64);
+    fn tick(&mut self, now: u64) -> Option<Verdict>;
+}
+
+impl Judge for Watch {
+    #[inline]
+    fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
+        Watch::called(self, call, now)
+    }
+
+    #[inline]
+    fn woke(&mut self, now: u64) {
+        Watch::woke(self, now);
+    }
+
+    #[inline]
+    fn tick(&mut self, now: u64) -> Option<Verdict> {
+        Watch::tick(self, now)
+    }
+}
+
+impl Judge for Plain {
+    #[inline]
+    fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
+        Plain::called(self, call, now)
+    }
+
+    #[inline]
+    fn woke(&mut self, now: u64) {
+        Plain::woke(self, now);
+    }
+
+    #[inline]
+    fn tick(&mut self, now: u64) -> Option<Verdict> {
+        Plain::tick(self, now)
+    }
+}
+
 /// One timed run of `inputs` inputs of `f`, in tenths of a ns an input.
 fn timed(inputs: u32, mut f: impl FnMut(u32)) -> u128 {
     let start = Instant::now();
@@ -138,20 +199,47 @@ fn shown(tenths: u128) -> String {
     format!("{}.{}", tenths / 10, tenths % 10)
 }
 
-/// A case and its yardstick in turn until the case's time holds within 5
-/// %, then 5 of each: the medians and the median ratio.
-fn read(name: &str, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) {
-    let mut last = u128::MAX;
+/// The fewest warming runs, and the most.
+const WARM: (u32, u32) = (10, 60);
+
+/// Warms each case with its yardstick before it, in turn, until each
+/// case's time holds within 5 % from one run to the next, at least
+/// [`WARM`]'s first and at most its second; gives the runs made.
+fn warm(cases: &mut [&mut dyn FnMut() -> u128], yard: &mut dyn FnMut() -> u128) -> u32 {
+    let mut last = vec![u128::MAX; cases.len()];
     let mut warmed = 0;
-    while warmed < 30 {
-        black_box(yard());
-        let took = case();
+    while warmed < WARM.1 {
+        let mut held = true;
+        for (case, last) in cases.iter_mut().zip(&mut last) {
+            black_box(yard());
+            let took = case();
+            held &= took.abs_diff(*last).saturating_mul(20) <= *last;
+            *last = took;
+        }
         warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
+        if warmed >= WARM.0 && held {
             break;
         }
-        last = took;
     }
+    warmed
+}
+
+/// One line: a case's median time, its yardstick's, and the median ratio.
+fn line(name: &str, times: Vec<u128>, yards: Vec<u128>, ratios: Vec<u128>, warmed: u32, inputs: u32) {
+    let ratio = median(ratios);
+    println!(
+        "{name:<20} {:>6} ns, a list's index {:>6} ns, {}.{:02} times; warmed {warmed}, {inputs} inputs",
+        shown(median(times)),
+        shown(median(yards)),
+        ratio / 100,
+        ratio % 100,
+    );
+}
+
+/// A case, warmed, then 5 rounds of its yardstick and it: the medians and
+/// the median ratio.
+fn read(name: &str, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) {
+    let warmed = warm(&mut [&mut case], &mut yard);
     let (mut times, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
     for _ in 0..5 {
         let y = yard().max(1);
@@ -160,18 +248,41 @@ fn read(name: &str, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl 
         yards.push(y);
         ratios.push(took * 100 / y);
     }
-    let ratio = median(ratios);
-    println!(
-        "{name:<16} {:>6} ns, a list's index {:>6} ns, {}.{:02} times; warmed {warmed}, {inputs} inputs",
-        shown(median(times)),
-        shown(median(yards)),
-        ratio / 100,
-        ratio % 100,
-    );
+    line(name, times, yards, ratios, warmed, inputs);
 }
 
-/// A heal's step on a built world at `now`.
-fn step(b: &mut Built, now: u64) -> Option<Out> {
+/// The kept form and the first, warmed together, then 5 rounds, each
+/// form's run right after a run of its yardstick, the order changed every
+/// round (kept first in rounds 1, 3 and 5, the first form first in 2 and
+/// 4), so neither form is always the one that runs on a warmer cache.
+fn pair(
+    name: &str,
+    inputs: u32,
+    mut kept: impl FnMut() -> u128,
+    mut first: impl FnMut() -> u128,
+    mut yard: impl FnMut() -> u128,
+) {
+    let warmed = warm(&mut [&mut kept, &mut first], &mut yard);
+    let mut runs = [(Vec::new(), Vec::new(), Vec::new()), (Vec::new(), Vec::new(), Vec::new())];
+    for round in 0..5 {
+        for turn in 0..2 {
+            let which = (round + turn) % 2;
+            let y = yard().max(1);
+            let took = if which == 0 { kept() } else { first() };
+            let (times, yards, ratios) = &mut runs[which];
+            times.push(took);
+            yards.push(y);
+            ratios.push(took * 100 / y);
+        }
+    }
+    let [(kt, ky, kr), (ft, fy, fr)] = runs;
+    line(&format!("{name}, kept"), kt, ky, kr, warmed, inputs);
+    line(&format!("{name}, first"), ft, fy, fr, warmed, inputs);
+}
+
+/// A heal's tick on a built world at `now`, its facts built as Node
+/// builds them.
+fn tick(b: &mut Built, now: u64) -> Option<Out> {
     let f = Facts {
         now,
         voters: &b.voters,
@@ -184,7 +295,7 @@ fn step(b: &mut Built, now: u64) -> Option<Out> {
         home: &b.home,
         own: &b.own,
     };
-    b.heal.step(&f, &mut b.fx)
+    b.heal.tick(&f, &mut b.fx)
 }
 
 /// World `w` built, its heal made again with [`OPTS`] and fed as the world
@@ -203,6 +314,64 @@ fn built(w: &W, v: Verdict) -> Built {
     b
 }
 
+/// A take's record, the clock moved on a ms each time.
+fn take(j: &mut impl Judge, at: &mut u64, inputs: u32) -> u128 {
+    timed(inputs, |_| {
+        *at += 1;
+        if let Some(v) = black_box(&mut *j).called(black_box(TAKE), black_box(*at)) {
+            black_box(v);
+        }
+    })
+}
+
+/// Another call's record (calls 1 and 4 in turn), which moves nothing.
+fn other(j: &mut impl Judge, at: u64, inputs: u32) -> u128 {
+    timed(inputs, |k| {
+        let call = black_box(u8::try_from(k & 1).unwrap() * 3 + 1);
+        if let Some(v) = black_box(&mut *j).called(call, black_box(at)) {
+            black_box(v);
+        }
+    })
+}
+
+/// A wait while the judge already waits.
+fn wait(j: &mut impl Judge, inputs: u32) -> u128 {
+    timed(inputs, |k| {
+        black_box(&mut *j).woke(black_box(NOW + u64::from(k & 1_023)));
+    })
+}
+
+/// A healthy judge's tick, its wait not run out.
+fn look(j: &mut impl Judge, inputs: u32) -> u128 {
+    timed(inputs, |k| {
+        if let Some(v) = black_box(&mut *j).tick(black_box(NOW + u64::from(k & 1_023))) {
+            black_box(v);
+        }
+    })
+}
+
+/// A wait, a tick and a take.
+fn round(j: &mut impl Judge, at: &mut u64, inputs: u32) -> u128 {
+    timed(inputs, |_| {
+        *at += 1;
+        let now = black_box(*at);
+        let w = black_box(&mut *j);
+        w.woke(now);
+        if let Some(v) = w.tick(now).or(w.called(TAKE, now)) {
+            black_box(v);
+        }
+    })
+}
+
+/// One read of a thread's verdict a loop: `read` is a function item, so
+/// each read is its own copy of the loop, inlined, never a call through a
+/// pointer.
+fn check(told: &Told, inputs: u32, read: impl Fn(&Told) -> bool) -> u128 {
+    timed(inputs, |_| {
+        black_box(read(black_box(told)));
+    })
+}
+
 #[test]
 #[ignore = "a timed reading: run alone, see the file's head"]
 fn speed() {
@@ -218,147 +387,52 @@ fn speed() {
         }
     };
     let inputs = 4_000_000;
-    for form in ["kept", "plain"] {
-        println!("the judge, {form}:");
-        let mut watch = Watch::new(WAIT);
-        let mut plain = Plain::new(WAIT);
-        let kept = form == "kept";
-        let mut at = NOW;
-        read(
-            "take",
-            inputs,
-            || {
-                timed(inputs, |_| {
-                    at += 1;
-                    let v = if kept {
-                        black_box(&mut watch).called(black_box(TAKE), black_box(at))
-                    } else {
-                        black_box(&mut plain).called(black_box(TAKE), black_box(at))
-                    };
-                    if let Some(v) = v {
-                        black_box(v);
-                    }
-                })
-            },
-            word(inputs),
-        );
-        read(
-            "other call",
-            inputs,
-            || {
-                timed(inputs, |k| {
-                    let call = black_box(u8::try_from(k & 1).unwrap() * 3 + 1);
-                    let v = if kept {
-                        black_box(&mut watch).called(call, black_box(at))
-                    } else {
-                        black_box(&mut plain).called(call, black_box(at))
-                    };
-                    if let Some(v) = v {
-                        black_box(v);
-                    }
-                })
-            },
-            word(inputs),
-        );
-        watch.woke(NOW);
-        plain.woke(NOW);
-        read(
-            "wait",
-            inputs,
-            || {
-                timed(inputs, |k| {
-                    let now = black_box(NOW + u64::from(k & 1_023));
-                    if kept {
-                        black_box(&mut watch).woke(now);
-                    } else {
-                        black_box(&mut plain).woke(now);
-                    }
-                })
-            },
-            word(inputs),
-        );
-        read(
-            "tick",
-            inputs,
-            || {
-                timed(inputs, |k| {
-                    let now = black_box(NOW + u64::from(k & 1_023));
-                    let v = if kept { black_box(&mut watch).tick(now) } else { black_box(&mut plain).tick(now) };
-                    if let Some(v) = v {
-                        black_box(v);
-                    }
-                })
-            },
-            word(inputs),
-        );
-        assert!(!watch.stalled(), "{form}: healthy throughout");
-        let mut at = NOW;
-        read(
-            "round",
-            inputs,
-            || {
-                timed(inputs, |_| {
-                    at += 1;
-                    let now = black_box(at);
-                    let (a, b) = if kept {
-                        let w = black_box(&mut watch);
-                        w.woke(now);
-                        (w.tick(now), w.called(TAKE, now))
-                    } else {
-                        let w = black_box(&mut plain);
-                        w.woke(now);
-                        (w.tick(now), w.called(TAKE, now))
-                    };
-                    if let Some(v) = a.or(b) {
-                        black_box(v);
-                    }
-                })
-            },
-            word(inputs),
-        );
-        assert!(!watch.stalled(), "{form}: healthy throughout");
-        // The forms give the same verdicts.
-        let (mut w, mut l) = (Watch::new(WAIT), Plain::new(WAIT));
-        for (k, now) in [NOW, NOW + 1, NOW + WAIT, NOW + WAIT + 1, NOW + 2 * WAIT].into_iter().enumerate() {
-            w.woke(now);
-            l.woke(now);
-            assert_eq!(w.tick(now + WAIT), l.tick(now + WAIT), "{k}: the tick");
-            if k % 2 == 1 {
-                assert_eq!(w.called(TAKE, now + WAIT), l.called(TAKE, now + WAIT), "{k}: the take");
-            }
+    println!("the judge, the kept form and the first in turn:");
+    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
+    let (mut ka, mut fa) = (NOW, NOW);
+    pair("take", inputs, || take(&mut kw, &mut ka, inputs), || take(&mut fw, &mut fa, inputs), word(inputs));
+    pair("other call", inputs, || other(&mut kw, ka, inputs), || other(&mut fw, fa, inputs), word(inputs));
+    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
+    kw.woke(NOW);
+    fw.woke(NOW);
+    pair("wait", inputs, || wait(&mut kw, inputs), || wait(&mut fw, inputs), word(inputs));
+    pair("tick", inputs, || look(&mut kw, inputs), || look(&mut fw, inputs), word(inputs));
+    assert!(!kw.stalled() && !fw.stalled, "healthy throughout");
+    let (mut kw, mut fw) = (Watch::new(WAIT), Plain::new(WAIT));
+    let (mut ka, mut fa) = (NOW, NOW);
+    pair("round", inputs, || round(&mut kw, &mut ka, inputs), || round(&mut fw, &mut fa, inputs), word(inputs));
+    assert!(!kw.stalled() && !fw.stalled, "healthy throughout");
+    // The forms give the same verdicts.
+    let (mut w, mut l) = (Watch::new(WAIT), Plain::new(WAIT));
+    for (k, now) in [NOW, NOW + 1, NOW + WAIT, NOW + WAIT + 1, NOW + 2 * WAIT].into_iter().enumerate() {
+        w.woke(now);
+        l.woke(now);
+        assert_eq!(w.tick(now + WAIT), l.tick(now + WAIT), "{k}: the tick");
+        if k % 2 == 1 {
+            assert_eq!(w.called(TAKE, now + WAIT), l.called(TAKE, now + WAIT), "{k}: the take");
         }
     }
 
-    println!("a thread's check:");
+    println!("a thread's check, one read a loop:");
     let mut told = Told::new();
     told.told(Verdict::Stalled);
-    read(
-        "told?",
-        inputs,
-        || {
-            timed(inputs, |k| {
-                let t = black_box(&told);
-                black_box(match k & 3 {
-                    0 => t.hands_away(),
-                    1 => t.stands(),
-                    2 => t.unhealthy(),
-                    _ => t.busy(),
-                });
-            })
-        },
-        word(inputs),
-    );
+    read("told? stands", inputs, || check(&told, inputs, Told::stands), word(inputs));
+    read("told? hands_away", inputs, || check(&told, inputs, Told::hands_away), word(inputs));
+    read("told? keeps_awake", inputs, || check(&told, inputs, Told::keeps_awake), word(inputs));
+    read("told? unhealthy", inputs, || check(&told, inputs, Told::unhealthy), word(inputs));
+    read("told? busy", inputs, || check(&told, inputs, Told::busy), word(inputs));
 
-    println!("the leader's step:");
+    println!("a leader's heal at each tick, its facts built:");
     let inputs = 1_000_000;
     let mut b = built(&healthy(), Verdict::Healthy);
-    assert_eq!(step(&mut b, NOW), None, "rest");
+    assert_eq!(tick(&mut b, NOW), None, "rest");
+    assert!(b.heal.at_rest(), "at rest");
     read(
         "rest",
         inputs,
         || {
             timed(inputs, |_| {
-                if let Some(o) = step(black_box(&mut b), black_box(NOW)) {
+                if let Some(o) = tick(black_box(&mut b), black_box(NOW)) {
                     black_box(o);
                 }
             })
@@ -367,14 +441,14 @@ fn speed() {
     );
     let mut b = built(&healthy(), Verdict::Stalled);
     let mut now = NOW;
-    assert_eq!(step(&mut b, now), Some(Out::Transfer { to: peer(B), hand_back: false }), "hand away");
+    assert_eq!(tick(&mut b, now), Some(Out::Transfer { to: peer(B), hand_back: false }), "hand away");
     read(
         "hand away",
         inputs,
         || {
             timed(inputs, |_| {
                 now += 2;
-                if let Some(o) = step(black_box(&mut b), black_box(now)) {
+                if let Some(o) = tick(black_box(&mut b), black_box(now)) {
                     black_box(o);
                 }
             })
@@ -382,16 +456,32 @@ fn speed() {
         word(inputs),
     );
     now += 2;
-    assert_eq!(step(&mut b, now), Some(Out::Transfer { to: peer(B), hand_back: false }), "hand away, timed");
+    assert_eq!(tick(&mut b, now), Some(Out::Transfer { to: peer(B), hand_back: false }), "hand away, timed");
+    let mut b = built(&healthy(), Verdict::Stalled);
+    assert_eq!(tick(&mut b, NOW), Some(Out::Transfer { to: peer(B), hand_back: false }), "handed");
+    assert_eq!(tick(&mut b, NOW + 1), None, "handed: it waits");
+    assert!(!b.heal.at_rest(), "handed: not at rest");
+    read(
+        "handed, waits",
+        inputs,
+        || {
+            timed(inputs, |_| {
+                if let Some(o) = tick(black_box(&mut b), black_box(NOW + 1)) {
+                    black_box(o);
+                }
+            })
+        },
+        word(inputs),
+    );
     let mut b = built(&W { stalled: vec![B, C], ..healthy() }, Verdict::Stalled);
-    assert_eq!(step(&mut b, NOW), None, "no target");
+    assert_eq!(tick(&mut b, NOW), None, "no target");
     assert!(!b.heal.at_rest(), "no target: it waits");
     read(
         "no target",
         inputs,
         || {
             timed(inputs, |_| {
-                if let Some(o) = step(black_box(&mut b), black_box(NOW)) {
+                if let Some(o) = tick(black_box(&mut b), black_box(NOW)) {
                     black_box(o);
                 }
             })
