@@ -468,7 +468,9 @@ impl Heal {
         if len64(p) < 3 && rec.is_some() && rule!("growth.1", true, off = false) {
             fx.placement.extend_from_slice(p);
             for &x in v {
-                if !fx.placement.contains(&x) {
+                // `meta-members.2`: a retiring voter comes after the picks,
+                // only while none stands in for it. Off, before them.
+                if !fx.placement.contains(&x) && !rule!("meta-members.2", self.retiring(f, x), off = false) {
                     fx.placement.push(x);
                 }
             }
@@ -476,6 +478,11 @@ impl Heal {
                 match self.pick(f, &fx.placement, allowed) {
                     Some(q) => fx.placement.push(q),
                     None => break,
+                }
+            }
+            for &x in v {
+                if len64(&fx.placement) < 3 && !fx.placement.contains(&x) {
+                    fx.placement.push(x);
                 }
             }
             let len = len64(&fx.placement);

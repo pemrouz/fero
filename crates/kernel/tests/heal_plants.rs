@@ -85,6 +85,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.20", "the_step_follows_the_pages_model"),
     ("meta-members.2", "a_pick_passes_over_a_retiring_machine"),
     ("meta-members.2", "a_retiring_learner_is_not_promoted"),
+    ("meta-members.2", "growth_places_picks_before_a_retiring_voter"),
     ("meta-members.2", "the_step_follows_the_pages_model"),
     ("meta-catalog.3", "a_pick_passes_over_a_machine_with_no_allowed_hash"),
     ("meta-catalog.3", "a_placed_machine_with_no_allowed_hash_gives_its_place"),

@@ -16,6 +16,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_records_longer_placement_goes_into_the_log", the_records_longer_placement_goes_into_the_log),
     ("once_placed_growth_writes_the_log", once_placed_growth_writes_the_log),
     ("growth_keeps_its_voters_before_its_picks", growth_keeps_its_voters_before_its_picks),
+    ("growth_places_picks_before_a_retiring_voter", growth_places_picks_before_a_retiring_voter),
+    ("growth_keeps_a_retiring_voter_while_no_pick_stands_in", growth_keeps_a_retiring_voter_while_no_pick_stands_in),
     ("growth_dials_a_spare_it_cannot_pick", growth_dials_a_spare_it_cannot_pick),
     ("growth_adds_each_placed_machine_as_a_learner", growth_adds_each_placed_machine_as_a_learner),
     (
@@ -152,6 +154,20 @@ fn growth_keeps_its_voters_before_its_picks() -> Result<(), String> {
     // then C is picked.
     let w = W { voters: vec![A, B], config_at: 2, applied: 2, commit: 2, ..founding() };
     expect(&w.load(B, 9, 0).with(C, UP), Got::First(vec![A, B, C]))
+}
+
+fn growth_places_picks_before_a_retiring_voter() -> Result<(), String> {
+    // B is a voter the placement leaves out and says it is retiring: C and
+    // D stand in for it, and a placement that named it would be replaced
+    // at the next step.
+    let w = W { voters: vec![A, B], config_at: 2, applied: 2, commit: 2, ..founding() };
+    expect(&w.says(B, RETIRING).with(C, UP).with(D, UP), Got::First(vec![A, C, D]))
+}
+
+fn growth_keeps_a_retiring_voter_while_no_pick_stands_in() -> Result<(), String> {
+    // Only C stands in: B, retiring, still takes the third place.
+    let w = W { voters: vec![A, B], config_at: 2, applied: 2, commit: 2, ..founding() };
+    expect(&w.says(B, RETIRING).with(C, UP), Got::First(vec![A, C, B]))
 }
 
 fn growth_dials_a_spare_it_cannot_pick() -> Result<(), String> {

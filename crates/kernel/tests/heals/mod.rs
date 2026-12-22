@@ -742,9 +742,12 @@ pub fn model(w: &W) -> Got {
             }
         }
         if p.len() < 3 && w.record.is_some() {
+            // Keeping its order, then the voters it leaves out that do
+            // not say retiring, then picks, then a retiring voter while no
+            // pick stands in for it.
             let mut new = p.clone();
             for &x in v {
-                if !new.contains(&x) {
+                if !new.contains(&x) && !retiring(x) {
                     new.push(x);
                 }
             }
@@ -752,6 +755,11 @@ pub fn model(w: &W) -> Got {
                 match pick(&new) {
                     Some(q) => new.push(q),
                     None => break,
+                }
+            }
+            for &x in v {
+                if new.len() < 3 && !new.contains(&x) {
+                    new.push(x);
                 }
             }
             if new.len() > p.len() {
