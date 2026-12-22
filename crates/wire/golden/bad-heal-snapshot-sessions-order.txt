@@ -1,0 +1,86 @@
+= {"form":"journal","shape":"snapshot","refused":"Order"}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+04                        # SHAPES 6.2 field 2 file kind: 4 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+02 ce d8 85               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x85d8ce02
+01 00                     # SHAPES 9 field 2 format: u16, 1 (11.9)
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 9 field 3 group: the resource id, 16 bytes
+01 00                     # SHAPES 9 field 3 group: the group number u16, 1
+28 00 00 00 00 00 00 00   # SHAPES 9 field 4 last index: u64, 40
+05 00 00 00 00 00 00 00   # SHAPES 9 field 4 its term: u64, 5
+03                        # SHAPES 9 field 5 voters: a varint count, 3
+03 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 3
+07 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 7
+09 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 9
+01                        # SHAPES 9 field 5 learners: a varint count, 1
+0c 00 00 00 00 00 00 00   # SHAPES 9 field 5 learners: a peer id u64, 12
+03                        # SHAPES 3.3 field 4 count: varint, 3
+c4 03                     # SHAPES 3.3 field 5 slot: u16, 964
+00 01                     # SHAPES 3.3 field 6 position
+07 09                     # SHAPES 3.3 field 5 slot: u16, 2311
+00 05                     # SHAPES 3.3 field 6 position
+ba 0a                     # SHAPES 3.3 field 5 slot: u16, 2746
+00 03                     # SHAPES 3.3 field 6 position
+3f 16 66 e4 65 a6 cb a2   # SHAPES 9 field 9 digest: FNV-1a 64 over field 7, 0xa2cba665e466163f
+6c 7b ae b8               # SHAPES 9 field 10 head checksum: crc over fields 2 to 6 and 9, 0xb8ae7b6c
+03                        # SHAPES 9 field 7 rows: a block, its varint count, 3
+01 02 09                  # SHAPES 7.6 field 6 per row key: the row key's list, slot 964
+00 01                     # SHAPES 7.6 field 7 per row version: a position, 0 1
+01                        # SHAPES 7.6 field 8 per row bytes: varint length 1
+01                        # SHAPES 4 a value
+02 01 02 70 32 02 04      # SHAPES 7.6 field 6 per row key: the row key's list, slot 2311
+00 05                     # SHAPES 7.6 field 7 per row version: a position, 0 5
+06                        # SHAPES 7.6 field 8 per row bytes: varint length 6
+08 01 01 6e 05 06         # SHAPES 4 a value
+01 01 02 70 31            # SHAPES 7.6 field 6 per row key: the row key's list, slot 2746
+00 03                     # SHAPES 7.6 field 7 per row version: a position, 0 3
+03                        # SHAPES 7.6 field 8 per row bytes: varint length 3
+07 01 61                  # SHAPES 4 a value
+35 4e d1 fd               # SHAPES 9 field 7 rows: the block's crc over its count and entries, 0xfdd14e35
+00                        # SHAPES 9 field 7 rows, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 7 rows, the ending block: the block's crc over its count and entries, 0xd202ef8d
+02                        # SHAPES 9 field 8 (1) streams: a block, its varint count, 2
+ba 0a                     # SHAPES 9 field 8 (1) stream: slot u16, 2746
+4d 00 00 00 00 00 00 00   # SHAPES 9 field 8 (1) stream: stream u64, 77
+04                        # SHAPES 9 field 8 (1) stream: high mark varint, 4
+03                        # SHAPES 9 field 8 (1) stream: floor varint, 3
+02                        # SHAPES 9 field 8 (1) stream: kept answers, a varint count, 2
+03                        # SHAPES 9 field 8 (1) answer: its number varint, 3
+0c 00 00 00 00 00 00 00   # SHAPES 9 field 8 (1) answer: the Raft index u64, 12
+00                        # SHAPES 9 field 8 (1) answer: its code u8, 0 (11.7)
+02                        # SHAPES 9 field 8 (1) answer: its flags u8, 0x02
+00 03                     # SHAPES 9 field 8 (1) answer: the position its flag names
+04                        # SHAPES 9 field 8 (1) answer: its number varint, 4
+0d 00 00 00 00 00 00 00   # SHAPES 9 field 8 (1) answer: the Raft index u64, 13
+34                        # SHAPES 9 field 8 (1) answer: its code u8, 52 (11.7)
+00                        # SHAPES 9 field 8 (1) answer: its flags u8, 0x00
+ba 0a                     # SHAPES 9 field 8 (1) stream: slot u16, 2746
+5a 00 00 00 00 00 00 00   # SHAPES 9 field 8 (1) stream: stream u64, 90
+01                        # SHAPES 9 field 8 (1) stream: high mark varint, 1
+01                        # SHAPES 9 field 8 (1) stream: floor varint, 1
+01                        # SHAPES 9 field 8 (1) stream: kept answers, a varint count, 1
+01                        # SHAPES 9 field 8 (1) answer: its number varint, 1
+09 00 00 00 00 00 00 00   # SHAPES 9 field 8 (1) answer: the Raft index u64, 9
+00                        # SHAPES 9 field 8 (1) answer: its code u8, 0 (11.7)
+01                        # SHAPES 9 field 8 (1) answer: its flags u8, 0x01
+d2 2a 65 a9               # SHAPES 9 field 8 (1) streams: the block's crc over its count and entries, 0xa9652ad2
+00                        # SHAPES 9 field 8 (1) streams, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (1) streams, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (2) fence table, empty until slice 4, the ending block: the block's crc over its count and entries, 0xd202ef8d
+00                        # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (3) caller keys, empty until slice 6, the ending block: the block's crc over its count and entries, 0xd202ef8d
+01                        # SHAPES 9 field 8 (4) writer time: a block, its varint count, 1
+00 00 a5 45 9b 01 00 00   # SHAPES 9 field 8 (4) last writer time: u64 ms, 1766400000000
+1b 5b 33 43               # SHAPES 9 field 8 (4) writer time: the block's crc over its count and entries, 0x43335b1b
+00                        # SHAPES 9 field 8 (4) writer time, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (4) writer time, the ending block: the block's crc over its count and entries, 0xd202ef8d
+02                        # SHAPES 9 field 8 (5) sessions: a block, its varint count, 2
+0b 00 00 00 00 00 00 00   # SHAPES 9 field 8 (5) a session id u64, 11
+05 00 00 00 00 00 00 00   # SHAPES 9 field 8 (5) a session id u64, 5
+a3 44 e8 0f               # SHAPES 9 field 8 (5) sessions: the block's crc over its count and entries, 0x0fe844a3
+00                        # SHAPES 9 field 8 (5) sessions, the ending block: a block, its varint count, 0
+8d ef 02 d2               # SHAPES 9 field 8 (5) sessions, the ending block: the block's crc over its count and entries, 0xd202ef8d

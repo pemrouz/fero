@@ -65,7 +65,9 @@
 //!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`;
 //! - `system`: slice 2's system records (SHAPES 8), one record read alone
 //!   and each body written, and the `ASK` of kind 6 that carries a group
-//!   record to the home group.
+//!   record to the home group;
+//! - `snapshot`: a local snapshot's file (SHAPES 6.8, 9), its head
+//!   checked by its own checksum, its rows and L2's five tables in blocks.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -106,6 +108,7 @@ pub mod raft_heal;
 pub mod record;
 pub mod rows;
 pub mod slot;
+pub mod snapshot;
 pub mod system;
 pub mod tape;
 pub mod text;
