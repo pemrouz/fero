@@ -7,7 +7,6 @@ extern crate alloc;
 mod homes;
 
 #[test]
-#[ignore = "the rows before the code: the door gives nothing yet"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in homes::rows::ROWS {

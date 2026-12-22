@@ -147,8 +147,10 @@ fn a_founding_record_in_a_later_entry_changes_nothing() -> Result<(), String> {
     let mut h = founded(3)?;
     apply(&mut h, 2, &first_placement(1, 0, &[A, B, C]))?;
     apply(&mut h, 3, &update(1, 0, &[A, B, C], &[], A, &[A, B, C], 9))?;
+    // In the update's entry, so the table's index stays and the whole
+    // table can be compared.
     let before = h.clone();
-    same("founding again", apply(&mut h, 4, &founding(1, &[B], &[B]))?, Applied::Nothing)?;
+    same("founding again", apply(&mut h, 3, &founding(1, &[B], &[B]))?, Applied::Nothing)?;
     same("the record", rec(&h, 1)?, rec(&before, 1)?)?;
     same("groups that prefer A", h.prefers(A), 1)?;
     same("the table", h == before, true)
