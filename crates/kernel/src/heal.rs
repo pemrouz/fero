@@ -1499,18 +1499,19 @@ fn busy(writes: u64, now: u64) -> u64 {
     now.saturating_add(1).saturating_add(u64::from(k) * 1_024 + (tail & 1_023))
 }
 
-/// An ask the front holds: its group, its rank ([`busy`]) and its order.
-/// The higher rank comes first, the earlier of equals.
+/// An ask the front holds: its group, and one number that orders it, its
+/// rank ([`busy`]) in the high half and its order counted down in the
+/// low, so the higher rank comes first, the earlier of equals, by one
+/// compare.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
     key: Key,
-    rank: u64,
-    seq: u64,
+    first: u128,
 }
 
 impl PartialEq for Asked {
     fn eq(&self, o: &Asked) -> bool {
-        self.seq == o.seq
+        self.first == o.first
     }
 }
 
@@ -1524,7 +1525,7 @@ impl PartialOrd for Asked {
 
 impl Ord for Asked {
     fn cmp(&self, o: &Asked) -> core::cmp::Ordering {
-        self.rank.cmp(&o.rank).then(o.seq.cmp(&self.seq))
+        self.first.cmp(&o.first)
     }
 }
 
@@ -1558,7 +1559,8 @@ impl Cap {
         // passes, the earliest of equals. Off, every ask ranks the same:
         // the earliest first.
         let rank = rule!("handback.3", busy(writes, now), off = 0);
-        self.waiting.push(Asked { key, rank, seq: self.seq });
+        let first = (u128::from(rank) << 64) | u128::from(u64::MAX - self.seq);
+        self.waiting.push(Asked { key, first });
         self.seq += 1;
     }
 
