@@ -788,3 +788,19 @@ Consequences:
 - The step goes into the lockstep model, with its planted mistakes, before its code (SURFACE 5.2). The hold of a partition is the app rules' hold, widened.
 - A hand-in gains a form taken whole or not at all, with its list of checks; a batch to one partition uses it with an empty list. Its bytes are drawn in SHAPES at steps A2 and A9. No byte slice 1 fixed moves.
 - Slice 4 grows by about 2,500 lines *(a guess)*. No bar moves.
+
+## V5-70 — The `equals` guard costs at most 5 times a strict read of the same value (2026-12-22; the owner's answer on a decision card, the tighter option)
+
+Context: the `equals` guard (`field-guards.1`, slice 4) compares a field's log-end value deeply with `wire::value::equals`. Its bar was open since step B3's review (crates/kernel/DESIGN.md 7.2): `wire`'s loose test held it under 50 times the strict read on flat objects, the bench read 1.9 to 5.6 times on objects of 17 to 10,000 keys out of order *(measured, provisional)*, and a deep row with its keys out of step at every level was bounded by nothing. No rule of the design derives a bar, so it was the owner's (V5-40). A2 left the guard out of the judge until it was set (spec/SURFACE.md 5.6, hold 1; 7.3 item 9). The card offered 10 times (recommended), 5 times, or no bar.
+
+Decision:
+1. **The bar is 5.** `equals` on two values takes at most 5 times the strict read of one of them: on flat objects of 17 to 10,000 keys in reverse order, and on a row nested deep with its keys out of step at every level, up to the 60 levels a value may have. The reading is the median of the rounds' ratios, the two timed in turn, as the bench reads it today. Provisional on the cloud box (V5-41); judged on the quiet machine.
+2. **Speed work comes first.** The widest flat row and the deep rows miss 5 today, so the guard's step makes `equals` faster before the guard runs in the judge, and a test pins the walks a deep row costs.
+3. **Speed is part of every step.** Each later step of slice 4 times or counts what it builds against its base, looks for speed in it, and records the before and after readings, as part of the step and not after it. No bar moves by this item.
+
+REJECTED: 10 times, which today's readings meet and which would have let the guard run at once; and no bar, which would report a slow case and never stop a build. The owner chose the tighter bar and asked for the speed work.
+
+Consequences:
+- Closes the kernel page's open point on what `equals` costs (crates/kernel/DESIGN.md 7.2) and spec/SURFACE.md 7.3 item 9. The guard is built at slice 4's step A2, its last part, with the bar written into its frame before its first timed run.
+- `wire`'s loose test (under 50 times) stays as a test that runs on every box; the bar of 5 is a timed reading, read where the bench reads `equals` today.
+- No rule, budget or byte moves.
