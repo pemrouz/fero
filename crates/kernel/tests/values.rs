@@ -16,11 +16,14 @@
 //!   half is in `tests/hand.rs`);
 //! - V10: what stays left out;
 //! - V11: each of A2's four ids, switched off in a copy of this binary,
-//!   turns its tests red.
+//!   turns its tests red;
+//! - since A2's review: a deriver's marked op, its record and its
+//!   refusal at a bound (`srchi-marks.6`).
 //!
-//! Every ask is in stream 1, numbered from 1 by the harness, with the
-//! number before it 0, so no gap is ever met and a refused first send's
-//! number is never used again.
+//! Every ask is in stream 1, numbered from 1 by the harness (a deriver's
+//! in its reader's stream, numbered by its test), with the number before
+//! it 0, so no gap is ever met and a refused first send's number is never
+//! used again.
 #![allow(clippy::float_arithmetic)]
 
 use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
@@ -28,7 +31,7 @@ use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
 use wire::op::{put_number, Op};
-use wire::record::Body;
+use wire::record::{Body, Outcome, HAS_MARK, MARK_STREAM};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
@@ -37,6 +40,9 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
+
+/// A deriver reader's stream: bit 63, a name part, source slot 7.
+const DERIVER: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
 
 /// Set in a copy of this binary: the id it names is switched off (V11).
 #[cfg(feature = "switch")]
@@ -107,6 +113,8 @@ struct A {
     /// The number of an ask sent again; else the harness numbers it.
     number: Option<u64>,
     copy: u64,
+    /// Its stream: 1, or a deriver reader's, whose writes are marked.
+    stream: u64,
 }
 
 fn set(row: &str, path: &[&str], value: Value) -> A {
@@ -119,6 +127,7 @@ fn set(row: &str, path: &[&str], value: Value) -> A {
         insert: false,
         number: None,
         copy: 0,
+        stream: 1,
     }
 }
 
@@ -140,6 +149,10 @@ impl A {
     }
     fn again(self, number: u64, copy: u64) -> A {
         A { number: Some(number), copy, ..self }
+    }
+    /// A deriver's marked write, numbered `number` in the reader's stream.
+    fn from(self, number: u64) -> A {
+        A { number: Some(number), stream: DERIVER, ..self }
     }
 
     /// The write's bytes, SHAPES 7.5 fields 14 to 16.
@@ -170,7 +183,7 @@ impl A {
                     O::Min => Op::Min,
                     O::Bounded(..) => Op::Bounded { min: lo.as_deref(), max: hi.as_deref() },
                 };
-                put_ask_op_write(&mut out, false, &rows, &path, operand, guard, o);
+                put_ask_op_write(&mut out, self.stream == DERIVER, &rows, &path, operand, guard, o);
             }
             _ => {
                 let ty = match (self.insert, &value) {
@@ -255,8 +268,15 @@ impl J {
                 if a.insert {
                     w = Write { op: Some(Op::Add), ..w };
                 }
-                let parts =
-                    AskParts { stream: 1, number, floor: 0, copy: a.copy, before: 0, count: 1, item: Item::Write(w) };
+                let parts = AskParts {
+                    stream: a.stream,
+                    number,
+                    floor: 0,
+                    copy: a.copy,
+                    before: 0,
+                    count: 1,
+                    item: Item::Write(w),
+                };
                 kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts }
             })
             .collect();
@@ -818,6 +838,39 @@ fn v9_a_repeat_of_an_op_carries_its_version_and_no_result() {
     j.ask(add("r", &[], Value::Int(5)).again(n, 1));
     assert_eq!(j.now(), [(n, 1, 0, Some(1), None, None)], "the kept answer, at once: no result");
     assert_eq!(j.value("r"), Some(num(5.0)), "not added twice");
+}
+
+/// A deriver's marked op, as API.md's `set(op.incr(1), { from: e })`
+/// sends it: taken, its record a plain set of the result, with bit 6 and
+/// in the reader's stream, and its answer at the commit carrying the
+/// result. One refused at a bound is logged on its first send, with bit
+/// 6, as any marked write refused on its row is (`srchi-marks.6`).
+#[test]
+fn a_derivers_marked_op_logs_its_result_and_its_refusal_at_a_bound() {
+    let record = |j: &J| {
+        let (bytes, count) = j.g.open();
+        assert_eq!(count, 1);
+        let rec = Reader::new(bytes).record(&mut Keys::new()).expect("a record reads strictly");
+        assert_eq!(rec.bytes[1] & HAS_MARK, HAS_MARK, "with bit 6");
+        match rec.body {
+            Body::Change { numbers, change } => {
+                (numbers.stream, numbers.number, change.value().map(<[u8]>::to_vec), None)
+            }
+            Body::Outcome { numbers, outcome, .. } => (numbers.stream, numbers.number, None, Some(outcome)),
+            other => panic!("a change or an outcome: {other:?}"),
+        }
+    };
+    let mut j = J::new();
+    j.ask(set("x", &[], Value::Int(5)));
+    j.through(1);
+    let n = j.ask(add("x", &[], Value::Int(1)).from(5 * 256 + 1));
+    assert_eq!(record(&j), (DERIVER, n, Some(num(6.0)), None), "a plain set of the result");
+    assert_eq!(j.through(2), [made(n, 2, num(6.0))]);
+    let n = j.ask(op("x", &[], O::Bounded(Some(Value::Int(0)), None), Value::Int(-7)).from(6 * 256 + 1));
+    assert_eq!(j.now(), [], "its refusal waits on its record");
+    assert_eq!(record(&j), (DERIVER, n, None, Some(Outcome::Refusal(CONFLICT))), "logged on its first send");
+    assert_eq!(j.through(3), [conflict(n, 2)]);
+    assert_eq!(j.value("x"), Some(num(6.0)));
 }
 
 /// An op's answer waits on a batch appended and not committed when Raft
