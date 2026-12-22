@@ -11,7 +11,13 @@
 //!   and one too large for a batch is `room-too-large`, decided whole;
 //! - gate 10: `field-records.1` switched off in a copy of this binary
 //!   turns M1 red, `room-write.1` R1 and R2, and `room-write.2` R4; and
-//!   `writer-judging.6` R3, `writer-judging.11` R6.
+//!   `writer-judging.6` R3, `writer-judging.11` R6;
+//! - and, since the step's review, a test for each planted wrong form the
+//!   others let pass: a row removed at the log end is not held, from a
+//!   place or from the overlay, and a room's row is a key of exactly two
+//!   steps (R2); a `room.set` is reckoned by its records (R4); a merge on
+//!   an array, null or a text is `conflict` (M1); and a resent merge or
+//!   room write is a repeat.
 //!
 //! Every ask is in stream 1, numbered from 1 by the harness, with the
 //! number before it 0, so no gap is ever met.
@@ -237,7 +243,12 @@ impl J {
             out.push(match rec.body {
                 Body::Change { change, .. } => {
                     let rows = texts(change.rows());
-                    (rec.seq, rows[1].clone(), texts(change.path()), change.value().map(<[u8]>::to_vec))
+                    (
+                        rec.seq,
+                        rows.get(1).cloned().unwrap_or_default(),
+                        texts(change.path()),
+                        change.value().map(<[u8]>::to_vec),
+                    )
                 }
                 Body::Outcome { row, outcome, .. } => {
                     let rows = texts(row);
@@ -607,6 +618,141 @@ fn r6_a_dropped_room_write_leaves_none_of_its_records() {
     let m = j.ask(room_remove());
     assert_eq!(j.records(), vec![row_remove(3, "n"), row_remove(4, "o")], "the rows before it, not x");
     assert_eq!(j.through(index), vec![done(m, 4)]);
+}
+
+/// One whole-row write at the key of these steps, any count of them: a
+/// set of `value`, or a remove with none. Its ask's number.
+fn put_at(j: &mut J, steps: &[&str], value: Option<Value>) -> u64 {
+    let rows: Vec<Step<'_>> = steps.iter().map(|s| Step::Text(s)).collect();
+    let value = value.as_ref().map(enc);
+    let ty = if value.is_some() { Type::Update } else { Type::Remove };
+    let mut out = Vec::new();
+    put_ask_write(&mut out, ty, &rows, &[], None, value.as_deref(), Guard::None);
+    let n = j.next;
+    j.next += 1;
+    j.send(&out, n)
+}
+
+/// R2: a row applied, then removed in the open batch, is not held at the
+/// log end, though it is still applied: `room.remove()` makes no record
+/// for it (fixed at the review: plant the place's applied presence read
+/// in place of its log end's).
+#[test]
+fn r2_a_row_removed_in_the_open_batch_is_not_held() {
+    let (mut j, _) = ready();
+    j.ask(A { what: Do::Plain(None), ..set("n", &[], Value::Null) });
+    let n = j.ask(room_remove());
+    assert_eq!(j.records(), vec![row_remove(3, "n"), row_remove(4, "o")], "o's remove alone, n's before it");
+    assert_eq!(j.answer(n), done(n, 4));
+}
+
+/// R2: a row an earlier ask set and a later one removed, both in the open
+/// batch, is in the overlay and not there at the log end: `room.remove()`
+/// makes no record for it, so it logs one outcome record (fixed at the
+/// review: plant the overlay's presence passed over).
+#[test]
+fn r2_a_row_set_then_removed_in_the_open_batch_is_not_held() {
+    let mut j = J::new();
+    j.ask(set("c", &[], int(3)));
+    j.ask(A { what: Do::Plain(None), ..set("c", &[], Value::Null) });
+    let n = j.ask(room_remove());
+    let nothing = (3, P.into(), vec!["Nothing".into()], None);
+    assert_eq!(j.records(), vec![row_set(1, "c", &int(3)), row_remove(2, "c"), nothing]);
+    assert_eq!(j.answer(n), done(n, 3));
+}
+
+/// R2: a room's rows are the keys of exactly two steps whose first is the
+/// room's: the room's own key, one of three steps and one of another
+/// partition whose step begins with the room's stay (fixed at the review:
+/// plant the count of two steps not checked).
+#[test]
+fn r2_only_a_key_of_two_steps_is_a_row_of_the_room() {
+    let mut j = J::new();
+    put_at(&mut j, &[P], Some(int(1)));
+    put_at(&mut j, &[P, "x", "y"], Some(int(2)));
+    put_at(&mut j, &[P, "a"], Some(int(3)));
+    put_at(&mut j, &["pq", "a"], Some(int(4)));
+    j.through(1);
+    let n = j.ask(room_remove());
+    assert_eq!(j.records(), vec![row_remove(4, "a")], "one remove, of [p, a]");
+    assert_eq!(j.answer(n), done(n, 4));
+}
+
+/// R4: a `room.set` whose rows fit what is left of the batch by their
+/// bytes, but not by the records they make, stops the step with nothing
+/// of it judged, and the open batch stays within its cap (fixed at the
+/// review: plant the sets reckoned at one record's most and the change's
+/// bytes).
+#[test]
+fn r4_a_room_set_is_reckoned_by_its_records() {
+    let mut j = J::new();
+    let rows: Vec<(String, Value)> = (0..1000).map(|k| (format!("k{k:03}"), int(1))).collect();
+    let fill = (1usize << 20) - 30_000 - 200;
+    j.ask(A { room: Q, ..set("f", &[], Value::Bytes(vec![7; fill])) });
+    j.ask(A { what: Do::Room(Some(Value::Object(rows))), ..set("", &[], Value::Null) });
+    assert_eq!(j.fx.full, Some(0), "its records do not fit what is left");
+    assert_eq!(j.records().len(), 1, "nothing of it judged");
+    assert!(j.g.open().0.len() <= 1 << 20, "the open batch within its cap");
+}
+
+/// A resend of a room write taken, and of a merge taken, before the
+/// commit is a repeat: no record more, and the answer the first's (fixed
+/// at the review: plant the stream left unnoted at a merge's or a room
+/// write's end).
+#[test]
+fn a_resent_room_write_or_merge_is_a_repeat() {
+    let (mut j, index) = ready();
+    let w = room_set(&[("x", int(1))]).bytes();
+    let n = j.next;
+    j.next += 1;
+    j.send(&w, n);
+    let count = j.records().len();
+    j.send(&w, n);
+    assert_eq!(j.records().len(), count, "a room write's resend is a repeat");
+    let w = merge("o", obj(&[("b", int(2))])).bytes();
+    let m = j.next;
+    j.next += 1;
+    j.send(&w, m);
+    let count = j.records().len();
+    j.send(&w, m);
+    assert_eq!(j.records().len(), count, "a merge's resend is a repeat");
+    let sent = j.through(index);
+    assert_eq!(sent.iter().rfind(|a| a.0 == n), Some(&done(n, 5)));
+    assert_eq!(sent.iter().rfind(|a| a.0 == m), Some(&done(m, 6)));
+}
+
+/// M1: a merge on a row that is an array, null or a text is `conflict`
+/// with the row's version, nothing logged (fixed at the review: plant
+/// `conflict` only on a number).
+#[test]
+fn m1_a_merge_on_an_array_null_or_text_is_conflict() {
+    let mut j = J::new();
+    j.ask(set("arr", &[], Value::Array(vec![int(1)])));
+    j.ask(set("nul", &[], Value::Null));
+    j.ask(set("txt", &[], Value::Text("hi".into())));
+    j.through(1);
+    for (row, seq) in [("arr", 1), ("nul", 2), ("txt", 3)] {
+        let n = j.ask(merge(row, obj(&[("x", int(1))])));
+        assert_eq!(j.answer(n), conflict(n, seq), "{row}");
+        assert!(j.records().is_empty(), "{row}");
+    }
+}
+
+/// M1: a merge on a row an earlier ask set in the open batch reads it at
+/// the log end, an object, so it is a field set a key; on a row removed in
+/// the open batch, the whole row.
+#[test]
+fn m1_a_merge_reads_its_row_at_the_log_end() {
+    let (mut j, index) = ready();
+    j.ask(set("n", &[], obj(&[("z", int(0))])));
+    j.ask(merge("n", obj(&[("y", int(1))])));
+    assert_eq!(j.records()[1], field(4, "n", "y", &int(1)));
+    j.ask(A { what: Do::Plain(None), ..set("o", &[], Value::Null) });
+    j.ask(merge("o", obj(&[("y", int(1))])));
+    assert_eq!(j.records()[3], row_set(6, "o", &obj(&[("y", int(1))])));
+    j.through(index);
+    assert_eq!(j.value("n"), Some(enc(&obj(&[("z", int(0)), ("y", int(1))]))));
+    assert_eq!(j.value("o"), Some(enc(&obj(&[("y", int(1))]))));
 }
 
 /// Runs this test binary again with `id` off, the tests named, and
