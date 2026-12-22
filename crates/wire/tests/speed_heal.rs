@@ -76,18 +76,17 @@ fn snapshot_write_and_read() {
         voters: &[1, 2, 3],
         learners: &[],
         cursor: &[(0, v)],
-        rows: &rows,
         streams: &[],
         writer_time: 5,
         sessions: &[],
     };
     let mut out = Vec::new();
-    snapshot::put_snapshot(&mut out, &s);
+    snapshot::put_snapshot(&mut out, &s, rows.iter().copied());
     let size = out.len() as u64;
     let mut out = Vec::with_capacity(out.len());
     let write = median(|| {
         out.clear();
-        snapshot::put_snapshot(&mut out, &s);
+        snapshot::put_snapshot(&mut out, &s, rows.iter().copied());
     });
     print("snapshot write", ROWS, size, write);
     let read = median(|| {

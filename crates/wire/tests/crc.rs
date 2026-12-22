@@ -133,3 +133,24 @@ fn a_long_length_moves_a_crc_as_its_parts_do() {
     }
     assert_eq!(combine(combine(a, 0, 1 << 63), 0, (1 << 63) - 1), combine(a, 0, u64::MAX));
 }
+
+/// FNV-1a 64 a byte at a time, from its definition.
+fn fnv_by_bytes(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+#[test]
+fn the_one_pass_crc_and_fnv_equal_each_apart_at_every_cut() {
+    // A local snapshot's writer carries a block's CRC and the digest on
+    // over each row as it is written; the reader over each block. Both
+    // must give the two hashes of the whole, wherever the bytes are cut.
+    let b = noise(300, 11);
+    for cut in 0..=b.len() {
+        let (a, rest) = b.split_at(cut);
+        let (crc, fnv) = wire::crc::update_fnv(0, 0xcbf2_9ce4_8422_2325, a);
+        let (crc, fnv) = wire::crc::update_fnv(crc, fnv, rest);
+        assert_eq!(crc, by_bits(&b), "cut {cut}");
+        assert_eq!(fnv, fnv_by_bytes(&b), "cut {cut}");
+        assert_eq!(fnv, wire::slot::fnv1a64(&b), "cut {cut}");
+    }
+}

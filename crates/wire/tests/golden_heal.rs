@@ -753,11 +753,11 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
             voters: &voters,
             learners: &learners,
             cursor: &cursor,
-            rows: &rows,
             streams: &streams,
             writer_time: x.writer_time,
             sessions: &sessions,
         },
+        rows.iter().copied(),
     );
     let ids = |l: &[u64]| list(l.iter().map(num));
     let answer = |a: &snapshot::Answer| {
@@ -1287,13 +1287,12 @@ fn a_snapshot_past_64_kib_is_cut_into_blocks_by_the_rule() {
         voters: &[1],
         learners: &[],
         cursor: &[(0, wire::Version::new(0, 1).unwrap())],
-        rows: &rows,
         streams: &[],
         writer_time: 5,
         sessions: &[],
     };
     let mut good = Vec::new();
-    snapshot::put_snapshot(&mut good, &s);
+    snapshot::put_snapshot(&mut good, &s, rows.iter().copied());
     let x = snapshot::read(&good).unwrap();
     assert_eq!(x.rows(), rows);
     let mut r = Reader::new(x.rows);

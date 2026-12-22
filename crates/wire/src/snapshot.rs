@@ -33,13 +33,13 @@
 use alloc::vec::Vec;
 
 use crate::answer::is_named;
-use crate::crc::crc32;
+use crate::crc::{crc32, update, update_fnv};
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::file::{self, put_header, Header};
-use crate::num::{len64, put_u16, put_u32, put_u64, put_varint};
+use crate::num::{ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use crate::raft_heal::{put_peers, Peers};
 use crate::slot::{fnv1a64, SLOTS, SLOT_MASK};
-use crate::tape::Group;
+use crate::tape::{Fnv, Group};
 use crate::text::put_bytes;
 use crate::value::Keys;
 use crate::version::put_position;
@@ -137,7 +137,8 @@ pub struct Stream {
     pub answers: Vec<Answer>,
 }
 
-/// A snapshot, to write.
+/// A snapshot, to write: all but its rows, which [`put_snapshot`] takes
+/// apart, as they come.
 #[derive(Clone, Copy, Debug)]
 pub struct Snapshot<'a> {
     /// The file header's epoch and member id.
@@ -154,8 +155,6 @@ pub struct Snapshot<'a> {
     pub learners: &'a [u64],
     /// One position a slot held, the slots rising.
     pub cursor: &'a [(u16, Version)],
-    /// The rows, in their order.
-    pub rows: &'a [Row<'a>],
     /// The streams, in their order.
     pub streams: &'a [Stream],
     /// The last writer time, milliseconds since 1970.
@@ -164,45 +163,88 @@ pub struct Snapshot<'a> {
     pub sessions: &'a [u64],
 }
 
-/// The blocks of one run of entries, as the writer cuts them.
-struct Blocks {
-    block: Vec<u8>,
-    count: u64,
+/// Writes one run of entries in blocks, straight into `out`: each block's
+/// count first, worked out from the entries' lengths (`len`), then its
+/// entries (`put`), then the `crc` over the count and the entries; a block
+/// of count 0 ends the run. A block ends after the entry that brings its
+/// bytes to [`BLOCK`] or more. `digest`, when given, is carried on over
+/// each block's bytes and checksum as each is written. The entries are
+/// walked twice, once ahead for the counts, so no entry is copied but
+/// into `out`.
+fn put_run<T, I>(
+    out: &mut Vec<u8>,
+    items: I,
+    len: impl Fn(&T) -> u64,
+    put: impl Fn(&mut Vec<u8>, &T),
+    digest: &mut Option<u64>,
+) where
+    I: Iterator<Item = T> + Clone,
+{
+    let mut ahead = items.clone();
+    let mut items = items;
+    loop {
+        let (mut count, mut size) = (0u64, 0u64);
+        while size < BLOCK {
+            let Some(x) = ahead.next() else { break };
+            size += len(&x);
+            count += 1;
+        }
+        let mut sums = Sums { crc: 0, digest: *digest };
+        let at = out.len();
+        put_varint(out, count);
+        sums.take(out.get(at..).unwrap_or_default());
+        for x in items.by_ref().take(ix64(count)) {
+            let at = out.len();
+            put(out, &x);
+            sums.take(out.get(at..).unwrap_or_default());
+        }
+        let at = out.len();
+        put_u32(out, sums.crc);
+        sums.take(out.get(at..).unwrap_or_default());
+        *digest = sums.digest;
+        if count == 0 {
+            return;
+        }
+    }
 }
 
-impl Blocks {
-    const fn new() -> Self {
-        Blocks { block: Vec::new(), count: 0 }
-    }
+/// A block's checksum, and the digest when the run has one, carried on
+/// over bytes as they are written or read.
+struct Sums {
+    crc: u32,
+    digest: Option<u64>,
+}
 
-    /// Writes the block held, if it holds a row, or the ending block.
-    fn flush(&mut self, out: &mut Vec<u8>) {
-        let from = out.len();
-        put_varint(out, self.count);
-        out.extend_from_slice(&self.block);
-        let crc = crc32(out.get(from..).unwrap_or_default());
-        put_u32(out, crc);
-        self.block.clear();
-        self.count = 0;
-    }
-
-    /// Adds one entry, written by `put`; ends the block once its bytes
-    /// reach [`BLOCK`].
-    fn entry(&mut self, out: &mut Vec<u8>, put: impl FnOnce(&mut Vec<u8>)) {
-        put(&mut self.block);
-        self.count += 1;
-        if len64(&self.block) >= BLOCK {
-            self.flush(out);
+impl Sums {
+    fn take(&mut self, bytes: &[u8]) {
+        match self.digest {
+            Some(h) => {
+                let (crc, h) = update_fnv(self.crc, h, bytes);
+                self.crc = crc;
+                self.digest = Some(h);
+            }
+            None => self.crc = update(self.crc, bytes),
         }
     }
+}
 
-    /// Ends the run: the block held, then the ending block.
-    fn end(mut self, out: &mut Vec<u8>) {
-        if self.count != 0 {
-            self.flush(out);
-        }
-        self.flush(out);
-    }
+/// A row's bytes as field 7 holds it: its key, its version as a position,
+/// and its value as `bytes`.
+fn row_len(r: &Row<'_>) -> u64 {
+    let value = len64(r.bytes);
+    let position = varint_len(u64::from(r.version.epoch())) + varint_len(r.version.seq());
+    len64(r.key) + u64::from(position + varint_len(value)) + value
+}
+
+fn put_row(out: &mut Vec<u8>, r: &Row<'_>) {
+    out.extend_from_slice(r.key);
+    put_position(out, r.version);
+    put_bytes(out, r.bytes);
+}
+
+fn answer_len(a: &Answer) -> u64 {
+    let position = a.position.map_or(0, |(_, v)| varint_len(u64::from(v.epoch())) + varint_len(v.seq()));
+    u64::from(varint_len(a.number) + position) + 10
 }
 
 fn put_answer(out: &mut Vec<u8>, a: &Answer) {
@@ -216,10 +258,34 @@ fn put_answer(out: &mut Vec<u8>, a: &Answer) {
     }
 }
 
+fn stream_len(st: &&Stream) -> u64 {
+    let counts = varint_len(st.high) + varint_len(st.floor) + varint_len(len64(&st.answers));
+    st.answers.iter().map(answer_len).sum::<u64>() + u64::from(counts) + 10
+}
+
+fn put_stream(out: &mut Vec<u8>, st: &&Stream) {
+    put_u16(out, st.slot);
+    put_u64(out, st.stream);
+    put_varint(out, st.high);
+    put_varint(out, st.floor);
+    put_varint(out, len64(&st.answers));
+    for a in &st.answers {
+        put_answer(out, a);
+    }
+}
+
 /// Appends a whole snapshot file: the header, the head with its digest
 /// and checksum filled once the rows are written, the rows and the five
 /// tables in blocks. It writes what it is given; the read is the check.
-pub fn put_snapshot(out: &mut Vec<u8>, s: &Snapshot<'_>) {
+///
+/// `rows` are walked twice, once ahead to cut each block, so their
+/// iterator is cloned; each row's bytes are copied once, into `out`, and
+/// the block's checksum and the digest are worked out over them there.
+pub fn put_snapshot<'r, I>(out: &mut Vec<u8>, s: &Snapshot<'_>, rows: I)
+where
+    I: IntoIterator<Item = Row<'r>>,
+    I::IntoIter: Clone,
+{
     put_header(out, FILE_KIND, FILE_VERSION, &s.header);
     let head = out.len();
     put_u16(out, FORMAT);
@@ -233,42 +299,16 @@ pub fn put_snapshot(out: &mut Vec<u8>, s: &Snapshot<'_>) {
     let digest_at = out.len();
     put_u64(out, 0);
     put_u32(out, 0);
-    let rows_at = out.len();
-    let mut rows = Blocks::new();
-    for r in s.rows {
-        rows.entry(out, |b| {
-            b.extend_from_slice(r.key);
-            put_position(b, r.version);
-            put_bytes(b, r.bytes);
-        });
-    }
-    rows.end(out);
-    let digest = fnv1a64(out.get(rows_at..).unwrap_or_default());
-    let mut streams = Blocks::new();
-    for st in s.streams {
-        streams.entry(out, |b| {
-            put_u16(b, st.slot);
-            put_u64(b, st.stream);
-            put_varint(b, st.high);
-            put_varint(b, st.floor);
-            put_varint(b, len64(&st.answers));
-            for a in &st.answers {
-                put_answer(b, a);
-            }
-        });
-    }
-    streams.end(out);
+    let mut digest = Some(Fnv::new().value());
+    put_run(out, rows.into_iter(), row_len, put_row, &mut digest);
+    put_run(out, s.streams.iter(), stream_len, put_stream, &mut None);
     // The fence table and the caller keys: empty until slices 4 and 6.
-    Blocks::new().end(out);
-    Blocks::new().end(out);
-    let mut time = Blocks::new();
-    time.entry(out, |b| put_u64(b, s.writer_time));
-    time.end(out);
-    let mut sessions = Blocks::new();
-    for &id in s.sessions {
-        sessions.entry(out, |b| put_u64(b, id));
+    for _ in 0..2 {
+        put_run(out, core::iter::empty::<u64>(), |_| 8, |o, x| put_u64(o, *x), &mut None);
     }
-    sessions.end(out);
+    put_run(out, core::iter::once(s.writer_time), |_| 8, |o, x| put_u64(o, *x), &mut None);
+    put_run(out, s.sessions.iter().copied(), |_| 8, |o, x| put_u64(o, *x), &mut None);
+    let digest = digest.unwrap_or_default();
     if let Some(d) = out.get_mut(digest_at..digest_at + 8) {
         d.copy_from_slice(&digest.to_le_bytes());
     }
