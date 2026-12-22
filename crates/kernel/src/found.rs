@@ -463,13 +463,15 @@ pub struct Founding<'a> {
     pub groups: u16,
 }
 
-/// One seed row: its slot, and where its record starts and ends in the
-/// seed's bytes.
+/// One seed row: its slot, and where its record starts in the seed's
+/// bytes and its length, 16 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Row {
     slot: u16,
+    /// Its record's length: a record past 4 GiB, which no batch holds, is
+    /// refused at the seed's read.
+    len: u32,
     start: u64,
-    end: u64,
 }
 
 /// The seed's rows, records in SHAPES 5.2's bytes, indexed by slot, so an
@@ -492,8 +494,9 @@ impl<'a> Seed<'a> {
     /// its slot, its row key's partition.
     ///
     /// # Errors
-    /// [`Bad::Seed`] for a record `wire`'s reader refuses, and
-    /// [`Bad::NotChange`] for one that is not a data change.
+    /// [`Bad::Seed`] for a record `wire`'s reader refuses,
+    /// [`Bad::NotChange`] for one that is not a data change, and
+    /// [`Bad::TooLarge`] for one past 4 GiB, which no batch holds.
     pub fn new(records: &'a [u8]) -> Result<Seed<'a>, Bad> {
         let mut r = Reader::new(records);
         let mut keys = Keys::new();
@@ -502,9 +505,9 @@ impl<'a> Seed<'a> {
         while !r.is_done() {
             let rec = r.record(&mut keys).map_err(Bad::Seed)?;
             let RecordBody::Change { change, .. } = rec.body else { return Err(Bad::NotChange) };
-            let end = start + len64(rec.bytes);
-            rows.push(Row { slot: change.slot(SLOT_MASK), start, end });
-            start = end;
+            let len = u32::try_from(rec.bytes.len()).map_err(|_| Bad::TooLarge)?;
+            rows.push(Row { slot: change.slot(SLOT_MASK), len, start });
+            start += u64::from(len);
         }
         // By slot, one slot's rows in the seed's order. A seed already in
         // slot order is kept as read; any other is placed by counting each
@@ -518,7 +521,7 @@ impl<'a> Seed<'a> {
             for n in &mut at {
                 (*n, before) = (before, before + *n);
             }
-            let mut placed = alloc::vec![Row { slot: 0, start: 0, end: 0 }; rows.len()];
+            let mut placed = alloc::vec![Row { slot: 0, len: 0, start: 0 }; rows.len()];
             for w in &rows {
                 let k = &mut at[ix(u32::from(w.slot))];
                 placed[ix64(*k)] = *w;
@@ -552,7 +555,7 @@ impl<'a> Seed<'a> {
     fn share_len(&self, first: u16, len: u64) -> u64 {
         let from = self.rows.partition_point(|w| w.slot < first);
         let end = u64::from(first) + len;
-        self.rows[from..].iter().take_while(|w| u64::from(w.slot) < end).map(|w| w.end - w.start).sum()
+        self.rows[from..].iter().take_while(|w| u64::from(w.slot) < end).map(|w| u64::from(w.len)).sum()
     }
 
     /// The records of the slots from `first`, `len` of them, in slot order.
@@ -563,7 +566,7 @@ impl<'a> Seed<'a> {
         self.rows[from..]
             .iter()
             .take_while(move |w| u64::from(w.slot) < end)
-            .map(move |w| &bytes[ix64(w.start)..ix64(w.end)])
+            .map(move |w| &bytes[ix64(w.start)..ix64(w.start + u64::from(w.len))])
     }
 }
 
