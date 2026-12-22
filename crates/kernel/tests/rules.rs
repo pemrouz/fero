@@ -973,7 +973,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 53] = [
         "judge.rs",
         "Vec",
         13,
-        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it; and since the merges, the room of one record's change a merge or a room write makes; and since the rooms, a room write's given rows' steps, where each sits, and the keys of the rows it removes, three lists, and the walk of the room's arguments and its closure's, which name two of those rooms and the room above",
+        "the warming's four lists: the asks' hashes, the same sorted with their places, the finds, and, in a step with a bare mark, the places of the asks with a key; and since A2 the room of an op's result and of the row measured after it; and since the merges, the room of one record's key a merge or a room write makes (its change but for its value, since their review); and since the rooms, a room write's given rows' steps, where each sits, and the keys of the rows it removes, three lists, and the walk of the room's arguments and its closure's, which name two of those rooms and the room above",
     ),
     ("judge.rs", "vec", 13, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
@@ -981,14 +981,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 53] = [
     (
         "judge.rs",
         "extend_from_slice",
-        8,
-        "a merge's and a room write's records' changes made in the judge's own room (spec/SURFACE.md 5.9): a \
-         merge's row key's bytes and one value of the operand; a room's set's room step, its row's step and the \
-         row's value; a room's remove's key; each read strictly and judged, then copied once more into the batch \
-         by the record writer. A second copy of the operand's bytes, for those two writes only: a plain write's \
-         change and an op's are still copied once (the owner's, spec/SURFACE.md 7.3 item 23). And the walk of a \
-         room puts each held key it removes, its length and its bytes, into a list of its own before any is \
-         judged: a key, not an ask's change",
+        6,
+        "the key of a merge's and a room write's record made in the judge's own room (spec/SURFACE.md 5.9): a \
+         merge's row key's bytes; a room's set's room step and its row's step; a room's remove's key; each read \
+         strictly and judged. Never a value: a set's value is the ask's own bytes, given apart, which the record \
+         writer copies once, as it copies a plain write's change (since the merges' and rooms' review). Only the \
+         key, made from the ask's steps, is copied twice (spec/SURFACE.md 7.3 item 23). And the walk of a room \
+         puts each held key it removes, its length and its bytes, into a list of its own before any is judged: \
+         a key, not an ask's change",
     ),
     (
         "judge.rs",
@@ -1000,8 +1000,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 53] = [
     (
         "judge.rs",
         "put",
-        8,
-        "six records into the open batch (a take, an op's set since A2, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+        9,
+        "seven records into the open batch (a take, an op's set since A2, a merge's or a room write's set since the merges' and rooms' review, its value given apart, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
     ),
     (
         "judge.rs",

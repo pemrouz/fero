@@ -22,7 +22,7 @@
 //! Every ask is in stream 1, numbered from 1 by the harness, with the
 //! number before it 0, so no gap is ever met.
 
-use kernel::judge::{BAD_KEY, CONFLICT, ROOM_TOO_LARGE, UNENCODABLE};
+use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, ROOM_TOO_LARGE, UNENCODABLE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
@@ -753,6 +753,25 @@ fn m1_a_merge_reads_its_row_at_the_log_end() {
     j.through(index);
     assert_eq!(j.value("n"), Some(enc(&obj(&[("z", int(0)), ("y", int(1))]))));
     assert_eq!(j.value("o"), Some(enc(&obj(&[("y", int(1))]))));
+}
+
+/// A row a `room.set` gives, or a key a merge sets, that holds bytes is
+/// known to: a field write below those bytes by a name, in the open batch
+/// after it, is refused `bad-shape` (`shape-rule.3`), its value read
+/// through the tail. Each set's value is the ask's own bytes, given apart
+/// from its key, so whether it holds bytes is read from it (fixed at the
+/// review, with the one copy of CP2: plant the flag false).
+#[test]
+fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
+    let blob = obj(&[("b", Value::Bytes(vec![1, 2, 3]))]);
+    let mut j = J::new();
+    j.ask(room_set(&[("r", blob.clone()), ("s", int(1))]));
+    let n = j.ask(set("r", &["b", "x"], int(1)));
+    assert_eq!(j.answer(n), refused(n, BAD_SHAPE), "below a room's row's bytes");
+    let (mut j, _) = ready();
+    j.ask(merge("o", blob));
+    let n = j.ask(set("o", &["b", "x"], int(1)));
+    assert_eq!(j.answer(n), refused(n, BAD_SHAPE), "below a merged key's bytes");
 }
 
 /// Runs this test binary again with `id` off, the tests named, and

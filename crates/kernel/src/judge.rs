@@ -223,8 +223,10 @@ pub(crate) struct Warm {
     /// The row after an op's result, made only to measure it when the
     /// row might pass 64 MiB (`writer-judging.8`).
     edit: alloc::vec::Vec<u8>,
-    /// The change of one record a merge or a room write makes, made here
-    /// and read strictly before it is judged (spec/SURFACE.md 5.9).
+    /// The key of one record a merge or a room write makes, made here and
+    /// read strictly before it is judged (spec/SURFACE.md 5.9). A set's
+    /// value is not copied here: it is the ask's own bytes, given apart
+    /// ([`Given`]), so the record writer copies it once (CP2).
     pub(crate) expand: alloc::vec::Vec<u8>,
     /// A room write's rows given, each its second step's bytes, one after
     /// another (spec/SURFACE.md 5.9).
@@ -253,6 +255,19 @@ impl Warm {
             + cap(&self.given)
             + cap(&self.held)
     }
+}
+
+/// The value of a whole-row or field set a merge or a room write makes,
+/// given apart from its change, which holds the record's key alone, read
+/// as a remove's (spec/SURFACE.md 5.9; CP2). The value is a slice of the
+/// ask, read strictly with it, so the record writer copies it once, from
+/// the ask, as it copies a plain write's change.
+#[derive(Clone, Copy, Debug)]
+struct Given<'a> {
+    /// The value's bytes.
+    value: &'a [u8],
+    /// Whether it holds bytes at any depth (value tag `BYTES`).
+    bytes: bool,
 }
 
 impl Group {
@@ -486,7 +501,7 @@ impl Group {
             return;
         }
         let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
-        self.judge_one::<false>(c, ask, w, (slot, sid, mark), found, never, held, fx);
+        self.judge_one::<false>(c, ask, w, None, (slot, sid, mark), found, never, held, fx);
     }
 
     /// The judge of one write past its stream's check, `(slot, sid, mark)`
@@ -494,7 +509,8 @@ impl Group {
     /// in `found`: an ask's one write, or with `B` an item of a batch
     /// (`whole.rs`), whose refusal is kept, not sent, whose log-end facts
     /// are written down before each change, and whose stream note waits
-    /// for the batch's end.
+    /// for the batch's end. With `B`, `given` is the value of a set a
+    /// merge or a room write makes, `w`'s change its key alone ([`Given`]).
     #[inline(always)]
     #[allow(clippy::too_many_arguments, clippy::inline_always)]
     fn judge_one<const B: bool>(
@@ -502,6 +518,7 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        given: Option<Given<'_>>,
         (slot, sid, mark): (u16, u32, u64),
         (h, found): (u32, Warmed),
         never: bool,
@@ -540,7 +557,10 @@ impl Group {
             self.out::<B>(ask, mark, fx);
             return;
         }
-        let remove = ch.ty() == Type::Remove;
+        // A set given apart reads its change as a remove's: its key alone.
+        // Each use of `given` sits behind `B`, so a plain write's judge is
+        // built as before it (counted at the merges' and rooms' review).
+        let remove = if B && given.is_some() { false } else { ch.ty() == Type::Remove };
         let whole = ch.path().left() == 0;
         let key = KeyWords::pack(ch.rows().bytes());
         touch!(self.tally, index, 0);
@@ -679,15 +699,23 @@ impl Group {
             }
             _ => None,
         };
-        let w = match made {
-            Some(_) => self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, &self.warm.made)),
-            None => self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch)),
+        let w = if B && given.is_some() {
+            // A merge's or a room write's set: its key, made in the judge's
+            // room, and its value, the ask's own bytes (CP2).
+            let value = given.map_or(&[][..], |g| g.value);
+            self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, value))
+        } else {
+            match made {
+                Some(_) => self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, &self.warm.made)),
+                None => self.open.put(&mut self.seq, slot, &numbers, Put::Change(&ch)),
+            }
         };
         touch!(self.tally, seqs, 8);
         let v = version_of(w.seq);
         let mut spot = spot_of(end.at);
         // An op's record sets a number, which holds no bytes.
-        let holds = made.is_none() && ch.holds(BYTES);
+        let holds =
+            if B && given.is_some() { given.is_some_and(|g| g.bytes) } else { made.is_none() && ch.holds(BYTES) };
         // Whether bytes may sit in the key's records past its applied
         // version (`bp`, 2.3, 2.5).
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
@@ -830,7 +858,7 @@ impl Group {
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             let h = self.index.hash(one.change.rows().bytes());
             let found = self.index.first(h);
-            self.judge_one::<true>(c, &a, &one, (slot, sid, mark), (h, found), false, held, fx);
+            self.judge_one::<true>(c, &a, &one, None, (slot, sid, mark), (h, found), false, held, fx);
             if self.whole.fail.is_some() {
                 refused = Some(one);
                 break;
@@ -973,13 +1001,15 @@ impl Group {
             let from = len64(&steps);
             put_step(&mut steps, Step::Text(key));
             given.push((from, len64(&steps)));
+            // The record's key, `[room, row]` with no field path; its value
+            // is the row as the ask holds it, given apart (CP2).
             buf.clear();
             buf.push(2);
             buf.extend_from_slice(&rows[1..]);
             buf.extend_from_slice(&steps[ix64(from)..]);
             buf.push(0);
-            buf.extend_from_slice(value);
-            if !self.room_one(c, ask, w, &buf, Type::Update, at, held, fx) {
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            if !self.room_one(c, ask, w, &buf, Some(set), at, held, fx) {
                 break;
             }
         }
@@ -1002,7 +1032,7 @@ impl Group {
                     stop = Some(fit);
                     break;
                 }
-                if !self.room_one(c, ask, w, &buf, Type::Remove, at, held, fx) {
+                if !self.room_one(c, ask, w, &buf, None, at, held, fx) {
                     break;
                 }
             }
@@ -1041,21 +1071,24 @@ impl Group {
         false
     }
 
-    /// One record of a room write, its change's bytes `change` of type
-    /// `ty`, judged as a batch's item. Gives whether the write goes on.
+    /// One record of a room write, its key's bytes `key`, judged as a
+    /// batch's item: a whole-row set of the row `set` gives, or with none a
+    /// remove. Gives whether the write goes on.
     #[allow(clippy::too_many_arguments)]
     fn room_one(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        change: &[u8],
-        ty: Type,
+        key: &[u8],
+        set: Option<Given<'_>>,
         at: (u16, u32, u64),
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        let Ok(change) = Reader::new(change).change(ty, false, &mut self.room.keys) else {
+        // The key alone, read as a remove's change; a set's value is given
+        // apart.
+        let Ok(change) = Reader::new(key).change(Type::Remove, false, &mut self.room.keys) else {
             self.whole.refuse(Fail::LeftOut);
             return false;
         };
@@ -1063,8 +1096,16 @@ impl Group {
         let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..ask.parts } };
         let h = self.index.hash(change.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<true>(c, &a, &one, at, (h, found), false, held, fx);
+        self.judge_one::<true>(c, &a, &one, set, at, (h, found), false, held, fx);
         self.whole.fail.is_none()
+    }
+
+    /// Whether `value`, one value inside `change`'s, holds bytes at any
+    /// depth: never when the whole value holds none, which its read found;
+    /// else by a read of `value` alone, which copies nothing.
+    fn holds_bytes(&mut self, change: &wire::change::Change<'_>, value: &[u8]) -> bool {
+        change.holds(BYTES)
+            && Reader::new(value).value_tags(&mut self.room.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0)
     }
 
     /// The walk of a room (`room-write.1`; spec/SURFACE.md 5.9): the key of
@@ -1137,20 +1178,23 @@ impl Group {
                 self.whole.refuse(Fail::LeftOut);
                 break;
             };
+            // The record's key, the row's and the path `[key]`, read as a
+            // remove's change; its value is the operand's, given apart, so
+            // the record writer copies it once, from the ask (CP2).
             buf.clear();
             buf.extend_from_slice(rows);
             buf.push(1);
             put_step(&mut buf, Step::Text(key));
-            buf.extend_from_slice(value);
-            let Ok(change) = Reader::new(&buf).change(Type::Update, false, &mut self.room.keys) else {
+            let Ok(change) = Reader::new(&buf).change(Type::Remove, false, &mut self.room.keys) else {
                 self.whole.refuse(Fail::LeftOut);
                 break;
             };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
             let one = Write { change, guard: Guard::None, op: None, next: &[], ..*w };
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             let h = self.index.hash(rows);
             let found = self.index.first(h);
-            self.judge_one::<true>(c, &a, &one, at, (h, found), false, held, fx);
+            self.judge_one::<true>(c, &a, &one, Some(set), at, (h, found), false, held, fx);
             if self.whole.fail.is_some() {
                 break;
             }
@@ -1215,7 +1259,7 @@ impl Group {
         }
         let h = self.index.hash(ch.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<true>(c, ask, w, (slot, sid, mark), (h, found), false, held, fx);
+        self.judge_one::<true>(c, ask, w, None, (slot, sid, mark), (h, found), false, held, fx);
         Some((slot, sid, mark))
     }
 
