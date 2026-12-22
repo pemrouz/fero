@@ -1,6 +1,6 @@
 # fero v5: the system
 
-Nothing is built yet. Rules: [ledger.json](ledger.json). Slices: [slices.json](slices.json). Budget: [budget.json](budget.json), accepted (V5-25; raised by V5-36 and V5-43). Bytes: [SHAPES.md](SHAPES.md). Files, counts, the list of bars, which side runs a rule: [README.md](README.md). Why: [DECISIONS](https://github.com/pemrouz/fero/blob/design/docs/DECISIONS.md), [BUILD](https://github.com/pemrouz/fero/blob/design/docs/v5-space/BUILD.md), [LAYERS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/LAYERS.md), [REQUIREMENTS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/REQUIREMENTS.md).
+Nothing is built yet. Rules: [ledger.json](ledger.json). Slices: [slices.json](slices.json). Budget: [budget.json](budget.json), accepted (V5-25; raised by V5-36, V5-43 and V5-69). Bytes: [SHAPES.md](SHAPES.md). Files, counts, the list of bars, which side runs a rule: [README.md](README.md). Why: [DECISIONS](https://github.com/pemrouz/fero/blob/design/docs/DECISIONS.md), [BUILD](https://github.com/pemrouz/fero/blob/design/docs/v5-space/BUILD.md), [LAYERS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/LAYERS.md), [REQUIREMENTS](https://github.com/pemrouz/fero/blob/design/docs/v5-space/REQUIREMENTS.md).
 
 ## What fero is
 
@@ -16,7 +16,7 @@ fero is shared, live data for apps. An app names a resource, `fero('orders')`, a
 - **L5, libraries.** Locks, queues, sagas, `derive`, the past, gateways, the CLI.
 - **`data` 5, beside them.** The sibling engine, in TypeScript. It runs every view. On a client it holds the rows; on a server it reads them from Rust through one backing. Its rules are the ledger's row D. <sub>V5-14, V5-21, V5-42</sub>
 
-The ledger holds 866 rule records (854 to 1,084 at their low and high counts) *(counted)*.
+The ledger holds 875 rule records (863 to 1,095 at their low and high counts) *(counted)*.
 
 ## Rust and JavaScript
 
@@ -50,7 +50,7 @@ Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger'
 2. **L3, client.** A credit lets it out (from slice 4).
 3. **L1, client.** The key hashes to a slot; the write goes to that slot's leader.
 4. **L0, leader.** A link thread reads the ask into its parts and hands it to the kernel.
-5. **L2, leader, in Rust.** The kernel judges the built-in checks at the log end and stamps the slot's next number and the writer time. A call goes up to JavaScript, where its handler runs; each write the handler makes comes back as an ordinary write, judged with only the guard it carries, and the call answers once those writes have committed. From slice 4 a write with a synchronous app rule goes up with its row and holds it until it comes back.
+5. **L2, leader, in Rust.** The kernel judges the built-in checks at the log end and stamps the slot's next number and the writer time. A call goes up to JavaScript, where its handler runs; each write the handler makes comes back as an ordinary write, judged with only the guard it carries, and the call answers once those writes have committed. From slice 4 a method called on a row or a partition comes back whole instead: its writes and its answer are one entry, taken only if nothing it read has changed (V5-69). And a write with a synchronous app rule goes up with its row and holds it until it comes back.
 6. **L1 and L0, every voter.** The leader sends the batch on and writes its own journal beside the sends.
 7. **L1.** A majority holds it on disk: it is committed.
 8. **L2, every server.** The kernel applies it to its row store, which holds rows only as applied; the leader applies entries of its own term at the places its judge kept, and every other apply reads the log's bytes. It wakes JavaScript once, which tells `data` only if something listens.
