@@ -9,7 +9,9 @@
 //! `pathDelete` (line 238). Each test names the lines it reads.
 
 use wire::change::{put_change, Type};
-use wire::edit::{leaf_at, leaf_span, names_inherited, remove_at, set_at, Edit, FieldPath, Leaf, Span, Step};
+use wire::edit::{
+    leaf_at, leaf_span, names_inherited, remove_at, set_at, set_each, EachRoom, Edit, FieldPath, Leaf, Span, Step,
+};
 use wire::value::{put_value, Value, DEPTH_MAX, OBJECT};
 use wire::{Keys, Reader, Refused};
 
@@ -1406,4 +1408,249 @@ fn seeded_shape_at_reads_as_the_rule_and_keeps_the_edits_from_their_splits() {
         }
     }
     assert!(fits > 20_000 && bad > 5_000 && holes > 300, "{fits} taken, {bad} bad-shape, {holes} holes");
+}
+
+// S3 (spec/SURFACE.md 5.12): `set_each`, a run of field sets one step
+// deep on an object written in one pass, gives the row `set_at` of each
+// set in turn gives, byte for byte, a refusal changing nothing.
+
+/// A value that nests `d` deep: `d` arrays, one inside the other.
+fn nested(d: u32) -> Value {
+    (0..d).fold(n(1), |v, _| arr(&[v]))
+}
+
+/// The smallest value that nests `d` deep: `d` arrays, the innermost
+/// empty, two bytes each. At 60 deep it is 120 bytes, the shortest value
+/// `set_each` walks for its depth.
+fn hollow(d: u32) -> Value {
+    (1..d).fold(arr(&[]), |v, _| arr(&[v]))
+}
+
+/// S3's names: short ones, and names of 8 bytes or more that share their
+/// first 8 bytes, which `set_each` compares by those bytes first and by
+/// the whole name only when they are equal (`userName1` and `userName2`
+/// are such keys); one a byte longer than another, one that differs past
+/// its 8th byte by a zero byte, by a byte past 127 or in a character of
+/// two bytes and more.
+const S3_NAMES: [&str; 22] = [
+    "a",
+    "b",
+    "c",
+    "d",
+    "x",
+    "y",
+    "0",
+    "1",
+    "12",
+    "length",
+    "",
+    "\u{e9}",
+    "abcdefg",
+    "abcdefgh",
+    "abcdefghi",
+    "abcdefgh\0",
+    "abcdefgi",
+    "abcdefgh\u{e9}",
+    "userName1",
+    "userName2",
+    "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{540d}",
+    "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{540d}\u{1f600}",
+];
+
+/// `set_at` of each set in turn on `row`, a refusal changing nothing: the
+/// row, and whether any set changed it.
+fn one_by_one(row: &[u8], sets: &[(Step<'_>, Vec<u8>)]) -> (Vec<u8>, bool) {
+    let (mut cur, mut changed) = (row.to_vec(), false);
+    for (step, value) in sets {
+        let mut out = Vec::new();
+        if let Ok(Edit::Changed) = set_at(&cur, &[*step][..], value, &mut out) {
+            cur = out;
+            changed = true;
+        }
+    }
+    (cur, changed)
+}
+
+/// `set_each` of `sets` on `row`, with `room`, after a byte in the buffer.
+/// It takes every set.
+fn each(row: &[u8], sets: &[(Step<'_>, Vec<u8>)], room: &mut EachRoom) -> (Option<Edit>, Vec<u8>) {
+    let names: Vec<Vec<u8>> = sets
+        .iter()
+        .map(|(step, _)| match step {
+            Step::Text(t) => t.as_bytes().to_vec(),
+            Step::Number(i) => i.to_string().into_bytes(),
+        })
+        .collect();
+    let mut out = vec![BEFORE];
+    let run = names.iter().zip(sets).map(|(name, (_, value))| (&name[..], &value[..]));
+    let (taken, edit) = set_each(row, run, room, &mut out);
+    assert_eq!(usize::try_from(taken).unwrap(), sets.len(), "every set taken");
+    (edit, out)
+}
+
+#[test]
+fn s3_set_each_gives_set_at_of_each_set_in_turn() {
+    let mut rng = Rng(0x510e_527f_ade6_82d1);
+    let mut room = EachRoom::default();
+    let pool = S3_NAMES;
+    assert_eq!(enc(&hollow(DEPTH_MAX)).len(), 2 * usize::try_from(DEPTH_MAX).unwrap(), "the shortest 60 deep");
+    let (mut changed, mut same, mut kept_out, mut added, mut held, mut twice, mut thrice) = (0, 0, 0, 0, 0, 0, 0);
+    let (mut deep, mut by_name, mut numbers, mut edge, mut fronts, mut long) = (0, 0, 0, 0, 0, 0);
+    for case in 0..2_000 {
+        // A row: an object of up to 24 fields, some named as the pool.
+        let mut fields: Vec<(String, Value)> = Vec::new();
+        for f in 0..rng.below(24) {
+            let key = if rng.below(2) == 0 { rng.pick(&pool).to_string() } else { format!("f{f}") };
+            if fields.iter().all(|(k, _)| *k != key) {
+                let v = if rng.below(8) == 0 { U } else { rng.value(2) };
+                fields.push((key, v));
+            }
+        }
+        let row_value = Value::Object(fields.clone());
+        let row = enc(&row_value);
+        // A run of 2 to 40 sets, and one run in fifty of 150 to 400: names
+        // the row holds, the pool's, the inherited ones, a number step for
+        // a name of digits, and in a long run names it adds. One run in
+        // eight is quiet: each set leaves its field as it was, by
+        // `Object.is`, or is refused.
+        let quiet = case % 8 == 0;
+        let len = if case % 50 == 1 { 150 + rng.below(251) } else { 2 + rng.below(39) };
+        let held_as = |name: &str| fields.iter().find(|(f, _)| f == name).map(|(_, v)| v.clone());
+        let names: Vec<String> = (0..len)
+            .map(|_| match rng.below(10) {
+                0..=2 if !fields.is_empty() => rng.pick(&fields).0.clone(),
+                3 => rng.pick(&OBJECT_PROTOTYPE).to_string(),
+                4 if len > 100 => format!("n{}", rng.below(len)),
+                _ => rng.pick(&pool).to_string(),
+            })
+            .filter(|name| !quiet || held_as(name).is_none_or(|v| wire::value::by_value(&enc(&v))))
+            .collect();
+        let sets: Vec<(Step<'_>, Vec<u8>)> = names
+            .iter()
+            .map(|name| {
+                let step = match index(name) {
+                    Some(i) if rng.below(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
+                    _ => Step::Text(name),
+                };
+                let value = match rng.below(12) {
+                    _ if quiet => held_as(name).unwrap_or(U),
+                    0..=2 => U,
+                    3 => match rng.below(5) {
+                        // 120 bytes, 60 deep: walked, and too deep; and 118
+                        // bytes, 59 deep, not walked.
+                        0 => hollow(DEPTH_MAX),
+                        1 => hollow(DEPTH_MAX - 1),
+                        _ => nested(*rng.pick(&[DEPTH_MAX - 2, DEPTH_MAX - 1, DEPTH_MAX])),
+                    },
+                    _ => rng.value(2),
+                };
+                (step, enc(&value))
+            })
+            .collect();
+        if sets.len() < 2 {
+            continue;
+        }
+        let (want, any) = one_by_one(&row, &sets);
+        let (edit, out) = each(&row, &sets, &mut room);
+        match edit {
+            Some(Edit::Changed) => {
+                assert!(any, "case {case}: a change where each in turn changes nothing");
+                assert_eq!(out[0], BEFORE, "case {case}: appended");
+                assert_eq!(&out[1..], &want[..], "case {case}: {row_value:?} {names:?}");
+                changed += 1;
+            }
+            Some(Edit::Same) => {
+                assert!(!any, "case {case}: same where a set in turn changes the row");
+                assert_eq!(out, [BEFORE], "case {case}: the buffer moved");
+                same += 1;
+            }
+            None => panic!("case {case}: an object read strictly is written in one pass"),
+        }
+        // What the run met, so each kind of case is seen to come up.
+        let front = |name: &str| name.as_bytes().iter().take(8).copied().collect::<Vec<u8>>();
+        long += usize::from(names.len() > 100);
+        for (k, (step, value)) in sets.iter().enumerate() {
+            let name = &names[k];
+            let first = names.iter().position(|m| m == name) == Some(k);
+            let times = names.iter().filter(|m| *m == name).count();
+            let in_row = fields.iter().any(|(f, _)| f == name);
+            twice += usize::from(first && times == 2);
+            thrice += usize::from(first && times >= 3);
+            held += usize::from(first && in_row);
+            added += usize::from(first && !in_row && want.len() > row.len());
+            kept_out += usize::from(!in_row && value[..] == enc(&U)[..] && times == 1);
+            deep += usize::from(value.len() > 100);
+            edge += usize::from(value.len() == 120 && *value == enc(&hollow(DEPTH_MAX)));
+            fronts += usize::from(first && names.iter().any(|m| m != name && front(m) == front(name)));
+            by_name += usize::from(OBJECT_PROTOTYPE.contains(&name.as_str()));
+            numbers += usize::from(matches!(step, Step::Number(_)));
+        }
+    }
+    assert!(
+        changed > 1_500
+            && same > 150
+            && kept_out > 500
+            && added > 500
+            && held > 2_000
+            && twice > 1_000
+            && thrice > 1_000
+            && deep > 1_000
+            && by_name > 2_000
+            && numbers > 1_000
+            && edge > 300
+            && fronts > 2_000
+            && long > 30,
+        "{changed} changed, {same} same, {kept_out} undefined on a field not held, {added} added, {held} held, \
+         {twice} named twice, {thrice} three times or more, {deep} deep, {by_name} inherited, {numbers} number \
+         steps, {edge} of 120 bytes 60 deep, {fronts} names sharing their first 8 bytes with another, {long} long runs"
+    );
+}
+
+#[test]
+fn s3_set_each_by_hand() {
+    let mut room = EachRoom::default();
+    let row = enc(&obj(&[("a", n(1)), ("b", n(2))]));
+    let sets = |list: &[(&'static str, Value)]| -> Vec<(Step<'static>, Vec<u8>)> {
+        list.iter().map(|(k, v)| (Step::Text(k), enc(v))).collect()
+    };
+    let read = |out: &[u8]| Reader::new(&out[1..]).value_tree().unwrap();
+    // A held field takes the run's last value where it sits; new fields
+    // go after, in the order of the set that first adds each.
+    let (edit, out) = each(&row, &sets(&[("y", n(9)), ("b", n(3)), ("x", n(4)), ("b", n(5)), ("y", n(6))]), &mut room);
+    assert_eq!(edit, Some(Edit::Changed));
+    assert_eq!(read(&out), obj(&[("a", n(1)), ("b", n(5)), ("y", n(6)), ("x", n(4))]));
+    // Undefined on a field not held adds nothing; set again after, the
+    // field goes where that later set puts it.
+    let (edit, out) = each(&row, &sets(&[("y", U), ("x", n(4)), ("y", n(7))]), &mut room);
+    assert_eq!(edit, Some(Edit::Changed));
+    assert_eq!(read(&out), obj(&[("a", n(1)), ("b", n(2)), ("x", n(4)), ("y", n(7))]));
+    // Undefined on a field held is a change: the field stays, holding it.
+    let (_, out) = each(&row, &sets(&[("a", U), ("c", U)]), &mut room);
+    assert_eq!(read(&out), obj(&[("a", U), ("b", n(2))]));
+    // Sets that leave every field as it was, an inherited name and a
+    // value too deep change nothing.
+    let deep = nested(DEPTH_MAX);
+    let (edit, out) = each(&row, &sets(&[("a", n(1)), ("toString", n(1)), ("c", deep), ("d", U)]), &mut room);
+    assert_eq!((edit, out), (Some(Edit::Same), vec![BEFORE]));
+    // A field set and set back is the old row, though it changed.
+    let (edit, out) = each(&row, &sets(&[("a", n(8)), ("a", n(1))]), &mut room);
+    assert_eq!(edit, Some(Edit::Changed));
+    assert_eq!(&out[1..], &row[..]);
+    // A row that is not an object is the caller's to write one by one.
+    for not in [n(1), t("ab"), arr(&[n(1)]), Value::Null] {
+        assert_eq!(each(&enc(&not), &sets(&[("a", n(1)), ("b", n(2))]), &mut room), (None, vec![BEFORE]));
+    }
+    // A row that does not read is too, the buffer as it was.
+    let mut bad = row.clone();
+    bad.push(0);
+    assert_eq!(each(&bad, &sets(&[("a", n(1)), ("b", n(2))]), &mut room), (None, vec![BEFORE]));
+    // A field count that crosses a varint's byte as the run adds fields:
+    // 127 fields and two added, 16,383 and one added beside one changed.
+    for (held, adds) in [(127, &[("x", n(1)), ("y", n(1))][..]), (16_383, &[("x", n(1)), ("f3", n(9))][..])] {
+        let big = enc(&Value::Object((0..held).map(|k| (format!("f{k}"), n(k))).collect()));
+        let sets = sets(adds);
+        let (edit, out) = each(&big, &sets, &mut room);
+        assert_eq!(edit, Some(Edit::Changed));
+        assert_eq!(&out[1..], &one_by_one(&big, &sets).0[..], "{held} fields");
+    }
 }

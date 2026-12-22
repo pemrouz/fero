@@ -5,9 +5,11 @@
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
 // The verbs: `set(value, opts)` and `remove(opts)` write; `get()` reads once and `connect()`
-// keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes`, `past` and `batch` (slice 4) and
-// `scan` (slice 8) are refused `no-such-method` with no trip (2.11). Any other called step is
-// a method call (2.6). An assignment is `set` with no answer, and `delete` is `remove`: a
+// keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and
+// `scan` (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is
+// the handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is
+// a method call (2.6), its first argument the method's and its second the call's options, which
+// the host checks (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
 // refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
 // lens's path, its resource's name first, dot-joined (API 3.4), and send nothing. A hint a user
 // reads names no build step or slice: what is not built yet says so.
@@ -21,11 +23,11 @@ const PROBES = new Set(['then', 'toJSON', 'constructor', '$$typeof', 'asymmetric
 const VERBS = new Set(['set', 'remove', 'get', 'connect'])
 
 /**
- * Verbs of later slices (`changes`, `past` and `batch` slice 4's, `scan` slice 8's), refused where
- * they are called, with no trip (2.11). A Set, so a name `Object.prototype` holds, such as
- * `toString`, is not found in it.
+ * Verbs of later slices (`changes` and `past` slice 4's, `scan` slice 8's), refused where they are
+ * called, with no trip (2.11). A Set, so a name `Object.prototype` holds, such as `toString`, is
+ * not found in it.
  */
-const LATER: ReadonlySet<string> = new Set(['changes', 'past', 'batch', 'scan'])
+const LATER: ReadonlySet<string> = new Set(['changes', 'past', 'scan'])
 
 /**
  * The operators (API 3.9's list, the `OpName` of its types): fero's own names on the root lens,
@@ -50,8 +52,8 @@ export interface LensHost {
   readonly name: string
   /** A write: `set` or `remove` at `steps`. An assignment gets no handle, and throws a refusal at issue. */
   write(steps: readonly unknown[], verb: 'set' | 'remove', value: unknown, opts: unknown, assign: boolean): unknown
-  /** A method call at `steps`. */
-  call(steps: readonly unknown[], method: string, arg: unknown): unknown
+  /** A method call at `steps`: its argument, and its options, the call's second argument. */
+  call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): unknown
   /** `get()` at `steps`: a promise of the value. */
   get(steps: readonly unknown[], args: readonly unknown[]): unknown
   /** `connect()` at `steps`: a live link's handle. A refusal at issue throws. */
@@ -104,9 +106,10 @@ export const lens = (host: LensHost, path: readonly string[]): unknown => {
         case 'connect': return host.connect(steps, args)
         case 'at': throw refused('bad-path', host.name, { key: steps, detail: 'at()', hint: 'Step with the lens itself: at() is not built yet.' })
         default: {
+          if (verb === 'batch') throw refused('no-such-method', host.name, { key: steps, detail: 'batch() on a lens', hint: 'Call batch() on the resource\'s handle: f.batch([{ key: [k], value }]).' })
           if (LATER.has(verb)) throw refused('no-such-method', host.name, { key: steps, detail: `${verb}()`, hint: `${verb}() is not built yet.` })
           if (steps.length === 0 && OPS.has(verb)) throw refused('no-such-method', host.name, { detail: `the operator ${verb}()`, hint: 'Read the rows with get() or connect(): operators are not built yet.' })
-          return host.call(steps, verb, args[0])
+          return host.call(steps, verb, args[0], args[1])
         }
       }
     },

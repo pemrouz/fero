@@ -29,9 +29,18 @@ import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE, type AttemptName
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
 
-/** Puts `n` into a rising list. */
+/**
+ * Puts `n` into a rising list. Numbers are made rising (`take`, and `give`, which refuses one not
+ * past the last), so `n` goes at the end, pushed, where the search from the end would stop; any
+ * other goes in where it belongs (spec/SURFACE.md 5.12, item 3: a splice made a new array each
+ * call).
+ */
 const add = (list: bigint[], n: bigint): void => {
   let i = list.length
+  if (i === 0 || (list[i - 1] as bigint) <= n) {
+    list.push(n)
+    return
+  }
   while (i > 0 && (list[i - 1] as bigint) > n) i--
   list.splice(i, 0, n)
 }
@@ -232,8 +241,13 @@ export interface Attempt {
   /** A call's path (SHAPES 7.5 field 12): its row key, then its field path. Empty for a write. */
   readonly rows: readonly Step[]
   readonly path: readonly Step[]
-  /** The key app code named, for its Ack and FeroError. */
+  /** The key app code named, for its Ack and FeroError; a batch's first item's. */
   readonly key: readonly string[]
+  /**
+   * A batch's items' keys, in its order, one `Ack` each (spec/SURFACE.md 5.8 pick 2); absent on
+   * any other attempt. A batch's FeroError names no key (7.3 item 15).
+   */
+  readonly items?: readonly (readonly string[])[]
   /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
   readonly name: AttemptName
   /** The resource's name. */
@@ -242,6 +256,11 @@ export interface Attempt {
   readonly holder: object | null
   /** When it was made, on the client's clock. */
   readonly made: number
+  /**
+   * Its encoded bytes while it waits in the client's queue of app writes (`write-surface.12`);
+   * -1 when it does not count there, or waits no more.
+   */
+  queued: number
   /** Copies put on a link; the latest is `copies - 1`. */
   copies: number
   state: AttemptState

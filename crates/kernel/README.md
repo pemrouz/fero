@@ -252,8 +252,11 @@ Built in step B5.
      (`judge::LEFT_OUT`, 255, never sent): a count of items not 1, a bit 6
      that does not match the stream's bit 63, which is wrong in any slice
      (a deriver's marked write is judged since stage M's M2: below), a
-     guard past `version`, an insert
-     or an order step, a write that would nest past 60, whatever the path
+     guard past `version` (but, since AV, a whole row's `absent` and
+     `present`, and since A2 a field's too, and since A2's last part
+     `equals` on a row and on a field; `lock` and `expired` stay left
+     out), an op whose operand or bound is not a number (since A2), an
+     insert or an order step, a write that would nest past 60, whatever the path
      names; then, since SR2b, a step `__proto__` is refused `bad-key`
      (`shape-rule.2`); then a name every JavaScript value inherits but
      `__proto__` is left out too (the order since SR2b's review). A
@@ -273,17 +276,34 @@ Built in step B5.
      array's item or its `length` `sparse-hole`, read by `wire`'s
      `shape_at` a step at a time on the row's log-end value (DESIGN 2.5).
      Then a field write to a row not there at the log end is refused
-     `absent-row` (`judged-writes.6`);
+     `absent-row` (`judged-writes.6`). Since A2 (spec/SURFACE.md 5.6) one
+     read of the log end gives all of this, and also whether a field is
+     there and the number an op works on (`Group::read_end`);
   4. the version guard against the log-end version, else (0, 0)
-     (`judged-writes.1`); a failed one is refused `conflict` with the
+     (`judged-writes.1`); since AV (spec/SURFACE.md 5.5) a whole row's
+     `absent` and `present` against the row's presence at the log end
+     (the applied row and every record judged on it, sealed or not),
+     under the same id, and since A2 a field's against the field there,
+     as JavaScript reads it, a field holding `undefined` not there
+     (`field-guards.1`); a failed one is refused `conflict` with the
      version the row holds;
   5. a remove of nothing writes a record with no change, answered with the
      row's version (`judged-writes.4`);
-  6. the take: the record into the open batch, the key's log-end facts on
-     its place, or in the overlay for a key with no place yet, the mark
-     raised and the answer kept.
+  6. since A2, an op (`judged-writes.2`): add, max, min or the bounded
+     add, worked out in JavaScript's double arithmetic (`wire::op`) on
+     the number the path holds at the log end; what is missing starts
+     from the op's identity (`judged-writes.3`); a bound crossed, or a
+     path holding what is not a number, is a final `conflict`; the
+     record and the row after it are held to 1 MiB and 64 MiB
+     (`writer-judging.8`), else `too-large`;
+  7. the take: the record into the open batch (an op's as a plain set of
+     its result), the key's log-end facts on its place, or in the overlay
+     for a key with no place yet, the mark raised and the answer kept. An
+     op's result waits in the tail beside its row (`tail::Made`) and goes
+     out with the answer, at the commit, beside the version.
 - A final refusal (`client-sessions.7`: `conflict`, `absent-row`,
-  `bad-shape`, and since SR2b `bad-key` and `sparse-hole`): a first send's leaves no record
+  `bad-shape`, since SR2b `bad-key` and `sparse-hole`, and since A2 an
+  op's `too-large`): a first send's leaves no record
   and its answer rests on the log end it was judged on; a resend's is
   logged as an outcome record. A deriver's marked write refused on the
   row is logged on every copy, its first send too (`srchi-marks.6`).

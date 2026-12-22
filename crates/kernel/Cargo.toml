@@ -17,6 +17,9 @@ doctest = false
 switch = ["rule/switch"]
 # The counters the simulator's minima read. Off, they compile to nothing.
 tally = []
+# For timing only: the overlay A2's timed reading set beside the walk
+# (spec/SURFACE.md 5.6). A build that ships never turns it on.
+overlay = []
 
 [dependencies]
 # The server's half of the live link, which Node owns from step S3f

@@ -21,6 +21,14 @@
 //! never panics and never reads past the end: it gives a [`Refused`] that
 //! names what was wrong, and leaves the reader where it was. Each module
 //! adds the reads of its own forms to `Reader`.
+//!
+//! **The count of bytes stepped over**, in the crate's own unit test build
+//! only (`cfg(test)`; no build that ships, and no other crate's test,
+//! has it). Every byte a reader takes is taken here, by [`Reader::take`],
+//! a fixed-size read or a `varint`, so `STEPPED` counts every byte any
+//! reader steps over, a walk's and a skip's among them, whoever made the
+//! reader. `equals`' count of what it reads (E3, in `value.rs`) reads it,
+//! so a compare cannot step over bytes it does not count.
 
 use alloc::vec::Vec;
 
@@ -146,6 +154,25 @@ pub fn put_u64(out: &mut Vec<u8>, v: u64) {
     out.extend_from_slice(&v.to_le_bytes());
 }
 
+/// The bytes every reader has stepped over, in the crate's unit test build
+/// (see the module's head). The one test there reads it before and after a
+/// compare; it is the only state the crate holds, and no build that ships
+/// has it.
+#[cfg(test)]
+pub(crate) static STEPPED: core::sync::atomic::AtomicU64 = core::sync::atomic::AtomicU64::new(0);
+
+/// Counts `n` bytes stepped over, in the unit test build.
+#[cfg(test)]
+#[inline]
+fn stepped(n: usize) {
+    STEPPED.fetch_add(u64::try_from(n).unwrap_or(u64::MAX), core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Nothing, in every other build.
+#[cfg(not(test))]
+#[inline(always)]
+const fn stepped(_: usize) {}
+
 /// A strict reader: each read takes one field from the front of the bytes
 /// left. A refused read leaves the reader where it was.
 #[derive(Clone, Copy, Debug)]
@@ -202,6 +229,7 @@ impl<'a> Reader<'a> {
         let n = usize::try_from(n).map_err(|_| Refused::PastEnd)?;
         let (head, rest) = self.rest.split_at_checked(n).ok_or(Refused::PastEnd)?;
         self.rest = rest;
+        stepped(n);
         Ok(head)
     }
 
@@ -210,6 +238,7 @@ impl<'a> Reader<'a> {
     fn array<const N: usize>(&mut self) -> Result<[u8; N], Refused> {
         let (head, rest) = self.rest.split_first_chunk::<N>().ok_or(Refused::PastEnd)?;
         self.rest = rest;
+        stepped(N);
         Ok(*head)
     }
 
@@ -260,6 +289,7 @@ impl<'a> Reader<'a> {
         match self.rest.split_first() {
             Some((&b, rest)) if b < 0x80 => {
                 self.rest = rest;
+                stepped(1);
                 Ok(u64::from(b))
             }
             _ => self.varint_long(),
@@ -285,6 +315,7 @@ impl<'a> Reader<'a> {
                 if b == 0 {
                     return Err(Refused::LongVarint);
                 }
+                stepped(self.rest.len() - rest.len());
                 self.rest = rest;
                 return Ok(v);
             }

@@ -236,13 +236,16 @@ pub enum Turn {
 /// A hand-in (SHAPES 10.2): what one turn of one ask's app code hands
 /// down. `group` is field 1 as its 18 bytes, the resource id and then the
 /// group number; all zero is group "none". `link` and `ask` name the ask it
-/// answers. Each change is its number in the run, then one write as an ask
-/// holds it.
+/// answers. `whole` is field 3's bit 7 (since slice 4's batches): the
+/// hand-in is taken whole or not at all, and field 7, its count of checks,
+/// follows field 5. Each change is its number in the run, then one write
+/// as an ask holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandIn {
     pub group: [u8; 18],
     pub link: u32,
     pub ask: u64,
+    pub whole: bool,
     pub turn: Turn,
     pub changes: Vec<(u64, AskWrite)>,
 }
@@ -356,6 +359,8 @@ const HEAD_BYTES: u64 = 51;
 /// this and a sequence below the next, so a position does too (3.1).
 const EPOCHS: u64 = 1 << 16;
 const SEQS: u64 = 1 << 47;
+/// SHAPES 10.2 field 3's bit 7: a hand-in taken whole.
+const WHOLE: u8 = 0x80;
 
 // The kind byte (SHAPES 5.2 field 2).
 const HAS_AT: u8 = 0x20;
@@ -820,8 +825,11 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
     group.copy_from_slice(r.take(18)?);
     let link = r.u32()?;
     let ask = r.varint()?;
-    // The outcome says which of fields 4 and 5 follow it.
-    let turn = match r.byte()? {
+    // The outcome's low bits say which of fields 4 and 5 follow it; bit 7
+    // says the hand-in is taken whole.
+    let byte = r.byte()?;
+    let whole = byte & WHOLE != 0;
+    let turn = match byte & !WHOLE {
         0 => Turn::Goes,
         1 => Turn::Ended(r.value()?),
         2 => {
@@ -830,6 +838,12 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
         }
         _ => return Err(Refused::BadHand),
     };
+    // Field 7, a whole hand-in's count of checks, after fields 4 and 5.
+    // Slice 4's A9 draws a check's kinds; until then no check reads, so a
+    // count above 0 is refused.
+    if whole && r.varint()? != 0 {
+        return Err(Refused::BadHand);
+    }
     // The count is always there. A change takes a byte at least, so a
     // count past the bytes ends in a refusal.
     let count = r.varint()?;
@@ -841,7 +855,7 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
     if r.left() != 0 {
         return Err(Refused::Trailing);
     }
-    let hand = HandIn { group, link, ask, turn, changes };
+    let hand = HandIn { group, link, ask, whole, turn, changes };
     match hand_in_fault(&hand) {
         Some(why) => Err(why),
         None => Ok(hand),
@@ -853,7 +867,7 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
 /// 0, which means done; only `threw` comes with changes, so after any other
 /// code there is none; the numbers in the run start at 1 and rise; a
 /// hand-in holds no mark; and group "none", all 18 bytes zero, hands down
-/// only an end, with no change.
+/// only an end, with no change, and is never taken whole.
 #[must_use]
 pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
     if let Turn::Refused(code, _) = &h.turn {
@@ -876,7 +890,7 @@ pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
         return Some(Refused::BadMark);
     }
     let none = h.group.iter().all(|b| *b == 0);
-    if none && (h.turn == Turn::Goes || !h.changes.is_empty()) {
+    if none && (h.turn == Turn::Goes || !h.changes.is_empty() || h.whole) {
         return Some(Refused::BadHand);
     }
     None
@@ -1128,23 +1142,28 @@ pub fn put_ask_mark(out: &mut Vec<u8>, slot: u16) {
 }
 
 /// One hand-in, whole (SHAPES 10.2): the group's 18 bytes, the ask, how
-/// the turn ended, the count, then each change's number and write. It
-/// writes what it is given, legal or not.
+/// the turn ended (bit 7 set when it is taken whole, and then a count of 0
+/// checks), the count, then each change's number and write. It writes what
+/// it is given, legal or not.
 pub fn put_hand_in(out: &mut Vec<u8>, h: &HandIn) {
     out.extend_from_slice(&h.group);
     put_u32(out, h.link);
     put_varint(out, h.ask);
+    let bit = if h.whole { WHOLE } else { 0 };
     match &h.turn {
-        Turn::Goes => out.push(0),
+        Turn::Goes => out.push(bit),
         Turn::Ended(result) => {
-            out.push(1);
+            out.push(1 | bit);
             put_value(out, result);
         }
         Turn::Refused(code, reason) => {
-            out.push(2);
+            out.push(2 | bit);
             out.push(*code);
             put_value(out, reason);
         }
+    }
+    if h.whole {
+        put_varint(out, 0);
     }
     put_varint(out, len64(&h.changes));
     for (number, write) in &h.changes {

@@ -64,9 +64,9 @@ use std::fs;
 use std::path::Path;
 
 /// The files a record runs through: the door, the judge and its walk of
-/// the log end, a call's take and the calls that run, a hand-in, the open
-/// batch and the seal, the tail, the apply and the fold, the window and
-/// the take, and the tables they read and write.
+/// the log end, a call's take and the calls that run, a hand-in, a batch
+/// judged whole, the open batch and the seal, the tail, the apply and the
+/// fold, the window and the take, and the tables they read and write.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
@@ -75,6 +75,7 @@ const FILES: &[&str] = &[
     "calls.rs",
     "run_stream.rs",
     "hand.rs",
+    "whole.rs",
     "end.rs",
     "batch.rs",
     "tail.rs",
@@ -117,6 +118,11 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("time.rs", "use alloc::vec;", "the path that brings `vec!` in, for the readings' list"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
+    (
+        "judge.rs",
+        "fn give_back(keys: &mut Keys) -> bool {",
+        "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
+    ),
     ("apply.rs", "mod tests {", "unit tests"),
     ("window.rs", "mod tests {", "unit tests"),
     ("fold.rs", "mod tests {", "unit tests"),
@@ -179,16 +185,47 @@ const MAKES: &[&str] = &[
 /// and no room when it is read empty. `mem::take`, `mem::replace` and
 /// `into_boxed` do the same and are in [`MAKES`]. `shrink_to` is listed
 /// beside `shrink_to_fit` though it is the start of that word, so each
-/// reads here as it is written in the code. A buffer let go with the item
-/// that holds it has no word of its own: a list of buffers cut short
-/// (`truncate`, `clear`, `pop`, `remove`, `drain`), or a field written
-/// over. The scan cannot see those.
-const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop("];
+/// reads here as it is written in the code. `give_back_past` is `wire`'s
+/// `Keys::give_back_past`, which gives the blocks an `equals` compare
+/// kept back past a size. A buffer let go with the item that holds it has
+/// no word of its own: a list of buffers cut short (`truncate`, `clear`,
+/// `pop`, `remove`, `drain`), or a field written over. The scan cannot
+/// see those.
+const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop(", "give_back_past"];
 
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
-/// passed over with its reason: the file, the text, why.
-const NOT_MAKES: &[(&str, &str, &str)] =
-    &[("judge.rs", "self.repeat(", "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated")];
+/// passed over with its reason: the file, the text, how many times it is
+/// there, why. The count is pinned, so a new site of the same text is
+/// read again, not passed over. A buffer taken and not put back makes no
+/// word here: `merges_and_room_writes_keep_their_buffers` sees it, as a
+/// buffer left with no room.
+const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
+    ("judge.rs", "self.repeat(", 2, "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated: a write's and a bare mark's"),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.expand)",
+        2,
+        "a merge's or a room write's buffer for its records' keys, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.steps)",
+        1,
+        "a room write's given rows' steps, taken and put back as the buffer above",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.given)",
+        1,
+        "where each given row's step sits, taken and put back as the buffer above",
+    ),
+    (
+        "judge.rs",
+        "core::mem::take(&mut self.warm.held)",
+        1,
+        "the keys a room write removes, taken while each is judged and put back before its removes end",
+    ),
+];
 
 /// How much deeper in brackets the code of a line leaves the file.
 fn depth_change(code: &str) -> i64 {
@@ -235,7 +272,7 @@ fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
             continue;
         }
         let mut code = code.to_string();
-        for &(_, text, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
+        for &(_, text, _, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
             code = code.replace(text, " ");
         }
         for word in MAKES {
@@ -266,9 +303,9 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
     // Every item left out is there to be left out, so a renamed one is
     // scanned, not passed over; and so is every text passed over.
     assert_eq!(left_out, LEFT_OUT.len());
-    for &(file, text, why) in NOT_MAKES {
-        let there = fs::read_to_string(src.join(file)).unwrap().contains(text);
-        assert!(there && !why.is_empty(), "{file}: `{text}` is passed over and not there");
+    for &(file, text, count, why) in NOT_MAKES {
+        let there = fs::read_to_string(src.join(file)).unwrap().matches(text).count();
+        assert!(there == count && !why.is_empty(), "{file}: `{text}` is passed over {count} times, and there {there}");
     }
 }
 
@@ -1303,4 +1340,220 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
         assert!(text.contains(item), "the port's {file} no longer has `{item}`: the list moves with it");
     }
     assert!(CONSENSUS.iter().any(|c| c.3), "the steady calls are named");
+}
+
+/// With the `tally` feature, since the merges' and rooms' review: merges
+/// and room writes in steady state make no heap call, and put back each of
+/// the four buffers they take out of the judge's warm room (DESIGN 5.5,
+/// CP1; spec/SURFACE.md 5.9). After a warm-up at the largest sizes, rounds
+/// of a `room.set` that gives some rows and removes the others, a merge of
+/// a drawn count of keys and a `room.remove()`, each judged, sealed,
+/// appended, committed and applied, hold the warm room after each ask as
+/// the warm-up left it, and each of the four buffers with room. The heap scan passes over
+/// their takes by text; a buffer not put back is seen here, as a buffer
+/// with no room, even when no round grows one. Since the speed items'
+/// review, each merge of two keys or more is followed, in its batch, by a
+/// field write on the merged row, whose read folds the merge's sets as one
+/// run (`wire::edit::set_each`, spec/SURFACE.md 5.12); the walk's room,
+/// the run's among it, is held as the warm-up left it too, and every such
+/// round is seen to fold a run.
+#[cfg(feature = "tally")]
+mod expand {
+    use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+    use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
+    use wire::change::{Step, Type};
+    use wire::op::Op;
+    use wire::value::{put_value, Value};
+    use wire::{Keys, Reader};
+
+    use super::common::group;
+
+    const OPTS: GroupOpts =
+        GroupOpts { resource: [9; 16], group: 2, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
+    /// The most rows a `room.set` gives, and keys a merge sets.
+    const ROWS: u64 = 12;
+    const KEYS: u64 = 10;
+
+    /// One group, judging one ask a step, each step sealed and applied.
+    struct G {
+        g: Group,
+        c: Chunks,
+        fx: Effects,
+        keys: Keys,
+        next: u64,
+        index: u64,
+        /// After the warm-up, the warm room, its four buffers' rooms and
+        /// the walk's room, which every ask must leave as they are.
+        want: Option<(u64, [u64; 4], u64)>,
+    }
+
+    fn enc(v: &Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_value(&mut out, v);
+        out
+    }
+
+    /// An object of `n` keys, each a short object.
+    fn object(n: u64, prefix: &str, round: u64) -> Value {
+        let row = |k: u64| Value::Object(vec![("a".into(), Value::Int(i32::try_from(round % 100 + k).unwrap()))]);
+        Value::Object((0..n).map(|k| (format!("{prefix}{k:02}"), row(k))).collect())
+    }
+
+    impl G {
+        fn new() -> G {
+            let mut g = G {
+                g: group(&OPTS),
+                c: Chunks::new(),
+                fx: Effects::new(),
+                keys: Keys::new(),
+                next: 1,
+                index: 1,
+                want: None,
+            };
+            g.g.step(&mut g.c, Input::Gained { term: 1, tail: &[] }, &mut g.fx);
+            g
+        }
+
+        /// One ask of the write `w`, judged, sealed and applied: taken.
+        fn ask(&mut self, w: &[u8]) {
+            self.asks(&[w]);
+        }
+
+        /// One ask of each write of `ws`, each judged in a step of its own,
+        /// then all sealed in one batch and applied: each taken.
+        fn asks(&mut self, ws: &[&[u8]]) {
+            let mut number = 0;
+            for w in ws {
+                number = self.next;
+                self.next += 1;
+                let w = Reader::new(w).ask_write(&mut self.keys).expect("a test's write reads strictly");
+                let parts =
+                    AskParts { stream: 1, number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
+                let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts };
+                self.g.step(&mut self.c, Input::Asks(&[ask]), &mut self.fx);
+                assert!(self.fx.full.is_none(), "every ask fits");
+            }
+            let index = self.index;
+            self.index += 1;
+            self.g.step(&mut self.c, Input::Seal { clock: 5 }, &mut self.fx);
+            let data = core::mem::take(&mut self.fx.batch);
+            self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
+            self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
+            assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
+            self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+            if let Some((warm, expand, ends)) = self.want {
+                let room = self.g.room();
+                assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
+                assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
+                assert_eq!(room.ends, ends, "ask {number}: the walk's room as the warm-up left it");
+            }
+        }
+
+        /// `room.set` of `rows` rows of the room `part`, or with none
+        /// `room.remove()`.
+        fn room(&mut self, rows: Option<u64>, round: u64) {
+            let value = rows.map(|n| enc(&object(n, "row-", round)));
+            let ty = if value.is_some() { Type::Update } else { Type::Remove };
+            let mut w = Vec::new();
+            put_ask_room_write(&mut w, ty, &[Step::Text("part")], &[], None, value.as_deref(), Guard::None);
+            self.ask(&w);
+        }
+
+        /// `op.merge` of `keys` keys on the row `[part, row-00]`, an object,
+        /// then in the same batch a field write on the merged row, whose
+        /// read folds the merge's sets: as one run from two keys.
+        fn merge(&mut self, keys: u64, round: u64) {
+            let mut w = Vec::new();
+            let rows = [Step::Text("part"), Step::Text("row-00")];
+            put_ask_op_write(&mut w, false, &rows, &[], &enc(&object(keys, "k", round)), Guard::None, Op::Merge);
+            let mut field = Vec::new();
+            let value = enc(&Value::Int(i32::try_from(round).unwrap()));
+            let path = [Step::Text("k00"), Step::Text("b")];
+            put_ask_write(&mut field, Type::Update, &rows, &path, None, Some(&value), Guard::None);
+            let runs = self.g.tally().ends_runs;
+            self.asks(&[&w, &field]);
+            let run = u64::from(keys > 1);
+            assert_eq!(self.g.tally().ends_runs - runs, run, "the field write's read folds the merge's sets as a run");
+        }
+
+        /// A plain set of `[part, row-00]` to an object, so a merge finds one.
+        fn object_row(&mut self, round: u64) {
+            let mut w = Vec::new();
+            let rows = [Step::Text("part"), Step::Text("row-00")];
+            put_ask_write(&mut w, Type::Update, &rows, &[], None, Some(&enc(&object(1, "k", round))), Guard::None);
+            self.ask(&w);
+        }
+
+        /// One round: the room's rows given whole, then fewer, so the rest
+        /// are removed; a merge; and the room emptied.
+        fn round(&mut self, rows: u64, keys: u64, n: u64) {
+            self.room(Some(ROWS), n);
+            self.room(Some(rows), n);
+            self.object_row(n);
+            self.merge(keys, n);
+            self.room(None, n);
+        }
+    }
+
+    #[test]
+    fn merges_and_room_writes_keep_their_buffers() {
+        let mut g = G::new();
+        // The warm-up, at the largest sizes: the most keys a merge sets,
+        // and the most rows given, removed by the next `room.set` and by
+        // `room.remove()`.
+        g.round(1, KEYS, 0);
+        g.round(ROWS - 1, KEYS, 1);
+        let room = g.g.room();
+        assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
+        g.want = Some((room.warm, room.expand, room.ends));
+        let mut draw = 7u64;
+        for n in 2..200 {
+            draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let rows = 1 + (draw >> 33) % (ROWS - 1);
+            let keys = 1 + (draw >> 45) % KEYS;
+            g.round(rows, keys, n);
+        }
+    }
+
+    /// A set of `[part, row]` to `value`, guarded by `equals` of `operand`
+    /// when given, which must pass.
+    fn guarded(g: &mut G, row: &str, value: &Value, operand: Option<&Value>) {
+        let (value, operand) = (enc(value), operand.map(enc));
+        let mut w = Vec::new();
+        let rows = [Step::Text("part"), Step::Text(row)];
+        let guard = operand.as_deref().map_or(Guard::None, Guard::Equals);
+        put_ask_write(&mut w, Type::Update, &rows, &[], None, Some(&value), guard);
+        g.ask(&w);
+    }
+
+    /// `value`'s keys in reverse order, so a compare walks it out of step.
+    fn reversed(value: &Value) -> Value {
+        let Value::Object(fields) = value else { unreachable!("an object") };
+        Value::Object(fields.iter().rev().cloned().collect())
+    }
+
+    /// An `equals` compare keeps its members and their order in the
+    /// apply's room for keys. Past 64 KiB it gives them back after the
+    /// compare, counted, so one large compare does not hold them for the
+    /// group's life; under that it keeps them warm (spec/SURFACE.md 5.11,
+    /// "Fixed at `equals`' review"; CP1).
+    #[test]
+    fn a_large_equals_compare_gives_its_room_back() {
+        let mut g = G::new();
+        let (wide, narrow) = (object(4_000, "k", 0), object(20, "k", 0));
+        guarded(&mut g, "wide", &wide, None);
+        guarded(&mut g, "narrow", &narrow, None);
+        let before = g.g.room().apply;
+        guarded(&mut g, "wide", &wide, Some(&reversed(&wide)));
+        assert_eq!(g.g.tally().compares_given_back, 1, "the large compare gave its blocks back");
+        assert_eq!(g.g.room().apply, before, "nothing of the large compare kept");
+        guarded(&mut g, "narrow", &narrow, Some(&reversed(&narrow)));
+        let warm = g.g.room().apply;
+        assert!(warm > before, "a small compare keeps its blocks: {warm} against {before}");
+        for _ in 0..10 {
+            guarded(&mut g, "narrow", &narrow, Some(&reversed(&narrow)));
+            assert_eq!(g.g.room().apply, warm, "a small compare's blocks kept warm, not made again");
+        }
+        assert_eq!(g.g.tally().compares_given_back, 1, "a small compare gives nothing back");
+    }
 }

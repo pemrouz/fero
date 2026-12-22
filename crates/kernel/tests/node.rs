@@ -741,8 +741,10 @@ fn part(g: u16) -> String {
 enum G {
     None,
     Version(u64),
-    /// Left out in slice 1: the judge answers it `LEFT_OUT`.
-    Absent,
+    /// Left out in slice 1: the judge answers it `LEFT_OUT`. (Since AV a
+    /// whole row's `absent` is judged, so `expired` stands for a guard
+    /// left out: spec/SURFACE.md 5.5 pick 10.)
+    Expired,
 }
 
 /// One ask a row sends.
@@ -853,7 +855,7 @@ impl W {
                 let guard = match self.guard {
                     G::None => Guard::None,
                     G::Version(seq) => Guard::Version(Version::new(0, seq).unwrap()),
-                    G::Absent => Guard::Absent,
+                    G::Expired => Guard::Expired,
                 };
                 let rows = [Step::Text(&self.part), Step::Text(self.row)];
                 if self.remove {
@@ -1401,7 +1403,7 @@ fn n_refuse_the_judge_s_refusals_go_out() {
         // of its own.
         W { guard: G::Version(5), stream: 1, ..w(0, 0, 1) },
         W { field: Some("f"), stream: 2, ..w(1, 0, 1) },
-        W { guard: G::Absent, stream: 3, ..w(2, 0, 1) },
+        W { guard: G::Expired, stream: 3, ..w(2, 0, 1) },
         W { stream: 4, ..w(3, 0, 3) },
     ];
     let want = [
@@ -1438,9 +1440,9 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     // What slice 1 leaves out: `bad-shape` on a first send; on a resend,
     // and on a marked write's first send, no answer.
     let left = [
-        W { guard: G::Absent, stream: 8, ..w(2, 0, 1) },
-        W { guard: G::Absent, stream: 9, copy: 1, ..w(3, 0, 1) },
-        W { guard: G::Absent, marked: true, stream: 10, ..w(4, 0, 1) },
+        W { guard: G::Expired, stream: 8, ..w(2, 0, 1) },
+        W { guard: G::Expired, stream: 9, copy: 1, ..w(3, 0, 1) },
+        W { guard: G::Expired, marked: true, stream: 10, ..w(4, 0, 1) },
     ];
     assert_eq!(t.send(1, &left), [a(1, 2, LEFT_OUT_AS).hints(ME_0).sent()]);
     assert_eq!(t.proposed(), []);

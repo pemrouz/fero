@@ -1,6 +1,6 @@
 # Shared kernel threads
 
-Shape state: **chosen** (the owner's, 2026-12-22). A server runs a fixed number of kernel threads, which its groups share. It was built as an experiment beside V5-67's shape, a kernel thread a group ([SHELL.md](SHELL.md) 2.15, step HT), so the two could be measured side by side, and it takes that shape's place. A thread a group and one thread stay as settings. Sections 1 to 7 are as the experiment wrote them; section 8 is what changed with the choice.
+Shape state: **chosen** (the owner's, 2026-12-22, V5-71). A server runs a fixed number of kernel threads, which its groups share. It was built as an experiment beside V5-67's shape, a kernel thread a group ([SHELL.md](SHELL.md) 2.15, step HT), so the two could be measured side by side, and it takes that shape's place. A thread a group and one thread stay as settings. Sections 1 to 7 are as the experiment wrote them; section 8 is what changed with the choice.
 
 ## 1. The question
 

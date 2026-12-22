@@ -353,8 +353,9 @@ struct Ask<'a> {
     bare: Option<u16>,
     /// How many items the ask says it holds.
     count: u64,
-    /// An `equals` guard in place of the version guard.
-    equals: bool,
+    /// A `lock` guard in place of the version guard: slice 4 leaves it out
+    /// until A3.
+    lock: bool,
 }
 
 /// A write of `value` at the field path `path` (a whole-row set when it is
@@ -373,7 +374,7 @@ fn set<'a>(row: &'a str, path: &'a [&'a str], value: Value, number: u64) -> Ask<
         marked: false,
         bare: None,
         count: 1,
-        equals: false,
+        lock: false,
     }
 }
 
@@ -424,8 +425,8 @@ impl Ask<'_> {
     fn count(self, count: u64) -> Self {
         Ask { count, ..self }
     }
-    fn equals(self) -> Self {
-        Ask { equals: true, ..self }
+    fn lock(self) -> Self {
+        Ask { lock: true, ..self }
     }
 
     /// The write's bytes (SHAPES 7.5 fields 14 and 15), bit 6 set when it
@@ -433,9 +434,8 @@ impl Ask<'_> {
     fn write(&self) -> Vec<u8> {
         let value = self.value.as_ref().map(bytes);
         let ty = if self.value.is_some() { Type::Update } else { Type::Remove };
-        let one = bytes(&Value::Int(1));
-        let guard = match (self.equals, self.guard) {
-            (true, _) => Guard::Equals(&one),
+        let guard = match (self.lock, self.guard) {
+            (true, _) => Guard::Lock("l", version(1)),
             (false, Some(seq)) => Guard::Version(version(seq)),
             (false, None) => Guard::None,
         };
@@ -3405,8 +3405,8 @@ fn read_ask(stream: u64, mark: bool) -> Result<(), wire::Refused> {
     wire::ask::ask(flags, body, &mut Keys::new()).map(|_| ())
 }
 
-/// KM5: what slice 1 leaves out leaves no mark: a marked write with an
-/// `equals` guard is left out and the same number with a version guard is
+/// KM5: what slice 1 leaves out leaves no mark: a marked write with a
+/// `lock` guard is left out and the same number with a version guard is
 /// then taken; an ask of two items is left out. Bit 6 without bit 63, or
 /// bit 63 without bit 6, is refused `BadMark` by the whole ask's read, and
 /// left out at the judge, which may be given parts no such read checked.
@@ -3415,8 +3415,8 @@ fn mark_left_out(b: &mut Bench) -> Result<(), String> {
     apply(b, 1, 1, &[]);
     let n = 3 * 256;
     let left = |n: u64| [(n, 0, LEFT_OUT, None, None, false)];
-    judge(b, &[marked("x", Value::Int(1), n, 0).equals()]);
-    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n), "an `equals` guard is left out")?;
+    judge(b, &[marked("x", Value::Int(1), n, 0).lock()]);
+    want_judged(b, &[Verdict::Refused(LEFT_OUT)], &left(n), "a `lock` guard is left out")?;
     want(mark_in(b, p_slot(), deriver(7), false).is_none(), "and raises no mark")?;
     judge(b, &[marked("x", Value::Int(1), n, 0).guard(0)]);
     want_judged(b, &[Verdict::Taken(version(1))], &[], "the same number with a version guard is taken")?;

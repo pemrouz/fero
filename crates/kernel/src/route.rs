@@ -103,9 +103,10 @@ impl Node {
     /// Steps group `group` of the resource numbered `number` with an ask
     /// or a hand-in, `open` the panic's text for a resource not open. The
     /// door is given the batches the group's copy holds whole in Raft's
-    /// log, sealed and not yet applied, which the judge reads for
-    /// `shape-rule.2` and `shape-rule.3` (DESIGN 2.5, "How the judge reads
-    /// the log end for `shape-rule.2`"): a handle to each, no byte copied.
+    /// log, sealed and not yet applied, which the judge reads for the value
+    /// at the log end (DESIGN 2.5, "How the judge reads the log end for
+    /// `shape-rule.2`", and since slice 4's A2 every value check,
+    /// spec/SURFACE.md 5.6): a handle to each, no byte copied.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
         self.touch(number);
         let r = self.resources.get_mut(&number).expect(open);

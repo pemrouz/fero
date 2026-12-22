@@ -84,14 +84,25 @@ test('a live client on a socket opens, writes and reads a real server\'s resourc
   // A second start or link is refused while these run, as built (rejected, not thrown).
   await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch }), /already started/)
   await assert.rejects(fero.connect('live-test'), /already runs/)
+  // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7, A1's
+  // review, fix 3): another dir or project is config naming both, before any start, and the
+  // refusals above left the running server's and client's keys in place.
+  const config = (re: RegExp) => (e: unknown): boolean => e instanceof Error && (e as { code?: string }).code === 'config' && re.test(e.message)
+  await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: path.join(scratch, 'other') }), config(/dir ".*other", while this process runs with dir/))
+  await assert.rejects(fero.connect('other'), config(/project "other", while this process runs with project "live-test"/))
   l.close()
   l.close()
   s.stop()
   assert.throws(() => s.stop(), /no server runs/, 'stop twice throws, as stopShell did')
   assert.throws(() => s.health(), /no server runs/, 'health after stop throws')
+  // Stopped and closed, nothing is kept: another project links (and the next test starts a
+  // server on another dir).
+  const other = await fero.connect('other')
+  other.close()
 })
 
 test('a stale handle never touches the server or link that came after it', { timeout: 60_000 }, async () => {
+  // Another dir than the first test's server ran with: its stop dropped its keys (config-cascade.3).
   const dir = fs.mkdtempSync(path.join(scratch, 'again-'))
   const host = `127.0.0.1:${await port()}`
   const a = await fero.server({ project: 'live-test', hosts: [host], me: 0, dir })

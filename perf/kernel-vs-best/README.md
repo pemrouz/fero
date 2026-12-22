@@ -764,18 +764,36 @@ Six kept runs at `089ac47`, through `run.sh`, nothing uncommitted, no build runn
 - **`plants.mjs` at B10's pages** (`11cef29`) ended `FAIL plants`: every plant was caught, but its run with no plant read PK4 at 4.315 against its bar of 4.278, with nothing changed, so that run failed. It is one of the six counted above; the bar is not loosened and the run is not made again to pass (DESIGN 7.2).
 - **PK1 at 64 writers** reads 3.86 to 3.96 in these runs and 3.85 to 4.24 in the kept B10 runs, above the 3.64 to 3.76 that B9a's cuts' five kept runs read at `a9d4211`; three runs at `a9d4211` on the same day read 3.93 to 3.98, so the rise is the box's, not the code's.
 
-## `equals` on wide rows
+## `equals` on wide and deep rows
 
-`wire::value::equals` on an object of `n` keys against the same keys in reverse order, timed against the strict read of the reversed one, with a warm room for its keys. Many calls are timed in each block, the two in turn, 15 rounds; the reading is the median of the rounds' ratios.
+`wire::value::equals` timed against the strict read of the same value, on the nine cases of `crates/wire/tests/equals_common/mod.rs` (the bench keeps a copy of their makers in `src/equals_cases.rs`, since a crate cannot reach another's test module). F is a flat object of that many keys; D a row nested that many deep, four keys a level; W8 a row nested 8 deep, 64 keys a level. In every case `b` holds `a`'s keys in reverse order in every object, so the two are out of step at every level. The equal pair is `a` and `b`; the unequal one is `a` and `b` with the last number at the innermost level one less, so the difference is reached last. Each pair is read two ways: `equals(a, b)`, which brings a room of its own ("no room"), and `equals_in(a, b, &mut room)`, with a `Keys` kept across the calls ("warm room"). Each is timed in turn with the strict read of `b` in its own warm room, `max(20, 2,000,000 / k)` calls a block, `k` the keys in all of the value's objects, 15 rounds; the reading is the median of the rounds' ratios, so one case gives four lines.
 
-| Keys | equals | strict read | equals over read |
-|---|---|---|---|
-| 17 | 1.36 to 1.67 µs | 0.71 to 0.79 µs | 1.88 to 2.04 |
-| 64 | 6.3 to 8.1 µs | 2.2 to 2.8 µs | 2.78 to 3.01 |
-| 300 | 43 to 47 µs | 10.7 to 11.4 µs | 3.92 to 4.30 |
-| 10,000 | 2.45 to 2.78 ms | 0.45 to 0.50 ms | 5.35 to 5.62 |
+The bar is 5 (V5-70): `equals` at most 5 times the strict read of the same value, on every line, a line at the bar holding. The same cases are read by `crates/wire/tests/equals_time.rs`.
 
-The ranges are over the eight runs above. 17 keys is the first width `equals` looks up sorted. Inside one object its cost grows as `n log n` and the read's as `n`, so the ratio grows slowly with the width. Every width is far under the bar of 50 that `wire`'s test holds (`crates/wire/tests/value.rs`, at the same four widths). DESIGN gives no rule for a tighter bar, so none is set here; a tighter one is the owner's, an open point (DESIGN 7.2). This reads flat objects only: a deep row, its keys out of step at every level, costs more, and nothing bounds it yet (`equals`' comment in `crates/wire/src/value.rs`; DESIGN 7.2).
+One run, as built, at commit `23d7a124` *(measured, provisional (V5-41): this box)*:
+
+| Case | Keys | Pair | No room: equals, strict read, times | Warm room: equals, strict read, times |
+|---|---|---|---|---|
+| F17 | 17 | equal | 1.02 µs, 730 ns, 1.38 | 1.42 µs, 1.12 µs, 1.27 |
+| F17 | 17 | unequal | 1.03 µs, 793 ns, 1.29 | 1.26 µs, 1.05 µs, 1.20 |
+| F64 | 64 | equal | 5.18 µs, 3.65 µs, 1.41 | 4.89 µs, 3.59 µs, 1.35 |
+| F64 | 64 | unequal | 4.36 µs, 2.99 µs, 1.46 | 3.26 µs, 2.54 µs, 1.30 |
+| F300 | 300 | equal | 24.1 µs, 15.5 µs, 1.50 | 19.9 µs, 12.1 µs, 1.56 |
+| F300 | 300 | unequal | 23.9 µs, 16.3 µs, 1.52 | 26.9 µs, 15.1 µs, 1.74 |
+| F10000 | 10,000 | equal | 1.57 ms, 812 µs, 1.93 | 1.15 ms, 523 µs, 2.15 |
+| F10000 | 10,000 | unequal | 1.46 ms, 717 µs, 2.03 | 1.45 ms, 501 µs, 2.21 |
+| D2 | 8 | equal | 448 ns, 217 ns, 2.17 | 259 ns, 148 ns, 1.75 |
+| D2 | 8 | unequal | 467 ns, 203 ns, 2.19 | 396 ns, 239 ns, 1.66 |
+| D8 | 32 | equal | 1.60 µs, 864 ns, 1.94 | 1.16 µs, 719 ns, 1.61 |
+| D8 | 32 | unequal | 1.25 µs, 614 ns, 1.95 | 1.42 µs, 870 ns, 1.61 |
+| D30 | 120 | equal | 5.79 µs, 3.24 µs, 1.78 | 5.33 µs, 3.33 µs, 1.60 |
+| D30 | 120 | unequal | 5.75 µs, 3.27 µs, 1.75 | 5.20 µs, 3.23 µs, 1.61 |
+| D60 | 240 | equal | 11.3 µs, 6.73 µs, 1.71 | 10.5 µs, 6.61 µs, 1.60 |
+| D60 | 240 | unequal | 11.3 µs, 6.59 µs, 1.70 | 10.6 µs, 6.77 µs, 1.56 |
+| W8 | 512 | equal | 39.0 µs, 27.5 µs, 1.41 | 36.2 µs, 27.2 µs, 1.33 |
+| W8 | 512 | unequal | 39.6 µs, 27.7 µs, 1.45 | 33.2 µs, 23.8 µs, 1.36 |
+
+Every line holds the bar, the highest 2.21 times, on the widest flat row. `equals_in` reads the bytes of the two values at most twice over (`wire`'s E3, a unit test that counts the bytes every reader steps over), so a deep row costs what a strict read of it does, a few times over, never a walk a level: D60's lines read as D8's do. A compare keeps a member of 16 bytes for each key of an object out of step, and none for an array's items.
 
 ## Counted readings
 
@@ -829,7 +847,8 @@ Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) bu
 ## Files
 
 - `Cargo.toml`: the bench, its own workspace, the workspace's release profile.
-- `src/main.rs`: the four forms of the store frame, the check that they agree, the rounds, and the readings; and the count mode.
+- `src/main.rs`: the four forms of the store frame, the check that they agree, the rounds, and the readings; `equals`' lines; and the count mode.
+- `src/equals_cases.rs`: the nine cases `equals`' lines read, a copy of the makers of `crates/wire/tests/equals_common/mod.rs`; keep the two alike.
 - `src/step.rs`: PK1's frame since step B9a, the whole step, the kernel's through its door at 1, 8 and 64 writers and best's through its pieces, each side with its client outside the clock; since step B10 the same frame for PK2 and PK3, PK4's follower frame and PK6's lag frame; and each side's count for cachegrind.
 - `bytes/`: the kernel's place written as bytes, for PK8 only.
 - `calls.mjs`: the check that the two place forms are called alike in their timed rounds.
