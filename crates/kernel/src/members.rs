@@ -264,6 +264,10 @@ pub struct Machines {
     /// No row that is not gone falls due before this: the time its
     /// silence passes `evict.after`. A tick before it walks nothing.
     soonest: u64,
+    /// The rows the tick's walks have looked at, in all: with the `tally`
+    /// feature only, so a test can hold that a tick at rest looks at none.
+    #[cfg(feature = "tally")]
+    looked: u64,
 }
 
 impl Machines {
@@ -297,6 +301,8 @@ impl Machines {
             dial: o.dial_ms,
             clocked: false,
             soonest: u64::MAX,
+            #[cfg(feature = "tally")]
+            looked: 0,
         };
         for h in o.hosts.iter().filter(|h| h.name != o.me.name) {
             t.hosts.insert(h.name, String::from(h.address));
@@ -437,6 +443,10 @@ impl Machines {
         let mut soonest = u64::MAX;
         // This server's own row, the first, is never gone.
         for (n, m) in (1u32..).zip(self.rows.iter_mut().skip(1)) {
+            #[cfg(feature = "tally")]
+            {
+                self.looked += 1;
+            }
             if m.gone {
                 continue;
             }
@@ -547,6 +557,13 @@ impl Machines {
     /// Every row, by number.
     pub fn rows(&self) -> impl Iterator<Item = (u32, &Machine)> {
         (0u32..).zip(self.rows.iter())
+    }
+
+    /// The rows the tick's walks have looked at since the table was made.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub fn looked(&self) -> u64 {
+        self.looked
     }
 
     /// The room the table holds, in bytes: its rows and their addresses,

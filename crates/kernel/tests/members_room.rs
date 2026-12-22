@@ -13,6 +13,11 @@
 //!   cut and made again holds the same room, its own and its effects',
 //!   through more than 500,000 inputs. Run as the kernel's alloc test is:
 //!   `cargo test --release -p kernel --features switch,tally --test members_room`.
+//!
+//! With the `tally` feature it also pins the tick's speed by what it does,
+//! not by a clock: a tick at rest, before any row could fall due, looks at
+//! no row (`Machines::looked`), and a tick past the soonest end walks each
+//! row once.
 
 mod machines;
 
@@ -112,6 +117,36 @@ fn round(t: &mut kernel::members::Machines, fx: &mut kernel::members::Fx, now: &
     }
     assert_eq!(fx.changes.len(), told, "a frame at rest tells nothing");
     fx.clear();
+}
+
+/// With the tally: a tick at rest looks at no row, however many come; a
+/// tick past the soonest end looks at each row once, and once all are gone
+/// the ticks look at none again.
+#[cfg(feature = "tally")]
+#[test]
+fn a_tick_at_rest_looks_at_no_row() {
+    use kernel::members::Change;
+
+    let (mut t, mut fx) = table();
+    let machines: u32 = 64;
+    for k in 0..machines {
+        t.up(1_000 + k, true, who(2 + u8::try_from(k).unwrap(), 9), T0, &mut fx).unwrap();
+    }
+    fx.clear();
+    let mut now = T0;
+    while now < T0 + EVICT {
+        now += 5;
+        t.tick(now, &mut fx);
+    }
+    assert_eq!(t.looked(), 0, "ticks at rest, up to evict.after");
+    t.tick(now + 1, &mut fx);
+    assert_eq!(t.looked(), u64::from(machines), "a tick past evict.after");
+    assert_eq!(fx.changes.iter().filter(|c| matches!(c, Change::Gone(_))).count(), 64);
+    for _ in 0..100_000 {
+        now += 5;
+        t.tick(now, &mut fx);
+    }
+    assert_eq!(t.looked(), u64::from(machines), "ticks once every row is gone");
 }
 
 /// With the tally: a warm table's room, its effects' too, stays put.
