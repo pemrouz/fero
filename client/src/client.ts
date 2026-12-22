@@ -40,6 +40,7 @@ import { atOrPast } from './positions.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
+import { runSetFn, setFnOpts } from './setfn.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
@@ -123,6 +124,17 @@ interface Hint {
 
 /** A write's `done` that waits for a selection here to reach its version (`subscribe.25`). */
 interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack | Ack[] }
+
+/** A `set(fn)`'s next read, waiting for a selection here to pass a conflict's `current` (`write-surface.9`). */
+interface Later {
+  readonly res: string
+  readonly holder: Holder | null
+  readonly slot: number
+  readonly key: string
+  readonly at: Parts
+  readonly go: () => void
+  readonly stop: (e: unknown) => void
+}
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
 export interface Drained {
@@ -214,6 +226,10 @@ export class Client {
   #close: Drained['close'] = []
   /** The writes' answers that wait for a selection (`subscribe.25`). */
   #parked: Parked[] = []
+  /** `set(fn)`s whose next read waits for a selection here (`write-surface.9`). */
+  #later: Later[] = []
+  /** `set(fn)`s not ended: each holds the process, as a write does. */
+  #setFns = 0
   /** What the selections are given (select.ts). */
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
@@ -411,6 +427,14 @@ export class Client {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+      // An app's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7). A caller's stream, the lease's
+      // write and the line take none: a handler's reads are A9's.
+      if (given !== undefined || told !== undefined || this.#line !== null) {
+        return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
+      }
+      return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts)
+    }
     // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
@@ -419,9 +443,6 @@ export class Client {
     const hook = hookOf(o.from)
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    }
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
     // An op as the set's whole value: its kind and bounds, its operand the change's value (op.ts).
     const made = type === 'update' ? opAtIssue(name, value) : null
@@ -443,6 +464,47 @@ export class Client {
       return b instanceof FeroError ? body : b
     }
     return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told)
+  }
+
+  /**
+   * `set(fn)` at issue (spec/SURFACE.md 5.10 picks 3 to 7; setfn.ts): its options and its key
+   * checked here, a FeroError when they refuse it; else its handle, and its first read. Each try
+   * reads as `get({ version: true })` does, calls `fn` and writes through `write`, guarded by
+   * what it read, so a write of it is checked and counted as a set's.
+   */
+  #setFn(res: Resource, holder: Holder | null, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown): Handle<unknown> | FeroError {
+    const name = res.name
+    const bad = setFnOpts(name, opts, steps.length > depthOf(name))
+    if (bad !== null) return bad
+    const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
+    if (key instanceof FeroError) return key
+    // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
+    if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', name, { key: key.text, detail: 'a number step in set(fn)' })
+    const rows = key.rows as string[]
+    const path = key.path as string[]
+    const row = rows[0] as string
+    const slot = slotOfStep(row)
+    const at = holder ?? res
+    const handle = new Handle<unknown>(name)
+    this.#setFns++
+    runSetFn(name, key.text, path.length > 0, fn, {
+      read: (floor) => {
+        if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: key.text, detail: 'set(fn) on a destroyed handle' }))
+        return this.reads.get(this.#net, res, rows, path, true, floor)
+      },
+      wait: (floor, go, stop) => {
+        const held = this.reads.heldAt(name, slot, row)
+        if (held === null || (held.at !== null && atOrPast(held.at, floor))) return false
+        this.#later.push({ res: name, holder, slot, key: row, at: floor, go, stop })
+        return true
+      },
+      write: (value, cond, told) => {
+        const w = this.write(at, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
+        return w instanceof FeroError ? w : null
+      },
+      over: () => { this.#setFns-- },
+    }, handle)
+    return handle
   }
 
   /**
@@ -776,6 +838,10 @@ export class Client {
       const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' })
       this.#end(a, false, error, true)
     }
+    // A set(fn) waiting to read again: none of its writes is out, so it ends refused.
+    const stopped = this.#later.filter((w) => w.holder === h || (last && w.res === h.res.name))
+    this.#later = this.#later.filter((w) => !stopped.includes(w))
+    for (const w of stopped) w.stop(refused('destroyed', w.res, { key: [w.key], detail: 'destroy() while set(fn) waited to read again' }))
   }
 
   /**
@@ -879,7 +945,7 @@ export class Client {
   waits(): boolean {
     for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
     for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
-    return this.#parked.length > 0 || this.reads.waiting() || this.reads.watching()
+    return this.#parked.length > 0 || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
 
   /**
@@ -1326,16 +1392,32 @@ export class Client {
     return held !== null && (held.at === null || !atOrPast(held.at, v))
   }
 
-  /** A selection of `res` moved or ended: each write's answer that waited on it and need not now resolves. */
+  /**
+   * A selection of `res` moved or ended: each write's answer that waited on it and need not now
+   * resolves, and each `set(fn)` that waited on it to read again reads (`write-surface.9`).
+   */
   #settle(res: string): void {
-    if (this.#parked.length === 0) return
-    const go: Parked[] = []
-    this.#parked = this.#parked.filter((p) => {
-      if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
-      go.push(p)
-      return false
-    })
-    for (const p of go) p.a.end(true, p.ack)
+    if (this.#parked.length > 0) {
+      const go: Parked[] = []
+      this.#parked = this.#parked.filter((p) => {
+        if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
+        go.push(p)
+        return false
+      })
+      for (const p of go) p.a.end(true, p.ack)
+    }
+    // Each set(fn) whose selection has passed its conflict's current, or holds the row no more, reads again.
+    if (this.#later.length > 0) {
+      const go: Later[] = []
+      this.#later = this.#later.filter((w) => {
+        if (w.res !== res) return true
+        const held = this.reads.heldAt(res, w.slot, w.key)
+        if (held !== null && (held.at === null || !atOrPast(held.at, w.at))) return true
+        go.push(w)
+        return false
+      })
+      for (const w of go) w.go()
+    }
   }
 
   /**

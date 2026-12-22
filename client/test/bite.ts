@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url'
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../src/rule-env.ts')
 const file = (f: string): string => path.join(here, `${f}.test.ts`)
-const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lease', 'batch'].map(file)
+const FILES = ['open', 'write', 'answer', 'link', 'gaps', 'select', 'fold', 'lease', 'batch', 'setfn'].map(file)
 /** Files an id's run adds to FILES: `subscribe.42`'s codec half is held by the codec's own tests (C2's and C3's). */
 const OWN: Readonly<Record<string, readonly string[]>> = { 'subscribe.42': ['codec-log', 'codec-flow'].map(file) }
 const filesOf = (id: string): readonly string[] => [...FILES, ...(OWN[id] ?? [])]
@@ -44,8 +44,8 @@ export const IDS = [
   'get.3', 'connect.9',
   // A2's batches (spec/SURFACE.md 5.8): batch.ts and write.ts.
   'write-surface.6', 'srchi-marks.15', 'field-records.2',
-  // A8 (spec/SURFACE.md 5.10): write.ts and batch.ts.
-  'write-surface.4', 'write-surface.5',
+  // A8 (spec/SURFACE.md 5.10): write.ts, batch.ts and setfn.ts.
+  'write-surface.4', 'write-surface.5', 'write-surface.7', 'write-surface.8', 'write-surface.9',
 ]
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */

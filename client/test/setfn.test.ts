@@ -1,0 +1,279 @@
+// A8's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7; tests F1 to F7): a read, a call of fn, a write
+// guarded by what was read, and again on a conflict, at or past the conflict's current. Each test
+// names the rule whose plant turns it red (client/test/bite.ts).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { CONFLICT, FeroError } from '../src/error.ts'
+import { type Ack } from '../src/write.ts'
+import { TRIES } from '../src/setfn.ts'
+import { op } from '../src/index.ts'
+import { ONE_READ, WHOLE } from '../src/codec/flow.ts'
+import { type AskItem } from '../src/codec/ask.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { versionText } from '../src/codec/version.ts'
+import { type Batch, type Got, type ServerSub, Script, keyIn, opened, settle, settled } from './script.ts'
+
+/** The lens as app code holds it, untyped. */
+type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+const K = keyIn(0)
+
+/** A script with `orders` open, whose writes the test answers itself. */
+const start = async (): Promise<{ s: Script, f: Any }> => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  return { s, f }
+}
+
+/** What a handle rejects with. */
+const fails = async (p: PromiseLike<unknown>): Promise<unknown> => {
+  assert.ok(await settled(p), 'the handle has not ended')
+  try {
+    await p
+  } catch (e) {
+    return e
+  }
+  throw new Error('it resolved')
+}
+
+/** A write's item. */
+const itemOf = (g: Got): AskItem & { kind: 'write' } => {
+  const item = g.ask.item
+  assert.ok(item !== null && item.kind === 'write')
+  return item
+}
+
+/** The writes sent so far. */
+const writes = (s: Script): Got[] => s.kind('write')
+
+/** The one-time reads sent so far. */
+const reads = (s: Script): ServerSub[] => s.subs.filter((x) => x.sub.selector === ONE_READ)
+
+/** A batch's version, as an answer carries it. */
+const at = (b: Batch): { epoch: number, seq: number } => ({ epoch: 0, seq: b.recs[0]!.rec.seq })
+
+/** Answers `g`, and lets the client take it. */
+const answer = async (s: Script, g: Got, r: Parameters<Script['reply']>[1]): Promise<void> => {
+  s.reply(g, r)
+  s.flush()
+  await settle()
+}
+
+test('F1: a row that changes under set(fn): it reads again, calls fn with the new row and wins (write-surface.7)', async () => {
+  const { s, f } = await start()
+  const v1 = at(s.put({ [K]: { n: 1 } }))
+  const seen: unknown[] = []
+  const h = f.set([K], (now: { n: number }) => {
+    seen.push(now)
+    return { n: now.n + 1 }
+  })
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }])
+  const first = itemOf(writes(s)[0]!)
+  assert.deepEqual(first.write.change.value, { n: 2 })
+  assert.deepEqual(first.write.guard, { kind: 'version', version: v1 }, 'guarded by the version it read')
+  const v2 = at(s.put({ [K]: { n: 5 } }))
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: v2 })
+  assert.deepEqual(seen, [{ n: 1 }, { n: 5 }], 'fn again, with the row at v2')
+  const second = itemOf(writes(s)[1]!)
+  assert.deepEqual(second.write.change.value, { n: 6 })
+  assert.deepEqual(second.write.guard, { kind: 'version', version: v2 })
+  assert.equal(await settled(h), false, 'no answer yet')
+  await answer(s, writes(s)[1]!, { code: 0, version: { epoch: 0, seq: 9 } })
+  const ack = await h as Ack
+  assert.deepEqual([ack.key, ack.version], [[K], versionText(0, 9)], 'the write\'s Ack')
+  assert.ok(Object.isFrozen(seen[0]), 'fn gets the row frozen')
+  assert.equal(s.faults.length, 0)
+})
+
+test('F2: giving up: every write refused conflict, fn is called 8 times and 8 writes are sent, then it rejects with the eighth (write-surface.7)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 0 } })
+  let calls = 0
+  const h = f.set([K], (now: { n: number }) => {
+    calls++
+    return { n: now.n + 1 }
+  })
+  await settle()
+  let last = { epoch: 0, seq: 0 }
+  for (let i = 1; i <= TRIES; i++) {
+    assert.equal(writes(s).length, i, `try ${i}: one write`)
+    last = at(s.put({ [K]: { n: i * 10 } }))
+    await answer(s, writes(s)[i - 1]!, { code: CONFLICT, current: last })
+  }
+  assert.equal(TRIES, 8)
+  assert.equal(calls, 8, 'fn called 8 times')
+  assert.equal(writes(s).length, 8, '8 writes sent')
+  const e = await fails(h)
+  assert.ok(e instanceof FeroError)
+  assert.deepEqual([e.code, e.outcome, e.current], ['conflict', 'refused', versionText(last.epoch, last.seq)], 'the eighth, as it came')
+  assert.deepEqual(e.key, [K])
+  await settle()
+  assert.equal(writes(s).length, 8, 'no ninth')
+})
+
+test('F3: fn giving undefined writes nothing and answers undefined; a missing row calls fn(undefined) and goes with if: { absent: true } (write-surface.7)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const nothing = f.set([K], () => undefined)
+  assert.equal(await nothing, undefined)
+  assert.equal(writes(s).length, 0, 'nothing written')
+  const J = keyIn(0, 1)
+  const seen: unknown[] = []
+  const h = f.set([J], (now: unknown) => {
+    seen.push(now)
+    return { n: 1 }
+  })
+  await settle()
+  assert.deepEqual(seen, [undefined])
+  const w = itemOf(writes(s)[0]!)
+  assert.deepEqual(w.write.change, { type: 'update', rows: [J], path: [], at: null, value: { n: 1 } })
+  assert.deepEqual(w.write.guard, { kind: 'absent' }, 'guard kind 3 on the row')
+  await answer(s, writes(s)[0]!, { code: 0, version: { epoch: 0, seq: 3 } })
+  assert.equal(((await h) as Ack).version, versionText(0, 3))
+  // An op from fn is taken as a set's: its operand goes, guarded.
+  const o = f.set([K, 'c'], () => op.incr(2))
+  await settle()
+  const w2 = itemOf(writes(s)[1]!)
+  assert.equal(w2.write.change.value, 2)
+  assert.deepEqual(w2.write.op, { kind: 'add' })
+  assert.deepEqual(w2.write.guard, { kind: 'absent' }, 'nothing read at the field: its absence')
+  await answer(s, writes(s)[1]!, { code: 0, version: { epoch: 0, seq: 4 }, result: { value: 2 } })
+  assert.equal(((await o) as Ack).value, 2)
+})
+
+test('F4: on a field, a missing field, or a field of a missing row, goes with if: { absent: true } on the field; a field that holds a value is bad-arg, nothing written (write-surface.8)', async () => {
+  const { s, f } = await start()
+  const v1 = at(s.put({ [K]: { n: 1 } }))
+  void v1
+  const seen: unknown[] = []
+  const a = f.data[K].m.set((now: unknown) => {
+    seen.push(now)
+    return 7
+  })
+  await settle()
+  const w = itemOf(writes(s)[0]!)
+  assert.deepEqual(w.write.change, { type: 'update', rows: [K], path: ['m'], at: null, value: 7 })
+  assert.deepEqual(w.write.guard, { kind: 'absent' }, 'the field\'s absence, not the row\'s version')
+  const J = keyIn(0, 1)
+  const b = f.set([J, 'm'], () => 1)
+  await settle()
+  assert.deepEqual(itemOf(writes(s)[1]!).write.guard, { kind: 'absent' }, 'a field of a missing row: the leader refuses it absent-row')
+  assert.deepEqual(seen, [undefined])
+  let called = false
+  const c = f.set([K, 'n'], () => {
+    called = true
+    return 2
+  })
+  const e = await fails(c)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'bad-arg')
+  assert.match(e.hint, /not built yet/)
+  assert.equal(called, false, 'fn is not called')
+  assert.equal(writes(s).length, 2, 'nothing written for it')
+  await answer(s, writes(s)[0]!, { code: 0, version: { epoch: 0, seq: 5 } })
+  await answer(s, writes(s)[1]!, { code: 0, version: { epoch: 0, seq: 6 } })
+  await a
+  await b
+})
+
+test('F4: on a retry, a field that now holds a value is bad-arg, and nothing more is written (write-surface.8)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const h = f.set([K, 'm'], () => 1)
+  await settle()
+  const v2 = at(s.put({ [K]: { n: 1, m: 3 } }))
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: v2 })
+  const e = await fails(h)
+  assert.ok(e instanceof FeroError)
+  assert.equal(e.code, 'bad-arg')
+  assert.equal(writes(s).length, 1)
+})
+
+test('F5: held, the retry waits for the fold to pass the conflict\'s current, then reads the store (write-surface.9)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  s.auto.deltas = false
+  const seen: unknown[] = []
+  const h = f.set([K], (now: { n: number }) => {
+    seen.push(now)
+    return { n: now.n + 1 }
+  })
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }], 'from the store')
+  const subs = s.subs.length
+  const b = s.put({ [K]: { n: 5 } })
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }], 'no call before the fold has the row at current')
+  assert.equal(writes(s).length, 1, 'no write')
+  assert.equal(s.subs.length, subs, 'no read sent')
+  const whole = s.subs.filter((x) => x.sub.selector === WHOLE && x.sub.group === 0).at(-1)!
+  s.deltaOf(whole, [b])
+  s.flush()
+  await settle()
+  assert.deepEqual(seen, [{ n: 1 }, { n: 5 }], 'then fn with the new row')
+  assert.deepEqual(itemOf(writes(s)[1]!).write.guard, { kind: 'version', version: at(b) })
+  assert.equal(s.subs.length, subs, 'from the store')
+  void h
+})
+
+test('F5: not held, the second one-time read\'s cursor names the conflict\'s current (write-surface.9)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const h = f.set([K], (now: { n: number }) => ({ n: now.n + 1 }))
+  await settle()
+  assert.equal(reads(s).length, 1)
+  const b = s.put({ [K]: { n: 5 } })
+  await answer(s, writes(s)[0]!, { code: CONFLICT, current: at(b) })
+  await settle()
+  assert.equal(reads(s).length, 2, 'a second read')
+  assert.deepEqual(reads(s)[1]!.sub.cursor, [{ slot: slotOfText(K), at: at(b) }], 'its floor, the conflict\'s current')
+  assert.deepEqual(itemOf(writes(s)[1]!).write.change.value, { n: 6 })
+  void h
+})
+
+test('F6: set(fn) takes no from and no if; ttl on a field is field-ttl; nothing sent (srchi-marks.15)', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const from = await fails(f.set([K], () => 1, { from: {} }))
+  assert.ok(from instanceof FeroError)
+  assert.deepEqual([from.code, from.hint], ['bad-arg', 'Leave from out: set(fn) takes no mark.'])
+  const cond = await fails(f.set([K], () => 1, { if: { version: versionText(0, 1) } }))
+  assert.ok(cond instanceof FeroError)
+  assert.equal(cond.code, 'bad-arg')
+  assert.match(cond.hint, /its own guard/)
+  const ttl = await fails(f.set([K, 'm'], () => 1, { ttl: 5 }))
+  assert.ok(ttl instanceof FeroError)
+  assert.equal(ttl.code, 'field-ttl')
+  for (const o of [{ ttl: 5 }, { once: 'x' }, { timeout: 5 }]) {
+    const e = await fails(f.set([K], () => 1, o))
+    assert.ok(e instanceof FeroError)
+    assert.equal(e.code, 'bad-arg', JSON.stringify(o))
+  }
+  await settle()
+  assert.equal(writes(s).length + reads(s).length, 0, 'nothing sent: not even a read')
+})
+
+test('F7: a throw from fn rejects with it; fn giving a function is bad-arg; an assignment of a function makes a set(fn)\'s write', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const boom = new Error('boom')
+  assert.equal(await fails(f.set([K], () => { throw boom })), boom, 'the throw itself')
+  const fn = await fails(f.set([K], () => () => 1))
+  assert.ok(fn instanceof FeroError)
+  assert.equal(fn.code, 'bad-arg')
+  assert.equal(writes(s).length, 0, 'nothing sent')
+  f.data[K] = (now: { n: number }) => ({ n: now.n + 10 })
+  await settle()
+  const w = itemOf(writes(s)[0]!)
+  assert.deepEqual(w.write.change.value, { n: 11 })
+  assert.equal(w.write.guard.kind, 'version')
+  // A refusal at issue of an assignment of a function throws there.
+  assert.throws(() => { f.data[''] = () => 1 }, (e: unknown) => e instanceof FeroError && e.code === 'invalid-key')
+  await answer(s, writes(s)[0]!, { code: 0, version: { epoch: 0, seq: 7 } })
+  await settle()
+})

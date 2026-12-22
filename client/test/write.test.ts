@@ -217,6 +217,8 @@ test('W2: a write at the root, in every form, is bad-path with nothing sent, its
   root(await fails(data.remove()), 'f.data.remove()')
   root(await fails(f.batch([{ key: [], value: 1 }])), 'a batch item of key []')
   root(await fails(f.batch([{ key: [keyIn(0)], value: 1 }, { key: [], remove: true }])), 'a second item of key []')
+  root(await fails(f.set([], () => 1)), 'set(fn) at the root')
+  root(await fails(data.set(() => 1)), 'f.data.set(fn)')
   assert.equal(s.kind('write').length, 0, 'nothing sent')
 })
 
@@ -234,12 +236,11 @@ test('an assignment throws a refusal at issue, and so does delete', async () => 
   assert.deepEqual(remove, { type: 'remove', rows: ['k'], path: ['m'], at: null, value: undefined })
 })
 
-test('what the codec refuses is unencodable; a float goes out; set(fn) is bad-arg', async () => {
+test('what the codec refuses is unencodable; a float goes out', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
   for (const v of [1n, new Date(0), new Map(), Symbol('s'), f.data, { a: 'a\ud800' }]) assert.equal((await fails(f.set([k], v))).code, 'unencodable', String(typeof v))
-  assert.equal((await fails(f.set([k], () => 1))).code, 'bad-arg')
   assert.equal(s.kind('write').length, 0)
   const hint = (await fails(f.set([k], 1n))).hint
   assert.doesNotMatch(hint, /whole numbers|32 bits/, 'the hint names every number, as the codec writes them')
@@ -416,7 +417,10 @@ test('no hint or message a user reads names a build step or a slice', async () =
   for (const fn of [() => lens.at('x'), () => lens.changes(), () => lens.past(), () => lens.batch([]), () => lens.scan(),
     () => lens.connect({ until: 1 }), () => lens.connect(5), () => (f.data as Any).filter(1)]) tryIt(fn)
   take(await fails(lens.get({ consistency: 'any' })))
-  for (const w of [f.set(['k'], 1n), f.set(['k'], () => 1), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  for (const w of [f.set(['k'], 1n), f.set(['k'], 1, { ttl: 1 }), f.set(['k'], 1, { if: { equals: 1 } })]) take(await fails(w))
+  // set(fn)'s refusals (spec/SURFACE.md 5.10 picks 2, 4, 6 and 7).
+  for (const w of [f.set([], () => 1), f.set(['k'], () => 1, { from: {} }), f.set(['k'], () => 1, { if: { absent: true } }), f.set(['k'], () => () => 1)]) take(await fails(w))
+  take(await fails(f.batch([{ key: ['k'], value: () => 1 }])))
   const h = f.set(['k'], 1)
   take(await fails(h.received))
   take(await fails(h.replicated))
