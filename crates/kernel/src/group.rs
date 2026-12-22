@@ -22,6 +22,7 @@ use crate::tail::Tail;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
 use crate::time::Time;
+use crate::whole::Whole;
 use crate::window::Window;
 
 /// The most slots a resource has: a slot is a `u16`.
@@ -80,6 +81,8 @@ pub struct Group {
     /// `shape-rule.2` (`shape.rs`).
     pub(crate) ends: Ends,
     pub(crate) lapses: Lapses,
+    /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
+    pub(crate) whole: Whole,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// Whether every write the judge takes is entered at once in its row's
@@ -129,6 +132,7 @@ impl Group {
             calls: Calls::default(),
             ends: Ends::default(),
             lapses: Lapses::default(),
+            whole: Whole::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "overlay")]
