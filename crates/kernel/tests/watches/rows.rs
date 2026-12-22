@@ -54,6 +54,9 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_hand_back_ask_that_can_go_goes", a_hand_back_ask_that_can_go_goes),
     ("a_kept_hint_does_not_hold_the_hand_away", a_kept_hint_does_not_hold_the_hand_away),
     ("heal_says_it_handed_the_group_away", heal_says_it_handed_the_group_away),
+    ("a_preferred_member_behind_the_commit_is_passed_over", a_preferred_member_behind_the_commit_is_passed_over),
+    ("a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order", a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order),
+    ("a_healthy_leaders_transfer_is_not_handed_away", a_healthy_leaders_transfer_is_not_handed_away),
     ("a_stalled_leaders_group_stays_awake_until_handed_away", a_stalled_leaders_group_stays_awake_until_handed_away),
     ("the_judge_follows_its_plain_model", world::the_judge_follows_its_plain_model),
     (
@@ -489,6 +492,36 @@ fn heal_says_it_handed_the_group_away() -> Result<(), String> {
     hold(!b.heal.handed(), "not once told healthy")?;
     b.heal.stalled(told(Verdict::Stalled).hands_away());
     hold(!b.heal.handed(), "not when told stalled again, before a transfer")
+}
+
+/// The preferred member is taken only as a target: one behind the commit,
+/// or not answering now, is passed over for the target with the highest
+/// match (HEAL 2.8, `.1`), though it says neither draining nor stalled.
+fn a_preferred_member_behind_the_commit_is_passed_over() -> Result<(), String> {
+    let pref = || heals::W { preferred: Some(C), ..healthy() };
+    same("C preferred, at the commit", away(&pref()), Got::Transfer(C, false))?;
+    same("C preferred, behind the commit", away(&pref().answer(C, 11, Some(0))), Got::Transfer(B, false))?;
+    same("C preferred, not answering now", away(&pref().answer(C, 12, Some(ANSWER + 1))), Got::Transfer(B, false))
+}
+
+/// Among targets of an equal match, the lower peer id goes first, whatever
+/// order their answers came in: `C` answers before `B`, both at the
+/// commit, and the group goes to `B`.
+fn a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order() -> Result<(), String> {
+    let mut b = built(&healthy().answer(B, 12, None), Verdict::Stalled);
+    b.heal.answer(peer(B), 12, false, NOW);
+    same("C answered first, then B", b.step(NOW), Got::Transfer(B, false))
+}
+
+/// `Heal::handed` counts only a transfer given for the stall: a healthy
+/// leader's hand-back and a lead hint's transfer leave it false.
+fn a_healthy_leaders_transfer_is_not_handed_away() -> Result<(), String> {
+    let mut b = built(&heals::W { preferred: Some(C), ask: Some((C, 0)), ..healthy() }, Verdict::Healthy);
+    same("a hand-back", b.step(NOW), Got::Transfer(C, true))?;
+    hold(!b.heal.handed(), "not handed after a healthy leader's hand-back")?;
+    let mut b = built(&heals::W { preferred: Some(C), lead_hint: Some(C), ..healthy() }, Verdict::Healthy);
+    same("a lead hint's transfer", b.step(NOW), Got::Transfer(C, false))?;
+    hold(!b.heal.handed(), "not handed after a healthy leader's hint")
 }
 
 /// `watchdog.1`, a line of it (HEAL 2.8, "What Node does after HT"; 2.9's

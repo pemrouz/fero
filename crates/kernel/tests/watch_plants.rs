@@ -25,6 +25,15 @@
 //!    step hands the group away again before the first lands:
 //!    `one_hand_away_at_a_time`.
 //!
+//! Three more, planted in the step's review, passed every row then, and
+//! each now turns one row red: the preferred member taken while it does
+//! not hold the commit or answer now
+//! (`a_preferred_member_behind_the_commit_is_passed_over`); a tie given
+//! to the follower that answered first, not the lower peer id
+//! (`a_tie_goes_to_the_lower_peer_id_whatever_the_answer_order`); and a
+//! healthy leader's transfer counted as handed away
+//! (`a_healthy_leaders_transfer_is_not_handed_away`).
+//!
 //! The model's gap (HEAL 2.8; 7.2 item 11), a thread not told yet stands
 //! and wins, then hands the group away at once: the scripted world row
 //! `a_thread_not_told_stands_and_wins_then_hands_the_group_away`, red with
