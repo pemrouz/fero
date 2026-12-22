@@ -111,7 +111,7 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [], value: 1 }], undefined, 'bad-path'],
     [[{ key: [''], value: 1 }], undefined, 'invalid-key'],
     [[{ key: [k], value: 1n }, { key: [k, 'a'], value: 1 }], undefined, 'unencodable'],
-    [[{ key: [k], value: () => 1 }], undefined, 'bad-arg', /not built yet/],
+    [[{ key: [k], value: () => 1 }], undefined, 'bad-arg', /each item a value: a function goes to set\(fn\)/],
     [[{ key: [k], value: 1, if: { equals: 1 } }], undefined, 'bad-arg'],
     [[{ key: [k], value: 1, ttl: 5 }], undefined, 'bad-arg', /not built yet/],
     [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],

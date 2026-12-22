@@ -4,12 +4,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError, codeName, refused } from '../src/error.ts'
-import { FROM, HEAD_MOST, type Issued } from '../src/write.ts'
+import { FROM, HEAD_MOST, type Issued, OP_MORE, RECORD_MOST, ROOM_MOST, changeBytes } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
 import { NOT_NOW_MS } from '../src/client.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
+import { type Change } from '../src/codec/change.ts'
+import { varintLen } from '../src/codec/num.ts'
 import { Script, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -200,6 +202,24 @@ test('the root takes no write: bad-path', async () => {
   assert.equal((await fails(f.set('a' as never, 1))).code, 'bad-path', 'a path that is not an array')
 })
 
+test('W2: a write at the root, in every form, is bad-path with nothing sent, its hint naming the ways and fero.drop (write-surface.5; spec/SURFACE.md 5.10 pick 2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const data = f.data as Any
+  const root = (e: FeroError, form: string): void => {
+    assert.equal(e.code, 'bad-path', form)
+    assert.match(e.hint, /each row, or each room, on its own/, form)
+    assert.match(e.hint, /fero\.drop\(name\), which is not built yet/, form)
+  }
+  root(await fails(f.set([], 1)), 'f.set([], v)')
+  root(await fails(f.remove([])), 'f.remove([])')
+  root(await fails(data.set(1)), 'f.data.set(v)')
+  root(await fails(data.remove()), 'f.data.remove()')
+  root(await fails(f.batch([{ key: [], value: 1 }])), 'a batch item of key []')
+  root(await fails(f.batch([{ key: [keyIn(0)], value: 1 }, { key: [], remove: true }])), 'a second item of key []')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+})
+
 test('an assignment throws a refusal at issue, and so does delete', async () => {
   const s = new Script()
   const f = await opened(s)
@@ -253,16 +273,76 @@ test('an item that would not fit one frame is too-large', async () => {
   assert.equal((await fails(f.set([keyIn(0)], 'x'.repeat(CAP)))).code, 'too-large')
 })
 
+/** The length `n` at which `make(n)`'s change takes exactly `most` bytes: a text of about 1 MiB takes its length's varint of 3 bytes. */
+const sized = (make: (n: number) => Change, most: number): number => {
+  const n = most - 64 + (most - changeBytes(make(most - 64)))
+  assert.equal(changeBytes(make(n)), most)
+  return n
+}
+
+test('W1: a write whose record could never fit an empty batch is too-large at issue, nothing sent; one at the bound goes (write-surface.4; spec/SURFACE.md 5.10 pick 1)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const most = ROOM_MOST - RECORD_MOST
+  assert.equal([RECORD_MOST, OP_MORE, ROOM_MOST].join(), [52, 8, 2 ** 20 - 55].join(), 'the kernel\'s bounds')
+  const big = (e: FeroError, what: string): void => {
+    assert.equal(e.code, 'too-large', what)
+    assert.match(e.hint, /at most 1 MiB/, what)
+  }
+  // A row's write: the largest the kernel takes goes, one byte more does not.
+  const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), most)
+  big(await fails(f.set([k], 'x'.repeat(row + 1))), 'a row one byte past')
+  assert.throws(() => { (f.data as Any)[k] = 'x'.repeat(row + 1) }, (e: unknown) => e instanceof FeroError && e.code === 'too-large')
+  // A field's write, and a remove whose path is long.
+  const field = sized((n) => ({ type: 'update', rows: [k], path: ['f'], at: null, value: 'x'.repeat(n) }), most)
+  big(await fails(f.set([k, 'f'], 'x'.repeat(field + 1))), 'a field one byte past')
+  const gone = sized((n) => ({ type: 'remove', rows: [k], path: ['p'.repeat(n)], at: null, value: undefined }), most)
+  big(await fails(f.remove([k, 'p'.repeat(gone + 1)])), 'a remove one byte past')
+  // An op: 8 bytes less, since its record holds its result.
+  const opAt = sized((n) => ({ type: 'update', rows: [k], path: ['p'.repeat(n)], at: null, value: 1 }), most - OP_MORE)
+  big(await fails(f.set([k, 'p'.repeat(opAt + 1)], op.incr(1))), 'an op one byte past')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.set([k], 'x'.repeat(row))
+  await f.set([k, 'f'], 'x'.repeat(field))
+  await f.remove([k, 'p'.repeat(gone)])
+  await f.set([k, 'p'.repeat(opAt)], op.incr(1))
+  await f.set([k, 'p'.repeat(opAt + 1)], 1)
+  assert.equal(s.kind('write').length, 5, 'at the bound each goes; a plain write of the op\'s key one byte past goes too')
+  assert.equal(s.last().ask.numbers.number, 5, 'no number taken by a refusal')
+})
+
+test('W1: a batch is reckoned with its items summed: past the bound it is too-large, nothing sent (write-surface.4)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const a = 'x'.repeat(500_000)
+  const first = changeBytes({ type: 'update', rows: [k], path: ['a'], at: null, value: a })
+  const b = sized((n) => ({ type: 'update', rows: [k], path: ['b'], at: null, value: 'x'.repeat(n) }), ROOM_MOST - 2 * RECORD_MOST - first)
+  const e = await fails(f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }]))
+  assert.equal(e.code, 'too-large')
+  assert.match(e.hint, /a batch holds at most 1 MiB/)
+  // An op's item counts 8 more.
+  const ops = sized((n) => ({ type: 'update', rows: [k], path: ['b'.repeat(n)], at: null, value: 1 }), ROOM_MOST - 2 * RECORD_MOST - first - OP_MORE)
+  assert.equal((await fails(f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'.repeat(ops + 1)], value: op.incr(1) }]))).code, 'too-large')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'], value: 'x'.repeat(b) }])
+  await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'.repeat(ops)], value: op.incr(1) }])
+  assert.equal(s.kind('write').length, 2, 'at the bound each goes')
+})
+
 /** The bytes of a write of `value` at row `k`, as encoded once at issue. */
 const itemBytes = (k: string, value: unknown): number =>
   encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
 
 test('too-large counts the whole ASK: its head at its most, the resource\'s name in the check, and the item, against the frame cap', async () => {
   const s = new Script()
-  const name = 'n'.repeat(3000)
+  // A name this long leaves the item under a record's bound (write-surface.4), so the frame's cap is what refuses.
+  const long = CAP - 900_000
+  const name = 'n'.repeat(long)
   const f = await opened(s, name)
   const k = keyIn(0)
-  const head = HEAD_MOST + 2 + 3000 + 2
+  const head = HEAD_MOST + varintLen(long) + long + 2
   // A string of n bytes takes n and its length's varint, 4 bytes at this size.
   let n = CAP - head - 64
   n += CAP - (head + itemBytes(k, 'x'.repeat(n)))

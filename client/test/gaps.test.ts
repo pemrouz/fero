@@ -293,9 +293,9 @@ test('the client wakes its driver once until the drain comes, however many asks 
 test('a turn\'s messages stay in one frame up to the cap: the frame is not split early', async () => {
   const { s, f } = await manual()
   s.drive = false
-  const big = 'x'.repeat(Math.floor(CAP / 2) - 4096)
-  f.set([keyIn(0)], big)
-  f.set([keyIn(0, 1)], big)
+  // Four writes, each under a record's bound of about 1 MiB (write-surface.4), fill the frame near its cap.
+  const big = 'x'.repeat(Math.floor(CAP / 4) - 1024)
+  for (let i = 0; i < 4; i++) f.set([keyIn(0, i)], big)
   s.pump()
   const frames = s.drains.at(-1)!.frames
   assert.equal(frames.length, 1)
