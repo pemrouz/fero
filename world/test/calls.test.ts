@@ -60,3 +60,17 @@ test('a methods seed\'s every call replays the same; a changed handler is named 
     r.close()
   }
 })
+
+test('a step that takes nothing is a step of its own: a hand-in at a later tick', async () => {
+  // Server 1's second life takes at tick 583 and hands nothing in; at 584 its client is due, and
+  // that step's hand-in has no take before it. A call at 587 makes its client as the life's stood
+  // at 584, so its own ask has 9,997 ms left. Read as one step with 583's, the ask says 9,996.
+  const r = new Runner(module, readArgs(['--threads', 'shared4'], {}))
+  try {
+    await r.load()
+    await r.seed('methods', 170)
+    assert.equal(r.calls.counts.seeds, 1, 'the runner replayed the seed\'s calls')
+  } finally {
+    r.close()
+  }
+})

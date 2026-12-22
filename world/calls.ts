@@ -5,8 +5,9 @@
 // For each server life it replays its tapes, one a kernel thread, through the WASM build's
 // `full_replay_lines`, which gives what each line call gave the main thread (a take's bytes, an
 // open's number), the line's hub run again over the front's records of the calls where the life
-// has more than one (spec/SHELL.md 2.15, HT3's pick 11), and walks the life's steps as the main thread took them: a turn from a take that gives bytes to the one
-// that gives none, then app code's calls, then at most one hand-in. Each kind 2 item starts a
+// has more than one (spec/SHELL.md 2.15, HT3's pick 11), and walks the life's steps as the main
+// thread took them: a turn's takes until one leaves nothing behind, then app code's calls, then
+// at most one hand-in. Each kind 2 item starts a
 // call of its own: a fresh handler table, a fresh `Run` (server/run.ts) with the place the main
 // thread gives it, and, at its first own ask, a `Client` of its own on the line, made as the
 // life's client stood then. Only the call's own items reach it: its writes' answers, its
@@ -17,9 +18,11 @@
 // stream id and the resource check are set to the recorded ones. The first difference ends that
 // call's replay and is named; the other calls go on.
 //
-// It runs only where every step of the main thread is on the tape: a configuration whose main
-// thread steps in turns that take nothing (a reader's due, a deriver's pause) has steps a tape
-// cannot show, and none of those runs a method.
+// It runs only where every step of the main thread that matters to a call is on the tape. A step
+// that takes nothing shows by its hand-in: one made at a later tick than the step before's calls
+// is a step of its own, its client due (its lease's renew, a copy to send again). A step with
+// neither, a reader's due or a deriver's pause, shows nowhere, and no configuration that has one
+// runs a method.
 import { Run, type Handler, type Own, type Place } from '../server/run.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
 import type { Client, Resource } from '../client/src/client.ts'
@@ -554,15 +557,17 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     if (!ev.call) continue
     const rec = recs[k++]
     if (rec === undefined || rec.kind !== ev.kind || rec.input !== input) throw new Error(`server ${server} life ${life}: the line view's record ${k} is not event ${e}'s`)
-    if (ev.kind === TAKE && rec.line > 0 && st.phase !== 'turn') {
-      // A turn begins: the step before it, if it handed nothing in, ends at its last call.
-      if (st.phase !== 'idle') {
-        at = last
-        await macrotask()
-        finish(null)
-      }
-      await begin('turn')
+    // The step before, when it handed nothing in, ends at its last call: a turn begins, or this
+    // call is made at a later tick. A step's calls are all made at one tick, and a step with no
+    // take, whose client was due, has a hand-in alone.
+    const turns = ev.kind === TAKE && st.phase !== 'turn'
+    if (st.phase !== 'idle' && (turns || (ev.kind !== TAKE && now !== lastTick))) {
+      at = last
+      await macrotask()
+      finish(null)
+      st.phase = 'idle'
     }
+    if (turns) await begin('turn')
     at = last = { input, event: e }
     if (ev.kind === TAKE) {
       // A take that ends without kind 13 left nothing behind (SHAPES 10.3; since H4c): the turn's
