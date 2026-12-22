@@ -374,6 +374,14 @@ pub struct Stats {
     pub flow: [AtomicU64; 3],
 }
 
+/// The refusal a journal's stop halts the process with.
+fn stopped(stop: Stop) -> Refused {
+    match stop {
+        Stop::Full(r) | Stop::Held(r) => r,
+        Stop::Condemned(why) => Refused::dir_condemned(why),
+    }
+}
+
 /// Everything the loop holds but Node, which holds `Rc`s and so is made
 /// on the kernel thread itself.
 pub struct Kit {
@@ -687,8 +695,7 @@ impl Run {
                         self.durable(own);
                     }
                 }
-                Said::Stop(Stop::Full(r) | Stop::Held(r)) => self.halt(Halt::Refused(r)),
-                Said::Stop(Stop::Condemned(why)) => self.halt(Halt::Refused(Refused::dir_condemned(why))),
+                Said::Stop(stop) => self.halt(Halt::Refused(stopped(stop))),
             }
             self.line();
         }
@@ -1399,6 +1406,13 @@ impl Run {
     }
 
     fn halt(&mut self, h: Halt) {
+        // A queue found gone: the journal gives its stop to every thread
+        // before it ends, so a stop on the returns names the halt (spec/
+        // SHELL.md 2.15, HT4's review fixes, pick 9).
+        let h = match h {
+            Halt::Unnamed(why) => self.stop_said().map_or(Halt::Unnamed(why), Halt::Refused),
+            h => h,
+        };
         if !self.done {
             if let Some(g) = &self.k.group {
                 // Under `group` the first thread to halt halts them all
@@ -1417,6 +1431,17 @@ impl Run {
             }
             (self.k.halt)(h);
         }
+    }
+
+    /// A stop the journal gave, waiting on the returns: its refusal. The
+    /// marks before it are dropped, since the thread halts.
+    fn stop_said(&mut self) -> Option<Refused> {
+        while let Ok(Some(s)) = self.k.said.try_recv() {
+            if let Said::Stop(stop) = s {
+                return Some(stopped(stop));
+            }
+        }
+        None
     }
 
     /// Another kernel thread halted the process (pick 12): this one hands

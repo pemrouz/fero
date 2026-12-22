@@ -28,6 +28,13 @@
 //! it leads, 3 s of quiet, 15 silence periods: no link closes for silence
 //! and none is dialled again, since only Node's pings keep the link
 //! between servers 1 and 2. Off, nothing pings it and it falls silent.
+//!
+//! A row under `group` (2.15, HT4's review fixes, picks 7 and 9):
+//!
+//! `the_journal_s_stop_halts_every_kernel_thread`: a server of one under
+//! `group`, on a disk with room for no spare, as `server.rs`'s full-disk
+//! row: the journal's stop halts the process once, `disk-full` (71), and
+//! every kernel thread ends.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -53,6 +60,7 @@ pub const SERVER_ROWS: &[(&str, Row)] = &[
     ("a_long_step_on_the_kernel_thread_keeps_the_lease", a_long_step_on_the_kernel_thread_keeps_the_lease),
     ("a_kernel_fault_leaves_its_input_last_on_the_tape", a_kernel_fault_leaves_its_input_last_on_the_tape),
     ("a_quiet_cluster_loses_no_member_link", a_quiet_cluster_loses_no_member_link),
+    ("the_journal_s_stop_halts_every_kernel_thread", the_journal_s_stop_halts_every_kernel_thread),
 ];
 
 /// The writes the first life makes: about half a second of `Boot` step on
@@ -240,6 +248,61 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     check!(caught, "the second life restored what the first applied");
     let h = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
     check!(h.is_empty(), "the server stopped: {h:?}");
+    Ok(())
+}
+
+fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let halts: Halts = Arc::default();
+    let world = World::new();
+    let d = FaultDisk::new(who(41), &world);
+    let disk: Arc<dyn Disk> = Arc::clone(&d) as Arc<dyn Disk>;
+    let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
+    // The tape off: the room is the journal's.
+    let o = Opts {
+        threads: ::io::tape::Threads::Group,
+        journal: tiny,
+        tape_off: true,
+        ..opts(&dir, &hosts, disk, journal::Dials::SHELL.piece, &halts)
+    };
+    let s = Server::start(o).map_err(|e| e.to_string())?;
+    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    let mut room = Room::new(64 << 10);
+    check!(turn_until(&s, &mut room, 10_000, leads), "this server leads both groups");
+    check!(s.views().len() == 3, "{} kernel threads, not 3", s.views().len());
+    // From here no file may grow by more than a little: the spare cannot
+    // be made. The writes are of both groups.
+    d.room(64 << 10);
+    let mut l = load::Opts::new("shop", &hosts, "orders", 0x5eed);
+    l.window = 256;
+    l.rows = 64;
+    l.spread = true;
+    let stop = Arc::new(AtomicBool::new(false));
+    let sp = Arc::clone(&stop);
+    let writer = thread::spawn(move || Load::new(l).run(200_000, &sp, true).is_ok());
+    // A turn on a server whose kernel threads have ended panics.
+    let end = Instant::now() + Duration::from_secs(60);
+    while halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < end {
+        if s.wait_wake(Duration::from_millis(5)) {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+        }
+    }
+    stop.store(true, Ordering::Release);
+    // The writer waits for answers a halted server never gives: it is left
+    // to end with the test.
+    drop(writer);
+    let end = Instant::now() + Duration::from_secs(15);
+    while !s.ended() && Instant::now() < end {
+        thread::sleep(Duration::from_millis(5));
+    }
+    let ended = s.ended();
+    let seen = halts.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    drop(s);
+    check!(!seen.is_empty(), "the server never halted: the disk's room was not the limit");
+    check!(seen.len() == 1, "one halt for the process, not {}: {seen:?}", seen.len());
+    check!(seen[0].contains("disk-full") && seen[0].contains("71"), "halts: {seen:?}");
+    check!(ended, "a kernel thread went on after the journal's stop");
     Ok(())
 }
 
