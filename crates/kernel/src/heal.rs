@@ -299,6 +299,11 @@ pub struct Heal {
     moved: Option<u64>,
     /// Whether the last step left it at rest.
     rest: bool,
+    /// Whether this server's main thread is stalled, as its thread was
+    /// told (HEAL 2.8): a step that leads hands the group away.
+    away: bool,
+    /// Whether a transfer was given while `away`, since it was last told.
+    handed: bool,
 }
 
 impl Heal {
@@ -321,6 +326,8 @@ impl Heal {
             named: false,
             moved: None,
             rest: false,
+            away: false,
+            handed: false,
         }
     }
 
@@ -444,14 +451,16 @@ impl Heal {
     /// step that leads hands the group away. Kept across a gain; a heal
     /// starts healthy.
     pub fn stalled(&mut self, yes: bool) {
-        let _ = yes;
+        self.away = yes;
+        self.handed = false;
+        self.rest = false;
     }
 
     /// Whether a step gave a transfer for the watchdog since the verdict
     /// last changed (health: the groups handed away).
     #[must_use]
     pub fn handed(&self) -> bool {
-        false
+        self.handed
     }
 
     /// The step, every item read (HEAL 2.5, "The order of a step"): at
@@ -489,7 +498,7 @@ impl Heal {
                 }
                 return Some(out);
             }
-            if self.ask.is_some() || self.hint != 0 {
+            if self.ask.is_some() || self.hint != 0 || self.away {
                 if let Some(out) = self.transfer(f, &mut wait) {
                     return Some(out);
                 }
@@ -503,8 +512,9 @@ impl Heal {
                 return Some(out);
             }
         }
-        // An ask or a hint kept is waited on: time or an answer moves it.
-        if self.ask.is_some() || self.hint != 0 {
+        // An ask or a hint kept is waited on, and so is a group a stalled
+        // server still leads: time or an answer moves it.
+        if self.ask.is_some() || self.hint != 0 || self.away {
             wait = true;
         }
         self.rest = !wait;
@@ -863,6 +873,8 @@ impl Heal {
     /// given within `won` may still run. An ask that cannot be taken is
     /// dropped; one kept half of `won` is dropped too, since its asker
     /// gives its place up `won` after its grant, before it sent the ask.
+    /// While this server's main thread is stalled (HEAL 2.8), a hint or an
+    /// ask that cannot go yet does not hold the group: it is handed away.
     fn transfer(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let won = self.opts.won_ms;
         if self.ask.is_some_and(|(_, at)| f.now >= at.saturating_add(won / 2)) {
@@ -873,6 +885,45 @@ impl Heal {
             return None;
         }
         let preferred = f.home.preferred(f.own.group());
+        let out = match self.asked_for(f, preferred, wait) {
+            Some(out) => Some(out),
+            None if self.away => self.hand_away(f, preferred, wait),
+            None => None,
+        };
+        if out.is_some() && self.away {
+            self.handed = true;
+        }
+        out
+    }
+
+    /// The watchdog's hand-away (HEAL 2.8, `watchdog.1`): to the preferred
+    /// member if it is a voter and a target, else to the target voter with
+    /// the highest match, the lower peer id first among equals; with none,
+    /// the leader leads on and waits for an answer or time.
+    fn hand_away(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
+        let to = if voter(f, preferred) && self.target(f, preferred) {
+            Some(preferred)
+        } else {
+            let mut best: Option<(u64, u64)> = None;
+            for s in &self.seats {
+                let better = best.is_none_or(|(m, p)| s.matched > m || (s.matched == m && s.peer < p));
+                if better && voter(f, s.peer) && self.target(f, s.peer) {
+                    best = Some((s.matched, s.peer));
+                }
+            }
+            best.map(|(_, p)| p)
+        };
+        let Some(to) = to else {
+            *wait = true;
+            return None;
+        };
+        self.moved = Some(f.now);
+        Some(Out::Transfer { to, hand_back: false })
+    }
+
+    /// A lead hint's transfer, once the home table names its machine, else
+    /// a hand-back's (HEAL 2.6).
+    fn asked_for(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
         if self.hint != 0 {
             let h = self.hint;
             // `planner-hints.3`: the transfer waits until the home table

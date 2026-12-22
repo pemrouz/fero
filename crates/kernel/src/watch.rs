@@ -34,9 +34,8 @@
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
-//!
-//! This is its door: the types and the inputs, each giving nothing yet.
-//! The rows (`tests/watches/`) come first; the code comes next.
+
+use rule::rule;
 
 /// A time that never comes: a main thread that is not needed has no wait
 /// to run out.
@@ -80,42 +79,60 @@ impl Watch {
     /// A line call's record (kind 24): its number `call` (SHAPES 10.1) at
     /// `now`. A take answers: it ends the wait, and a stalled main thread
     /// is healthy again, which it gives. Any other call moves nothing.
+    #[inline]
     pub fn called(&mut self, call: u8, now: u64) -> Option<Verdict> {
-        let _ = (call, now);
+        if call != TAKE {
+            return None;
+        }
+        self.took = Some(now);
+        self.due = NEVER;
+        if self.stalled {
+            self.stalled = false;
+            return Some(Verdict::Healthy);
+        }
         None
     }
 
     /// A wait at `now`: a call, an app-rule write or notices are there for
     /// the main thread to take. The first since the last take starts W;
     /// the rest move nothing.
+    #[inline]
     pub fn woke(&mut self, now: u64) {
-        let _ = now;
+        if self.due == NEVER && !self.stalled {
+            self.due = now.saturating_add(self.wait_ms);
+        }
     }
 
     /// The front's tick at `now`: stalled, once the wait has run out with
     /// no take. A healthy main thread's tick is one compare.
+    #[inline]
     pub fn tick(&mut self, now: u64) -> Option<Verdict> {
-        let _ = now;
-        None
+        if now < self.due {
+            return None;
+        }
+        self.due = NEVER;
+        self.stalled = true;
+        Some(Verdict::Stalled)
     }
 
     /// Whether the last verdict said stalled.
+    #[inline]
     #[must_use]
     pub fn stalled(&self) -> bool {
-        false
+        self.stalled
     }
 
     /// When the main thread last took (health); none before its first.
     #[must_use]
     pub fn took(&self) -> Option<u64> {
-        None
+        self.took
     }
 
     /// When the wait runs out, the front's next look; [`NEVER`] while
     /// nothing waits, and while stalled, which only a take ends.
     #[must_use]
     pub fn due(&self) -> u64 {
-        NEVER
+        self.due
     }
 
     /// W, in milliseconds.
@@ -142,44 +159,59 @@ impl Told {
     /// Form 20: the front's verdict `v`. Whether it changed what this
     /// thread was told; at a change Node tells each copy's `Heal`.
     pub fn told(&mut self, v: Verdict) -> bool {
-        let _ = v;
-        false
+        let stalled = v == Verdict::Stalled;
+        let changed = stalled != self.stalled;
+        self.stalled = stalled;
+        changed
     }
 
     /// Whether this thread was told stalled, the verdict as it is: what
     /// Node gives `PullFacts::stalled` and `Pull::takes`, whose own markers
     /// read it (`watchdog.2`).
+    #[inline]
     #[must_use]
     pub fn stalled(&self) -> bool {
-        false
+        self.stalled
     }
 
     /// `watchdog.2`: whether a copy this thread follows may stand. Node
     /// ticks it with Raft's `tick` if so, else with `tick_quiesced`.
+    #[inline]
     #[must_use]
     pub fn stands(&self) -> bool {
-        true
+        // `watchdog.2`: a stalled server stands for no group. Off, its
+        // copies stand as a healthy server's do.
+        !rule!("watchdog.2", self.stalled, off = false)
     }
 
     /// `watchdog.1`: whether each group a copy of this thread leads is
     /// handed away, what Node gives `Heal::stalled`.
+    #[inline]
     #[must_use]
     pub fn hands_away(&self) -> bool {
-        false
+        // `watchdog.1`: a stalled server hands away each group it leads.
+        // Off, it leads on.
+        rule!("watchdog.1", self.stalled, off = false)
     }
 
     /// `watchdog.3`: `APPENDED`'s bit 5 on each answer this thread's
     /// copies send, as `wire::raft_heal::put_appended` takes it.
+    #[inline]
     #[must_use]
     pub fn unhealthy(&self) -> bool {
-        false
+        // `watchdog.3`: its answers say its main thread is stalled. Off,
+        // they say healthy.
+        rule!("watchdog.3", self.stalled, off = false)
     }
 
     /// `error-shape.4`, the kernel's half: whether a call or an app-rule
     /// write that Node would hand up to the main thread is answered `busy`
     /// (SHAPES 11.7, code 75) in place of being held.
+    #[inline]
     #[must_use]
     pub fn busy(&self) -> bool {
-        false
+        // `error-shape.4`: a call or an app-rule write is answered `busy`
+        // while the main thread is stalled. Off, it is handed up to wait.
+        rule!("error-shape.4", self.stalled, off = false)
     }
 }

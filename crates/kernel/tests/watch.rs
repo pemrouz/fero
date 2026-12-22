@@ -14,7 +14,6 @@ fn red(rows: &[(&str, watches::Row)]) -> Vec<String> {
 }
 
 #[test]
-#[ignore = "the rows come before the code: on the door they are red"]
 fn every_row_is_green() {
     let red = red(watches::rows::ROWS);
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
