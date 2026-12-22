@@ -519,7 +519,9 @@ impl Links {
     fn tell_by(&self, ctl: impl Fn() -> Ctl, until: u64) -> Option<Vec<Vec<Arrived>>> {
         let (tx, rx) = mpsc::channel();
         for (t, c) in self.ctls.iter().enumerate() {
-            c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() }).ok()?;
+            // A thread that has ended drops its word, and with it its end
+            // of `rx`: the others are told and waited for, then none.
+            let _ = c.send(Told { ctl: ctl(), back: tx.clone(), hub: thread::current() });
             let _ = self.wakers[t].wake();
         }
         drop(tx);
@@ -1321,6 +1323,9 @@ impl Worker {
                             }
                             self.route(link, c, frame, parts, 0);
                             if c.waiting.is_some() {
+                                // Frames behind it may be here already, so
+                                // the link is read again after the wait.
+                                c.readable = true;
                                 break;
                             }
                         }

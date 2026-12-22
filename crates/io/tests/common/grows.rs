@@ -114,6 +114,9 @@
 //!   wait for group 1's; each thread's tape holds its part of every frame.
 //! - `a_call_behind_a_sub_used_again_keeps_its_link` (pick 7 (c)): a frame
 //!   of a `SUB` that waits and a call: the link stays up.
+//! - `a_frame_behind_two_that_wait_is_read` (pick 8 (c)): three frames in
+//!   one read, two that each wait at a `SUB` and a write: the write is
+//!   done though no more bytes come.
 //! - `a_closed_resource_leaves_each_thread_s_table` (item 5 (a)): `orders`
 //!   closed and opened again 20 times; each thread's table holds its own
 //!   resource at most.
@@ -216,6 +219,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
         a_link_one_thread_closes_hands_out_what_waits_for_another,
     ),
     ("a_call_behind_a_sub_used_again_keeps_its_link", a_call_behind_a_sub_used_again_keeps_its_link),
+    ("a_frame_behind_two_that_wait_is_read", a_frame_behind_two_that_wait_is_read),
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
     ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
     ("a_root_call_s_end_follows_the_front_s_order", a_root_call_s_end_follows_the_front_s_order),
@@ -1798,6 +1802,37 @@ fn a_call_behind_a_sub_used_again_keeps_its_link() -> Result<(), String> {
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     check!(up && answered && ended.is_none(), "the link ended: {ended:?}; the new sub's picture {up}");
+    Ok(())
+}
+
+/// Red before pick 8 (c): the read that met the second wait had found the
+/// socket empty, so the third frame stayed uncut.
+fn a_frame_behind_two_that_wait_is_read() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let mut m = Vec::new();
+    put_sub(&mut m, 5, 0);
+    c.send(&sealed(&m));
+    let pictured = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5);
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c)), "the sub's picture");
+    // Sub 5 moves to group 1 and back, a frame each, then a write.
+    let mut all = Vec::new();
+    for g in [1, 0] {
+        let mut m = Vec::new();
+        put_sub(&mut m, 5, g);
+        all.extend_from_slice(&sealed(&m));
+    }
+    let mut m = Vec::new();
+    write(&mut m, 9, 1, 0);
+    all.extend_from_slice(&sealed(&m));
+    c.send(&all);
+    let done = turn_all(&[&s], &mut room, 5_000, || c.codes(9) == [DONE]);
+    let ended = c.ended();
+    check!(s.stop(), "a clean stop");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    check!(done, "the frame behind two that wait is not answered in 5 s; the link's end: {ended:?}");
     Ok(())
 }
 
