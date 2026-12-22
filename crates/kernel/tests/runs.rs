@@ -1,21 +1,25 @@
 //! The apply's run (spec/SURFACE.md 5.14), through the door: a run of
 //! field sets one text step deep on one row in one entry, a merge's shape,
 //! is folded in one pass while nothing listens, and gives every row,
-//! version, notice, saved copy, read-again item and log-end fact that the
-//! fold of each record in turn gives.
+//! version, notice, saved copy, read-again item, log-end fact and bytes
+//! flag that the fold of each record in turn gives.
 //!
 //! - P1: seeded differentials against a plain model that folds each record
 //!   alone with `wire`'s `set_at` and `remove_at`, as the apply did before
-//!   the step, and works out each notice: entries made as bytes, applied by
-//!   a follower; and entries the judge made from asks, applied by the
-//!   leader from its tail rows and by a follower from their bytes. A
-//!   listener comes and goes between takes. What each record notes beside
-//!   its row, its slot's sequence, its stream's mark and its kept answer,
-//!   is held to a twin copy that always listens, so folds each record
-//!   alone. With the tally, each copy is seen to fold runs in one pass:
-//!   the leader those of a batch a merge was judged into, a follower
-//!   those of an entry with two records in a row on one key.
-//! - P2: named cases the draw meets seldom.
+//!   the step, and works out each notice and whether bytes may sit in each
+//!   row (`Place::bytes_applied`, which the judge's `shape-rule.3` reads):
+//!   entries made as bytes, applied by a follower; and entries the judge
+//!   made from asks, applied by the leader from its tail rows and by a
+//!   follower from their bytes. A listener comes and goes between takes.
+//!   What each record notes beside its row, its slot's sequence, its
+//!   stream's mark and its kept answer, is held to a twin copy that always
+//!   listens, so folds each record alone. With the tally, each copy is
+//!   seen to fold runs in one pass: the leader those of a batch a merge
+//!   was judged into, a follower those of an entry with two records in a
+//!   row on one key.
+//! - P2: named cases the draw meets seldom, and a follower that gains after
+//!   a run whose later sets wrote bytes, its judge refusing a write below
+//!   them `bad-shape`.
 
 extern crate alloc;
 
@@ -111,10 +115,14 @@ struct Took {
 type Kept = (u32, Version, Option<Vec<u8>>);
 
 /// The plain model: each record folded alone, as the apply did before the
-/// step, with the notices it makes, and the rows as of the last take.
+/// step, with the notices it makes, each row's bytes flag, and the rows as
+/// of the last take.
 #[derive(Default)]
 struct Model {
     rows: BTreeMap<Vec<u8>, Kept>,
+    /// Whether bytes may sit in each row as applied, by key
+    /// (`Place::bytes_applied`, which the judge's `shape-rule.3` reads).
+    bytes: BTreeMap<Vec<u8>, bool>,
     made: u32,
     taken: BTreeMap<Vec<u8>, Kept>,
     window: Vec<Noted>,
@@ -125,8 +133,16 @@ struct Model {
 }
 
 impl Model {
-    /// Applies one record at version `v`, and works out its notice.
-    fn apply(&mut self, rec: &Rec, v: Version) {
+    /// Applies each record of an entry's bytes `data`, in turn.
+    fn entry(&mut self, data: &[u8]) {
+        for (rec, v, holds) in changes(data) {
+            self.apply(&rec, v, holds);
+        }
+    }
+
+    /// Applies one record at version `v`, whose value holds bytes if
+    /// `holds`, and works out its notice.
+    fn apply(&mut self, rec: &Rec, v: Version, holds: bool) {
         let whole = rec.path.is_empty();
         let ty = if rec.value.is_some() { Type::Update } else { Type::Remove };
         let (row, old) = match self.rows.get(&rec.key) {
@@ -137,6 +153,11 @@ impl Model {
             }
             None => return,
         };
+        // A row with a place: a whole set's or a whole remove's bytes say
+        // alone whether bytes may sit in it, and a field record's add to
+        // what was, whatever its edit does, even refused or on a row gone.
+        let was = self.bytes.get(&rec.key).is_some_and(|&b| b);
+        self.bytes.insert(rec.key.clone(), if whole { holds } else { holds || was });
         let (new, same) = match (&old, &rec.value) {
             (old, Some(value)) if whole => {
                 // As `data` 5's lane reads a whole set: only a value held by
@@ -316,9 +337,9 @@ fn entry(base: u64, recs: &[Rec]) -> Vec<u8> {
     out
 }
 
-/// The changes of an entry's bytes, each with its version, as the model
-/// folds them.
-fn changes(data: &[u8]) -> Vec<(Rec, Version)> {
+/// The changes of an entry's bytes, each with its version and whether its
+/// value holds bytes, as the model folds them.
+fn changes(data: &[u8]) -> Vec<(Rec, Version, bool)> {
     let mut keys = Keys::new();
     let batch = read(data, &mut keys).unwrap();
     let mut out = Vec::new();
@@ -332,16 +353,21 @@ fn changes(data: &[u8]) -> Vec<(Rec, Version)> {
             })
             .collect();
         let r = Rec { key: change.rows().bytes().to_vec(), path, value: change.value().map(<[u8]>::to_vec) };
-        out.push((r, v(rec.seq)));
+        out.push((r, v(rec.seq), change.holds(wire::value::BYTES)));
     }
     out
 }
 
 /// The model and each copy agree: what each copy holds applied and at its
-/// log end, and its reads as of the last take.
+/// log end, whether bytes may sit in each row as applied, and its reads as
+/// of the last take.
 fn agree(at: &str, m: &Model, copies: &[(&str, &Copy, bool)]) {
     for &(name, copy, follower) in copies {
         assert_eq!(copy.here(), m.here(), "{at}: the {name}'s rows as applied");
+        for (k, &(row, ..)) in &m.rows {
+            let want = m.bytes.get(k).is_some_and(|&b| b);
+            assert_eq!(copy.c.place(row).bytes_applied(), want, "{at}: the {name}'s bytes flag of row {row}");
+        }
         if follower {
             assert_eq!(copy.ends(), m.ends(), "{at}: the {name}'s log end");
         }
@@ -519,9 +545,7 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
                     index += 1;
                     next += u64::try_from(recs.len()).unwrap();
                     let (before, rows) = (m.window.len(), m.rows.clone());
-                    for (rec, v) in changes(&data) {
-                        m.apply(&rec, v);
-                    }
+                    m.entry(&data);
                     past127 += crossed(&rows, &m.rows, 128);
                     past16383 += crossed(&rows, &m.rows, 16_384);
                     let made = copy.apply(index, &data);
@@ -715,9 +739,7 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
                     }
                     let before = m.window.len();
                     if let Some((data, made, followed)) = l.through() {
-                        for (rec, v) in changes(&data) {
-                            m.apply(&rec, v);
-                        }
+                        m.entry(&data);
                         let want = usize::try_from(made).unwrap();
                         assert_eq!(want, m.window.len() - before, "{at}: the leader's notices made");
                         assert_eq!(followed, made, "{at}: the follower's notices made");
@@ -763,9 +785,7 @@ fn p2_a_merge_and_the_records_after_it_in_one_entry() {
         l.ask(0, &Do::Plain(vec![], Some(first)));
         l.ask(1, &Do::Plain(vec![], Some(obj(&[("a", 1)]))));
         let (data, ..) = l.through().unwrap();
-        for (rec, v) in changes(&data) {
-            m.apply(&rec, v);
-        }
+        m.entry(&data);
         let want = m.take();
         assert_eq!(l.lead.take(), want, "the leader's first take");
         assert_eq!(l.follow.take(), want, "the follower's first take");
@@ -781,9 +801,7 @@ fn p2_a_merge_and_the_records_after_it_in_one_entry() {
         l.ask(0, &Do::Plain(vec![], Some(obj(&[("w", 0)]))));
         let (data, made, followed) = l.through().unwrap();
         let before = m.window.len();
-        for (rec, v) in changes(&data) {
-            m.apply(&rec, v);
-        }
+        m.entry(&data);
         assert_eq!((made, followed), (13, 13));
         assert_eq!(m.window.len() - before, 13);
         let at = format!("listening {listen}");
@@ -818,9 +836,7 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
         index += 1;
         next += u64::try_from(recs.len()).unwrap();
         let before = m.window.len();
-        for (rec, v) in changes(&data) {
-            m.apply(&rec, v);
-        }
+        m.entry(&data);
         let made = copy.apply(index, &data);
         assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before);
         agree("p2", m, &[("follower", copy, true)]);
@@ -872,4 +888,58 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     copy.listen(true);
     m.listen(true);
     assert_eq!(copy.take(), m.take());
+}
+
+/// P2, what a run's bytes flag is for: a follower applies from bytes runs
+/// whose later sets write bytes into a field, while nothing listens (so it
+/// folds them in one pass) and while something listens (so it folds each
+/// record alone). Then it gains, and its judge reads the flag for
+/// `shape-rule.3`: a write below a field that holds bytes, by a name that
+/// is not an index or `length`, is refused `bad-shape` the same either
+/// way, and one below a field that holds an object is taken.
+#[test]
+fn p2_a_run_s_bytes_as_the_judge_reads_them() {
+    let mut answers = Vec::new();
+    for listen in [false, true] {
+        let mut copy = Copy::new();
+        if listen {
+            copy.listen(true);
+            copy.take();
+        }
+        let row = Value::Object(vec![("a".into(), Value::Int(1))]);
+        copy.apply(1, &entry(1, &[set(0, &[], &row), set(1, &[], &row)]));
+        // On row a the run's second set writes bytes, on row b its first.
+        let recs = [
+            set(0, &["a"], &Value::Int(2)),
+            set(0, &["b"], &Value::Bytes(vec![1, 2])),
+            set(0, &["c"], &Value::Object(vec![])),
+            set(1, &["b"], &Value::Bytes(vec![1])),
+            set(1, &["c"], &Value::Object(vec![])),
+        ];
+        copy.apply(2, &entry(3, &recs));
+        copy.g.step(&mut copy.c, Input::Gained { term: 2, tail: &[] }, &mut copy.fx);
+        let mut keys = Keys::new();
+        let mut said = Vec::new();
+        for (number, (k, name)) in (1..).zip([(0, "b"), (0, "c"), (1, "b"), (1, "c")]) {
+            let mut w = Vec::new();
+            let rows = [Step::Text("p"), Step::Text(ROWS[k])];
+            let path = [Step::Text(name), Step::Text("y")];
+            put_ask_write(&mut w, Type::Update, &rows, &path, None, Some(&enc(&Value::Int(1))), Guard::None);
+            let w = Reader::new(&w).ask_write(&mut keys).unwrap();
+            // A stream of its own, past the entries' marks, so its refusal
+            // waits on no record taken before it.
+            let parts =
+                AskParts { stream: 8 + number, number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
+            let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts };
+            copy.g.step(&mut copy.c, Input::Asks(&[ask]), &mut copy.fx);
+            // Its answer, at once or waiting on the record taken before it.
+            let mut code = copy.fx.answers.iter().find(|a| a.reply.ask == number).map(|a| a.code);
+            copy.g.waiting(&mut |a| code = code.or((a.reply.ask == number).then_some(a.code)));
+            said.push(code);
+        }
+        let bad = Some(kernel::judge::BAD_SHAPE);
+        assert_eq!(said, [bad, Some(0), bad, Some(0)], "listening {listen}: below b refused, below c taken");
+        answers.push(said);
+    }
+    assert_eq!(answers[0], answers[1], "folded in one pass as each record alone");
 }
