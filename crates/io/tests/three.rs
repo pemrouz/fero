@@ -341,14 +341,14 @@ fn field(line: &str, name: &str) -> Option<u64> {
 }
 
 /// HT4's switch on `bare` (spec/SHELL.md 2.15, as built at HT4, pick 1):
-/// `FERO_BARE_THREADS` picks where the groups run, `group` when unset,
-/// and any other value is refused before the server starts. Under
-/// `group` a `node-1-<k>` record a kernel thread says `threads=group`,
-/// and the meter prints a line a kernel thread, each naming its thread
-/// and group, with its `records=`; the journal's counts and the applied
-/// indexes are on the front's (thread 0's) alone, and the groups'
-/// records are on their own threads. Under `one` there is one record and
-/// one line, with no `thread=`.
+/// `FERO_BARE_THREADS` picks where the groups run, `shared` when unset
+/// (spec/SHARED.md pick 32), and any other value is refused before the
+/// server starts. Under `shared` and `group` a `node-1-<k>` record a
+/// kernel thread says which, and the meter prints a line a kernel thread,
+/// each naming its thread and group, with its `records=`; the journal's
+/// counts and the applied indexes are on the front's (thread 0's) alone,
+/// and the groups' records are on their own threads. Under `one` there is
+/// one record and one line, with no `thread=`.
 #[test]
 fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
     let hosts = ports(1);
@@ -357,7 +357,7 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
     let status = bad.child.wait().unwrap();
     assert_eq!(status.code(), Some(2), "another value is refused");
     assert!(until(|| bad.errs().iter().any(|l| l.contains("FERO_BARE_THREADS"))), "{:?}", bad.errs());
-    for (threads, lines) in [(None, 3), (Some("one"), 1)] {
+    for (threads, lines) in [(None, 3), (Some("group"), 3), (Some("one"), 1)] {
         let hosts = ports(1);
         let dir = Scratch::new();
         let mut env = vec![("FERO_BARE_METER", "1")];
@@ -404,7 +404,7 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
             assert!(m[1].contains(":0 ") && m[2].contains(":1 "), "{m:?}");
             assert_eq!(names, ["node-1-0", "node-1-1", "node-1-2"]);
         }
-        let want = format!(" threads={} ", threads.unwrap_or("group"));
+        let want = format!(" threads={} ", threads.unwrap_or("shared"));
         for (name, path) in &nodes {
             let text = std::fs::read_to_string(path).unwrap();
             assert!(text.lines().next().is_some_and(|f| f.contains(&want)), "{name}: {text}");

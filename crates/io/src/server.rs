@@ -116,7 +116,7 @@ pub struct Opts {
     pub meter: Option<Arc<Meter>>,
     /// Where the groups run (spec/SHELL.md 2.15, as built at HT4, pick 1):
     /// `one` kernel thread, or a kernel thread a group beside the front, or
-    /// (spec/SHARED.md, an experiment) at most T that the groups share.
+    /// at most T that the groups share (spec/SHARED.md).
     pub threads: Threads,
 }
 

@@ -536,9 +536,9 @@ pub struct Made {
 }
 
 /// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
-/// kernel thread, or a kernel thread a group beside the front thread, or
-/// (spec/SHARED.md, an experiment) a fixed number of kernel threads that
-/// the groups share, beside the front.
+/// kernel thread, or a kernel thread a group beside the front thread, or a
+/// fixed number of kernel threads that the groups share, beside the front
+/// (spec/SHARED.md).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threads {
     /// Every group on one kernel thread, thread 0.
@@ -557,6 +557,18 @@ impl Threads {
     #[must_use]
     pub fn shared() -> Threads {
         Threads::Shared(thread::available_parallelism().map_or(2, |n| n.get() as u64).max(2))
+    }
+
+    /// The setting a word names, `shared` with as many threads as
+    /// [`Threads::shared`] says.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Threads> {
+        match word {
+            "one" => Some(Threads::One),
+            "group" => Some(Threads::Group),
+            "shared" => Some(Threads::shared()),
+            _ => None,
+        }
     }
 
     /// The setting's word: `one`, `group` or `shared`.

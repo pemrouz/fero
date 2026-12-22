@@ -79,7 +79,7 @@ export interface Cut { readonly group: number, readonly index: number, readonly 
 /**
  * How a server's groups sit on its kernel threads (spec/SHELL.md 2.15, as built at HT3), by the
  * module's number: `one`, every group on one Node; `group`, a Node a group and the front; `shared2`
- * to `shared4`, that many Nodes the groups share and the front (spec/SHARED.md, an experiment).
+ * to `shared4`, that many Nodes the groups share and the front (spec/SHARED.md).
  */
 export const THREADS = ['one', 'group', 'shared2', 'shared3', 'shared4'] as const
 export type Threads = typeof THREADS[number]

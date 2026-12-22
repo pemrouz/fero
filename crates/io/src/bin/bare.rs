@@ -81,11 +81,12 @@
 //! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
 //! `Ready` hands out; any other name or value stops it with status 2;
 //! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15, as built at
-//! HT4, pick 1; spec/SHARED.md pick 24), where the groups run, `group`
-//! when unset: a kernel thread a group beside the front, every group on
-//! one, or at most `FERO_BARE_CORES=<T>` threads that the groups share
-//! beside the front, one a processor this process may use when unset; any
-//! other value, a T under 2 or a T without `shared` stops it with status 2.
+//! HT4, pick 1; spec/SHARED.md picks 24 and 32), where the groups run,
+//! `shared` when unset: every group on one kernel thread, a thread a group
+//! beside the front, or at most `FERO_BARE_CORES=<T>` threads that the
+//! groups share beside the front, one a processor this process may use
+//! when unset; any other value, a T under 2, or a T with `one` or `group`
+//! stops it with status 2.
 //! `FERO_BARE_MORE=<name>[,<name>...]` opens those resources too, after
 //! the first, in that order, under any setting.
 //! Under `group` and `shared` it prints `seats <number> <k> <k>` once a
@@ -232,9 +233,9 @@ mod linux {
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
         let meter = switch("FERO_BARE_METER").is_some().then(|| Arc::new(Meter::default()));
         let threads = match switch("FERO_BARE_THREADS").as_deref() {
-            None | Some("group") => tape::Threads::Group,
+            None | Some("shared") => tape::Threads::shared(),
+            Some("group") => tape::Threads::Group,
             Some("one") => tape::Threads::One,
-            Some("shared") => tape::Threads::shared(),
             Some(v) => {
                 let _ = writeln!(io::stderr(), "bare: FERO_BARE_THREADS is `one`, `group` or `shared`, not `{v}`");
                 std::process::exit(2)
@@ -250,7 +251,10 @@ mod linux {
                 }
             },
             (Some(_), _) => {
-                let _ = writeln!(io::stderr(), "bare: FERO_BARE_CORES is for FERO_BARE_THREADS=shared alone");
+                let _ = writeln!(
+                    io::stderr(),
+                    "bare: FERO_BARE_CORES is for shared threads, not FERO_BARE_THREADS=one or group"
+                );
                 std::process::exit(2)
             }
         };

@@ -24,12 +24,12 @@
 //! a group at the first open of its resource in the life, kept for the
 //! life. Under `shared` (spec/SHARED.md) an open makes threads until there
 //! are T, and from then on its groups go to those. `kernel::hub::Seats`
-//! alone says where a group runs, under both. A new thread is
-//! told to each link thread, whose answers (each link up with its `HELLO`,
-//! each member link's last `PING` frame) go first on its line queue, to
-//! the journal, the reader, the tape writer and the lapses' relay
-//! (`lapse.rs`). An open's hand-offs are queued under the relay's lock,
-//! with form 4's lists read in the same hold.
+//! alone says where a group runs, under both. A new thread is told to each
+//! link thread, whose answers (each link up with its `HELLO`, each member
+//! link's last `PING` frame) go first on its line queue, to the journal,
+//! the reader, the tape writer and the lapses' relay (`lapse.rs`). An
+//! open's hand-offs are queued under the relay's lock, with form 4's lists
+//! read in the same hold.
 //!
 //! **A fault here** (a take too small for its item, operands that do not
 //! read) is a kernel fault, as under `one`: it is caught, every kernel
