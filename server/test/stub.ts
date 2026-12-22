@@ -35,6 +35,8 @@ export interface Hand {
   link: number
   ask: number
   outcome: { kind: 'goes' } | { kind: 'ended', value: unknown } | { kind: 'refused', code: number, reason: unknown }
+  /** Field 3's bit 7: its changes taken whole, all or none (spec/SURFACE.md 5.8 pick 7). */
+  whole: boolean
   changes: { number: number, write: AskWrite }[]
 }
 
@@ -45,20 +47,29 @@ export const readHand = (b: Uint8Array): Hand => {
   const group = r.u16()
   const link = r.u32()
   const ask = r.varint()
-  const o = r.u8()
+  const byte = r.u8()
+  // Bit 7: taken whole, never on group "none", all 18 bytes of field 1 zero (SHAPES 10.2).
+  const whole = (byte & 0x80) !== 0
+  if (whole && group === 0 && resource.every((x) => x === 0)) throw new Error('a hand-in taken whole on group "none"')
+  const o = byte & 0x7f
   const outcome: Hand['outcome'] = o === 0 ? { kind: 'goes' }
     : o === 1 ? { kind: 'ended', value: readValue(r) }
     : o === 2 ? { kind: 'refused', code: r.u8(), reason: readValue(r) }
     : (() => { throw new Error(`a hand-in of outcome ${o}`) })()
+  // Field 7: a whole hand-in's checks, 0 until A9 draws their kinds.
+  if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
   const count = r.varint()
   const changes: Hand['changes'] = []
   for (let k = 0; k < count; k++) {
     const number = r.varint()
     if (number <= (changes[changes.length - 1]?.number ?? 0)) throw new Error(`a change numbered ${number}`)
-    changes.push({ number, write: readAskWrite(r) })
+    const write = readAskWrite(r)
+    // A handler's room write is an own ask: wire's hand-in reader refuses one (BadRoom).
+    if (write.room === true) throw new Error('a hand-in\'s change that is a room write (BadRoom)')
+    changes.push({ number, write })
   }
   if (!r.done()) throw new Error('bytes after a hand-in\'s last change')
-  return { resource, group, link, ask, outcome, changes }
+  return { resource, group, link, ask, outcome, whole, changes }
 }
 
 /** A call 1's entries, read strictly as Node reads them: each a local link, then a whole message or a hand-in. */

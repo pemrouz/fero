@@ -788,3 +788,35 @@ Consequences:
 - The step goes into the lockstep model, with its planted mistakes, before its code (SURFACE 5.2). The hold of a partition is the app rules' hold, widened.
 - A hand-in gains a form taken whole or not at all, with its list of checks; a batch to one partition uses it with an empty list. Its bytes are drawn in SHAPES at steps A2 and A9. No byte slice 1 fixed moves.
 - Slice 4 grows by about 2,500 lines *(a guess)*. No bar moves.
+
+## V5-70 — The `equals` guard costs at most 5 times a strict read of the same value (2026-12-22; the owner's answer on a decision card, the tighter option)
+
+Context: the `equals` guard (`field-guards.1`, slice 4) compares a field's log-end value deeply with `wire::value::equals`. Its bar was open since step B3's review (crates/kernel/DESIGN.md 7.2): `wire`'s loose test held it under 50 times the strict read on flat objects, the bench read 1.9 to 5.6 times on objects of 17 to 10,000 keys out of order *(measured, provisional)*, and a deep row with its keys out of step at every level was bounded by nothing. No rule of the design derives a bar, so it was the owner's (V5-40). A2 left the guard out of the judge until it was set (spec/SURFACE.md 5.6, hold 1; 7.3 item 9). The card offered 10 times (recommended), 5 times, or no bar.
+
+Decision:
+1. **The bar is 5.** `equals` on two values takes at most 5 times the strict read of one of them: on flat objects of 17 to 10,000 keys in reverse order, and on a row nested deep with its keys out of step at every level, up to the 60 levels a value may have. The reading is the median of the rounds' ratios, the two timed in turn, as the bench reads it today. Provisional on the cloud box (V5-41); judged on the quiet machine.
+2. **Speed work comes first.** The widest flat row and the deep rows miss 5 today, so the guard's step makes `equals` faster before the guard runs in the judge, and a test pins the walks a deep row costs.
+3. **Speed is part of every step.** Each later step of slice 4 times or counts what it builds against its base, looks for speed in it, and records the before and after readings, as part of the step and not after it. No bar moves by this item.
+
+REJECTED: 10 times, which today's readings meet and which would have let the guard run at once; and no bar, which would report a slow case and never stop a build. The owner chose the tighter bar and asked for the speed work.
+
+Consequences:
+- Closes the kernel page's open point on what `equals` costs (crates/kernel/DESIGN.md 7.2) and spec/SURFACE.md 7.3 item 9. The guard is built at slice 4's step A2, its last part, with the bar written into its frame before its first timed run.
+- `wire`'s loose test (under 50 times) stays as a test that runs on every box; the bar of 5 is a timed reading, read where the bench reads `equals` today.
+- No rule, budget or byte moves.
+
+## V5-71 — Groups share a fixed number of kernel threads (2026-12-22; the owner's answer on a decision card, after a measured comparison)
+
+Context: V5-67 gave each group its own kernel thread, built as step HT (spec/SHELL.md 2.15) through HT4. A review of the core named a second shape: a fixed number of kernel threads, T, which a process's groups share, each group pinned to one for the life. The owner asked for both to be built and compared. The second was built beside the first on the same code ([spec/SHARED.md](../spec/SHARED.md)), and the two were read side by side on the cloud box by rows and a rule fixed before the first run ([perf/threads/FRAME.md](../perf/threads/FRAME.md), [RESULTS.md](../perf/threads/RESULTS.md); provisional, V5-41). The rule gave no winner: of the rows read, shared won 5 and a thread a group 4, where a lead of 2 was asked. A thread a group could not open SC-10's 2,000 groups in a process in 120 s on any try, since each idle thread's tick costs about 0.33 % of a processor; shared threads read 30 % more writes at 16 busy resources, with a worst p99 of 15 ms against 277 ms. Shared threads lose where one resource is heavy: a light resource's p99 went from 4.5 to 45 ms beside a restore of a million rows, and a thread held still for 2 s stopped 8 resources of 16, against 1.
+
+Decision:
+1. **Shared kernel threads are the server's shape.** A server runs T kernel threads that hold groups, T the processors the process may use (at least 2, a dial may set another), and a front thread; a group is pinned to a thread for the life, and a resource's two groups are never on one thread (SHARED.md 2). Everything else of V5-67's design stands: the front thread, the routing table, the hub, the hand-offs (tape kind 23), a tape a thread, the journal thread's chain numbers.
+2. **A thread a group and one thread stay as settings** of the same binary (`FERO_BARE_THREADS=group|one`), for tests, readings and the world's kept lines.
+3. V5-67's second answer, the link-thread dial read again at the laptop's next sitting, stands.
+
+REJECTED: a thread a group as the default (V5-67 item 1 as built). It keeps one heavy resource from slowing its neighbours, but it needs quiet groups to park before a process can hold many groups, and it falls behind with many busy resources.
+
+Consequences:
+- Replaces V5-67 item 1's shape; step HT's remaining sub-steps (the live server and the addon, the recorder's tools, the end) run on shared threads by default. PERF-09 is read again on the laptop after them, as V5-67 asked.
+- HEAL 7.3 item 17 (many groups in one process) closes with this. Shared threads' open points are written in SHARED.md 8 (a light resource beside a heavy restore; one held thread stopping a whole server, which slice 2's watchdog closes) and in RESULTS.md: slots that move, snapshot and repair pieces taking turns, whether a group may ever move between threads, and many projects in one process.
+- No rule, budget, bar or byte shape moves. `bare` runs shared threads when nothing is said; the test world keeps `group` until its kept lines are made again in a step of its own.

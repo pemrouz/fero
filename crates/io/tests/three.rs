@@ -344,11 +344,11 @@ fn field(line: &str, name: &str) -> Option<u64> {
 /// `FERO_BARE_THREADS` picks where the groups run, `shared` when unset
 /// (spec/SHARED.md pick 32), and any other value is refused before the
 /// server starts. Under `shared` and `group` a `node-1-<k>` record a
-/// kernel thread says which, and the meter prints a line a kernel thread, each naming its thread
-/// and group, with its `records=`; the journal's counts and the applied
-/// indexes are on the front's (thread 0's) alone, and the groups'
-/// records are on their own threads. Under `one` there is one record and
-/// one line, with no `thread=`.
+/// kernel thread says which, and the meter prints a line a kernel thread,
+/// each naming its thread and group, with its `records=`; the journal's
+/// counts and the applied indexes are on the front's (thread 0's) alone,
+/// and the groups' records are on their own threads. Under `one` there is
+/// one record and one line, with no `thread=`.
 #[test]
 fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
     let hosts = ports(1);

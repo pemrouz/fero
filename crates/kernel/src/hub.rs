@@ -30,7 +30,7 @@
 //! - [`Seats`]: which thread each group runs on, with a limit on the
 //!   threads made or none (spec/SHARED.md).
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -348,6 +348,10 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     e - start + 5
 }
 
+/// The ended sub numbers the routing keeps for a link, the last ones
+/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
+pub const ENDED_KEPT: u64 = 64;
+
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Routed {
@@ -355,7 +359,8 @@ pub enum Routed {
     To(u64),
     /// To every thread.
     Every,
-    /// A `SUB` whose number is live on its link at thread `held`: form 9
+    /// A `SUB` whose number is live on its link at thread `held`, or was
+    /// till its `END`, which that thread may not have read yet: form 9
     /// goes to `held` first, and the `SUB` to thread `to` once `held`'s
     /// answer has come back.
     Again {
@@ -384,6 +389,9 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
+    /// Each link's last [`ENDED_KEPT`] ended numbers, the oldest first,
+    /// each with the thread that held it.
+    ended: BTreeMap<u32, VecDeque<(u64, u64)>>,
     /// The member links up ([`Router::up`]).
     members: BTreeSet<u32>,
     /// Each thread the table names, with the groups it holds, each its
@@ -500,6 +508,7 @@ impl Router {
     /// member's no more.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
+        self.ended.remove(&link);
         self.calls.retain(|&(l, _), _| l != link);
         self.members.remove(&link);
     }
@@ -526,18 +535,34 @@ impl Router {
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
-                match self.subs.insert((link, s.sub), to) {
+                let ended = self.used_again(link, s.sub);
+                match self.subs.insert((link, s.sub), to).or(ended) {
                     Some(held) if held != to => Routed::Again { held, to },
                     _ => Routed::To(to),
                 }
             }
             END => {
                 let sub = Reader::new(body).varint().ok();
-                Routed::To(sub.and_then(|s| self.subs.remove(&(link, s))).unwrap_or(FRONT))
+                let held = sub.and_then(|s| self.subs.remove(&(link, s)).map(|t| (s, t)));
+                let Some((sub, thread)) = held else { return Routed::To(FRONT) };
+                let kept = self.ended.entry(link).or_default();
+                if kept.len() == ix64(ENDED_KEPT) {
+                    kept.pop_front();
+                }
+                kept.push_back((sub, thread));
+                Routed::To(thread)
             }
             v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
             _ => Routed::To(FRONT),
         }
+    }
+
+    /// The thread that held `sub` of `link` till its `END`, if the routing
+    /// keeps it; the number is in use again, so it is kept no more.
+    fn used_again(&mut self, link: u32, sub: u64) -> Option<u64> {
+        let kept = self.ended.get_mut(&link)?;
+        let at = kept.iter().position(|&(s, _)| s == sub)?;
+        kept.remove(at).map(|(_, thread)| thread)
     }
 
     /// A Raft verb: by the group its field 1 names, the first 18 bytes.
@@ -617,6 +642,43 @@ impl Router {
     }
 }
 
+/// The one group every entry of call 6's form 1 or form 2 is of, when it is
+/// one: its thread takes the operands as they came, and its answer is the
+/// call's (most reads name one row). None for entries of both groups, for no
+/// entry, and for another form.
+///
+/// # Panics
+/// Operands that do not read: the caller's fault.
+#[must_use]
+pub fn one_group(form: u8, operands: &[u8]) -> Option<u8> {
+    let mut rd = Reader::new(operands);
+    let mut one = None;
+    let mut same = true;
+    if form == 1 || form == 2 {
+        for _ in 0..rd.varint().expect(OPERANDS) {
+            let g = entry_group(form, &mut rd);
+            same &= one.is_none_or(|o| o == g);
+            one = Some(g);
+        }
+        assert!(rd.is_done(), "{OPERANDS}");
+    }
+    one.filter(|_| same)
+}
+
+/// Why operands that do not read stop the kernel.
+const OPERANDS: &str = "kernel: a read's operands that do not read are the caller's fault";
+
+/// The next entry's group, `rd` left behind it: form 1's by its key's slot,
+/// form 2's by its number's lowest bit.
+fn entry_group(form: u8, rd: &mut Reader<'_>) -> u8 {
+    if form == 1 {
+        let slot = rd.steps().expect(OPERANDS).slot(MASK).expect("kernel: a read's key holds its partition");
+        u8::from(slot >= SPLIT)
+    } else {
+        u8::try_from(rd.varint().expect(OPERANDS) & 1).expect("one bit")
+    }
+}
+
 /// Call 6's form 1 or form 2 split by group: each group's operands, and
 /// each entry's group in the caller's order, by which the answers go back
 /// in that order.
@@ -636,36 +698,25 @@ pub struct SplitRead {
 /// Operands that do not read: the caller's fault.
 #[must_use]
 pub fn split_read(form: u8, operands: &[u8]) -> Option<SplitRead> {
-    let bad = "kernel: a read's operands that do not read are the caller's fault";
+    if form != 1 && form != 2 {
+        return None;
+    }
     let mut rd = Reader::new(operands);
     let mut entries: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+    let mut counts = [0u64; 2];
     let mut order = Vec::new();
-    match form {
-        1 => {
-            for _ in 0..rd.varint().expect(bad) {
-                let key = rd.steps().expect(bad);
-                let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
-                let g = u8::from(slot >= SPLIT);
-                entries[ix(u32::from(g))].extend_from_slice(key.bytes());
-                order.push(g);
-            }
-        }
-        2 => {
-            for _ in 0..rd.varint().expect(bad) {
-                let n = rd.varint().expect(bad);
-                let g = u8::try_from(n & 1).expect("one bit");
-                put_varint(&mut entries[ix(u32::from(g))], n);
-                order.push(g);
-            }
-        }
-        _ => return None,
+    for _ in 0..rd.varint().expect(OPERANDS) {
+        let from = rd;
+        let g = entry_group(form, &mut rd);
+        entries[ix(u32::from(g))].extend_from_slice(rd.since(from));
+        counts[ix(u32::from(g))] += 1;
+        order.push(g);
     }
-    assert!(rd.is_done(), "{bad}");
-    let count = |g: u8| len64(&order.iter().filter(|&&o| o == g).collect::<Vec<_>>());
+    assert!(rd.is_done(), "{OPERANDS}");
     let mut groups: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
-    for (g, e) in (0u8..).zip(entries) {
-        put_varint(&mut groups[ix(u32::from(g))], count(g));
-        groups[ix(u32::from(g))].extend_from_slice(&e);
+    for ((to, n), e) in groups.iter_mut().zip(counts).zip(entries) {
+        put_varint(to, n);
+        to.extend_from_slice(&e);
     }
     Some(SplitRead { groups, order })
 }

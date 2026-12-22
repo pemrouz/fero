@@ -459,6 +459,62 @@ fn a_reopen_behind_writes_on_their_way_loses_none() {
     assert_same(dir.path(), false);
 }
 
+/// Two resources share one of three threads, and each has its other group
+/// on a thread of its own. Both close and open again while the first one's
+/// other thread is held, so its restore waits for its pair and the second
+/// one's overtakes it at the reader: each restore still gets its own rows,
+/// and every write is there (spec/SHELL.md 2.15, "HT5 on shared threads:
+/// its review's fix, the picks", 1).
+#[test]
+fn a_restore_that_overtakes_another_of_its_thread_gives_each_its_own_rows() {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let hosts = ports(1);
+    let mut room = Room::new(1 << 20);
+    let s = start(&dir, &hosts, Threads::Shared(3), &halts);
+    let mut numbers = ["a", "b"].map(|name| open(&s, name));
+    opened(&s, &mut room, &numbers);
+    let [a, b] = numbers.map(|n| s.seats(n).unwrap());
+    let shared = *a.iter().find(|t| b.contains(t)).expect("three threads for four groups");
+    let other = *a.iter().find(|&&t| t != shared).unwrap();
+    assert!(!b.contains(&other), "{a:?} {b:?}");
+    // Ten rows in each group of each.
+    let mut c = Client::new(&hosts[0]);
+    let mut ask = 0;
+    let mut each = |s: &Server, room: &mut Room, stream: u64, want: u8| {
+        for (k, name) in (0u64..).zip(["a", "b"]) {
+            for g in [0u16, 1] {
+                for n in 1..=10u64 {
+                    let row = format!("r{n}");
+                    // A stream of its own: a refused write holds its stream's next.
+                    let at = (stream + 40 * k + 20 * u64::from(g) + n, 1);
+                    let code = told(s, &mut c, room, &mut ask, |a| write(name, a, at, (g, &row), true));
+                    assert_eq!(code, want, "row {row} of `{name}`'s group {g}");
+                }
+            }
+        }
+    };
+    each(&s, &mut room, 0x100, DONE);
+    let held = Arc::clone(&s.views()[usize::try_from(other).unwrap()].stats);
+    held.gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while held.gap.load(Ordering::Acquire) != 2 {
+        assert!(Instant::now() < end, "thread {other} never held");
+        thread::sleep(Duration::from_millis(1));
+    }
+    for n in numbers {
+        close(&s, n);
+    }
+    numbers = ["a", "b"].map(|name| open(&s, name));
+    assert_eq!(numbers.map(|n| s.seats(n).unwrap()), [a, b], "the same threads again");
+    opened(&s, &mut room, &numbers[1..]);
+    assert_eq!(held.gap.swap(0, Ordering::AcqRel), 2, "`b` opened while thread {other} was held");
+    opened(&s, &mut room, &numbers[..1]);
+    each(&s, &mut room, 0x200, CONFLICT);
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+    assert_same(dir.path(), false);
+}
+
 /// R7: a resource of over 1,000 pieces, each one row, opens beside a flood
 /// on each of its threads: the pieces and the asks take turns
 /// (spec/SHARED.md pick 28). Each flood is of one group, on one thread, so

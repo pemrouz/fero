@@ -42,7 +42,11 @@
 //! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
 //! that file is there, the main thread makes a fresh point of resource
 //! 1,000, never opened, which Node faults on, so the process writes its
-//! tape and aborts with `kernel fault: <text>`; `FERO_BARE_PANIC=<path>`:
+//! tape and aborts with `kernel fault: <text>`;
+//! `FERO_BARE_FAULT_HUB=<path>`: once that file is there, the main thread
+//! hands in three bytes, no whole entry, which the line's hub faults on
+//! under `group`, on the main thread itself (2.15, as built at HT5, pick
+//! 6); `FERO_BARE_PANIC=<path>`:
 //! once that file is there, the main thread starts a thread that panics,
 //! and the shell's panic hook must abort the process; and
 //! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
@@ -134,7 +138,7 @@ mod linux {
     /// the parts over all calls, the p99 tail (the calls at or past the
     /// p99's bucket) and the calls at or past the room, 12 µs; the slowest
     /// calls; each input's steps.
-    fn say_split(h: &Hop, sums: &Sums, steps: Option<&split::StepTimes>) {
+    fn say_split(h: &Hop, sums: &Sums, views: &[::io::hub::View]) {
         let tail = h.quantile(990_000).saturating_sub(Hop::WIDTH);
         say(&sums.from(0).line("all"));
         say(&sums.from(tail).line("tail"));
@@ -142,9 +146,8 @@ mod linux {
         for p in sums.slowest() {
             say(&split::slow_line(p));
         }
-        let Some(steps) = steps else { return };
-        for (name, input) in split::NAMES.iter().zip(split::ALL) {
-            let t = steps.of(input);
+        let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
+        for (name, t) in split::pooled(&times) {
             say(&format!(
                 "steps {name} {} {} {} {}",
                 t.count(),
@@ -224,6 +227,7 @@ mod linux {
         let hop = switch("FERO_BARE_HOP").is_some();
         let split = hop && switch("FERO_BARE_SPLIT").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
+        let mut fault_hub = switch("FERO_BARE_FAULT_HUB").map(PathBuf::from);
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
         let mut panic_kernel = switch("FERO_BARE_PANIC_KERNEL").map(PathBuf::from);
         let asks = switch("FERO_BARE_ASKS").is_some().then(|| Arc::new(AskTimes::default()));
@@ -418,6 +422,10 @@ mod linux {
                 fault = None;
                 s.post(Call::Fresh { resource: 1_000 });
             }
+            if fault_hub.as_deref().is_some_and(Path::exists) {
+                fault_hub = None;
+                let _ = s.call(Call::HandIn(vec![0; 3]));
+            }
             if panic_other.as_deref().is_some_and(Path::exists) {
                 // The plant, once: a thread that is not the kernel thread
                 // panics, and the hook stops the process.
@@ -469,7 +477,7 @@ mod linux {
                 say(&line);
             }
             if let Some(sums) = h.split.as_deref() {
-                say_split(h, sums, s.step_times().map(AsRef::as_ref));
+                say_split(h, sums, &s.views());
             }
         }
         if let Some(t) = &asks {

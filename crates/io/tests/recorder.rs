@@ -684,6 +684,29 @@ fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
 }
 
+/// A panic of the line's hub, on the main thread of a real process
+/// (spec/SHELL.md 2.15, as built at HT5, pick 6): a kernel fault, the
+/// process ended by `SIGABRT` after every kernel thread wrote its tape, the
+/// front's to the record of the call that faulted, and each replays `same`.
+/// With the panic hook stopping the process at the panic, as at any other
+/// of the main thread's, no tape is on disk and nothing says `kernel
+/// fault:`.
+#[test]
+fn a_panic_in_the_line_s_hub_writes_every_tape_and_aborts() {
+    use std::os::unix::process::ExitStatusExt;
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
+    let dir = Scratch::new();
+    let said = "kernel fault: kernel: a hand-in that does not read as entries, each a local link, then a message, is the caller's fault (SHAPES 10.1 call 1)";
+    let (status, _) = one_that_panics(&dir, "FERO_BARE_FAULT_HUB", said);
+    assert_eq!(status.signal(), Some(6), "not SIGABRT: {status:?}");
+    let trace = Trace::read(&RealDisk, dir.path()).unwrap();
+    assert_eq!((epochs(&trace), trace.lives.len()), (1, 3), "a front and a thread a group");
+    let last = events_of(&trace.lives[0].tape).last().map(|e| e.0);
+    assert_eq!((trace.lives[0].thread, last), (0, Some(kind::CALL)), "the front's tape ends at the call's record");
+    let replayed = replay_dir(dir.path()).unwrap();
+    assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
+}
+
 /// `bare`'s listen (`FERO_BARE_LISTEN`), the hop's reading's switch, names
 /// whole rows by a count of 0 fields: its call is on the tape, and the
 /// tape reads and replays `same`. An empty list of fields is not a count

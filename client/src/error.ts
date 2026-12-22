@@ -79,6 +79,7 @@ const HINTS: Readonly<Record<string, string>> = {
   'bad-arg': 'Leave the option or argument out: it is not built yet.',
   'bad-position': 'Pass a version as fero gave it, its text, such as ack.version.',
   'too-large': 'Write less in one write: it must fit one frame.',
+  'room-too-large': 'Write a smaller room: a room write must fit one batch.',
   'no-such-method': 'Call a method the resource declares.',
   'conflict': 'Read the row, then write again with if: { version } of what you read.',
   'lapsed': 'Write again: its session lapsed before a server took it, so it never landed.',

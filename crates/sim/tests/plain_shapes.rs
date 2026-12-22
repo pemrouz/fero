@@ -348,9 +348,22 @@ enum Meaning {
 
 /// A hand-in from its JSON (SHAPES 10.2). Field 1 is the resource id and
 /// then the group number as a `u16`, least significant byte first. A
-/// change there has no `mark` field: a hand-in holds no mark.
+/// hand-in taken whole (field 3's bit 7, since slice 4's batches) has a
+/// `whole` field after `ask`, always `true`, as `wire`'s golden test writes
+/// it; any other has none. A change there has no `mark` field: a hand-in
+/// holds no mark.
 fn hand_in(j: &J) -> HandIn {
-    let f = fields(j, &["form", "resource", "group", "link", "ask", "outcome", "changes"]);
+    let J::Obj(top) = j else { panic!("an object wanted: {j:?}") };
+    let whole = top.iter().any(|(k, _)| k == "whole");
+    let mut f = if whole {
+        fields(j, &["form", "resource", "group", "link", "ask", "whole", "outcome", "changes"])
+    } else {
+        fields(j, &["form", "resource", "group", "link", "ask", "outcome", "changes"])
+    };
+    if whole {
+        let said = f.remove(5);
+        assert!(matches!(said, J::Bool(true)), "a hand-in's `whole` is true: {said:?}");
+    }
     let mut group = hex(f[1]);
     assert_eq!(group.len(), 16, "a resource id is 16 bytes");
     group.extend_from_slice(&u16::try_from(num(f[2])).unwrap().to_le_bytes());
@@ -367,7 +380,8 @@ fn hand_in(j: &J) -> HandIn {
             (num(c[0]), AskWrite { change: change(c[1]), guard: guard(c[2]), mark: false })
         })
         .collect();
-    HandIn { group: group.try_into().unwrap(), link: u32::try_from(num(f[3])).unwrap(), ask: num(f[4]), turn, changes }
+    let (link, ask) = (u32::try_from(num(f[3])).unwrap(), num(f[4]));
+    HandIn { group: group.try_into().unwrap(), link, ask, whole, turn, changes }
 }
 
 /// A case's meaning from its JSON: the form, then the form's fields.

@@ -11,6 +11,7 @@ import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.t
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
+import { op } from '../src/op.ts'
 import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
@@ -1187,6 +1188,40 @@ test('a wrong method name is sent, and comes back no-such-method', async () => {
   assert.deepEqual(await codeOf(c), ['no-such-method', 'refused'])
 })
 
+test('a call\'s options are not built yet: { once }, { retry } and any other are bad-arg where issued, nothing sent and no number taken (2.11)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const from = s.got.length
+  // Called twice with the same once name: before, each went out and the handler ran twice.
+  for (const make of [
+    () => (f.data as Any)[k].pay(1, { once: 'order-981' }),
+    () => (f.data as Any)[k].pay(1, { once: 'order-981' }),
+    () => (f.data as Any).ping(1, { once: 'order-981' }),
+    () => (f.data as Any)[k].pay(1, { retry: true }),
+    () => (f.data as Any)[k].pay(1, { timeout: 5 }),
+  ]) {
+    const e = await rejection(make() as Handle<unknown>)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'])
+    assert.match(e.hint, /^Leave (once|retry|timeout) out of the call: it is not built yet\.$/)
+  }
+  for (const odd of [null, 'order-981', 7]) {
+    const e = await rejection((f.data as Any)[k].pay(1, odd) as Handle<unknown>)
+    assert.ok(e instanceof FeroError, String(e))
+    assert.equal(e.code, 'bad-arg', String(odd))
+  }
+  await settle()
+  assert.equal(s.got.length, from, 'nothing sent')
+  // A call with no options, or undefined, or an object with no key, goes as before, and its
+  // number is the session's first: the refused calls took none.
+  assert.equal(await (f.data as Any)[k].pay(1), 'pay:ok')
+  assert.equal(s.last().ask.numbers.number, 1)
+  assert.equal(await (f.data as Any)[k].pay(2, undefined), 'pay:ok')
+  assert.equal(await (f.data as Any)[k].pay(3, {}), 'pay:ok')
+  assert.equal(s.got.length - from, 3)
+})
+
 // ---- The deriver's asks (2.15) ----
 
 test('a handle says whether it was awaited: its promise is made at the first then (2.15 pick 1)', async () => {
@@ -1255,6 +1290,22 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   // A plain stream, or another resource, is refused.
   assert.throws(() => s.client.writeGiven(res, w, { stream: s.client.stream(0x55n), number: 4n }), /a deriver's stream/)
   assert.throws(() => s.client.writeGiven(s.client.resource('other', ['a']), w, { stream: st, number: 900n }), RangeError)
+})
+
+test('A2: an op the hook took keeps its kind and bounds, and goes out with them, marked; its ack.value is the result', async () => {
+  const { s, f, res } = await manual()
+  let took: Issued | null = null
+  const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
+  assert.equal(f.set([keyIn(0), 'n'], op.incr(2, { max: 9 }), { from: e }), 'held')
+  const w = took as unknown as Issued
+  assert.deepEqual([w.change.value, w.op], [2, { kind: 'bounded', min: null, max: { value: 9 } }])
+  const h = s.client.writeGiven(res, w, { stream: s.client.stream(MARK_STREAM | 0x31n), number: 256n }) as Handle<Ack>
+  await settle()
+  const item = s.last().ask.item
+  assert.deepEqual(item?.kind === 'write' ? [item.write.marked, item.write.change.value, item.write.op] : null,
+    [true, 2, { kind: 'bounded', min: null, max: { value: 9 } }])
+  await answer(s, s.last(), { version: { epoch: 0, seq: 3 }, result: { value: 5 } })
+  assert.equal((await h).value, 5)
 })
 
 test('a write the hook took is encoded once, at the hook: it sends what fn handed in, whatever its value holds later (2.15 pick 3; write-surface.2)', async () => {

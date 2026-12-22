@@ -9,7 +9,8 @@
 //! setting or removing a field inside a value.
 //!
 //! It holds no state, makes no decision and knows no rule: the kernel decides
-//! and calls this crate for bytes. So the rule markers live in the kernel,
+//! and calls this crate for bytes. (Its own unit test build alone counts the
+//! bytes every reader steps over, for E3, `equals`' count: `num.rs`.) So the rule markers live in the kernel,
 //! and this crate needs no dependency at all.
 //!
 //! The forms come in the order of the kernel's design
@@ -110,6 +111,7 @@ pub mod link;
 pub mod link_heal;
 pub mod marks;
 pub mod num;
+pub mod op;
 pub mod parts;
 pub mod raft;
 pub mod raft_heal;
@@ -311,6 +313,18 @@ pub enum Refused {
     /// index past 2^64, whatever the bound. Like every name here it is no
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
+    /// An op's bytes (SHAPES 7.5 field 16, since slice 4's step A2) not in
+    /// their one form: a kind other than 1 to 5, a bounds byte of 0 or
+    /// with a bit other than 0 and 1, or an op on a change that is not an
+    /// update with no `at`.
+    BadOp,
+    /// A room write (SHAPES 7.5 field 14 with more-flags bit 6, since
+    /// slice 4's merges' and rooms' step; spec/SURFACE.md 5.9) not in its
+    /// one form: a row key of more or fewer steps than one, a field path,
+    /// `at` or an insert, an update whose value is not an object, a guard
+    /// other than none, or a room write in a batch; or a hand-in's change
+    /// that is a room write, since a handler's room write is an own ask.
+    BadRoom,
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
     /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field

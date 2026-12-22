@@ -1648,28 +1648,34 @@ fn join_onto(c: &mut Conn, thread: u64, f: Outgoing) {
 
 /// Frame `b` joined onto frame `a`: one header, of `a`'s version
 /// (`cluster-version.1`'s `io` site; off, 0), its body `a`'s then `b`'s,
-/// its checksum made from each frame's own by combining, so no body byte
-/// is read again. A client frame holds no batch the checksum leaves out.
+/// its checksum made from the two frames' own, so no body byte is read
+/// again. A client frame holds no batch the checksum leaves out.
+///
+/// A header's checksum covers its first eight bytes, H, and then the body.
+/// With s(x, n) for x carried past n bytes ([`crc::combine`] is s(x, n)
+/// with the next checksum put in), a frame's is s(H, n) ^ body, and s keeps
+/// sums and lengths apart, so the joined one's, s(H, la + lb) ^
+/// s(`a`'s body, lb) ^ `b`'s body, is s(H ^ Ha, la + lb) ^ s(fa ^ Hb, lb)
+/// ^ fb, `fa` and `fb` the two headers': two carries in place of four.
 fn join(a: &mut Outgoing, b: Outgoing) {
     let head = usize::try_from(frame::HEAD).unwrap_or(12);
     let (la, lb) = (len64(a.len() - head), len64(b.len() - head));
-    let (ca, cb) = (body_crc(a, la), body_crc(&b, lb));
+    let (ha, fa) = checks(&a.bytes);
+    let (hb, fb) = checks(&b.bytes);
     let base = len64(a.bytes.len()) - u64::from(frame::HEAD);
     a.bytes.extend_from_slice(&b.bytes[head..]);
     a.parts.extend(b.parts.into_iter().map(|p| Shared { at: p.at + base, bytes: p.bytes }));
     a.bytes[1] = rule!("cluster-version.1", a.bytes[1], off = 0);
     let len = u32::try_from(la + lb).unwrap_or(u32::MAX);
     a.bytes[4..8].copy_from_slice(&len.to_le_bytes());
-    let crc = crc::combine(crc::combine(crc::crc32(&a.bytes[..8]), ca, la), cb, lb);
+    let h = crc::crc32(&a.bytes[..8]);
+    let crc = crc::combine(h ^ ha, crc::combine(fa ^ hb, fb, lb), la + lb);
     a.bytes[8..12].copy_from_slice(&crc.to_le_bytes());
 }
 
-/// A frame's body's own checksum, from its header's: the header's covers
-/// its first eight bytes and then the body, so the eight bytes' part is
-/// taken out.
-fn body_crc(f: &Outgoing, len: u64) -> u32 {
-    let crc = u32::from_le_bytes([f.bytes[8], f.bytes[9], f.bytes[10], f.bytes[11]]);
-    crc ^ crc::combine(crc::crc32(&f.bytes[..8]), 0, len)
+/// The checksum of a frame's first eight bytes, and its header's own.
+fn checks(f: &[u8]) -> (u32, u32) {
+    (crc::crc32(&f[..8]), u32::from_le_bytes([f[8], f[9], f[10], f[11]]))
 }
 
 fn len64(n: usize) -> u64 {
@@ -1743,6 +1749,40 @@ mod tests {
         assert_eq!(asked.keys().copied().collect::<Vec<_>>(), [3], "each answered ask forgotten");
         answered(&answers(&[(1, DONE)]), &mut asked, &t);
         assert_eq!(t.count(), 1, "an ask is timed once");
+    }
+
+    /// Frames joined one after another are the frame made whole of all
+    /// their messages, header and checksum with it, whether a body's bytes
+    /// are its own or shared.
+    #[test]
+    fn frames_joined_are_the_frame_made_whole() {
+        let of = [(1, DONE), (2, 140), (300, DONE), (70_000, 140), (5, DONE), (6, DONE)];
+        // The bytes from the 13th to the last but two, shared.
+        let cut = |f: Outgoing| {
+            let end = f.bytes.len() - 2;
+            let bytes = [&f.bytes[..13], &f.bytes[end..]].concat();
+            Outgoing { bytes, parts: vec![Shared { at: 13, bytes: Arc::from(&f.bytes[13..end]) }] }
+        };
+        for shared in 0..8 {
+            let mut frames = [&of[..2], &of[2..3], &of[3..]].into_iter().enumerate().map(|(k, f)| {
+                let f = answers(f);
+                if shared >> k & 1 == 1 {
+                    cut(f)
+                } else {
+                    f
+                }
+            });
+            let mut a = frames.next().unwrap();
+            for b in frames {
+                join(&mut a, b);
+            }
+            let mut all = Vec::new();
+            a.pieces(|p| {
+                all.extend_from_slice(p);
+                true
+            });
+            assert_eq!(all, answers(&of).bytes, "shared {shared:b}");
+        }
     }
 
     #[test]

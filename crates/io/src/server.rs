@@ -31,7 +31,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use kernel::{Node, Tape};
-use wire::tape::Header;
+use wire::tape::{Event, Header};
 
 use crate::boot::{self, Error as BootError};
 use crate::clock;
@@ -40,6 +40,7 @@ use crate::disk::Disk;
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
+use crate::lapse::Relay;
 use crate::lease::{self, Error as LeaseError, OnLost};
 use crate::links::{self, Links, Ups};
 use crate::meter::Meter;
@@ -175,13 +176,15 @@ pub fn aborts(name: Option<&str>) -> bool {
 
 /// Puts in the binary's panic hook (SHELL 2.9, "As built at H7"): every
 /// panic prints as Rust's own hook prints it, and one on any thread but
-/// the kernel thread then aborts the process, with no tape write. A
-/// test's process installs none, since it has panics of its own.
+/// the kernel thread then aborts the process, with no tape write; under
+/// `group` one inside a call of the line's hub unwinds to the hub's catch
+/// as a kernel thread's does (2.15, as built at HT5, pick 6). A test's
+/// process installs none, since it has panics of its own.
 pub fn panic_hook() {
     let prior = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         prior(info);
-        if aborts(thread::current().name()) {
+        if aborts(thread::current().name()) && !crate::hub::inside() {
             std::process::abort();
         }
     }));
@@ -364,6 +367,10 @@ impl Server {
         let stop = Arc::new(AtomicBool::new(false));
         let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
         let steps = o.split.then(|| Arc::new(StepTimes::default()));
+        let lane = Lane::new(ltx.clone(), bell.clone());
+        // The server's lapses, which every kernel thread and the hub share
+        // (as built at HT5, pick 7).
+        let relay = Arc::new(Relay::new(lane.clone()));
         // Under `group` (picks 11, 12 and 16): the main thread's wake goes
         // through the hook, the halt through the halter, and the front
         // touches the lease only once every thread has ticked.
@@ -386,6 +393,7 @@ impl Server {
                 halting: Arc::clone(&halting),
                 front: Arc::clone(&stats),
                 peers: Vec::new(),
+                relay: Arc::clone(&relay),
                 shared: o.threads.most().is_some(),
                 ticked,
                 downs: Some(front_downs),
@@ -449,12 +457,15 @@ impl Server {
                     early: o.early,
                     chain: first_chain - 1,
                     answers: atx,
+                    relay,
+                    split: o.split,
                 };
                 let front = Kt {
-                    lane: Lane::new(ltx.clone(), bell.clone()),
+                    lane,
                     woken,
                     stats: Arc::clone(&stats),
                     meter: o.meter.clone(),
+                    steps: steps.clone(),
                     group: "none".into(),
                     handle: Some(kthread),
                 };
@@ -501,16 +512,42 @@ impl Server {
         self.answer()
     }
 
-    /// Under `group`, a line call through the hub, inside the call.
+    /// Under `group`, a line call through the hub, inside the call, into
+    /// the room it lent.
     fn through(&self, hub: &Mutex<Hub>, call: Call) -> Answer {
+        let (number, input) = call.drawn();
+        let (mut room, buf) = call.back();
+        let into = room.as_mut().map_or(&mut [][..], Room::bytes_mut);
+        let line = self.at(hub).call(self.env(), number, &input, into);
+        Answer { line, room, buf, ..Answer::default() }
+    }
+
+    /// Under `group`, call `call` of SHAPES 10.1, its input as 10.1 draws
+    /// it and `e` as `wire::tape::called` read it, into the caller's
+    /// buffer, filled on this thread; what the call gives (spec/SHELL.md
+    /// 2.15, as built at HT5, pick 4). None under `one`, where a call goes
+    /// by [`Server::call`].
+    ///
+    /// # Panics
+    /// When a kernel thread it waits on has stopped: the process is
+    /// stopping; and by the caller's own fault, which halts the process.
+    pub fn line(&self, e: &Event<'_>, call: u8, input: &[u8], buf: &mut [u8]) -> Option<u64> {
+        self.hub.as_ref().map(|h| self.at(h).step(self.env(), e, call, input, buf))
+    }
+
+    fn at<'a>(&self, hub: &'a Mutex<Hub>) -> MutexGuard<'a, Hub> {
+        hub.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// What the hub hands a new kernel thread to.
+    fn env(&self) -> Env<'_> {
         let bad = "io: the kernel thread has stopped";
-        let env = Env {
+        Env {
             journal: self.journal.as_ref().expect(bad),
             reader: self.reader.as_ref().expect(bad),
             writer: self.tape.as_ref().expect(bad),
             links: self.links.as_ref().expect(bad),
-        };
-        hub.lock().unwrap_or_else(PoisonError::into_inner).call(env, call)
+        }
     }
 
     /// The kernel threads of open resource `number`'s groups 0 and 1: 0 for
@@ -527,14 +564,34 @@ impl Server {
         self.stash.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether the groups run on threads of their own, so a line call goes
+    /// by the hub ([`Server::line`]).
+    #[must_use]
+    pub const fn grouped(&self) -> bool {
+        self.hub.is_some()
+    }
+
+    /// How many rooms the line's hub keeps at home (none under `one`), for
+    /// a test ([`Hub::rooms`]).
+    #[must_use]
+    pub fn rooms(&self) -> usize {
+        self.hub.as_ref().map_or(0, |h| self.at(h).rooms())
+    }
+
     /// Each kernel thread's view: under `one` the one thread's, under
     /// `group` the front's and each group's, in number order.
     #[must_use]
     pub fn views(&self) -> Vec<View> {
         match &self.hub {
-            Some(h) => h.lock().unwrap_or_else(PoisonError::into_inner).views(),
+            Some(h) => self.at(h).views(),
             None => {
-                vec![View { thread: 0, group: "all".into(), stats: Arc::clone(&self.stats), meter: self.meter.clone() }]
+                vec![View {
+                    thread: 0,
+                    group: "all".into(),
+                    stats: Arc::clone(&self.stats),
+                    meter: self.meter.clone(),
+                    steps: self.steps.clone(),
+                }]
             }
         }
     }
@@ -544,7 +601,22 @@ impl Server {
     /// check); none under `one`.
     #[must_use]
     pub fn given(&self) -> Option<u64> {
-        self.hub.as_ref().map(|h| h.lock().unwrap_or_else(PoisonError::into_inner).given())
+        self.hub.as_ref().map(|h| self.at(h).given())
+    }
+
+    /// The segments the restore passes of this life's opens read so far
+    /// ([`ReaderThread::passed`]): a view for tests.
+    #[must_use]
+    pub fn restored(&self) -> u64 {
+        self.reader.as_ref().map_or(0, ReaderThread::passed)
+    }
+
+    /// Under `group`, a hand-off's body on thread `t`'s line queue, as
+    /// another thread's step puts it there: a test's, to have one come late.
+    pub fn hand(&self, t: u64, body: Vec<u8>) {
+        if let Some(h) = &self.hub {
+            self.at(h).hand(t, body);
+        }
     }
 
     /// Posts a line call from this thread, for a caller that times the
@@ -569,9 +641,8 @@ impl Server {
             *self.stash() = Some(a);
             return;
         }
-        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Lined::Call(Posted { call, from: thread::current(), at, posted_ns: t0 }))
+            .send(Lined::Call(Posted { call, from: Some(thread::current()), posted_ns: t0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.ring();
     }
@@ -587,9 +658,8 @@ impl Server {
             self.post(call);
             return;
         }
-        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Lined::Call(Posted { call, from: thread::current(), at, posted_ns: 0 }))
+            .send(Lined::Call(Posted { call, from: Some(thread::current()), posted_ns: 0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.count();
     }
@@ -751,12 +821,6 @@ impl Server {
         self.first_chain
     }
 
-    /// Each step's length by its input, with the hop's split on.
-    #[must_use]
-    pub fn step_times(&self) -> Option<&Arc<StepTimes>> {
-        self.steps.as_ref()
-    }
-
     /// What the tape writer counts.
     #[must_use]
     pub fn tape_counts(&self) -> &Arc<Counts> {
@@ -785,7 +849,7 @@ impl Server {
     #[must_use]
     pub fn ended(&self) -> bool {
         self.kthread.as_ref().is_none_or(JoinHandle::is_finished)
-            && self.hub.as_ref().is_none_or(|h| h.lock().unwrap_or_else(PoisonError::into_inner).ended())
+            && self.hub.as_ref().is_none_or(|h| self.at(h).ended())
     }
 
     /// Stops cleanly: the kernel thread, the links, the reader and the

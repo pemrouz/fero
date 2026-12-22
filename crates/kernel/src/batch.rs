@@ -38,8 +38,10 @@ use rule::rule;
 use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
 use wire::change::{Change, Steps};
 use wire::crc::crc32;
-use wire::num::{len32, len64, put_u32};
-use wire::record::{put_change_record, put_mark_record, put_outcome_record, Numbers, Outcome, HEAD_MOST};
+use wire::num::{ix, len32, len64, put_u32};
+use wire::record::{
+    key_bytes, put_change_record, put_mark_record, put_outcome_record, put_set_record, Numbers, Outcome, HEAD_MOST,
+};
 
 use crate::effect::Effects;
 use crate::group::Group;
@@ -86,6 +88,10 @@ pub(crate) enum Fit {
 pub(crate) enum Put<'a> {
     /// A data change, copied whole from the ask.
     Change(&'a Change<'a>),
+    /// An op's record (`judged-writes.2`; spec/SURFACE.md 5.6, A2's pick
+    /// 7): an update of the change's key, its row key and field path
+    /// copied from the ask, that sets the result the judge made.
+    Set(&'a Change<'a>, &'a [u8]),
     /// An outcome with no change, on the row of these steps.
     Outcome(&'a Steps<'a>, Outcome),
     /// A deriver's bare mark: no change and no key, its output slot alone
@@ -125,7 +131,38 @@ pub(crate) struct Written {
     pub(crate) value: Bytes,
 }
 
+/// Where the open batch stood before a batch's first item
+/// (`writer-judging.6`; `whole.rs`): a refused item puts it back there.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OpenMark {
+    len: u32,
+    count: u32,
+    #[cfg(feature = "tally")]
+    wrote: Wrote,
+}
+
 impl Open {
+    /// Where the open batch stands, for [`Open::undo`].
+    pub(crate) fn mark(&self) -> OpenMark {
+        OpenMark {
+            len: len32(&self.bytes).expect("kernel: the open batch is below 4 GiB"),
+            count: self.count,
+            #[cfg(feature = "tally")]
+            wrote: self.wrote,
+        }
+    }
+
+    /// Puts the open batch back where `m` was taken: the records written
+    /// since leave it.
+    pub(crate) fn undo(&mut self, m: OpenMark) {
+        self.bytes.truncate(ix(m.len));
+        self.count = m.count;
+        #[cfg(feature = "tally")]
+        {
+            self.wrote = m.wrote;
+        }
+    }
+
     /// Writes one record of `slot` into the open batch, with the writer's
     /// numbers `n`. Gives the sequence it took and where its field path and
     /// value sit.
@@ -135,7 +172,7 @@ impl Open {
         }
         // The slot's next sequence, from the log end. Off, from the
         // applied one (the leader-path page's plant M1s).
-        let last = rule!("slot-sequence.1", seq.end(slot), off = seq.applied_all()[wire::num::ix(u32::from(slot))]);
+        let last = rule!("slot-sequence.1", seq.end(slot), off = seq.applied_all()[ix(u32::from(slot))]);
         let s = last + 1;
         seq.set_end(slot, s);
         // The record carries the writer's number, so the mark moves with
@@ -156,6 +193,15 @@ impl Open {
                 let path = Bytes { at, len: len32_of(c.path().bytes()) };
                 let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
                 (len64(c.bytes()), path, value)
+            }
+            Put::Set(c, value) => {
+                put_set_record(&mut self.bytes, s, &n, c, value);
+                // The key, then the value, end the record.
+                let end = self.end();
+                let at = end - len32_of(value);
+                let path_len = len32_of(c.path().bytes());
+                let path = Bytes { at: at - path_len, len: path_len };
+                (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
             }
             Put::Outcome(row, o) => {
                 put_outcome_record(&mut self.bytes, s, &n, row, o);

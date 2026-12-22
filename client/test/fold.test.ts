@@ -327,3 +327,168 @@ test('a partition\'s first commit holds its own row alone, with its version (com
   assert.equal(first.version, versionText(0, 2))
   assert.equal(s.faults.length, 0)
 })
+
+test('C4: c.version on a row\'s link is the write\'s ack.version and its entry\'s, on a field\'s link the row\'s, on a first commit the row\'s at the picture; a whole\'s has none; made once, when first read (connect.9)', async () => {
+  const w = keeper()
+  const { s, f } = await ready(w.fn)
+  const p = keeper()
+  const n = keeper()
+  f.data[K].connect(p.fn)
+  f.data[K].n.connect(n.fn)
+  await settle()
+  const firstNone = p.got.at(-1)!.c
+  const made = (): number => s.client.folds.versions ?? 0
+  const before = made()
+  const ack = await f.set([K], { n: 1 })
+  await settle()
+  const pc = p.got.at(-1)!.c
+  assert.notEqual(pc, firstNone)
+  assert.equal(made(), before, 'a commit no callback reads makes no version text')
+  assert.equal(pc.version, ack.version)
+  assert.equal(made(), before + 1, 'made when first read')
+  assert.equal(pc.version, pc.version, 'the same string')
+  assert.equal(made(), before + 1, 'read twice, made once')
+  assert.equal(pc.diff[0].version, ack.version, 'the entry\'s version')
+  assert.equal(n.got.at(-1)!.c.version, ack.version, 'a field\'s link: the row\'s version')
+  assert.equal(w.got.at(-1)!.c.version, undefined, 'a whole\'s commit has none')
+  assert.equal(firstNone.version, undefined, 'a first commit with no row there')
+  // A second write, of a field: the row's version after it.
+  const ack2 = await f.set([K, 'n'], 2)
+  await settle()
+  assert.equal(p.got.at(-1)!.c.version, ack2.version)
+  assert.notEqual(ack2.version, ack.version)
+  // A new link's first commit: the row's version at its picture.
+  let first: Any = null
+  f.data[K].connect((_v: unknown, c: Any) => { first = c })
+  await settle()
+  assert.equal(first.first, true)
+  assert.equal(first.version, ack2.version)
+  // A removed row: the remove's version, the row's last change.
+  const gone = await f.remove([K])
+  await settle()
+  const rc = p.got.at(-1)!.c
+  assert.equal(rc.diff[0].type, 'remove')
+  assert.equal(rc.version, gone.version)
+  // Commits nobody reads: none made.
+  const quiet = made()
+  const calls = p.got.length
+  await f.set([K], { n: 7 })
+  await f.set([K], { n: 8 })
+  await settle()
+  assert.equal(p.got.length - calls, 2, 'two commits')
+  assert.equal(made(), quiet, 'no text for commits nobody read')
+  assert.equal(s.faults.length, 0)
+})
+
+test('C4: one run of K at 1, K.n at 2 and J at 1: each partition\'s c.version is its own row\'s last change, its own entry\'s (connect.9)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  const j = keeper()
+  f.data[K].connect(k.fn)
+  f.data[J].connect(j.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } }), rec(2, { rows: [K], path: ['n'], value: 5 }), rec(1, { rows: [J], value: 'j' })] }])
+  const kc = k.got.at(-1)!.c
+  const jc = j.got.at(-1)!.c
+  assert.deepEqual([kc.first, jc.first], [false, false])
+  assert.deepEqual([kc.diff[0].key, jc.diff[0].key], [K, J])
+  // A place taken from the row's first record, or another row's, gives the wrong version.
+  assert.equal(kc.version, versionText(0, 2), 'K: its last record, K.n at 2')
+  assert.equal(kc.version, kc.diff[0].version)
+  assert.equal(jc.version, versionText(0, 1), 'J: its own record, not K\'s')
+  assert.equal(jc.version, jc.diff[0].version)
+  assert.equal(s.faults.length, 0)
+})
+
+test('C4: a fresh picture\'s commit on a ready partition\'s link: c.version is the row\'s version in the picture, its entry\'s (connect.9, subscribe.12)', async () => {
+  const { s, f } = await ready()
+  s.put({ [K]: { n: 1 } })
+  await settle()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  assert.equal(k.got.at(-1)!.c.version, versionText(0, 1))
+  // The next write is held back, then a skipped record makes the whole take a fresh picture,
+  // which brings it: the picture's put is the partition's one commit of differences.
+  s.auto.deltas = false
+  s.put({ [K]: { n: 2 } })
+  const ws = w0(s)
+  const skipped: LogRecord = { seq: 2, more: NONE, body: { kind: 'skipped', code: 5, bits: 0 }, tail: new Uint8Array([1, 2]) }
+  s.delta(ws.link, { sub: ws.sub.sub, touched: [{ slot: slot(K), at: { epoch: 0, seq: 2 } }], runs: [{ timeStep: 1, records: [skipped] }] })
+  s.flush()
+  await settle()
+  assert.notEqual(w0(s), ws, 'a fresh picture')
+  const c = k.got.at(-1)!.c
+  assert.equal(c.first, false)
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 2)]])
+  assert.deepEqual(k.got.at(-1)!.v, { n: 2 })
+  assert.equal(c.version, versionText(0, 2), 'the picture row\'s version')
+  assert.equal(c.version, c.diff[0].version)
+  assert.equal(s.faults.length, 0)
+})
+
+test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, the diff\'s half)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } })] }])
+  // (a) A row there: a field write at 2, then a nested insert at 3, which data refuses.
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], path: ['n'], value: 2 }), rec(3, { rows: [K], type: 'insert', path: ['x'], value: 1 })] }])
+  assert.equal(s.faults.length, 1, 'data\'s refusal, named')
+  const c = k.got.at(-1)!.c
+  assert.deepEqual(c.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 2)]], 'the entry: the record applied')
+  assert.equal(c.version, versionText(0, 2), 'c.version: the same')
+  const got = await f.data[K].get({ version: true })
+  assert.deepEqual(got, { value: { n: 2 }, version: versionText(0, 2) }, 'get({ version: true }) agrees')
+  // (b) A row removed: its remove at 4, then a field write at 5, which data refuses (the row is gone).
+  await delta(s, [{ step: 1, records: [rec(4, { rows: [K], type: 'remove' }), rec(5, { rows: [K], path: ['n'], value: 3 })] }])
+  assert.equal(s.faults.length, 2, 'data\'s refusal, named')
+  const r = k.got.at(-1)!.c
+  assert.deepEqual(r.diff.map((e: Any) => [e.type, e.key, e.version]), [['remove', K, versionText(0, 4)]], 'the entry: the remove\'s version')
+  assert.equal(r.version, versionText(0, 4), 'c.version: the same')
+  assert.equal(await f.data[K].get({ version: true }), undefined)
+})
+
+// ---- The review of the pin's move: each test red on the code before its fix ----
+
+test('a run whose writes on a row cancel out gives its entry and c.version the row\'s version after the run, as get({ version: true }) does (data-sink.4)', async () => {
+  const { s, f } = await ready()
+  const k = keeper()
+  f.data[K].connect(k.fn)
+  await settle()
+  await delta(s, [{ step: EPOCH_MS, records: [rec(1, { rows: [K], value: { n: 1 } })] }])
+  // (a) n to 2 at 2, then back to 1 at 3: every leaf the run wrote reads as before, so data's
+  // diff leaves the row out, while its version column holds 3.
+  await delta(s, [{ step: 1, records: [rec(2, { rows: [K], path: ['n'], value: 2 }), rec(3, { rows: [K], path: ['n'], value: 1 })] }])
+  const a = k.got.at(-1)!.c
+  assert.deepEqual(a.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 3)]], 'the entry: the version column\'s')
+  assert.equal(a.version, versionText(0, 3), 'c.version: the same')
+  assert.deepEqual(await f.data[K].get({ version: true }), { value: { n: 1 }, version: versionText(0, 3) }, 'get({ version: true }) agrees')
+  // (b) a field x set at 4, then removed at 5.
+  await delta(s, [{ step: 1, records: [rec(4, { rows: [K], path: ['x'], value: 5 }), rec(5, { rows: [K], type: 'remove', path: ['x'] })] }])
+  const b = k.got.at(-1)!.c
+  assert.deepEqual(b.diff.map((e: Any) => [e.type, e.key, e.version]), [['update', K, versionText(0, 5)]], 'the entry: the version column\'s')
+  assert.equal(b.version, versionText(0, 5), 'c.version: the same')
+  assert.deepEqual(await f.data[K].get({ version: true }), { value: { n: 1 }, version: versionText(0, 5) }, 'get({ version: true }) agrees')
+  assert.equal(s.faults.length, 0)
+})
+
+test('a fold whose fault throws past its commit leaves no version behind for a later run to read', async () => {
+  const { runtime, store } = await import('../src/data.ts')
+  const { fold, runWrite } = await import('../src/fold.ts')
+  // As a server's life's client: a fault throws (server/main.ts's maker).
+  const fault = (e: unknown): never => { throw e }
+  const st = store(runtime(), fault)
+  const f = { store: st, tally: { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0 }, fault }
+  const at = (seq: number, type: Change['type'], path: string[], value?: unknown): { change: Change, version: { epoch: number, seq: number } } =>
+    ({ change: { type, rows: [K], path, at: null, value }, version: { epoch: 0, seq } })
+  fold(f, runWrite([at(1, 'update', [], { n: 1 })]))
+  // n to 5 at 6, then a nested insert at 7, which data refuses: the fault throws out of the fold.
+  assert.throws(() => fold(f, runWrite([at(6, 'update', ['n'], 5), at(7, 'insert', ['x'], 1)])), /nested insert/)
+  assert.equal(st.version(K), 6)
+  // n to 8 at 8, then back to 5 at 9: data's diff leaves the row out; its column holds 9.
+  const got = fold(f, runWrite([at(8, 'update', ['n'], 8), at(9, 'update', ['n'], 5)]))
+  assert.deepEqual(got.map((e) => [e.type, e.key, e.version]), [['update', K, versionText(0, 9)]])
+  assert.equal(st.version(K), 9)
+})

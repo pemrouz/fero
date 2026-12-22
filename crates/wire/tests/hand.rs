@@ -10,7 +10,7 @@
 
 use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write};
 use wire::change::{put_change, Step, Type};
-use wire::hand::{self, put_hand_in, put_number, HandIn, HandWrite, Head, Outcome};
+use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandIn, HandWrite, Head, Outcome};
 use wire::record::{put_change_record, Body, Numbers, HAS_AT, HAS_MARK};
 use wire::{Keys, Reader, Refused, Version};
 
@@ -57,7 +57,11 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
 /// The bytes a read hand-in gives back, laid out again from its parts.
 fn again(h: &HandIn<'_>) -> Vec<u8> {
     let mut out = Vec::new();
-    put_hand_in(&mut out, &h.head(), h.outcome(), h.count());
+    if h.whole() {
+        put_whole_hand_in(&mut out, &h.head(), h.outcome(), h.count());
+    } else {
+        put_hand_in(&mut out, &h.head(), h.outcome(), h.count());
+    }
     for HandWrite { number, write } in h.writes() {
         put_number(&mut out, number);
         lay_write(&mut out, &write);
@@ -72,8 +76,19 @@ type Changes = Vec<(u64, Vec<u8>)>;
 /// A hand-in's bytes: its head, its outcome, and each change as its number
 /// in the run and a write already in bytes.
 fn lay(head: &Head, outcome: Outcome<'_>, changes: &[(u64, Vec<u8>)]) -> Vec<u8> {
+    lay_as(false, head, outcome, changes)
+}
+
+/// A hand-in's bytes as [`lay`] gives them, taken whole when `whole` (field
+/// 3's bit 7, with field 7's count of 0 checks; spec/SURFACE.md 5.8 pick 7).
+fn lay_as(whole: bool, head: &Head, outcome: Outcome<'_>, changes: &[(u64, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
-    put_hand_in(&mut out, head, outcome, u64::try_from(changes.len()).unwrap());
+    let count = u64::try_from(changes.len()).unwrap();
+    if whole {
+        put_whole_hand_in(&mut out, head, outcome, count);
+    } else {
+        put_hand_in(&mut out, head, outcome, count);
+    }
     for (number, write) in changes {
         put_number(&mut out, *number);
         out.extend_from_slice(write);
@@ -397,7 +412,8 @@ fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
         (&[0x01][..], Refused::PastEnd),
         (&[0x05, 0x01], Refused::PastEnd),
         (&[0x01, 0x00, 0x00], Refused::BadHand),
-        (&[0x01, 0x01, 0x80], Refused::BadKind),
+        // A kind byte with more flags whose more-flags byte is 0.
+        (&[0x01, 0x01, 0x80, 0x00], Refused::BadKind),
         (&[0x80, 0x00], Refused::LongVarint),
     ] {
         for (code, why) in [(RULE, Refused::BadHand), (THREW, threw)] {
@@ -775,7 +791,8 @@ impl Rng {
                 (number, self.write())
             })
             .collect();
-        lay(&head, outcome, &changes)
+        // A whole hand-in now and then, never of group "none".
+        lay_as(!none && self.below(4) == 0, &head, outcome, &changes)
     }
 }
 
@@ -990,4 +1007,42 @@ fn a_code_drawn_from_the_whole_byte_reads_only_as_the_page_says() {
     // named code that is not `threw` with changes.
     assert!(bare > 10_000 && threw > 100 && unnamed > 100_000 && with_changes > 10_000);
     assert!(bare + threw + unnamed + with_changes <= 200_000);
+}
+
+/// A hand-in taken whole (spec/SURFACE.md 5.8 pick 7; W1): field 3's bit 7
+/// beside the outcome, then field 7, a count of 0 checks, before the
+/// changes. It is written back whole; a plain one reads as not whole. A
+/// count of checks above 0, bit 7 on group "none" and bit 6 are refused.
+#[test]
+fn a_whole_hand_in_reads_with_no_check_and_refuses_what_a9_has_not_drawn() {
+    let head = Head { resource: [7; 16], group: 1, link: 7, ask: 3 };
+    let changes = vec![(1, u1_null()), (2, u1_null())];
+    let at = 16 + 2 + 4 + 1;
+    for outcome in [Outcome::Goes, Outcome::Ended(&NULL), Outcome::Refused { code: THREW, reason: &NULL }] {
+        let bytes = lay_as(true, &head, outcome, &changes);
+        let h = hand::read(&bytes, &mut Keys::new()).unwrap();
+        assert!(h.whole());
+        assert_eq!((h.outcome(), h.count()), (outcome, 2));
+        assert_eq!(again(&h), bytes);
+        assert_eq!(bytes[at] & 0x80, 0x80, "field 3's bit 7");
+        assert!(read_strictly(&bytes));
+    }
+    let goes = lay_as(true, &head, Outcome::Goes, &changes);
+    assert_eq!(&goes[at..at + 3], &[0x80, 0, 2], "bit 7, 0 checks, then 2 changes");
+    assert!(!hand::read(&lay(&head, Outcome::Goes, &changes), &mut Keys::new()).unwrap().whole());
+    // A check: A9 draws the kinds, so a count of 1 is refused.
+    let mut check = goes.clone();
+    check[at + 1] = 1;
+    assert_eq!(hand::read(&check, &mut Keys::new()).map(|_| ()), Err(Refused::BadHand));
+    // Bit 7 on group "none", with an end and no change.
+    let none = Head { resource: [0; 16], group: 0, link: 7, ask: 3 };
+    let ended = lay_as(true, &none, Outcome::Ended(&NULL), &[]);
+    assert_eq!(hand::read(&ended, &mut Keys::new()).map(|_| ()), Err(Refused::BadHand));
+    assert!(hand::read(&lay(&none, Outcome::Ended(&NULL), &[]), &mut Keys::new()).is_ok());
+    // Bit 6, and bit 7 with outcome 3.
+    for byte in [0x40, 0x83] {
+        let mut bad = goes.clone();
+        bad[at] = byte;
+        assert_eq!(hand::read(&bad, &mut Keys::new()).map(|_| ()), Err(Refused::BadHand), "{byte:#x}");
+    }
 }

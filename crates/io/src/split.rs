@@ -93,6 +93,20 @@ impl StepTimes {
     }
 }
 
+/// Each input's name and its steps on every kernel thread of `all`
+/// together, in the inputs' order.
+#[must_use]
+pub fn pooled(all: &[&StepTimes]) -> Vec<(&'static str, Hop)> {
+    let of = |input: Input| {
+        let mut h = Hop::default();
+        for t in all {
+            h.pool(&t.of(input));
+        }
+        h
+    };
+    NAMES.into_iter().zip(ALL.map(of)).collect()
+}
+
 /// One call's five parts, in nanoseconds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Parts {

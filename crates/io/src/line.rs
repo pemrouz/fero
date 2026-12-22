@@ -11,24 +11,29 @@
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
 //!   refused: the shell's tape goes to its writer thread (2.9).
+//! - **The threads** (2.15, "HT5 on shared threads: the picks", 1): a
+//!   server's groups share a fixed set of kernel threads, so a call goes
+//!   by the line's hub, which fills the caller's buffer on the calling
+//!   thread. `one`, a single kernel
+//!   thread, is a test's: there the kernel thread fills the rooms below.
 //! - **The rooms** (pick 4): the take room, one for the process, made at
 //!   its first start and kept home here between its servers, which
 //!   JavaScript reads through one external buffer and which a take whose
 //!   buffer is that view fills in place; and the read room, a server's
 //!   own, made anew and larger when a call asks more than it holds,
-//!   through which reads, health and any take into another buffer go,
-//!   copied out. A read never goes into the take room: `data`'s backing
-//!   reads while a take's items are still being told.
+//!   through which, under `one`, reads, health and any take into another
+//!   buffer go, copied out. A read never goes into the take room: `data`'s
+//!   backing reads while a take's items are still being told.
 //! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
 //!   addon"): only with the cargo feature `pins`, which no build that
-//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`
-//!   and `FERO_PINS_REPORT=1` from the environment ([`Pins`]).
+//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`,
+//!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group|shared` from
+//!   the environment ([`Pins`]).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use wire::num::put_varint;
-use wire::tape::{kind, Event};
+use wire::tape::{called, kind, kind_call, Event};
 use wire::value::Value;
 use wire::Reader;
 
@@ -36,16 +41,20 @@ use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::disk::{Disk, RealDisk};
+use crate::hub::View;
 use crate::kthread::{Call, Loop, Stats, Wake};
 use crate::room::Room;
 use crate::server::{self, Error, Hop, Opts, Server};
-use crate::split::{self, StepTimes};
+use crate::split;
 use crate::tape::Threads;
 use crate::{journal, lease, links, tape, Refused};
 
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
 /// pick 13).
 pub const TAKE_ROOM: usize = 1 << 20;
+
+/// Call 5's number (SHAPES 10.1), the drain, which the shell refuses.
+const DRAIN: u8 = 5;
 
 /// The process's take room while no server holds it (spec/SHELL.md 2.8,
 /// pick 4, and "H8's review fixes", fix 2): made at the first start, then
@@ -123,33 +132,47 @@ pub struct Pins {
     /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
     /// ([`Pins::report`]).
     pub report: bool,
+    /// `FERO_PINS_THREADS=one|group|shared`: where the groups run, the
+    /// product's `shared` when unset (spec/SHELL.md 2.15 item 8 and "HT5
+    /// on shared threads: the picks", 1).
+    pub threads: Option<Threads>,
 }
 
 impl Pins {
     /// The switches, from the environment.
+    ///
+    /// # Errors
+    /// `config` when `FERO_PINS_THREADS` names no setting.
     #[cfg(feature = "pins")]
-    #[must_use]
-    pub fn read() -> Pins {
+    pub fn read() -> Result<Pins, Refused> {
         let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
-        Pins {
+        let threads = std::env::var("FERO_PINS_THREADS").ok().map(|v| {
+            let why = || Refused::config(format!("FERO_PINS_THREADS is `one`, `group` or `shared`, not `{v}`"));
+            Threads::of(&v).ok_or_else(why)
+        });
+        Ok(Pins {
             lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
             split: on("FERO_PINS_SPLIT"),
             report: on("FERO_PINS_REPORT"),
-        }
+            threads: threads.transpose()?,
+        })
     }
 
     /// No switch: a build without the feature `pins`.
+    ///
+    /// # Errors
+    /// None.
     #[cfg(not(feature = "pins"))]
-    #[must_use]
-    pub const fn read() -> Pins {
-        Pins { lead: None, split: false, report: false }
+    pub const fn read() -> Result<Pins, Refused> {
+        Ok(Pins { lead: None, split: false, report: false, threads: None })
     }
 
-    /// The report's lines, as `bare` says them: each input's steps and all
-    /// of them together with their 0.5 us buckets (when the steps were
-    /// timed), the wakes, `flow`'s counts, and the `stopped` line.
+    /// The report's lines, as `bare` says them, each count summed over the
+    /// kernel threads `views`: each input's steps and all of them together
+    /// with their 0.5 us buckets (when the steps were timed), the wakes,
+    /// `flow`'s counts, and the `stopped` line.
     #[must_use]
-    pub fn report(stats: &Stats, steps: Option<&StepTimes>, lost: u64, released: bool) -> Vec<String> {
+    pub fn report(views: &[View], lost: u64, released: bool) -> Vec<String> {
         let mut out = Vec::new();
         let line = |name: &str, h: &Hop| {
             format!(
@@ -160,10 +183,10 @@ impl Pins {
                 h.quantile(1_000_000)
             )
         };
-        if let Some(t) = steps {
+        let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
+        if !times.is_empty() {
             let mut all = Hop::default();
-            for (name, input) in split::NAMES.iter().zip(split::ALL) {
-                let h = t.of(input);
+            for (name, h) in split::pooled(&times) {
                 all.pool(&h);
                 out.push(line(name, &h));
             }
@@ -174,13 +197,15 @@ impl Pins {
             }
             out.push(b);
         }
-        let n = |a: &AtomicU64| a.load(Ordering::Acquire);
-        out.push(format!("wakes {} steps {}", n(&stats.wakes), n(&stats.steps)));
-        out.push(format!("flow {} {} {}", n(&stats.flow[0]), n(&stats.flow[1]), n(&stats.flow[2])));
-        let pauses: Vec<String> = stats.pauses.iter().map(|p| n(p).to_string()).collect();
+        let sum = |f: &dyn Fn(&Stats) -> &AtomicU64| -> u64 {
+            views.iter().map(|v| f(&v.stats).load(Ordering::Acquire)).sum()
+        };
+        out.push(format!("wakes {} steps {}", sum(&|s| &s.wakes), sum(&|s| &s.steps)));
+        out.push(format!("flow {} {} {}", sum(&|s| &s.flow[0]), sum(&|s| &s.flow[1]), sum(&|s| &s.flow[2])));
+        let pauses: Vec<String> = (0..4).map(|i| sum(&|s| &s.pauses[i]).to_string()).collect();
         out.push(format!(
             "stopped {released} blocks {} pauses {} tape-lost {lost}",
-            n(&stats.blocks),
+            sum(&|s| &s.blocks),
             pauses.join("/")
         ));
         out
@@ -252,7 +277,7 @@ impl Settings {
 
     /// The server's options: these settings and the shell's dials, with
     /// the product's stops (pick 6), and a test build's switches.
-    fn opts(self, wake: Wake, pins: Pins) -> Opts {
+    fn opts(self, wake: Wake, pins: Pins, threads: Threads) -> Opts {
         let disk: Arc<dyn Disk> = Arc::new(RealDisk);
         Opts {
             project: self.project,
@@ -279,7 +304,7 @@ impl Settings {
             split: pins.split,
             tls: None,
             meter: None,
-            threads: Threads::One,
+            threads,
         }
     }
 }
@@ -305,7 +330,7 @@ pub struct Shell {
     server: Server,
     /// The process's take room, held while this server runs.
     take: Held,
-    /// The read room.
+    /// The read room, under `one`.
     read: Room,
     /// A test build's switches, read at the start.
     pins: Pins,
@@ -313,17 +338,30 @@ pub struct Shell {
 
 impl Shell {
     /// Starts the server: the start's check, then the dir, boot and the
-    /// threads, as `bare` does; `wake` is what the kernel thread calls.
+    /// threads, as `bare` does, the groups on a fixed set of kernel
+    /// threads that they share ([`Threads::shared`]); `wake` is what wakes
+    /// the main thread: a kernel thread calls it, one at a time, or the
+    /// main thread itself at the end of a take.
     ///
     /// # Errors
     /// As [`Server::start`]: a named refusal, boot's, or the disk's; and,
     /// before the server starts, another shell of the process holding the
     /// take room.
     pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
+        let threads = Pins::read().map_err(Error::Refused)?.threads.unwrap_or_else(Threads::shared);
+        Shell::start_on(settings, wake, threads)
+    }
+
+    /// [`Shell::start`] with the groups on `threads`: a test's, and a test
+    /// build's by its switch.
+    ///
+    /// # Errors
+    /// As [`Shell::start`].
+    pub fn start_on(settings: Settings, wake: Wake, threads: Threads) -> Result<Shell, Error> {
         crate::start::check().map_err(Error::Refused)?;
         let take = Held::take()?;
-        let pins = Pins::read();
-        let server = Server::start(settings.opts(wake, pins))?;
+        let pins = Pins::read().map_err(Error::Refused)?;
+        let server = Server::start(settings.opts(wake, pins, threads))?;
         Ok(Shell { server, take, read: Room::new(0), pins })
     }
 
@@ -345,15 +383,14 @@ impl Shell {
     /// # Panics
     /// When the kernel thread has stopped (the process is stopping).
     pub fn step(&mut self, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u64, Refusal> {
-        let mut event = Vec::with_capacity(input.len() + 11);
-        event.push(kind);
-        put_varint(&mut event, u64::try_from(input.len()).expect("io: a length fits a u64"));
-        event.extend_from_slice(input);
-        let mut r = Reader::new(&event);
-        let e = r.tape_event().map_err(|b| Refusal(format!("an input the tape's reader refuses ({b:?})")))?;
-        if !r.is_done() {
-            return Err(Refusal("bytes after the input".into()));
-        }
+        let number = match kind_call(kind) {
+            Some(DRAIN) => {
+                return Err(Refusal("a drain of the tape: the shell's tape goes to its writer thread".into()))
+            }
+            Some(n) => n,
+            None => return Err(Refusal(format!("kind {kind}, which is no line call"))),
+        };
+        let e = called(number, input).map_err(|b| Refusal(format!("an input the tape's reader refuses ({b:?})")))?;
         let fills = matches!(e, Event::Take { .. } | Event::Read { .. } | Event::Health { .. });
         let size = match (&e, &buf) {
             (Event::Take { room } | Event::Read { room, .. } | Event::Health { room }, Buf::Room | Buf::Own(_)) => {
@@ -378,29 +415,29 @@ impl Shell {
                 "a read or a read of health into the take room, which a take's items may still fill".into(),
             ));
         }
-        let call = match e {
-            Event::HandIn(b) => Call::HandIn(b.to_vec()),
-            Event::Take { .. } if in_place => {
+        if self.server.grouped() {
+            // The hub fills the caller's buffer on this thread (spec/SHELL.md
+            // 2.15, as built at HT5, pick 4).
+            let out = match buf {
+                Buf::None => &mut [][..],
+                Buf::Room => {
+                    self.take.0.ask(size);
+                    self.take.0.bytes_mut()
+                }
+                Buf::Own(b) => b,
+            };
+            return Ok(self.server.line(&e, number, input, out).expect("io: a server under `group` has a hub"));
+        }
+        let room = match (&e, in_place) {
+            (Event::Take { .. }, true) => {
                 let mut room = std::mem::take(&mut self.take.0);
                 room.ask(size);
-                Call::Take(room)
+                room
             }
-            Event::Take { .. } => Call::Take(self.lend_read(size)),
-            Event::Health { .. } => Call::Health(self.lend_read(size)),
-            Event::Read { resource, form, operands, .. } => {
-                Call::Read { resource, form, operands: operands.to_vec(), room: self.lend_read(size) }
-            }
-            Event::Listen { resource, on, fields } => Call::Listen { resource, on, fields: fields.to_vec() },
-            Event::Open { name, options } => Call::Open { name: name.into(), options: options.to_vec() },
-            Event::Close { resource } => Call::Close { resource },
-            Event::Fresh { resource } => Call::Fresh { resource },
-            Event::Sub { link, message } => Call::Sub { link, message: message.to_vec() },
-            Event::Drain { .. } => {
-                return Err(Refusal("a drain of the tape: the shell's tape goes to its writer thread".into()))
-            }
-            _ => return Err(Refusal(format!("kind {kind}, which is no line call"))),
+            _ if fills => self.lend_read(size),
+            _ => Room::default(),
         };
-        let a = self.server.call(call);
+        let a = self.server.call(Call::of(&e, room).expect("io: a line kind is a line call"));
         if let Some(room) = a.room {
             if in_place {
                 self.take.0 = room;
@@ -450,11 +487,10 @@ impl Shell {
         if !self.pins.report {
             return self.server.stop();
         }
-        let stats = Arc::clone(self.server.stats());
+        let views = self.server.views();
         let tape = Arc::clone(self.server.tape_counts());
-        let steps = self.server.step_times().cloned();
         let released = self.server.stop();
-        let lines = Pins::report(&stats, steps.as_deref(), tape.lost.load(Ordering::Acquire), released);
+        let lines = Pins::report(&views, tape.lost.load(Ordering::Acquire), released);
         let mut err = std::io::stderr().lock();
         for l in lines {
             let _ = writeln!(err, "{l}");

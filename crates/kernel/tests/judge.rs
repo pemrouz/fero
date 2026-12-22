@@ -11,10 +11,13 @@
 //!   the log end with no record, a resend's logged as a record;
 //! - a remove of nothing: a record with no change, answered with the row's
 //!   version;
+//! - since AV (spec/SURFACE.md 5.5), a whole row's `absent` and
+//!   `present`, judged on the row's presence at the log end;
 //! - what slice 1 leaves out, refused at once by the internal code and
-//!   changing nothing: a count above 1, a mark, the guards past `version`,
-//!   an insert, an order step, a name every JavaScript value inherits, a
-//!   and a write that would nest past 60;
+//!   changing nothing: a count above 1, a mark, the guards past `version`
+//!   but a whole row's `absent` and `present`, an insert, an order step, a
+//!   name every JavaScript value inherits, and a write that would nest
+//!   past 60;
 //! - floats, arrays and bytes taken at any depth (step B11);
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
@@ -150,6 +153,14 @@ impl A {
     fn odd(self, odd: Odd) -> A {
         A { odd, ..self }
     }
+    /// Guarded by `absent` (guard kind 3).
+    fn absent(self) -> A {
+        self.odd(Odd::Guard(3))
+    }
+    /// Guarded by `present` (guard kind 4).
+    fn present(self) -> A {
+        self.odd(Odd::Guard(4))
+    }
 
     /// The write's bytes, SHAPES 7.5 fields 14 and 15, and a mark.
     fn write(&self) -> Vec<u8> {
@@ -187,6 +198,10 @@ impl A {
 #[cfg(feature = "switch")]
 const SHAPE_OFF: &str = "KERNEL_JUDGE_SHAPE_OFF";
 
+/// Set in the copy of this binary that runs with `judged-writes.1` off.
+#[cfg(feature = "switch")]
+const GUARD_OFF: &str = "KERNEL_JUDGE_GUARD_OFF";
+
 /// One group on one copy, judging asks.
 struct J {
     g: Group,
@@ -216,6 +231,12 @@ impl J {
         #[cfg(feature = "switch")]
         if std::env::var_os(SHAPE_OFF).is_some() {
             rule::switch_off("shape-rule.2");
+        }
+        // In the copy that the row conditions' bite runs, with
+        // `judged-writes.1` off.
+        #[cfg(feature = "switch")]
+        if std::env::var_os(GUARD_OFF).is_some() {
+            rule::switch_off("judged-writes.1");
         }
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
@@ -836,12 +857,168 @@ fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
     assert_eq!(j.waiting().len(), 10, "every ask taken");
 }
 
+/// K4 (spec/SURFACE.md 5.5): `lock` and `expired` stay left out on a
+/// whole row and on a field. Before AV every guard past `version` was left
+/// out on a whole row too; until A2, `absent` and `present` on a field
+/// (`field-guards.1`, judged since in `tests/values.rs`, V1 and V2); until
+/// A2's last step (SURFACE 5.11), `equals` on both (judged since in
+/// `tests/values.rs`, Q1 to Q4).
 #[test]
-fn the_guards_past_version_an_insert_and_an_order_step_are_left_out() {
-    let mut asks: Vec<A> = (2..=6).map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).collect();
+fn lock_and_expired_an_insert_and_an_order_step_are_left_out() {
+    let mut asks: Vec<A> = [5, 6].map(|g| set("x", &[], Value::Int(2), 2).odd(Odd::Guard(g))).to_vec();
+    asks.extend([5, 6].map(|g| set("x", &["b"], Value::Int(2), 2).odd(Odd::Guard(g))));
+    asks.extend([5, 6].map(|g| remove("x", &["b"], 2).odd(Odd::Guard(g))));
     asks.push(set("x", &[], Value::Int(2), 2).odd(Odd::Insert));
     asks.push(set("x", &["b"], Value::Int(2), 2).odd(Odd::At));
     left_out(&asks);
+}
+
+/// The answer to copy `copy` of ask `number`: given at once in the last
+/// step, or the latest one waiting on a record not yet committed.
+fn answer_to(j: &J, number: u64, copy: u64) -> Said {
+    j.now()
+        .into_iter()
+        .chain(j.waiting())
+        .rfind(|a| a.0 == number && a.1 == copy)
+        .unwrap_or_else(|| panic!("no answer to ask {number}, copy {copy}"))
+}
+
+/// A refusal `conflict` of copy 0 of ask `number`, naming the sequence
+/// `current` the row holds at the log end.
+fn conflict(number: u64, current: u64) -> Said {
+    (number, 0, CONFLICT, None, Some(current), false)
+}
+
+/// K1 (spec/SURFACE.md 5.5): a whole row's `absent` and `present` read
+/// the row's presence at the log end, with no version guard anywhere: a
+/// row never written, written in the open batch, in a batch sealed and not
+/// yet applied, applied, removed in the open batch, and removed and
+/// applied. Each refusal is `conflict` with the version the row holds
+/// there. A refused first send leaves no record, so its number goes again.
+#[test]
+fn absent_and_present_read_a_whole_rows_presence_at_the_log_end() {
+    let mut j = J::new();
+    // Never written: `present` is refused with (0, 0), at once, since
+    // nothing is open; `absent` is taken.
+    j.judge(&[set("a", &[], Value::Int(1), 1).present()]);
+    assert_eq!(answer_to(&j, 1, 0), conflict(1, 0));
+    j.judge(&[set("a", &[], Value::Int(1), 1).absent()]);
+    assert_eq!(answer_to(&j, 1, 0), done(1, 0, 1));
+    // Written in the open batch, not sealed: there.
+    j.judge(&[set("a", &[], Value::Int(2), 2).absent()]);
+    assert_eq!(answer_to(&j, 2, 0), conflict(2, 1));
+    j.judge(&[set("a", &[], Value::Int(2), 2).present()]);
+    assert_eq!(answer_to(&j, 2, 0), done(2, 0, 2));
+    // Sealed and not yet applied, nor committed: there.
+    j.seal(1, 10);
+    j.judge(&[set("a", &[], Value::Int(3), 3).absent()]);
+    assert_eq!(answer_to(&j, 3, 0), conflict(3, 2));
+    j.judge(&[set("a", &[], Value::Int(3), 3).present()]);
+    assert_eq!(answer_to(&j, 3, 0), done(3, 0, 3));
+    // Applied: there.
+    j.seal(2, 11);
+    j.commit(2);
+    j.apply(1);
+    j.apply(2);
+    assert_eq!(j.row("a"), Some((3, true, false)), "applied");
+    j.judge(&[set("a", &[], Value::Int(4), 4).absent()]);
+    assert_eq!(j.now(), [conflict(4, 3)], "nothing open: at once");
+    j.judge(&[set("a", &[], Value::Int(4), 4).present()]);
+    assert_eq!(answer_to(&j, 4, 0), done(4, 0, 4));
+    // Removed in the open batch, by a remove guarded by `present`: not
+    // there, though its version is the remove's, not (0, 0).
+    j.judge(&[remove("a", &[], 5).present()]);
+    assert_eq!(answer_to(&j, 5, 0), done(5, 0, 5));
+    j.judge(&[set("a", &[], Value::Int(6), 6).present()]);
+    assert_eq!(answer_to(&j, 6, 0), conflict(6, 5));
+    j.judge(&[set("a", &[], Value::Int(6), 6).absent()]);
+    assert_eq!(answer_to(&j, 6, 0), done(6, 0, 6));
+    // Removed and applied.
+    j.judge(&[remove("a", &[], 7).present()]);
+    assert_eq!(answer_to(&j, 7, 0), done(7, 0, 7));
+    j.seal_and_apply(3, 12);
+    assert_eq!(j.row("a"), Some((7, false, false)), "removed, applied");
+    j.judge(&[set("a", &[], Value::Int(8), 8).present()]);
+    assert_eq!(j.now(), [conflict(8, 7)]);
+    j.judge(&[set("a", &[], Value::Int(8), 8).absent()]);
+    assert_eq!(answer_to(&j, 8, 0), done(8, 0, 8));
+    // A remove of a row not there: guarded by `present`, refused; by
+    // `absent`, a remove of nothing, answered with the row's version.
+    j.judge(&[remove("b", &[], 9).present()]);
+    assert_eq!(answer_to(&j, 9, 0), conflict(9, 0));
+    j.judge(&[remove("b", &[], 9).absent()]);
+    assert_eq!(answer_to(&j, 9, 0), done(9, 0, 0));
+    j.judge(&[remove("a", &[], 10).absent()]);
+    assert_eq!(answer_to(&j, 10, 0), conflict(10, 8), "a is there again");
+}
+
+/// K2 (spec/SURFACE.md 5.5): a failed `absent` or `present` is a final
+/// refusal, as a stale version guard is (`client-sessions.7`): a first
+/// send rests on the open batch, or goes at once with nothing open, with
+/// no record and no mark; a resend is logged and raises the mark; a copy
+/// after that is a repeat, answered with the kept refusal.
+#[test]
+fn a_failed_absent_or_present_is_a_final_refusal() {
+    let mut j = J::new();
+    j.judge(&[set("x", &[], Value::Int(1), 1)]);
+    j.judge(&[set("x", &[], Value::Int(2), 2).absent()]);
+    rests(&j, conflict(2, 1));
+    assert_eq!((j.records(), j.mark()), (1, Some(1)), "no record and no mark");
+    j.judge(&[set("x", &[], Value::Int(2), 2).absent().copy(1)]);
+    assert_eq!(answer_to(&j, 2, 1), (2, 1, CONFLICT, None, Some(1), false));
+    assert_eq!((j.records(), j.mark()), (2, Some(2)), "the resend is logged");
+    j.judge(&[set("x", &[], Value::Int(2), 2).absent().copy(2)]);
+    assert_eq!(answer_to(&j, 2, 2), (2, 2, CONFLICT, None, Some(1), false));
+    assert_eq!(j.records(), 2, "a repeat writes no record");
+    j.seal_and_apply(1, 10);
+    // `present` on a row not there, first sent with nothing open: at once.
+    j.judge(&[set("y", &[], Value::Int(1), 3).present()]);
+    assert_eq!(j.now(), [conflict(3, 0)]);
+    assert_eq!((j.records(), j.mark()), (0, Some(2)));
+    j.judge(&[set("y", &[], Value::Int(1), 3).present().copy(1)]);
+    assert_eq!(answer_to(&j, 3, 1), (3, 1, CONFLICT, None, Some(0), false));
+    assert_eq!((j.records(), j.mark()), (1, Some(3)));
+    assert_eq!(j.row("x"), Some((1, true, false)), "the refusals changed no row");
+}
+
+/// K3 (spec/SURFACE.md 5.5, pick 7): a removed row's version is the
+/// remove's, not (0, 0), so `if: { version }` with (0, 0), "never
+/// written", is refused on it, while `absent`, "not there now", passes.
+#[test]
+fn a_removed_rows_version_is_not_never_written_but_absent_passes() {
+    let mut j = J::new();
+    j.judge(&[set("y", &[], Value::Int(1), 1), remove("y", &[], 2)]);
+    j.seal_and_apply(1, 10);
+    j.judge(&[set("y", &[], Value::Int(3), 3).guard(0)]);
+    assert_eq!(j.now(), [conflict(3, 2)], "never written: refused, naming the remove's version");
+    j.judge(&[set("y", &[], Value::Int(3), 3).absent()]);
+    assert_eq!(answer_to(&j, 3, 0), done(3, 0, 3));
+}
+
+/// K5 (spec/SURFACE.md 5.5; DESIGN 5.4 gate 10): `judged-writes.1`'s
+/// second site bites. K1 and K2 read no version guard, so with the id off
+/// only the site of `absent` and `present` can turn them red: run in a
+/// copy of this binary with the id off, both must fail.
+#[cfg(feature = "switch")]
+#[test]
+fn judged_writes_1_switched_off_bites_on_a_rows_absent_and_present() {
+    if std::env::var_os(GUARD_OFF).is_some() {
+        return;
+    }
+    let tests = [
+        "absent_and_present_read_a_whole_rows_presence_at_the_log_end",
+        "a_failed_absent_or_present_is_a_final_refusal",
+    ];
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--test-threads", "1"])
+        .args(tests)
+        .env(GUARD_OFF, "1")
+        .env_remove("RULE_OFF")
+        .env_remove("RULE_HIT_FILE")
+        .output()
+        .unwrap();
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(!out.status.success() && text.contains(" 2 failed;"), "the copy with judged-writes.1 off:\n{text}");
 }
 
 #[test]
@@ -876,7 +1053,9 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             set("x", path, Value::Int(2), 2).odd(Odd::At),
             set("x", path, nested(DEPTH_MAX), 2),
         ];
-        asks.extend((2..=6).map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
+        // The guards still left out: `absent`, `present` and `equals` are
+        // judged on a field too since A2, so `bad-key` wins over them.
+        asks.extend([5, 6].map(|g| set("x", path, Value::Int(2), 2).odd(Odd::Guard(g))));
         left_out(&asks);
     }
 }

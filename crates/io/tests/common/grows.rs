@@ -67,6 +67,11 @@
 //!   group 0 and sub 5 on group 1 in one frame, group 0's thread held by
 //!   the test's gap: no `END`, and nothing of group 0 for sub 5 once the
 //!   new sub's picture came (the rest of the frame waits for form 9).
+//! - `an_end_then_a_sub_of_its_number_waits_for_the_old_thread` ("An
+//!   `END`, then a `SUB` of its number: the pick"): sub 5 on group 0;
+//!   group 0's thread held by the test's gap; `END` of 5 and sub 5 on
+//!   group 1 in one frame: no picture of the new sub while the old thread
+//!   is held, and nothing of group 0 for sub 5 once it came.
 //! - `each_thread_hears_what_its_own_link_sent`: one client link, a sub of
 //!   each group, a queue cap of 16 KiB; each group's thread sends it four
 //!   times that, and each sub gets every `DELTA` and no `END`: each thread
@@ -171,6 +176,10 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
     ("call_8_returns_once_every_link_thread_holds_the_table", call_8_returns_once_every_link_thread_holds_the_table),
     ("a_sub_number_used_again_in_one_frame_drops_the_old_sub", a_sub_number_used_again_in_one_frame_drops_the_old_sub),
+    (
+        "an_end_then_a_sub_of_its_number_waits_for_the_old_thread",
+        an_end_then_a_sub_of_its_number_waits_for_the_old_thread,
+    ),
     ("each_thread_hears_what_its_own_link_sent", each_thread_hears_what_its_own_link_sent),
     ("a_take_s_record_names_each_thread_it_gathered", a_take_s_record_names_each_thread_it_gathered),
     ("a_late_thread_holds_each_member_s_last_ping", a_late_thread_holds_each_member_s_last_ping),
@@ -190,12 +199,12 @@ thread_local! {
     static SETTING: Cell<Threads> = const { Cell::new(Threads::Group) };
 }
 
-/// Runs every row on this thread with the groups placed as `threads` says,
-/// and gives the red ones, each with why.
+/// Runs every row, these and `calls.rs`'s, on this thread with the groups
+/// placed as `threads` says, and gives the red ones, each with why.
 pub fn red_rows(threads: Threads, only: Option<&str>) -> Vec<String> {
     SETTING.set(threads);
     let mut red = Vec::new();
-    for (name, row) in GROUP_ROWS {
+    for (name, row) in GROUP_ROWS.iter().chain(super::calls::CALL_ROWS) {
         if only.is_some_and(|o| o != *name) {
             continue;
         }
@@ -210,7 +219,7 @@ pub fn red_rows(threads: Threads, only: Option<&str>) -> Vec<String> {
 
 /// The resources a row opens after its own when groups share the threads
 /// (spec/SHARED.md, R1), so each thread holds groups of several.
-fn beside() -> &'static [&'static str] {
+pub fn beside() -> &'static [&'static str] {
     match SETTING.get() {
         Threads::Shared(_) => &["stock", "users"],
         _ => &[],
@@ -218,7 +227,7 @@ fn beside() -> &'static [&'static str] {
 }
 
 /// The threads that hold groups once `orders` and those beside it are open.
-fn holders() -> usize {
+pub fn holders() -> usize {
     match SETTING.get() {
         Threads::Shared(t) => usize::try_from(t).unwrap().min(2 + 2 * beside().len()),
         _ => 2,
@@ -263,13 +272,13 @@ pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
     }
 }
 
-fn leads(s: &Server) -> bool {
+pub fn leads(s: &Server) -> bool {
     let st = s.stats();
     st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
 }
 
 /// A server of one under `group` with `orders` open and led.
-fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, Room), String> {
+pub fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, Room), String> {
     let hosts = ports(1);
     let s = Server::start(opts(dir, &hosts, 0, halts)).map_err(|e| e.to_string())?;
     open_orders(&s);
@@ -321,7 +330,7 @@ pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8
 /// An `ASK` message, ask `n`: write `number` of stream `100 + g`, of
 /// `[<group g's partition>, "r<n>"]` (a stream a group, so each group's
 /// judge sees its numbers rise one by one).
-fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
+pub fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
     let at = begin_ask(m, &head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1));
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
@@ -332,7 +341,7 @@ fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
 
 /// An `ASK` message, ask `n`: write `number` of `stream`, of `[<group g's
 /// partition>, row]`, guarded as a new row.
-fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u16, &str)) {
+pub fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u16, &str)) {
     let at = begin_ask(m, &head(n, AskKind::Write, stream, number, NO_PATH, 1));
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
@@ -344,7 +353,7 @@ fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u
 /// What `write` of ask `n` is told once it is not `no-leader`, `moved` or
 /// `retry`: each such answer brings a new ask of it after 20 ms, at most
 /// 100 asks.
-fn told(
+pub fn told(
     s: &Server,
     c: &mut Client,
     room: &mut Room,
@@ -378,7 +387,7 @@ fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
 
 /// An `ASK` message: a call of method `m` on `[<group g's partition>,
 /// "r"]`, ask `ask`, numbered `number`.
-fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
+pub fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]);
     let at = begin_ask(m, &head(ask, AskKind::Call, 200 + u64::from(g), number, &path, 0));
@@ -389,7 +398,7 @@ fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
 }
 
 /// An `ASK` message: a root call (no row key) of method `m`, ask `ask`.
-fn root_call(m: &mut Vec<u8>, ask: u64) {
+pub fn root_call(m: &mut Vec<u8>, ask: u64) {
     let at = begin_ask(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(7));
@@ -398,7 +407,7 @@ fn root_call(m: &mut Vec<u8>, ask: u64) {
 }
 
 /// Call 1's entry: the end of root call `ask` on `link`, group "none".
-fn root_end(link: u32, ask: u64) -> Vec<u8> {
+pub fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(8));
     let mut b = Vec::new();
@@ -437,11 +446,15 @@ pub fn sealed(messages: &[u8]) -> Vec<u8> {
     f
 }
 
+/// Each answer's leaders as the client read them, by ask.
+type Leaders = Arc<Mutex<Vec<(u64, Vec<u8>)>>>;
+
 /// A client link reading on a thread of its own: each frame read strictly,
 /// each answer kept by ask with its frame's number, and how it ended.
 pub struct Client {
     sock: TcpStream,
     answers: Arc<Mutex<Vec<(u64, u8, u64)>>>,
+    leaders: Leaders,
     flows: Arc<Mutex<Vec<Flowed>>>,
     ended: Arc<Mutex<Option<String>>>,
     frames: Arc<AtomicU64>,
@@ -462,11 +475,12 @@ impl Client {
         sock.set_nodelay(true).unwrap();
         sock.write_all(&hello()).unwrap();
         let answers = Arc::new(Mutex::new(Vec::new()));
+        let leaders = Arc::new(Mutex::new(Vec::new()));
         let flows = Arc::new(Mutex::new(Vec::new()));
         let ended = Arc::new(Mutex::new(None));
         let frames = Arc::new(AtomicU64::new(0));
         let (a, e, n) = (Arc::clone(&answers), Arc::clone(&ended), Arc::clone(&frames));
-        let fl = Arc::clone(&flows);
+        let (fl, le) = (Arc::clone(&flows), Arc::clone(&leaders));
         let mut r = sock.try_clone().unwrap();
         thread::spawn(move || {
             let mut inb = Vec::new();
@@ -492,6 +506,9 @@ impl Client {
                     for m in read.messages() {
                         if m.verb == ANSWER {
                             let x = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
+                            if let Some(c) = x.check {
+                                le.lock().unwrap().push((x.ask, c.groups.map(|g| g.leader).collect()));
+                            }
                             a.lock().unwrap().push((x.ask, x.code, k));
                         } else if matches!(m.verb, frame::SNAP | frame::DELTA | frame::END) {
                             let sub = wire::Reader::new(m.body).varint().unwrap();
@@ -520,7 +537,7 @@ impl Client {
             };
             *e.lock().unwrap() = Some(why);
         });
-        Client { sock, answers, flows, ended, frames }
+        Client { sock, answers, leaders, flows, ended, frames }
     }
 
     fn flows(&self) -> Vec<Flowed> {
@@ -535,6 +552,11 @@ impl Client {
         self.answers.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1).collect()
     }
 
+    /// The leaders each check of ask `ask`'s answers names, by group.
+    pub fn leaders(&self, ask: u64) -> Vec<Vec<u8>> {
+        self.leaders.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1.clone()).collect()
+    }
+
     pub fn ended(&self) -> Option<String> {
         self.ended.lock().unwrap().clone()
     }
@@ -543,12 +565,13 @@ impl Client {
 /// A gather's form among the hand-offs (SHAPES 10.4, kind 23).
 const GATHER: u32 = 12;
 
-/// One tape event as a row reads it: its kind, its link, call or form, and
-/// its bytes when the row needs them; of a call's record, its threads.
-type Seen = (u8, u32, Vec<u8>);
+/// One tape event as a row reads it: its kind, its link, its call or its
+/// hand-off's form, and its bytes when the row needs them; of a call's
+/// record, its threads.
+pub(super) type Seen = (u8, u32, Vec<u8>);
 
 /// Each kernel thread's events of the dir's last life, by thread.
-fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
+pub fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
     let trace = Trace::read(&RealDisk, dir).map_err(|e| e.to_string())?;
     let last = trace.lives.last().ok_or("no life")?.epoch;
     let mut out = Vec::new();
@@ -562,9 +585,9 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
                 Event::LinkUp { link, .. } => (kind::LINK_UP, link, Vec::new()),
                 Event::Part { link, list, .. } => (kind::PART, link, list.to_vec()),
                 Event::Called { call, threads, .. } => (kind::CALL, u32::from(call), threads.to_vec()),
-                Event::Hand(wire::tape::Hand::Gather) => (kind::HAND, GATHER, Vec::new()),
                 Event::LinkDown { link } => (kind::LINK_DOWN, link, Vec::new()),
                 Event::HandIn(b) => (kind::HAND_IN, 0, b.to_vec()),
+                Event::Hand(h) => (kind::HAND, u32::from(h.form()), Vec::new()),
                 e => (e.kind(), 0, Vec::new()),
             });
         }
@@ -928,7 +951,7 @@ fn a_fault_on_a_group_thread_stops_with_every_tape_written() -> Result<(), Strin
 
 /// Every tape file's bytes in the dir's life folders, by kernel thread
 /// (`tape-<E>-<k>-<n>`).
-fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
+pub fn tape_bytes(dir: &Path) -> std::collections::BTreeMap<u64, u64> {
     let mut by = std::collections::BTreeMap::new();
     let mut folders = vec![dir.to_path_buf()];
     while let Some(d) = folders.pop() {
@@ -1145,6 +1168,61 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     // before the rest of the frame went on (pick 9).
     let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
     check!(!f.iter().any(|x| x.verb == frame::END), "an END for the dropped sub: {f:?}");
+    let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
+    check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
+    check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+/// Sub 5 on group 0, its picture come; then, group 0's thread held by the
+/// test's gap, `END` of 5 and sub 5 on group 1 in one frame: the new sub
+/// waits for the old thread's form 9, so no picture of it comes while that
+/// thread is held, and nothing of group 0 comes for sub 5 once it has
+/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
+/// Red on HT4's router, which forgot the sub at its `END`: the new picture
+/// came at once.
+fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let id = resource_id("shop", "orders");
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() == 2), "the rows are written");
+    let mut m = Vec::new();
+    wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 0, &[], None).unwrap();
+    c.send(&sealed(&m));
+    let pictured =
+        |c: &Client, g: u16| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5 && f.group == Some(g));
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 0)), "the old sub's picture");
+    let views = s.views();
+    let gap = &views[1].stats.gap;
+    gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
+    let mut m = Vec::new();
+    wire::flow::put_end(&mut m, 5, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 1, &[], None).unwrap();
+    c.send(&sealed(&m));
+    let early = turn_all(&[&s], &mut room, 300, || pictured(&c, 1));
+    gap.store(0, Ordering::Release);
+    check!(turn_all(&[&s], &mut room, 10_000, || pictured(&c, 1)), "the new sub's picture");
+    let mut m = Vec::new();
+    write(&mut m, 3, 2, 0);
+    write(&mut m, 4, 2, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(3).len() + c.codes(4).len() == 2), "both writes answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    check!(!early, "the new sub's picture came while the old thread was held");
+    let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
     let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
     check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
     check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");

@@ -51,16 +51,18 @@ use std::time::Duration;
 
 use kernel::{HandTo, LineCall, Node, NodeIn, NodeOut, Restore, RowBody, Tape};
 use rule::rule;
-use wire::tape::Hand;
+use wire::tape::{kind_call, put_body, Event, Hand};
 
 use crate::boot::Piece;
 use crate::clock;
+use crate::hub::Records;
 use crate::journal::{Buffer, Mark, Said, Stop};
+use crate::lapse::Relay;
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut};
-use crate::reader::{ReadAnswer, ReadAsk};
+use crate::reader::{Asked, ReadAnswer, ReadAsk};
 use crate::room::Room;
 use crate::split::{Input, Split, StepTimes};
 use crate::tape::TapeEnd;
@@ -165,6 +167,63 @@ pub enum Call {
     },
 }
 
+impl Call {
+    /// The call a line event is, one that fills a buffer into `room`; none
+    /// for an event that is no call of the line's (a drain among them).
+    #[must_use]
+    pub fn of(e: &Event<'_>, room: Room) -> Option<Call> {
+        Some(match *e {
+            Event::HandIn(b) => Call::HandIn(b.to_vec()),
+            Event::Take { .. } => Call::Take(room),
+            Event::Health { .. } => Call::Health(room),
+            Event::Sub { link, message } => Call::Sub { link, message: message.to_vec() },
+            Event::Read { resource, form, operands, .. } => {
+                Call::Read { resource, form, operands: operands.to_vec(), room }
+            }
+            Event::Listen { resource, on, fields } => Call::Listen { resource, on, fields: fields.to_vec() },
+            Event::Open { name, options } => Call::Open { name: name.into(), options: options.to_vec() },
+            Event::Close { resource } => Call::Close { resource },
+            Event::Fresh { resource } => Call::Fresh { resource },
+            _ => return None,
+        })
+    }
+
+    /// The call as SHAPES 10.1 draws it: its number and its input.
+    #[must_use]
+    pub fn drawn(&self) -> (u8, Vec<u8>) {
+        let asked = |r: &Room| r.asked() as u64;
+        let e = match self {
+            Call::HandIn(b) => Event::HandIn(b),
+            Call::Take(r) => Event::Take { room: asked(r) },
+            Call::Health(r) => Event::Health { room: asked(r) },
+            Call::Sub { link, message } => Event::Sub { link: *link, message },
+            Call::Read { resource, form, operands, room } => {
+                Event::Read { resource: *resource, room: asked(room), form: *form, operands }
+            }
+            Call::Listen { resource, on, fields } => Event::Listen { resource: *resource, on: *on, fields },
+            Call::Open { name, options } => Event::Open { name, options },
+            Call::Close { resource } => Event::Close { resource: *resource },
+            Call::Fresh { resource } => Event::Fresh { resource: *resource },
+        };
+        let mut input = Vec::new();
+        put_body(&mut input, &e);
+        (kind_call(e.kind()).expect("io: a line call's event is of a line kind"), input)
+    }
+
+    /// What the call lent: its room, or its bytes.
+    #[must_use]
+    pub fn back(self) -> (Option<Room>, Vec<u8>) {
+        match self {
+            Call::Take(room) | Call::Health(room) | Call::Read { room, .. } => (Some(room), Vec::new()),
+            Call::HandIn(b)
+            | Call::Sub { message: b, .. }
+            | Call::Listen { fields: b, .. }
+            | Call::Open { options: b, .. } => (None, b),
+            Call::Close { .. } | Call::Fresh { .. } => (None, Vec::new()),
+        }
+    }
+}
+
 /// What the kernel thread calls to wake the main thread (SHELL 2.1): an
 /// unpark of a thread for `bare` and the tests, a Node-API threadsafe
 /// function for the addon (2.8, "As built at H8", pick 5). It never waits.
@@ -210,15 +269,10 @@ pub enum Lined {
     /// Form 12, a gather: its items answered on the line's answers, the
     /// thread named unparked.
     Gather(Thread),
-    /// The front's record of a line call (kind 24).
-    Record {
-        /// The call's number.
-        call: u8,
-        /// Its input, the body of its own tape kind.
-        input: Vec<u8>,
-        /// For a take, the threads it gathered from, a rising list.
-        threads: Vec<u8>,
-    },
+    /// The front's records of line calls (kind 24) that come before the
+    /// items behind this one, as the hub left them ([`crate::hub::Left`];
+    /// as built at HT5, pick 3).
+    Records(Vec<u8>),
     /// What a link brought before this thread was made: a link up with
     /// its `HELLO`, a member link's last `PING` frame (pick 7).
     Arrived(Arrived),
@@ -279,14 +333,17 @@ pub struct Grouped {
     pub front: Arc<Stats>,
     /// The other threads' line queues when this one was made, by number.
     pub peers: Vec<(u64, Lane<Lined>)>,
+    /// The server's lapses, where this thread's forms 2, 3 and 7 go.
+    pub relay: Arc<Relay>,
     /// Whether groups share the threads (spec/SHARED.md): the thread of a
     /// resource's other group may hold more than that group.
     pub shared: bool,
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
-    /// The front's word to the hub of the line's records it stepped and of
-    /// each link down, in its order; none on another thread.
+    /// What the front and the hub tell each other: the records the hub left
+    /// for it, those it stepped and each link down, in its order; none on
+    /// another thread.
     pub downs: Option<crate::hub::Downs>,
 }
 
@@ -301,10 +358,10 @@ impl std::fmt::Debug for Grouped {
 pub struct Posted {
     /// The call.
     pub call: Call,
-    /// The thread that waits for its answer.
-    pub from: Thread,
-    /// The loop's steps when it was posted ([`Stats::steps`]).
-    pub at: u64,
+    /// The thread that waits for its answer; none under `group` for a part
+    /// of a call no answer of which is read (spec/SHELL.md 2.15, as built
+    /// at HT5, pick 2).
+    pub from: Option<Thread>,
     /// When it was posted, on the steady clock, with the hop's split on; 0
     /// otherwise.
     pub posted_ns: u64,
@@ -377,7 +434,8 @@ pub struct Stats {
     pub pieces: AtomicU64,
     /// Parks with a piece of a restore still to step (the pin: 0).
     pub owed: AtomicU64,
-    /// The most steps a line call waited, from its post to its own step.
+    /// The most steps a line call can have waited: from the loop's last
+    /// look that found none to the call's own step.
     pub call_wait: AtomicU64,
     /// Read-backs asked.
     pub backs: AtomicU64,
@@ -496,7 +554,7 @@ fn gather() -> Vec<u8> {
 }
 
 /// A panic's text.
-fn panic_text(p: &(dyn Any + Send)) -> String {
+pub(crate) fn panic_text(p: &(dyn Any + Send)) -> String {
     p.downcast_ref::<&str>()
         .map(|s| (*s).to_string())
         .or_else(|| p.downcast_ref::<String>().cloned())
@@ -532,10 +590,16 @@ struct Run {
     /// Restores waiting for the mark, each with the last row handed out
     /// when it was asked: every row of its group is at or before that one.
     held: VecDeque<(u64, Restore)>,
+    /// The restores asked of the reader, whose answers Node takes in the
+    /// order asked.
+    asked: Asked,
     /// The pieces of the restores read and not yet stepped, in order.
     pieces: VecDeque<Piece>,
     /// How many were stepped since the last other input.
     stepped: u64,
+    /// The loop's steps ([`Stats::steps`]) at its last look that found no
+    /// line call.
+    looked: u64,
     /// Under `shared`: until when the other inputs have their share of the
     /// thread after the last piece, in steady nanoseconds
     /// (spec/SHARED.md pick 28).
@@ -583,6 +647,8 @@ struct Run {
     peers: BTreeMap<u64, Lane<Lined>>,
     /// Under `one`, each resource number an open answered.
     opened: Vec<u64>,
+    /// The front's buffer of records left, empty between passes.
+    records: Vec<u8>,
 }
 
 /// How many of the last steps the split keeps: more than any line call
@@ -648,8 +714,10 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         chain,
         handed: mark,
         held: VecDeque::new(),
+        asked: Asked::default(),
         pieces: VecDeque::new(),
         stepped: 0,
+        looked: 0,
         share: 0,
         taken: 0,
         tick_at: 0,
@@ -670,6 +738,7 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         first: 1,
         peers: BTreeMap::new(),
         opened: Vec::new(),
+        records: Vec::new(),
     };
     if let Some(g) = r.k.group.as_mut() {
         r.peers.extend(std::mem::take(&mut g.peers));
@@ -770,7 +839,7 @@ impl Run {
         while let Some(a) = self.take(|k| k.answers.try_recv()) {
             any = true;
             match a {
-                ReadAnswer::Restore(_, pieces) => self.pieces.extend(pieces),
+                ReadAnswer::Restore(r, pieces) => self.pieces.extend(self.asked.answer(&r, pieces)),
                 ReadAnswer::Back(b, read) => {
                     let entries: Vec<kernel::input::Entry<'_>> = read
                         .entries
@@ -852,16 +921,53 @@ impl Run {
                     true
                 }
                 Some(other) => panic!("io: {other:?} on the line queue of a thread under `one`"),
-                None => false,
+                None => {
+                    self.looked = self.k.stats.steps.load(Ordering::Relaxed);
+                    false
+                }
             };
         }
         let mut any = false;
         while !self.faulted && !self.done {
-            let Some(item) = self.take(|k| k.line.try_recv()) else { break };
-            any = true;
+            let Some(item) = self.next_lined() else {
+                self.looked = self.k.stats.steps.load(Ordering::Relaxed);
+                break;
+            };
+            // A record is no work: nothing follows it that a spin would
+            // meet sooner (as built at HT5, pick 3).
+            any |= !matches!(item, Lined::Records(_));
             self.lined(item);
         }
         any
+    }
+
+    /// The next item of the line queue; when it is empty, on the front, the
+    /// records left there stepped first, since they are behind every item
+    /// before (as built at HT5, pick 3).
+    fn next_lined(&mut self) -> Option<Lined> {
+        let item = self.take(|k| k.line.try_recv());
+        if item.is_some() || self.faulted {
+            return item;
+        }
+        let left = self.k.group.as_ref()?.downs.as_ref()?.left.clone();
+        let mut records = std::mem::take(&mut self.records);
+        let item = left.behind(&mut records, || self.take(|k| k.line.try_recv()));
+        self.recorded(&records);
+        self.records = records;
+        item
+    }
+
+    /// The front's steps of the records `left`, each counted for the hub.
+    fn recorded(&mut self, left: &[u8]) {
+        for (call, input, threads) in Records(left) {
+            if self.faulted {
+                return;
+            }
+            self.step(Input::Line, NodeIn::Called { call, input, threads });
+            if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                d.record();
+            }
+        }
     }
 
     /// One item of the line queue under `group`.
@@ -879,12 +985,7 @@ impl Run {
                 }
                 from.unpark();
             }
-            Lined::Record { call, input, threads } => {
-                self.step(Input::Line, NodeIn::Called { call, input: &input, threads: &threads });
-                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
-                    d.record();
-                }
-            }
+            Lined::Records(left) => self.recorded(&left),
             Lined::Arrived(a) => self.arrived(Input::Member, a),
             Lined::Peer { thread, lane } => {
                 self.peers.insert(thread, lane);
@@ -899,6 +1000,11 @@ impl Run {
             Lined::Unroute { resource } => {
                 self.routes.remove(&resource);
                 self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
+                // Its close is stepped: a lapse of it still between its
+                // phases is never applied (as built at HT5, pick 7).
+                if let Some(g) = &self.k.group {
+                    g.relay.closed(self.k.thread, resource);
+                }
             }
         }
     }
@@ -913,10 +1019,10 @@ impl Run {
 
     /// One line call: one step, its answer back.
     fn call(&mut self, p: Posted) {
-        let Posted { call, from, at, posted_ns } = p;
+        let Posted { call, from, posted_ns } = p;
         let opens = matches!(call, Call::Open { .. });
         let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
-        let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(at);
+        let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(self.looked);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
         let (buf, room) = match call {
             Call::HandIn(bytes) => {
@@ -968,6 +1074,7 @@ impl Run {
         if self.marks.is_some() {
             split.done_ns = clock::steady_ns();
         }
+        let Some(from) = from else { return };
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
@@ -1328,9 +1435,10 @@ impl Run {
         self.pressure();
     }
 
-    /// One hand-off out (pick 5): on its thread's line queue, or form 9
-    /// back to its link's thread behind the frames sealed before it. A
-    /// thread that has ended takes none. Whether the links' queue is gone.
+    /// One hand-off out (pick 5): on its thread's line queue; forms 2, 3
+    /// and 7 by the lapse's relay (as built at HT5, pick 7); or form 9 back
+    /// to its link's thread behind the frames sealed before it. A thread
+    /// that has ended takes none. Whether the links' queue is gone.
     fn hand_out(&mut self, to: HandTo, bytes: Vec<u8>) -> bool {
         let me = self.k.thread;
         match to {
@@ -1347,17 +1455,22 @@ impl Run {
                 let shared = self.k.group.as_ref().is_some_and(|g| g.shared);
                 let other = self.routes.get(&resource).and_then(|r| r.get(usize::from(1 - group.min(1)))).copied();
                 let other = other.filter(|_| !shared);
-                for (&t, lane) in &self.peers {
-                    if t != me && Some(t) != other {
-                        let _ = lane.give(Lined::Hand(bytes.clone()));
-                    }
+                if let Some(g) = &self.k.group {
+                    g.relay.others(me, other, &bytes);
                 }
             }
             HandTo::Io => {
                 let mut keys = wire::Keys::new();
-                // Form 3 waits for the lapse in `io`, HT5's.
-                if let Ok(Hand::Dropped { link, sub }) = wire::tape::read_hand(&bytes, &mut keys) {
-                    return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
+                match wire::tape::read_hand(&bytes, &mut keys) {
+                    Ok(Hand::Dropped { link, sub }) => {
+                        return self.k.links.try_send(Out::Dropped { link, sub }).is_err();
+                    }
+                    Ok(Hand::Held { resource, sessions }) => {
+                        if let Some(g) = &self.k.group {
+                            g.relay.holds(me, resource, sessions, &bytes);
+                        }
+                    }
+                    h => panic!("io: a step hands `io` {h:?}"),
                 }
             }
         }
@@ -1365,6 +1478,9 @@ impl Run {
     }
 
     fn ask_reader(&mut self, ask: ReadAsk) {
+        if let ReadAsk::Restore(r, _) = &ask {
+            self.asked.ask(r);
+        }
         if self.k.reads.try_send(ask).is_err() {
             self.halt(Halt::Unnamed("the journal reader has stopped".into()));
         }
@@ -1585,6 +1701,19 @@ impl Run {
         }
     }
 
+    /// At a fault, the records of line calls left on the front's queue
+    /// stepped before its tape goes, so the call that faulted another
+    /// thread is on it (spec/SHELL.md 2.15, as built at HT5, pick 3).
+    fn records(&mut self) {
+        while self.k.thread == kernel::hub::FRONT {
+            match self.next_lined() {
+                Some(r @ Lined::Records(_)) => self.lined(r),
+                Some(_) => {}
+                None => return,
+            }
+        }
+    }
+
     /// A stop the journal gave, waiting on the returns: its refusal. The
     /// marks before it are dropped, since the thread halts.
     fn stop_said(&mut self) -> Option<Refused> {
@@ -1608,6 +1737,7 @@ impl Run {
         let halting = Arc::clone(&g.halting);
         if halting.state.load(Ordering::Acquire) == HALT_KEEP {
             rule!("input-recorder.5", {
+                self.records();
                 if self.k.writer.give(&mut self.k.tape.buf).is_ok() {
                     self.wait_writer();
                 }

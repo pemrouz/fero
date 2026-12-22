@@ -559,6 +559,18 @@ impl Threads {
         Threads::Shared(thread::available_parallelism().map_or(2, |n| n.get() as u64).max(2))
     }
 
+    /// The setting a word names, `shared` with as many threads as
+    /// [`Threads::shared`] says.
+    #[must_use]
+    pub fn of(word: &str) -> Option<Threads> {
+        match word {
+            "one" => Some(Threads::One),
+            "group" => Some(Threads::Group),
+            "shared" => Some(Threads::shared()),
+            _ => None,
+        }
+    }
+
     /// The setting's word: `one`, `group` or `shared`.
     #[must_use]
     pub const fn word(self) -> &'static str {

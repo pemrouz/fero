@@ -32,9 +32,10 @@
 //! Every timed number is provisional until the quiet machine (V5-41).
 //!
 //! After the timed rounds come counted readings, the same on every machine:
-//! `wire::value::equals` on wide rows out of order against their strict
-//! read (timed, but a ratio of two runs in turn), how keys spread over the
-//! key index's 64 tables, and the memory a burst of long rows leaves.
+//! `wire::value::equals` on wide and deep rows out of order against their
+//! strict read (timed, but a ratio of two runs in turn), against the
+//! owner's bar of 5 (V5-70), how keys spread over the key index's 64
+//! tables, and the memory a burst of long rows leaves.
 //!
 //! Last comes PK1, its bar 1.8, since step B9a: the kernel's whole leader
 //! step through its door, part by part, at 1, 8 and 64 writers, against
@@ -56,6 +57,7 @@
 //! a follower's apply from bytes and take with its leader, or the leader
 //! alone after the round (`step.rs`).
 
+mod equals_cases;
 mod step;
 
 use std::fs;
@@ -71,7 +73,7 @@ use kernel::chunks::CHUNK;
 use kernel::index::{self, Id, Key, TABLES, TABLE_BITS};
 use kernel::{Big, Chunks, Index, KeyWords, Share};
 use place_bytes::{ChunksBytes, ShareBytes};
-use wire::value::{equals, put_value, Value};
+use wire::value::{equals, equals_in};
 use wire::{Keys, Reader, Version};
 
 /// The key the bench's key indexes hash by: the tests' fixed key, as the
@@ -102,9 +104,9 @@ const PK5_BAR: Option<i64> = Some(32_200);
 const PK6_BAR: Option<i64> = Some(1_268);
 /// PK8's bar, in picoseconds a record: at most 48 ns more than bytes.
 const PK8_BAR: i64 = 48_000;
-/// The loose bar of `wire`'s test, in thousandths: equals under 50 times
-/// the strict read.
-const EQUALS_BAR: i64 = 50_000;
+/// The owner's bar (V5-70), in thousandths: `equals` at most 5 times the
+/// strict read of the same value.
+const EQUALS_BAR: i64 = 5_000;
 
 /// The forms, in the order of round 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -272,8 +274,9 @@ fn main() -> ExitCode {
     );
     println!("cold over words: median {} times (no bar: what warming is worth here)", times_of(cold));
 
-    for n in [17, 64, 300, 10_000] {
-        ok &= equals_reading(n);
+    for c in equals_cases::cases() {
+        ok &= equals_reading(&format!("{} equal", c.name), &c.a, &c.b, c.keys);
+        ok &= equals_reading(&format!("{} unequal", c.name), &c.a, &c.changed, c.keys);
     }
     for n in [10_000, 1_000_000] {
         spread("u{i}", n, |i| format!("u{i}").into_bytes());
@@ -604,50 +607,57 @@ fn check_agree(w: &Words, b: &Bytes, best: &Store2) {
     }
 }
 
-/// `equals` on an object of `n` keys against the same keys reversed, and
-/// the strict read of the reversed one with a warm room, in turn: the
-/// median of the rounds' ratios.
-fn equals_reading(n: u32) -> bool {
-    let fields: Vec<(String, Value)> =
-        (0..n).map(|i| (format!("k{i}"), Value::Int(i32::try_from(i).expect("a key's number")))).collect();
-    let back: Vec<_> = fields.iter().rev().cloned().collect();
-    let (mut a, mut b) = (Vec::new(), Vec::new());
-    put_value(&mut a, &Value::Object(fields));
-    put_value(&mut b, &Value::Object(back));
-    assert!(equals(&a, &b) && a != b, "the same row, its keys out of order");
-    let mut keys = Keys::new();
-    assert!(Reader::new(&b).value(&mut keys).is_ok(), "the strict read takes it");
-    let reps = (2_000_000 / n).max(20);
-    let (mut ratios, mut eq, mut rd) = (Vec::new(), Vec::new(), Vec::new());
-    for r in 0..15 {
-        let mut t = [0u64; 2];
-        for k in 0..2 {
-            let at = (r + k) % 2;
-            let start = Instant::now();
-            for _ in 0..reps {
-                if at == 0 {
-                    black_box(equals(black_box(&a), black_box(&b)));
-                } else {
-                    black_box(Reader::new(black_box(&b)).value(&mut keys).is_ok());
+/// `equals` on a case's pair, `a` against `b`, in its two forms:
+/// `equals(a, b)`, with no room, and `equals_in(a, b, room)`, a `Keys`
+/// kept for it across the calls. Each is timed in turn with the strict read
+/// of `b` in its own warm room, `max(20, 2_000_000 / keys)` calls a block,
+/// `keys` the keys in all of the value's objects; the reading is the median
+/// of 15 rounds' ratios. One line a form.
+fn equals_reading(name: &str, a: &[u8], b: &[u8], keys: u32) -> bool {
+    let want = equals(a, b);
+    let mut room = Keys::new();
+    assert_eq!(equals_in(a, b, &mut room), want, "{name}: the two forms agree");
+    assert_eq!(want, !name.ends_with("unequal"), "{name}: the pair is as named");
+    let mut read = Keys::new();
+    assert!(Reader::new(b).value(&mut read).is_ok(), "{name}: the strict read takes it");
+    let reps = (2_000_000 / keys).max(20);
+    let mut ok = true;
+    for warm in [false, true] {
+        let (mut ratios, mut eq, mut rd) = (Vec::new(), Vec::new(), Vec::new());
+        for r in 0..15 {
+            let mut t = [0u64; 2];
+            for k in 0..2 {
+                let at = (r + k) % 2;
+                let start = Instant::now();
+                for _ in 0..reps {
+                    if at == 1 {
+                        black_box(Reader::new(black_box(b)).value(&mut read).is_ok());
+                    } else if warm {
+                        black_box(equals_in(black_box(a), black_box(b), &mut room));
+                    } else {
+                        black_box(equals(black_box(a), black_box(b)));
+                    }
                 }
+                t[at] = nanos(start.elapsed());
             }
-            t[at] = nanos(start.elapsed());
+            ratios.push(thousandths(t[0], t[1]));
+            eq.push(i64_of(t[0] * 1000 / u64::from(reps)));
+            rd.push(i64_of(t[1] * 1000 / u64::from(reps)));
         }
-        ratios.push(thousandths(t[0], t[1]));
-        eq.push(i64_of(t[0] * 1000 / u64::from(reps)));
-        rd.push(i64_of(t[1] * 1000 / u64::from(reps)));
+        let ratio = median(ratios);
+        ok &= verdict(
+            &format!(
+                "equals, {name}, {}: median {} a call, the strict read {}, {} times (bar {})",
+                if warm { "warm room" } else { "no room" },
+                ns_of(median(eq)),
+                ns_of(median(rd)),
+                times_of(ratio),
+                times_of(EQUALS_BAR)
+            ),
+            ratio <= EQUALS_BAR,
+        );
     }
-    let ratio = median(ratios);
-    verdict(
-        &format!(
-            "equals, {n} keys reversed: median {} a call, the strict read {}, {} times (bar under {})",
-            ns_of(median(eq)),
-            ns_of(median(rd)),
-            times_of(ratio),
-            times_of(EQUALS_BAR)
-        ),
-        ratio < EQUALS_BAR,
-    )
+    ok
 }
 
 /// How `n` keys of one shape spread over the key index's 64 tables: the

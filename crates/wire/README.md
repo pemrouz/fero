@@ -11,7 +11,11 @@ value.
 
 It holds no state and makes no decision. The kernel decides and calls this
 crate for bytes, so the rule markers live in the [kernel](../kernel), and
-this crate needs no dependency at all.
+this crate needs no dependency at all. Its own unit test build alone
+(`cfg(test)`, never shipped and never seen by another crate) counts the
+bytes every reader steps over, in `src/num.rs`: E3, the crate's one unit
+test, at the end of `src/value.rs`, reads that count around each compare
+of `equals`, so a compare cannot step over bytes it does not count.
 
 The forms come in slice 1a, a few at a time, in the order of the kernel's
 [design](../kernel/DESIGN.md) (section 6, stage A). Built so far:
@@ -24,17 +28,18 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/version.rs` | 3.1, 3.2 | a version: as a position (two varints) and as a number below 2^63; the epoch and sequence split as one constant, `SEQ_BITS` (question 7, the owner's) |
 | `src/slot.rs` | 2 | a partition's slot: FNV-1a 64 over its payload, masked |
 | `src/value.rs` | 1, 4 | a value: tags 1 to 10, written, read strictly (one legal form: an int within `i32`, no key twice, at most 60 deep; past 16 keys, an object's keys are sorted in the caller's room, `Keys`), stepped over, walked one level at a time, and compared deeply (`find_tag`, the search for a tag at any depth the judge used until step B11, went at B11's review with no caller left); the float (tag 6) since step B11, its 8 bytes read as bits, never as a float, in its one legal form (a NaN only as `0x7FF8000000000000`, refused `OtherNan` in other bits; no whole number of `i32` but -0, refused `IntAsFloat`), so two values `by_value` takes are the same by `Object.is` exactly when their bytes are. The walk that reads a value also gives the tags it met at any depth (`Reader::value_tags`), which a change keeps (`Change::holds`), so the kernel needs no second walk to know a value holds bytes |
-| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3) |
+| `src/edit.rs` | 4 | `set_at` and `remove_at`: a field set or removed inside a value's bytes, each giving `Changed` or `Same`, by `data` 5's laws (NOTES 50) and its three edges (the kernel's design, 3.6); a step that names what a value inherits is refused; a path is a slice of steps or a change's `Steps`, walked in place (`FieldPath`); `leaf_span`, where a field write's old leaf sits, for a write in place (2.3); `set_each`, a run of one-step field sets on an object written in one pass, the bytes `set_at` of each in turn gives (spec/SURFACE.md 5.12) |
 | `src/change.rs` | 5.1 | a change: its key as two lists of steps (each step a tag, 1 text or 2 number, then its payload), `at`, the value; a number step at or past 2^53 refused by name (`StepTooBig`), and a row key with no step (`EmptyKey`); the key's slot |
-| `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail |
+| `src/record.rs` | 5.2 | a record: written straight into a batch's buffer, its length worked out first, and read strictly in place; a change, an outcome (a key, then 1 a refusal and its code, 2 a remove of nothing, 3 a call taken) or a deriver's bare mark, which names its output slot (`put_mark_record`); bit 6 on exactly the records of a deriver's stream (bit 63), from the stream alone when written, and either without the other refused at the read (`BadMark`); kinds 5 and 6 stepped over, and kinds 3, 4 and 7 and change type 3 refused as things a reader must understand (11.11); the bytes after the known fields kept as the record's tail; `put_set_record` writes an update whose key is a change's and whose value is given apart, the plain set an op is logged as (slice 4's A2) |
 | `src/batch.rs` | 1, 5.3 | a batch: `begin` reserves the 51-byte head, records go in place, `seal` fills the length and the count and adds one CRC over the rest; the read takes one Raft entry's bytes and checks, in order, the length, the CRC, the head, then each record strictly; once read, its records are walked by their structure, never strictly again, and `open` takes bytes read before, with the mark the read gave (`Checked`), checking only the length and the head and that the bytes carry the mark's length and checksum; `check` (since H4b's review) runs the length and the CRC alone, on a batch a member's `APPEND` carries, as it comes |
-| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one item, `ask::Item`: a write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's) or, since the kernel takes marks (the deriver's design, M2), a deriver's bare mark, kind byte `0x48` and its output slot, which `ask_item` reads; `check_mark`, the rule that bit 6 and the stream's bit 63 agree; and the whole `ASK`: `begin_ask`, `put_item` and `put_call` write it, `ask` reads it in its one legal form by kind (a write, a call or a hint; field 19, the call id, after field 8: 1 or more on a write and a call, 0 on a hint), and `Ask::parts` gives the judge's parts of a write, its item a write or a bare mark |
+| `src/ask.rs` | 7.5 | the parts of an ask the judge reads, `AskParts`: the stream, the number, the floor, the copy number, the number before, the count, and one item, `ask::Item`: a write (the kind byte, the change's bytes as a slice of the frame, the guard, and whether bit 6 marks it a deriver's) or, since the kernel takes marks (the deriver's design, M2), a deriver's bare mark, kind byte `0x48` and its output slot, which `ask_item` reads; `check_mark`, the rule that bit 6 and the stream's bit 63 agree; and the whole `ASK`: `begin_ask`, `put_item` and `put_call` write it, `ask` reads it in its one legal form by kind (a write, a call or a hint; field 19, the call id, after field 8: 1 or more on a write and a call, 0 on a hint), and `Ask::parts` gives the judge's parts of a write, its item a write or a bare mark; since slice 4's A2 a write may carry more-flags bit 5 and then an op, field 16 (`ask::Write::op`, `put_ask_op_write`), only on an update with no `at` (`BadOp`) |
+| `src/op.rs` | 4, 7.5 | an op (since slice 4's A2): field 16 written and read strictly (`Op`: add, max, min, and an add with bounds whose bounds byte names a min, a max or both, never none), and the numbers an op works on: a value of tag 5 or 6 taken as a binary64 by its bits, written back in its one legal form, and add, max, min and JavaScript's `<` worked in whole-number arithmetic, since the kernel holds no float (round half to even, subnormals, infinities, NaN as its one canonical form, `-0` as JavaScript keeps it) |
 | `src/again.rs` | 1, 4, 7.5 | the read that encodes again (`links.5`; server/DESIGN.md 2.11, as built at S3a): `again::ask` walks an `ASK`'s body in 7.5's field order, field 19 after field 8 since S3c, and writes its legal form into the caller's buffer, a long `varint` (1 to 10 bytes) in its shortest form, a float holding a whole number of `i32` other than -0 as tag 5, a NaN in any bits as the one NaN, every other byte as it stands; it refuses by name what has no single meaning (`BigVarint`, `IntTooBig`, `BadTag`, `BadCode`, `BadKind`, `MustUnderstand`, `BadGuard`, `BadStep`, `TooDeep`, `PastEnd`), and leaves every other fault, a key named twice among them, to the strict read of what it writes; a legal body comes out the same. Golden files `again-*` and `bad-again-*`, read by `tests/again.rs` |
 | `src/frame.rs` | 7.1, 7.2 | a frame: `begin` reserves the 12-byte header, each message goes in place (`begin_message`, `end_message`, its length filled last), `seal` fills the header and one CRC over it and the messages, leaving out the batches an `APPEND` carries (`body_crc`, since step H4a); a part several frames share, such as a `DELTA`'s records, can be left as a gap and named by a `Splice`, whose CRC `seal` combines in; `head` reads the header alone, `read` a whole frame: the header, the cap its caller gives, the CRC, then the walk of each message's verb, flags and length; a verb listed but not read yet (`DOOR`, `DIAG`, `SNAPSHOT`, `QUIET`, `REPAIR`, `REPAIRED`, `CREDIT`) is refused as `VerbNotYet`, one not listed as `BadVerb`, and a flag bit the verb does not name as `BadFlags` |
 | `src/cursor.rs` | 3.3 | a cursor, and its run of slots that messages hold (`slots`): a count of at most 4,096, slots strictly rising and below 4,096, each with a position; a count of 0 only where the caller allows it (a `SUB`'s "from now"); format 1, the one slice 1 reads |
 | `src/link.rs` | 7.3 | `HELLO` (a role of 1 or 2, a client's member id zero) and `PING` (the clock, and draining and retiring in its flags) |
 | `src/raft.rs` | 7.4 | the Raft verbs of slice 1 (since step H4a): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and `TIMEOUT-NOW`, each with the common four (the group, from, to, the term); a writer each (`put_vote` and so on; an `APPEND`'s entries go in place between `begin_append` and `end_append`); `read`, each in its one legal form, every term and index at most the bound its caller gives (`links.7`, `MOST` = 2^62 - 1), past it `RaftTooBig`; an `APPEND`'s entries walked by their structure, each with its index; `covered`, the bytes of an `APPEND` a frame's checksum takes |
-| `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
+| `src/answer.rs` | 7.5 | `ANSWER` in its one legal form (a code 0 or one of 11.7's 72; which flags go with which code; fields 6 to 9 present exactly with the codes that carry them; field 11 in every answer; a done answer may carry both a version and a result, an op's since slice 4's A2), and the resource check's answer: the layout as the whole map (runs from slot 0 covering every slot once, in order, two touching runs never of one group, every run's group listed), and the groups, their numbers strictly rising, each with its members and a leader hint that names one of them or none |
 | `src/flow.rs` | 7.6 | `SUB` (selectors 1, 2 and 3: the whole resource, a partition's link and a one-time read, the last two in state mode alone, with the partition's key of one step, and a partition's link with a cursor of one slot at most; modes 1 and 2, the cursor), `SNAP` (format 1, its part in its flags, its place with its last part, a `u32` count of rows filled in last, rows of key, version and one value; a row cut across parts, its whole length and first piece in one part, its next pieces each at the start of the next, flag bits 2 and 3, question 27), `DELTA` (the slots touched, at least one, then at least one run: a time step, a count of at least one and the records, each read strictly as 5.2, then walked by their structure) and `END` (the codes 7.6 names, `where` with `moved`, the earliest place with `expired`) |
 | `src/tape.rs` | 6.2, 10.1, 10.4, 11.10 | the recorder's tape (`spec/RECORDER.md`): the file's header (file kind 3, version 1), each event as a kind, a length and a body, written and read strictly, every call's input as 10.1 draws it (a listen's field paths, a read's operands by its form, an open's name and options); a log read, kind 21, in its three forms: where the log starts, its first kept index and the cut's positions, each slot named once, rising, below 4,096, an entry by its index, and since step H4b Raft's read-back (form 4: a group, its first index and a count of entries, at least 1, each entry's row by its chain number in a strictly rising list, `chains` and `put_chains`, link and sub number 0); since step H4b, slice 1b's bodies of kind 4, the durable mark as a chain number, and kind 6, a boot's piece of rows, its first and last chain numbers and whether it is the last; a frame, a `HELLO`, a `SUB` or `END` message and the hand-in buffer carried whole, a frame and a message checked only for being one whole one by their length; an entry's batch, one at most, by journal pointer in a log read, kind 21, since R1b (a pointer is made from a pair, `(first, count).into()`, so the kernel need not name its type); kind 18, a Raft fact of slice 1a, retired at H4c's step 4: neither written nor read, it is refused as a kind the reader does not know (`kind::RETIRED`, `bad-tape-kind-18`); the whole file's read cuts a torn last event and says how many bytes it cut, and refuses any other wrong byte, saying where; a running FNV-1a 64 for the effects digest. Since slice 1b's HT1 (spec/SHELL.md 2.15), three kinds for kernel threads a group: kind 23, a hand-off between threads (`Hand`, its 12 forms, `put_hand` and `read_hand`; a list of sessions by `put_sessions` and `sessions`), kind 24, the front thread's record of a line call (`Called`: the call's number, its input as 10.1 draws it, and for a take the threads it gathered from), and kind 25, a frame a thread takes in part (`Part`, and `PartPointed` in kind 1's pointer form: the frame with the thread's list of its messages, rising, `put_rising` and `rising`); the file that held the first kind not known is now `bad-tape-kind-26`. Its reasons for refusal are its own, `tape::Bad`, with a field's refusal inside. Golden files `tape-*` and `bad-tape-*`, read by `tests/tape.rs` |
 | `src/file.rs` | 6.2 | the file header every binary file starts with, one writer and one reader for each kind: the magic, the file kind and format version the reader is given, the reserved byte, the lease epoch, the member id and the CRC; every field read before any is judged (since R4; the tape's header goes through it) |
@@ -87,9 +92,16 @@ for a heap call. In its place the test scans the files these writers
 and readers run through, `value.rs` among them, for any word that makes
 a heap block, the stable sorts and `concat` among them. It leaves out by
 name the few items that make one on purpose: the owned `Value` tree and
-its reader, the room's type and its maker, and the deep compare
-(`equals`, an `Equals` guard's), which keeps a list of one object's keys
-past 16. An item is left out from its first line to the bracket that
+its reader, the room's type and its maker, and `equals(a, b)`, the deep
+compare with a room of its own for a caller with none (since slice 4's
+`equals` step; the judge calls `equals_in`, which keeps its members in
+the caller's room, so a warm compare makes no heap call; a member for each
+key of an object out of step, 16 bytes, and 16 more for its place in the
+order past 16 keys, and none for an array's items, since its review; the
+caller may give those blocks back past a size, `Keys::give_back_past`,
+which no read calls), and the
+crate's one unit test module, E3's, never shipped. An item is
+left out from its first line to the bracket that
 closes it, so the room's other methods, its push and its sort, are
 scanned.
 No read makes a room for keys of its own: such a room takes a block at
@@ -334,6 +346,18 @@ for it. 20,000 seeded edits check that a change's path gives the same
 answer and the same bytes as its steps in a slice, and `tests/alloc.rs`
 scans `edit.rs`.
 
+`edit::set_each` writes a run of field sets, each one step deep, on an
+object in one pass (since spec/SURFACE.md 5.12, for the kernel's walk
+after a merge): each name and value is copied once into a room the
+caller keeps (`EachRoom`), the names are sorted with no hash, so no
+choice of names makes it slower than `n log n`, and the row is read once
+and copied once. Its row is the one `set_at` of each set in turn gives,
+byte for byte, a refusal changing nothing (an inherited name, a value
+that would nest past 60, a new field set to `undefined`): 2,000 seeded
+runs check it, with keys set twice and three times, values 58 to 60 deep,
+the twelve inherited names, number steps and bytes (`tests/edit.rs`). A
+warm room makes no heap call (`tests/alloc.rs`).
+
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,
 `NotUtf8` and so on), and leaves the reader where it was. `tests/strict.rs`
@@ -449,8 +473,12 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
   (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
   `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path`
   (field 12's two lists), `count`, `items` (each
-  `["write",{change, guard, mark}]` as an `ask-write` file's, or
-  `["mark","9"]`), `call` (`method`, `arg`).
+  `["write",{change, guard, mark}]` as an `ask-write` file's, then `op`
+  only when the write holds one: `["add"]`, `["max"]`, `["min"]` or
+  `["bounded",{"min","max"}]`, each bound a value or `null`; or
+  `["mark","9"]`), `call` (`method`, `arg`). An op lives only in these
+  files, not in `ask-write` ones, since the plain codec reads those and
+  has no op yet (slice 4's A2).
 - `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
   `where`, `current`, `reason`, `result`, `methods`, `check`
   (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and
@@ -545,6 +573,9 @@ the reader where it was, or read and written back as the same bytes.
   it, and the fold never reads local settings (`fold-all.3`).
 - No `#[path = ...]` on a module: like `include!`, it brings in a file the
   check never reads.
+- A file's unit test module is not shipped and is not scanned. The one
+  there, E3 in `src/value.rs`, takes the test cases it shares with
+  `tests/` by `include!`.
 - No code picked by the target or the build, in any file: a `cfg` reads
   only a feature or `test`. So no `cfg` on `target_pointer_width`,
   `target_arch`, the target's other settings, `unix`, `windows`, `panic`

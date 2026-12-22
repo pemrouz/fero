@@ -55,8 +55,8 @@
 # case. It needs `data` linked (node tools/data.mjs) and Node 22.18 or later.
 #
 # For a kernel thread a group (spec/SHELL.md 5.5, "The look at a thread a
-# group: what `perf/` reads, the picks"): ADDON_THREADS=one|group goes to
-# each server as FERO_PINS_THREADS, and each stop checks that every
+# group: what `perf/` reads, the picks"): ADDON_THREADS=one|group|shared
+# goes to each server as FERO_PINS_THREADS, and each stop checks that every
 # `node-<E>-<k>` file in the servers' dirs names it (perf/pins/ran.sh), or
 # the run ends FAIL; with none given it says what the files name.
 # ADDON_BUILD names a folder `perf/pins/keep.sh` made: its addon runs in
@@ -107,8 +107,8 @@ fi
 kthreads=${ADDON_THREADS:-}
 case $kthreads in
 '') unset FERO_PINS_THREADS ;;
-one | group) export FERO_PINS_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
-*) echo "FAIL addon: ADDON_THREADS is one or group" && exit 2 ;;
+one | group | shared) export FERO_PINS_THREADS="$kthreads" && echo "kernel threads: $kthreads, asked" ;;
+*) echo "FAIL addon: ADDON_THREADS is one, group or shared" && exit 2 ;;
 esac
 base=${ADDON_DIR:-${TMPDIR:-/tmp}}
 mkdir -p "$base"
