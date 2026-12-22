@@ -215,7 +215,7 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
             }
             heal.lead(b.applied);
             for &p in b.voters.iter().chain(&b.learners) {
-                heal.answer(p, b.commit, NOW);
+                heal.answer(p, b.commit, false, NOW);
             }
             for &p in &c.gone {
                 heal.gone_hint(p);
@@ -254,7 +254,7 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
     for k in 0..1_000u64 {
         let now = NOW + k;
         for &p in &b.voters {
-            heal.answer(p, b.commit + k, now);
+            heal.answer(p, b.commit + k, false, now);
         }
         heal.gone_hint(0xbeef_0000 + k);
         assert_eq!(heal.step(&b.facts(now), &mut fx), None, "turn {k}: the step");

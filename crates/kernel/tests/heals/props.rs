@@ -29,6 +29,31 @@
 //!    the same changes;
 //! 8. a voter made a learner only from two voters, and only while it
 //!    answers now.
+//!
+//! And the hand-back's and the lead hints' (HEAL 2.6), on runs that also
+//! feed asks, lead hints, lead hints' records, stalled answers and
+//! draining machines:
+//! 9. a transfer only to a voter other than the leader that holds the
+//!    commit index and answers now, that says neither draining nor
+//!    retiring (`planner-hints.6`), and whose last answer did not say it
+//!    is stalled (`watchdog.2`): never leadership to a learner, nor to a
+//!    draining, retiring or stalled machine;
+//! 10. a transfer only while no change for the group's log is in flight,
+//!     and never within `won` ms of the last;
+//! 11. a hand-back's transfer only to a machine that asked within `won`
+//!     ms, since the gain, and that the home table names preferred at the
+//!     step (`handback.1`);
+//! 12. a transfer with no hand-back bit only to the last lead hint's
+//!     machine, once the home table names it preferred: its record first
+//!     (`planner-hints.3`);
+//! 13. while a lead hint fed since the gain has had no transfer, no
+//!     hand-back's transfer to any other machine: a lead hint is never
+//!     undone by a hand-back (`planner-hints.3`);
+//! 14. a lead hint's record only for the last lead hint's machine, only
+//!     while the home table does not name it, and never again within
+//!     `again` ms.
+
+use kernel::members::DRAINING;
 
 use super::*;
 
@@ -59,6 +84,18 @@ struct Run {
     /// How many of each change the run's steps gave, by kind, and how many
     /// gone hints the twin did not get.
     seen: BTreeMap<&'static str, u64>,
+    /// Whether the run feeds the hand-back's inputs too.
+    backs: bool,
+    /// Each asker's last ask since the gain, when it came.
+    asks: BTreeMap<u8, u64>,
+    /// The last lead hint fed since the gain, and whether its transfer
+    /// was given.
+    hint: Option<(u8, bool)>,
+    /// When the last transfer was given, and the lead hint's last record.
+    moved: Option<u64>,
+    hinted_at: Option<u64>,
+    /// Each follower's last answer's stalled flag, since the gain.
+    stalled: BTreeMap<u8, bool>,
 }
 
 /// The change in flight, as the check saw it given and handled.
@@ -88,14 +125,17 @@ fn change(g: &Got) -> Option<&Got> {
 }
 
 impl Run {
-    fn new(w: &W) -> Run {
+    fn new(w: &W, backs: bool) -> Run {
         let mut heard = BTreeMap::new();
+        let mut stalled = BTreeMap::new();
         for &l in w.voters.iter().chain(&w.learners).filter(|&&l| l != w.me) {
             let (matched, age) = w.answers.get(&l).copied().unwrap_or((w.commit, Some(0)));
             if let Some(age) = age {
                 heard.insert(l, (matched, NOW - age));
+                stalled.insert(l, w.stalled.contains(&l));
             }
         }
+        let asks = w.ask.map(|(l, age)| (l, NOW - age)).into_iter().collect();
         // The twin is built without a gone hint for a machine whose link
         // is up: the step drops such a hint before it reads it.
         let mut tw = w.clone();
@@ -118,6 +158,12 @@ impl Run {
             stale: false,
             trail: Vec::new(),
             seen: BTreeMap::new(),
+            backs,
+            asks,
+            hint: w.lead_hint.map(|h| (h, false)),
+            moved: None,
+            hinted_at: None,
+            stalled,
         }
     }
 
@@ -197,7 +243,47 @@ impl Run {
             Got::Demote(x) if voters.len() != 2 || !self.answers_now(x) => {
                 return Err(format!("8: voter {x} of {voters:?} made a learner, not answering now"));
             }
+            Got::Transfer(x, back) => self.check_transfer(x, back)?,
+            Got::Hint(h) => {
+                let named = self.one.home.preferred(0) == peer(h);
+                let again = self.hinted_at.is_some_and(|t| self.now < t + AGAIN);
+                if self.hint.map(|(l, _)| l) != Some(h) || named || again {
+                    return Err(format!("14: a lead hint's record for {h}, the hint {:?}, named {named}", self.hint));
+                }
+            }
             _ => {}
+        }
+        Ok(())
+    }
+
+    /// Properties 9 to 13, on a transfer to `x`.
+    fn check_transfer(&self, x: u8, back: bool) -> Result<(), String> {
+        let voters = letters(&self.one.voters);
+        let holds = self.heard.get(&x).is_some_and(|&(matched, _)| matched >= self.one.commit);
+        if x == self.me || !voters.contains(&x) || !holds || !self.answers_now(x) {
+            return Err(format!("9: a transfer to {x}, not a voter that holds the commit and answers now"));
+        }
+        if self.says(x, DRAINING | RETIRING) || self.stalled.get(&x) == Some(&true) {
+            return Err(format!("9: a transfer to {x}, draining, retiring or stalled"));
+        }
+        if self.in_flight() || self.moved.is_some_and(|t| self.now < t + WON) {
+            return Err(format!(
+                "10: a transfer while {:?} is in flight, or the last at {:?}",
+                self.flight, self.moved
+            ));
+        }
+        let named = self.one.home.preferred(0) == peer(x);
+        if back {
+            if !named || !self.asks.get(&x).is_some_and(|&t| self.now < t + WON) {
+                return Err(format!("11: a hand-back to {x}, named {named}, its ask {:?}", self.asks.get(&x)));
+            }
+            if let Some((h, false)) = self.hint {
+                if h != x && !(h == self.me && self.one.home.preferred(0) == peer(h)) {
+                    return Err(format!("13: a hand-back to {x} while a lead hint for {h} is kept"));
+                }
+            }
+        } else if self.hint.map(|(l, _)| l) != Some(x) || !named {
+            return Err(format!("12: a transfer to {x} with no bit, the hint {:?}, named {named}", self.hint));
         }
         Ok(())
     }
@@ -231,12 +317,21 @@ impl Run {
             Got::Remove(_) => "remove",
             Got::Update(_) => "update",
             Got::Dial(_) => "dial",
+            Got::Transfer(_, true) => "hand-back",
+            Got::Transfer(_, false) => "transfer",
+            Got::Hint(_) => "hint",
             Got::Wait => "wait",
             Got::Rest => "rest",
         };
         *self.seen.entry(kind).or_default() += 1;
         if change(&got) != change(&twin) {
             return Err(format!("7: {got:?}, and {twin:?} with no hint for a linked machine"));
+        }
+        if let Got::Transfer(x, back) = got {
+            self.moved = Some(self.now);
+            if !back {
+                self.hint = Some((x, true));
+            }
         }
         if logged(&got) {
             self.flight = Flight::Given(got);
@@ -253,6 +348,13 @@ impl Run {
             Got::Dial(l) if l != u8::MAX && d.one_in(2) => {
                 let now = self.now;
                 self.both(|b| b.reach(l, now));
+            }
+            Got::Hint(h) => {
+                self.hinted_at = Some(self.now);
+                if d.one_in(2) {
+                    self.home(&hint(0, h));
+                    self.trail.push(format!("hint record {h} applied"));
+                }
             }
             _ => {}
         }
@@ -334,7 +436,7 @@ impl Run {
                 break l;
             }
         };
-        match d.below(14) {
+        match d.below(if self.backs { 18 } else { 14 }) {
             0..=3 => self.step(false, d)?,
             4 => self.step(true, d)?,
             5 => {
@@ -354,17 +456,19 @@ impl Run {
                 if let Some(&l) = members.get(usize::try_from(d.below(4)).unwrap()) {
                     // An answer is no fact a rest waits on.
                     let (now, stale) = (self.now, self.stale);
+                    let stalled = self.backs && d.one_in(5);
                     if d.one_in(3) {
-                        self.both(|b| b.heal.refused(peer(l), now));
+                        self.both(|b| b.heal.refused(peer(l), stalled, now));
                         self.heard.entry(l).or_insert((0, now)).1 = now;
-                        self.trail.push(format!("{l} refused"));
+                        self.trail.push(format!("{l} refused, stalled {stalled}"));
                     } else {
                         let matched = self.one.commit.saturating_sub(d.below(2));
-                        self.both(|b| b.heal.answer(peer(l), matched, now));
+                        self.both(|b| b.heal.answer(peer(l), matched, stalled, now));
                         let e = self.heard.entry(l).or_insert((matched, now));
                         *e = (e.0.max(matched), now);
-                        self.trail.push(format!("{l} answered {matched}"));
+                        self.trail.push(format!("{l} answered {matched}, stalled {stalled}"));
                     }
+                    self.stalled.insert(l, stalled);
                     self.stale = stale;
                 }
             }
@@ -405,7 +509,8 @@ impl Run {
                         self.trail.push(format!("{other} down"));
                     }
                     Some((n, Some(_))) => {
-                        let says = [0, RETIRING, FULL][usize::try_from(d.below(3)).unwrap()];
+                        let kinds = if self.backs { 4 } else { 3 };
+                        let says = [0, RETIRING, FULL, DRAINING][usize::try_from(d.below(kinds)).unwrap()];
                         self.both(|b| b.machines.ping(n, says, now, &mut members::Fx::new()));
                         self.trail.push(format!("{other} says {says}"));
                     }
@@ -425,10 +530,47 @@ impl Run {
                 self.heard.clear();
                 self.hints.clear();
                 self.place_hint = None;
+                self.asks.clear();
+                self.hint = None;
+                self.moved = None;
+                self.hinted_at = None;
+                self.stalled.clear();
                 self.flight = if last > self.one.applied { Flight::Gain(last) } else { Flight::None };
                 self.trail.push(format!("gain, last {last}"));
             }
-            _ => self.handle(d),
+            13 => self.handle(d),
+            14 | 15 => {
+                // A hand-back ask, most often from the member the home
+                // table names preferred.
+                let preferred = letter(self.one.home.preferred(0));
+                let asker =
+                    if preferred != u8::MAX && preferred != self.me && d.below(3) > 0 { preferred } else { other };
+                let now = self.now;
+                self.both(|b| b.heal.asked(peer(asker), now));
+                self.asks.insert(asker, now);
+                self.trail.push(format!("{asker} asked"));
+            }
+            16 => {
+                // A lead hint, now and then naming this server.
+                let h = if d.one_in(4) { self.me } else { other };
+                self.both(|b| b.heal.lead_hint(peer(h)));
+                if self.hint.map(|(l, _)| l) != Some(h) {
+                    self.hinted_at = None;
+                }
+                self.hint = Some((h, false));
+                self.trail.push(format!("lead hint {h}"));
+            }
+            _ => {
+                // The home group applied a lead hint's record that no
+                // step of this copy asked: another copy's, or a planner's
+                // record seen late.
+                if d.one_in(3) {
+                    let h = if d.one_in(2) { self.me } else { other };
+                    self.home(&hint(0, h));
+                    self.stale = true;
+                    self.trail.push(format!("hint record {h} applied"));
+                }
+            }
         }
         Ok(())
     }
@@ -438,13 +580,17 @@ impl Run {
 /// then run through `inputs` drawn inputs. Each kind of change, and a
 /// stale hint, must come up at least `least` times, so that no property
 /// holds only because nothing reached it.
-pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), String> {
+///
+/// With `backs`, the worlds are [`Draw::back_world`]'s and the runs feed
+/// the hand-back's inputs too, and transfers with and without the bit and
+/// lead hints' records must come up as often.
+pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64, backs: bool) -> Result<(), String> {
     let mut seen: BTreeMap<&'static str, u64> = BTreeMap::new();
     for &seed in seeds {
         let mut d = Draw(seed);
         for k in 0..worlds {
-            let w = d.world();
-            let mut run = Run::new(&w);
+            let w = if backs { d.back_world() } else { d.world() };
+            let mut run = Run::new(&w, backs);
             for i in 0..inputs {
                 let before = run.one.applied;
                 if let Err(why) = if i == 0 { run.step(false, &mut d) } else { run.input(&mut d) } {
@@ -460,7 +606,10 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
             }
         }
     }
-    let kinds = ["place", "first", "add", "promote", "demote", "remove", "update", "dial", "stale hint"];
+    let mut kinds = vec!["place", "first", "add", "promote", "demote", "remove", "update", "dial", "stale hint"];
+    if backs {
+        kinds.extend(["hand-back", "transfer", "hint"]);
+    }
     match kinds.iter().find(|k| seen.get(*k).copied().unwrap_or(0) < least) {
         Some(k) => Err(format!("{k} came up fewer than {least} times: {seen:?}")),
         None => Ok(()),

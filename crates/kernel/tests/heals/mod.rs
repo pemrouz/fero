@@ -1,6 +1,6 @@
-//! Growth's and healing's rows (spec/HEAL.md 2.4 and 2.5, steps G5's
-//! later part and G8): each row a world, a step of `kernel::heal::Heal` on
-//! it, and the one change the step must give. A row returns `Err` naming
+//! Growth's, healing's and the hand-back's rows (spec/HEAL.md 2.4, 2.5 and
+//! 2.6, steps G5's later part, G8 and G9): each row a world, a step of
+//! `kernel::heal::Heal` on it, and the one change the step must give. A row returns `Err` naming
 //! what it found when the step gives something else, so a planted mistake
 //! can be told by the rows it turns red (`tests/heal_plants.rs`).
 //!
@@ -19,17 +19,25 @@
 //! mistakes and sees one step alone, so apart from it [`props`] holds the
 //! page's safety properties on drawn runs of inputs: what a change may
 //! never be, not which change.
+//!
+//! The hand-back's rows (HEAL 2.6) are in [`backs`]: the leader's half on
+//! the same worlds, with an ask, a lead hint, the preferred member the
+//! home table names and the answers' stalled flag; the preferred member's
+//! ask (`Pull`) and the front's count (`Cap`) alone; and, in [`pulls`], one
+//! member's threads and front run through drawn hand-offs and frames.
 
 #![allow(dead_code)]
 
+pub mod backs;
 pub mod props;
+pub mod pulls;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
 
 use kernel::heal::{Codes, Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
-use kernel::members::{self, Machines, Who, FULL, RETIRING};
+use kernel::members::{self, Machines, Who, DRAINING, FULL, RETIRING};
 use wire::link_heal::{self, Link, Machine as Listed};
 use wire::system::{put_group, put_placement, put_record, put_settings, Gate, GroupKind, GroupRecord, Settings};
 
@@ -42,9 +50,12 @@ pub const AGAIN: u64 = 1_000;
 /// gone.
 pub const T0: u64 = 7_000_000;
 pub const NOW: u64 = T0 + EVICT + 100_000;
+/// `settle.ms`, and `won`: `election.ms` plus the most of its jitter.
+pub const SETTLE: u64 = 30_000;
+pub const WON: u64 = 2_500;
 
 /// The step's times.
-pub const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: ANSWER, again_ms: AGAIN };
+pub const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: ANSWER, again_ms: AGAIN, settle_ms: SETTLE, won_ms: WON };
 
 /// The resource's allowed code hash, and one it does not allow.
 pub const HASH: [u8; 16] = [0x5a; 16];
@@ -206,6 +217,16 @@ pub struct W {
     /// A planner's hints.
     pub gone_hints: Vec<u8>,
     pub place_hint: Option<Vec<u8>>,
+    /// The preferred member a lead hint's record (kind 4) made the group's
+    /// record name; none for the one its first placement picked.
+    pub preferred: Option<u8>,
+    /// A hand-back ask (`TRANSFER`) kept: its asker, and how long ago it
+    /// came.
+    pub ask: Option<(u8, u64)>,
+    /// A planner's lead hint kept, naming this machine.
+    pub lead_hint: Option<u8>,
+    /// The followers whose last answer said their main thread is stalled.
+    pub stalled: Vec<u8>,
 }
 
 /// A group of three voters, `A` leading, placed on the three, its record
@@ -227,6 +248,10 @@ pub fn healthy() -> W {
         busy: None,
         gone_hints: Vec::new(),
         place_hint: None,
+        preferred: None,
+        ask: None,
+        lead_hint: None,
+        stalled: Vec::new(),
     }
 }
 
@@ -300,6 +325,10 @@ impl W {
         if let Some(h) = &self.place_hint {
             all.extend(h);
         }
+        all.extend(self.preferred);
+        all.extend(self.ask.map(|(l, _)| l));
+        all.extend(self.lead_hint);
+        all.extend(&self.stalled);
         all.retain(|&l| l != self.me);
         all.sort_unstable();
         all.dedup();
@@ -401,8 +430,14 @@ impl W {
         for &l in self.voters.iter().chain(&self.learners).filter(|&&l| l != self.me) {
             let (matched, age) = self.answers.get(&l).copied().unwrap_or((self.commit, Some(0)));
             if let Some(age) = age {
-                heal.answer(peer(l), matched, NOW - age);
+                heal.answer(peer(l), matched, self.stalled.contains(&l), NOW - age);
             }
+        }
+        if let Some((l, age)) = self.ask {
+            heal.asked(peer(l), NOW - age);
+        }
+        if let Some(l) = self.lead_hint {
+            heal.lead_hint(peer(l));
         }
         for &l in &self.gone_hints {
             heal.gone_hint(peer(l));
@@ -445,14 +480,28 @@ impl W {
                 home.apply(3, &group(0, GroupKind::Update, &r.voters, &r.learners, &r.placement, r.at))
                     .expect("an update");
             }
+            if let Some(l) = self.preferred {
+                home.apply(4, &hint(0, l)).expect("a lead hint's record");
+            }
             let got = home.record(0).expect("the group's record");
             assert_eq!(
                 (letters(got.voters), letters(got.learners), letters(got.placement), got.placed, got.at),
                 (r.voters.clone(), r.learners.clone(), r.placement.clone(), r.placed, r.at),
                 "the home table holds the world's record"
             );
+            let preferred = (got.preferred != 0).then(|| letter(got.preferred));
+            assert_eq!(preferred, self.prefers(), "the home table names the world's preferred member");
         }
         home
+    }
+
+    /// The preferred member the group's record names: a lead hint's, or
+    /// the one its first placement picked, the placement's lowest peer id
+    /// while no group's record names another (HEAL 2.2); none before a
+    /// first placement or with no record.
+    pub fn prefers(&self) -> Option<u8> {
+        let r = self.record.as_ref()?;
+        self.preferred.or_else(|| if r.placed { r.placement.iter().copied().min() } else { None })
     }
 }
 
@@ -487,6 +536,27 @@ pub fn group(g: u16, kind: GroupKind, voters: &[u8], learners: &[u8], placement:
             preferred: 0,
             kind,
             at,
+        },
+    );
+    record(&body)
+}
+
+/// A lead hint's record of group `g` (SHAPES 8, kind 4), naming `l` its
+/// preferred member.
+pub fn hint(g: u16, l: u8) -> Vec<u8> {
+    let mut body = Vec::new();
+    put_group(
+        &mut body,
+        &GroupRecord {
+            group: g,
+            incarnation: 0,
+            voters: &[],
+            learners: &[],
+            leader: 0,
+            placement: &[],
+            preferred: peer(l),
+            kind: GroupKind::LeadHint,
+            at: 0,
         },
     );
     record(&body)
@@ -533,6 +603,10 @@ pub enum Got {
     Remove(u8),
     Update(u64),
     Dial(u8),
+    /// A transfer to this voter, with the hand-back bit or not.
+    Transfer(u8, bool),
+    /// A lead hint's record naming this machine.
+    Hint(u8),
     Wait,
     Rest,
 }
@@ -608,6 +682,8 @@ impl Built {
             Some(Out::Remove(p)) => Got::Remove(letter(p)),
             Some(Out::Update { at }) => Got::Update(at),
             Some(Out::Dial(n)) => Got::Dial(self.machines.get(n).map_or(u8::MAX, |m| letter(m.peer))),
+            Some(Out::Transfer { to, hand_back }) => Got::Transfer(letter(to), hand_back),
+            Some(Out::Hint(p)) => Got::Hint(letter(p)),
         }
     }
 
@@ -677,8 +753,9 @@ pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Res
 
 pub type Row = fn() -> Result<(), String>;
 
-/// HEAL 2.5's step, read from the page's words alone: what a fresh
-/// `Heal` must give on the world `w` at [`NOW`].
+/// HEAL 2.5's step, with 2.6's transfer and lead hint's record, read from
+/// the page's words alone: what a fresh `Heal` must give on the world `w`
+/// at [`NOW`].
 #[allow(clippy::too_many_lines)]
 pub fn model(w: &W) -> Got {
     let me = w.me;
@@ -705,6 +782,15 @@ pub fn model(w: &W) -> Got {
     let answer = |x: u8| w.answers.get(&x).copied().unwrap_or((w.commit, Some(0)));
     let now_answers = |x: u8| x == me || (answer(x).1.is_some_and(|age| age <= ANSWER) && !full(x));
     let ready = |x: u8| x == me || (now_answers(x) && answer(x).0 >= w.commit);
+    // HEAL 2.6: a transfer's target is a voter other than the leader, that
+    // says neither draining nor retiring, whose last answer did not say it
+    // is stalled, and that holds the commit index and answers now.
+    let draining = |x: u8| x != me && w.m(x).says & DRAINING != 0;
+    let target =
+        |x: u8| x != me && v.contains(&x) && !draining(x) && !retiring(x) && !w.stalled.contains(&x) && ready(x);
+    let named = |x: u8| w.prefers() == Some(x);
+    // A hint naming this server is done once the table names it.
+    let hint = w.lead_hint.filter(|&h| !(h == me && named(h)));
     let mut known = w.others();
     known.push(me);
     known.sort_unstable();
@@ -880,6 +966,14 @@ pub fn model(w: &W) -> Got {
                 return Got::Dial(x);
             }
         }
+        // After item 7: a lead hint's transfer, once the table names its
+        // machine; else, with no hint kept, a hand-back ask not yet `won`
+        // old, from the member the table names preferred.
+        match (hint, w.ask) {
+            (Some(h), _) if named(h) && target(h) => return Got::Transfer(h, false),
+            (None, Some((p, age))) if age < WON && named(p) && target(p) => return Got::Transfer(p, true),
+            _ => {}
+        }
     }
     if let Some(r) = &w.record {
         let differs = r.voters != *v || r.learners != *l || (r.placement != *p && p.len() >= r.placement.len());
@@ -887,6 +981,15 @@ pub fn model(w: &W) -> Got {
         if differs && at > r.at {
             return Got::Update(at);
         }
+        // Beside item 8: a lead hint's record, while the table does not
+        // name its machine.
+        if let Some(h) = hint.filter(|&h| !named(h)) {
+            return Got::Hint(h);
+        }
+    }
+    // A hint kept, or an ask kept while a change is in flight, is waited on.
+    if hint.is_some() || (busy && w.ask.is_some()) {
+        wait = true;
     }
     if wait {
         Got::Wait
@@ -1049,6 +1152,50 @@ impl Draw {
             busy,
             gone_hints,
             place_hint,
+            preferred: None,
+            ask: None,
+            lead_hint: None,
+            stalled: Vec::new(),
         }
+    }
+
+    /// A drawn world with the hand-back's facts too (HEAL 2.6): now and
+    /// then a lead hint's record naming a drawn machine preferred, a
+    /// hand-back ask, most often from the preferred member, of a drawn
+    /// age, a lead hint, followers whose answers say stalled, and machines
+    /// that say draining.
+    pub fn back_world(&mut self) -> W {
+        let mut w = self.world();
+        let mut all = w.others();
+        all.push(w.me);
+        all.sort_unstable();
+        let pick =
+            |d: &mut Draw, from: &[u8]| from[usize::try_from(d.below(u64::try_from(from.len()).unwrap())).unwrap()];
+        if w.record.is_some() && self.one_in(3) {
+            w.preferred = Some(pick(self, &all));
+        }
+        if self.below(3) > 0 {
+            let asker = match w.prefers() {
+                Some(p) if p != w.me && self.below(3) > 0 => p,
+                _ => pick(self, &all),
+            };
+            let age = [0, 10, WON - 1, WON][usize::try_from(self.below(4)).unwrap()];
+            w.ask = Some((asker, age));
+        }
+        if self.one_in(4) {
+            w.lead_hint = Some(pick(self, &all));
+        }
+        for &l in w.voters.iter().chain(&w.learners) {
+            if l != w.me && self.one_in(6) {
+                w.stalled.push(l);
+            }
+        }
+        for l in all.iter().copied().filter(|&l| l != w.me) {
+            if matches!(w.m(l).st, St::Up(_) | St::Down(_)) && self.one_in(8) {
+                let m = w.m(l);
+                w.machines.insert(l, M { says: m.says | DRAINING, ..m });
+            }
+        }
+        w
     }
 }

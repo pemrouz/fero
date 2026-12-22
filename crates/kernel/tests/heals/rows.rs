@@ -309,7 +309,7 @@ fn one_voter_waits_while_a_listing_counts_a_gone_machine() -> Result<(), String>
     same("while it is listed", b.step(NOW), Got::Wait)?;
     same("a tick", b.tick(NOW + 1), Got::Wait)?;
     let later = NOW + EVICT;
-    b.heal.answer(peer(B), b.commit, later);
+    b.heal.answer(peer(B), b.commit, false, later);
     same("once its listing is older than evict.after", b.step(later), Got::Promote(B))
 }
 
@@ -336,7 +336,7 @@ fn one_voter_promotes_alone_once_a_placed_machine_is_gone_for_good() -> Result<(
     same("the step", b.step(NOW), Got::Promote(B))?;
     b.heal.proposed(5);
     b.config(5, &[A, B], &[]);
-    b.heal.answer(peer(B), 5, NOW + 1);
+    b.heal.answer(peer(B), 5, false, NOW + 1);
     same("then two voters", b.step(NOW + 1), Got::Update(5))?;
     b.home.apply(3, &group(0, GroupKind::Update, &[A, B], &[], &[A, B, C], 5)).unwrap();
     same("and they rest", b.step(NOW + 2), Got::Rest)
@@ -349,7 +349,7 @@ fn a_gone_placed_machine_still_listed_keeps_one_voter() -> Result<(), String> {
     let mut b = one_ready_of_two_placed().st(C, St::GoneListed).build();
     same("while C is listed", b.step(NOW), Got::Wait)?;
     let later = NOW + EVICT;
-    b.heal.answer(peer(B), b.commit, later);
+    b.heal.answer(peer(B), b.commit, false, later);
     same("once its listing is old", b.step(later), Got::Promote(B))
 }
 
@@ -429,15 +429,15 @@ fn growth_walks_from_one_voter_to_three() -> Result<(), String> {
     same("5", b.step(NOW), Got::Learner(C))?;
     b.heal.proposed(4);
     b.config(4, &[A], &[B, C]);
-    b.heal.answer(peer(B), 4, NOW);
+    b.heal.answer(peer(B), 4, false, NOW);
     same("6", b.step(NOW), Got::Update(4))?;
     b.home.apply(3, &group(0, Update, &[A], &[B, C], &[A, B, C], 4)).unwrap();
     same("7", b.step(NOW), Got::Wait)?;
-    b.heal.answer(peer(C), 4, NOW);
+    b.heal.answer(peer(C), 4, false, NOW);
     same("8", b.step(NOW), Got::Promote(B))?;
     b.heal.proposed(5);
     b.config(5, &[A, B], &[C]);
-    b.heal.answer(peer(C), 5, NOW);
+    b.heal.answer(peer(C), 5, false, NOW);
     same("9", b.step(NOW), Got::Promote(C))?;
     b.heal.proposed(6);
     b.config(6, &[A, B, C], &[]);
@@ -596,7 +596,7 @@ fn a_full_learner_does_not_answer_now() -> Result<(), String> {
 /// The door a refused `APPENDED` takes; its hint, the follower's own log
 /// end, does not reach the step.
 fn refusal(b: &mut Built, l: u8, _hint: u64, now: u64) {
-    b.heal.refused(peer(l), now);
+    b.heal.refused(peer(l), false, now);
 }
 
 fn a_refused_append_raises_no_match() -> Result<(), String> {
@@ -605,7 +605,7 @@ fn a_refused_append_raises_no_match() -> Result<(), String> {
     let mut b = learning().answer(D, 12, Some(1_000)).build();
     refusal(&mut b, D, 20, NOW);
     same("after the refusal", b.step(NOW), Got::Wait)?;
-    b.heal.answer(peer(D), 13, NOW + 1);
+    b.heal.answer(peer(D), 13, false, NOW + 1);
     same("once it takes the append", b.step(NOW + 1), Got::Promote(D))
 }
 
@@ -788,7 +788,7 @@ fn a_second_gain_forgets_the_answers() -> Result<(), String> {
     same("the step", b.step(NOW), Got::Promote(D))?;
     b.heal.lead(b.applied);
     same("after a second gain", b.step(NOW), Got::Wait)?;
-    b.heal.answer(peer(D), b.commit, NOW);
+    b.heal.answer(peer(D), b.commit, false, NOW);
     same("once it answers again", b.step(NOW), Got::Promote(D))
 }
 
@@ -888,7 +888,7 @@ fn the_step_follows_the_pages_model() -> Result<(), String> {
 /// The page's safety properties hold on drawn worlds and on drawn runs of
 /// inputs after each, read apart from the model (`heals/props.rs`).
 fn the_pages_safety_properties_hold_on_drawn_runs() -> Result<(), String> {
-    props::hold(&[11, 12, 13], 1_000, 40, 10)
+    props::hold(&[11, 12, 13], 1_000, 40, 10, false)
 }
 
 /// A step at rest gives nothing later too, with no new fact: time alone

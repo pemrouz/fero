@@ -86,7 +86,7 @@ const AGAIN: u64 = 1_000;
 /// The heal's `evict.after` is far longer than the table's, so a clock
 /// moved a dial's time on at each input never ages a machine's reach; the
 /// table marks a machine gone at its own tick, which the cases never take.
-const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAIN };
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAIN, settle_ms: 30_000, won_ms: 2_000 };
 const T0: u64 = 7_000_000;
 const NOW: u64 = T0 + EVICT + 100_000;
 const HASH: [u8; 16] = [0x5a; 16];
@@ -248,7 +248,7 @@ fn world(n: u32, shape: Shape) -> World {
     let mut heal = Heal::new(OPTS);
     heal.lead(config_at);
     for &p in voters.iter().chain(&learners) {
-        heal.answer(p, config_at, NOW);
+        heal.answer(p, config_at, false, NOW);
     }
     let words = (0..1_024).collect();
     World {

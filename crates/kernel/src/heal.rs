@@ -1,21 +1,30 @@
-//! Growth and healing, the kernel's half (spec/HEAL.md 2.4 and 2.5, "As
-//! built in the kernel"; steps G5's later part and G8): the step a group's
-//! leader takes to keep its group on three live machines.
+//! Growth, healing and the hand-back, the kernel's half (spec/HEAL.md
+//! 2.4, 2.5 and 2.6, "As built in the kernel"; steps G5's later part, G8
+//! and G9): the step a group's leader takes to keep its group on three
+//! live machines and to hand its leadership on, and the preferred member's
+//! ask for it.
 //!
 //! - [`Heal`]: one for each group this copy leads, made when it gains the
 //!   leadership ([`Heal::lead`]) and dropped when it loses it. Its step
 //!   reads the group's state and the facts Node holds ([`Facts`]) and gives
 //!   at most one change ([`Out`]), and none for the group's log while one
-//!   is in flight.
+//!   is in flight. After healing's changes it hands the leadership to a
+//!   lead hint's machine or to the preferred member that asked for it.
 //! - [`Codes`]: the code hashes each machine said it can run, by server
 //!   number, kept beside the table of machines; a pick and an add take only
 //!   a machine that can run one of the resource's allowed hashes.
+//! - [`Pull`]: one for each copy of a group, led or not: the preferred
+//!   member's ask for the leadership, once it has been live and caught up
+//!   for `settle.ms`, through a place from the front's count.
+//! - [`Cap`]: the front thread's count of the places its server's copies
+//!   hold, at most the cap, granted busiest first.
 //!
-//! Both are pure state: facts and the time go in, a change comes out, so a
+//! Each is pure state: facts and the time go in, a change comes out, so a
 //! step replays from its inputs alone. Each change is a config entry, a
-//! placement entry, an ask of the home group or a dial; three rules hold by
-//! that structure and have no switch: a promotion, a removal and a surplus
-//! removal are each a config entry (`healing-self.5`, `.9`, `.13`).
+//! placement entry, an ask of the home group, a dial or a transfer; three
+//! rules hold by that structure and have no switch: a promotion, a removal
+//! and a surplus removal are each a config entry (`healing-self.5`, `.9`,
+//! `.13`).
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
@@ -47,6 +56,14 @@ pub struct Opts {
     /// How long a record ask or a dial waits before it is asked again: a
     /// dial's time.
     pub again_ms: u64,
+    /// `settle.ms`: how long the preferred member must want the leadership
+    /// at every step before it asks for it (`handback.1`; 30 s by default).
+    pub settle_ms: u64,
+    /// `won`: `election.ms` plus the most of Raft's jitter. A place held
+    /// this long since its grant is returned (`handback.4`); a leader keeps
+    /// a hand-back ask at most this long, and gives no transfer within it
+    /// of the last.
+    pub won_ms: u64,
 }
 
 /// The code hashes each machine said it can run, by server number: from
@@ -169,13 +186,25 @@ pub enum Out {
     },
     /// A dial of this machine, by its server number (`Machines::reach`).
     Dial(u32),
+    /// A transfer of the group's leadership to this voter (HEAL 2.6):
+    /// Raft's `transfer_leader`, each `TIMEOUT-NOW` it sends carrying the
+    /// hand-back bit when `hand_back` is set (`handback.3`).
+    Transfer {
+        /// The voter that is to lead.
+        to: u64,
+        /// Whether it answers the preferred member's ask, not a lead hint.
+        hand_back: bool,
+    },
+    /// A lead hint's record for the home group (SHAPES 8, kind 4), naming
+    /// this machine the group's preferred member (`planner-hints.3`).
+    Hint(u64),
 }
 
 impl Out {
     /// Whether it goes into the group's own log, so it is in flight until
     /// applied.
     fn logged(self) -> bool {
-        !matches!(self, Out::First | Out::Update { .. } | Out::Dial(_))
+        !matches!(self, Out::First | Out::Update { .. } | Out::Dial(_) | Out::Transfer { .. } | Out::Hint(_))
     }
 }
 
@@ -228,6 +257,9 @@ struct Seat {
     matched: u64,
     /// When its last answer came.
     answered: u64,
+    /// Whether its last answer said its main thread is stalled
+    /// (`watchdog.3`).
+    stalled: bool,
 }
 
 /// One group's growth and healing, while this copy leads it.
@@ -290,31 +322,53 @@ impl Heal {
 
     /// A follower's accepted answer (an `APPENDED` that took the append):
     /// `peer` holds the log up to `matched`, the index of an append it
-    /// accepted and holds on its disk, at `now`. A refused one goes to
-    /// [`Heal::refused`]. Once an answer, on the hot path: no heap call
-    /// once its seat is made.
+    /// accepted and holds on its disk, at `now`; `stalled`, its flag bit
+    /// 5, says its main thread is stalled (`watchdog.3`). A refused one
+    /// goes to [`Heal::refused`]. Once an answer, on the hot path: no heap
+    /// call once its seat is made.
     #[inline]
-    pub fn answer(&mut self, peer: u64, matched: u64, now: u64) {
+    pub fn answer(&mut self, peer: u64, matched: u64, stalled: bool, now: u64) {
         if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
             s.matched = s.matched.max(matched);
-            s.answered = s.answered.max(now);
+            if now >= s.answered {
+                s.answered = now;
+                s.stalled = stalled;
+            }
             return;
         }
-        self.seats.push(Seat { peer, matched, answered: now });
+        self.seats.push(Seat { peer, matched, answered: now, stalled });
     }
 
     /// A follower's refused answer (an `APPENDED` that refused the
     /// append), at `now`: it answers now, but its hint names its own log's
     /// end, which may hold another term's entries, so it raises nothing it
-    /// holds (`learners.3`). Once an answer, on the hot path: no heap call
-    /// once its seat is made.
+    /// holds (`learners.3`). Its stalled flag is kept as an accepted
+    /// answer's is. Once an answer, on the hot path: no heap call once its
+    /// seat is made.
     #[inline]
-    pub fn refused(&mut self, peer: u64, now: u64) {
+    pub fn refused(&mut self, peer: u64, stalled: bool, now: u64) {
         if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
-            s.answered = s.answered.max(now);
+            if now >= s.answered {
+                s.answered = now;
+                s.stalled = stalled;
+            }
             return;
         }
-        self.seats.push(Seat { peer, matched: 0, answered: now });
+        self.seats.push(Seat { peer, matched: 0, answered: now, stalled });
+    }
+
+    /// A `TRANSFER` from `peer` at `now`, at this leader's term: the
+    /// preferred member asks for the leadership (`handback.1`). Kept until
+    /// a step takes it or drops it, and at most `won` ms.
+    pub fn asked(&mut self, peer: u64, now: u64) {
+        let _ = (peer, now);
+    }
+
+    /// A planner's lead hint for this group, naming machine `peer`
+    /// (`planner-hints.3`, `.4`): kept until it is done or a later hint
+    /// replaces it.
+    pub fn lead_hint(&mut self, peer: u64) {
+        let _ = peer;
     }
 
     /// The change the last step gave went into the log at `index`.
@@ -943,5 +997,194 @@ fn rank(f: &Facts<'_>, n: u32, m: &Machine) -> Rank {
     match f.codes.listed_at(n) {
         Some(_) => (m.copies.min(NEVER - 1), u8::MAX - m.room, m.peer),
         None => (NEVER, u8::MAX, m.peer),
+    }
+}
+
+/// What the preferred member's ask reads (HEAL 2.6, "The preferred
+/// member's ask"): one copy's facts, as its thread holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PullFacts {
+    /// The time, in milliseconds of the steady clock.
+    pub now: u64,
+    /// This server's peer id.
+    pub me: u64,
+    /// The group's preferred member, as this thread's home table names it;
+    /// 0 for none.
+    pub preferred: u64,
+    /// Whether this copy is a voter of the group.
+    pub voter: bool,
+    /// The leader this copy knows; 0 for none.
+    pub leader: u64,
+    /// This copy's applied index.
+    pub applied: u64,
+    /// The commit index this copy knows.
+    pub commit: u64,
+    /// Whether this server says it is draining or retiring.
+    pub leaving: bool,
+    /// Whether this server's main thread is stalled, as the front's
+    /// verdict has reached this thread (G12).
+    pub stalled: bool,
+}
+
+/// What the preferred member's ask gives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullOut {
+    /// An ask of the front for a place (kind 23 form 15, a draft), with
+    /// the copy's recent writes.
+    Ask {
+        /// The copy's recent writes.
+        writes: u64,
+    },
+    /// A `TRANSFER` to this machine, the leader the copy knows (HEAL 3.3).
+    Transfer {
+        /// The leader.
+        to: u64,
+    },
+    /// The place given back to the front (kind 23 form 17, a draft).
+    Return,
+}
+
+/// Where the preferred member's ask stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PullState {
+    /// It does not want the leadership, or has not looked yet.
+    Idle,
+    /// It has wanted the leadership at every step since this time.
+    Settling {
+        /// When it started to want it.
+        since: u64,
+    },
+    /// It asked the front for a place and waits for its grant.
+    Waiting,
+    /// It holds a place, granted at this time, and asked the leader.
+    Holding {
+        /// When the place was granted.
+        since: u64,
+    },
+}
+
+/// One copy's ask for its group's leadership, while this server is the
+/// group's preferred member (HEAL 2.6, "The preferred member's ask").
+#[derive(Clone, Debug)]
+pub struct Pull {
+    settle_ms: u64,
+    won_ms: u64,
+}
+
+impl Pull {
+    /// A copy's ask, idle.
+    #[must_use]
+    pub fn new(opts: Opts) -> Pull {
+        Pull { settle_ms: opts.settle_ms, won_ms: opts.won_ms }
+    }
+
+    /// The ask's step, at a fact it reads or when [`Pull::due`]: at most
+    /// one output.
+    pub fn step(&mut self, f: &PullFacts) -> Option<PullOut> {
+        let _ = (f, self.settle_ms, self.won_ms);
+        None
+    }
+
+    /// The front granted a place: the `TRANSFER` to send, or the place
+    /// given back at once.
+    pub fn granted(&mut self, f: &PullFacts) -> PullOut {
+        let _ = f;
+        PullOut::Return
+    }
+
+    /// Whether a `TIMEOUT-NOW` that reaches this copy is stepped into its
+    /// Raft: `hand_back` is its bit, `leaving` and `stalled` this server's
+    /// state now (`planner-hints.6`, `watchdog.2`, `handback.3`).
+    #[must_use]
+    pub fn takes(&self, hand_back: bool, leaving: bool, stalled: bool) -> bool {
+        let _ = (hand_back, leaving, stalled);
+        true
+    }
+
+    /// The copy applied `n` writes at `now`.
+    pub fn wrote(&mut self, n: u64, now: u64) {
+        let _ = (n, now);
+    }
+
+    /// The copy's recent writes at `now`: each write counts one, and the
+    /// count halves each 1,024 ms.
+    #[must_use]
+    pub fn writes(&self, now: u64) -> u64 {
+        let _ = now;
+        0
+    }
+
+    /// When the ask next needs a step with no new fact: a settle's end or
+    /// a give-up's time; `u64::MAX` for never.
+    #[must_use]
+    pub fn due(&self) -> u64 {
+        u64::MAX
+    }
+
+    /// Where the ask stands.
+    #[must_use]
+    pub fn state(&self) -> PullState {
+        PullState::Idle
+    }
+
+    /// The copy goes, its group closed or its copy removed: whether it
+    /// held a place, which Node gives back.
+    pub fn close(&mut self) -> bool {
+        false
+    }
+}
+
+/// A group, among every resource's: the key of a place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Key {
+    /// The resource's number.
+    pub resource: u64,
+    /// The group's number.
+    pub group: u16,
+}
+
+/// The front thread's count of the places this server's copies hold, at
+/// most the cap (HEAL 2.6, "The front's count").
+#[derive(Clone, Debug)]
+pub struct Cap {
+    most: u32,
+}
+
+impl Cap {
+    /// A count that holds no place, its cap `most`.
+    #[must_use]
+    pub fn new(most: u32) -> Cap {
+        Cap { most }
+    }
+
+    /// A copy asks for a place, with its recent writes.
+    pub fn ask(&mut self, key: Key, writes: u64) {
+        let _ = (key, writes);
+    }
+
+    /// A place given back: false for a key that holds none, which changes
+    /// nothing.
+    pub fn returned(&mut self, key: Key) -> bool {
+        let _ = key;
+        false
+    }
+
+    /// The next grant: the busiest waiting ask, the earliest of equals,
+    /// while fewer than the cap are held (`handback.3`).
+    pub fn grant(&mut self) -> Option<Key> {
+        let _ = self.most;
+        None
+    }
+
+    /// How many places are held: granted and not yet given back.
+    #[must_use]
+    pub fn held(&self) -> u32 {
+        0
+    }
+
+    /// How many asks wait.
+    #[must_use]
+    pub fn waiting(&self) -> u32 {
+        0
     }
 }
