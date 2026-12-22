@@ -32,6 +32,11 @@ pub const ROWS: &[(&str, Row)] = &[
     ("any_frame_clears_the_gone_mark", any_frame_clears_the_gone_mark),
     ("gone_is_told_once_and_again_only_after_a_whole_silence", gone_is_told_once_and_again_only_after_a_whole_silence),
     ("a_peer_pinged_every_ping_ms_is_never_gone", a_peer_pinged_every_ping_ms_is_never_gone),
+    ("a_row_made_after_a_walk_that_found_none_falls_due", a_row_made_after_a_walk_that_found_none_falls_due),
+    (
+        "gone_is_told_once_while_another_peer_keeps_the_walks_going",
+        gone_is_told_once_while_another_peer_keeps_the_walks_going,
+    ),
     ("a_short_cut_link_is_no_change_at_all", a_short_cut_link_is_no_change_at_all),
     ("a_long_cut_link_is_gone_once_and_back_once", a_long_cut_link_is_gone_once_and_back_once),
     ("silence_counts_from_the_first_tick", silence_counts_from_the_first_tick),
@@ -364,6 +369,44 @@ fn a_peer_pinged_every_ping_ms_is_never_gone() -> Result<(), String> {
     }
     same("told", told(&mut fx), vec![])?;
     same("gone", t.get(1).ok_or("no row 1")?.gone, false)
+}
+
+/// `link-pings.3`: a row made after a walk that found no row alive still
+/// falls due. This server alone is ticked past `evict.after`, so its walk
+/// finds no row to wait for; then a members record names a machine, which
+/// is gone once silent past `evict.after` from its making.
+fn a_row_made_after_a_walk_that_found_none_falls_due() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    t.tick(T0 + EVICT + 1, &mut fx);
+    let at = T0 + EVICT + 2;
+    let mut roll = Roll::new();
+    t.members(&members(&record(&[(peer(who(3, 30)), who(3, 30), A3, false)])), &mut roll, at, &mut fx);
+    same("told at the record", told(&mut fx), vec![Change::Made(1)])?;
+    t.tick(at + EVICT, &mut fx);
+    same("told at evict.after", told(&mut fx), vec![])?;
+    t.tick(at + EVICT + 1, &mut fx);
+    same("told past it", told(&mut fx), vec![Change::Gone(1)])
+}
+
+/// No churn: with one peer silent and one pinging, the table walks its
+/// rows about once each `evict.after`, and the silent one is told gone
+/// once in four of them.
+fn gone_is_told_once_while_another_peer_keeps_the_walks_going() -> Result<(), String> {
+    let (mut t, mut fx) = table();
+    up(&mut t, &mut fx, 10, true, who(2, 20), T0)?;
+    up(&mut t, &mut fx, 11, true, who(3, 30), T0)?;
+    fx.clear();
+    let mut now = T0;
+    while now < T0 + 4 * EVICT {
+        now += 5;
+        if now.is_multiple_of(PING) {
+            t.ping(2, 0, now, &mut fx);
+        }
+        t.tick(now, &mut fx);
+    }
+    same("told", told(&mut fx), vec![Change::Gone(1)])?;
+    let gone = |n| t.get(n).map(|m| m.gone);
+    same("gone", (gone(1), gone(2)), (Some(true), Some(false)))
 }
 
 /// `link-pings.4`'s `NoChurn` (HEAL 4: a link cut and healed): a link cut
