@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 7 owes: `par` on batches (LAYERS 1.6 on the `design` branch), with a damaged header, a voter change during a repair, one journal a process, and `REPAIR` and `REPAIRED` lost, late or doubled. The design is HEAL 2.12: `disk-incarnation.1` and `par-repair.1` to `.6`. No product code. One TLA+ spec, [Repair.tla](Repair.tla), one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+The model has two readings, each written before its runs. The first found F1 to F6, and HEAL 2.12 took their changes as its items 1 to 5 and "The edge". The second reading bounds terms and messages so every mutant ends, checks that a bad mark clears, and adds a power cut of the whole box (HEAL 7.2 item 13); it found F7.
+
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.
 
 ## The question
@@ -12,22 +14,26 @@ HEAL 2.12 adds repair. A copy that reads a batch whose checksum fails below the 
 
 So: is a committed batch ever lost or changed? Does every copy that applies an index apply the same batch? Does a bad copy ever vote or stand, or pass as good, a damaged head included? Is a repair kept only from a good peer and only after its checks, and is the mark kept across a crash before the flush? And with every machine up, does a group with one bad copy get back to good, through a voter change too? What happens when two copies of three hold the same batch bad?
 
+The second reading asks three more things. Does every mutant's run end, so the mutant score is whole? Does a bad mark always clear once a good copy is within reach? And when a power cut stops every copy of a group at once and tears the end of each journal, does the group elect again, with HEAL 2.12 item 1's unsure mark as written?
+
 ## In short
 
-*A second reading (below, "The second reading") is written and not yet run: bounds on terms and messages, a property that a mark clears, and a whole-box power cut. Until its runs are in, the results here are the first reading's.*
+**F7, new: a power cut of the whole box can leave a group that lost nothing unable to elect, for good** (HEAL 2.12 item 1, 7.2 item 13; `power`, `NoStuck` fails in 9 states *(checked)*). The leader writes a batch and sends it to a second copy; neither has flushed it; the power goes. Both come back with that row torn at the end of the journal. Boot cuts it and, by item 1, marks each copy unsure, since it cannot tell a torn row from a flushed row gone bad. Two of three copies may not vote, and only a leader could clear them. Safety holds (`power-safe`). Of the three fixes tried, only a **flushed-length mark** holds, on both power worlds *(checked)*: it tells a row no flush covered (cut, and sure) from a flushed row gone bad (unsure). It costs one more write and flush on the ack's path each round, or the ack held one round. `head` (vote by the rows' heads) and `swap` (unsure copies swap cut points) each still get stuck. Which to take is the owner's.
 
-As HEAL 2.12 writes it, a committed batch can be lost, a copy's log can mix two histories, and a group with a good copy can be stuck for good. Six findings, F1 to F5 *(checked)* and F6 *(reasoned)*:
+**The bounds hold the design as it was.** Every bound gives the same states as before, generated and distinct, with the new term and message bounds in place, so neither bound ever stops a step of the design *(checked)*. **`RepairEnds` holds** on `calm` and `wire` under fairness: no fair run waits on a repair for ever while a good copy is within reach *(checked)*.
+
+**The mutant score is whole.** The tool's line is `ok`: of the 28 lines it may drop, 21 are rules and each drop is caught (21 of 21, bar 85 %), 6 survived and 1 is equivalent, and every drop ended within the limit ("The mutants"). In the first run five drops did not end and the line was `FAIL`. Five catches lean on the new world bounds or on when the model asks again; the lines that are not rules are, as before, the `bad` file's writes, `par-repair.1`, `.3`, `.4` and `line:wants`.
+
+From the first reading, as HEAL 2.12 was first written, a committed batch could be lost, a copy's log could mix two histories, and a group with a good copy could be stuck for good. Six findings, F1 to F5 *(checked)* and F6 *(reasoned)*:
 
 1. **F1: a bad end is cut, and a committed batch is lost** (`journal.5`, `disk-incarnation.1`, `par-repair.1`, `.2`). A batch a flush covered, at the journal's end, that goes bad later is cut at boot as a torn end; the copy votes with a shorter log and a leader without the batch is elected (`asis`, 9 states). This is E-37's `cut1-obs` on fero's rows.
 2. **F2: the checksum does not tie the batch to the row** (`par-repair.5`, SHAPES 7.4). A `REPAIRED` of another term passes its checksum, and Raft's log matching breaks (`no-term`, 17 states).
 3. **F3: a leader that marks its own batch goes on leading** (`par-repair.2`), and the group is stuck (`no-step`, 5 states).
 4. **F4: "commit covers it" refuses the one good copy** (`par-repair.3`): two copies bad, the third good but not yet sure the batch committed, and no leader can ever be elected (`no-known`, 11 states).
-5. **F5: the edge.** When no copy alive holds a batch good and the copies that hold it bad block every majority, the group cannot elect. That is safe, but HEAL 2.12 does not say what then; healing needs a leader, and the recover command does not fit. It is reached with two bad copies of three (`reach-edge`) and through a voter change: a voter lost for good and the one other copy bad (`results/traces/voter-first.txt`).
+5. **F5: the edge.** When no copy alive holds a batch good and the copies that hold it bad block every majority, the group cannot elect. That is safe, but HEAL 2.12 did not say what then; healing needs a leader, and the recover command does not fit. It is reached with two bad copies of three (`reach-edge`) and through a voter change: a voter lost for good and the one other copy bad (`results/traces/voter-first.txt`).
 6. **F6: where a repaired batch lands in the one journal is not said**, and boot's chain check would trip on it *(reasoned)*.
 
 Four changes close F1 to F4: **`end`** (a cut bad end marks the copy unsure: no vote, no stand, until a leader's append gives it the whole log), **`term`** (keep a `REPAIRED` only if its term is the row head's), **`step`** (a marked leader steps down) and **`known`** (`REPAIR` names the index and the term, and a peer answers when its commit covers the index or its entry there has that term). With all four, every property holds on every bound *(checked)*: no committed batch is lost or changed, every copy applies the committed batch at each index it applies, Raft's log matching holds on the disks, a bad copy never passes as good (a damaged head included), and at rest with the machines up the group has a leader, the client's batch is committed and no mark is left, through a voter change too, unless it is at the edge. Each goal is reached: a repair, a repair while healing replaces a voter and one from a learner, a damaged `REPAIRED` refused, a late or doubled one ignored, a crash between the write and the flush that keeps the mark.
-
-The mutant tool's line is `FAIL`: of the 28 lines it may drop, 12 are rules and each drop is caught (12 of 12), 11 are not rules, and 5 drops did not end within the reading's 600 s a run (each lets a step repeat with no end, so the state space has no bound). The lines that are not rules say the design has more than it needs for safety here: with the row's head keeping the index and the term, and boot reading every batch again, the `bad` file and `par-repair.1`, `.3` and `.4` add nothing on these bounds ("The mutants").
 
 ## The world
 
@@ -41,13 +47,21 @@ Three voters, 1 to 3; with a voter change, machine 4 is a spare. One group. Mach
 - **A repair**: `Ask` (a copy sends `REPAIR` for a batch it holds marked to all the group's other copies at once, voters and learner, and again once none of those is on its way), `Answer` (a peer answers when it can, so an ask may wait there; the `REPAIRED` carries the batch as the peer's disk holds it, so a peer whose disk went bad there, unread, sends bad bytes), `Keep` (the copy checks and writes the batch; io flushes it later, `Flush`), `Drop` (a `REPAIRED` it will not keep), `Clear` (the mark goes). The flushed batch is a new row after the copy's last row (one journal a process); boot reads it in place of the bad one *(reasoned: where it lands is the page's to say, finding F6)*.
 - **Healing** (2.5), when `Spare` is set: a voter that is down is replaced by the spare, one change at a time, by the leader: the spare is added as a learner; it is promoted once it holds the leader's commit (`learners.3`); the voter it replaces is removed. A promotion or a removal is a Raft entry (an empty entry here): the leader starts one only when all it holds is committed in its own term, so the last change is done.
 - **The world's steps** (`World`, never fair): a crash (`CrashSet`, `MaxCrash`: what memory held goes, the disk stays) and the restart of a machine in `Back` (one outside it never comes back), a row going bad, another group's row, a read-back, a message lost or damaged.
+- **Bounds of the world** (second reading). An election may not reach a term above `MaxTerm`, and a copy asks only if the messages in flight are then at most `MaxNet`. On the mutant bounds each is the most the design reaches there; elsewhere each is far above it.
+- **A power cut of the whole box** (second reading, when `Power > 0`). io flushes the journal when it can (`LogSync`), and a row counts toward a commit only once a flush covers it, as Raft counts an append only once it is on disk; a crash of one process keeps rows no flush covered (the box's page cache holds them). `PowerCut` stops every machine at once: memory and the messages in flight go; term and vote rows stay, since Raft flushes them before any message that relies on them. Then `Tear`, for each copy with rows no flush covered: the rows a flush covered stay, and some more may stay; the rest are gone, but the next may be left torn, its batch bad or its head bad (`Torn`). With `RotEnd`, a flushed last row of a stopped copy may also go bad after the cut (F1's case). Boot reads the journal as before.
 
-**The fixes** (`Fix`). The design as HEAL 2.12 writes it has none. Four changes can be turned on, one a finding:
+**The fixes** (`Fix`). The design as HEAL 2.12 was first written has none; HEAL 2.12 now carries all four (items 1 to 4). Four changes can be turned on, one for each finding F1 to F4:
 
 - **`end`** (F1): boot still cuts a bad end, but marks the copy unsure (a flushed mark, like the `bad` file's). An unsure copy grants no vote and does not stand until a leader's append gives it the leader's whole log.
 - **`term`** (F2): a copy keeps a `REPAIRED` only if the batch's term is the term its row's head names.
 - **`step`** (F3): a leader that holds a bad mark steps down.
 - **`known`** (F4): a `REPAIR` names the index and the term the row's head holds, and a peer answers when its commit covers the index, or when its own entry there has that term.
+
+Three more, tried only on the power cut's worlds (F7), each beside the four:
+
+- **`head`**: if a bad end row's head reads, boot keeps the row's index and term and marks its batch, as below the tail; a copy with a bad batch votes by its rows' heads (it still does not stand).
+- **`swap`**: an unsure copy votes once every voter has told its kept log's end and, if unsure, its cut point, and only for a candidate whose log is as up to date as each kept log and reaches each cut point.
+- **`flushed`**: a mark on disk of how far the journal's flushes reached. A bad end row past it was never flushed: boot cuts it, as `journal.5` says, and the copy is sure. A bad end row it covers makes the copy unsure, as item 1 says. The model keeps the mark exact and does not model its own write.
 
 ## The rules
 
@@ -55,10 +69,10 @@ Each rule line in the spec ends `\* @rule <id>` with the ledger's id, or `line:<
 
 | Action | What it does | Ids |
 |---|---|---|
-| `Restart` | boot marks each bad batch below the tail, with the `bad` file's marks, and writes the file again; with `end`, a bad end it cut marks the copy unsure | `disk-incarnation.1` (mark, `bad-file`), `line:end-mark` |
+| `Restart` | boot marks each bad batch below the tail, with the `bad` file's marks, and writes the file again; with `end`, a bad end it cut marks the copy unsure (with `head`, not when the head reads; with `flushed`, not past the flushed mark) | `disk-incarnation.1` (mark, `bad-file`), `line:end-mark` |
 | `ReadBack` | a read-back marks a bad batch, in the `bad` file too | `disk-incarnation.1` (`read-back`, `read-back-file`) |
 | `Resign` | with `step`: a leader with a bad mark steps down | `line:step-down` |
-| `Elect` | a copy with a bad batch does not stand and grants no vote; with `end`, nor does an unsure copy | `par-repair.2`, `par-repair.1`, `line:end-nostand`, `line:end-novote` |
+| `Elect` | a copy with a bad batch does not stand and grants no vote (with `head`, it votes by its rows' heads); with `end`, nor does an unsure copy (with `swap`, it votes for a candidate past every cut point) | `par-repair.2`, `par-repair.1`, `line:end-nostand`, `line:end-novote` |
 | `Send` | an append that replaces an entry takes its mark with it; with `end`, an append that gives the copy the leader's whole log clears its unsure mark | `line:cut-clears` (and `file`), `line:end-clears` |
 | `Ask` | a copy asks for a batch it holds marked | `line:ask` |
 | `Answer` | a peer answers only for a batch its commit covers (with `known`, or whose term it holds there), and only when its own copy is not marked | `par-repair.3`, `par-repair.4`, `line:answer` |
@@ -82,6 +96,12 @@ Liveness, as a safety check on the states where nothing more can happen:
 
 The edge, `Blocked`: the voters alive (not stopped for good, and up or coming back) with no mark are too few for a majority, and a voter holds a batch marked that no copy alive holds good, committed or not. `Edge` is that state at rest, every machine up and no leader. No repair can come then, since repair needs a good copy; what the design does there is the question of the edge (finding F5).
 
+Added by the second reading:
+
+- `RepairEnds == []<>~(\E f \in M, k \in 1..8 : Waiting(f, k))`, under `FairSpec`: no fair run waits on a repair for ever. `Waiting(f, k)`: f runs and holds k marked, and a peer that runs holds the same entry (index, term and batch), good and not marked, within reach of f's ask (no ask of f's for k is on its way, so f asks again; or one is on its way to that peer). The fairness is weak on each copy's ask, answer, keep and flush, and strong on its clear (a doubled answer kept between the flush and the clear turns the clear off for a while). The world's steps and Raft's are not fair. Checked on `calm` and `wire`.
+- `Elects`: at rest with every machine up, unless a committed batch has no good copy, a voter leads. It is `NoStuck`'s first line with no edge exception, for the power cut's worlds.
+- `TermRoom`: no term reaches `MaxTerm`, so the bound never binds there.
+
 ### Reach checks
 
 Each says a goal is never reached; TLC must find it violated (the ghost `ways`, kept only with `Track`).
@@ -98,7 +118,13 @@ Each says a goal is never reached; TLC must find it violated (the ghost `ways`, 
 | `reach-cut` (`NotCut`) | boot cuts a bad end |
 | `reach-edge` (`NotEdge`) | the edge is reached |
 
-## The reading
+Two more reach checks, on the power cut's world: `reach-torn` (`NotTorn`: boot cuts a torn row) and `reach-power` (`NotPowerBack`: after a power cut, a voter leads again with every machine up).
+
+## The readings
+
+Each reading was written and committed before its runs. Both are kept as written; what came after is named below them.
+
+### The first reading
 
 Written and committed before any mutant run (V5-62). It may get stricter after a run, never looser.
 
@@ -151,13 +177,13 @@ The other 15 should be caught: the marks at boot and at a read-back (`s11`, `s20
 
 Each is listed after the run with its class.
 
-## The second reading
+### The second reading
 
 Written and committed before any run of its bounds and before the mutant tool (V5-62). The first reading, above, stays as it was, with its results below. This one only adds: two world bounds, a property, and a whole-box power cut. Nothing in it is looser than the first.
 
 **Why a second reading.** The first run's line is `FAIL`: five drops let a step repeat with no end and ran past 600 s on `calm` and `wire`. HEAL 5.2 item 7 asks for a next reading that bounds terms and checks that a mark clears within bounded steps. HEAL 2.12 item 1 (finding F1's fix) also raises a new question: what a power cut of the whole box does to it.
 
-### 1. Bounds on terms and on messages
+#### 1. Bounds on terms and on messages
 
 Two bounds of the world, each a guard tagged `\* env`:
 
@@ -170,7 +196,7 @@ So on the design neither bound ever stops a step: the reachable states must be t
 
 Why it is the same question: on these worlds the design never needs more terms or more messages in flight than that. A mutant that needs more is stopped at the bound. If its group is then stuck at rest, `NoStuck` sees it: the mutant spent elections or messages the design does not need. This turns a loop that never ends (a leader that resigns again and again, a copy that asks for every index) into a state space that ends, which TLC can judge.
 
-### 2. RepairEnds: a bad mark clears
+#### 2. RepairEnds: a bad mark clears
 
 A liveness property under fairness (`FairSpec`):
 
@@ -182,7 +208,7 @@ So no behaviour that is fair to the repair's steps waits on a repair for ever. T
 
 It guards `par-repair.6` and `.5`'s "kept" (with either dropped the mark never clears; the first run could not see it, since `NoStuck` is read only at rest) and the ask and the answer.
 
-### 3. A whole-box power cut
+#### 3. A whole-box power cut
 
 HEAL 2.12 item 1 makes a copy unsure when boot cuts a bad row at the very end, since boot cannot tell a torn row from a flushed row gone bad. An unsure copy grants no vote and does not stand until a leader's append gives it the leader's whole log. A power cut of a box that holds every copy of a group (a one-box project, as the first example runs) can tear the end row of every copy at once.
 
@@ -220,7 +246,7 @@ The guess for the design as written: after the cut two copies tear their last ro
 
 New reach checks, on the `power` world: `reach-torn` (`NotTorn`: boot cuts a torn row) and `reach-power` (`NotPowerBack`: after a power cut, a voter leads again with every machine up). Each must be violated.
 
-### The scored model and the tool's settings, second reading
+#### The scored model and the tool's settings, second reading
 
 The scored model is still the fixed variant, `Fix = {"end", "term", "step", "known"}`. Its power-cut lines are off on its bounds (`Power = 0`), and `head`, `swap` and `flushed` are not in its `Fix`. The tool runs it on `calm`, `small` and `wire`, in that order. `calm` and `wire` now run `FairSpec` with `RepairEnds`; `small` runs `Spec`.
 
@@ -257,30 +283,80 @@ The other 15 should be caught: the twelve rules of the first run, by the same pr
 
 **What the tool must reach.** Every drop ends within the limit, so the line names no unfinished ablation, and the score is read against 85 %, strict. If a drop still times out, the line stays `FAIL` and the README says so. The limit is not raised after the run.
 
+### After the second reading was written
+
+Two changes came after the reading was committed, each named here *(measured)*:
+
+1. **`Elect`'s `MaxTerm` guard moved down.** The reading put `NewTerm <= MaxTerm` first in `Elect`. On the power worlds every machine is down at once, and there `NewTerm` (one more than the highest term of the voters that are up) took the highest of an empty set, inside `NoStuck`'s check of what can still run; TLC stopped with an error. The guard now stands below "every voter in Q is up", where it means the same. No other line moved, and the sites keep their numbers. Every count below is on the model with this change.
+2. **One run more, named as such:** `power-head-body`, `head` on the `power` world with only batches torn (`Torn = {"body"}`), to see the path the reading guessed for `head`. Its want (`violated`) was written before it ran.
+
 ## The runs
 
-One TLC worker, `-Xmx2g`, on the 4-core cloud box, sharing it with other runs; times are wall-clock *(measured)*. `results/runs.txt` keeps the lines of `./run.sh big`, and `results/traces/` the trace of each run that fails.
+One TLC worker, `-Xmx2g`, on the 4-core cloud box, sharing it with another TLC run; times are wall-clock *(measured)*. `results/runs.txt` keeps the lines of `./run.sh big` (the second reading's), and `results/traces/` the trace of each run that fails.
 
-| cfg | Result | States (distinct) | Depth | Time |
+### The bounds, first and second reading
+
+The second reading's bounds of terms and messages are in place in every run of the second column. Each bound gives the same states as in the first, generated and distinct, so neither bound stops a step of the design *(checked)*. `calm` and `wire` now also check `RepairEnds` under `FairSpec`, which costs the extra time there.
+
+| cfg | Result, second reading | States (distinct), first / second | Depth | Time, first / second |
 |---|---|---|---|---|
-| `calm` | every property holds *(checked)* | 275,663 | 27 | 116 s |
-| `small` | every property holds *(checked)* | 500,464 | 29 | 214 s |
-| `wire` | every property holds *(checked)* | 73,716 | 24 | 30 s |
-| `voter` | every property holds *(checked)* | 336,059 | 35 | 199 s |
-| `edge` | every property holds *(checked)* | 1,256,967 | 39 | 574 s |
-| `boot` | every property holds *(checked)* | 1,100,919 | 29 | 354 s |
-| `loss` | every property holds *(checked)* | 2,549,946 | 29 | 996 s (17 min) |
-| `asis` | `LeaderHasAll` fails, 9 states (F1) | 17,837 | 9 | 3 s |
-| `no-end` | `LeaderHasAll` fails, 9 states (F1) | 17,837 | 9 | 5 s |
-| `no-term` | `LogMatch` fails, 17 states (F2) | 620,787 | 17 | 175 s |
-| `no-step` | `NoStuck` fails, 5 states (F3) | 105 | 5 | 0 s |
-| `no-known` | `NoStuck` fails, 11 states (F4) | 578 | 11 | 2 s |
+| `calm` | every property holds, `RepairEnds` too *(checked)* | 275,663 / 275,663 | 27 | 116 s / 295 s |
+| `small` | every property holds *(checked)* | 500,464 / 500,464 | 29 | 214 s / 249 s |
+| `wire` | every property holds, `RepairEnds` too *(checked)* | 73,716 / 73,716 | 24 | 30 s / 88 s |
+| `voter` | every property holds *(checked)* | 336,059 / 336,059 | 35 | 199 s / 226 s |
+| `edge` | every property holds *(checked)* | 1,256,967 / 1,256,967 | 39 | 574 s / 704 s |
+| `boot` | every property holds *(checked)* | 1,100,919 / 1,100,919 | 29 | 354 s / 461 s |
+| `loss` | every property holds *(checked)* | 2,549,946 / 2,549,946 | 29 | 996 s / 1,219 s |
+| `asis` | `LeaderHasAll` fails, 9 states (F1) | 17,837 / 17,837 | 9 | 3 s / 5 s |
+| `no-end` | `LeaderHasAll` fails, 9 states (F1) | 17,837 / 17,837 | 9 | 5 s / 5 s |
+| `no-term` | `LogMatch` fails, 17 states (F2) | 620,787 / 620,787 | 17 | 175 s / 211 s |
+| `no-step` | `NoStuck` fails, 5 states (F3) | 105 / 105 | 5 | 0 s / 1 s |
+| `no-known` | `NoStuck` fails, 11 states (F4) | 578 / 578 | 11 | 2 s / 1 s |
 
-Every reach check is reached *(checked)*: `reach-repair` in 10 states, `reach-across` 11, `reach-outside` 11 (a learner answers), `reach-checksum` 9, `reach-ignored` 10 (an answer that comes after the copy's boot cut the batch), `reach-crashkept` 11, `reach-taint` 4, `reach-cut` 5, `reach-edge` 10; each in 2 s or less.
+Every reach check is reached again, in the same states *(checked)*: `reach-repair` in 10 states, `reach-across` 11, `reach-outside` 11 (a learner answers), `reach-checksum` 9, `reach-ignored` 10 (an answer that comes after the copy's boot cut the batch), `reach-crashkept` 11, `reach-taint` 4, `reach-cut` 5, `reach-edge` 10; each in 3 s or less.
+
+### The power cut
+
+Three voters, one client batch, one power cut, no other crash, no message lost, `MaxTerm = 5`. `power`: torn rows only. `rot`: torn rows, and one flushed end row gone bad. Every run's result is the reading's guess *(checked)*.
+
+| Variant | `power` | `rot` |
+|---|---|---|
+| as HEAL 2.12 writes it | `NoStuck` fails, 9 states (1,363 states, 2 s) | `NoStuck` fails, 9 states (2,121 states, 3 s) |
+| its safety alone (`-safe`) | holds (12,725 states, depth 20, 4 s) | holds (23,888 states, depth 24, 7 s) |
+| `head` | `NoStuck` fails, 9 states (1,635 states, 2 s) | `NoStuck` fails, 9 states (2,536 states, 2 s) |
+| `swap` | `NoStuck` fails, 9 states (1,363 states, 2 s) | `NoStuck` fails, 9 states (2,121 states, 2 s) |
+| `flushed` | holds (11,424 states, depth 20, 7 s) | holds (22,288 states, depth 24, 10 s) |
+| `flushed` and `head` | holds (11,424 states, depth 20, 8 s) | holds (133,984 states, depth 31, 82 s) |
+| `flushed` and `swap` | holds (11,424 states, depth 20, 6 s) | holds (22,288 states, depth 24, 14 s) |
+
+`TermRoom` holds on every run that passes, so `MaxTerm = 5` never binds there. The run after the reading, `power-head-body` (`head`, only batches torn): `Elects` fails in 11 states (2,958 states, 2 s). The reach checks: `reach-torn` in 5 states, `reach-power` in 6 *(checked)*. On `power`, `flushed` with `head` reaches the same states as `flushed`: every bad end there is past the flushed mark, so `head` never applies. On `rot` it applies to the flushed row gone bad.
+
+The nine-state traces (`results/traces/power.txt`, `rot.txt`, `power-head.txt`, `power-swap.txt`, `rot-head.txt`, `rot-swap.txt`) all take F7's path: on `rot` the flushed row gone bad is not needed, and with `head` the torn rows' heads are torn too.
 
 ## The mutants
 
-`./run.sh mutants`, on `calm`, `small` and `wire`, with the settings of the reading; 4 hours 14 minutes *(measured)*. `results/mutants/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `results/mutants-last-lines.txt` the tool's last line:
+### The second run, second reading
+
+`./run.sh mutants`, on `calm`, `small` and `wire`, with the second reading's settings (limit 1800 s, one worker, cap factor 10; `calm` and `wire` under `FairSpec` with `RepairEnds`). The model itself: `calm` 290.7 s, `small` 234.6 s, `wire` 86.9 s. The whole run took 4 hours 12 minutes of wall clock; the box restarted twice during it, and `--resume` kept the runs already made, with nothing in the folder changed between *(measured)*. `results/mutants/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `last-line.txt` the tool's last line:
+
+`ok mutants Repair: rules 21, made 21, equivalent 0, frame-dead 0, caught 21 of 21 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-)`
+
+Every drop ended within the limit: no timeout, no unbounded run, no TLC failure. Of the 28 lines, 21 are rules, each drop caught; 6 survived and 1 is equivalent.
+
+- **Rules, as the reading said** (16): boot's mark (`s12`, `ApplySame`) and the read-back's (`s22`, `NoStuck`); the unsure end (`s14`, `s39` on `small`, `LeaderHasAll`; `s37`, `s60` on `calm`, `NoStuck`); the step-down, guard and update (`s26`, `s27`); `par-repair.2` (`s36`); the ask's send and the answer's (`s66`, `s74`); the checksum (`s80`, on `wire`, `ApplySame`); the term check (`s81`, on `calm`, `LogMatch`); `.5`'s "kept" (`s83`) and `.6`'s mark update (`s90`), each by `RepairEnds`, which the first run could not see; and `.6`'s "kept" (`s88`). `s26` and `s36` timed out in the first run; with terms bounded, a leader that resigns at will, or a marked copy that stands, spends the terms and the group is stuck at the bound *(reasoned: the reading's guess, not traced here)*.
+- **Rules where the reading said they might not be** (5), each read from its trace *(checked)*:
+  - `s82` (`.5`'s write) and `s89` (`.6`'s "flushed"), by `NoStuck` on `calm`: the mark clears while the bad bytes are still on disk; the copy stands and wins, a read-back marks the batch again, and the copy steps down. That spends the terms up to `MaxTerm`, and the group is stuck at the bound. On an unbounded run each would loop; the bound is what makes the loop a failure.
+  - `s63` (the ask's guard), by `RepairEnds`: copies ask for indexes they do not hold marked, or do not hold at all; no peer can answer those, so they stay in the network, full at `MaxNet`, and the copy with the real mark can never ask. This catch rests on the world's bound of messages.
+  - `s58` (`line:cut-clears`) and `s59` (its `bad` file), by `RepairEnds`: a mark is left on an entry the leader's append replaced (by `s59`, from the `bad` file at the next boot). The copy's ask for the old entry names its old term, so no peer answers it, and the model's copy asks again only once no ask of that index is on its way: it waits for ever while a good copy is there. This catch rests on when the model asks again (below, "What it leaves out").
+- **Not rules** (7): the three other writes of the `bad` file (`s13` at boot, `s23` at a read-back, `s91` at the clear), `par-repair.1` (`s38`), `.3` (`s72`) and `line:wants` (`s79`) survived, as the reading said; `par-repair.4` (`s73`) is equivalent on every bound, as in the first run.
+- **Flips and swaps**: none made. The two comparisons (`k <= Kept(i)` in `s13`, `cmt[p] >= m.k` in `s72`) are in lines that are not rules, and no update has an ordered list.
+- **Notes**: the tool printed none (`sites`: 0 notes).
+
+*What this says.* With terms and messages bounded, every drop ends, and the score is whole: 21 of 21. Five of the 21 catches lean on a world bound or on the model's ask rule (`s82`, `s89` on `MaxTerm`; `s63` on `MaxNet`; `s58`, `s59` on asking again), and two more (`s26`, `s36`) on `MaxTerm` by the reading's reasoning; each is still a line whose loss makes the design spend steps it does not need. What the first run said still holds: the row's head keeps the index and the term, and boot reads every batch again, so the `bad` file, `par-repair.1`, `.3` and `.4` add nothing to safety on these bounds.
+
+### The first run, first reading
+
+`./run.sh mutants`, on `calm`, `small` and `wire`, with the settings of the reading; 4 hours 14 minutes *(measured)*. `results/mutants-first/mutants.md` gives every site and mutant, `mutants.json` every run with its TLC line, and `last-line.txt` the tool's last line (site numbers here are the first numbering; the second reading's table maps them):
 
 `FAIL mutants Repair: rules 12, made 12, equivalent 0, frame-dead 0, caught 12 of 12 (100.0 %), bar 85 %; flips and swaps 0 of 0 (-); ablation unfinished: line 208 (timeout), line 224 (timeout), line 265 (timeout), line 297 (timeout), line 311 (timeout); run them again with more time or memory`
 
@@ -295,6 +371,8 @@ The score on what ended is 12 of 12, but the line is `FAIL`: five drops did not 
 *What this says.* Half the design's lines that the model can drop are not needed on these bounds. The row's head keeps the index and the term, and boot reads every batch again, so the `bad` file, `par-repair.1`, `.3` and `.4` add nothing to safety here; `.2` and the step-down matter for coming to rest, which a check at rest sees only in part. A next reading could bound the terms (a world bound, so the five drops end as unbounded) and add a check that a mark, once its batch has a good copy alive, is cleared in a bounded number of steps. Both would be a new reading, before a new run.
 
 ## What the model found
+
+F1 to F6 are the first reading's, on HEAL 2.12 as it was first written; the page has since taken their changes (items 1 to 5, and "The edge"). F7 is the second reading's, on the page as it is now.
 
 **F1. A batch a flush covered, at the very end of the journal, that goes bad later, is cut as a torn end, and the copy then votes with a shorter log: a committed batch is lost** *(checked: `asis` and `no-end`, `LeaderHasAll` fails in 9 states)*. Machine 1 writes a batch and sends it to 2; 1 and 2 hold it, a majority, so 1 commits it and the client is told. 1 and 2 crash. On 2's disk the batch's row, its last, goes bad; no row follows it. 2's boot cuts it as a torn end (`journal.5`), so 2 comes back without it, with no mark. 2 and 3 elect 2, and the committed batch is gone.
 
@@ -320,10 +398,37 @@ The score on what ended is 12 of 12, but the line is `FAIL`: five drops did not 
 
 **F6. Where a repaired batch lands in the journal is not said** *(reasoned)*. With one journal a process, a repaired batch is a new row at the journal's end, not a write in place (`dir-lease.18`: files are never cut). Boot then meets two rows for one index: the bad one and, later, the good one. Boot's check that each group's log chains through its cut rows (`journal.8`) would read a row at an old index after later rows as a log going back, and a bad row in an older segment with rows after it taints the group (`journal.16`) before any mark is read. *Suggestion*: a repair row is a row kind of its own that names the index and the term it replaces; boot takes it in place of the bad row, and the chain check reads through it. The model takes the repaired batch in place (`Flush`).
 
+**F7. A power cut of the whole box can leave a group that lost nothing unable to elect, for good** (HEAL 2.12 item 1, 7.2 item 13; `journal.5`, `disk-incarnation.1`) *(checked: `power`, `NoStuck` fails in 9 states; `rot` the same)*. Machine 1, the leader, writes the client's batch and sends it to machine 2. Neither has flushed it yet. The box loses power. Machines 1 and 2 each come back with that row torn at the end of the journal. Boot cuts it (`journal.5`) and, by item 1, marks the copy unsure, since it cannot tell a torn row from a flushed row gone bad. Two copies of three are now unsure: they grant no vote, and only a leader's append can clear them. Machine 3 alone is no majority. No leader can ever be elected. Yet nothing was lost: the row was never flushed, so it was never committed, and safety holds on every state (`power-safe`, 12,725 states).
+
+This is not rare. A group whose copies share one box (the first example runs three servers on one machine) loses power on every copy at once, and the journal flushes only when a row asks, so the end of each journal is often a row no flush covered. And by item 1, a torn row whose head does not read makes every group copy of the dir unsure, so one cut can stop every group of the box *(reasoned)*. HEAL 7.2 item 13 says this could happen; the model shows it does, with heads that read too.
+
+The fixes tried, each judged by the same properties on both worlds *(checked)*:
+
+| Variant | `power` | `rot` | What it costs | Whose words |
+|---|---|---|---|---|
+| as HEAL writes it | stuck, 9 states | stuck, 9 states | | |
+| `head`: a bad end row whose head reads is kept, its batch marked; a copy with a bad batch votes by its heads | stuck, 9 states (a torn head); with only batches torn, `Elects` fails in 11 states | stuck, 9 states | nothing on disk | loosens `par-repair.1` and item 1's cut |
+| `swap`: an unsure copy votes once every voter has told its kept end and cut point, for a log as up to date as each and past each cut point | stuck, 9 states | stuck, 9 states | one exchange before such an election; every voter must answer | loosens item 1's "grants no vote" |
+| `flushed`: a mark of the flushed length tells a torn row (cut, sure) from a flushed row gone bad (unsure) | holds, 11,424 states | holds, 22,288 states | one more write and flush each round, on the ack's path, or the ack held one round | narrows item 1; a new mark on disk (SHAPES 6) |
+| `flushed` and `head` | holds, 11,424 states | holds, 133,984 states | both | both |
+| `flushed` and `swap` | holds, 11,424 states | holds, 22,288 states | both | both |
+
+*Why `head` fails.* When the torn row's head is torn too, it is the design as written. When only batches tear (`power-head-body`, the run after the reading), two copies keep the same row that was never flushed, marked, and the third never had it. No copy holds it good, the two are more up to date than the third, and neither may stand: the edge (F5), reached by a plain power cut.
+
+*Why `swap` fails.* The torn row's cut point lies past every copy's log, so no candidate reaches it. `swap` cannot tell a torn row from a committed row lost on every copy that held it, so it must wait.
+
+*Why `flushed` holds.* A row no flush covered was never counted toward a commit, so cutting it is safe, as `journal.5` says, and the copy need not be unsure. A flushed row gone bad is still F1's case, and the copy is unsure, as item 1 says. In `rot`, one copy's flushed end row goes bad as well as the torn rows: that copy is one of three unsure, the other two elect, and no committed batch is lost.
+
+*Its cost.* The mark must say how far a flush reached, and it must be on disk before any ack that relies on it: otherwise a flushed and acked row gone bad past a stale mark would be cut as torn, and F1 is back. So each round of the journal needs one more write and one more flush after the data's flush, before the ack. Or each round's rows carry the mark of the round before, at no extra write, and an ack waits for the next round's flush, one round later. The model keeps the mark exact and does not model its own write *(reasoned)*.
+
+*Suggestion* (the owner's: it changes item 1's words and adds bytes on disk): HEAL 2.12 item 1 says "a bad row at the very end that the flushed-length mark covers makes the copy unsure; one past the mark was never flushed, and is cut as `journal.5` says". The page should also say how the mark is written and flushed, which of the two costs it takes, and what a torn row whose head does not read means for the other groups of the dir: past the mark, it was never flushed for any group, so with one mark a journal no group need be unsure *(reasoned)*. 7.2 item 13 then closes.
+
 ## What it leaves out
 
 - **Rows other than entries at the end.** A term or vote row a flush covered that goes bad at the end is cut the same way, and a copy could then vote twice in one term *(reasoned, not modelled)*. F1's unsure mark covers it if any bad row at the end makes the copy unsure.
 - **Group segments and snapshots.** The model reads every batch from the journal. For bytes boot does not read again, the `bad` file is what keeps a mark across a crash; here it adds nothing (the mutants, above).
 - **One group, one client batch, one or two bad rows.** A second group's rows are only rows after the end (`Other`). Raft is cut down: one leader at a time, one-step elections and appends, no cut links, no leases.
 - **A tainted copy.** A bad head with rows after it stops the copy for good (`Stop`); healing replaces it when there is a spare. Making a tainted copy heal like a wiped one is the owner's point (HEAL 7.3 item 10).
-- **Liveness under fairness.** `NoStuck` is checked at rest only; a loop that never comes to rest (a copy that stands, wins and steps down again) is not caught.
+- **The power cut, cut down.** One cut, three voters, no other crash and no message lost. A tear reaches only rows no flush covered, at each copy's end; term and vote rows always stay (Raft flushes them before a message relies on them). A torn row whose head does not read is modelled for the one group only, not as item 1's mark of every group of the dir. `flushed`'s mark is exact: its own write, and a cut between the data's flush and the mark's, are not modelled. A flushed row gone bad at the same index on two copies is the edge (F5), and is not run with a power cut.
+- **When a copy asks again.** The model's copy asks its group again only once no ask of that index is on its way. An ask names the index and the term (F2, F4), so an ask that names a term no peer holds there, and that no commit covers, is never answered, and it would block a later ask for the same index. With the design's lines in place no mark is left on a replaced entry, so it does not happen on these bounds *(checked: `RepairEnds` holds)*; with a second bad row at the same index on the same copy it could *(reasoned, not run)*. HEAL 2.12 does not say when a copy asks again; asking again on a timer, or when the row's term changes, closes it.
+- **How many steps a repair takes.** `RepairEnds` says a fair run clears the mark in the end, on a finite state space, so within some bounded number of steps; it does not name the number. Its fairness is per copy, not per index (one mark at a time on its bounds), and it is checked on `calm` and `wire` only. `NoStuck` is still read at rest, so a loop that never comes to rest is caught only where it spends the bounded terms or messages.
