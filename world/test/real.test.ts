@@ -4,7 +4,8 @@
 // example `trace` and the viewer's check in its real mode. Its rows plant faults in what the check
 // reads. It builds `bare`, `load` and the example by cargo, and runs on Linux alone. Since HT6
 // (spec/SHELL.md 2.15, "As built at HT6: the picks") it runs twice, side by side, the servers with a
-// kernel thread a group and with one for every group, and the writers write to both groups.
+// kernel thread a group and with one for every group, and the writers write to both groups. A
+// second run of each has its leader ended by SIGKILL while the writers write, and is read the same.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
@@ -63,8 +64,11 @@ const traced = async (at: string, views: string, threads: Threads): Promise<void
   assert.match(t.out, new RegExp(`^ok trace: 3 servers, 3 lives, ${threads === 'one' ? 3 : 9} threads, 0 gaps$`, 'm'))
 }
 
-/** The real run, its dirs read by the example and the viewer: its trace and the writers' count. */
-const realRun = async (at: string, threads: Threads): Promise<{ tr: Trace, views: string, answered: number }> => {
+/**
+ * The real run, its dirs read by the example and the viewer: its trace and the writers' count. With
+ * `kill`, the leader is ended by SIGKILL at half the writers' time and not started again.
+ */
+const realRun = async (at: string, threads: Threads, kill = false): Promise<{ tr: Trace, views: string, answered: number }> => {
   const hosts = (await ports()).map((p) => `127.0.0.1:${p}`)
   const servers: Proc[] = []
   const rest: Proc[] = []
@@ -86,14 +90,19 @@ const realRun = async (at: string, threads: Threads): Promise<{ tr: Trace, views
     await watch.line('pictured', 30_000)
     // Each row in a partition of its own (the last 1), so both groups take writes.
     const writers = [0, 2].map((k) => load('load', [to(k), String(SECONDS), '16', '64', '0', String(RATE), '1']))
+    if (kill) {
+      await new Promise((ok) => setTimeout(ok, SECONDS * 500))
+      servers[1]?.p.kill('SIGKILL')
+    }
     let answered = 0
     for (const w of writers) {
       assert.equal(await w.ended, 0, w.out)
       answered += Number(/^answered (\d+) /m.exec(w.out)?.[1] ?? Number.NaN)
     }
     assert.equal(await watch.ended, 0, watch.out)
-    for (const s of servers) s.p.stdin?.end()
-    for (const s of servers) {
+    const live = servers.filter((s, i) => !kill || i !== 1)
+    for (const s of live) s.p.stdin?.end()
+    for (const s of live) {
       assert.equal(await s.ended, 0, s.out)
       assert.match(s.out, /^stopped true /m)
     }
@@ -108,8 +117,33 @@ const realRun = async (at: string, threads: Threads): Promise<{ tr: Trace, views
 test('TEST-08 on a real run: every write answered done is found once and in time order, from its arrival to the DELTA leaving', { concurrency: 2, skip: process.platform !== 'linux' && 'Linux only' }, async (t) => {
   const built = spawnSync('cargo', ['build', '--release', '-p', 'io', '--bin', 'bare', '--bin', 'load', '--example', 'trace'], { cwd: ROOT, stdio: ['ignore', 'inherit', 'inherit'] })
   assert.equal(built.status, 0, 'cargo builds bare, load and the example trace')
-  await Promise.all(THREADS.map((threads) => t.test(`with --threads ${threads}`, (u) => oneRun(u, threads))))
+  await Promise.all(THREADS.flatMap((threads) => [
+    t.test(`with --threads ${threads}`, (u) => oneRun(u, threads)),
+    t.test(`with --threads ${threads}, its leader killed`, (u) => killedRun(u, threads)),
+  ]))
 })
+
+/**
+ * A run whose leader was killed: every life replays the same as far as its tapes go, and every
+ * write its clients were told is done is found, a seal the kill took counted and no part of the
+ * check red (spec/DEBUGGER.md 4; spec/SHELL.md 2.15, "As built at HT6: the picks", 14).
+ */
+const killedRun = async (t: { after: (f: () => void) => void, diagnostic: (m: string) => void }, threads: Threads): Promise<void> => {
+  const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-kill-'))
+  t.after(() => { rmSync(at, { recursive: true, force: true }) })
+  const { tr, answered } = await realRun(at, threads, true)
+  const r = checkTrace(tr)
+  assert.equal(r.red, null)
+  assert.equal(r.counts.done - r.counts.own, answered, 'client writes followed done, against the writers\' answered')
+  t.diagnostic(`${answered} writes, ${r.counts.lost} sealed on a lost tape end`)
+  // The kill cut every tape of the leader's life and no other's.
+  const ks = threads === 'one' ? [0] : [0, 1, 2]
+  for (const s of [0, 1, 2]) for (const k of ks) assert.equal(tr.lostEnd({ s, l: 1, k }), s === 1, `server ${s} thread ${k}'s end`)
+  assert.ok(tr.ends.every((e) => e.startsWith('server 1 ')), tr.ends.join('\n'))
+  // Both terms sealed writes: the leader's before the kill, another server's after it.
+  const by = new Set([...tr.seals.values()].flat().map((b) => b.s))
+  assert.ok(by.has(1) && by.size >= 2, `sealed by servers ${[...by].join(', ')}`)
+}
 
 const oneRun = async (t: { after: (f: () => void) => void }, threads: Threads): Promise<void> => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-view-'))
