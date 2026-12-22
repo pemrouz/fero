@@ -251,9 +251,9 @@ const table = (r: Run, sets: number): string[] => {
 const phaseText = (what: string, p: Phase): string =>
   `    ${what}: ${p.calls} calls, ${p.events} events with their digests, ${p.bytes} bytes; by kind ${[...p.byKind].map(([k, t]) => `${KINDS[k] ?? k} ${t.n}`).join(', ')}; buffers asked for ${p.asked} bytes`
 
-interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads, write: boolean }
+export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads, write: boolean }
 
-const readArgv = (argv: readonly string[]): Args => {
+export const readArgv = (argv: readonly string[]): Args => {
   const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS, write: false }
   for (let k = 0; k < argv.length; k++) {
     const x = argv[k], v = argv[k + 1]
@@ -277,6 +277,8 @@ const readArgv = (argv: readonly string[]): Args => {
     } else if (x === '--write') a.write = true
     else throw new Error(`no option ${x ?? ''}`)
   }
+  // The kept readings are two: `one`'s and `group`'s.
+  if (a.write && a.threads !== 'one' && a.threads !== 'group') throw new Error(`--write keeps a reading under one or group, not ${a.threads}`)
   return a
 }
 

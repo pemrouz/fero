@@ -3,7 +3,7 @@
 // listener's two views are marked.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type ServerCount, bars, countServer, holdsAsk, isPointed, lost, phase, restBytes } from '../pins.ts'
+import { type ServerCount, bars, countServer, holdsAsk, isPointed, lost, phase, readArgv, restBytes } from '../pins.ts'
 import { Runner, readArgs } from '../run.ts'
 import { type ServerTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
@@ -66,6 +66,12 @@ test('a bar met with no listener and lost with one is named', () => {
   const bad = bars([server()], [server({ tape: 850 })])
   assert.deepEqual(lost(ok, bad), ['B2'])
   assert.deepEqual(lost(ok, ok), [])
+})
+
+test('a kept reading is one\'s or group\'s: shared threads write over neither', () => {
+  for (const threads of ['one', 'group']) assert.equal(readArgv(['--threads', threads, '--write']).threads, threads)
+  assert.throws(() => readArgv(['--threads', 'shared2', '--write']), /^Error: --write keeps a reading under one or group, not shared2$/)
+  assert.equal(readArgv(['--threads', 'shared2']).write, false)
 })
 
 test('a small still run reads the same at two sizes, with each listener', async () => {
