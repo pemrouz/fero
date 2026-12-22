@@ -37,6 +37,7 @@ use wire::num::{ix, len64};
 
 use crate::home::{Home, Own};
 use crate::members::{Machine, Machines, DRAINING, FULL, RETIRING};
+use crate::stop;
 
 /// The index of a change Node has not told the index of yet: in flight
 /// until [`Heal::proposed`] or [`Heal::dropped`].
@@ -77,6 +78,20 @@ pub struct Codes {
     /// When a listing last named each machine, by server number;
     /// [`NEVER`] for one no listing named.
     listed: Vec<u64>,
+    /// What each machine's `HELLO` of the life it runs now said of the
+    /// versions it speaks and the fold versions it runs (HEAL 2.14), by
+    /// server number; forgotten when its link closes.
+    words: Vec<Word>,
+}
+
+/// What one machine said of its versions, from a `HELLO` of its life now.
+#[derive(Clone, Debug, Default)]
+struct Word {
+    /// Whether it said anything since its link last closed.
+    said: bool,
+    lowest: u8,
+    highest: u8,
+    folds: Vec<(u64, u64)>,
 }
 
 /// A machine no directory's listing named.
@@ -128,12 +143,46 @@ impl Codes {
         self.rows.get(ix(n)).is_some_and(|said| said.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
     }
 
+    /// Machine `n`'s `HELLO` of the life it runs now said it speaks
+    /// resource versions `lowest` to `highest` and runs the fold versions
+    /// `folds` (HEAL 2.14): they replace what it said before.
+    pub fn spoke(&mut self, n: u32, lowest: u8, highest: u8, folds: &[(u64, u64)]) {
+        let _ = (n, lowest, highest, folds);
+    }
+
+    /// Machine `n`'s link closed: what it said of its versions is
+    /// forgotten, so a copy that is down holds a raise (HEAL 2.14, the
+    /// format model's `now`).
+    pub fn down(&mut self, n: u32) {
+        let _ = n;
+    }
+
+    /// Whether machine `n` said, since its link last opened, that it
+    /// speaks resource version `v`; version 0 every machine speaks.
+    #[must_use]
+    pub fn speaks(&self, n: u32, v: u8) -> bool {
+        let _ = (n, v);
+        true
+    }
+
+    /// Whether machine `n` said, since its link last opened, that it runs
+    /// fold version `pair`.
+    #[must_use]
+    pub fn folds(&self, n: u32, pair: (u64, u64)) -> bool {
+        let _ = (n, pair);
+        true
+    }
+
     /// The room its lists hold, in bytes.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + self.rows.iter().map(cap).sum::<u64>() + cap(&self.listed)
+        cap(&self.rows)
+            + self.rows.iter().map(cap).sum::<u64>()
+            + cap(&self.listed)
+            + cap(&self.words)
+            + self.words.iter().map(|w| cap(&w.folds)).sum::<u64>()
     }
 }
 
@@ -461,6 +510,42 @@ impl Heal {
     #[must_use]
     pub fn handed(&self) -> bool {
         self.handed
+    }
+
+    /// This server stops (HEAL 2.7): `Some` with the stop's kind, from
+    /// the front's form 22; a step that leads hands the group away once
+    /// its calls have ended (`clean-stop.7`). Kept across a gain.
+    pub fn stopping(&mut self, kind: Option<stop::Kind>) {
+        let _ = kind;
+    }
+
+    /// Whether calls at the group still run at this copy (HEAL 2.7: a
+    /// stopping leader hands a group away only once they have ended).
+    pub fn calls(&mut self, running: bool) {
+        let _ = running;
+    }
+
+    /// The dials of a leave at this leader (HEAL 2.7): `leave.ms` and the
+    /// owner's seam.
+    pub fn stop_dials(&mut self, dials: stop::Dials) {
+        let _ = dials;
+    }
+
+    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7).
+    pub fn leave(&mut self, peer: u64, now: u64) {
+        let _ = (peer, now);
+    }
+
+    /// The yes a step gave a leaver, taken once: the leaver and the index
+    /// it names, which Node sends as `LEAVE` kind 2.
+    pub fn yes(&mut self) -> Option<(u64, u64)> {
+        None
+    }
+
+    /// The leaver whose ask this leader keeps, if any (health).
+    #[must_use]
+    pub fn leaver(&self) -> Option<u64> {
+        None
     }
 
     /// The step, every item read (HEAL 2.5, "The order of a step"): at

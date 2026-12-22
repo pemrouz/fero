@@ -448,7 +448,7 @@ LAYERS 8.9. **A drain** is a stop that will come back (a roll, a restart): the s
 
 *What Node does after HT.* At a stop (Ctrl-C, `destroy()`, the last handle, `stop()`, 2.7 "What starts each"), the front makes a `Stop`, puts `Stop::flags` into each ping and into row 0 of the machines table, and calls `Stop::said` after the first. It then hands form 22 to every thread. Each thread tells each copy's `Heal` that it stops, and whether its calls at the group run at each call's end; makes a `Going` for each group at a leave and sends each `LEAVE` ask it gives; steps each yes into it; and sends form 23 at each change of its sums. Each copy that leads steps each `LEAVE` ask into `Heal::leave` and sends each `Out::Yes` back. Node answers each new ask by `Stop::takes` and `stop::refusal`, and checks `stop::writes` at each write. The front calls `Stop::exit` at each report and each tick, and exits as it says: `Clean` as any clean stop, its lease released; `Crash` as a crash.
 
-*Health.* `Stop::waits` (the asks out, calls running, groups held and carried), each `Going`'s state (asked, the last yes dropped), and each `Heal`'s kept ask (`Heal::leaving`).
+*Health.* `Stop::waits` (the asks out, calls running, groups held and carried), each `Going`'s state (asked, the last yes dropped), and each `Heal`'s kept ask (`Heal::leaver`).
 
 *7.2 item 9 closes here.* The calls a stopping server finishes are `Stop::takes` and `stop::refusal` (the `moved` and `no-leader` answers), the waits up to `leave.ms` (`Stop::exit`), and the drained flag of a whole-project stop (`Stop::flags`, `stop::free`), each as the clean-stop model holds them.
 

@@ -1,0 +1,528 @@
+//! The clean stop's table: the front's stop, each group's part and the
+//! leader's side of a leave (HEAL 2.7, "As built in the kernel").
+
+use kernel::members::{DRAINED, DRAINING, RETIRING};
+use kernel::stop::{carried, free, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
+
+use super::{asked, dials, hold, same, step_yes, stopping, Row, LEAVE};
+use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, NOW, UP, W};
+
+pub const ROWS: &[(&str, Row)] = &[
+    ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
+    ("a_leave_goes_only_once_a_ping_said_retiring", a_leave_goes_only_once_a_ping_said_retiring),
+    ("a_stopping_server_takes_no_new_ask_once_said", a_stopping_server_takes_no_new_ask_once_said),
+    ("drained_once_no_thread_has_an_ask_out_or_a_call", drained_once_no_thread_has_an_ask_out_or_a_call),
+    ("the_stop_exits_clean_once_every_thread_is_done", the_stop_exits_clean_once_every_thread_is_done),
+    ("a_drain_exits_at_its_due_time", a_drain_exits_at_its_due_time),
+    (
+        "a_leave_waits_past_its_due_time_while_a_group_is_carried",
+        a_leave_waits_past_its_due_time_while_a_group_is_carried,
+    ),
+    ("the_waits_sum_each_threads_last_report", the_waits_sum_each_threads_last_report),
+    ("a_new_ask_goes_to_the_target_then_the_leader", a_new_ask_goes_to_the_target_then_the_leader),
+    ("a_draining_follower_stays_while_its_leader_drains", a_draining_follower_stays_while_its_leader_drains),
+    ("a_draining_follower_goes_once_its_leader_says_drained", a_draining_follower_goes_once_its_leader_says_drained),
+    ("a_draining_follower_goes_once_its_leaders_link_closes", a_draining_follower_goes_once_its_leaders_link_closes),
+    (
+        "a_draining_follower_goes_when_the_voters_that_stay_are_a_majority",
+        a_draining_follower_goes_when_the_voters_that_stay_are_a_majority,
+    ),
+    (
+        "a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain",
+        a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain,
+    ),
+    ("a_gone_voter_does_not_count_as_staying", a_gone_voter_does_not_count_as_staying),
+    ("a_follower_that_leads_or_knows_no_leader_is_free", a_follower_that_leads_or_knows_no_leader_is_free),
+    ("a_group_is_carried_while_the_leaver_hears_a_majority", a_group_is_carried_while_the_leaver_hears_a_majority),
+    ("a_group_whose_other_voters_are_cut_off_is_not_carried", a_group_whose_other_voters_are_cut_off_is_not_carried),
+    ("a_group_whose_heard_voters_all_retire_is_not_carried", a_group_whose_heard_voters_all_retire_is_not_carried),
+    ("a_leader_that_appended_its_own_removal_takes_no_write", a_leader_that_appended_its_own_removal_takes_no_write),
+    ("a_leaver_asks_once_and_again_after_its_time", a_leaver_asks_once_and_again_after_its_time),
+    ("a_yes_at_or_above_its_log_end_ends_the_group", a_yes_at_or_above_its_log_end_ends_the_group),
+    ("a_yes_below_its_log_end_is_dropped_and_it_asks_again", a_yes_below_its_log_end_is_dropped_and_it_asks_again),
+    ("a_done_group_whose_log_grows_past_the_yes_asks_again", a_done_group_whose_log_grows_past_the_yes_asks_again),
+    ("a_stopping_leader_hands_the_group_to_a_caught_up_voter", a_stopping_leader_hands_the_group_to_a_caught_up_voter),
+    ("a_leaving_leader_hands_the_group_over_too", a_leaving_leader_hands_the_group_over_too),
+    ("a_stopping_leader_waits_for_its_calls_to_end", a_stopping_leader_waits_for_its_calls_to_end),
+    ("a_stopping_leader_hands_to_no_draining_voter", a_stopping_leader_hands_to_no_draining_voter),
+    (
+        "a_stopping_leader_hands_nothing_when_every_other_voter_drains",
+        a_stopping_leader_hands_nothing_when_every_other_voter_drains,
+    ),
+    ("a_stopping_leader_waits_for_a_voter_that_can_take_it", a_stopping_leader_waits_for_a_voter_that_can_take_it),
+    ("a_leader_not_stopping_hands_nothing_over", a_leader_not_stopping_hands_nothing_over),
+    ("a_leaving_only_voter_promotes_a_caught_up_learner", a_leaving_only_voter_promotes_a_caught_up_learner),
+    ("a_leaving_only_voter_promotes_no_retiring_learner", a_leaving_only_voter_promotes_no_retiring_learner),
+    ("a_draining_only_voter_promotes_nothing", a_draining_only_voter_promotes_nothing),
+    ("the_leader_removes_a_retiring_leaver_from_two_voters", the_leader_removes_a_retiring_leaver_from_two_voters),
+    ("a_leave_with_no_spare_gets_its_yes_and_stays_a_voter", a_leave_with_no_spare_gets_its_yes_and_stays_a_voter),
+    ("a_leave_waits_while_a_spare_can_take_its_place", a_leave_waits_while_a_spare_can_take_its_place),
+    ("a_leaver_out_of_the_config_gets_its_yes", a_leaver_out_of_the_config_gets_its_yes),
+    ("the_yes_names_the_least_index_the_voters_left_hold", the_yes_names_the_least_index_the_voters_left_hold),
+    ("no_yes_while_a_voter_left_lacks_the_commit", no_yes_while_a_voter_left_lacks_the_commit),
+    ("no_yes_while_a_change_is_in_flight", no_yes_while_a_change_is_in_flight),
+    ("no_yes_without_a_majority_of_the_voters_left", no_yes_without_a_majority_of_the_voters_left),
+    ("as_written_a_dead_voter_left_behind_holds_the_yes", as_written_a_dead_voter_left_behind_holds_the_yes),
+    ("with_the_seam_on_a_dead_voter_left_behind_does_not", with_the_seam_on_a_dead_voter_left_behind_does_not),
+    ("a_yes_is_given_once_an_ask", a_yes_is_given_once_an_ask),
+    ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
+    ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
+    ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
+    ("no_dead_voter_is_removed_once_the_leave_has_its_yes", no_dead_voter_is_removed_once_the_leave_has_its_yes),
+    ("a_gain_forgets_the_last_terms_ask", a_gain_forgets_the_last_terms_ask),
+    ("drawn_runs_keep_the_pages_stop_properties", super::world::drawn_runs_keep_the_pages_stop_properties),
+];
+
+const THREADS: u32 = 2;
+const T: u64 = 5_000_000;
+
+fn report(asks: u32, calls: u32, held: u32, carried: u32) -> Report {
+    Report { asks, calls, held, carried }
+}
+
+/// A stop of `kind` asked at [`T`], said, both threads done but `r` on
+/// thread 0.
+fn said(kind: Kind, r: Report) -> Stop {
+    let mut s = Stop::new(kind, T, LEAVE, THREADS);
+    s.said();
+    s.told(0, r);
+    s.told(1, Report::default());
+    s
+}
+
+fn a_drain_says_draining_and_a_leave_retiring() -> Result<(), String> {
+    let d = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    let l = Stop::new(Kind::Leave, T, LEAVE, THREADS);
+    same("a drain's flags", d.flags() & (DRAINING | RETIRING), DRAINING)?;
+    same("a leave's flags", l.flags() & (DRAINING | RETIRING), RETIRING)
+}
+
+/// `meta-members.1`: nothing starts before a ping has said retiring.
+fn a_leave_goes_only_once_a_ping_said_retiring() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Leave, T, LEAVE, THREADS);
+    hold(!s.goes(), "a leave's parts start before any ping said retiring")?;
+    s.said();
+    hold(s.goes(), "a leave's parts wait after a ping said retiring")
+}
+
+fn a_stopping_server_takes_no_new_ask_once_said() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    hold(s.takes(), "a new ask refused before the flag went out")?;
+    s.said();
+    hold(!s.takes(), "a new ask taken once the flag went out")
+}
+
+/// HEAL 2.7, "A whole project stops at once": drained once said and no
+/// thread has an ask out or a call running; a thread not heard from yet
+/// may have either.
+fn drained_once_no_thread_has_an_ask_out_or_a_call() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    s.told(0, Report::default());
+    s.told(1, Report::default());
+    hold(s.flags() & DRAINED == 0, "drained before a ping said draining")?;
+    s.said();
+    hold(s.flags() & DRAINED != 0, "not drained with nothing out")?;
+    s.told(1, report(1, 0, 0, 0));
+    hold(s.flags() & DRAINED == 0, "drained with an ask out")?;
+    s.told(1, report(0, 2, 3, 0));
+    hold(s.flags() & DRAINED == 0, "drained with a call running")?;
+    s.told(1, report(0, 0, 3, 1));
+    hold(s.flags() & DRAINED != 0, "not drained with groups held but nothing out")?;
+    let mut fresh = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    fresh.said();
+    fresh.told(0, Report::default());
+    hold(fresh.flags() & DRAINED == 0, "drained before every thread reported")
+}
+
+fn the_stop_exits_clean_once_every_thread_is_done() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Leave, T, LEAVE, THREADS);
+    s.said();
+    s.told(0, Report::default());
+    same("one thread unheard", s.exit(T + 1), Exit::Wait)?;
+    s.told(1, report(0, 0, 1, 1));
+    same("a group held", s.exit(T + 1), Exit::Wait)?;
+    s.told(1, Report::default());
+    same("every part done", s.exit(T + 1), Exit::Clean)
+}
+
+fn a_drain_exits_at_its_due_time() -> Result<(), String> {
+    let s = said(Kind::Drain, report(0, 1, 2, 2));
+    same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
+    same("at its due time", s.exit(T + LEAVE), Exit::Due)
+}
+
+/// `clean-stop.3`: at `leave.ms` a leaver stops as a crash would only if
+/// no group it holds can be carried.
+fn a_leave_waits_past_its_due_time_while_a_group_is_carried() -> Result<(), String> {
+    let s = said(Kind::Leave, report(0, 0, 2, 1));
+    same("a group carried", s.exit(T + LEAVE), Exit::Wait)?;
+    let s = said(Kind::Leave, report(0, 0, 2, 0));
+    same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
+    same("nothing carried", s.exit(T + LEAVE), Exit::Due)
+}
+
+fn the_waits_sum_each_threads_last_report() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    s.told(0, report(1, 2, 3, 4));
+    s.told(1, report(10, 20, 30, 40));
+    s.told(0, report(0, 1, 1, 0));
+    same("the sum", s.waits(), report(10, 21, 31, 40))
+}
+
+fn a_new_ask_goes_to_the_target_then_the_leader() -> Result<(), String> {
+    let (me, other, target) = (peer(A), peer(B), peer(C));
+    same("a hand-over", refusal(me, me, target), Refusal::Moved(target))?;
+    same("another leads", refusal(me, other, 0), Refusal::Moved(other))?;
+    same("it leads, no target", refusal(me, me, 0), Refusal::NoLeader)?;
+    same("no leader", refusal(me, 0, 0), Refusal::NoLeader)
+}
+
+/// `free` on world `w`, this server `A` following `B`'s group of three.
+fn free_of(w: &W) -> bool {
+    let b = w.build();
+    free(peer(A), peer(B), &peers(&[A, B, C]), &b.machines)
+}
+
+/// `clean-stop.7`: the leader `B` is draining and `C` too: no majority
+/// stays without `A`, so `A` waits for `B`'s drained flag.
+fn a_draining_follower_stays_while_its_leader_drains() -> Result<(), String> {
+    hold(!free_of(&healthy().says(B, DRAINING).says(C, DRAINING)), "a follower left a group its leader still drains")
+}
+
+fn a_draining_follower_goes_once_its_leader_says_drained() -> Result<(), String> {
+    hold(free_of(&healthy().says(B, DRAINING | DRAINED).says(C, DRAINING)), "a follower waits on a drained leader")
+}
+
+fn a_draining_follower_goes_once_its_leaders_link_closes() -> Result<(), String> {
+    hold(free_of(&healthy().st(B, St::Down(10)).says(C, DRAINING)), "a follower waits on a leader whose link closed")
+}
+
+/// The clean-stop model's `keepmajority`: `B` and `C` stay, a majority
+/// of three without `A`.
+fn a_draining_follower_goes_when_the_voters_that_stay_are_a_majority() -> Result<(), String> {
+    hold(free_of(&healthy().says(B, DRAINING)), "a follower waits though the voters that stay are a majority")?;
+    hold(free_of(&healthy()), "a follower waits though no other voter drains")
+}
+
+/// The clean-stop model's third finding: pings lag, so `B` may drain
+/// unheard; `C` drains, so only `B` might stay: `A` waits.
+fn a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain() -> Result<(), String> {
+    hold(!free_of(&healthy().says(C, DRAINING)), "a follower left on a leader not heard draining")
+}
+
+fn a_gone_voter_does_not_count_as_staying() -> Result<(), String> {
+    hold(!free_of(&healthy().says(B, DRAINING).st(C, St::Gone)), "a gone voter counted as one that stays")
+}
+
+fn a_follower_that_leads_or_knows_no_leader_is_free() -> Result<(), String> {
+    let b = healthy().says(B, DRAINING).says(C, DRAINING).build();
+    let v = peers(&[A, B, C]);
+    hold(free(peer(A), peer(A), &v, &b.machines), "a leader waits on itself")?;
+    hold(free(peer(A), 0, &v, &b.machines), "a follower waits on no leader")
+}
+
+fn carried_of(w: &W) -> bool {
+    let b = w.build();
+    carried(peer(A), &peers(&[A, B, C]), &b.machines)
+}
+
+/// `clean-stop.3`'s `Carry`: `A` and `B` are a majority of three, and
+/// `B` is not retiring.
+fn a_group_is_carried_while_the_leaver_hears_a_majority() -> Result<(), String> {
+    hold(carried_of(&healthy().st(C, St::Down(10))), "a group not carried with two of three heard")
+}
+
+fn a_group_whose_other_voters_are_cut_off_is_not_carried() -> Result<(), String> {
+    hold(!carried_of(&healthy().st(B, St::Down(10)).st(C, St::Gone)), "a group carried with no other voter heard")
+}
+
+fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> {
+    hold(!carried_of(&healthy().says(B, RETIRING).st(C, St::Down(10))), "a group carried by a voter that retires too")
+}
+
+/// `clean-stop.6`.
+fn a_leader_that_appended_its_own_removal_takes_no_write() -> Result<(), String> {
+    hold(writes(peer(A), &peers(&[A, B, C])), "a leader in its config refused a write")?;
+    hold(!writes(peer(A), &peers(&[B, C, D])), "a leader that appended its own removal took a write")
+}
+
+fn a_leaver_asks_once_and_again_after_its_time() -> Result<(), String> {
+    let mut g = Going::new();
+    hold(g.ask(T, AGAIN), "no first ask")?;
+    hold(!g.ask(T + 1, AGAIN), "an ask again at once")?;
+    hold(g.ask(T + AGAIN, AGAIN), "no ask again after its time")
+}
+
+fn a_yes_at_or_above_its_log_end_ends_the_group() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(g.yes(12, 12), "a yes at the log end not taken")?;
+    hold(g.done(), "the group not done")?;
+    hold(!g.ask(T + 10 * AGAIN, AGAIN), "a done group asks again")?;
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(g.yes(14, 12), "a yes above the log end not taken")
+}
+
+/// `clean-stop.2`, the clean-stop model's `goindex`: a copy that took a
+/// write after the yes drops the yes and asks again at once.
+fn a_yes_below_its_log_end_is_dropped_and_it_asks_again() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(!g.yes(11, 12), "a yes below the log end taken")?;
+    same("done", g.done(), false)?;
+    same("dropped", g.dropped(), 1)?;
+    hold(g.ask(T + 1, AGAIN), "no ask again at once after a dropped yes")
+}
+
+/// `clean-stop.7`: the watchdog's pick (HEAL 2.8): the preferred member is
+/// this server, so the voter with the highest match, the lower peer first.
+fn a_stopping_leader_hands_the_group_to_a_caught_up_voter() -> Result<(), String> {
+    let mut b = stopping(&healthy(), Kind::Drain);
+    same("the step", b.step(NOW), Got::Transfer(B, false))?;
+    let mut b = stopping(&W { preferred: Some(C), ..healthy() }, Kind::Drain);
+    same("to the preferred member", b.step(NOW), Got::Transfer(C, false))
+}
+
+fn a_leaving_leader_hands_the_group_over_too() -> Result<(), String> {
+    let mut b = stopping(&healthy(), Kind::Leave);
+    same("the step", b.step(NOW), Got::Transfer(B, false))
+}
+
+fn a_stopping_leader_waits_for_its_calls_to_end() -> Result<(), String> {
+    let mut b = stopping(&healthy(), Kind::Drain);
+    b.heal.calls(true);
+    same("calls running", b.step(NOW), Got::Wait)?;
+    b.heal.calls(false);
+    same("calls ended", b.step(NOW), Got::Transfer(B, false))
+}
+
+fn a_stopping_leader_hands_to_no_draining_voter() -> Result<(), String> {
+    let mut b = stopping(&healthy().says(B, DRAINING), Kind::Drain);
+    same("the step", b.step(NOW), Got::Transfer(C, false))?;
+    let mut b = stopping(&healthy().says(B, RETIRING), Kind::Drain);
+    same("not to a retiring voter", b.step(NOW), Got::Transfer(C, false))
+}
+
+/// HEAL 2.7, "A whole project stops at once": no one to hand to, so
+/// nothing is handed over and nothing waits.
+fn a_stopping_leader_hands_nothing_when_every_other_voter_drains() -> Result<(), String> {
+    let mut b = stopping(&healthy().says(B, DRAINING).says(C, DRAINING), Kind::Drain);
+    same("the step", b.step(NOW), Got::Rest)?;
+    let mut b = stopping(&healthy().says(B, DRAINING).st(C, St::Gone), Kind::Drain);
+    same("one draining, one gone", b.step(NOW), Got::Rest)
+}
+
+/// `C` is behind and `B` drains: `C` may catch up, so the leader waits.
+fn a_stopping_leader_waits_for_a_voter_that_can_take_it() -> Result<(), String> {
+    let mut b = stopping(&healthy().says(B, DRAINING).answer(C, 9, Some(0)), Kind::Drain);
+    same("the step", b.step(NOW), Got::Wait)
+}
+
+fn a_leader_not_stopping_hands_nothing_over() -> Result<(), String> {
+    let mut b = healthy().build();
+    b.heal.calls(false);
+    same("the step", b.step(NOW), Got::Rest)
+}
+
+/// A group founded on `A` alone with `B` a caught-up learner placed, and
+/// `C` a third machine known, so growth waits for a second learner before
+/// it promotes.
+fn one_and_a_learner() -> W {
+    W {
+        voters: vec![A],
+        learners: vec![B],
+        placement: vec![A, B],
+        record: Some(updated(&[A], &[B], &[A, B], 10)),
+        ..healthy()
+    }
+    .with(C, UP)
+}
+
+/// `clean-stop.4`: an only voter that leaves promotes a caught-up learner.
+fn a_leaving_only_voter_promotes_a_caught_up_learner() -> Result<(), String> {
+    let mut b = stopping(&one_and_a_learner(), Kind::Leave);
+    same("the step", b.step(NOW), Got::Promote(B))
+}
+
+fn a_leaving_only_voter_promotes_no_retiring_learner() -> Result<(), String> {
+    let mut b = stopping(&one_and_a_learner().says(B, RETIRING), Kind::Leave);
+    let got = b.step(NOW);
+    hold(got != Got::Promote(B), "a retiring learner promoted")
+}
+
+fn a_draining_only_voter_promotes_nothing() -> Result<(), String> {
+    let mut b = stopping(&one_and_a_learner(), Kind::Drain);
+    let got = b.step(NOW);
+    hold(got != Got::Promote(B), "a drain promoted a learner")
+}
+
+/// `clean-stop.4`'s last part: the old only voter, now a follower,
+/// retiring, is removed from two voters.
+fn the_leader_removes_a_retiring_leaver_from_two_voters() -> Result<(), String> {
+    let w =
+        W { voters: vec![A, B], placement: vec![A, B], record: Some(updated(&[A, B], &[], &[A, B], 10)), ..healthy() }
+            .says(B, RETIRING);
+    let mut b = asked(&w, B, 0, dials(false));
+    same("the step", b.step(NOW), Got::Remove(B))
+}
+
+/// Three voters, `B` retiring and asking, no machine to take its place.
+fn three_no_spare() -> W {
+    healthy().says(B, RETIRING)
+}
+
+/// `clean-stop.1`: the leaver stays a voter, absent, and gets its yes.
+fn a_leave_with_no_spare_gets_its_yes_and_stays_a_voter() -> Result<(), String> {
+    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    let (got, yes) = step_yes(&mut b);
+    hold(got != Got::Remove(B), "a retiring voter with no spare removed")?;
+    same("the yes", yes, Some((B, 12)))
+}
+
+/// A spare `D` can take `B`'s place: the step heals first, and the leave
+/// waits for it.
+fn a_leave_waits_while_a_spare_can_take_its_place() -> Result<(), String> {
+    let mut b = asked(&three_no_spare().with(D, UP), B, 0, dials(false));
+    let (got, yes) = step_yes(&mut b);
+    same("the yes", yes, None)?;
+    hold(matches!(got, Got::Place(_)), &format!("the step gave {got:?}, not the spare's place"))
+}
+
+fn a_leaver_out_of_the_config_gets_its_yes() -> Result<(), String> {
+    let w = W {
+        voters: vec![A, C, D],
+        placement: vec![A, C, D],
+        record: Some(updated(&[A, C, D], &[], &[A, C, D], 10)),
+        ..healthy()
+    }
+    .says(B, RETIRING);
+    let mut b = asked(&w, B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, Some((B, 12)))
+}
+
+/// `clean-stop.2` and the model's `goindex`: the yes names the least index
+/// the voters left hold, `C`'s.
+fn the_yes_names_the_least_index_the_voters_left_hold() -> Result<(), String> {
+    let mut b = asked(&three_no_spare().answer(C, 14, Some(0)), B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, Some((B, 14)))
+}
+
+fn no_yes_while_a_voter_left_lacks_the_commit() -> Result<(), String> {
+    let mut b = asked(&three_no_spare().answer(C, 11, Some(0)), B, 0, dials(false));
+    let (got, yes) = step_yes(&mut b);
+    same("the yes", yes, None)?;
+    same("the step", got, Got::Wait)
+}
+
+fn no_yes_while_a_change_is_in_flight() -> Result<(), String> {
+    let mut b = asked(&W { busy: Some(13), ..three_no_spare() }, B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, None)
+}
+
+/// `C` does not answer now: the voters left that answer, `A` alone, are
+/// not a majority of three.
+fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
+    let mut b = asked(&three_no_spare().answer(C, 12, Some(5_000)), B, 0, dials(false));
+    let (got, yes) = step_yes(&mut b);
+    same("the yes", yes, None)?;
+    same("the step", got, Got::Wait)
+}
+
+/// Five voters, `B` retiring with no spare, `E` not answering and behind
+/// the commit.
+fn five_one_behind() -> W {
+    let five = [A, B, C, D, E];
+    W { voters: five.to_vec(), placement: five.to_vec(), record: Some(updated(&five, &[], &five, 10)), ..healthy() }
+        .says(B, RETIRING)
+        .answer(E, 10, Some(5_000))
+}
+
+/// The owner's seam off (HEAL 7.3 item 14): "every voter left" read as
+/// written, so `E` holds the yes.
+fn as_written_a_dead_voter_left_behind_holds_the_yes() -> Result<(), String> {
+    let mut b = asked(&five_one_behind(), B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, None)
+}
+
+/// The seam on: the voters left that answer, `A`, `C` and `D`, are a
+/// majority of five and hold the commit.
+fn with_the_seam_on_a_dead_voter_left_behind_does_not() -> Result<(), String> {
+    let mut b = asked(&five_one_behind(), B, 0, dials(true));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, Some((B, 12)))
+}
+
+fn a_yes_is_given_once_an_ask() -> Result<(), String> {
+    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the first yes", yes, Some((B, 12)))?;
+    let (_, yes) = step_yes(&mut b);
+    same("a second step", yes, None)?;
+    b.heal.leave(peer(B), NOW);
+    let (_, yes) = step_yes(&mut b);
+    same("a new ask", yes, Some((B, 12)))
+}
+
+/// Three voters, `B` retiring and asking, `C` dead: not answering, gone
+/// or not.
+fn three_one_dead() -> W {
+    three_no_spare().answer(C, 12, Some(5_000))
+}
+
+/// `clean-stop.5`: past `leave.ms` since the ask first came, the voters
+/// but the leaver that answer, `A`, are not a majority: `C` goes.
+fn a_dead_voter_is_removed_for_a_leave_past_leave_ms() -> Result<(), String> {
+    let mut b = asked(&three_one_dead(), B, LEAVE, dials(false));
+    same("the step", b.step(NOW), Got::Remove(C))
+}
+
+fn no_dead_voter_is_removed_before_leave_ms() -> Result<(), String> {
+    let mut b = asked(&three_one_dead(), B, LEAVE - 1, dials(false));
+    same("the step", b.step(NOW), Got::Wait)
+}
+
+/// Five voters, `B` leaving, `E` dead: `A`, `C` and `D` answer, a
+/// majority, so nothing is removed for the leave.
+fn no_dead_voter_is_removed_while_a_majority_answers() -> Result<(), String> {
+    let mut b = asked(&five_one_behind(), B, LEAVE, dials(false));
+    let got = b.step(NOW);
+    hold(got != Got::Remove(E), "a dead voter removed while a majority answers")
+}
+
+/// The clean-stop model's `deadask`: once the ask has its yes, a voter
+/// that dies later is not removed for it.
+fn no_dead_voter_is_removed_once_the_leave_has_its_yes() -> Result<(), String> {
+    let mut b = asked(&three_no_spare(), B, LEAVE, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, Some((B, 12)))?;
+    // Time passes: no follower answers any more.
+    let later = NOW + 10 * LEAVE;
+    let got = b.step(later);
+    hold(got != Got::Remove(C), "a dead voter removed after the leave's yes")
+}
+
+fn a_gain_forgets_the_last_terms_ask() -> Result<(), String> {
+    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    b.heal.lead(12);
+    same("the leaver kept", b.heal.leaver(), None)?;
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, None)
+}
+
+/// `clean-stop.2` at the exit: a copy still a voter keeps taking appends
+/// after its yes, and one past the yes's index is not done.
+fn a_done_group_whose_log_grows_past_the_yes_asks_again() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(g.yes(14, 12), "a yes above the log end not taken")?;
+    hold(g.kept(14), "a done group at the yes's index not kept")?;
+    hold(!g.kept(15), "a done group past the yes's index kept")?;
+    same("done", g.done(), false)?;
+    same("dropped", g.dropped(), 1)?;
+    hold(g.ask(T + 1, AGAIN), "no ask again at once")
+}
