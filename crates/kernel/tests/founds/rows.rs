@@ -103,6 +103,7 @@ pub const ROWS: &[Row] = &[
     ("no_other_frame_makes_a_copy", no_other_frame_makes_a_copy),
     ("a_lost_first_append_leaves_no_learner_unborn", a_lost_first_append_leaves_no_learner_unborn),
     ("term_0_no_link_or_no_room_makes_no_copy", term_0_no_link_or_no_room_makes_no_copy),
+    ("a_frame_below_the_known_incarnation_makes_no_copy", a_frame_below_the_known_incarnation_makes_no_copy),
     ("a_snapshot_message_is_read_as_its_frame", a_snapshot_message_is_read_as_its_frame),
     ("a_born_copy_votes_only_once_a_config_names_it", a_born_copy_votes_only_once_a_config_names_it),
     // Drawn runs.
@@ -1020,16 +1021,16 @@ fn the_model_no_group_is_made_before_the_home_group() -> Result<(), String> {
 /// heartbeat among them (SHAPES 7.4's flag bit 0), and so does a
 /// snapshot's first chunk.
 fn any_leaders_append_or_a_first_chunk_makes_a_copy() -> Result<(), String> {
-    hold(born(Frame::Entries, 1, true, true), "an append of entries made none")?;
-    hold(born(Frame::Heartbeat, 3, true, true), "a heartbeat made none")?;
-    hold(born(Frame::First, 7, true, true), "a first chunk made none")
+    hold(born(Frame::Entries, 1, 0, None, true, true), "an append of entries made none")?;
+    hold(born(Frame::Heartbeat, 3, 0, None, true, true), "a heartbeat made none")?;
+    hold(born(Frame::First, 7, 0, None, true, true), "a first chunk made none")
 }
 
 /// A read index ask is a follower's, a later chunk lacks the snapshot's
 /// head, and any other frame starts nothing.
 fn no_other_frame_makes_a_copy() -> Result<(), String> {
     for f in [Frame::ReadIndex, Frame::Chunk, Frame::Other] {
-        hold(!born(f, 5, true, true), &format!("{f:?} made a copy"))?;
+        hold(!born(f, 5, 0, None, true, true), &format!("{f:?} made a copy"))?;
     }
     Ok(())
 }
@@ -1052,9 +1053,23 @@ fn a_lost_first_append_leaves_no_learner_unborn() -> Result<(), String> {
 
 fn term_0_no_link_or_no_room_makes_no_copy() -> Result<(), String> {
     for f in [Frame::Entries, Frame::First] {
-        hold(!born(f, 0, true, true), "term 0 made a copy")?;
-        hold(!born(f, 3, false, true), "a frame on no live link made a copy")?;
-        hold(!born(f, 3, true, false), "a frame with no room made a copy")?;
+        hold(!born(f, 0, 0, None, true, true), "term 0 made a copy")?;
+        hold(!born(f, 3, 0, None, false, true), "a frame on no live link made a copy")?;
+        hold(!born(f, 3, 0, None, true, false), "a frame with no room made a copy")?;
+    }
+    Ok(())
+}
+
+/// A leader of an old incarnation, cut off since a recovery, makes no
+/// copy on a server that knows the group's newer one; a frame at or above
+/// the known incarnation, or with none known, does.
+fn a_frame_below_the_known_incarnation_makes_no_copy() -> Result<(), String> {
+    for f in [Frame::Entries, Frame::Heartbeat, Frame::First] {
+        hold(!born(f, 9, 1, Some(2), true, true), &format!("{f:?} of incarnation 1, 2 known, made a copy"))?;
+        hold(!born(f, 9, 0, Some(5), true, true), &format!("{f:?} of incarnation 0, 5 known, made a copy"))?;
+        hold(born(f, 2, 2, Some(2), true, true), &format!("{f:?} of the known incarnation made none"))?;
+        hold(born(f, 2, 3, Some(2), true, true), &format!("{f:?} above the known incarnation made none"))?;
+        hold(born(f, 2, 7, None, true, true), &format!("{f:?} with none known made none"))?;
     }
     Ok(())
 }

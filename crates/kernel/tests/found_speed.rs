@@ -252,7 +252,14 @@ fn speed() {
             let mut k = 0;
             for t in 0..RECORDS {
                 k = if k == 5 { 0 } else { k + 1 };
-                black_box(born(black_box(frames[k]), black_box(t & 3), black_box(true), black_box(true)));
+                black_box(born(
+                    black_box(frames[k]),
+                    black_box(t & 3),
+                    black_box(t & 1),
+                    black_box(Some(1)),
+                    black_box(true),
+                    black_box(true),
+                ));
             }
             RECORDS
         },

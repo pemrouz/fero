@@ -795,11 +795,18 @@ impl Frame {
 /// heartbeat must make one: the port stops appending to a learner it
 /// probes once it has sent it entries, and only a heartbeat's answer
 /// starts it again, so a first append lost on its way would leave the
-/// learner unborn for good. Any other frame is dropped, and counted in
-/// health.
+/// learner unborn for good. A frame whose `incarnation` (SHAPES 7.4 field
+/// 5) is below `known`, the group's as the server knows it, makes none:
+/// it is a leader of an old incarnation, cut off since a recovery (2.15's
+/// fence). With none known it is taken. Any other frame is dropped, and
+/// counted in health.
 #[must_use]
-pub fn born(frame: Frame, term: u64, linked: bool, room: bool) -> bool {
-    matches!(frame, Frame::Entries | Frame::Heartbeat | Frame::First) && term > 0 && linked && room
+pub fn born(frame: Frame, term: u64, incarnation: u64, known: Option<u64>, linked: bool, room: bool) -> bool {
+    matches!(frame, Frame::Entries | Frame::Heartbeat | Frame::First)
+        && term > 0
+        && known.is_none_or(|k| incarnation >= k)
+        && linked
+        && room
 }
 
 /// Whether a copy may vote and stand: only once its last applied config,

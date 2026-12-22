@@ -265,7 +265,7 @@ pub fn lost(lose: bool, rounds: u64) -> Ran {
                 continue;
             }
             if learner.is_none() {
-                if !born(frame(&m), m.get_term(), true, true) {
+                if !born(frame(&m), m.get_term(), 0, None, true, true) {
                     ran.dropped += 1;
                     continue;
                 }
