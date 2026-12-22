@@ -679,8 +679,12 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     assert!(lost.is_empty(), "answered writes not held: {lost:?}");
 }
 
-/// Starts one `bare`, waits for it to be up, makes `switch`'s file, and
-/// waits for it to end: its status, and its error stream's lines once they
+/// How long a server that is to panic is left quiet first: well past the
+/// age at which a quiet thread hands its tape's buffer, 200 ms.
+const QUIET: Duration = Duration::from_millis(800);
+
+/// Starts one `bare`, waits for it to be up and a quiet moment more, makes
+/// `switch`'s file, and waits for it to end: its status, and its error stream's lines once they
 /// have come. The dir is left for the caller.
 fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::ExitStatus, Vec<String>) {
     let hosts = ports(1);
@@ -688,8 +692,11 @@ fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::Ex
     let file = plants.join("plant").to_string_lossy().into_owned();
     let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str())]);
     assert!(until(|| p.up()), "the server is up");
-    // A moment of life, so the tape holds inputs.
+    // A moment of life, so the tape holds inputs, and then of quiet, so no
+    // buffer handed by its age (SHELL 2.15, HT6's pick 14) ends near the
+    // panic.
     assert!(until(|| p.leads0().is_some()), "the server leads");
+    thread::sleep(QUIET);
     std::fs::write(&file, b"").unwrap();
     let mut status = None;
     assert!(
@@ -723,8 +730,9 @@ fn a_panic_on_another_thread_aborts_the_process() {
 /// A panic on the kernel thread outside a step (SHELL 2.9, "H7's review
 /// fixes", pick 2) is a kernel fault: the process ends by `SIGABRT` with
 /// `kernel fault:` on its error stream, after the tape was written, and the
-/// tape replays `same`. A server's tape under 64 KiB is handed only by the
-/// fault, so a tape on disk is the fault's.
+/// tape replays `same`. A quiet thread hands its buffer once more within
+/// 210 ms of its last input that is no tick, so a tape whose ticks go on
+/// 400 ms and more after that input is the fault's.
 #[test]
 fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     use std::os::unix::process::ExitStatusExt;
@@ -736,9 +744,27 @@ fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     let trace = Trace::read(&RealDisk, dir.path()).unwrap();
     assert_eq!(epochs(&trace), 1);
     assert!(trace.lives.len() >= 3, "a front and a thread a group: {}", trace.lives.len());
-    assert!(trace.lives.iter().all(|l| !l.tape.is_empty()), "the fault wrote no tape");
+    for l in &trace.lives {
+        let quiet = Duration::from_nanos(quiet_end_ns(&l.tape));
+        assert!(quiet >= QUIET / 2, "thread {}'s tape ends {quiet:?} after its last input", l.thread);
+    }
     let replayed = replay_dir(dir.path()).unwrap();
     assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
+}
+
+/// The time from the last tick before a tape's last input that is no tick
+/// to its last tick, by the ticks' steady clock.
+fn quiet_end_ns(tape: &[u8]) -> u64 {
+    let mut r = wire::Reader::new(&tape[usize::try_from(wire::file::HEADER).unwrap()..]);
+    let (mut now, mut last) = (0, 0);
+    while !r.is_done() {
+        match r.tape_event().unwrap() {
+            Event::Tick { steady_ns, .. } => now = steady_ns,
+            Event::Digest { .. } => {}
+            _ => last = now,
+        }
+    }
+    now - last
 }
 
 /// A panic of the line's hub, on the main thread of a real process
