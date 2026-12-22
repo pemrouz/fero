@@ -104,7 +104,8 @@ fn the_watchdog_names_no_heap_word() {
 /// With the tally: warm heals, each leading a world its hand-away moves,
 /// told stalled, stepped, told healthy and stepped again, and gaining
 /// their group, round after round, time moving past `won` each round so
-/// each hand-away may go again, hold the same room.
+/// each hand-away may go again, hold the same room. A kept lead hint's
+/// record goes first, so that world takes two steps to hand away.
 #[cfg(feature = "tally")]
 #[test]
 fn a_warm_heal_takes_no_room_handing_its_group_away() {
@@ -113,12 +114,12 @@ fn a_warm_heal_takes_no_room_handing_its_group_away() {
 
     let five = [A, B, C, D, E];
     let worlds = [
-        (healthy(), Got::Transfer(B, false)),
-        (W { preferred: Some(C), ..healthy() }, Got::Transfer(C, false)),
-        (W { stalled: vec![B], ..healthy() }, Got::Transfer(C, false)),
-        (W { stalled: vec![B, C], ..healthy() }, Got::Wait),
-        (W { preferred: Some(C), ask: Some((C, 0)), ..healthy() }, Got::Transfer(C, true)),
-        (W { lead_hint: Some(C), ..healthy() }, Got::Transfer(B, false)),
+        (healthy(), vec![Got::Transfer(B, false)]),
+        (W { preferred: Some(C), ..healthy() }, vec![Got::Transfer(C, false)]),
+        (W { stalled: vec![B], ..healthy() }, vec![Got::Transfer(C, false)]),
+        (W { stalled: vec![B, C], ..healthy() }, vec![Got::Wait]),
+        (W { preferred: Some(C), ask: Some((C, 0)), ..healthy() }, vec![Got::Transfer(C, true)]),
+        (W { lead_hint: Some(C), ..healthy() }, vec![Got::Hint(C), Got::Transfer(B, false)]),
         (
             W {
                 voters: five.to_vec(),
@@ -132,14 +133,14 @@ fn a_warm_heal_takes_no_room_handing_its_group_away() {
             .answer(C, 14, Some(0))
             .answer(D, 13, Some(0))
             .answer(E, 12, Some(0)),
-            Got::Transfer(C, false),
+            vec![Got::Transfer(C, false)],
         ),
     ];
     let mut built: Vec<Built> = worlds.iter().map(|(w, _)| w.build()).collect();
     let mut told = Told::new();
     let round = |k: u64, built: &mut Vec<Built>, told: &mut Told| {
         let now = NOW + k * WON;
-        for ((w, want), b) in worlds.iter().zip(built.iter_mut()) {
+        for ((w, wants), b) in worlds.iter().zip(built.iter_mut()) {
             // A gain, each follower's answer and the world's ask and hint,
             // as the world was built.
             b.heal.lead(b.applied);
@@ -157,8 +158,11 @@ fn a_warm_heal_takes_no_room_handing_its_group_away() {
             }
             told.told(Verdict::Stalled);
             b.heal.stalled(told.hands_away());
-            let got = b.step(now);
-            assert_eq!(&got, want, "round {k}, told stalled: {w:?}");
+            let mut got = Got::Wait;
+            for want in wants {
+                got = b.step(now);
+                assert_eq!(&got, want, "round {k}, told stalled: {w:?}");
+            }
             assert_eq!(b.heal.handed(), matches!(got, Got::Transfer(..)), "round {k}: handed");
             if matches!(got, Got::Transfer(..)) {
                 b.heal.dropped();
