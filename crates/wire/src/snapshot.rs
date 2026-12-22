@@ -21,8 +21,12 @@
 //! row, so two copies cut the same rows into the same blocks; each block
 //! but the ending one holds a row or more.
 //!
+//! **Absent rows** (since G2's review). A row a remove took out keeps its
+//! key and the remove's version, and its bytes have length 0 in place of
+//! a value: a value is one byte or more, so no row there is read as one.
+//!
 //! **One legal form.** The format is 1. Rows rise by slot, then by their
-//! key's encoded bytes, and no key is there twice. Streams rise by slot
+//! key's encoded bytes, and no key is there twice, absent or not. Streams rise by slot
 //! then stream, a stream's kept answers by number, sessions by id. A kept
 //! answer's code is one 11.7 names, its flags bits 0 to 2 with not both 1
 //! and 2. The writer time table holds exactly one entry. The fence table
@@ -97,15 +101,26 @@ impl From<Refused> for Bad {
 }
 
 /// One row (field 7): its key's list as encoded (a count, then the steps),
-/// its version and its value's bytes.
+/// its version and its value's bytes, none for an absent row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row<'a> {
     /// The row key's list, its count first (5.1 field 2).
     pub key: &'a [u8],
     /// Its version.
     pub version: Version,
-    /// Its value's bytes (section 4).
+    /// Its value's bytes (section 4), or none for an absent row: a key a
+    /// remove took out, kept with the remove's version (SHAPES 9 field 7,
+    /// since G2's review). A value is never empty, so empty bytes say the
+    /// row is absent.
     pub bytes: &'a [u8],
+}
+
+impl Row<'_> {
+    /// Whether the row is there: false for an absent row.
+    #[must_use]
+    pub fn here(&self) -> bool {
+        !self.bytes.is_empty()
+    }
 }
 
 /// One kept answer of a stream (field 8, table 1).
@@ -431,13 +446,17 @@ impl<'a> Iterator for Rows<'a> {
 }
 
 /// One row, read strictly: its key's list (a step or more), version and
-/// bytes; with its partition's slot, from the steps as they were read.
+/// bytes, which hold one value or, for an absent row, nothing; with its
+/// partition's slot, from the steps as they were read.
 fn row<'a>(r: &mut Reader<'a>, keys: &mut Keys) -> Result<(Row<'a>, u16), Bad> {
     let steps = r.steps()?;
     // A list of no step has no partition, so no slot.
     let slot = steps.slot(SLOT_MASK).ok_or(Bad::Field(Refused::EmptyKey))?;
     let version = r.position()?;
     let len = r.varint()?;
+    if len == 0 {
+        return Ok((Row { key: steps.bytes(), version, bytes: &[] }, slot));
+    }
     let mut v = Reader::new(r.take(len)?);
     let bytes = v.value(keys)?;
     if !v.is_done() {

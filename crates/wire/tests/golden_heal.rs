@@ -231,6 +231,8 @@ const CASES: &[&str] = &[
     "bad-heal-ask-system-trailing",
     "heal-snapshot",
     "heal-snapshot-empty",
+    "heal-snapshot-absent",
+    "bad-heal-snapshot-absent-twice",
     "bad-heal-snapshot-answer-code",
     "bad-heal-snapshot-answer-flag-3",
     "bad-heal-snapshot-answer-flags-both",
@@ -1038,7 +1040,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 83 && bad == 195, "{good} good and {bad} bad files");
+    assert!(good == 84 && bad == 196, "{good} good and {bad} bad files");
 }
 
 #[test]
