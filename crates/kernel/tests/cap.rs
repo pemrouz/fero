@@ -18,12 +18,16 @@
 //!   what is left stops before its first write; one that could never fit
 //!   is judged write by write and stops before the first that does not
 //!   fit, its outcome not read; while the batch before waits it is judged
-//!   past the cap.
+//!   past the cap;
+//! - since A2's review, a handed-in op is reckoned at its change and 8
+//!   bytes more (`writer-judging.8`), first by the hand-in's bytes and
+//!   write by write past one batch.
 
 use kernel::{Answer, CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_write, Guard};
+use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
+use wire::op::Op;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
@@ -393,4 +397,124 @@ fn while_the_batch_before_waits_a_hand_in_is_judged_past_the_cap() {
     assert_eq!(t.fx.full, None, "the main thread is never told to hand in again");
     assert_eq!(t.open(), 3, "past the cap");
     assert!(t.g.open().0.len() > CAP);
+}
+
+/// A write of a hand-in: a whole-row set of `len` bytes to its own row, or
+/// an add of 1 to the row named.
+#[derive(Clone, Copy, Debug)]
+enum HW {
+    Plain(usize),
+    Add(&'static str),
+}
+
+/// A hand-in of the call taken as number `call`, its writes numbered from
+/// `first`, its outcome `Goes`.
+fn hand_of(call: u64, first: u64, writes: &[HW]) -> Vec<u8> {
+    let head = Head { resource: OPTS.resource, group: OPTS.group, link: 10, ask: call };
+    let mut out = Vec::new();
+    put_hand_in(&mut out, &head, Outcome::Goes, u64::try_from(writes.len()).unwrap());
+    for (n, w) in (first..).zip(writes) {
+        put_number(&mut out, n);
+        match *w {
+            HW::Plain(len) => {
+                let row = format!("h{n}");
+                put_ask_write(
+                    &mut out,
+                    Type::Update,
+                    &[P, Step::Text(&row)],
+                    &[],
+                    None,
+                    Some(&bytes(len)),
+                    Guard::None,
+                );
+            }
+            HW::Add(row) => put_op(&mut out, row),
+        }
+    }
+    out
+}
+
+/// An add of 1 to `row`, as an ask's write holds it.
+fn put_op(out: &mut Vec<u8>, row: &str) {
+    let mut one = Vec::new();
+    put_value(&mut one, &Value::Int(1));
+    put_ask_op_write(out, false, &[P, Step::Text(row)], &[], &one, Guard::None, Op::Add);
+}
+
+/// A row name, kept for the run, whose add's change is `want` bytes.
+fn op_row(want: usize) -> &'static str {
+    let mut keys = Keys::new();
+    let mut n = want;
+    loop {
+        let name: &'static str = Box::leak("o".repeat(n).into_boxed_str());
+        let mut item = Vec::new();
+        put_op(&mut item, name);
+        let got = Reader::new(&item).ask_write(&mut keys).unwrap().change.bytes().len();
+        if got == want {
+            return name;
+        }
+        n = n + want - got;
+    }
+}
+
+/// A copy with a call taken, its batch sealed and placed: the open batch
+/// is empty.
+fn called() -> T {
+    let mut t = T::new();
+    assert_eq!(t.call(1, 1), []);
+    t.seal();
+    t.place();
+    t
+}
+
+/// A handed-in op is reckoned at its change and 8 bytes more, the most its
+/// result adds over its operand (`writer-judging.8`; spec/SURFACE.md 5.6,
+/// A2's pick 9), first by the hand-in's bytes: from a batch with one
+/// record, an op whose change is what is left less a record's 52 and 8
+/// is taken, and one byte more stops the hand-in before it.
+#[test]
+fn a_handed_in_op_is_reckoned_at_its_change_and_8_bytes_more() {
+    let probe = || {
+        let mut t = called();
+        assert_eq!(t.asks(&[write(1, "a", 1000)]), []);
+        let left = CAP - (t.g.open().0.len() + 55);
+        (t, left)
+    };
+    let (_, left) = probe();
+    for (past, full) in [(0, false), (1, true)] {
+        let (mut t, _) = probe();
+        let want = left - 52 - 8 + past;
+        t.step(Input::HandIn(&hand_of(1, 1, &[HW::Add(op_row(want))])));
+        assert_eq!(t.fx.full, full.then_some(0), "an op's change of {want} bytes, {left} left");
+        assert_eq!(t.open(), if full { 1 } else { 2 }, "an op's change of {want} bytes");
+        if !full {
+            assert!(t.seal() <= CAP);
+        }
+    }
+}
+
+/// A hand-in that could never fit one batch is judged write by write, and
+/// an op among its writes is reckoned at its change and 8 bytes more: after
+/// a plain write of 800 KiB, an op whose change is what is left less a
+/// record's 52 and 8 is taken, and one byte more stops the hand-in before
+/// it.
+#[test]
+fn a_handed_in_op_past_one_batch_stops_8_bytes_before_a_plain_write_would() {
+    let first = 2 * KIB_400;
+    let left = {
+        let mut t = called();
+        t.step(Input::HandIn(&hand_of(1, 1, &[HW::Plain(first)])));
+        assert_eq!(t.open(), 1);
+        CAP - (t.g.open().0.len() + 55)
+    };
+    for (past, full) in [(0, false), (1, true)] {
+        let mut t = called();
+        let want = left - 52 - 8 + past;
+        t.step(Input::HandIn(&hand_of(1, 1, &[HW::Plain(first), HW::Add(op_row(want))])));
+        assert_eq!(t.fx.full, full.then_some(1), "an op's change of {want} bytes, {left} left");
+        assert_eq!(t.open(), if full { 1 } else { 2 }, "an op's change of {want} bytes");
+        if !full {
+            assert!(t.seal() <= CAP);
+        }
+    }
 }
