@@ -632,8 +632,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // Node (spec/HEAL.md 6): no world of the simulator reaches them, so
     // each id is pinned as turning no table red, and bites in a switched
     // copy of its own plants test instead (`tests/members_plants.rs`,
-    // `tests/snap_plants.rs`, `tests/home_plants.rs`).
-    let healing: [&str; 17] = [
+    // `tests/snap_plants.rs`, `tests/home_plants.rs`,
+    // `tests/quiet_plants.rs`).
+    let healing: [&str; 25] = [
         "growth.5",
         "handback.5",
         "handback.6",
@@ -644,7 +645,15 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "link-pings.4",
         "meta-directory.1",
         "meta-directory.4",
+        "quiet-groups.1",
+        "quiet-groups.2",
+        "quiet-groups.3",
+        "quiet-groups.4",
+        "quiet-groups.5",
+        "quiet-groups.6",
+        "quiet-groups.7",
         "raft-config.15",
+        "raft-prevote-checkquorum.7",
         "raft-snapshot.1",
         "raft-snapshot.4",
         "raft-snapshot.5",
