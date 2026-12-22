@@ -49,6 +49,11 @@
 //! same loop, so the two cannot drift. A real life's clean stop ends its tape with one more
 //! digest (RECORDER 2.4), which the world's tapes never hold: the replay's
 //! own stop must put the same.
+//!
+//! Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the picks", 3) one
+//! replay of a real thread's tape ([`replay_made_views`]) gives both of its
+//! views, and [`crate::replay_hub`] makes a life's line view of its
+//! threads', for a real life as for a world's.
 
 use alloc::format;
 use alloc::string::String;
@@ -56,7 +61,7 @@ use alloc::vec::Vec;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use kernel::flow::Dials;
-use kernel::{Consensus, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape};
+use kernel::{Consensus, Entry, HandTo, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
@@ -67,7 +72,7 @@ use crate::full::{
 use crate::full_journal::node_row;
 use crate::full_threads::groups_of;
 use crate::num::{ix64, len64};
-use crate::replay_hub::{Front, Stepped};
+use crate::replay_hub::Parts;
 
 /// What a replay makes each life's Node with: the run's settings, as a
 /// trace's `run.txt` names them.
@@ -126,8 +131,8 @@ pub fn replay_server(o: &Opts, first: u32, lives: &[Vec<&[u8]>], journal: &[u8],
     for (life, threads) in (first..).zip(lives) {
         let rows = rows_of(&segs, life).map_err(|e| format!("life {life}: {e}"))?;
         for (thread, t) in (0u32..).zip(threads) {
-            inputs +=
-                replay_life(o, (life, thread), t, (&rows.0, rows.1), at, None).map_err(|e| said(life, thread, &e))?;
+            inputs += replay_life(o, (life, thread), t, (&rows.0, rows.1), at, Views::default())
+                .map_err(|e| said(life, thread, &e))?;
         }
     }
     Ok(inputs)
@@ -166,7 +171,7 @@ pub fn replay_lines(
     assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
     let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
     view.clear();
-    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Some(View::Lines(view)))
+    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Views { sent: None, line: Some(Calls::View(view)) })
         .map_err(|e| said(life, thread, &e))
 }
 
@@ -193,10 +198,18 @@ pub const SENT_COMMITTED: u8 = 4;
 /// and its bytes, as the life's view of the journal holds them.
 pub const SENT_APPLY: u8 = 5;
 
+/// A sent view's record, under `group`, of a hand-off Node made for another
+/// thread: `u8` 6, the input's `u32` number, where it goes (`u8`: 0 `io`, 1
+/// a group's thread, 2 every thread but the resource's two), the resource
+/// number `u64` and the group `u16` (0 and 0 for `io`), then the hand-off's
+/// `u32` length and its body, its form first (tape kind 23).
+pub const SENT_HAND: u8 = 6;
+
 /// Replays one thread's tape of one life, as [`replay_server`] does, and
 /// puts its sent view into `view`: for each input, in the tape's order,
 /// each frame Node handed out ([`SENT_FRAME`]), then each batch it
-/// proposed to a group's Raft ([`SENT_BATCH`]). Under `Inside`, where
+/// proposed to a group's Raft ([`SENT_BATCH`]), then each hand-off it made
+/// ([`SENT_HAND`], since HT6). Under `Inside`, where
 /// Node proposes to its own copies within the step, a batch proposed is
 /// one a copy wrote as its leader's own entry, in a term this life's copy
 /// led, each followed by its [`SENT_APPENDED`]; then, for each copy in
@@ -222,19 +235,27 @@ pub fn replay_sent(
     assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
     let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
     view.clear();
-    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Some(View::Sent(view)))
+    replay_life(o, (life, thread), tape, (&rows.0, rows.1), at, Views { sent: Some(view), line: None })
         .map_err(|e| said(life, thread, &e))
 }
 
-/// What a replay of one life puts in a view as it goes.
-pub(crate) enum View<'v> {
-    /// R9's line view ([`replay_lines`]).
-    Lines(&'v mut Vec<u8>),
-    /// What a thread's steps of a server of several gave the line's hub
-    /// ([`crate::replay_hub`]).
-    Hub(&'v mut Stepped, &'v mut Front),
+/// The views one replay of a thread's tape fills as it goes, each when
+/// asked for.
+#[derive(Default)]
+pub(crate) struct Views<'v> {
     /// R7's sent view ([`replay_sent`]).
-    Sent(&'v mut Vec<u8>),
+    pub(crate) sent: Option<&'v mut Vec<u8>>,
+    /// The thread's side of the line's calls.
+    pub(crate) line: Option<Calls<'v>>,
+}
+
+/// A thread's side of the line's calls.
+pub(crate) enum Calls<'v> {
+    /// Of a server's one thread: R9's line view whole ([`replay_lines`]).
+    View(&'v mut Vec<u8>),
+    /// Of one thread of several: what its steps gave the line's hub
+    /// ([`crate::replay_hub`]).
+    Parts(&'v mut Parts),
 }
 
 /// The journal's segments, one a life, each read strictly as rows. The
@@ -376,11 +397,15 @@ impl<'a> Map<'a> {
 
     /// Whether a row is the thread's.
     fn holds(&self, raw: &[u8]) -> bool {
-        let of = |groups: &[tape::Group]| Reader::new(raw).journal_row().is_ok_and(|r| groups.contains(&r.group));
+        self.own == Own::Chain || Reader::new(raw).journal_row().is_ok_and(|r| self.of(&r.group))
+    }
+
+    /// Whether the thread holds group `g`.
+    fn of(&self, g: &tape::Group) -> bool {
         match self.own {
             Own::Chain => true,
-            Own::Group { group, .. } => of(&[group]),
-            Own::Groups { groups, .. } => of(groups),
+            Own::Group { group, .. } => group == *g,
+            Own::Groups { groups, .. } => groups.contains(g),
         }
     }
 }
@@ -398,62 +423,56 @@ impl<'a> Map<'a> {
 /// Where Node panics: a fault. `at` then says where.
 pub fn replay_made(made: &Made<'_>, life: u32, tape: &[u8], rows: &[&[u8]], at: &mut At) -> Result<u64, String> {
     assert!(made.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    replay_with(made, u64::from(life), tape, rows, at, None)
+    replay_with(made, u64::from(life), tape, rows, at, Views::default())
 }
 
-/// [`replay_made`] with R7's sent view put into `view` as it goes, as
-/// [`replay_sent`] puts a world life's: a real life's view for the viewer
-/// (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs").
+/// What one replay of a thread's tape gives beside its inputs
+/// ([`replay_made_views`]).
+#[derive(Debug, Default)]
+pub struct Viewed {
+    /// Its sent view, as [`replay_sent`] puts a world thread's.
+    pub sent: Vec<u8>,
+    /// Its side of the line's calls: the line view under `one`, else what
+    /// [`crate::replay_hub::line_view`] makes the life's of.
+    pub(crate) line: Vec<u8>,
+    pub(crate) parts: Parts,
+}
+
+/// [`replay_made`] with both of the thread's views put into `seen` as it
+/// goes, so a real life's thread is replayed once (spec/SHELL.md 2.15, "As
+/// built at HT6: the picks", 3).
 ///
 /// # Errors
 /// As [`replay_made`]'s.
 ///
 /// # Panics
 /// Where Node panics: a fault. `at` then says where.
-pub fn replay_made_sent(
+pub fn replay_made_views(
     made: &Made<'_>,
     life: u32,
     tape: &[u8],
     rows: &[&[u8]],
     at: &mut At,
-    view: &mut Vec<u8>,
+    seen: &mut Viewed,
 ) -> Result<u64, String> {
     assert!(made.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    view.clear();
-    replay_with(made, u64::from(life), tape, rows, at, Some(View::Sent(view)))
-}
-
-/// [`replay_made`] with R9's line view put into `view` as it goes, as
-/// [`replay_lines`] puts a world life's.
-///
-/// # Errors
-/// As [`replay_made`]'s.
-///
-/// # Panics
-/// Where Node panics: a fault. `at` then says where.
-pub fn replay_made_lines(
-    made: &Made<'_>,
-    life: u32,
-    tape: &[u8],
-    rows: &[&[u8]],
-    at: &mut At,
-    view: &mut Vec<u8>,
-) -> Result<u64, String> {
-    assert!(made.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    view.clear();
-    replay_with(made, u64::from(life), tape, rows, at, Some(View::Lines(view)))
+    let line = match made.opts.threads {
+        Threads::One => Calls::View(&mut seen.line),
+        Threads::Group { .. } => Calls::Parts(&mut seen.parts),
+    };
+    replay_with(made, u64::from(life), tape, rows, at, Views { sent: Some(&mut seen.sent), line: Some(line) })
 }
 
 /// One thread's replay of one life in the world, on the life's view of the
-/// journal and its first chain number, its line view put into `view` when given: its Node
-/// made as the world made it. Gives its inputs.
+/// journal and its first chain number, its views put into `views` as asked:
+/// its Node made as the world made it. Gives its inputs.
 pub(crate) fn replay_life(
     o: &Opts,
     (life, thread): (u32, u32),
     t: &[u8],
     (rows, first): (&Rows<'_>, u64),
     at: &mut At,
-    view: Option<View<'_>>,
+    views: Views<'_>,
 ) -> Result<u64, String> {
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
@@ -472,10 +491,10 @@ pub(crate) fn replay_life(
         consensus,
         threads: o.setting.of(thread),
     };
-    let groups = groups_of(t);
+    let groups = groups_of(PROJECT, t);
     let own = if o.setting == Setting::One { Own::Chain } else { Own::Groups { groups: &groups, first } };
     let who = u64::from(life) | u64::from(thread) << 32;
-    replay_with(&Made { opts, every: o.every, plant: o.plant, own }, who, t, rows, at, view)
+    replay_with(&Made { opts, every: o.every, plant: o.plant, own }, who, t, rows, at, views)
 }
 
 /// The loop over one life's tape, with a Node made as `made` says; `who` is
@@ -486,7 +505,7 @@ fn replay_with(
     t: &[u8],
     rows: &[&[u8]],
     at: &mut At,
-    mut view: Option<View<'_>>,
+    mut views: Views<'_>,
 ) -> Result<u64, String> {
     let read = tape::read(t).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?;
     if read.torn != 0 {
@@ -506,10 +525,10 @@ fn replay_with(
     // A frame in its pointer form, put back whole from the life's view.
     let mut whole: Vec<u8> = Vec::new();
     let mut copies = Copies::default();
-    if matches!(view, Some(View::Sent(_))) {
-        copies.index(rows);
-    }
     let map = Map::new(made.own, rows);
+    if views.sent.is_some() {
+        copies.index(rows, &map);
+    }
     match made.plant {
         Some(id) => rule::switch_off(id),
         None => rule::switch_all_on(),
@@ -529,6 +548,7 @@ fn replay_with(
             if span == rest.len() {
                 mine.stop();
                 if mine.buf.get(pos..) == Some(rest) {
+                    views.whole();
                     return Ok(n);
                 }
             }
@@ -610,34 +630,45 @@ fn replay_with(
         };
         *at = [who, n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
-        match view.as_mut() {
-            Some(View::Lines(v)) => line_record(v, k, n, out.line, &room),
-            Some(View::Hub(s, f)) => {
-                s.stepped(&ev, &rest[..span], &out, &room);
-                f.stepped(&ev, n, &out);
-            }
-            Some(View::Sent(v)) => {
-                sent_records(v, n, &out);
-                copies.records(v, n, &out, &node, rows);
-            }
+        match views.line.as_mut() {
+            Some(Calls::View(v)) => line_record(v, k, n, out.line, &room),
+            Some(Calls::Parts(p)) => p.stepped(&ev, &rest[..span], n, &out, &room),
             None => {}
         }
+        if let Some(v) = views.sent.as_mut() {
+            sent_records(v, n, &out);
+            copies.records(v, n, &out, &node, rows);
+        }
         let gained = &mine.buf[pos..];
-        let said = format!("differs at input {n} (event {e}, kind {k})");
+        let said = || format!("differs at input {n} (event {e}, kind {k})");
         if gained.get(..span) != rest.get(..span) {
-            return Err(format!("{said}: its record"));
+            return Err(said() + ": its record");
         }
         let effects = &gained[span..];
         if !effects.is_empty() {
             match rest.get(span..span + effects.len()) {
-                Some(want) if want == effects => e += 1,
-                _ if rest.len() == span => {
-                    return Err(format!("{said}: no digest after it on the tape, and the replay went on"));
+                Some(want) if want == effects => {
+                    e += 1;
+                    if rest.len() == span + effects.len() {
+                        views.whole();
+                    }
                 }
-                _ => return Err(format!("{said}: its effects")),
+                _ if rest.len() == span => {
+                    return Err(said() + ": no digest after it on the tape, and the replay went on");
+                }
+                _ => return Err(said() + ": its effects"),
             }
         }
         e += 1;
+    }
+}
+
+impl Views<'_> {
+    /// The tape ends with a digest, as a clean stop leaves it.
+    fn whole(&mut self) {
+        if let Some(Calls::Parts(p)) = self.line.as_mut() {
+            p.whole = true;
+        }
     }
 }
 
@@ -659,7 +690,8 @@ pub(crate) fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[
 }
 
 /// The records of a sent view (see [`replay_sent`]) for input `n`: each
-/// frame Node handed out, then each batch it proposed.
+/// frame Node handed out, then each batch it proposed, then each hand-off
+/// it made.
 fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
     let n = u32::try_from(n).expect("a life's inputs fit 32 bits").to_le_bytes();
     let bytes = |view: &mut Vec<u8>, b: &[u8]| {
@@ -678,6 +710,19 @@ fn sent_records(view: &mut Vec<u8>, n: u64, out: &NodeOut) {
         view.extend_from_slice(resource);
         view.extend_from_slice(&group.to_le_bytes());
         bytes(view, batch);
+    }
+    for (to, body) in &out.hands {
+        let (to, resource, group) = match *to {
+            HandTo::Io => (0u8, 0, 0),
+            HandTo::Group { resource, group } => (1, resource, group),
+            HandTo::Others { resource, group } => (2, resource, group),
+        };
+        view.push(SENT_HAND);
+        view.extend_from_slice(&n);
+        view.push(to);
+        view.extend_from_slice(&resource.to_le_bytes());
+        view.extend_from_slice(&group.to_le_bytes());
+        bytes(view, body);
     }
 }
 
@@ -704,10 +749,13 @@ struct Copies {
 }
 
 impl Copies {
-    /// Indexes the life's view's entry rows.
-    fn index(&mut self, rows: &[&[u8]]) {
+    /// Indexes the entry rows of the thread's groups in the life's view.
+    fn index(&mut self, rows: &[&[u8]], map: &Map<'_>) {
         for (chain, raw) in (1u64..).zip(rows) {
             let Ok(row) = Reader::new(raw).journal_row() else { continue };
+            if !map.of(&row.group) {
+                continue;
+            }
             if let Some(e) = row.entry() {
                 self.at.insert(((row.group.resource, row.group.group), e.index), chain);
             }

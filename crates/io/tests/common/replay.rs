@@ -1,7 +1,8 @@
-//! A real dir replayed (spec/SHELL.md 2.9, "As built at H7"): each life
-//! read back as a trace (`io::tape::Trace`), its Node made from its
-//! `node-<E>`, and its tape fed through the world's replay loop
-//! (`sim::replay::replay_made`), on its view of the dir's journal.
+//! A real dir replayed (spec/SHELL.md 2.9, "As built at H7"): each kernel
+//! thread of each life read back as a trace (`io::tape::Trace`), its Node
+//! made from its `node-<E>-<k>`, and its tape fed through the world's
+//! replay loop (`sim::replay::replay_made`), on its view of the dir's
+//! journal. The example `trace` makes a life's views by this file too.
 //!
 //! A replay switches every rule on before its first step, for the whole
 //! process, so no test that switches a rule off may run beside one.
@@ -11,7 +12,9 @@ use std::path::Path;
 
 use ::io::disk::RealDisk;
 use ::io::names::Cluster;
-use ::io::tape::{Trace, Traced};
+use ::io::tape::{Threads, Trace, Traced};
+use sim::full_threads::groups_of;
+use sim::replay::{Made, Own, Viewed};
 
 /// How one life replayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,42 +45,106 @@ pub fn replay_dir(dir: &Path) -> Result<Vec<(u64, Replayed)>, String> {
 /// files (SHELL 2.9, "H7's review fixes", pick 5).
 pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
     if life.from > 0 {
-        return Err(format!("life {}: its tape begins at event {}; it cannot be replayed", life.epoch, life.from));
+        return Err(format!("life {}: {}", life.epoch, begins(life)));
     }
     if life.tape.is_empty() {
         return Ok(Replayed::Same(0));
     }
     let rows = trace.rows(life.epoch).map_err(|e| format!("life {}: {e}", life.epoch))?;
-    let m = &life.made;
-    let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
-    let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("life {}: {r}", life.epoch))?;
-    let members = cluster.for_node();
-    let made = sim::replay::Made {
-        opts: m.opts(cluster.mine().name, &members),
-        every: m.every,
-        plant: None,
-        // Under `group` a group's thread numbers its own rows: its own row
-        // n is the n-th row of its group in the life (spec/SHELL.md 2.15,
-        // as built at HT2); the front holds none, the one thread every one.
-        own: match m.holds() {
-            Some((resource, group)) => {
-                sim::replay::Own::Group { group: wire::tape::Group { resource, group }, first: life.first.unwrap_or(1) }
-            }
-            None => sim::replay::Own::Chain,
-        },
-    };
-    let n = u32::try_from(life.epoch).map_err(|_| format!("life {}: an epoch past u32", life.epoch))?;
     let mut at = [0u64; 4];
-    match catch_unwind(AssertUnwindSafe(|| sim::replay::replay_made(&made, n, &life.tape, &rows, &mut at))) {
+    let r = with_made(life, |made, n| {
+        catch_unwind(AssertUnwindSafe(|| sim::replay::replay_made(made, n, &life.tape, &rows, &mut at)))
+    });
+    match r.map_err(|e| format!("life {}: {e}", life.epoch))? {
         Ok(Ok(inputs)) => Ok(Replayed::Same(inputs)),
         Ok(Err(e)) => Ok(Replayed::Differs(e)),
-        Err(p) => {
-            let text = p
-                .downcast_ref::<&str>()
-                .map(|s| (*s).to_string())
-                .or_else(|| p.downcast_ref::<String>().cloned())
-                .unwrap_or_default();
-            Ok(Replayed::Fault(at[1], text))
+        Err(p) => Ok(Replayed::Fault(at[1], text(p.as_ref()))),
+    }
+}
+
+/// Why a tape whose first files the window took has no replay.
+pub fn begins(life: &Traced) -> String {
+    format!("its tape begins at event {}; it cannot be replayed", life.from)
+}
+
+/// What a panic said.
+pub fn text(p: &(dyn std::any::Any + Send)) -> String {
+    p.downcast_ref::<&str>()
+        .map(|s| (*s).to_string())
+        .or_else(|| p.downcast_ref::<String>().cloned())
+        .unwrap_or_default()
+}
+
+/// Gives `f` what a thread's Node was made with, by its `node-<E>-<k>`,
+/// and its life's number. The groups its own row numbers count are the
+/// ones its tape opens (spec/SHELL.md 2.15, "As built at HT6: the picks",
+/// 1), so a thread that held none, one or several reads the same way; a
+/// record that names what its Node held is held to them.
+///
+/// # Errors
+/// What does not read, and a tape that opens a group its record does not
+/// name.
+pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Result<T, String> {
+    let m = &life.made;
+    let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
+    let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("its names: {r}"))?;
+    let members = cluster.for_node();
+    let groups = groups_of(&m.project, &life.tape);
+    let named = match (m.group.as_str(), m.holds()) {
+        ("none" | "all", _) => Some(None),
+        (_, held) => held.map(Some),
+    };
+    if let Some(held) = named {
+        if groups.iter().any(|g| held != Some((g.resource, g.group))) {
+            return Err(format!("its tape opens a group its node record, `group={}`, does not name", m.group));
         }
     }
+    let own = match m.threads {
+        Threads::One => Own::Chain,
+        Threads::Group => Own::Groups { groups: &groups, first: life.first.unwrap_or(1) },
+    };
+    let made = Made { opts: m.opts(cluster.mine().name, &members), every: m.every, plant: None, own };
+    let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;
+    Ok(f(&made, n))
+}
+
+/// One thread replayed, for its sent view and its side of the line's
+/// calls; or, in words, why it has none.
+pub fn viewed(trace: &Trace, life: &Traced) -> Result<Viewed, String> {
+    if life.from > 0 {
+        return Err(begins(life));
+    }
+    let mut seen = Viewed::default();
+    if life.tape.is_empty() {
+        return Ok(seen);
+    }
+    let rows = trace.rows(life.epoch).map_err(|e| format!("its view of the journal: {e}"))?;
+    let mut at = [0u64; 4];
+    let r = with_made(life, |made, n| {
+        let replay = || sim::replay::replay_made_views(made, n, &life.tape, &rows, &mut at, &mut seen);
+        catch_unwind(AssertUnwindSafe(replay))
+    })?;
+    match r {
+        Ok(Ok(_)) => Ok(seen),
+        Ok(Err(e)) => Err(format!("the replay {e}")),
+        Err(p) => Err(format!("the replay faults at input {}: {}", at[1], text(p.as_ref()))),
+    }
+}
+
+/// A life's line view, from its threads `of` and each one's replay, and
+/// where it ends early when a tape lost its end; or, in words, why it has
+/// none.
+pub fn line(of: &[Traced], views: Vec<Option<Viewed>>) -> Result<(Vec<u8>, Option<String>), String> {
+    for ((k, t), v) in (0u64..).zip(of).zip(&views) {
+        if t.thread != k {
+            return Err(format!("thread {k} has no node record"));
+        }
+        if v.is_none() {
+            return Err(format!("thread {k} has no replay"));
+        }
+    }
+    let project = of.first().map(|t| t.made.project.clone()).unwrap_or_default();
+    let views = views.into_iter().flatten().collect();
+    catch_unwind(AssertUnwindSafe(|| sim::replay_hub::line_view(&project, views)))
+        .unwrap_or_else(|p| Err(format!("the line's replay faults: {}", text(p.as_ref()))))
 }

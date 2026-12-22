@@ -90,16 +90,16 @@ impl Setting {
 }
 
 /// The groups a kernel thread's Node held in a life, in the order they first
-/// opened, as its tape names them: each open of a group is on it (form 10).
-/// None for a tape of [`Setting::One`], whose thread holds every group, and
-/// for the front's.
+/// opened, as its tape names them: each open of a group is on it (form 10),
+/// its resource by its name in project `project`. None for a tape of
+/// [`Setting::One`], whose thread holds every group, and for the front's.
 #[must_use]
-pub fn groups_of(tape: &[u8]) -> Vec<Group> {
+pub fn groups_of(project: &str, tape: &[u8]) -> Vec<Group> {
     let mut groups = Vec::new();
     let Some(r) = tape::read(tape).ok() else { return groups };
     for e in r.iter() {
         if let Event::Hand(Hand::Open { group, name, .. }) = e {
-            let g = Group { resource: resource_id(PROJECT, name), group };
+            let g = Group { resource: resource_id(project, name), group };
             if !groups.contains(&g) {
                 groups.push(g);
             }

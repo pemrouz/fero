@@ -47,7 +47,7 @@ use wire::file::MAGIC;
 use wire::tape::{self, Event, Fnv, Group, VERB_END, VERB_SUB};
 use wire::{Keys, Reader};
 
-use crate::full::{member_id, Setting};
+use crate::full::{member_id, Setting, PROJECT};
 use crate::full_threads::groups_of;
 use crate::num::{ix64, len64};
 
@@ -92,7 +92,7 @@ pub fn read_server(
         }
         for (thread, &t) in (0u32..).zip(threads) {
             let own = (setting != Setting::One).then(|| {
-                let groups = groups_of(t);
+                let groups = groups_of(PROJECT, t);
                 let mine = (first..).zip(&seg).filter(|(_, h)| groups.contains(&h.group));
                 mine.map(|(chain, _)| chain).collect()
             });

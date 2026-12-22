@@ -10,6 +10,12 @@
 //! and the hand-offs only the hub makes, in the tape's order. The front's
 //! replay also gives its record of the calls, with the links it saw end
 //! before each ([`Front`]), which the hub forgets as the world's did.
+//!
+//! Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the picks") a real
+//! life's line view is made the same way ([`line_view`]). A hard kill
+//! loses the last buffer of each thread's tape, so in a life with a tape
+//! that ends without a digest a part may be missing: its line view then
+//! ends at that call, and says so (pick 4).
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -20,10 +26,10 @@ use kernel::hub::{Ask, Door, Got, Line, Part};
 use kernel::NodeOut;
 use wire::tape::{self, Event, Hand};
 
-use crate::full::PROJECT;
+use crate::full::{Setting, PROJECT};
 use crate::full_threads::{body_of, hand};
 use crate::num::{ix, ix64, len32, len64};
-use crate::replay::{line_record, read_segments, replay_life, rows_of, said, At, Opts, View};
+use crate::replay::{line_record, read_segments, replay_life, rows_of, said, At, Calls, Opts, Viewed, Views};
 
 /// The parts a thread's steps took of the line's calls, in order: what each
 /// was asked and what it gave.
@@ -59,6 +65,26 @@ impl Stepped {
         let got = Got { line: out.line, filled: filled.to_vec(), items: out.items.clone(), cuts: out.cuts.clone() };
         self.0.push_back((ask, got));
     }
+}
+
+/// A part in words, by its kind and not its bytes.
+fn words(ask: &Ask) -> String {
+    let what = match ask {
+        Ask::HandIn(_) => "a hand-in",
+        Ask::Sub(_) => "a call 3's message",
+        Ask::Health { .. } => "a read of its health",
+        Ask::Read { form, .. } => return format!("a read in form {form}"),
+        Ask::Listen { .. } => "a listen",
+        Ask::Hand(body) => match hand(body) {
+            Hand::Gather => "a gather",
+            Hand::Open { .. } => "an open",
+            Hand::Close { .. } => "a close",
+            Hand::Fresh { .. } => "a fresh point",
+            Hand::Lapses { .. } => "an open's lapses",
+            _ => "a hand-off no line call makes",
+        },
+    };
+    String::from(what)
 }
 
 /// One line call as the front's tape records it: its input's number in the
@@ -98,12 +124,46 @@ impl Front {
     }
 }
 
+/// What one thread's replay gave the hub: its parts of the line's calls,
+/// the front's record of them (every other thread's is empty), and whether
+/// its tape ends with a digest, as a clean stop leaves it.
+#[derive(Debug, Default)]
+pub(crate) struct Parts {
+    steps: Stepped,
+    front: Front,
+    pub(crate) whole: bool,
+}
+
+impl Parts {
+    /// One step of the thread: its event `e`, whole in `raw`, its number
+    /// `n` in the life, and what it gave, a read's bytes in `room`.
+    pub(crate) fn stepped(&mut self, e: &Event<'_>, raw: &[u8], n: u64, out: &NodeOut, room: &[u8]) {
+        self.steps.stepped(e, raw, out, room);
+        self.front.stepped(e, n, out);
+    }
+}
+
+/// Why the line's calls cannot be replayed past one.
+enum Stop {
+    /// The hub and the tapes do not agree.
+    Wrong(String),
+    /// A tape of the life lost its end, and this call's part with it.
+    Lost(String),
+}
+
 /// The threads as the hub's calls ask them, each answered from its replay.
+/// Once a call cannot be answered (`stop`), the rest of it is given
+/// nothing, and no call is made after it.
 struct Replayed {
     threads: Vec<Stepped>,
+    /// Whether a tape of the life ends without a digest.
+    lost: bool,
     /// The call under way, and the threads its record says it gathered.
     call: u8,
     gathered: Vec<u64>,
+    /// The threads made so far: the front, and each an open placed.
+    made: Vec<u64>,
+    stop: Option<Stop>,
 }
 
 impl Replayed {
@@ -114,37 +174,53 @@ impl Replayed {
             _ => None,
         }
     }
+
+    /// The call under way stops at its first trouble.
+    fn wrong(&mut self, why: String) {
+        self.stop.get_or_insert(Stop::Wrong(why));
+    }
+
+    /// A part no tape holds: lost with a tape's end, or a fault.
+    fn missing(&mut self, why: String) {
+        self.stop.get_or_insert(if self.lost { Stop::Lost(why) } else { Stop::Wrong(why) });
+    }
+
+    /// One part's answer, from the replay of its thread.
+    fn part(&mut self, p: &Part) -> Got {
+        if self.stop.is_some() {
+            return Got::default();
+        }
+        // A number past the threads' may not fit a machine's word.
+        let of = self.threads.iter_mut().zip(0u64..).find(|(_, t)| *t == p.thread).map(|(t, _)| t);
+        match of.map(|t| t.0.pop_front()) {
+            Some(Some((ask, got))) if ask == p.ask => got,
+            Some(Some((ask, _))) => {
+                let (was, now) = (words(&ask), words(&p.ask));
+                let other = if was == now { " of other bytes" } else { "" };
+                self.wrong(format!("thread {} was asked {was}, and the hub asks it {now}{other}", p.thread));
+                Got::default()
+            }
+            _ => {
+                self.missing(format!("thread {}'s tape holds no part for it, {}", p.thread, words(&p.ask)));
+                Got::default()
+            }
+        }
+    }
 }
 
 impl Door for Replayed {
     /// The front's own replay held the record to its tape.
     fn record(&mut self, call: u8, _input: &[u8], threads: &[u64]) {
-        assert!(
-            call == self.call && threads == self.gathered,
-            "replay: the hub records call {call} of threads {threads:?}, and the tape call {} of {:?}",
-            self.call,
-            self.gathered
-        );
+        if call != self.call || threads != self.gathered {
+            let (tape, of) = (self.call, self.gathered.clone());
+            self.wrong(format!(
+                "the hub records call {call} of threads {threads:?}, and the tape call {tape} of {of:?}"
+            ));
+        }
     }
 
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
-        parts
-            .into_iter()
-            .map(|p| {
-                let of = self.threads.iter_mut().zip(0u64..).find(|(_, t)| *t == p.thread).map(|(t, _)| t);
-                let Some((ask, got)) = of.and_then(|t| t.0.pop_front()) else {
-                    panic!("replay: call {}: thread {}'s tape holds no part for {:?}", self.call, p.thread, p.ask)
-                };
-                assert!(
-                    ask == p.ask,
-                    "replay: call {}: thread {} was asked {ask:?}, and the hub asks it {:?}",
-                    self.call,
-                    p.thread,
-                    p.ask
-                );
-                got
-            })
-            .collect()
+        parts.iter().map(|p| self.part(p)).collect()
     }
 
     fn woken(&mut self) -> Vec<u64> {
@@ -152,21 +228,34 @@ impl Door for Replayed {
     }
 
     fn threads(&mut self) -> Vec<u64> {
-        (0u64..).zip(&self.threads).map(|(t, _)| t).collect()
+        self.made.clone()
     }
 
-    /// The threads whose next part is an open of the resource's groups.
+    /// The threads whose next part is an open of the resource's groups. With
+    /// none, two numbers no life has, so the open goes on and is given
+    /// nothing.
     fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
-        [0u16, 1].map(|g| {
-            let opens = |t: &u32| {
-                matches!(self.next_hand(*t, 0), Some(Hand::Open { resource, group, .. }) if resource == number && group == g)
-            };
-            let t = (0..len32(&self.threads)).find(opens);
-            u64::from(t.unwrap_or_else(|| panic!("replay: no thread's next part opens group {g} of {name}")))
+        let of = |g: u16| {
+            let opens = |t: &u32| matches!(self.next_hand(*t, 0), Some(Hand::Open { resource, group, .. }) if resource == number && group == g);
+            (0..len32(&self.threads)).find(opens).map(u64::from).ok_or(g)
+        };
+        let two = [of(0), of(1)];
+        two.map(|t| match t {
+            Ok(t) => {
+                if let Err(at) = self.made.binary_search(&t) {
+                    self.made.insert(at, t);
+                }
+                t
+            }
+            Err(g) => {
+                self.missing(format!("no thread's next part opens group {g} of {name}"));
+                u64::MAX - u64::from(g)
+            }
         })
     }
 
-    /// What form 4 told the thread that opens next.
+    /// What form 4 told the thread that opens next. With none, empty lists:
+    /// the parts then say what is missing.
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
         let told = (0..len32(&self.threads)).find_map(|t| match (self.next_hand(t, 0), self.next_hand(t, 1)) {
             (Some(Hand::Open { .. }), Some(Hand::Lapses { lapsed, waiting })) => {
@@ -174,7 +263,7 @@ impl Door for Replayed {
             }
             _ => None,
         });
-        told.expect("replay: an open's thread is told the life's lapses")
+        told.unwrap_or_default()
     }
 
     /// The journal thread's, which no tape holds: call 4's answer is not
@@ -184,49 +273,31 @@ impl Door for Replayed {
     }
 }
 
-/// Replays each thread's tape of life `life`, thread 0's first, as
-/// [`crate::replay::replay_server`] does, then the line's calls over them,
-/// and puts the life's line view into `view`, laid out as
-/// [`crate::replay::replay_lines`] lays it, each input's number the one of
-/// the front's record. Gives the inputs replayed when every thread replays
-/// the same.
-///
-/// # Errors
-/// As [`crate::replay::replay_server`]'s, for this life; and a part the
-/// threads took that no call asked for.
-///
-/// # Panics
-/// Where Node panics: a fault; `at` then says where. And where the hub asks
-/// a thread what its tape does not hold.
-pub fn replay_line(
-    o: &Opts,
-    life: u32,
-    threads: &[&[u8]],
-    journal: &[u8],
-    at: &mut At,
-    view: &mut Vec<u8>,
-) -> Result<u64, String> {
-    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
-    view.clear();
-    let (mut inputs, mut front, mut gone) = (0, Front::default(), Front::default());
-    let mut steps = Vec::new();
-    for (thread, t) in (0u32..).zip(threads) {
-        let mut s = Stepped::default();
-        let f = if thread == 0 { &mut front } else { &mut gone };
-        inputs += replay_life(o, (life, thread), t, (&rows.0, rows.1), at, Some(View::Hub(&mut s, f)))
-            .map_err(|e| said(life, thread, &e))?;
-        steps.push(s);
+/// The line's calls of a life of several threads run again over the front's
+/// record of them, `threads[t]` what thread `t`'s replay gave: the life's
+/// line view, laid out as [`crate::replay::replay_lines`] lays it, each
+/// input's number the one of the front's record, put after what `view`
+/// holds. When it ends before the front's record does, or when parts are
+/// left over, because a tape of the life lost its end: why.
+fn hub(project: &str, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
+    let lost = threads.iter().any(|t| !t.whole);
+    let (mut steps, mut calls) = (Vec::with_capacity(threads.len()), Vec::new());
+    for (t, p) in (0u32..).zip(threads) {
+        steps.push(p.steps);
+        if t == 0 {
+            calls = p.front.calls;
+        }
     }
-    let mut line = Line::new(PROJECT);
-    let mut door = Replayed { threads: steps, call: 0, gathered: Vec::new() };
+    let mut line = Line::new(project);
+    let (gathered, made) = (Vec::new(), alloc::vec![0]);
+    let mut door = Replayed { threads: steps, lost, call: 0, gathered, made, stop: None };
     let mut room = Vec::new();
-    for c in front.calls {
+    for c in calls {
         for link in c.downs {
             line.router.down(link);
         }
         (door.call, door.gathered) = (c.call, c.threads);
-        let e = tape::called(c.call, &c.input).map_err(|b| format!("life {life}: input {}: {b:?}", c.n))?;
+        let e = tape::called(c.call, &c.input).map_err(|b| format!("input {}: {b:?}", c.n))?;
         let size = match e {
             Event::Take { room } | Event::Read { room, .. } | Event::Health { room } => room,
             _ => 0,
@@ -235,30 +306,125 @@ pub fn replay_line(
             room.resize(ix64(size), 0);
         }
         let given = line.call(c.call, &c.input, &mut room[..ix64(size)], &mut door);
+        match door.stop {
+            None => {}
+            Some(Stop::Wrong(why)) => return Err(format!("input {}, call {}: {why}", c.n, c.call)),
+            Some(Stop::Lost(why)) => {
+                return Ok(Some(format!(
+                    "a tape of the life lost its end: the line view ends before input {}, call {}: {why}",
+                    c.n, c.call
+                )))
+            }
+        }
         line_record(view, tape::call_kind(c.call).unwrap_or(0), c.n, given, &room);
     }
-    for (t, s) in (0u32..).zip(&door.threads) {
-        if let Some((ask, _)) = s.0.front() {
-            return Err(format!(
-                "life {life} thread {t}: {} parts no line call asked for, the first {ask:?}",
-                s.0.len()
-            ));
+    let left = (0u32..).zip(&door.threads).find_map(|(t, s)| Some((t, s.0.len(), words(&s.0.front()?.0))));
+    match left {
+        None => Ok(None),
+        Some((t, n, first)) if lost => {
+            Ok(Some(format!("the front's tape lost its end: thread {t} took {n} parts past it, the first {first}")))
         }
+        Some((t, n, first)) => Err(format!("thread {t}: {n} parts no line call asked for, the first {first}")),
     }
+}
+
+/// A real life's line view, from its threads' replays, `threads[t]` thread
+/// `t`'s ([`crate::replay::replay_made_views`]), and why it ends early or
+/// leaves parts over, when a hard kill lost a tape's end (spec/SHELL.md
+/// 2.15, "As built at HT6: the picks", 4). A life of one thread's is its
+/// replay's.
+///
+/// # Errors
+/// What the hub and the tapes do not agree on.
+///
+/// # Panics
+/// Where the hub panics: a call no Node of one thread would take.
+pub fn line_view(project: &str, mut threads: Vec<Viewed>) -> Result<(Vec<u8>, Option<String>), String> {
+    let mut view = threads.first_mut().map(|t| core::mem::take(&mut t.line)).unwrap_or_default();
+    let parts = threads.into_iter().map(|t| t.parts).collect();
+    let end = hub(project, parts, &mut view)?;
+    Ok((view, end))
+}
+
+/// Replays each thread's tape of life `life`, thread 0's first, as
+/// [`crate::replay::replay_server`] does, then the line's calls over them,
+/// and puts the life's line view into `view`, laid out as
+/// [`crate::replay::replay_lines`] lays it, each input's number the one of
+/// the front's record; and each thread's sent view, in order, into `sent`
+/// when given ([`crate::replay::replay_sent`]). Gives the inputs replayed
+/// when every thread replays the same.
+///
+/// # Errors
+/// As [`crate::replay::replay_server`]'s, for this life; and what the hub
+/// and the tapes do not agree on: no tape of the world loses its end.
+///
+/// # Panics
+/// Where Node panics: a fault; `at` then says where.
+pub fn replay_views(
+    o: &Opts,
+    life: u32,
+    threads: &[&[u8]],
+    journal: &[u8],
+    at: &mut At,
+    mut sent: Option<&mut Vec<Vec<u8>>>,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
+    let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
+    view.clear();
+    if let Some(s) = sent.as_mut() {
+        s.clear();
+        s.resize_with(threads.len(), Vec::new);
+    }
+    let mut inputs = 0;
+    let mut all = Vec::new();
+    for (thread, t) in (0u32..).zip(threads) {
+        let mut parts = Parts::default();
+        let line = if o.setting == Setting::One { Calls::View(view) } else { Calls::Parts(&mut parts) };
+        let views = Views { sent: sent.as_mut().and_then(|s| s.get_mut(ix(thread))), line: Some(line) };
+        inputs +=
+            replay_life(o, (life, thread), t, (&rows.0, rows.1), at, views).map_err(|e| said(life, thread, &e))?;
+        parts.whole = true;
+        all.push(parts);
+    }
+    hub(PROJECT, all, view).map_err(|e| format!("life {life}: {e}"))?;
     Ok(inputs)
+}
+
+/// [`replay_views`] with the line view alone.
+///
+/// # Errors
+/// As [`replay_views`]'s.
+///
+/// # Panics
+/// As [`replay_views`] does.
+pub fn replay_line(
+    o: &Opts,
+    life: u32,
+    threads: &[&[u8]],
+    journal: &[u8],
+    at: &mut At,
+    view: &mut Vec<u8>,
+) -> Result<u64, String> {
+    replay_views(o, life, threads, journal, at, None, view)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::replay_line;
+    use super::{hub, replay_line, replay_views, Parts};
     use crate::exec::Exec;
-    use crate::full::{FullConfig, FullWorld, Setting};
+    use crate::full::{FullConfig, FullWorld, Setting, PROJECT};
     use crate::full_client::{run_full_seed, Driver};
     use crate::full_threads::groups_of;
     use crate::full_trace::read_server;
-    use crate::replay::{replay_server, Opts};
+    use crate::num::ix64;
+    use crate::replay::{
+        read_segments, replay_life, replay_lines, replay_sent, replay_server, rows_of, Calls, Opts, Views,
+        SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME, SENT_HAND,
+    };
+    use alloc::format;
     use alloc::vec::Vec;
-    use wire::tape::{kind, Event};
+    use wire::tape::Event;
 
     fn world(cfg: FullConfig) -> (Exec<FullWorld>, Driver) {
         let mut w = FullWorld::new(cfg);
@@ -293,7 +459,7 @@ mod tests {
                         .unwrap_or_else(|why| panic!("{name} seed {seed} server {s}: {why}"));
                     for (life, threads) in (1u32..).zip(&lives) {
                         for (t, tape) in (0u32..).zip(threads) {
-                            assert_eq!(groups_of(tape), w.groups(s, life, t), "{name} seed {seed} server {s}");
+                            assert_eq!(groups_of(PROJECT, tape), w.groups(s, life, t), "{name} seed {seed} server {s}");
                         }
                         let mut view = Vec::new();
                         replay_line(&o, life, threads, journal, &mut at, &mut view)
@@ -307,32 +473,151 @@ mod tests {
         assert!(lines > 100, "{lines} lives whose main thread made calls");
     }
 
-    /// A group's thread whose tape ends before its last part, or that took a
-    /// part no call asked for, is no replay of the line.
-    #[test]
-    #[should_panic(expected = "holds no part for")]
-    fn a_part_a_tape_lacks_is_red() {
-        let cfg = FullConfig::SOLO;
-        let (mut e, mut d) = world(cfg);
-        run_full_seed(&mut e, &mut d, 1);
-        let w = e.world();
-        let lives = w.trace(0);
-        let mut threads = lives[0].clone();
-        // The tape of a group's thread, cut before its last gather.
-        let t = threads[1];
+    /// A tape's events, each its end and its bytes' start.
+    fn ends(t: &[u8]) -> Vec<(usize, usize)> {
         let read = wire::tape::read(t).expect("a tape reads");
-        let (mut at, mut cut) = (t.len() - read.events.len(), 0);
+        let (mut at, mut out) = (t.len() - read.events.len(), Vec::new());
         while at < t.len() {
             let mut r = wire::Reader::new(&t[at..]);
-            let e = r.tape_event().expect("an event reads");
-            if matches!(e, Event::Hand(wire::tape::Hand::Gather)) {
-                cut = at;
-            }
-            at = t.len() - crate::num::ix64(r.left());
+            r.tape_event().expect("an event reads");
+            let from = at;
+            at = t.len() - ix64(r.left());
+            out.push((from, at));
         }
-        assert!(cut > 0 && t[cut] == kind::HAND, "a gather on the tape");
-        threads[1] = &t[..cut];
-        let o = opts(cfg, 1, 0);
-        let _ = replay_line(&o, 1, &threads, w.journal(0).bytes(), &mut [0; 4], &mut Vec::new());
+        out
+    }
+
+    /// Each thread's replay of life 1 as a real life's gives it.
+    fn parts(o: &Opts, threads: &[&[u8]], journal: &[u8]) -> Vec<Parts> {
+        let segs = read_segments(journal).expect("the journal reads");
+        let (rows, first) = rows_of(&segs, 1).expect("life 1's rows");
+        (0u32..)
+            .zip(threads)
+            .map(|(k, t)| {
+                let mut p = Parts::default();
+                let views = Views { sent: None, line: Some(Calls::Parts(&mut p)) };
+                replay_life(o, (1, k), t, (&rows, first), &mut [0; 4], views).expect("the same");
+                p
+            })
+            .collect()
+    }
+
+    /// One pass gives each thread's sent view and the life's line view, each
+    /// as a replay for it alone gives it; the hand-offs among the sent
+    /// records; and under `one` too.
+    #[test]
+    fn one_pass_gives_every_view() {
+        let mut hands = 0;
+        for setting in [Setting::Group, Setting::One] {
+            let cfg = FullConfig::BASE;
+            let (mut e, mut d) = world(cfg);
+            e.world_mut().set_threads(setting);
+            for seed in 1..=2 {
+                run_full_seed(&mut e, &mut d, seed);
+                let w = e.world();
+                for s in 0..cfg.servers {
+                    let (lives, journal) = (w.trace(s), w.journal(s).bytes());
+                    let o = Opts { setting, dials: cfg.dials(setting), ..opts(cfg, seed, s) };
+                    for (life, threads) in (1u32..).zip(&lives) {
+                        let (mut sent, mut both, mut line, mut at) = (Vec::new(), Vec::new(), Vec::new(), [0; 4]);
+                        let n = replay_views(&o, life, threads, journal, &mut at, Some(&mut sent), &mut both)
+                            .unwrap_or_else(|why| panic!("seed {seed} server {s}: {why}"));
+                        assert_eq!(replay_line(&o, life, threads, journal, &mut at, &mut line), Ok(n));
+                        assert_eq!(both, line, "seed {seed} server {s} life {life}: the line view");
+                        if setting == Setting::One {
+                            replay_lines(&o, (life, 0), threads[0], journal, &mut at, &mut line).expect("the same");
+                            assert_eq!(both, line, "seed {seed} server {s} life {life}: thread 0's line view");
+                        }
+                        assert_eq!(sent.len(), threads.len());
+                        for (t, (tape, view)) in (0u32..).zip(threads.iter().zip(&sent)) {
+                            let mut alone = Vec::new();
+                            replay_sent(&o, (life, t), tape, journal, &mut at, &mut alone).expect("the same");
+                            assert_eq!(*view, alone, "seed {seed} server {s} life {life} thread {t}: the sent view");
+                            hands += handed(view);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(hands > 0, "no hand-off among the sent records");
+    }
+
+    /// The hand-offs of a sent view, its records read one by one.
+    fn handed(view: &[u8]) -> usize {
+        let word = |i: usize| ix64(u64::from(u32::from_le_bytes(view[i..i + 4].try_into().expect("4"))));
+        let (mut i, mut n) = (0, 0);
+        while i < view.len() {
+            i += match view[i] {
+                SENT_FRAME => 13 + word(i + 9),
+                SENT_BATCH => 27 + word(i + 23),
+                SENT_APPENDED | SENT_COMMITTED => 31,
+                SENT_APPLY => 35 + word(i + 31),
+                SENT_HAND => {
+                    n += 1;
+                    assert!(view[i + 5] < 3 && (1..=12).contains(&view[i + 20]), "a hand-off's record");
+                    20 + word(i + 16)
+                }
+                k => panic!("a record of kind {k}"),
+            };
+        }
+        assert_eq!(i, view.len());
+        n
+    }
+
+    /// A group's thread whose tape ends before its last part: on tapes that
+    /// all end with a digest no replay of the line, and on tapes that lost
+    /// their ends a line view that ends at that call and says so; and parts
+    /// left over when the front's tape lost its end are said too.
+    #[test]
+    fn a_part_a_tape_lacks_ends_the_line_or_is_red() {
+        let cfg = FullConfig::SOLO;
+        for every in [1, 1 << 20] {
+            let (mut e, mut d) = world(cfg);
+            e.world_mut().set_every(Some(every));
+            run_full_seed(&mut e, &mut d, 1);
+            let w = e.world();
+            let (lives, journal) = (w.trace(0), w.journal(0).bytes());
+            let o = Opts { every, ..opts(cfg, 1, 0) };
+            let mut whole = Vec::new();
+            replay_line(&o, 1, &lives[0], journal, &mut [0; 4], &mut whole).expect("the same");
+            // A group's thread, cut before its last gather, after an input
+            // and the digest behind it.
+            let t = lives[0][1];
+            let gather = |at: &(usize, usize)| {
+                matches!(wire::Reader::new(&t[at.0..]).tape_event(), Ok(Event::Hand(wire::tape::Hand::Gather)))
+            };
+            let cut = ends(t).into_iter().rfind(gather).expect("a gather on the tape").0;
+            let mut threads = lives[0].clone();
+            threads[1] = &t[..cut];
+            let made = parts(&o, &threads, journal);
+            assert!(made.iter().all(|p| p.whole == (every == 1)), "every {every}: a digest ends each tape");
+            let mut view = Vec::new();
+            let said = hub(PROJECT, made, &mut view);
+            if every == 1 {
+                let why = said.expect_err("a part missing on whole tapes");
+                assert!(why.contains("call 2: thread 1's tape holds no part for"), "{why}");
+                let why = replay_line(&o, 1, &threads, journal, &mut [0; 4], &mut view).expect_err("the world's tapes");
+                assert!(why.contains("holds no part for"), "{why}");
+            } else {
+                let why = said.expect("a tape lost its end").expect("why it ends early");
+                let start = "a tape of the life lost its end: the line view ends before input ";
+                assert!(why.starts_with(start), "{why}");
+                assert!(why.ends_with("thread 1's tape holds no part for it, a gather"), "{why}");
+                assert!(!view.is_empty() && view.len() < whole.len() && whole.starts_with(&view), "a part of the view");
+            }
+            // The front's, cut before its last call that gathered.
+            let t = lives[0][0];
+            let called = |at: &(usize, usize)| match wire::Reader::new(&t[at.0..]).tape_event() {
+                Ok(Event::Called { call: 2, threads, .. }) => !threads.is_empty(),
+                _ => false,
+            };
+            let cut = ends(t).into_iter().rfind(called).expect("a take on the tape").0;
+            let mut threads = lives[0].clone();
+            threads[0] = &t[..cut];
+            let said = hub(PROJECT, parts(&o, &threads, journal), &mut Vec::new());
+            let why = if every == 1 { said.expect_err("parts left over") } else { said.expect("lost").expect("why") };
+            let past = if every == 1 { "parts no line call asked for" } else { "parts past it" };
+            assert!(why.ends_with(&format!("{past}, the first a gather")), "{why}");
+        }
     }
 }
