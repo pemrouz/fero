@@ -54,6 +54,21 @@
 //! - (20) `every_line_call_is_on_the_front_s_tape_in_order`: each call the
 //!   main thread made is a kind 24 record on the front's tape, in order
 //!   (`input-recorder.6`'s `io` site).
+//!
+//! Three rows for plants HT4's review saw stay green (HT4's review fixes,
+//! pick 7):
+//!
+//! - `call_8_returns_once_every_link_thread_holds_the_table`: `orders`
+//!   closed; the link threads held by the test's switch (`Links::hold`)
+//!   for 300 ms; the reopen's call 8 returns only once they are let go,
+//!   and a write sent the moment it returns is not told `wrong-cluster`.
+//! - `a_sub_number_used_again_in_one_frame_drops_the_old_sub`: sub 5 on
+//!   group 0 and sub 5 on group 1 in one frame, group 0's thread held by
+//!   the test's gap: no `END`, and nothing of group 0 for sub 5 once the
+//!   new sub's picture came (the rest of the frame waits for form 9).
+//! - `a_late_thread_hears_each_link_down`: three servers link up, then
+//!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
+//!   each link down the front's does, the threads made late too.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
@@ -118,6 +133,9 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
         a_sub_number_used_again_across_groups_drops_the_old_sub,
     ),
     ("every_line_call_is_on_the_front_s_tape_in_order", every_line_call_is_on_the_front_s_tape_in_order),
+    ("call_8_returns_once_every_link_thread_holds_the_table", call_8_returns_once_every_link_thread_holds_the_table),
+    ("a_sub_number_used_again_in_one_frame_drops_the_old_sub", a_sub_number_used_again_in_one_frame_drops_the_old_sub),
+    ("a_late_thread_hears_each_link_down", a_late_thread_hears_each_link_down),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -295,10 +313,19 @@ impl Client {
                             a.lock().unwrap().push((x.ask, x.code, k));
                         } else if matches!(m.verb, frame::SNAP | frame::DELTA | frame::END) {
                             let sub = wire::Reader::new(m.body).varint().unwrap();
-                            let group = (m.verb == frame::DELTA).then(|| {
-                                let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
-                                d.touched.next().map_or(0, |(slot, _)| u16::from(slot >= 2048))
-                            });
+                            let group = match m.verb {
+                                frame::DELTA => {
+                                    let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
+                                    Some(d.touched.next().map_or(0, |(slot, _)| u16::from(slot >= 2048)))
+                                }
+                                // A picture's last part: its place's group.
+                                frame::SNAP => wire::flow::snap(m.flags, m.body, &mut Keys::new())
+                                    .unwrap()
+                                    .place
+                                    .and_then(|mut p| p.next())
+                                    .map(|(slot, _)| u16::from(slot >= 2048)),
+                                _ => None,
+                            };
                             fl.lock().unwrap().push(Flowed { verb: m.verb, sub, group });
                         }
                     }
@@ -350,6 +377,7 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
                 Event::LinkUp { link, .. } => (kind::LINK_UP, link, Vec::new()),
                 Event::Part { link, list, .. } => (kind::PART, link, list.to_vec()),
                 Event::Called { call, .. } => (kind::CALL, u32::from(call), Vec::new()),
+                Event::LinkDown { link } => (kind::LINK_DOWN, link, Vec::new()),
                 e => (e.kind(), 0, Vec::new()),
             });
         }
@@ -826,5 +854,143 @@ fn every_line_call_is_on_the_front_s_tape_in_order() -> Result<(), String> {
     check!(first[..3] == [8, 7, 9] && first.last() == Some(&8), "the records out of order: {first:?}");
     let turns = calls.iter().filter(|&&c| c == 2 || c == 1).count() as u64;
     check!(turns >= takes, "{turns} records of takes and hand-ins for {takes} made");
+    Ok(())
+}
+
+fn call_8_returns_once_every_link_thread_holds_the_table() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let _ = s.call(Call::Close { resource: 1 });
+    let links = s.links().ok_or("no link threads")?;
+    // The link threads take nothing the hub tells them until the hold is
+    // let go, 300 ms on: call 8 returns after that, and a write sent the
+    // moment it returns finds the table on its link thread.
+    links.hold(true);
+    let let_go = AtomicBool::new(false);
+    let (number, early) = thread::scope(|sc| {
+        sc.spawn(|| {
+            thread::sleep(Duration::from_millis(300));
+            let_go.store(true, Ordering::Release);
+            links.hold(false);
+        });
+        let number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+        let early = !let_go.load(Ordering::Acquire);
+        let mut m = Vec::new();
+        write(&mut m, 1, 1, 0);
+        c.send(&sealed(&m));
+        (number, early)
+    });
+    check!(turn_all(&[&s], &mut room, 10_000, || !c.codes(1).is_empty()), "the write is answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    check!(!early, "call 8 returned before every link thread held the table");
+    check!(number == 2, "the reopen's number is {number}, not 2");
+    // Answered once by its group's thread: not `wrong-cluster`, the front's
+    // answer to a resource its table's copy does not hold.
+    check!(c.codes(1) != [WRONG_CLUSTER], "a write sent once call 8 returned was told wrong-cluster");
+    check!(c.codes(1).len() == 1, "answered {:?}", c.codes(1));
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let mut c = Client::new(&hosts[0]);
+    let id = resource_id("shop", "orders");
+    // A row in each group, so each group's picture names its group.
+    let mut m = Vec::new();
+    write(&mut m, 1, 1, 0);
+    write(&mut m, 2, 1, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(1).len() + c.codes(2).len() == 2), "the rows are written");
+    // Group 0's thread held, by the test's gap, while the frame comes:
+    // sub 5 on group 0, then sub 5 on group 1, in one frame.
+    let views = s.views();
+    let gap = &views[1].stats.gap;
+    gap.store(1, Ordering::Release);
+    let end = Instant::now() + Duration::from_secs(10);
+    while gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
+    let mut m = Vec::new();
+    for g in [0u16, 1] {
+        wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).unwrap();
+    }
+    c.send(&sealed(&m));
+    let _ = turn_all(&[&s], &mut room, 200, || false);
+    gap.store(0, Ordering::Release);
+    let new = |c: &Client| c.flows().iter().any(|f| f.verb == frame::SNAP && f.sub == 5 && f.group == Some(1));
+    check!(turn_all(&[&s], &mut room, 10_000, || new(&c)), "the new sub's picture");
+    let mut m = Vec::new();
+    write(&mut m, 3, 2, 0);
+    write(&mut m, 4, 2, 1);
+    c.send(&sealed(&m));
+    check!(turn_all(&[&s], &mut room, 10_000, || c.codes(3).len() + c.codes(4).len() == 2), "both writes answered");
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    // The old sub ends with no `END`, and nothing of group 0 comes for
+    // sub 5 once the new sub's first picture has: its thread dropped it
+    // before the rest of the frame went on (pick 9).
+    let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
+    check!(!f.iter().any(|x| x.verb == frame::END), "an END for the dropped sub: {f:?}");
+    let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
+    check!(f[first..].iter().all(|x| x.group != Some(0)), "group 0's flow after the new sub's picture: {f:?}");
+    check!(f[first..].iter().any(|x| x.verb == frame::DELTA), "no delta for the new sub: {f:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_late_thread_hears_each_link_down() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        started.push(Server::start(opts(dir, &hosts, me, &halts)).map_err(|e| e.to_string())?);
+    }
+    let mut room = Room::new(1 << 20);
+    {
+        let servers: Vec<&Server> = started.iter().collect();
+        let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
+        check!(turn_all(&servers, &mut room, 20_000, linked), "the links come up before any open");
+        // Each group's thread is made now, after its links are up.
+        for s in &servers {
+            let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        }
+        let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
+        check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
+    }
+    // Server 2 stops: each of the others' links to it goes down.
+    let last = started.pop().ok_or("no server 2")?;
+    check!(last.stop(), "server 2's clean stop");
+    let servers: Vec<&Server> = started.iter().collect();
+    let down = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 1));
+    check!(turn_all(&servers, &mut room, 20_000, down), "the links to server 2 go down");
+    let _ = turn_all(&servers, &mut room, 300, || false);
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    // Every thread hears each link down that the front hears, the threads
+    // made after the links came up too.
+    for (k, dir) in dirs.iter().take(2).enumerate() {
+        let events = threads_events(dir.path())?;
+        let downs = |ev: &[Seen]| ev.iter().filter(|e| e.0 == kind::LINK_DOWN).map(|e| e.1).collect::<Vec<u32>>();
+        let front = downs(&events.iter().find(|(t, _)| *t == 0).ok_or("no front's tape")?.1);
+        check!(!front.is_empty(), "server {k}'s front heard no link down");
+        check!(events.len() == 3, "server {k}: {} kernel threads' tapes, not 3", events.len());
+        for (t, ev) in &events {
+            let mine = downs(ev);
+            check!(
+                front.iter().all(|l| mine.contains(l)),
+                "server {k}'s thread {t} heard downs {mine:?}, the front {front:?}"
+            );
+        }
+    }
     Ok(())
 }

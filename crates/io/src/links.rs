@@ -451,6 +451,9 @@ struct Counts {
     dials: AtomicU64,
     /// Outside asks marked `forbidden`: a write or a call in stream 0.
     forbidden: AtomicU64,
+    /// A test's hold: while set, no link thread takes what the hub tells
+    /// it ([`Links::hold`]).
+    hold: AtomicBool,
 }
 
 /// A server's link threads, running.
@@ -539,6 +542,7 @@ impl Links {
             links: (0..threads).map(|_| AtomicUsize::new(0)).collect(),
             dials: AtomicU64::new(0),
             forbidden: AtomicU64::new(0),
+            hold: AtomicBool::new(false),
         });
         let stop = Arc::new(AtomicBool::new(false));
         let cluster = Arc::new(opts.cluster);
@@ -646,6 +650,19 @@ impl Links {
     #[must_use]
     pub fn forbidden(&self) -> u64 {
         self.counts.forbidden.load(Ordering::Relaxed)
+    }
+
+    /// A test's switch (spec/SHELL.md 2.15, HT4's review fixes, pick 7):
+    /// while `on`, no link thread takes what the hub tells it, so a row
+    /// can see that call 8 returns only once every link thread holds the
+    /// table. Each thread is woken when the hold is let go.
+    pub fn hold(&self, on: bool) {
+        self.counts.hold.store(on, Ordering::Release);
+        if !on {
+            for w in &self.wakers {
+                let _ = w.wake();
+            }
+        }
     }
 
     /// Stops every link thread and closes its links: true when each ended
@@ -948,6 +965,9 @@ impl Worker {
 
     /// Under `group`, what the hub told this thread, each answered.
     fn take_told(&mut self) {
+        if self.counts.hold.load(Ordering::Acquire) {
+            return;
+        }
         let Some(r) = self.routing.as_mut() else { return };
         while let Ok(t) = r.told.try_recv() {
             let mut answer = Vec::new();
