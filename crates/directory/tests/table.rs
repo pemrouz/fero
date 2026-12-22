@@ -5,7 +5,6 @@
 mod common;
 
 #[test]
-#[ignore = "the table is written before the code: red until the directory's code lands"]
 fn every_row_is_green() {
     let mut red = Vec::new();
     for (name, row) in common::rows::ROWS {

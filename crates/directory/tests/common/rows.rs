@@ -353,7 +353,10 @@ fn leave_in_the_beat_of_its_announcement() -> Result<(), String> {
     t.down(L1);
     same("orders", t.lookup(L2, "orders")?, list(&[]))?;
     same("the machines", t.machines(L2)?, vec![])?;
-    t.tick(30);
+    for _ in 0..30 {
+        t.tick(1);
+        t.ping(L2)?;
+    }
     same("orders after 30 beats", t.lookup(L2, "orders")?, list(&[]))
 }
 
