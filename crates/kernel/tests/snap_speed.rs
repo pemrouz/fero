@@ -366,12 +366,12 @@ fn sizes() {
     let all = rows(1_000_000);
     let (g, c) = group(&all);
     for size in [
-        Size { rows: 128, bytes: 8 << 10, places: 512 },
+        Size { rows: 128, bytes: 8 << 10, places: 512, keys: u32::MAX },
         PIECE,
-        Size { rows: 512, bytes: 32 << 10, places: 1024 },
-        Size { rows: 1024, bytes: 64 << 10, places: 1024 },
-        Size { rows: 256, bytes: 16 << 10, places: 2048 },
-        Size { rows: 512, bytes: 32 << 10, places: 2048 },
+        Size { rows: 512, bytes: 32 << 10, places: 1024, keys: u32::MAX },
+        Size { rows: 1024, bytes: 64 << 10, places: 1024, keys: u32::MAX },
+        Size { rows: 256, bytes: 16 << 10, places: 2048, keys: u32::MAX },
+        Size { rows: 512, bytes: 32 << 10, places: 2048, keys: u32::MAX },
     ] {
         let mut piece = Piece::new();
         let mut times = Vec::new();

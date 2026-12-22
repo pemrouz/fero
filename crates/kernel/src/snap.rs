@@ -79,7 +79,8 @@ use crate::streams::{Kept, Side};
 /// How much one piece of a cut or a load may do in a step: a piece ends
 /// after `rows` rows, or after the row that brings its bytes to `bytes` or
 /// more, whichever comes first, and the cut's first pass walks `places`
-/// places a step. A dial (HEAL 7.2 item 3).
+/// places a step, or fewer if their keys reach `keys` bytes. A dial (HEAL
+/// 7.2 item 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
     /// The most rows a piece takes.
@@ -89,13 +90,19 @@ pub struct Size {
     /// The places the cut's first pass walks a step. Each walk sorts its
     /// rows into a run, and the second pass merges the runs, so more
     /// places a step make fewer runs and a cheaper row in the second pass.
+    /// The cut copies streams as many a step, before the walk.
     pub places: u32,
+    /// A walk ends after the place whose key brings the keys it copied
+    /// this step to this or more, since a key may be 16 MiB (SHAPES 5.2):
+    /// a walk's room and time are bounded by its key bytes as well as by
+    /// its places. One place's key is always taken whole.
+    pub keys: u32,
 }
 
 /// The dial's first value, from the timed reading (HEAL 2.10): a row
 /// handed out costs about three times a place walked, so a piece hands
 /// out a quarter of the places a walk takes.
-pub const PIECE: Size = Size { rows: 256, bytes: 16 << 10, places: 1024 };
+pub const PIECE: Size = Size { rows: 256, bytes: 16 << 10, places: 1024, keys: 64 << 10 };
 
 /// One piece of a cut: its rows, in order, their bytes in one buffer the
 /// caller owns and reuses.
@@ -544,7 +551,7 @@ impl Cut {
             return false;
         }
         if !self.merging {
-            self.walk(g, c, size.places.max(1));
+            self.walk(g, c, size.places.max(1), size.keys.max(1));
             if self.walked == self.to {
                 self.merging = true;
                 self.ready.reserve_exact(ix(BATCH));
@@ -571,14 +578,15 @@ impl Cut {
         self.streams_at = end;
     }
 
-    /// The first pass: the next `most` places walked, each one's row as of
-    /// the cut's index found, there or absent, and the run sorted, its keys
-    /// laid in its order.
-    fn walk(&mut self, g: &Group, c: &Chunks, most: u32) {
+    /// The first pass: the next `most` places walked, or fewer once their
+    /// keys reach `keys` bytes, each one's row as of the cut's index found,
+    /// there or absent, and the run sorted, its keys laid in its order.
+    fn walk(&mut self, g: &Group, c: &Chunks, most: u32, keys: u32) {
         let end = self.walked.saturating_add(most).min(self.to);
         let start = len32(&self.found).expect("kernel: fewer than 2^32 rows");
         let run = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
         self.scratch.clear();
+        let mut walked = self.walked;
         for k in self.walked..end {
             let row = g.share.row(k).expect("kernel: a place given before the cut's open is there");
             let p = c.place(row);
@@ -589,8 +597,12 @@ impl Cut {
             let key = &self.scratch[ix(at)..];
             let len = len32(key).expect("kernel: a key is under 4 GiB");
             self.found.push(Found { pre: prefix(key), run, key: at, len, place: k });
+            walked = k + 1;
+            if len64(&self.scratch) >= u64::from(keys) {
+                break;
+            }
         }
-        self.walked = end;
+        self.walked = walked;
         let Cut { found, scratch, runs, .. } = self;
         let rows = &mut found[ix(start)..];
         if rows.is_empty() {

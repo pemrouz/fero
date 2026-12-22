@@ -39,6 +39,7 @@ pub const ROWS: &[(&str, Case)] = &[
     ("a_place_made_after_the_cut_is_not_in_it", a_place_made_after_the_cut_is_not_in_it),
     ("a_piece_holds_at_most_its_rows", a_piece_holds_at_most_its_rows),
     ("a_piece_of_no_bytes_still_takes_a_row", a_piece_of_no_bytes_still_takes_a_row),
+    ("a_walk_ends_at_its_key_bytes", a_walk_ends_at_its_key_bytes),
     ("a_cut_that_missed_an_entry_panics", a_cut_that_missed_an_entry_panics),
     ("a_piece_ends_at_the_row_that_reaches_its_bytes", a_piece_ends_at_the_row_that_reaches_its_bytes),
     ("a_cut_takes_about_a_step_a_walk_and_a_step_a_piece", a_cut_takes_about_a_step_a_walk_and_a_step_a_piece),
@@ -156,7 +157,7 @@ fn long_rows_are_cut_whole() -> Said {
     };
     l.write(&[w("big", 1, big.clone()), w("long", 2, long.clone()), w("small", 3, Value::Int(1))], 10, None);
     l.write(&[w("big2", 4, big.clone())], 11, None);
-    let rows = rows_of(&snapshot(&l, Size { rows: 2, bytes: 100, places: 2 }))?;
+    let rows = rows_of(&snapshot(&l, Size { rows: 2, bytes: 100, places: 2, keys: u32::MAX }))?;
     same(rows.len(), 4, "rows")?;
     same(rows, l.rows(), "the long rows")
 }
@@ -363,11 +364,12 @@ fn a_cut_in_pieces_of_any_size_gives_the_same_bytes() -> Said {
     let (_, f) = both(12, 80);
     let want = snapshot(&f, PIECE);
     for size in [
-        Size { rows: 1, bytes: 1, places: 1 },
-        Size { rows: 1, bytes: u32::MAX, places: 1 },
-        Size { rows: 7, bytes: 1 << 20, places: 7 },
-        Size { rows: 64, bytes: 300, places: 64 },
-        Size { rows: u32::MAX, bytes: u32::MAX, places: u32::MAX },
+        Size { rows: 1, bytes: 1, places: 1, keys: 1 },
+        Size { rows: 1, bytes: u32::MAX, places: 1, keys: u32::MAX },
+        Size { rows: 7, bytes: 1 << 20, places: 7, keys: u32::MAX },
+        Size { rows: 64, bytes: 300, places: 64, keys: u32::MAX },
+        Size { rows: 16, bytes: 1 << 20, places: u32::MAX, keys: 40 },
+        Size { rows: u32::MAX, bytes: u32::MAX, places: u32::MAX, keys: u32::MAX },
     ] {
         same_bytes(&snapshot(&f, size), &want, &format!("pieces of {size:?}"))?;
     }
@@ -408,7 +410,9 @@ fn a_cut_sees_no_edit_made_after_its_index() -> Said {
     let (l, _) = both(13, 120);
     let mid = l.last() / 2;
     let want = snapshot(&follower(&OPTS, &l.log, mid), PIECE);
-    for size in [Size { rows: 1, bytes: 1, places: 1 }, Size { rows: 3, bytes: 1 << 20, places: 3 }] {
+    for size in
+        [Size { rows: 1, bytes: 1, places: 1, keys: 1 }, Size { rows: 3, bytes: 1 << 20, places: 3, keys: u32::MAX }]
+    {
         let mut x = follower(&OPTS, &l.log, mid);
         let (cut, rows) = cut_while_applying(&mut x, &l.log, mid + 1, size)?;
         check(x.g.applied() > mid + 20, "entries applied while the cut is open")?;
@@ -429,7 +433,7 @@ fn a_cut_on_a_leader_sees_none_of_its_later_writes() -> Said {
         let ws = script.batch(30);
         script_write(&mut l, &ws, &mut cut);
         piece.clear();
-        let done = cut.piece(&l.g, &l.c, Size { rows: 2, bytes: 1 << 20, places: 2 }, &mut piece);
+        let done = cut.piece(&l.g, &l.c, Size { rows: 2, bytes: 1 << 20, places: 2, keys: u32::MAX }, &mut piece);
         rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
         if done {
             break;
@@ -448,7 +452,7 @@ fn script_write(l: &mut Copy, ws: &[W], cut: &mut Cut) {
 /// neither ever did.
 fn a_piece_of_no_bytes_still_takes_a_row() -> Said {
     let (_, f) = both(34, 30);
-    let size = Size { rows: 4, bytes: 0, places: 4 };
+    let size = Size { rows: 4, bytes: 0, places: 4, keys: u32::MAX };
     let want = snapshot(&f, Size { bytes: 1, ..size });
     let mut cut = Cut::open(&f.g);
     let mut piece = Piece::new();
@@ -464,6 +468,32 @@ fn a_piece_of_no_bytes_still_takes_a_row() -> Said {
         }
     }
     Err("a cut in pieces of no bytes never ends".into())
+}
+
+/// A walk ends at its key bytes as well as at its places, since a key may
+/// be 16 MiB: with a cap of one byte, each walk takes one place, and the
+/// cut is the same. Since G2's review: a walk was bounded by places alone.
+fn a_walk_ends_at_its_key_bytes() -> Said {
+    let (_, f) = both(36, 40);
+    let places = f.g.key_index().len();
+    let want = snapshot(&f, PIECE);
+    let size = Size { keys: 1, ..PIECE };
+    let mut cut = Cut::open(&f.g);
+    let mut piece = Piece::new();
+    let mut rows = Vec::new();
+    // The first pass's steps: the streams' and the walks'.
+    let mut first = 0u32;
+    loop {
+        piece.clear();
+        first += u32::from(!cut.handing_out());
+        let done = cut.piece(&f.g, &f.c, size, &mut piece);
+        rows.extend(piece.rows().map(|r| (r.key.to_vec(), r.version, r.bytes.to_vec())));
+        if done {
+            break;
+        }
+    }
+    check(first >= places, &format!("{first} steps of the first pass for {places} places, one a walk"))?;
+    same_bytes(&file(&OPTS, &cut, 1, &rows), &want, "a cut with walks of one key")
 }
 
 /// Node hands the cut every entry before the group applies it. A piece
@@ -516,7 +546,7 @@ fn a_place_made_after_the_cut_is_not_in_it() -> Said {
 fn a_piece_holds_at_most_its_rows() -> Said {
     let (_, f) = both(15, 80);
     for rows in [1, 2, 5, 16] {
-        let c = cut_whole(&f, Size { rows, bytes: u32::MAX, places: rows });
+        let c = cut_whole(&f, Size { rows, bytes: u32::MAX, places: rows, keys: u32::MAX });
         check(c.pieces.iter().all(|p| p.0 <= rows), &format!("a piece past {rows} rows: {:?}", c.pieces))?;
         check(
             c.pieces.iter().rev().skip(1).all(|p| p.0 == rows),
@@ -529,7 +559,7 @@ fn a_piece_holds_at_most_its_rows() -> Said {
 fn a_piece_ends_at_the_row_that_reaches_its_bytes() -> Said {
     let (_, f) = both(16, 80);
     let bytes = 600;
-    let c = cut_whole(&f, Size { rows: u32::MAX, bytes, places: u32::MAX });
+    let c = cut_whole(&f, Size { rows: u32::MAX, bytes, places: u32::MAX, keys: u32::MAX });
     let mut at = 0;
     let n = c.pieces.len();
     for (i, &(count, size)) in c.pieces.iter().enumerate() {
@@ -554,7 +584,7 @@ fn a_cut_takes_about_a_step_a_walk_and_a_step_a_piece() -> Said {
     let places = f.g.key_index().len();
     let rows = u32::try_from(cut_whole(&f, PIECE).rows.len()).unwrap_or(u32::MAX);
     same(rows, places, "the cut's rows, one a place")?;
-    let size = Size { rows: 8, bytes: u32::MAX, places: 16 };
+    let size = Size { rows: 8, bytes: u32::MAX, places: 16, keys: u32::MAX };
     let c = cut_whole(&f, size);
     let most = places.div_ceil(16) + rows.div_ceil(8) + 2;
     check(c.steps <= most, &format!("{} steps for {places} places and {rows} rows; at most {most}", c.steps))
@@ -661,9 +691,9 @@ fn a_load_in_pieces_of_any_size_is_the_same() -> Said {
     let (_, f) = both(23, 60);
     let file = snapshot(&f, PIECE);
     for size in [
-        Size { rows: 1, bytes: 1, places: 1 },
-        Size { rows: 5, bytes: 1 << 20, places: 5 },
-        Size { rows: 1 << 20, bytes: 50, places: 1 << 20 },
+        Size { rows: 1, bytes: 1, places: 1, keys: 1 },
+        Size { rows: 5, bytes: 1 << 20, places: 5, keys: u32::MAX },
+        Size { rows: 1 << 20, bytes: 50, places: 1 << 20, keys: u32::MAX },
     ] {
         let x = loaded(&OPTS, &file, size)?;
         same(x.rows(), f.rows(), &format!("a load in pieces of {size:?}"))?;

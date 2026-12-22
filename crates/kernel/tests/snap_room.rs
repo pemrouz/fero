@@ -181,9 +181,9 @@ fn a_cuts_second_pass_and_a_warm_piece_take_no_room() {
     let rows = snaps::cut_whole(&x, PIECE).rows.len();
     assert!(rows > 150, "the history makes rows: {rows}");
     for size in [
-        Size { rows: 3, bytes: 1 << 20, places: 5 },
-        Size { rows: 64, bytes: 200, places: 7 },
-        Size { rows: 1, bytes: 1, places: 64 },
+        Size { rows: 3, bytes: 1 << 20, places: 5, keys: u32::MAX },
+        Size { rows: 64, bytes: 200, places: 7, keys: u32::MAX },
+        Size { rows: 1, bytes: 1, places: 64, keys: 1 },
     ] {
         let mut piece = Piece::new();
         // A first cut warms the piece.
