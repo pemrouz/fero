@@ -124,11 +124,11 @@ impl Effects {
 /// (`soft-directory.4`).
 pub const SILENT_BEATS: u64 = 20;
 
-/// The addresses a listing gathers without a list of its own; a longer
-/// listing makes one.
-const FEW_ADDRESSES: u32 = 64;
-/// The machines a listing gathers without a list of its own.
-const FEW_MACHINES: u32 = 32;
+/// A listing is gathered on the stack, in a list of 8 or of 64 (whichever
+/// holds it, so the common short listing clears 8 places and not 64), or
+/// past 64 in a list of its own.
+const FEW: u32 = 8;
+const MORE: u32 = 64;
 
 /// What the table holds, for health.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -224,47 +224,19 @@ impl Directory {
     /// known, is listed with none (`soft-directory.10`: the asker asks
     /// again).
     fn lookup(&self, link: LinkNo, l: u32, number: u64, name: &str, fx: &mut Effects) {
-        let mut few = [""; ix(FEW_ADDRESSES)];
-        let mut more = Vec::new();
-        let mut n = 0u32;
-        for a in self.t.addresses(l, name) {
-            if n < FEW_ADDRESSES {
-                few[ix(n)] = a;
-            } else {
-                if more.is_empty() {
-                    more.extend_from_slice(&few);
-                }
-                more.push(a);
-            }
-            n += 1;
-        }
-        let list = if more.is_empty() { &few[..ix(n)] } else { &more[..] };
+        let (n, addresses) = self.t.addresses(l, name);
         let at = len64(&fx.bytes);
-        let put = link_heal::put_listing_addresses(&mut fx.bytes, number, list);
+        let put = gathered(n, addresses, "", |list| link_heal::put_listing_addresses(&mut fx.bytes, number, list));
         sent(fx, link, at, put);
     }
 
     /// A `LISTING` of the machines of the link's project, in the order
     /// announced, sent on the link.
     fn lookup_machines(&self, link: LinkNo, l: u32, number: u64, fx: &mut Effects) {
-        const NO_MACHINE: Machine<'_> = Machine { peer: 0, address: "", copies: 0, room: 0, hashes: &[] };
-        let mut few = [NO_MACHINE; ix(FEW_MACHINES)];
-        let mut more = Vec::new();
-        let mut n = 0u32;
-        for m in self.t.machines(l) {
-            if n < FEW_MACHINES {
-                few[ix(n)] = m;
-            } else {
-                if more.is_empty() {
-                    more.extend_from_slice(&few);
-                }
-                more.push(m);
-            }
-            n += 1;
-        }
-        let list = if more.is_empty() { &few[..ix(n)] } else { &more[..] };
+        const BLANK: Machine<'_> = Machine { peer: 0, address: "", copies: 0, room: 0, hashes: &[] };
+        let (n, machines) = self.t.machines(l);
         let at = len64(&fx.bytes);
-        let put = link_heal::put_listing_machines(&mut fx.bytes, number, list);
+        let put = gathered(n, machines, BLANK, |list| link_heal::put_listing_machines(&mut fx.bytes, number, list));
         sent(fx, link, at, put);
     }
 
@@ -284,6 +256,22 @@ impl Directory {
     #[must_use]
     pub fn room(&self) -> u64 {
         self.t.room()
+    }
+}
+
+/// The `n` items `items` gives, gathered in a list on the stack of [`FEW`]
+/// or [`MORE`] places, or past that in one on the heap, handed to `put`.
+fn gathered<T: Copy, R>(n: u32, items: impl Iterator<Item = T>, blank: T, put: impl FnOnce(&[T]) -> R) -> R {
+    fn fill<T: Copy>(list: &mut [T], items: impl Iterator<Item = T>) -> &[T] {
+        let k = list.iter_mut().zip(items).map(|(place, item)| *place = item).count();
+        &list[..k]
+    }
+    if n <= FEW {
+        put(fill(&mut [blank; ix(FEW)], items))
+    } else if n <= MORE {
+        put(fill(&mut [blank; ix(MORE)], items))
+    } else {
+        put(&items.collect::<Vec<T>>())
     }
 }
 

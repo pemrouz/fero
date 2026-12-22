@@ -41,14 +41,16 @@ const _: () = assert!(WHEEL > SILENT_BEATS);
 /// The tag of a project's hash.
 const PROJECT_TAG: u64 = u64::MAX;
 
-/// A chain's ends.
+/// A chain: its ends and its length.
 #[derive(Clone, Copy, Debug)]
 struct Chain {
     head: u32,
     tail: u32,
+    /// The entries on it.
+    len: u32,
 }
 
-const NO_CHAIN: Chain = Chain { head: NONE, tail: NONE };
+const NO_CHAIN: Chain = Chain { head: NONE, tail: NONE, len: 0 };
 
 impl Default for Chain {
     fn default() -> Chain {
@@ -531,6 +533,7 @@ impl Table {
             chain.head = e;
         }
         chain.tail = e;
+        chain.len += 1;
     }
 
     /// Takes the entry between `prev` and `next` out of a chain.
@@ -545,6 +548,7 @@ impl Table {
         } else {
             chain.tail = prev;
         }
+        chain.len -= 1;
     }
 
     /// Puts `e` at the end of link `l`'s owned chain.
@@ -560,6 +564,7 @@ impl Table {
             self.links[ix(l)].owned.head = e;
         }
         self.links[ix(l)].owned.tail = e;
+        self.links[ix(l)].owned.len += 1;
     }
 
     /// Takes `e` off its owner's chain: it has no announcer.
@@ -577,6 +582,7 @@ impl Table {
         } else {
             self.links[ix(l)].owned.tail = prev;
         }
+        self.links[ix(l)].owned.len -= 1;
         if self.links[ix(l)].machine == e {
             self.links[ix(l)].machine = NONE;
         }
@@ -585,17 +591,19 @@ impl Table {
     // ---- reads
 
     /// The addresses of `name` in link `l`'s project, in the order
-    /// announced.
-    pub(crate) fn addresses<'a>(&'a self, l: u32, name: &str) -> impl Iterator<Item = &'a str> + 'a {
+    /// announced, and how many.
+    pub(crate) fn addresses<'a>(&'a self, l: u32, name: &str) -> (u32, impl Iterator<Item = &'a str> + 'a) {
         let p = self.links[ix(l)].project;
-        let head = self.name_of(p, name).map_or(NONE, |n| self.names[ix(n)].entries.head);
-        self.walk(head).map(|e| e.address.as_str())
+        let chain = self.name_of(p, name).map_or(NO_CHAIN, |n| self.names[ix(n)].entries);
+        (chain.len, self.walk(chain.head).map(|e| e.address.as_str()))
     }
 
-    /// The machines of link `l`'s project, in the order announced.
-    pub(crate) fn machines(&self, l: u32) -> impl Iterator<Item = Machine<'_>> {
+    /// The machines of link `l`'s project, in the order announced, and how
+    /// many.
+    pub(crate) fn machines(&self, l: u32) -> (u32, impl Iterator<Item = Machine<'_>>) {
         let p = self.links[ix(l)].project;
-        self.walk(self.projects[ix(p)].machines.head).map(machine_of)
+        let chain = self.projects[ix(p)].machines;
+        (chain.len, self.walk(chain.head).map(machine_of))
     }
 
     /// The entries of a chain from `head`.

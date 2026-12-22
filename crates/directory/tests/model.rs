@@ -235,12 +235,14 @@ fn got(fx: &Effects) -> Vec<Got> {
     out
 }
 
-fn run(seed: u64, s: &Size) {
+/// Runs a seed; the longest listing of addresses and of machines it gave.
+fn run(seed: u64, s: &Size) -> (usize, usize) {
     let mut d = Directory::new(seed);
     let mut fx = Effects::new();
     let mut model = Model::default();
     let mut draw_ = Draw::new(seed);
     let mut sent = 0u64;
+    let mut longest = (0, 0);
     for step in 0..s.steps {
         let op = draw(&mut draw_, s, step);
         let want = model.step(&op);
@@ -266,6 +268,13 @@ fn run(seed: u64, s: &Size) {
         }
         assert_eq!(have, want, "seed {seed}, step {step}");
         sent += u64::try_from(have.len()).unwrap();
+        for g in &have {
+            match g {
+                Got::Addresses(_, _, a) => longest.0 = longest.0.max(a.len()),
+                Got::Machines(_, _, m) => longest.1 = longest.1.max(m.len()),
+                Got::End(..) => {}
+            }
+        }
         if step % 997 == 0 {
             let c = d.counts();
             assert_eq!(c.links, u64::try_from(model.links.len()).unwrap(), "seed {seed}, step {step}");
@@ -276,13 +285,15 @@ fn run(seed: u64, s: &Size) {
         }
     }
     assert!(sent > s.steps / 8, "seed {seed}: the run gave too little to compare");
+    longest
 }
 
 #[test]
 fn a_small_table_is_the_model() {
     let s = Size { links: 12, projects: 3, names: 12, addresses: 6, peers: 8, beat: 25, steps: 60_000 };
     for seed in 1..=4 {
-        run(seed, &s);
+        let longest = run(seed, &s);
+        assert!(longest.0 > 8, "seed {seed}: the longest listing of addresses: {}", longest.0);
     }
 }
 
@@ -290,6 +301,19 @@ fn a_small_table_is_the_model() {
 fn a_wide_table_is_the_model() {
     let s = Size { links: 300, projects: 4, names: 3_000, addresses: 40, peers: 200, beat: 2_000, steps: 150_000 };
     for seed in 11..=12 {
-        run(seed, &s);
+        let _ = run(seed, &s);
     }
+}
+
+/// Few names and many links, so a listing runs past each of the lists a
+/// lookup gathers in on the stack (8 and 64 places) into one of its own.
+#[test]
+fn a_deep_name_is_the_model() {
+    let s = Size { links: 250, projects: 1, names: 2, addresses: 70, peers: 500, beat: 1_000, steps: 80_000 };
+    let mut longest = (0, 0);
+    for seed in 21..=22 {
+        let l = run(seed, &s);
+        longest = (longest.0.max(l.0), longest.1.max(l.1));
+    }
+    assert!(longest.0 > 64 && longest.1 > 64, "the longest listings: {longest:?}");
 }
