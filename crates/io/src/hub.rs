@@ -18,6 +18,14 @@
 //! every copy; it returns once every link thread holds it. A take with the
 //! list empty gathers each woken thread (form 12) and merges their items
 //! (`kernel::hub`).
+//!
+//! The hub forgets a link's root calls in the front's order (spec/SHELL.md
+//! 2.15, "HT4's second fix round: the picks", item 6 (c)): the front tells
+//! it each link down it steps, with the count of records it had stepped
+//! then. A hand-in made while a root call is kept waits until the front
+//! has stepped the hand-in's record; then the root calls of each link
+//! whose down the front stepped before that record go, those brought up
+//! before the down alone, and their ends go to the front.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -35,7 +43,7 @@ use crate::clock;
 use crate::dir::Files;
 use crate::journal::Journal;
 use crate::kthread::{
-    self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
+    self, Answer, Call, Downs, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, HALT_DROP, HALT_KEEP,
 };
 use crate::links::{Ctl, Links, ToLinks, Ups};
 use crate::meter::Meter;
@@ -271,6 +279,7 @@ impl Template {
                 front: Arc::clone(&self.front),
                 peers,
                 ticked: None,
+                downs: None,
             }),
         };
         let cluster = self.cluster.clone();
@@ -334,6 +343,34 @@ pub struct Hub {
     /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
     /// check).
     given: AtomicU64,
+    /// The line's records given to the front; 0 with `input-recorder.6`
+    /// off.
+    records: u64,
+    /// Each root call kept: the record of the take that brought it up.
+    born: BTreeMap<(u32, u64), u64>,
+    /// The records the front stepped, as it counts them.
+    stepped: Arc<AtomicU64>,
+    /// Each link down the front stepped, with the records it had stepped
+    /// before it, as it told them.
+    downs: Receiver<(u64, u32)>,
+    /// The downs told and not yet let go: each waits for the hand-in whose
+    /// record the front stepped after it.
+    pending: Vec<(u64, u32)>,
+}
+
+/// The hub's ends of what the front tells it ([`Downs`]).
+#[derive(Debug)]
+pub struct Told {
+    stepped: Arc<AtomicU64>,
+    downs: Receiver<(u64, u32)>,
+}
+
+/// What the front tells the hub, and the hub's ends of it.
+#[must_use]
+pub fn downs() -> (Downs, Told) {
+    let stepped = Arc::new(AtomicU64::new(0));
+    let (tx, downs) = mpsc::channel();
+    (Downs { stepped: Arc::clone(&stepped), tx }, Told { stepped, downs })
 }
 
 impl std::fmt::Debug for Hub {
@@ -343,10 +380,11 @@ impl std::fmt::Debug for Hub {
 }
 
 impl Hub {
-    /// A hub over the front, `front`, the line's answers and what makes
-    /// the other threads.
+    /// A hub over the front, `front`, the line's answers, what makes the
+    /// other threads, and the hub's ends of what the front tells it
+    /// ([`downs`]).
     #[must_use]
-    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str) -> Hub {
+    pub fn new(front: Kt, answers: Receiver<Answer>, template: Template, project: &str, told: Told) -> Hub {
         Hub {
             threads: vec![front],
             keys: BTreeMap::new(),
@@ -359,6 +397,11 @@ impl Hub {
             template,
             project: project.to_string(),
             given: AtomicU64::new(0),
+            records: 0,
+            born: BTreeMap::new(),
+            stepped: told.stepped,
+            downs: told.downs,
+            pending: Vec::new(),
         }
     }
 
@@ -412,6 +455,7 @@ impl Hub {
     /// When a kernel thread the call waits on has stopped: the process is
     /// stopping.
     pub fn call(&mut self, env: Env<'_>, call: Call) -> Answer {
+        self.told();
         match call {
             Call::Take(mut room) => {
                 let gathered = self.gather_woken();
@@ -425,7 +469,14 @@ impl Hub {
                         .iter()
                         .map(|a| Gathered { thread: a.thread, from: self.from(a.thread), items: &a.buf, cuts: &a.cuts })
                         .collect();
+                    // A call let go and brought up again is born again.
+                    let calls = &self.router.calls;
+                    self.born.retain(|key, _| calls.contains_key(key));
                     merge(&mut views, &mut self.list, &mut self.router.calls);
+                    let at = self.records;
+                    for &k in self.router.calls.keys() {
+                        self.born.entry(k).or_insert(at);
+                    }
                 }
                 let line = take(&mut self.list, room.bytes_mut());
                 self.template.hook.took();
@@ -433,6 +484,9 @@ impl Hub {
             }
             Call::HandIn(bytes) => {
                 self.record(&Event::HandIn(&bytes), &[]);
+                if !self.router.calls.is_empty() {
+                    self.forget_downs();
+                }
                 let split = self.router.split_hand_in(&bytes);
                 for (&t, part) in &split {
                     self.post(t, Call::HandIn(part.clone()));
@@ -492,6 +546,56 @@ impl Hub {
         }
     }
 
+    /// The downs the front told so far, taken in; with no root call kept
+    /// they are let go, since a call brought up later comes after each.
+    fn told(&mut self) {
+        self.pending.extend(self.downs.try_iter());
+        if self.router.calls.is_empty() {
+            self.pending.clear();
+            self.born.clear();
+        }
+    }
+
+    /// Before a hand-in's routing, while a root call is kept: once the
+    /// front has stepped the hand-in's record, the root calls of each link
+    /// whose down it stepped before that record go, those brought up
+    /// before the down alone. With `input-recorder.6` off there is no
+    /// record to wait for, and every down told goes.
+    fn forget_downs(&mut self) {
+        let k = self.records;
+        let upto = if k == 0 {
+            u64::MAX
+        } else {
+            self.front_stepped(k);
+            k
+        };
+        self.pending.extend(self.downs.try_iter());
+        let born = &self.born;
+        for &(b, link) in self.pending.iter().filter(|(b, _)| *b < upto) {
+            self.router.calls.retain(|key, _| key.0 != link || born.get(key).is_some_and(|&at| at > b));
+        }
+        self.pending.retain(|(b, _)| *b >= upto);
+        let calls = &self.router.calls;
+        self.born.retain(|key, _| calls.contains_key(key));
+    }
+
+    /// Waits until the front has stepped `k` records, by a spin and then
+    /// parks of 100 µs; not once the front has ended.
+    fn front_stepped(&self, k: u64) {
+        let mut spins = 0u32;
+        while self.stepped.load(Ordering::Acquire) < k {
+            if self.threads[ix(FRONT)].handle.as_ref().is_none_or(JoinHandle::is_finished) {
+                return;
+            }
+            if spins < 1_000 {
+                spins += 1;
+                std::hint::spin_loop();
+            } else {
+                thread::park_timeout(Duration::from_micros(100));
+            }
+        }
+    }
+
     /// The call whole to the front, its answer waited for.
     fn whole(&self, call: Call) -> Answer {
         self.post(FRONT, call);
@@ -507,8 +611,9 @@ impl Hub {
     /// The call's record on the front's line queue, before any part
     /// (kind 24, `input-recorder.6`'s `io` site): the call's number, its
     /// input as its own kind's body, and a take's threads. Off, none.
-    fn record(&self, e: &Event<'_>, threads: &[u64]) {
+    fn record(&mut self, e: &Event<'_>, threads: &[u64]) {
         rule!("input-recorder.6", {
+            self.records += 1;
             let mut input = Vec::new();
             put_body(&mut input, e);
             let mut list = Vec::new();

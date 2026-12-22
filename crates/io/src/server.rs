@@ -356,6 +356,10 @@ impl Server {
         // through the hook, the halt through the halter, and the front
         // touches the lease only once every thread has ticked.
         let halting = Arc::new(Halting::default());
+        // The front tells the hub its link downs in its own order
+        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 6
+        // (c)).
+        let (front_downs, hub_downs) = crate::hub::downs();
         let (wake, halt, group, hook, halter, ticks) = if grouped {
             let hook = Arc::new(Hook::new(o.wake, Arc::clone(&stats)));
             let halter = Arc::new(Halter::new(o.halt, Arc::clone(&halting), o.tape.wait_ns));
@@ -371,6 +375,7 @@ impl Server {
                 front: Arc::clone(&stats),
                 peers: Vec::new(),
                 ticked,
+                downs: Some(front_downs),
             };
             (None, halter.halt_for(), Some(g), Some(hook), Some(halter), Some(ticks))
         } else {
@@ -440,7 +445,7 @@ impl Server {
                     group: "none".into(),
                     handle: Some(kthread),
                 };
-                (None, None, Some(Mutex::new(Hub::new(front, answers_rx, template, &o.project))))
+                (None, None, Some(Mutex::new(Hub::new(front, answers_rx, template, &o.project, hub_downs))))
             }
             _ => (Some(kthread), Some(answers_rx), None),
         };

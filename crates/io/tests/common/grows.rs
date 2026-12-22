@@ -84,6 +84,12 @@
 //! - `a_closed_resource_leaves_each_thread_s_table` (item 5 (a)): `orders`
 //!   closed and opened again 20 times; each thread's table holds its own
 //!   resource at most.
+//! - `a_root_call_s_end_follows_the_front_s_order` (item 6 (c)): a root
+//!   call taken, then its link's down stepped by the front before the
+//!   call's end is handed in: the end goes to the front. Again with the
+//!   front held by the test's gap until after the hand-in's record: it
+//!   steps that record before the down, and the end goes to the home
+//!   thread.
 //! - `a_reopen_behind_writes_on_their_way_loses_none` (item 5 (d)): rounds
 //!   of writes to both groups, `orders` closed and opened again while
 //!   some are on their way; each write told `done` is there after the
@@ -162,6 +168,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ("three_servers_stopped_in_a_flood_end_as_stops", three_servers_stopped_in_a_flood_end_as_stops),
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
     ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
+    ("a_root_call_s_end_follows_the_front_s_order", a_root_call_s_end_follows_the_front_s_order),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -319,6 +326,47 @@ fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
     end_message(m, at, 0).unwrap();
 }
 
+/// An `ASK` message: a root call (no row key) of method `m`, ask `ask`.
+fn root_call(m: &mut Vec<u8>, ask: u64) {
+    let at = begin_ask(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(7));
+    put_call(m, "m", &v);
+    end_message(m, at, 0).unwrap();
+}
+
+/// Call 1's entry: the end of root call `ask` on `link`, group "none".
+fn root_end(link: u32, ask: u64) -> Vec<u8> {
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(8));
+    let mut b = Vec::new();
+    wire::hand::put_hand_in(&mut b, &wire::hand::Head::of_no_group(link, ask), wire::hand::Outcome::Ended(&v), 0);
+    let len = u32::try_from(b.len()).unwrap().to_le_bytes();
+    [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
+}
+
+/// Takes until a call (kind 2) comes: its link. Nothing taken is handed
+/// in.
+fn taken_call(s: &Server, room: &mut Room) -> Result<u32, String> {
+    let end = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < end {
+        let a = s.call(Call::Take(std::mem::take(room)));
+        *room = a.room.ok_or("a take's answer gives its room back")?;
+        let buf = room.filled(a.line);
+        let mut at = 0;
+        while at < buf.len() {
+            let len =
+                usize::try_from(u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]])).unwrap();
+            if buf[at] == 2 {
+                return Ok(u32::from_le_bytes([buf[at + 5], buf[at + 6], buf[at + 7], buf[at + 8]]));
+            }
+            at += 5 + len;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    Err("no call taken in 10 s".into())
+}
+
 fn sealed(messages: &[u8]) -> Vec<u8> {
     let mut f = Vec::new();
     begin(&mut f);
@@ -450,6 +498,7 @@ fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
                 Event::Part { link, list, .. } => (kind::PART, link, list.to_vec()),
                 Event::Called { call, .. } => (kind::CALL, u32::from(call), Vec::new()),
                 Event::LinkDown { link } => (kind::LINK_DOWN, link, Vec::new()),
+                Event::HandIn(b) => (kind::HAND_IN, 0, b.to_vec()),
                 e => (e.kind(), 0, Vec::new()),
             });
         }
@@ -1278,6 +1327,70 @@ fn a_reopen_behind_writes_on_their_way_loses_none() -> Result<(), String> {
     check!(s.stop(), "a clean stop");
     check!(number == 11, "the last open's number is {number}, not 11");
     check!(lost.is_empty(), "writes told `done`, then not there (ask, code): {lost:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_root_call_s_end_follows_the_front_s_order() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let views = s.views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let front = Arc::clone(&views[0].stats);
+    let mut ends = Vec::new();
+    for held in [false, true] {
+        let mut c = Client::new(&hosts[0]);
+        let mut m = Vec::new();
+        root_call(&mut m, 1);
+        c.send(&sealed(&m));
+        let link = taken_call(&s, &mut room)?;
+        if held {
+            // The front holds after its next line read, so the down waits
+            // on its inbox.
+            front.gap.store(1, Ordering::Release);
+            let end = Instant::now() + Duration::from_secs(10);
+            while front.gap.load(Ordering::Acquire) != 2 && Instant::now() < end {
+                thread::sleep(Duration::from_millis(1));
+            }
+            check!(front.gap.load(Ordering::Acquire) == 2, "the front never held");
+        }
+        // The link ends; every thread not held steps its down.
+        let _ = c.sock.shutdown(Shutdown::Both);
+        drop(c);
+        thread::sleep(Duration::from_millis(300));
+        // Held, the front goes on 300 ms after the hand-in's record is on
+        // its line queue: it steps the record, then the down.
+        let release = held.then(|| {
+            let f = Arc::clone(&front);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(300));
+                f.gap.store(0, Ordering::Release);
+            })
+        });
+        let e = root_end(link, 1);
+        let _ = s.call(Call::HandIn(e.clone()));
+        if let Some(r) = release {
+            r.join().map_err(|_| "the release panicked")?;
+        }
+        ends.push(e);
+    }
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    check!(s.stop(), "a clean stop");
+    let events = threads_events(dir.path())?;
+    let hand_ins = |t: u64| -> Vec<Vec<u8>> {
+        events
+            .iter()
+            .filter(|(k, _)| *k == t)
+            .flat_map(|(_, ev)| ev.iter().filter(|e| e.0 == kind::HAND_IN).map(|e| e.2.clone()))
+            .collect()
+    };
+    let (on_front, on_home) = (hand_ins(0), hand_ins(1));
+    let which = |e: &Vec<u8>| (on_front.contains(e), on_home.contains(e));
+    let (first, second) = (which(&ends[0]), which(&ends[1]));
+    check!(on_front.len() + on_home.len() == 2, "{} hand-ins, not 2", on_front.len() + on_home.len());
+    check!(first == (true, false), "the end after the front's down is on (the front, the home thread): {first:?}");
+    check!(second == (false, true), "the end before the front's down is on (the front, the home thread): {second:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }

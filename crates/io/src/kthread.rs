@@ -42,7 +42,7 @@ use std::any::Any;
 use std::collections::{BTreeMap, VecDeque};
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{mpsc, Arc};
 use std::thread::{self, Thread};
 use std::time::Duration;
 
@@ -274,6 +274,22 @@ pub struct Grouped {
     /// The front's look, with `dir-lease.7` off: whether every kernel
     /// thread has ticked since the last true.
     pub ticked: Option<Box<dyn FnMut() -> bool + Send>>,
+    /// The front's word to the hub of the line's records it stepped and of
+    /// each link down, in its order; none on another thread.
+    pub downs: Option<Downs>,
+}
+
+/// What the front tells the hub, so the hub forgets a link's root calls in
+/// the front's order (spec/SHELL.md 2.15, "HT4's second fix round: the
+/// picks", item 6 (c)): the count of line records (kind 24) it stepped,
+/// and at each link down it steps, the link and that count then.
+#[derive(Debug)]
+pub struct Downs {
+    /// The line records the front stepped.
+    pub stepped: Arc<AtomicU64>,
+    /// Each link down the front stepped: the records it had stepped
+    /// before it, and the link.
+    pub tx: mpsc::Sender<(u64, u32)>,
 }
 
 impl std::fmt::Debug for Grouped {
@@ -821,6 +837,9 @@ impl Run {
             }
             Lined::Record { call, input, threads } => {
                 self.step(Input::Line, NodeIn::Called { call, input: &input, threads: &threads });
+                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                    d.stepped.fetch_add(1, Ordering::Release);
+                }
             }
             Lined::Arrived(a) => self.arrived(Input::Member, a),
             Lined::Peer { thread, lane } => {
@@ -945,7 +964,13 @@ impl Run {
     fn arrived(&mut self, input: Input, a: Arrived) {
         match a {
             Arrived::Up { link, hello } => self.step(input, NodeIn::LinkUp { link, hello: &hello }),
-            Arrived::Down { link } => self.step(input, NodeIn::LinkDown { link }),
+            Arrived::Down { link } => {
+                self.step(input, NodeIn::LinkDown { link });
+                // The front's down, told to the hub after its step.
+                if let Some(d) = self.k.group.as_ref().and_then(|g| g.downs.as_ref()) {
+                    let _ = d.tx.send((d.stepped.load(Ordering::Relaxed), link));
+                }
+            }
             Arrived::Part { link, list, frame, mut parts } => {
                 if let (Input::Client, Some(m)) = (input, &self.k.meter) {
                     meter::add(&m.frames, 1);
