@@ -20,7 +20,7 @@
 //!   thread when it has taken since the last wake.
 
 use crate::exec::Out;
-use crate::full::{room_for, FullWorld, In, Msg, Srv, PROJECT};
+use crate::full::{room_for, FullWorld, In, Msg, Srv, Thr, PROJECT};
 use crate::full_monitor::{self, Seen};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::mix;
@@ -216,6 +216,9 @@ pub(crate) struct Hub {
     last: BTreeMap<(u32, u32), u32>,
     /// The links the front's Node has seen end since the last line call.
     downs: Vec<u32>,
+    /// How far each group of each open had applied at its thread's last
+    /// gather, which is what a read of its rows answers as of.
+    pub(crate) gathered: BTreeMap<(u64, u16), u64>,
     keys: Keys,
     room: Vec<u8>,
     parts: Parts,
@@ -314,8 +317,27 @@ impl Door for At<'_, '_> {
         self.w.node_step(self.server, FRONT, NodeIn::Called { call, input, threads: &list }, room, self.out);
     }
 
+    /// The threads run on between a take's start and its asks; then they
+    /// gather in an order drawn, and around each one's gather they run on,
+    /// those still to gather on their returns alone.
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got> {
-        parts.into_iter().map(|p| self.part(&p)).collect()
+        let gathers = |p: &Part| matches!(&p.ask, Ask::Hand(b) if hand(b) == Hand::Gather);
+        let thread = |p: &Part| u32::try_from(p.thread).expect("full: a part names a thread of the server");
+        if !parts.iter().any(gathers) {
+            return parts.iter().map(|p| self.part(p)).collect();
+        }
+        let mut got: Vec<Option<Got>> = parts.iter().map(|_| None).collect();
+        self.w.run_on(self.server, &[], self.out);
+        let mut asked: Vec<u32> = parts.iter().map(thread).collect();
+        while !asked.is_empty() {
+            self.w.run_on(self.server, &asked, self.out);
+            let next = asked.remove(ix64(self.w.draw(self.server) % len64(&asked)));
+            let k = parts.iter().position(|p| thread(p) == next).expect("a thread asked has its part");
+            got[k] = Some(self.part(&parts[k]));
+            self.gathered(next);
+        }
+        self.w.run_on(self.server, &[], self.out);
+        got.into_iter().map(|g| g.expect("full: each thread asked has gathered")).collect()
     }
 
     fn woken(&mut self) -> Vec<u64> {
@@ -363,6 +385,19 @@ impl Door for At<'_, '_> {
 }
 
 impl At<'_, '_> {
+    /// A thread has stepped its gather: how far its groups had applied.
+    fn gathered(&mut self, thread: u32) {
+        let Srv { threads, hub, places, .. } = &mut self.w.servers[ix(self.server)];
+        let node = &threads[ix(thread)].node;
+        for (&number, two) in places.iter() {
+            for (g, _) in (0u16..).zip(two).filter(|(_, t)| **t == thread) {
+                if let Some((group, _)) = node.group(number, g) {
+                    hub.gathered.insert((number, g), group.applied());
+                }
+            }
+        }
+    }
+
     /// One part of a call, stepped on its thread, and what it gave.
     fn part(&mut self, p: &Part) -> Got {
         let thread = u32::try_from(p.thread).expect("full: a part names a thread of the server");
@@ -700,20 +735,29 @@ impl FullWorld {
     // ---- what a step is checked by ----
 
     /// Row 7 of 2.15 item 7: as a thread is handed its group's open, it
-    /// holds every link up, and has read the clock of each member link's
-    /// peer that has sent one.
+    /// holds every link up, and on each member link the clock the front read
+    /// last. A link with an item still waiting for either thread is passed
+    /// over.
     pub(crate) fn opens(&self, server: u32, thread: u32) {
         let s = &self.servers[ix(server)];
-        let t = &s.threads[ix(thread)];
-        assert!(
-            s.hub.hellos.keys().all(|l| t.links.contains(l)) && s.hub.pings.keys().all(|l| t.pinged.contains(l)),
-            "monitor: world: server {server} thread {thread} opens a group with links {:?} up of {:?}, and pings read \
-             on {:?} of {:?}",
-            t.links,
-            s.hub.hellos.keys(),
-            t.pinged,
-            s.hub.pings.keys()
-        );
+        let (t, front) = (&s.threads[ix(thread)], &s.threads[ix(FRONT)]);
+        let waits = |t: &Thr, link: u32| {
+            t.queue.iter().any(|i| match i {
+                In::LinkUp { link: l, .. } | In::LinkDown { link: l } => *l == link,
+                In::Frame { link: l, .. } | In::Part { link: l, .. } => *l == link,
+                _ => false,
+            })
+        };
+        for &link in s.hub.hellos.keys().filter(|&&l| !waits(t, l) && !waits(front, l)) {
+            assert!(
+                t.links.contains(&link) && t.pinged.get(&link) == front.pinged.get(&link),
+                "monitor: world: server {server} thread {thread} opens a group with links {:?} up and the clocks {:?} \
+                 read: link {link} is up, its last clock {:?}",
+                t.links,
+                t.pinged,
+                front.pinged.get(&link)
+            );
+        }
     }
 
     /// Row 18 of 2.15 item 7: a thread handed form 9 for a sub hands out no
@@ -751,12 +795,10 @@ impl FullWorld {
             }
             Seen::Frame { link, bytes, list } => {
                 let mine: Option<BTreeSet<u64>> = list.map(|l| tape::rising(l).collect());
-                let pings = frame::read(bytes, frame::CAP).is_ok_and(|f| {
-                    let taken = |k: &u64| mine.as_ref().is_none_or(|m| m.contains(k));
-                    (0u64..).zip(f.messages()).any(|(k, m)| m.verb == PING && taken(&k))
-                });
-                if pings && role(*link) == Some(full_monitor::Role::Member) {
-                    t.pinged.insert(*link);
+                if role(*link) == Some(full_monitor::Role::Member) {
+                    if let Some(clock) = clock_of(bytes, mine.as_ref()) {
+                        t.pinged.insert(*link, clock);
+                    }
                 }
                 if role(*link) == Some(full_monitor::Role::Client) {
                     for (_, flags, body) in t.node.asks().filter(|a| a.0 == *link) {
@@ -946,6 +988,15 @@ fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, fla
         }),
     };
     two[ix(u32::from(slot.is_some_and(|s| s >= SPLIT)))]
+}
+
+/// The clock of the last `PING` among the messages a thread takes of a
+/// frame, those at the places listed; all of them with no list.
+fn clock_of(bytes: &[u8], places: Option<&BTreeSet<u64>>) -> Option<u64> {
+    let f = frame::read(bytes, frame::CAP).ok()?;
+    let taken = |k: &u64| places.is_none_or(|m| m.contains(k));
+    let last = (0u64..).zip(f.messages()).filter(|(k, m)| m.verb == PING && taken(k)).last()?.1;
+    wire::link::ping(last.flags, last.body).ok().map(|p| p.clock)
 }
 
 /// One message sealed alone in a frame of its own.
@@ -1403,14 +1454,16 @@ mod tests {
     /// Row 7: a thread made after its links are up steps, before its group's
     /// open, a `Tick`, then every link up, then each member's last `PING`,
     /// so the time it would stamp stands on every member's; and every thread
-    /// reads each `PING` after. Red with either hand-over left out, and with
-    /// a member's `PING` read by the front alone.
+    /// reads each `PING` after. Red with either hand-over left out, with the
+    /// first `PING` kept and not the last, and with a member's `PING` read by
+    /// the front alone.
     #[test]
     fn row_7_a_thread_made_late_holds_every_link_and_reading_before_its_open() {
         let mut s = Small::new(FullConfig::BASE, 1);
         assert!(s.until(200, |s| s.led("orders")));
         s.dial(0);
-        s.run(20);
+        // Long enough that each member's first clock is no longer its last.
+        s.run(400);
         let hub = &s.w().servers[0].hub;
         let links: Vec<(u8, u32)> = hub.hellos.keys().map(|&l| (1, l)).collect();
         let pings: Vec<(u8, u32)> = hub.pings.keys().map(|&l| (2, l)).collect();
@@ -1591,6 +1644,9 @@ mod tests {
         assert!(s.until(300, |s| !s.w().servers[0].hub.busy()));
         s.run(30);
         assert_eq!(s.codes(link), [(2, DONE)], "judged as any other");
+        s.send(link, &[write(3, "orders", &[&part(0)], session, 2)]);
+        s.run(30);
+        assert_eq!(s.codes(link), [(3, DONE)], "and the session goes on");
         let never = |t| {
             s.events(0, t, |e| match e {
                 Event::Hand(Hand::Applied { applied, .. }) => Some(applied),
@@ -1767,25 +1823,7 @@ mod tests {
     /// new sub's. Red with the `SUB` handed on at once.
     #[test]
     fn row_18_a_sub_number_used_again_ends_the_old_sub_first() {
-        let sub = |g: u16| {
-            let (mut m, id) = (Vec::new(), resource_id(PROJECT, "orders"));
-            wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None)
-                .expect("a SUB writes");
-            m
-        };
-        let found = (1..40).find_map(|seed| {
-            let mut s = Small::new(FullConfig::SOLO, seed);
-            assert!(s.until(200, |s| s.led("orders")));
-            let (link, other) = (s.dial(0), s.dial(0));
-            s.send(link, &[sub(0)]);
-            s.run(5);
-            assert_eq!(s.verbs(link), [frame::SNAP]);
-            s.send(link, &[sub(1)]);
-            let told =
-                |s: &Small| s.w().servers[0].hub.carried.values().any(|c| hand(&c.body).form() == 9 && c.from == IO);
-            s.until(4, told).then_some((s, link, other))
-        });
-        let (mut s, link, other) = found.expect("a seed whose form 9 is a tick late");
+        let (mut s, link, other) = used_again(&[]);
         s.late_hands(0, 60);
         s.send(other, &[write(1, "orders", &[&part(0)], 5, 1)]);
         s.run(30);
@@ -1795,5 +1833,85 @@ mod tests {
         s.send(other, &[write(2, "orders", &[&part(0)], 5, 2), write(3, "orders", &[&part(1)], 6, 1)]);
         s.run(30);
         assert_eq!(s.verbs(link), [frame::DELTA], "group 1's write alone");
+    }
+
+    /// Sub 1 of `orders`' group `g`, whole, in state mode.
+    fn sub(g: u16) -> Vec<u8> {
+        let (mut m, id) = (Vec::new(), resource_id(PROJECT, "orders"));
+        wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::STATE, g, &[], None).expect("a SUB writes");
+        m
+    }
+
+    /// A small world whose client used sub number 1 again, for the other
+    /// group, on the first link given back, with the frame `behind` right
+    /// after it if it holds anything; form 9 is on its way. The first seed
+    /// whose draws make it a tick late. The second link is another client's.
+    fn used_again(behind: &[Vec<u8>]) -> (Small, u32, u32) {
+        let found = (1..40).find_map(|seed| {
+            let mut s = Small::new(FullConfig::SOLO, seed);
+            assert!(s.until(200, |s| s.led("orders")));
+            let (link, other) = (s.dial(0), s.dial(0));
+            s.send(link, &[sub(0)]);
+            s.run(5);
+            assert_eq!(s.verbs(link), [frame::SNAP]);
+            s.send(link, &[sub(1)]);
+            if !behind.is_empty() {
+                s.send(link, behind);
+            }
+            let told =
+                |s: &Small| s.w().servers[0].hub.carried.values().any(|c| hand(&c.body).form() == 9 && c.from == IO);
+            s.until(4, told).then_some((s, link, other))
+        });
+        found.expect("a seed whose form 9 is a tick late")
+    }
+
+    /// Row 18, what comes behind: a hint and an `END` of the new sub, in a
+    /// frame right after its `SUB`, wait with it and then go in their order.
+    /// Red with a frame behind one that waits dropped, whose hint has no
+    /// answer, and with it routed at once, whose `END` finds no sub, so the
+    /// new one lives on.
+    #[test]
+    fn row_18_what_comes_behind_a_sub_that_waits_goes_after_it() {
+        let mut end = Vec::new();
+        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        let (mut s, link, other) = used_again(&[hint(9, "orders"), end]);
+        s.late_hands(0, 60);
+        s.run(30);
+        let _ = s.verbs(link);
+        let waiting = &s.w().servers[0].hub.waiting;
+        assert_eq!(waiting.values().map(|w| w.behind.len()).collect::<Vec<_>>(), [1], "the link is not read past it");
+        s.run(40);
+        assert_eq!(s.said(link).iter().map(|a| a.0).collect::<Vec<_>>(), [9], "the hint, answered once");
+        s.send(other, &[write(1, "orders", &[&part(0)], 5, 1), write(2, "orders", &[&part(1)], 6, 1)]);
+        s.run(30);
+        assert_eq!(s.verbs(link), [], "both subs are gone");
+    }
+
+    /// Row 18, back to back: two `SUB`s of one number, for the resource's
+    /// two groups, each in a frame of its own, read by the link before the
+    /// first one's thread steps it. The old thread drops the old sub all the
+    /// same, since form 9 goes behind the link's frames (spec/SHELL.md 2.15,
+    /// as built at HT3, after its review, 2). Red with form 9 on the returns,
+    /// which are read first: it finds no sub, and both live on.
+    #[test]
+    fn row_18_a_sub_number_used_twice_back_to_back_leaves_one() {
+        for seed in 1..20 {
+            let mut s = Small::new(FullConfig::SOLO, seed);
+            assert!(s.until(200, |s| s.led("orders")));
+            let (link, other) = (s.dial(0), s.dial(0));
+            let own = *s.w().servers[0].hub.hellos.keys().next().expect("the client's link");
+            s.e.act(|w, out| {
+                w.hear_frame(0, own, sealed(&[sub(0)]), out);
+                w.hear_frame(0, own, sealed(&[sub(1)]), out);
+            });
+            s.run(20);
+            let _ = s.verbs(link);
+            s.send(other, &[write(1, "orders", &[&part(0)], 5, 1)]);
+            s.run(30);
+            assert_eq!(s.verbs(link), [], "seed {seed}: a write to group 0 reaches no sub");
+            s.send(other, &[write(2, "orders", &[&part(1)], 6, 1)]);
+            s.run(30);
+            assert_eq!(s.verbs(link), [frame::DELTA], "seed {seed}: the new sub is group 1's");
+        }
     }
 }

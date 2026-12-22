@@ -77,8 +77,8 @@ fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     }
 }
 
-/// Seeds 1 to 30 of `base` step the forms these clients reach: who leads
-/// told to the front, an open's form 10 on each group's thread and form 4
+/// Seeds 1 to 30 of `base` step the forms these clients reach: who leads a
+/// group told to its resource's other thread, an open's form 10 on each group's thread and form 4
 /// after it, a form 5 for each kind 10, form 8 for a call's link gone, form
 /// 9 for the scripted reuse, and a gather for each take. No client here
 /// leases a session or asks a fresh point, so no lapse's form is stepped,
