@@ -127,6 +127,8 @@ fn a_step_names_no_heap_word() {
         "fn hint_record(",
         "fn hint_stands(",
         "fn target(",
+        "fn barred(",
+        "fn caught_up(",
         "fn voter(",
         "fn wants(f",
         "fn halved(",

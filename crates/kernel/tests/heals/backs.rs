@@ -19,11 +19,12 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_ask_from_a_draining_machine_is_dropped", an_ask_from_a_draining_machine_is_dropped),
     ("an_ask_from_a_retiring_machine_is_dropped", an_ask_from_a_retiring_machine_is_dropped),
     ("an_ask_from_a_stalled_machine_is_dropped", an_ask_from_a_stalled_machine_is_dropped),
-    ("an_ask_from_a_voter_behind_the_commit_is_dropped", an_ask_from_a_voter_behind_the_commit_is_dropped),
+    ("an_ask_from_a_voter_behind_the_commit_waits_for_it", an_ask_from_a_voter_behind_the_commit_waits_for_it),
     (
-        "an_ask_from_a_voter_that_does_not_answer_now_is_dropped",
-        an_ask_from_a_voter_that_does_not_answer_now_is_dropped,
+        "an_ask_from_a_voter_that_does_not_answer_now_waits_for_its_answer",
+        an_ask_from_a_voter_that_does_not_answer_now_waits_for_its_answer,
     ),
+    ("an_ask_that_waits_is_dropped_after_half_of_won", an_ask_that_waits_is_dropped_after_half_of_won),
     ("an_ask_from_a_full_voter_is_dropped", an_ask_from_a_full_voter_is_dropped),
     ("a_stalled_flag_is_the_last_answers", a_stalled_flag_is_the_last_answers),
     ("an_ask_waits_while_a_change_is_in_flight", an_ask_waits_while_a_change_is_in_flight),
@@ -160,12 +161,37 @@ fn an_ask_from_a_stalled_machine_is_dropped() -> Result<(), String> {
     expect(&W { stalled: vec![B], ..asked() }, Got::Rest)
 }
 
-fn an_ask_from_a_voter_behind_the_commit_is_dropped() -> Result<(), String> {
-    expect(&asked().answer(B, 11, Some(0)), Got::Rest)
+/// An asker one entry behind the commit is kept and waited on, as a hint
+/// waits: in a busy group a follower is behind at about half the steps.
+fn an_ask_from_a_voter_behind_the_commit_waits_for_it() -> Result<(), String> {
+    let mut b = asked().answer(B, 11, Some(0)).build();
+    same("the step", b.step(NOW), Got::Wait)?;
+    same("a tick", b.tick(NOW + 1), Got::Wait)?;
+    b.heal.answer(peer(B), 12, false, NOW + 2);
+    same("a step once B holds the commit", b.step(NOW + 2), Got::Transfer(B, true))
 }
 
-fn an_ask_from_a_voter_that_does_not_answer_now_is_dropped() -> Result<(), String> {
-    expect(&asked().answer(B, 12, Some(ANSWER + 1)), Got::Rest)
+/// So is an asker whose last answer is older than two heartbeat
+/// intervals, or that has not answered since the gain.
+fn an_ask_from_a_voter_that_does_not_answer_now_waits_for_its_answer() -> Result<(), String> {
+    for age in [Some(ANSWER + 1), None] {
+        let mut b = asked().answer(B, 12, age).build();
+        same(&format!("the step, its answer {age:?} ms old"), b.step(NOW), Got::Wait)?;
+        b.heal.answer(peer(B), 12, false, NOW + 1);
+        same("a step after its answer", b.step(NOW + 1), Got::Transfer(B, true))?;
+    }
+    Ok(())
+}
+
+/// An ask waited on is kept only within its time: once half of `won`
+/// has passed since it came, it is dropped and the step rests.
+fn an_ask_that_waits_is_dropped_after_half_of_won() -> Result<(), String> {
+    let mut b = asked().answer(B, 11, Some(0)).build();
+    same("the step", b.step(NOW), Got::Wait)?;
+    same("a step just before", b.step(NOW + WON / 2 - 1), Got::Wait)?;
+    same("a step at half of won", b.step(NOW + WON / 2), Got::Rest)?;
+    b.heal.answer(peer(B), 12, false, NOW + WON / 2 + 1);
+    same("a step once B holds the commit", b.step(NOW + WON / 2 + 1), Got::Rest)
 }
 
 fn an_ask_from_a_full_voter_is_dropped() -> Result<(), String> {

@@ -974,6 +974,20 @@ pub fn model(w: &W) -> Got {
         match (hint, w.ask) {
             (Some(h), _) if named(h) && target(h) => return Got::Transfer(h, false),
             (None, Some((p, age))) if age < WON / 2 && named(p) && target(p) => return Got::Transfer(p, true),
+            // An ask whose asker could take it but for being behind the
+            // commit or not answering now is kept and waited on.
+            (None, Some((p, age)))
+                if age < WON / 2
+                    && named(p)
+                    && p != me
+                    && v.contains(&p)
+                    && !draining(p)
+                    && !retiring(p)
+                    && !full(p)
+                    && !w.stalled.contains(&p) =>
+            {
+                wait = true;
+            }
             _ => {}
         }
     }

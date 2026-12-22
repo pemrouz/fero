@@ -880,20 +880,28 @@ impl Heal {
                 return None;
             }
         }
-        let (p, _) = self.ask.take()?;
+        let (p, _) = self.ask?;
         // `handback.1`: only the ask of the member the home table names
         // preferred. Off, anyone's. `handback.2`: only a voter's. Off, a
         // learner's too.
-        if rule!("handback.1", preferred == p, off = true)
-            && rule!("handback.2", voter(f, p), off = true)
-            && self.target(f, p)
+        if !rule!("handback.1", preferred == p, off = true)
+            || !rule!("handback.2", voter(f, p), off = true)
+            || self.barred(f, p)
         {
-            self.moved = Some(f.now);
-            // `handback.3`: its `TIMEOUT-NOW` says it is a hand-back's, so
-            // a copy that holds no place drops it. Off, as a hand-over's.
-            return Some(Out::Transfer { to: p, hand_back: rule!("handback.3", true, off = false) });
+            self.ask = None;
+            return None;
         }
-        None
+        // An asker only behind the commit, or not answering now, is
+        // waited on within the ask's time, as a hint is.
+        if !self.caught_up(f, p) {
+            *wait = true;
+            return None;
+        }
+        self.ask = None;
+        self.moved = Some(f.now);
+        // `handback.3`: its `TIMEOUT-NOW` says it is a hand-back's, so a
+        // copy that holds no place drops it. Off, as a hand-over's.
+        Some(Out::Transfer { to: p, hand_back: rule!("handback.3", true, off = false) })
     }
 
     /// Beside item 8 (HEAL 2.6): a lead hint's record for the home group,
@@ -917,26 +925,40 @@ impl Heal {
     }
 
     /// Whether machine `x` can take a transfer (HEAL 2.6, "A transfer's
-    /// target"), but for being a voter: not this server, says neither
-    /// draining nor retiring, its last answer not stalled, and it holds
-    /// the commit index and answers now.
+    /// target"), but for being a voter: not barred, and it holds the
+    /// commit index and answers now.
     fn target(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some((n, m)) = row(f, x) else { return false };
+        !self.barred(f, x) && self.caught_up(f, x)
+    }
+
+    /// Whether machine `x` cannot take a transfer while its state stands,
+    /// whatever its answers: no row, this server, says draining or
+    /// retiring, its last answer said stalled, or its disk is full. A
+    /// hand-back's ask from it is dropped.
+    fn barred(&self, f: &Facts<'_>, x: u64) -> bool {
+        let Some((n, m)) = row(f, x) else { return true };
         if n == 0 {
-            return false;
+            return true;
         }
         // `planner-hints.6`: never to a machine that says draining or
         // retiring. Off, to one too.
         if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
-            return false;
+            return true;
         }
-        let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
         // `watchdog.2`: never to one whose last answer said its main
         // thread is stalled. Off, to one too.
-        if rule!("watchdog.2", s.stalled, off = false) {
-            return false;
+        if self.seats.iter().any(|s| s.peer == x && rule!("watchdog.2", s.stalled, off = false)) {
+            return true;
         }
-        !full(m) && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
+        full(m)
+    }
+
+    /// Whether follower `x`'s last answer came within two heartbeat
+    /// intervals and it holds the commit index: an answer moves it.
+    fn caught_up(&self, f: &Facts<'_>, x: u64) -> bool {
+        self.seats
+            .iter()
+            .any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit)
     }
 
     /// The best machine to pick for a new copy, among those `placed` does
