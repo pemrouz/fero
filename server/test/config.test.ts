@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { type Sources, type OpenConfig, NOT_CONFIG, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
+import { type Sources, type OpenConfig, NOT_CONFIG, addonNamed, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, rungOf, serverSettings, sourcesSeam, unlike } from '../config.ts'
 import { fero } from '../index.ts'
 import { Main, useMain } from '../main.ts'
 import { scripted, settle, type Script } from './stub.ts'
@@ -222,8 +222,16 @@ test('T2: a name that can have no rung reads the global rung alone (config-casca
   const c = notError(openConfig('orders-2', {}, false, sources(m)))
   assert.equal(c.server, true)
   assert.deepEqual(c.seeds(), ['g:1'])
-  // A key's name is no rung: the open of a resource named server reads the global rung.
-  assert.equal(notError(openConfig('server', {}, false, sources({ env: { FERO_SERVER: 'true' } }))).server, true)
+})
+
+test('T2: a name has a rung when, lowercased, it is letters and digits alone and no key\'s name (rungOf; config-cascade.1)', () => {
+  assert.equal(rungOf('Orders'), 'orders')
+  assert.equal(rungOf('orders2'), 'orders2')
+  for (const name of ['orders-2', 'my_orders', 'a.b', '', 'öl', 7, null]) assert.equal(rungOf(name), null, String(name))
+  // No key holds a group in this build, so at a resource named as a key a rung could change no
+  // read (a path that starts with a key is read as that key): the frame's rule, which V4-10 has
+  // for keys that hold groups, is held on rungOf itself.
+  for (const key of ['server', 'Hosts', 'DIR', 'project', 'me', 'listen', 'copies', 'standbys', 'methods']) assert.equal(rungOf(key), null, key)
 })
 
 // ── T3, a key in a wrong layer (`config-cascade.2`) ─────────────────────────────────────────
@@ -811,6 +819,25 @@ test('T8: under a world with no seam, the process\'s own variables and flags are
     if (had === undefined) delete process.env['FERO_SERVER']
     else process.env['FERO_SERVER'] = had
     delete process.env['FERO_DIRR']
+  }
+})
+
+test('T8: addonNamed() gives the loader FERO_ADDON: from the sources given, the seam\'s, else the process\'s; none when empty or unset (5.7 pick 11)', () => {
+  assert.equal(addonNamed(sources({ env: { FERO_ADDON: '/x.so' } })), '/x.so')
+  assert.equal(addonNamed(sources({ env: { FERO_ADDON: '' } })), undefined)
+  assert.equal(addonNamed(sources()), undefined)
+  // It is the loader's, not config: FERO_CONFIG=off leaves it read.
+  assert.equal(addonNamed(sources({ env: { FERO_ADDON: '/x.so', FERO_CONFIG: 'off' } })), '/x.so')
+  sourcesSeam(sources({ env: { FERO_ADDON: '/seam.so' } }))
+  assert.equal(addonNamed(), '/seam.so')
+  sourcesSeam(null)
+  const had = process.env['FERO_ADDON']
+  process.env['FERO_ADDON'] = '/process.so'
+  try {
+    assert.equal(addonNamed(), '/process.so')
+  } finally {
+    if (had === undefined) delete process.env['FERO_ADDON']
+    else process.env['FERO_ADDON'] = had
   }
 })
 
