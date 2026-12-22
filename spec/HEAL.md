@@ -566,8 +566,8 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `bulk-rate-cap.1` | 2.10 | G6 | io (`rate.rs`) | G6's rate table: a catch-up's bytes a second above the cap |
 | `subscribe.8` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a reader below the trim skipped ahead |
 | `subscribe.9` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a follower answers `expired` |
-| `subscribe.21` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the client's bite and the deriver's bite: a reader whose link is lost ends as `expired` |
-| `subscribe.22` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the same bites: a reader told `expired` reads on, or its caller is not told |
+| `subscribe.21` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the client's bite: a lost link taken as `expired`; the deriver's bite: a batch that does not read taken as `expired` (its `SUB`s are local, so it has no link to lose) |
+| `subscribe.22` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/reader.ts`) | the same bites: a reader told `expired` reads on, or its caller is not told |
 | `raft-snapshot.1` | 2.10 | G2 | kernel (`snap.rs`) | `snapshot-equal`: a cut at an index not yet applied |
 | `raft-snapshot.4` | 2.10 | G2 | kernel (`snap.rs`); io (`snapfile.rs`) | `trim-safe` under the power-cut sweep |
 | `raft-snapshot.5` | 2.10 | G2 | kernel (`snap.rs`) | `trim-safe` |
@@ -718,6 +718,8 @@ The twelve gates of the project's instructions run as before, on every change. S
 | G17 | The slice's end: stand-ins at 0, T4, the map, the simplify review, the pins on the laptop, every earlier pin again | BUILD 3.2's "a slice is done" | pages | all |
 
 G0 is done (2026-12-21): SHAPES holds section 3's bytes as slice 2's draft (calls, tape kinds, kind 23's forms and health rows left to their steps, as 3.6 says); 7.1 item 6 finds SHAPES not yet fixed, so no card; section 4's table holds all 142 records, two with no step (`subscribe.21`, `.22`), which GC takes since G0's review; and the pages 7.4 names are edited, CLAUDE.md's layout row since (2026-12-22), but SHELL 7.2, which already points here.
+
+GC is built (2026-12-22): `subscribe.21` and `.22` are marked in `client/src/select.ts`, `server/derive/derive.ts` (`.21`) and `server/derive/reader.ts` (`.22`), each site with a named test that turns red with its id off, and both bites list them (59 of 59 and 16 of 16 ids red). No rule failed to hold, so no behaviour changed. One limit stays, the owner's (client DESIGN 7.3 item 5): a `connect()` handle whose subscription ends `expired` is told by one fault line only, and its `closed` stays unsettled. The ledger's `sites` and `tests` are empty on every record, and these two are left the same way.
 
 About 23,000 lines in all *(a guess; BUILD 3.5 guessed 4 to 8 weeks)*. G2 and G3 need no change to members, and G4 needs no snapshot, so G2 to G3 and G4 can run side by side; G7 can run beside G5 and G6, and G13 beside G9 to G12.
 
