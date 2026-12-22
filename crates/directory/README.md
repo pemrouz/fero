@@ -93,22 +93,30 @@ writes it into the caller's buffer.
 
 `tests/speed.rs` is the timed reading, ignored in the suite
 (`cargo test --release -p directory --test speed -- --ignored --nocapture`):
-200 links in 50 projects of 4, each name at 4 addresses. Its numbers on
-the cloud box at `e5239760`, the median of 3 runs *(measured, provisional:
-a shared box, whose runs move by up to twice)*:
+200 links in 50 projects of 4, each name at 4 addresses. Each case is run
+until the table takes no more room, then timed, and after each timed run
+`wire` alone reads the same messages: the box is shared and its speed
+swings, so compare the time of an input over the time of a read, not the
+nanoseconds. Its numbers on the cloud box at `2b1af967`, the median of 30
+runs of the whole test, each the median of 5 *(measured, provisional)*:
 
-| Case | 1,000 entries | 100,000 entries |
-|---|---|---|
-| fill, from empty | 3.6 million a second | 3.9 million a second |
-| announce again | 78 ns | 157 ns |
-| take over | 79 ns | 112 ns |
-| withdraw, announce | 69 ns | 141 ns |
-| lookup, 4 found | 78 ns | 203 ns |
-| lookup, none | 63 ns | 110 ns |
-| lookup machines, 4 | 97 ns | 143 ns |
-| ping | 10 ns | 14 ns |
-| beat, 200 links | 269 ns | 388 ns |
-| leave, return (each input) | 77 ns | 226 ns |
+| Case | 1,000 entries | over a read | 100,000 entries | over a read |
+|---|---|---|---|---|
+| fill, from empty | 194 ns | 4.44 | 228 ns | 4.42 |
+| announce again | 96 ns | 2.23 | 141 ns | 2.79 |
+| take over | 102 ns | 2.22 | 135 ns | 2.50 |
+| withdraw, announce | 91 ns | 2.59 | 140 ns | 3.66 |
+| lookup, 4 found | 105 ns | 3.74 | 176 ns | 5.05 |
+| lookup, none | 70 ns | 2.87 | 87 ns | 3.05 |
+| lookup machines, 4 | 107 ns | 6.49 | 99 ns | 6.62 |
+| ping | 12 ns | 1.23 | 10 ns | 1.17 |
+| beat, 200 links (read: one ping) | 337 ns | 34.6 | 345 ns | 35.7 |
+| leave, return (each input) | 101 ns | 2.26 | 196 ns | 3.83 |
+
+Tried and not kept, each measured against the table without it, run in
+turn: a machine's fields in a list of their own (fill 6 to 11 % faster at
+100,000 entries, a lookup of machines 7 % slower), and a stored hash of an
+address compared before its text (fill 7 to 16 % slower).
 
 Heap calls, counted by a counting allocator outside the workspace (which
 forbids the `unsafe` one needs; the kernel's DESIGN 7.3 item 12) over the
