@@ -69,8 +69,6 @@ export const NOT_NOW_MS = 50
  */
 export const QUEUE_MOST = 512
 export const QUEUE_BYTES = 2 ** 26
-/** Where the fault printer says an assignment's `set(fn)` ended refused (`fault.1`). */
-export const ASSIGNED = 'an assignment\'s set(fn)'
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -567,7 +565,8 @@ export class Client {
         return w instanceof FeroError ? w : null
       },
       over: () => { this.#setFns-- },
-    }, handle, assign ? (e) => { this.#net.print(ASSIGNED, e) } : null)
+      print: (where, e) => { this.#net.print(where, e) },
+    }, handle, assign)
     return handle
   }
 

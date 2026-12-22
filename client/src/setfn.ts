@@ -20,6 +20,11 @@ import { isLens } from './lens.ts'
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */
 export const TRIES = 8
 
+/** Where the fault printer says an assignment's `set(fn)` ended refused (`fault.1`). */
+export const ASSIGNED = 'an assignment\'s set(fn)'
+/** Where it says a promise an async `fn` gave was rejected (`fault.1`). */
+export const ASYNC = 'set(fn)\'s async fn'
+
 /** What `set(fn)` asks of its client. */
 export interface SetFnHost {
   /**
@@ -37,6 +42,8 @@ export interface SetFnHost {
   write(value: unknown, cond: unknown, told: (ok: boolean, value: unknown) => void): FeroError | null
   /** The `set(fn)` has ended. */
   over(): void
+  /** What no one will read, as one line of the fault printer: where, and what was thrown. */
+  print(where: string, e: unknown): void
 }
 
 /**
@@ -65,11 +72,11 @@ const currentOf = (e: FeroError): Parts | null => {
 
 /**
  * Runs one `set(fn)` of `key` to its end on `handle`: its tries, each a read, a call of `fn` and
- * a write. `field`: the key names a field of its row. `said`, for an assignment's, whose handle
- * no one reads: takes what ends it refused, a throw from `fn` among them.
+ * a write. `field`: the key names a field of its row. `assigned`: an assignment made it, so no
+ * one reads its handle, and what ends it refused, a throw from `fn` among them, is printed.
  */
 export const runSetFn = (resource: string, key: readonly string[], field: boolean, fn: (now: unknown) => unknown,
-  host: SetFnHost, handle: Handle<unknown>, said: ((e: unknown) => void) | null = null): void => {
+  host: SetFnHost, handle: Handle<unknown>, assigned = false): void => {
   // Off, the first conflict gives up.
   const most = rule('write-surface.7', () => TRIES, 1)
   // A field is guarded by its own absence; off, by its row's version, as a row is.
@@ -81,7 +88,7 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     handle.end(ok, value)
     // An assignment's set(fn) has no reader: its fn's throw, or the refusal that ends it, is one
     // line of the fault printer (`fault.1`). Off, it is lost.
-    if (!ok && said !== null) rule('fault.1', () => { said(value) })
+    if (!ok && assigned) rule('fault.1', () => { host.print(ASSIGNED, value) })
   }
   const readNow = (): void => {
     if (handle.settled) return
@@ -121,6 +128,14 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
     }
     if (typeof value === 'function' && !isLens(value)) {
       end(false, refused('bad-arg', resource, { key, detail: 'set(fn) whose fn gave a function', hint: 'Give back the new value from fn, or undefined to write nothing.' }))
+      return
+    }
+    // An async fn gives a promise, which is no value: refused as the codec would refuse it,
+    // with a hint that names it. No one reads the promise, so a rejection of it is printed,
+    // never left unhandled to stop the process (`fault.1`; off, it is left so).
+    if (value instanceof Promise) {
+      rule('fault.1', () => { value.then(undefined, (e: unknown) => { host.print(ASYNC, e) }) })
+      end(false, refused('unencodable', resource, { key, detail: 'set(fn) whose fn gave a promise', hint: 'Give back the new value itself, not a promise: fn cannot be async.' }))
       return
     }
     const cond = byField || row === undefined ? { absent: true } : { version: row.version }
