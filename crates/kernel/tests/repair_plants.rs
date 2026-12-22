@@ -15,14 +15,17 @@
 //! 1. boot takes no unsure mark: `an_unsure_copy_neither_votes_nor_stands`
 //!    and two more unsure rows, and the drawn
 //!    `no_drawn_run_lets_a_marked_copy_vote_or_stand` (a copy that lost a
-//!    committed entry at boot's cut votes for a leader without it);
+//!    committed entry at boot's cut stands, or votes, for a leader without
+//!    it);
 //! 2. an answer kept whatever its term: `an_answer_of_another_term_is_dropped`,
 //!    `a_late_answer_of_an_old_history_is_not_kept`, `each_reason_is_counted`;
-//! 3. a marked leader that never hands over:
-//!    `a_leader_that_marks_a_batch_hands_over_to_the_highest_match`,
-//!    `a_leader_still_leading_hands_over_again_to_another`,
-//!    `each_reason_is_counted`, and the drawn rows, where no marked leader
-//!    is handed over;
+//!    the drawn world never brings an answer of another term, which needs
+//!    the same index to go bad twice across a replacement;
+//! 3. a marked leader that never hands over: four hand-over rows,
+//!    `each_reason_is_counted`, and the drawn
+//!    `every_drawn_run_ends_repaired_but_at_the_edge` (a leader's own new
+//!    batch goes bad before it is sent, and the group never commits again,
+//!    the model's F3);
 //! 4. a peer that answers only below its commit, as with the seam off:
 //!    `a_peer_answers_on_its_entrys_term_before_its_commit_covers_it`, and
 //!    the drawn `every_drawn_run_ends_repaired_but_at_the_edge` (two copies
@@ -30,16 +33,18 @@
 //!    never answers, the model's F4);
 //! 5. a repair row's flush not tied to its mark (any flush of a kept mark
 //!    at that index clears it): `the_mark_clears_only_at_its_own_rows_flush`;
-//! 6. an ask sent once and never again: nine rows, `an_ask_goes_again_each_election_ms`
-//!    and the drawn `every_drawn_run_ends_repaired_but_at_the_edge` among
-//!    them; and a leader's append that leaves the mark of the entry it
-//!    replaced: `a_leaders_append_that_replaces_a_marked_entry_drops_its_mark`,
-//!    `a_flush_after_the_entry_was_replaced_changes_nothing`;
+//! 6. an ask sent once and never again: nine rows,
+//!    `an_ask_goes_again_each_election_ms` and the drawn
+//!    `every_drawn_run_ends_repaired_but_at_the_edge` among them; and a
+//!    leader's append that leaves the mark of the entry it replaced:
+//!    `a_leaders_append_that_replaces_a_marked_entry_drops_its_mark`,
+//!    `a_flush_after_the_entry_was_replaced_changes_nothing` and the drawn
+//!    `every_drawn_run_ends_repaired_but_at_the_edge`;
 //! 7. the builder's own, an append's cut that keeps a mark at its first
-//!    index (`<=` for `<`): `a_flush_after_the_entry_was_replaced_changes_nothing`;
+//!    index (`<=` for `<`): `a_flush_after_the_entry_was_replaced_changes_nothing`
+//!    and the drawn `every_drawn_run_ends_repaired_but_at_the_edge`;
 //! 8. the builder's own, a hand-over to the voter with the lowest match:
-//!    `a_leader_that_marks_a_batch_hands_over_to_the_highest_match`,
-//!    `a_leader_still_leading_hands_over_again_to_another`.
+//!    three hand-over rows.
 
 #![cfg(feature = "switch")]
 

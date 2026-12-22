@@ -5,9 +5,11 @@
 //! `REPAIRED` goes through `wire`'s writer and reader, and each batch is a
 //! real one, sealed by `wire::batch`.
 //!
-//! The faults, each drawn: a flushed batch goes bad on one copy (only
-//! while another copy holds it good, so a batch is never lost to the
-//! faults alone, HEAL 2.12's world), found by a read-back, by a leader
+//! The faults, each drawn: a flushed batch goes bad on one copy, only
+//! while another copy holds it good or no other copy holds it at all and
+//! it is not committed (so a committed batch is never lost to the faults
+//! alone, HEAL 2.12's world, and a leader's own new batch may go bad
+//! before it is sent), found by a read-back, by a leader
 //! reading it to send, by a peer reading it to answer, by the apply or at
 //! boot; a crash, which loses what no flush covered; a message lost,
 //! late, doubled or garbled; a leader change, by an election or by a
@@ -29,11 +31,13 @@
 //!    vote or a pre-vote and never stands;
 //! 4. `Cleared`: a mark goes only once the copy's disk holds a good batch
 //!    of its index and term, or once its entry there was replaced;
-//! 5. `Stuck`: at the calm part's end, unless the group is at the edge
-//!    (the voters holding no mark and not unsure are too few for a
-//!    majority, and a voter holds a mark no copy holds good, or is unsure:
-//!    HEAL 2.12, "The edge"), a voter leads, the calm part's writes are
-//!    committed and no copy holds a mark or the unsure mark.
+//! 5. `Stuck`: at the calm part's end, a voter leads, the calm part's
+//!    writes are committed and no copy holds a mark or the unsure mark;
+//!    unless the voters holding no mark and not unsure are too few for a
+//!    majority and either a voter holds a mark no copy holds good (the
+//!    edge, HEAL 2.12 and 7.3 item 16) or, with no leader, a voter is
+//!    unsure (the repair model's F7: only a leader could make it sure, 7.3
+//!    item 18).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
@@ -91,9 +95,12 @@ pub struct Reach {
     pub cleared: u64,
     /// Crashes that lost a repair row before its flush.
     pub lost_keeps: u64,
-    /// Runs that ended repaired, and runs that ended at the edge.
+    /// Runs that ended repaired; runs that ended at the edge (item 16);
+    /// and runs that ended with too few voters sure and no leader to make
+    /// them sure (the model's F7, item 18).
     pub calm: u64,
     pub edge: u64,
+    pub edge_unsure: u64,
 }
 
 impl Reach {
@@ -112,6 +119,7 @@ impl Reach {
         self.lost_keeps += o.lost_keeps;
         self.calm += o.calm;
         self.edge += o.edge;
+        self.edge_unsure += o.edge_unsure;
     }
 }
 
@@ -722,11 +730,12 @@ impl World {
             self.below(n) + 1
         };
         let e = at(&self.cc(id).disk, i).unwrap();
-        let good_elsewhere = self
-            .copies
-            .iter()
-            .any(|o| o.id != id && at(&o.disk, i).is_some_and(|x| x.term == e.term && x.id == e.id && !x.bad));
-        if e.bad || !good_elsewhere {
+        let same = |x: Entry| x.term == e.term && x.id == e.id;
+        let others = || self.copies.iter().filter(|o| o.id != id).filter_map(|o| at(&o.log, i).or(at(&o.disk, i)));
+        let good_elsewhere =
+            self.copies.iter().any(|o| o.id != id && at(&o.disk, i).is_some_and(|x| same(x) && !x.bad));
+        let alone = !others().any(same) && !self.ghost.get(slot(i)).is_some_and(|&g| g == (e.term, e.id));
+        if e.bad || !(good_elsewhere || alone) {
             return;
         }
         self.faults[0] += 1;
@@ -1016,15 +1025,19 @@ impl World {
                 .filter(|&&v| self.cc(v).repair.marks().next().is_none() && !self.cc(v).repair.unsure())
                 .collect::<Vec<_>>(),
         );
-        let hopeless = VOTERS.iter().any(|&v| {
-            let c = self.cc(v);
-            c.repair.unsure()
-                || c.repair.marks().any(|m| {
-                    !self.copies.iter().any(|o| at(&o.disk, m.index).is_some_and(|e| e.term == m.term && !e.bad))
-                })
+        let lost_mark = VOTERS.iter().any(|&v| {
+            self.cc(v)
+                .repair
+                .marks()
+                .any(|m| !self.copies.iter().any(|o| at(&o.disk, m.index).is_some_and(|e| e.term == m.term && !e.bad)))
         });
-        if free < MAJORITY && hopeless {
+        let unsure = VOTERS.iter().any(|&v| self.cc(v).repair.unsure());
+        if free < MAJORITY && lost_mark {
             self.reach.edge += 1;
+            return;
+        }
+        if free < MAJORITY && unsure && self.leader().is_none() {
+            self.reach.edge_unsure += 1;
             return;
         }
         let Some(l) = self.leader() else {
