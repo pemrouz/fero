@@ -118,14 +118,15 @@ fn a_life_the_heal_starts_gets_its_turn() {
 /// each life's Node drives its own Raft over the world's disk and a turn
 /// takes until a take ends without kind 13; gains are the terms a copy was
 /// seen leading in. Made again when a member link's lost message began to
-/// go again (spec/SHELL.md 5.1, "Finishing H4c"); `solo`, with no member
-/// link, kept its line.
+/// go again (spec/SHELL.md 5.1, "Finishing H4c"), and when a relay began to
+/// end at its leader's link down (server/DESIGN.md 2.5); `solo`, with no
+/// member link, kept its line both times.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 9315 4e361c36641eefc4 heal 12 crashes 5 cuts 4 lost 399 gains 12"),
+        (FullConfig::BASE, false, "base 1 8632 4e2716e515e8a1b6 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
         (FullConfig::SOLO, false, "solo 1 854 40aa5a5b33e0b4c0 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
-        (FullConfig::BASE, true, "base 1 9529 0ad7a31376b2c1b3 heal 12 crashes 5 cuts 4 lost 399 gains 12"),
+        (FullConfig::BASE, true, "base 1 8869 8c21be64c14a1332 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);

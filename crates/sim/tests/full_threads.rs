@@ -57,9 +57,9 @@ fn each_setting_gives_its_own_trace_whatever_ran_before() {
 #[test]
 fn the_first_seeds_keep_their_recorded_lines_a_thread_a_group() {
     let want = [
-        (FullConfig::BASE, false, "base 1 22436 d0f18b7ddd559ef9 heal 27 crashes 6 cuts 6 lost 733 gains 13"),
+        (FullConfig::BASE, false, "base 1 20193 c032b828d9c5adca heal 19 crashes 8 cuts 8 lost 663 gains 20"),
         (FullConfig::SOLO, false, "solo 1 1959 cb0f60a06d44a202 heal 27 crashes 9 cuts 0 lost 73 gains 12"),
-        (FullConfig::BASE, true, "base 1 20314 146dc4d9fde8a9f0 heal 31 crashes 12 cuts 8 lost 734 gains 22"),
+        (FullConfig::BASE, true, "base 1 18829 bf590aebe95a79b2 heal 16 crashes 6 cuts 11 lost 781 gains 21"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg, Setting::Group);

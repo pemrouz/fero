@@ -25,9 +25,14 @@ const PLANTS: [(&str, &str, &str); 9] = [
     // The kernel's site: a leader's answers go before their commit. Under
     // `Inside` (since H4c's switch) a write told `done` and then lost
     // leaves its stream a gap no later write fills: each copy after it is
-    // told `gap`, and the client's next is still open at the heal's last
-    // calm tick, before `finish` would read the lost write.
-    ("writer-judging.10", "node-asks", "with no answer after"),
+    // told `gap`, and the client's write is still open at the heal's last
+    // calm tick, before `finish` would read the lost write. The heal's one
+    // check says so in two ways: an ask open in a Node (`node-asks`), or
+    // none open and a write not ended (`finish`). It was the first while a
+    // copy could wait in a relay whose leader's link had gone, and is the
+    // second since such a copy ends with its link (spec/SHELL.md 5.1,
+    // "`writer-judging.10`'s row under `Inside`").
+    ("writer-judging.10", "finish", "not settled after"),
 ];
 
 /// The first seed of `cfg` a plant of `id` turns red, and its text.
