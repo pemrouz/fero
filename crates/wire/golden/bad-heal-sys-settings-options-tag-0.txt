@@ -1,0 +1,9 @@
+= {"form":"journal-row","shape":"system","refused":"BadTag"}
+07                        # SHAPES 5.2 field 1 length: varint, 7 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+80                        # SHAPES 8 body code: u8, 128 (11.11)
+01                        # SHAPES 8 code 128 settings version: varint, 1
+00                        # SHAPES 4 a value: tag 0, which names none
+00                        # SHAPES 8 code 128 allowed code hashes: a varint count, 0
+00                        # SHAPES 8 code 128 write gate: u8, 0 (open)

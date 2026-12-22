@@ -62,7 +62,10 @@
 //!   incarnation in their head, and the new bits of `APPENDED` and
 //!   `TIMEOUT-NOW`;
 //! - `link_heal`: slice 2's link verbs (SHAPES 7.3), the soft directory's
-//!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`.
+//!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`;
+//! - `system`: slice 2's system records (SHAPES 8), one record read alone
+//!   and each body written, and the `ASK` of kind 6 that carries a group
+//!   record to the home group.
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -103,6 +106,7 @@ pub mod raft_heal;
 pub mod record;
 pub mod rows;
 pub mod slot;
+pub mod system;
 pub mod tape;
 pub mod text;
 pub mod value;
@@ -299,6 +303,15 @@ pub enum Refused {
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters
     /// or learners, or a peer among both (SHAPES 7.4 `SNAPSHOT`, 9 field
-    /// 5); a `HINT`'s groups (7.3).
+    /// 5); a `HINT`'s groups (7.3); a group record's voters, learners or
+    /// placement, the members record's members, a recover's kept copies or
+    /// a placement record's peers (8).
     BadList,
+    /// Slice 2's: a group record whose fields do not fit its kind (SHAPES
+    /// 8, "The group record's kinds"): a founding with no voter, an empty
+    /// placement or an `at` that is not 0; a first placement with anything
+    /// but its placement, or an empty one; an update with no voter, no
+    /// leader hint, an empty placement, a preferred member or an `at` of 0;
+    /// a lead hint with anything but a preferred member, or none.
+    BadGroup,
 }

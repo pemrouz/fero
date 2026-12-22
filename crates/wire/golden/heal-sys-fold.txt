@@ -1,0 +1,7 @@
+= {"form":"journal-row","shape":"system","code":"4","body":{"schedule":"4","fold":"300"},"tail":""}
+06                        # SHAPES 5.2 field 1 length: varint, 6 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+04                        # SHAPES 8 body code: u8, 4 (11.11)
+04                        # SHAPES 8 code 4: data's schedule version, varint, 4
+ac 02                     # SHAPES 8 code 4: fero's fold version, varint, 300

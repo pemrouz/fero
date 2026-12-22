@@ -28,6 +28,7 @@ use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::raft::{self, Raft};
 use wire::raft_heal::{self, Leave, Message, Peers, Quiet, Snapshot, Verb};
 use wire::rows::{put_any_row, Body, Change};
+use wire::system::{self, Gate, GroupKind, GroupRead, GroupRecord};
 use wire::tape::Group;
 use wire::{Reader, Refused};
 
@@ -135,6 +136,88 @@ const CASES: &[&str] = &[
     "bad-heal-link-withdraw-empty",
     "bad-heal-link-withdraw-kind-0",
     "bad-heal-link-withdraw-machine-trailing",
+    "heal-sys-fold",
+    "heal-sys-group-first-placement",
+    "heal-sys-group-founding",
+    "heal-sys-group-lead-hint",
+    "heal-sys-group-tail",
+    "heal-sys-group-update",
+    "heal-sys-members",
+    "heal-sys-members-none",
+    "heal-sys-placement",
+    "heal-sys-recover",
+    "heal-sys-settings-open",
+    "heal-sys-settings-read-only",
+    "heal-sys-settings-taken",
+    "heal-sys-skipped-130",
+    "heal-sys-skipped-255",
+    "heal-sys-slot-table-home",
+    "heal-sys-slot-table-one-group",
+    "heal-sys-slot-table-three",
+    "heal-sys-slot-table-two",
+    "heal-sys-version",
+    "heal-sys-version-taken",
+    "bad-heal-sys-body-past",
+    "bad-heal-sys-change-type-3",
+    "bad-heal-sys-code-0",
+    "bad-heal-sys-code-127",
+    "bad-heal-sys-code-7",
+    "bad-heal-sys-group-first-placement-at",
+    "bad-heal-sys-group-first-placement-empty",
+    "bad-heal-sys-group-first-placement-voter",
+    "bad-heal-sys-group-founding-at",
+    "bad-heal-sys-group-founding-no-placement",
+    "bad-heal-sys-group-founding-no-voter",
+    "bad-heal-sys-group-kind-0",
+    "bad-heal-sys-group-kind-5",
+    "bad-heal-sys-group-lead-hint-none",
+    "bad-heal-sys-group-lead-hint-placement",
+    "bad-heal-sys-group-lead-hint-voter",
+    "bad-heal-sys-group-placement-twice",
+    "bad-heal-sys-group-update-at-0",
+    "bad-heal-sys-group-update-no-leader",
+    "bad-heal-sys-group-update-no-placement",
+    "bad-heal-sys-group-update-no-voter",
+    "bad-heal-sys-group-update-preferred",
+    "bad-heal-sys-group-voter-learner",
+    "bad-heal-sys-group-voters-order",
+    "bad-heal-sys-kind-at",
+    "bad-heal-sys-kind-data",
+    "bad-heal-sys-kind-insert",
+    "bad-heal-sys-length-past",
+    "bad-heal-sys-members-order",
+    "bad-heal-sys-members-state-2",
+    "bad-heal-sys-members-twice",
+    "bad-heal-sys-placement-empty",
+    "bad-heal-sys-placement-twice",
+    "bad-heal-sys-recover-order",
+    "bad-heal-sys-seq",
+    "bad-heal-sys-settings-gate-2",
+    "bad-heal-sys-settings-options-tag-0",
+    "bad-heal-sys-slot-table-empty-run",
+    "bad-heal-sys-slot-table-gap",
+    "bad-heal-sys-slot-table-lone-home",
+    "bad-heal-sys-slot-table-past",
+    "bad-heal-sys-slot-table-short",
+    "bad-heal-sys-slot-table-touching",
+    "bad-heal-sys-slot-table-version",
+    "bad-heal-sys-trailing",
+    "heal-ask-system",
+    "heal-ask-system-founding",
+    "bad-heal-ask-system-before",
+    "bad-heal-ask-system-call-id",
+    "bad-heal-ask-system-check",
+    "bad-heal-ask-system-code-1",
+    "bad-heal-ask-system-copy",
+    "bad-heal-ask-system-count-0",
+    "bad-heal-ask-system-group",
+    "bad-heal-ask-system-item-data",
+    "bad-heal-ask-system-kind-5",
+    "bad-heal-ask-system-number",
+    "bad-heal-ask-system-stage-1",
+    "bad-heal-ask-system-stage-3",
+    "bad-heal-ask-system-stream",
+    "bad-heal-ask-system-trailing",
 ];
 
 fn group(g: &Group) -> String {
@@ -403,6 +486,162 @@ fn link(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> 
     Ok((format!("{{\"form\":\"raft\",\"shape\":\"link\",\"verb\":\"{name}\"{own}}}"), out))
 }
 
+fn group_kind(k: GroupKind) -> &'static str {
+    match k {
+        GroupKind::Founding => "founding",
+        GroupKind::FirstPlacement => "first-placement",
+        GroupKind::Update => "update",
+        GroupKind::LeadHint => "lead-hint",
+    }
+}
+
+/// A group record's meaning, and its lists to write it again.
+fn group_json(g: &GroupRead<'_>) -> (String, [Vec<u64>; 3]) {
+    let lists = [g.voters.iter().collect(), g.learners.iter().collect(), g.placement.iter().collect::<Vec<u64>>()];
+    let ids = |l: &Vec<u64>| list(l.iter().map(num));
+    let line = format!(
+        "{{\"group\":{},\"incarnation\":{},\"voters\":{},\"learners\":{},\"leader\":{},\"placement\":{},\"preferred\":{},\"kind\":\"{}\",\"at\":{}}}",
+        num(g.group),
+        num(g.incarnation),
+        ids(&lists[0]),
+        ids(&lists[1]),
+        num(g.leader),
+        ids(&lists[2]),
+        num(g.preferred),
+        group_kind(g.kind),
+        num(g.at)
+    );
+    (line, lists)
+}
+
+fn group_record<'a>(g: &GroupRead<'_>, lists: &'a [Vec<u64>; 3]) -> GroupRecord<'a> {
+    GroupRecord {
+        group: g.group,
+        incarnation: g.incarnation,
+        voters: &lists[0],
+        learners: &lists[1],
+        leader: g.leader,
+        placement: &lists[2],
+        preferred: g.preferred,
+        kind: g.kind,
+        at: g.at,
+    }
+}
+
+/// A system record: its meaning line and its bytes again, its body written
+/// from its items.
+fn system_line(x: &system::System<'_>) -> (String, Vec<u8>) {
+    let mut body = Vec::new();
+    let (code, own) = match x.body {
+        system::Body::SlotTable(runs) => {
+            let rs: Vec<_> = runs.iter().collect();
+            system::put_slot_table(&mut body, &rs);
+            let runs =
+                list(rs.iter().map(|r| {
+                    format!("{{\"first\":{},\"len\":{},\"group\":{}}}", num(r.first), num(r.len), num(r.group))
+                }));
+            (system::code::SLOT_TABLE, format!("{{\"runs\":{runs}}}"))
+        }
+        system::Body::Group(g) => {
+            let (line, lists) = group_json(&g);
+            system::put_group(&mut body, &group_record(&g, &lists));
+            (system::code::GROUP, line)
+        }
+        system::Body::Version(v) => {
+            system::put_version(&mut body, v);
+            (system::code::VERSION, format!("{{\"version\":{}}}", num(v)))
+        }
+        system::Body::Fold { schedule, fold } => {
+            system::put_fold(&mut body, schedule, fold);
+            (system::code::FOLD, format!("{{\"schedule\":{},\"fold\":{}}}", num(schedule), num(fold)))
+        }
+        system::Body::Members(ms) => {
+            let ms: Vec<_> = ms.iter().collect();
+            system::put_members(&mut body, &ms);
+            let members = list(ms.iter().map(|m| {
+                format!(
+                    "{{\"peer\":{},\"name\":{},\"disk\":{},\"address\":{},\"gone\":{}}}",
+                    num(m.peer),
+                    hex(&m.name),
+                    hex(&m.disk),
+                    text(m.address),
+                    m.gone
+                )
+            }));
+            (system::code::MEMBERS, format!("{{\"members\":{members}}}"))
+        }
+        system::Body::VersionTaken(v) => {
+            system::put_version_taken(&mut body, v);
+            (system::code::VERSION_TAKEN, format!("{{\"version\":{}}}", num(v)))
+        }
+        system::Body::Settings(st) => {
+            system::put_settings(&mut body, &st);
+            let gate = match st.gate {
+                Gate::Open => "[\"open\"]".to_string(),
+                Gate::ReadOnly(why) => format!("[\"read-only\",{}]", text(why)),
+            };
+            let own = format!(
+                "{{\"version\":{},\"options\":{},\"hashes\":{},\"gate\":{gate}}}",
+                num(st.version),
+                hex(st.options),
+                list(st.hashes.chunks(16).map(hex))
+            );
+            (system::code::SETTINGS, own)
+        }
+        system::Body::SettingsTaken(v) => {
+            system::put_settings_taken(&mut body, v);
+            (system::code::SETTINGS_TAKEN, format!("{{\"version\":{}}}", num(v)))
+        }
+        system::Body::Recover(rc) => {
+            let kept: Vec<u64> = rc.kept.iter().collect();
+            system::put_recover(&mut body, rc.group, rc.incarnation, &kept);
+            let own = format!(
+                "{{\"group\":{},\"incarnation\":{},\"kept\":{}}}",
+                num(rc.group),
+                num(rc.incarnation),
+                list(kept.iter().map(num))
+            );
+            (system::code::RECOVER, own)
+        }
+        system::Body::Placement(p) => {
+            let ps: Vec<u64> = p.iter().collect();
+            system::put_placement(&mut body, &ps);
+            (system::code::PLACEMENT, format!("{{\"placement\":{}}}", list(ps.iter().map(num))))
+        }
+        system::Body::Skipped { code, bytes } => {
+            body.push(code);
+            body.extend_from_slice(bytes);
+            (code, format!("{{\"bytes\":{}}}", hex(bytes)))
+        }
+    };
+    let mut out = Vec::new();
+    system::put_record(&mut out, &body, x.tail);
+    let line = format!(
+        "{{\"form\":\"journal-row\",\"shape\":\"system\",\"code\":{},\"body\":{own},\"tail\":{}}}",
+        num(code),
+        hex(x.tail)
+    );
+    (line, out)
+}
+
+/// An `ASK` of kind 6: its meaning line and its bytes again.
+fn ask_system(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
+    if verb != wire::frame::ASK {
+        return Err(Refused::BadVerb);
+    }
+    let a = system::system_ask(flags, body)?;
+    let (g, lists) = group_json(&a.group);
+    let mut out = Vec::new();
+    system::put_system_ask(&mut out, a.ask, &a.resource, a.time_left, &group_record(&a.group, &lists))?;
+    let line = format!(
+        "{{\"form\":\"raft\",\"shape\":\"ask-system\",\"ask\":{},\"resource\":{},\"time_left\":{},\"group\":{g}}}",
+        num(a.ask),
+        hex(&a.resource),
+        num(a.time_left)
+    );
+    Ok((line, out))
+}
+
 /// A file's bytes read as `shape`: its meaning line and its bytes written
 /// again from what the read gave, or the refusal's name. A refused read
 /// must leave the reader where it was.
@@ -412,12 +651,14 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
         "row" => r.any_journal_row().map(|x| row(&x)).map_err(|e| format!("{e:?}")),
         // A message's reader takes its body, not a reader: so the test's
         // own reader moves past it only once it reads.
-        "raft" | "said" | "link" => {
+        "system" => r.system_record().map(|x| system_line(&x)).map_err(|e| format!("{e:?}")),
+        "raft" | "said" | "link" | "ask-system" => {
             let mut w = r;
             let got = message(&mut w)
                 .and_then(|(v, f, b)| match shape {
                     "raft" => heal_raft(v, f, b),
                     "said" => said(v, f, b),
+                    "ask-system" => ask_system(v, f, b),
                     _ => link(v, f, b),
                 })
                 .map_err(|e| format!("{e:?}"));
@@ -451,8 +692,8 @@ fn shape_of(line: &str) -> (&str, &str, Option<&str>) {
 /// alone, by its shape.
 fn form_for(shape: &str) -> &'static str {
     match shape {
-        "row" => "journal-row",
-        "raft" | "said" | "link" => "raft",
+        "row" | "system" => "journal-row",
+        "raft" | "said" | "link" | "ask-system" => "raft",
         _ => "",
     }
 }
