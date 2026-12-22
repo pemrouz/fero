@@ -804,8 +804,8 @@ fn snapshot_line(x: &snapshot::Read<'_>) -> (String, Vec<u8>) {
     (line, out)
 }
 
-/// A group segment: its meaning line and its bytes again, the index made
-/// by the writer's own replay.
+/// A group segment: its meaning line and its bytes again, each row's bytes
+/// copied as they are and the index made by the writer's own replay.
 fn groupseg_line(x: &groupseg::Segment<'_>) -> (String, Vec<u8>) {
     let head = 36 + 18;
     let mut r = Reader::new(x.rows);
@@ -814,12 +814,12 @@ fn groupseg_line(x: &groupseg::Segment<'_>) -> (String, Vec<u8>) {
     while !r.is_done() {
         let at = r;
         let place = head + x.rows.len() - r.rest().len();
-        let row = r.any_journal_row().unwrap();
-        rows.push((row.chain, row.any_body().unwrap()));
+        r.any_journal_row().unwrap();
+        rows.push(r.since(at));
         lines.push(format!("{{\"place\":{},\"row\":{}}}", num(place), hex(r.since(at))));
     }
     let mut out = Vec::new();
-    groupseg::put_segment(&mut out, &x.header, &x.group, x.first, &rows).unwrap();
+    groupseg::put_segment(&mut out, &x.header, &x.group, x.first, rows).unwrap();
     let line = format!(
         "{{\"form\":\"journal\",\"shape\":\"groupseg\",\"header\":{{\"epoch\":{},\"member\":{}}},\"group\":{},\"first\":{},\"rows\":{},\"index\":{}}}",
         num(x.header.epoch),

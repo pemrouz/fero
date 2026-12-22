@@ -105,27 +105,37 @@ fn snapshot_write_and_read() {
 
 const GROUP: Group = Group { resource: [1; 16], group: 1 };
 
-/// A segment's rows: its hard state, then `ROWS` entries of a 200-byte
-/// batch each.
-fn segment_rows(batch: &[u8]) -> Vec<(u64, Body<'_>)> {
-    let mut rows = vec![(10, Body::HardState { term: 3, vote: 2, commit: 4 })];
-    rows.extend((0..ROWS).map(|i| (11 + i, Body::Entry(Entry { index: 5 + i, term: 3, batch: Some(batch) }))));
-    rows
+/// A segment's rows, as the journal holds them: its hard state, then
+/// `ROWS` entries of a 200-byte batch each, each row's bytes apart.
+fn segment_rows(batch: &[u8]) -> (Vec<u8>, Vec<(usize, usize)>) {
+    let mut bytes = Vec::new();
+    let mut spans = Vec::new();
+    let mut put = |chain, body: &Body<'_>| {
+        let from = bytes.len();
+        put_any_row(&mut bytes, chain, &GROUP, body);
+        spans.push((from, bytes.len()));
+    };
+    put(10, &Body::HardState { term: 3, vote: 2, commit: 4 });
+    for i in 0..ROWS {
+        put(11 + i, &Body::Entry(Entry { index: 5 + i, term: 3, batch: Some(batch) }));
+    }
+    (bytes, spans)
 }
 
 #[test]
 #[ignore = "a timed reading, run alone"]
 fn group_segment_write_and_read() {
     let batch = vec![0xab; 200];
-    let rows = segment_rows(&batch);
+    let (bytes, spans) = segment_rows(&batch);
+    let rows: Vec<&[u8]> = spans.iter().map(|&(a, b)| &bytes[a..b]).collect();
     let header = Header { epoch: 1, member: [9; 16] };
     let mut out = Vec::new();
-    groupseg::put_segment(&mut out, &header, &GROUP, 5, &rows).unwrap();
+    groupseg::put_segment(&mut out, &header, &GROUP, 5, rows.iter().copied()).unwrap();
     let size = out.len() as u64;
     let mut out = Vec::with_capacity(out.len());
     let write = median(|| {
         out.clear();
-        groupseg::put_segment(&mut out, &header, &GROUP, 5, &rows).unwrap();
+        groupseg::put_segment(&mut out, &header, &GROUP, 5, rows.iter().copied()).unwrap();
     });
     print("group segment write", ROWS, size, write);
     let read = median(|| {

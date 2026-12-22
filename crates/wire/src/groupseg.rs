@@ -27,11 +27,11 @@
 
 use alloc::vec::Vec;
 
-use crate::crc::crc32;
+use crate::crc::{crc32, update};
 use crate::file::{self, put_header, Header};
 use crate::journal::{self, kind, Row};
 use crate::num::{len64, put_u32, put_u64};
-use crate::rows::{put_any_row, Body};
+use crate::rows::Body;
 use crate::tape::Group;
 use crate::{Reader, Refused};
 
@@ -79,17 +79,49 @@ impl From<Refused> for Bad {
     }
 }
 
-/// The replay of a segment's rows into the log they leave.
+/// The replay of a segment's rows into the log they leave, with the
+/// checks each row meets on its way in: the file's group, a chain number
+/// above the last, and a hard state row first.
 struct Replay {
+    group: Group,
     first: u64,
     /// Each entry's place and term, from the first index.
     log: Vec<(u32, u64)>,
     rows: u64,
+    last: Option<u64>,
 }
 
 impl Replay {
-    const fn new(first: u64) -> Self {
-        Replay { first, log: Vec::new(), rows: 0 }
+    /// A replay from the first index, its log's room for `entries` places
+    /// made at once.
+    fn new(group: Group, first: u64, entries: u64) -> Self {
+        let log = Vec::with_capacity(crate::num::ix64(entries));
+        Replay { group, first, log, rows: 0, last: None }
+    }
+
+    /// One row, read, at `place` in the file.
+    fn take(&mut self, place: u64, row: &Row<'_>) -> Result<(), Bad> {
+        if row.group != self.group {
+            return Err(Bad::Group);
+        }
+        if self.last.is_some_and(|l| row.chain <= l) {
+            return Err(Bad::Chain);
+        }
+        if self.last.is_none() && row.kind != kind::TERM_VOTE {
+            return Err(Bad::First);
+        }
+        self.last = Some(row.chain);
+        let body = row.any_body().ok_or(Bad::Row(place, journal::Bad::BodyLength))?;
+        self.row(u32::try_from(place).map_err(|_| Bad::Field(Refused::TooBig))?, &body)
+    }
+
+    /// The log the rows left, once every row is in: a segment holds one
+    /// row or more.
+    fn end(self) -> Result<Vec<(u32, u64)>, Bad> {
+        if self.last.is_none() {
+            return Err(Bad::First);
+        }
+        Ok(self.log)
     }
 
     /// One row at `place`, its body `body`.
@@ -145,47 +177,76 @@ impl Replay {
     }
 }
 
-/// Appends a whole group segment: the header, the group, each row with its
-/// chain number, then the index the rows leave and the fixed tail.
+/// Appends a whole group segment: the header, the group, each row's bytes
+/// as they are, then the index the rows leave and the fixed tail.
+///
+/// Each of `rows` is one whole journal row (6.3), its head and body, as
+/// the journal holds it: it is copied, never written again. Its head and
+/// body are read in place for the replay, with the checks [`read`] makes
+/// but one: a row's own checksum is not worked out again here, since the
+/// read checks it.
 ///
 /// # Errors
-/// As the replay: [`Bad::Index`] for an entry anywhere but at the log's
-/// end, a cut that keeps past it, or an install whose index does not fit
-/// `first`; [`Bad::Ends`] for an install row past the second row or a cut
-/// below `first`; [`Bad::Field`] with [`Refused::TooBig`] for a file past
-/// 4 GiB, which a `u32` place cannot name. The bytes are left as far as
-/// they were written.
-pub fn put_segment(
+/// As the replay: [`Bad::Group`], [`Bad::Chain`] and [`Bad::First`] as
+/// [`read`] names them; [`Bad::Index`] for an entry anywhere but at the
+/// log's end, a cut that keeps past it, or an install whose index does not
+/// fit `first`; [`Bad::Ends`] for an install row past the second row or a
+/// cut below `first`; [`Bad::Row`] for bytes that are not one whole row
+/// or whose body does not read; [`Bad::Field`] with [`Refused::TooBig`]
+/// for a file past 4 GiB, which a `u32` place cannot name. The bytes are
+/// left as far as they were written.
+pub fn put_segment<'r>(
     out: &mut Vec<u8>,
     header: &Header,
     group: &Group,
     first: u64,
-    rows: &[(u64, Body<'_>)],
+    rows: impl IntoIterator<Item = &'r [u8]>,
 ) -> Result<(), Bad> {
     let start = len64(out);
     put_header(out, FILE_KIND, FILE_VERSION, header);
-    out.extend_from_slice(&group.resource);
-    crate::num::put_u16(out, group.group);
-    let mut replay = Replay::new(first);
-    for (chain, body) in rows {
-        let place = u32::try_from(len64(out) - start).map_err(|_| Bad::Field(Refused::TooBig))?;
-        put_any_row(out, *chain, group, body);
-        replay.row(place, body)?;
+    let mut g = [0u8; 18];
+    g[..16].copy_from_slice(&group.resource);
+    g[16..].copy_from_slice(&group.group.to_le_bytes());
+    out.extend_from_slice(&g);
+    let rows = rows.into_iter();
+    let mut replay = Replay::new(*group, first, rows.size_hint().0.try_into().unwrap_or(0));
+    for bytes in rows {
+        let place = len64(out) - start;
+        out.extend_from_slice(bytes);
+        let row = row_of(bytes).map_err(|e| Bad::Row(place, e))?;
+        replay.take(place, &row)?;
     }
+    let log = replay.end()?;
     let rows_end = len64(out) - start;
     let index_at = out.len();
-    for (place, _) in &replay.log {
+    for (place, _) in &log {
         put_u32(out, *place);
     }
-    put_u32(out, u32::try_from(replay.log.len()).map_err(|_| Bad::Field(Refused::TooBig))?);
+    put_u32(out, u32::try_from(log.len()).map_err(|_| Bad::Field(Refused::TooBig))?);
     put_u64(out, first);
     put_u64(out, rows_end);
-    let mut covered = Vec::new();
-    covered.extend_from_slice(&group.resource);
-    crate::num::put_u16(&mut covered, group.group);
-    covered.extend_from_slice(out.get(index_at..).unwrap_or_default());
-    put_u32(out, crc32(&covered));
+    let crc = update(crc32(&g), out.get(index_at..).unwrap_or_default());
+    put_u32(out, crc);
     Ok(())
+}
+
+/// One whole row's bytes, read by its head alone: no check of its
+/// checksum, its kind or its reserved bytes, which the segment's read
+/// makes.
+fn row_of(bytes: &[u8]) -> Result<Row<'_>, journal::Bad> {
+    let mut r = Reader::new(bytes);
+    let kind = r.u8()?;
+    r.take(3)?;
+    let len = r.u32()?;
+    let chain = r.u64()?;
+    let group = Group { resource: r.take16()?, group: r.u16()? };
+    // The reserved bytes and the checksum.
+    r.take(6)?;
+    let body = r.take(u64::from(len))?;
+    if !r.is_done() {
+        return Err(journal::Bad::Field(Refused::Trailing));
+    }
+    Ok(Row { kind, chain, group, body })
 }
 
 /// A group segment, read.
@@ -224,13 +285,14 @@ impl<'a> Segment<'a> {
 pub fn read(bytes: &[u8]) -> Result<Segment<'_>, Bad> {
     let mut r = Reader::new(bytes);
     let header = r.file_header(FILE_KIND, FILE_VERSION).map_err(Bad::Header)?;
+    let at_group = r;
     let group = Group { resource: r.take16()?, group: r.u16()? };
+    let group_bytes = r.since(at_group);
     let head = len64(bytes) - r.left();
     // The fixed tail first: it says where the rows end.
     let tail_at = r.left().checked_sub(TAIL).ok_or(Bad::Field(Refused::PastEnd))?;
     let mut t = r;
     t.take(tail_at)?;
-    let covered_tail = t;
     let entries = t.u32()?;
     let first = t.u64()?;
     let rows_end = t.u64()?;
@@ -240,39 +302,24 @@ pub fn read(bytes: &[u8]) -> Result<Segment<'_>, Bad> {
         return Err(Bad::Bounds);
     }
     let rows = r.take(rows_end - head)?;
+    // The index and the tail's fields before the checksum lie side by
+    // side, so the checksum takes them in one run after the group.
+    let at_index = r;
     let index = r.take(index_len)?;
-    let mut covered = Vec::new();
-    covered.extend_from_slice(&group.resource);
-    crate::num::put_u16(&mut covered, group.group);
-    covered.extend_from_slice(index);
-    covered.extend_from_slice(covered_tail.rest().get(..20).unwrap_or_default());
-    if crc32(&covered) != crc {
+    r.take(TAIL - 4)?;
+    if update(crc32(group_bytes), r.since(at_index)) != crc {
         return Err(Bad::Crc);
     }
     let mut rr = Reader::new(rows);
-    let mut replay = Replay::new(first);
-    let mut last: Option<u64> = None;
+    let mut replay = Replay::new(group, first, u64::from(entries));
     while !rr.is_done() {
         let place = head + len64(rows) - rr.left();
         let row = rr.any_journal_row().map_err(|e| Bad::Row(place, e))?;
-        if row.group != group {
-            return Err(Bad::Group);
-        }
-        if last.is_some_and(|l| row.chain <= l) {
-            return Err(Bad::Chain);
-        }
-        if last.is_none() && row.kind != kind::TERM_VOTE {
-            return Err(Bad::First);
-        }
-        last = Some(row.chain);
-        let body = row.any_body().ok_or(Bad::Row(place, journal::Bad::BodyLength))?;
-        replay.row(u32::try_from(place).map_err(|_| Bad::Field(Refused::TooBig))?, &body)?;
+        replay.take(place, &row)?;
     }
-    if last.is_none() {
-        return Err(Bad::First);
-    }
+    let log = replay.end()?;
     let mut ix = Reader::new(index);
-    if len64(&replay.log) != u64::from(entries) || replay.log.iter().any(|(p, _)| ix.u32() != Ok(*p)) {
+    if len64(&log) != u64::from(entries) || log.iter().any(|(p, _)| ix.u32() != Ok(*p)) {
         return Err(Bad::Index);
     }
     Ok(Segment { header, group, first, rows, index })

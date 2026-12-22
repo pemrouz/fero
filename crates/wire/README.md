@@ -47,7 +47,7 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/link_heal.rs` | 7.3 | slice 2's link verbs: the soft directory's `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT` |
 | `src/system.rs` | 7.5, 8, 11.11 | slice 2's system records (a record of kind 4, codes 1 to 6 and 128 to 132; codes a reader may skip given back whole; a newer writer's tail kept), one record read alone; and the `ASK` of kind 6 that carries a group record to the home group |
 | `src/snapshot.rs` | 6.8, 9 | a local snapshot's file (file kind 4): its head and the head's checksum, the digest, the rows and L2's five tables in blocks cut at 64 KiB by one rule |
-| `src/groupseg.rs` | 6.9 | a group segment (file kind 5): a group's own rows, with an index by entry that their replay must give |
+| `src/groupseg.rs` | 6.9 | a group segment (file kind 5): a group's own rows, copied as they are, with an index by entry that their replay must give |
 | `src/ids.rs` | 6.10, 6.12 | the resource id file (file kind 6) and the store's id object (file kind 9) |
 | `src/marks.rs` | 6.11 | a group copy's bad marks (file kind 7) and its unsure mark (file kind 8), which a failing checksum does not refuse |
 | `tests/golden_heal.rs` | 6 to 9 | the golden files of slice 2's shapes, `heal-*` and `bad-heal-*` (below) |
