@@ -227,6 +227,12 @@ pub struct Room {
     pub apply: u64,
     /// The judge's warming room.
     pub warm: u64,
+    /// Of that, each of the four buffers a merge or a room write takes out
+    /// and puts back (spec/SURFACE.md 5.9): its records' keys, a room
+    /// write's given rows' steps, where each sits, and the keys of the rows
+    /// it removes. Counted in `warm` too; apart, so a check sees a buffer
+    /// not put back, which leaves no room where one was.
+    pub expand: [u64; 4],
     /// The group's list of chunks.
     pub share: u64,
     /// The window: its notices, their bytes, its saved copies and their

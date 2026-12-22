@@ -187,27 +187,35 @@ const MAKES: &[&str] = &[
 const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop("];
 
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
-/// passed over with its reason: the file, the text, why.
-const NOT_MAKES: &[(&str, &str, &str)] = &[
-    ("judge.rs", "self.repeat(", "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated"),
+/// passed over with its reason: the file, the text, how many times it is
+/// there, why. The count is pinned, so a new site of the same text is
+/// read again, not passed over. A buffer taken and not put back makes no
+/// word here: `merges_and_room_writes_keep_their_buffers` sees it, as a
+/// buffer left with no room.
+const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
+    ("judge.rs", "self.repeat(", 2, "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated: a write's and a bare mark's"),
     (
         "judge.rs",
         "core::mem::take(&mut self.warm.expand)",
-        "a merge's or a room write's buffer for its records' changes, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
+        2,
+        "a merge's or a room write's buffer for its records' keys, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
     ),
     (
         "judge.rs",
         "core::mem::take(&mut self.warm.steps)",
+        1,
         "a room write's given rows' steps, taken and put back as the buffer above",
     ),
     (
         "judge.rs",
         "core::mem::take(&mut self.warm.given)",
+        1,
         "where each given row's step sits, taken and put back as the buffer above",
     ),
     (
         "judge.rs",
         "core::mem::take(&mut self.warm.held)",
+        1,
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
 ];
@@ -257,7 +265,7 @@ fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
             continue;
         }
         let mut code = code.to_string();
-        for &(_, text, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
+        for &(_, text, _, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
             code = code.replace(text, " ");
         }
         for word in MAKES {
@@ -288,9 +296,9 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
     // Every item left out is there to be left out, so a renamed one is
     // scanned, not passed over; and so is every text passed over.
     assert_eq!(left_out, LEFT_OUT.len());
-    for &(file, text, why) in NOT_MAKES {
-        let there = fs::read_to_string(src.join(file)).unwrap().contains(text);
-        assert!(there && !why.is_empty(), "{file}: `{text}` is passed over and not there");
+    for &(file, text, count, why) in NOT_MAKES {
+        let there = fs::read_to_string(src.join(file)).unwrap().matches(text).count();
+        assert!(there == count && !why.is_empty(), "{file}: `{text}` is passed over {count} times, and there {there}");
     }
 }
 
@@ -1325,4 +1333,153 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
         assert!(text.contains(item), "the port's {file} no longer has `{item}`: the list moves with it");
     }
     assert!(CONSENSUS.iter().any(|c| c.3), "the steady calls are named");
+}
+
+/// With the `tally` feature, since the merges' and rooms' review: merges
+/// and room writes in steady state make no heap call, and put back each of
+/// the four buffers they take out of the judge's warm room (DESIGN 5.5,
+/// CP1; spec/SURFACE.md 5.9). After a warm-up at the largest sizes, rounds
+/// of a `room.set` that gives some rows and removes the others, a merge of
+/// a drawn count of keys and a `room.remove()`, each judged, sealed,
+/// appended, committed and applied, hold the warm room after each ask as
+/// the warm-up left it, and each of the four buffers with room. The heap scan passes over
+/// their takes by text; a buffer not put back is seen here, as a buffer
+/// with no room, even when no round grows one.
+#[cfg(feature = "tally")]
+mod expand {
+    use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+    use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
+    use wire::change::{Step, Type};
+    use wire::op::Op;
+    use wire::value::{put_value, Value};
+    use wire::{Keys, Reader};
+
+    use super::common::group;
+
+    const OPTS: GroupOpts =
+        GroupOpts { resource: [9; 16], group: 2, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
+    /// The most rows a `room.set` gives, and keys a merge sets.
+    const ROWS: u64 = 12;
+    const KEYS: u64 = 10;
+
+    /// One group, judging one ask a step, each step sealed and applied.
+    struct G {
+        g: Group,
+        c: Chunks,
+        fx: Effects,
+        keys: Keys,
+        next: u64,
+        index: u64,
+        /// After the warm-up, the warm room and its four buffers' rooms,
+        /// which every ask must leave as they are.
+        want: Option<(u64, [u64; 4])>,
+    }
+
+    fn enc(v: &Value) -> Vec<u8> {
+        let mut out = Vec::new();
+        put_value(&mut out, v);
+        out
+    }
+
+    /// An object of `n` keys, each a short object.
+    fn object(n: u64, prefix: &str, round: u64) -> Value {
+        let row = |k: u64| Value::Object(vec![("a".into(), Value::Int(i32::try_from(round % 100 + k).unwrap()))]);
+        Value::Object((0..n).map(|k| (format!("{prefix}{k:02}"), row(k))).collect())
+    }
+
+    impl G {
+        fn new() -> G {
+            let mut g = G {
+                g: group(&OPTS),
+                c: Chunks::new(),
+                fx: Effects::new(),
+                keys: Keys::new(),
+                next: 1,
+                index: 1,
+                want: None,
+            };
+            g.g.step(&mut g.c, Input::Gained { term: 1, tail: &[] }, &mut g.fx);
+            g
+        }
+
+        /// One ask of the write `w`, judged, sealed and applied: taken.
+        fn ask(&mut self, w: &[u8]) {
+            let number = self.next;
+            self.next += 1;
+            let w = Reader::new(w).ask_write(&mut self.keys).expect("a test's write reads strictly");
+            let parts = AskParts { stream: 1, number, floor: 0, copy: 0, before: 0, count: 1, item: Item::Write(w) };
+            let ask = kernel::Ask { reply: Reply { link: 3, tag: 4, ask: number, session: 1 }, parts };
+            self.g.step(&mut self.c, Input::Asks(&[ask]), &mut self.fx);
+            assert!(self.fx.full.is_none(), "every ask fits");
+            let index = self.index;
+            self.index += 1;
+            self.g.step(&mut self.c, Input::Seal { clock: 5 }, &mut self.fx);
+            let data = core::mem::take(&mut self.fx.batch);
+            self.g.step(&mut self.c, Input::Appended { index, term: 1 }, &mut self.fx);
+            self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
+            assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
+            self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
+            if let Some((warm, expand)) = self.want {
+                let room = self.g.room();
+                assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
+                assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
+            }
+        }
+
+        /// `room.set` of `rows` rows of the room `part`, or with none
+        /// `room.remove()`.
+        fn room(&mut self, rows: Option<u64>, round: u64) {
+            let value = rows.map(|n| enc(&object(n, "row-", round)));
+            let ty = if value.is_some() { Type::Update } else { Type::Remove };
+            let mut w = Vec::new();
+            put_ask_room_write(&mut w, ty, &[Step::Text("part")], &[], None, value.as_deref(), Guard::None);
+            self.ask(&w);
+        }
+
+        /// `op.merge` of `keys` keys on the row `[part, row-00]`, an object.
+        fn merge(&mut self, keys: u64, round: u64) {
+            let mut w = Vec::new();
+            let rows = [Step::Text("part"), Step::Text("row-00")];
+            put_ask_op_write(&mut w, false, &rows, &[], &enc(&object(keys, "k", round)), Guard::None, Op::Merge);
+            self.ask(&w);
+        }
+
+        /// A plain set of `[part, row-00]` to an object, so a merge finds one.
+        fn object_row(&mut self, round: u64) {
+            let mut w = Vec::new();
+            let rows = [Step::Text("part"), Step::Text("row-00")];
+            put_ask_write(&mut w, Type::Update, &rows, &[], None, Some(&enc(&object(1, "k", round))), Guard::None);
+            self.ask(&w);
+        }
+
+        /// One round: the room's rows given whole, then fewer, so the rest
+        /// are removed; a merge; and the room emptied.
+        fn round(&mut self, rows: u64, keys: u64, n: u64) {
+            self.room(Some(ROWS), n);
+            self.room(Some(rows), n);
+            self.object_row(n);
+            self.merge(keys, n);
+            self.room(None, n);
+        }
+    }
+
+    #[test]
+    fn merges_and_room_writes_keep_their_buffers() {
+        let mut g = G::new();
+        // The warm-up, at the largest sizes: the most keys a merge sets,
+        // and the most rows given, removed by the next `room.set` and by
+        // `room.remove()`.
+        g.round(1, KEYS, 0);
+        g.round(ROWS - 1, KEYS, 1);
+        let room = g.g.room();
+        assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
+        g.want = Some((room.warm, room.expand));
+        let mut draw = 7u64;
+        for n in 2..200 {
+            draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            let rows = 1 + (draw >> 33) % (ROWS - 1);
+            let keys = 1 + (draw >> 45) % KEYS;
+            g.round(rows, keys, n);
+        }
+    }
 }

@@ -255,6 +255,14 @@ impl Warm {
             + cap(&self.given)
             + cap(&self.held)
     }
+
+    /// The room of the four buffers a merge or a room write takes out and
+    /// puts back, in [`Warm`]'s order, when the tally is built (CP1).
+    #[cfg(feature = "tally")]
+    pub(crate) fn expand_rooms(&self) -> [u64; 4] {
+        use crate::tally::cap;
+        [cap(&self.expand), cap(&self.steps), cap(&self.given), cap(&self.held)]
+    }
 }
 
 /// The value of a whole-row or field set a merge or a room write makes,
