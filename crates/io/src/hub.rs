@@ -22,7 +22,9 @@
 //!
 //! **The threads.** The front, thread 0, is made with the server; a thread
 //! a group at the first open of its resource in the life, kept for the
-//! life. `Kernels::place` alone says where a group runs. A new thread is
+//! life. Under `shared` (spec/SHARED.md) an open makes threads until there
+//! are T, and from then on its groups go to those. `kernel::hub::Seats`
+//! alone says where a group runs, under both. A new thread is
 //! told to each link thread, whose answers (each link up with its `HELLO`,
 //! each member link's last `PING` frame) go first on its line queue, to
 //! the journal, the reader, the tape writer and the lapses' relay
@@ -53,7 +55,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, FRONT};
+use kernel::hub::{Ask, Calls, Door, Got, Line, Part, Router, Seats, FRONT};
 use kernel::{resource_id, Tape};
 use rule::rule;
 use wire::tape::{called, put_hand, put_rising, Event, Hand, Header};
@@ -257,15 +259,14 @@ impl std::fmt::Debug for Template {
 }
 
 impl Template {
-    /// Kernel thread `k`, holding group `g` of resource `id`, started;
+    /// Kernel thread `k`, started, its node record's `group` field `group`;
     /// `peers` are the threads its groups' steps hand to. None when a
     /// thread of the server it is told to has stopped.
     fn make(
         &self,
         env: Env<'_>,
         k: u64,
-        id: [u8; 16],
-        g: u16,
+        group: String,
         peers: Vec<(u64, Lane<Lined>)>,
         given: &AtomicU64,
     ) -> Option<Kt> {
@@ -280,8 +281,6 @@ impl Template {
         let (journal, said) = env.journal.join(k, self.run.outbox, bell.clone())?;
         let (reads, answers) = env.reader.join(self.run.outbox, bell.clone())?;
         let writer = env.writer.end(k, self.run.outbox)?;
-        let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
-        let group = format!("{hex}:{g}");
         let made = Made { thread: k, group: group.clone(), ..self.made.clone() };
         made.write(&self.files).ok()?;
         let (ltx, lrx) = mpsc::channel();
@@ -329,6 +328,7 @@ impl Template {
                 front: Arc::clone(&self.front),
                 peers,
                 relay: Arc::clone(&self.relay),
+                shared: self.made.threads.most().is_some(),
                 ticked: None,
                 downs: None,
             }),
@@ -357,7 +357,8 @@ pub struct Kt {
     pub meter: Option<Arc<Meter>>,
     /// Its steps' times, when the hop's split is on.
     pub steps: Option<Arc<StepTimes>>,
-    /// The group it holds, as its node record writes it.
+    /// Its node record's `group` field: the group it holds, `none` for the
+    /// front, `opened` for a shared thread.
     pub group: String,
     /// The thread, until a stop joins it.
     pub handle: Option<JoinHandle<()>>,
@@ -368,7 +369,8 @@ pub struct Kt {
 pub struct View {
     /// Its number.
     pub thread: u64,
-    /// The group it holds, as its node record writes it.
+    /// The group it holds, as its node record writes it; for a shared
+    /// thread the groups open on it now, commas between, or `none`.
     pub group: String,
     /// Its stats.
     pub stats: Arc<Stats>,
@@ -376,6 +378,12 @@ pub struct View {
     pub meter: Option<Arc<Meter>>,
     /// Its steps' times, when the hop's split is on.
     pub steps: Option<Arc<StepTimes>>,
+}
+
+/// A group as a node record writes it: its resource's id and its number.
+fn named((id, g): ([u8; 16], u16)) -> String {
+    let hex: String = id.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{hex}:{g}")
 }
 
 /// What the front tells the hub, so the hub forgets a link's root calls in
@@ -510,9 +518,10 @@ pub struct Hub {
 /// The kernel threads, and what the hub keeps beside the line.
 struct Kernels {
     threads: Vec<Kt>,
-    /// The two groups' threads of each resource opened in the life, by its
-    /// name.
-    names: BTreeMap<String, [u64; 2]>,
+    /// Which thread each group of the life runs on.
+    seats: Seats,
+    /// The first resource the life opened (spec/SHARED.md pick 30).
+    first: Option<[u8; 16]>,
     /// The line queues of the threads made since the relay last took them.
     made: Vec<Lane<Lined>>,
     answers: Receiver<Answer>,
@@ -564,7 +573,8 @@ impl Hub {
             relay: Arc::clone(&template.relay),
             kernels: Kernels {
                 threads: vec![front],
-                names: BTreeMap::new(),
+                seats: Seats::new(template.made.threads.most()),
+                first: None,
                 made: Vec::new(),
                 answers,
                 template,
@@ -602,12 +612,31 @@ impl Hub {
             .zip(&self.kernels.threads)
             .map(|(k, t)| View {
                 thread: k,
-                group: t.group.clone(),
+                group: self.group_of(k, t),
                 stats: Arc::clone(&t.stats),
                 meter: t.meter.clone(),
                 steps: t.steps.clone(),
             })
             .collect()
+    }
+
+    /// Thread `k`'s groups, as its view names them.
+    fn group_of(&self, k: u64, t: &Kt) -> String {
+        if k == FRONT || self.kernels.template.made.threads.most().is_none() {
+            return t.group.clone();
+        }
+        let held: Vec<String> = self.line.router.on(k).map(named).collect();
+        if held.is_empty() {
+            "none".into()
+        } else {
+            held.join(",")
+        }
+    }
+
+    /// The threads of resource `number`'s groups, while it is open.
+    #[must_use]
+    pub fn seats(&self, number: u64) -> Option<[u64; 2]> {
+        self.line.router.threads(number)
     }
 
     /// How many rooms are at home, for a test: at most [`ROOMS`] once health
@@ -815,14 +844,19 @@ impl Door for At<'_> {
 
     fn place(&mut self, number: u64, name: &str) -> [u64; 2] {
         let id = resource_id(&self.k.project, name);
-        let threads = self.k.place(self.env, id, name);
+        let threads = self.k.place(self.env, number, id, name);
+        let first = *self.k.first.get_or_insert(id) == id;
         // Its two threads alone: a hand-off names its own step's resource
         // (HT4's second fix round, item 2).
         for t in threads {
-            self.k.give(t, Lined::Route { resource: number, threads });
+            self.k.give(t, Lined::Route { resource: number, threads, first });
         }
         self.change = Some(Change::Open { number, id, name: name.to_string(), threads });
         threads
+    }
+
+    fn unplace(&mut self, number: u64) {
+        self.k.seats.close(number);
     }
 
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
@@ -956,29 +990,39 @@ impl Kernels {
         a.line
     }
 
-    /// The threads of the two groups of the resource `name`, its id `id`:
-    /// the ones it has had since its first open in the life, or two made
-    /// now. The one place that says where a group runs.
-    fn place(&mut self, env: Env<'_>, id: [u8; 16], name: &str) -> [u64; 2] {
-        if let Some(&threads) = self.names.get(name) {
-            return threads;
-        }
-        let first = self.threads.len() as u64;
-        let threads = [first, first + 1];
-        for (g, t) in (0u16..).zip(threads) {
-            // Each is told the other's line queue, and no other thread's: a
-            // step hands to its own resource's other group, and through the
-            // relay to the rest.
-            let peers = if g == 0 { Vec::new() } else { vec![(first, self.threads[ix(first)].lane.clone())] };
-            let Some(kt) = self.template.make(env, t, id, g, peers, &self.given) else { self.gone() };
-            if g == 1 {
-                self.give(first, Lined::Peer { thread: t, lane: kt.lane.clone() });
+    /// The threads of the two groups of resource `number`, `name` its name
+    /// and `id` its id: the ones it has had since its first open in the
+    /// life, or those its seats give it now, each made if none ran there
+    /// before. The one place that says where a group runs is
+    /// `kernel::hub::Seats`.
+    fn place(&mut self, env: Env<'_>, number: u64, id: [u8; 16], name: &str) -> [u64; 2] {
+        let seat = self.seats.open(number, name);
+        let [home, other] = seat.threads;
+        for (g, t, partner) in [(0, home, other), (1, other, home)] {
+            if seat.made[usize::from(g)] {
+                self.make(env, t, (id, g), partner);
             }
-            self.made.push(kt.lane.clone());
-            self.threads.push(kt);
         }
-        self.names.insert(name.to_string(), threads);
-        threads
+        seat.threads
+    }
+
+    /// Thread `k`, made for `group`, the first it holds, whose resource's
+    /// other group runs on `partner`. It and the threads its steps hand to
+    /// are told each other's line queues: `partner`'s alone, the rest being
+    /// the relay's; for a shared thread every other one that holds groups,
+    /// since any two of them may come to hold a resource's two.
+    fn make(&mut self, env: Env<'_>, k: u64, group: ([u8; 16], u16), partner: u64) {
+        assert!(k == self.threads.len() as u64, "io: kernel thread {k} is made out of its turn");
+        let shared = self.template.made.threads.most().is_some();
+        let label = if shared { "opened".into() } else { named(group) };
+        let told: Vec<u64> = (1..k).filter(|&t| shared || t == partner).collect();
+        let peers = told.iter().map(|&t| (t, self.threads[ix(t)].lane.clone())).collect();
+        let Some(kt) = self.template.make(env, k, label, peers, &self.given) else { self.gone() };
+        for &t in &told {
+            self.give(t, Lined::Peer { thread: k, lane: kt.lane.clone() });
+        }
+        self.made.push(kt.lane.clone());
+        self.threads.push(kt);
     }
 
     /// The downs the front told so far, taken in; with no root call kept

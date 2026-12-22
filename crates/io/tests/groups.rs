@@ -9,20 +9,10 @@ mod common;
 
 #[test]
 fn the_rows_under_group() {
-    let mut red = Vec::new();
     let only = std::env::var("IO_GROUP_ROW").ok();
     if let Ok(id) = std::env::var("IO_GROUP_OFF") {
         rule::switch_off(&id);
     }
-    for (name, row) in common::grows::GROUP_ROWS.iter().chain(common::calls::CALL_ROWS) {
-        if only.as_deref().is_some_and(|o| o != *name) {
-            continue;
-        }
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(row)) {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => red.push(format!("{name}: {why}")),
-            Err(_) => red.push(format!("{name}: panicked")),
-        }
-    }
+    let red = common::grows::red_rows(::io::tape::Threads::Group, only.as_deref());
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }

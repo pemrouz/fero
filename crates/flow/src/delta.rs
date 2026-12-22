@@ -211,8 +211,11 @@ impl Links {
             if gets {
                 fx.list.push(Effect::Batch { link, sub, at: RingAt { group: no, n: e.n } });
             }
-        } else if !gets {
-            s.next = s.next.max(e.n + 1);
+        } else {
+            if !gets {
+                s.next = s.next.max(e.n + 1);
+            }
+            s.note((link, sub), &mut self.due);
         }
     }
 
@@ -256,6 +259,7 @@ impl Links {
         if !link.local {
             if let Some(s) = self.subs.get_mut(&(link, sub)) {
                 s.next = from;
+                s.note((link, sub), &mut self.due);
             }
             return;
         }

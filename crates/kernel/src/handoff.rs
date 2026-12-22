@@ -150,6 +150,7 @@ impl Node {
                 if r.holds(0) && !r.holds(1) {
                     let leader = leader.checked_sub(1).and_then(|l| u32::try_from(l).ok());
                     r.other.half = Some((leader, rows));
+                    self.touch(resource);
                 }
             }
             Hand::FreshHalf { resource, point, ended } => {
@@ -203,11 +204,14 @@ impl Node {
     /// group 1 is held and applied and the main thread may read it, with
     /// the rows applied then, and each fresh point's half reached so
     /// ([`Node::fresh_gathered`]); then every hand-off of the step goes out.
+    /// Only a resource the step touched can owe one, and a gather touches
+    /// each whose form 5 waited for it.
     pub(crate) fn handed_off(&mut self, out: &mut NodeOut) {
         if self.thread.is_none() {
             return;
         }
-        for (&number, r) in &mut self.resources {
+        for &number in &self.touched {
+            let Some(r) = self.resources.get_mut(&number) else { continue };
             let id = r.id;
             let other = r.other.halved || r.ungathered();
             let mut half = None;

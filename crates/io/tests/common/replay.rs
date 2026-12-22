@@ -11,7 +11,8 @@ use std::path::Path;
 
 use ::io::disk::RealDisk;
 use ::io::names::Cluster;
-use ::io::tape::{Trace, Traced};
+use ::io::tape::{Threads, Trace, Traced};
+use wire::tape::{Event, Group, Hand};
 
 /// How one life replayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +35,22 @@ pub fn replay_dir(dir: &Path) -> Result<Vec<(u64, Replayed)>, String> {
     trace.lives.iter().map(|life| Ok((life.epoch, replay_life(&trace, life)?))).collect()
 }
 
+/// The groups a thread's Node held in a life, in the order they first
+/// opened, as its tape names them (form 10).
+fn opened(project: &str, tape: &[u8]) -> Result<Vec<Group>, String> {
+    let mut groups = Vec::new();
+    for e in wire::tape::read(tape).map_err(|e| format!("the tape does not read at byte {}: {:?}", e.at, e.why))?.iter()
+    {
+        if let Event::Hand(Hand::Open { group, name, .. }) = e {
+            let g = Group { resource: kernel::resource_id(project, name), group };
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+    }
+    Ok(groups)
+}
+
 /// Replays one life of a trace.
 ///
 /// # Errors
@@ -52,18 +69,22 @@ pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
     let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("life {}: {r}", life.epoch))?;
     let members = cluster.for_node();
+    let opened = opened(&m.project, &life.tape)?;
     let made = sim::replay::Made {
         opts: m.opts(cluster.mine().name, &members),
         every: m.every,
         plant: None,
         // Under `group` a group's thread numbers its own rows: its own row
         // n is the n-th row of its group in the life (spec/SHELL.md 2.15,
-        // as built at HT2); the front holds none, the one thread every one.
-        own: match m.holds() {
-            Some((resource, group)) => {
-                sim::replay::Own::Group { group: wire::tape::Group { resource, group }, first: life.first.unwrap_or(1) }
+        // as built at HT2); a shared one's is the n-th of the groups its
+        // tape opened (spec/SHARED.md pick 25); the front holds none, the
+        // one thread every one.
+        own: match (m.holds(), m.threads) {
+            (Some((resource, group)), _) => {
+                sim::replay::Own::Group { group: Group { resource, group }, first: life.first.unwrap_or(1) }
             }
-            None => sim::replay::Own::Chain,
+            (None, Threads::Shared(_)) => sim::replay::Own::Groups { groups: &opened, first: life.first.unwrap_or(1) },
+            (None, _) => sim::replay::Own::Chain,
         },
     };
     let n = u32::try_from(life.epoch).map_err(|_| format!("life {}: an epoch past u32", life.epoch))?;

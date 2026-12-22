@@ -64,7 +64,7 @@ const traceOf = async (t: { after: (f: () => void) => void }, threads: Threads):
     const at = writeTrace(dir, 'base', 2, line, trace)
     assert.equal(at, path.join(dir, 'base-2'))
     assert.ok(readdirSync(path.join(at, 's0')).includes('tape-1-0'))
-    assert.equal(readdirSync(path.join(at, 's0')).includes('tape-1-1'), threads === 'group')
+    assert.equal(readdirSync(path.join(at, 's0')).includes('tape-1-1'), threads !== 'one')
     assert.ok(readdirSync(path.join(at, 's0')).includes('journal-1-1'))
     const back = readTrace(at)
     assert.equal(back.text, line)
