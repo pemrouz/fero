@@ -667,7 +667,9 @@ export const unlike = (given: Given, resource: string): FeroError | null =>
  * Reads a `fero.opt.ts` file's text as data: `export default`, one object literal of plain
  * values (texts in either quote, numbers, true, false, null, arrays and objects, keys as names
  * or quoted, a comma after the last item), then an optional `;`, comments anywhere between.
- * Gives the object, or the line of the first thing that is not data and what it is.
+ * Gives the object, or the line of the first thing that is not data and what it is. What it
+ * takes is also a module that exports the same object (pick 4): so a carriage return inside a
+ * text, `\0` before a digit and a key `__proto__` are refused (A1's review, fix 12).
  */
 export const readOpt = (text: string): { value: Record<string, unknown> } | { line: number, what: string } => {
   let i = 0
@@ -702,11 +704,14 @@ export const readOpt = (text: string): { value: Record<string, unknown> } | { li
     const q = text[i++]
     let out = ''
     for (;;) {
-      if (i >= text.length || text[i] === '\n') fail('a text that does not end on its line')
+      // A module ends a text at a line's end, a carriage return's too.
+      if (i >= text.length || text[i] === '\n' || text[i] === '\r') fail('a text that does not end on its line')
       const c = text[i++]
       if (c === q) return out
       if (c !== '\\') { out += c; continue }
       const e = text[i++]
+      // A module is strict, and refuses `\0` before a digit (an old octal escape).
+      if (e === '0' && /[0-9]/.test(text[i] ?? '')) fail('an escape \\0 followed by a digit, which a module refuses', i - 2)
       if (e === 'u') {
         const h = text.slice(i, i + 4)
         if (!/^[0-9a-fA-F]{4}$/.test(h)) fail('an escape that is not \\uXXXX', i - 2)
@@ -757,6 +762,8 @@ export const readOpt = (text: string): { value: Record<string, unknown> } | { li
         if (key === '') fail(text.startsWith('...', i) ? 'a spread, which is code' : 'a key that is not a name or a text')
         i += key.length
       }
+      // A module reads this key as the object's prototype, not as a key.
+      if (key === '__proto__') fail('the key __proto__, which a module reads as the object\'s prototype', at)
       if (Object.hasOwn(out, key)) fail(`the key ${key} twice`, at)
       skip()
       if (text[i] !== ':') fail(`a key, ${key}, with no value after a colon`)

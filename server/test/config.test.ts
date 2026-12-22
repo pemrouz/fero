@@ -457,10 +457,10 @@ test('T6: a good file, with comments, both quotes, escapes, a last comma and nes
   assert.equal(Object.getPrototypeOf(got.value), null, 'no prototype a file could reach')
   assert.ok('value' in readOpt('export default {}'))
   assert.ok('value' in readOpt('export   default{a:1}   ;  // end'))
-  // A __proto__ key is a plain key, never the object's prototype.
-  const proto = readOpt('export default { "__proto__": { polluted: 1 } }')
-  assert.ok('value' in proto)
-  assert.equal(({} as Record<string, unknown>)['polluted'], undefined)
+  // A file with CRLF line ends, and an escape \0 that no digit follows, read as a module reads them.
+  const crlf = readOpt('export default {\r\n  dir: "a\\0b",\r\n}\r\n')
+  assert.ok('value' in crlf, JSON.stringify(crlf))
+  assert.equal(crlf.value['dir'], 'a\0b')
 })
 
 test('T6: each wrong form is refused, naming its line', () => {
@@ -484,6 +484,15 @@ test('T6: each wrong form is refused, naming its line', () => {
     ['export default { a: "\\x41" }', 1, /an escape that is not data/],
     ['', 1, /text before export default, or none/],
     [`export default ${'{a:'.repeat(70)}1${'}'.repeat(70)}`, 1, /nested too deep/],
+    // A module reads each of these otherwise, or not at all (A1's review, fix 12).
+    ['export default {\n  dir: "a\rb",\n}', 2, /a text that does not end on its line/],
+    ['export default { dir: \'a\rb\' }', 1, /a text that does not end on its line/],
+    ['export default {\n\n  dir: "\\01",\n}', 3, /an escape \\0 followed by a digit, which a module refuses/],
+    ['export default { dir: "\\00" }', 1, /an escape \\0 followed by a digit/],
+    ['export default {\n  __proto__: { polluted: 1 },\n}', 2, /the key __proto__, which a module reads as the object's prototype/],
+    ['export default { "__proto__": 1 }', 1, /the key __proto__/],
+    ['export default { a: {\n  \'__proto__\': [] } }', 2, /the key __proto__/],
+    ['export default { "__\\u0070roto__": 1 }', 1, /the key __proto__/],
   ]
   for (const [text, line, re] of wrong) {
     const got = readOpt(text)
