@@ -23,11 +23,14 @@
 //! the key of each row there into the cut's own room and sorts the piece's
 //! rows into a run, by slot, then by the key's bytes, a 16-byte prefix
 //! first (the slot and the key's first 14 bytes) so most compares never
-//! leave the run's own list. The second merges the runs, a heap of them,
-//! and hands the rows out in order, each with its version and value. The
-//! row store keeps no order (a key's place is where its first apply put
-//! it), so a sorted cut needs a sort, and runs sorted a piece at a time
-//! keep each step bounded.
+//! leave the run's own list; the run's keys are then laid in its order.
+//! The second merges the runs through a loser tree (one compare a level
+//! for each row) and hands the rows out in order, each with its version
+//! and value, a batch of 32 taken from the tree at a time so the reads of
+//! their places overlap. A run's keys go once it has ended. The row store
+//! keeps no order (a key's place is where its first apply put it), so a
+//! sorted cut needs a sort, and runs sorted a piece at a time keep each
+//! step bounded.
 //!
 //! **Copy before the first edit** (ROWSTORE part 3). The cut keeps a word
 //! for each place given before its open: untouched, saved (with the
@@ -64,18 +67,24 @@ use crate::streams::{Kept, Side};
 
 /// How much one piece of a cut or a load may do in a step: a piece ends
 /// after `rows` rows, or after the row that brings its bytes to `bytes` or
-/// more, whichever comes first. The cut's first pass walks `rows` places a
-/// step. A dial (HEAL 7.2 item 3).
+/// more, whichever comes first, and the cut's first pass walks `places`
+/// places a step. A dial (HEAL 7.2 item 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Size {
-    /// The most rows, or places, a piece takes.
+    /// The most rows a piece takes.
     pub rows: u32,
     /// A piece ends after the row that brings its bytes to this or more.
     pub bytes: u32,
+    /// The places the cut's first pass walks a step. Each walk sorts its
+    /// rows into a run, and the second pass merges the runs, so more
+    /// places a step make fewer runs and a cheaper row in the second pass.
+    pub places: u32,
 }
 
-/// The dial's first value.
-pub const PIECE: Size = Size { rows: 1024, bytes: 64 << 10 };
+/// The dial's first value, from the timed reading (HEAL 2.10): a row
+/// handed out costs about three times a place walked, so a piece hands
+/// out a quarter of the places a walk takes.
+pub const PIECE: Size = Size { rows: 256, bytes: 16 << 10, places: 1024 };
 
 /// One piece of a cut: its rows, in order, their bytes in one buffer the
 /// caller owns and reuses.
@@ -288,23 +297,44 @@ struct Saved {
 }
 
 /// One row the first pass found there: its order's prefix (the slot, then
-/// the key's first 14 bytes, zeros past its end), where its key sits in
-/// `Cut::keys`, and its place.
+/// the key's first 14 bytes, zeros past its end), its run, where its key
+/// sits in the run's keys, and its place.
 #[derive(Clone, Copy, Debug)]
 struct Found {
     pre: u128,
+    run: u32,
     key: u32,
     len: u32,
     place: u32,
 }
 
 /// One sorted run of the first pass: `Cut::found[at..end]`, `at` the next
-/// row to hand out.
-#[derive(Clone, Copy, Debug)]
+/// row to hand out, and its rows' keys laid in its order, so the second
+/// pass reads each run's keys in turn. They go once the run has ended.
+#[derive(Debug)]
 struct Run {
     at: u32,
     end: u32,
+    keys: Vec<u8>,
 }
+
+/// A run in the second pass's tree, with its next row's prefix beside it,
+/// so a compare reads the tree's own list and leaves it only on a tie.
+/// An ended run's prefix is [`ENDED`].
+#[derive(Clone, Copy, Debug, Default)]
+struct Head {
+    pre: u128,
+    run: u32,
+}
+
+/// An ended run's prefix: past every row's, whose top 16 bits, its slot,
+/// are below 4096.
+const ENDED: u128 = u128::MAX;
+
+/// The rows the second pass takes from its heap at a time: it reads each
+/// one's place before it copies any, so the reads of a batch's places
+/// overlap.
+const BATCH: u32 = 32;
 
 /// A cut of one group's row store at its applied index.
 #[derive(Debug)]
@@ -317,16 +347,24 @@ pub struct Cut {
     state: Vec<u32>,
     saved: Vec<Saved>,
     values: Vec<u8>,
-    /// The first pass's room: each row's key, and the rows found, sorted
-    /// a run at a time.
-    keys: Vec<u8>,
+    /// The first pass's room: the keys of a piece's rows before their
+    /// sort, and the rows found, sorted a run at a time.
+    scratch: Vec<u8>,
     found: Vec<Found>,
     runs: Vec<Run>,
     /// The places walked by the first pass.
     walked: u32,
-    /// The second pass: a heap of the runs not yet ended, by their next
-    /// row, the least first.
-    heap: Vec<u32>,
+    /// The second pass: a tree of the runs, by their next rows, each
+    /// node holding the run that lost there, the first the least of all
+    /// (a loser tree: a row taken costs one compare a level); the rows
+    /// taken from it and not yet handed out, `ready[next..]`, with a
+    /// version for each; and the runs that ended in the last batch, whose
+    /// keys go before the next.
+    tree: Vec<Head>,
+    ready: Vec<Found>,
+    next: u32,
+    versions: Vec<Version>,
+    ended: Vec<u32>,
     merging: bool,
 }
 
@@ -351,11 +389,15 @@ impl Cut {
             state: vec![UNTOUCHED; ix(to)],
             saved: Vec::new(),
             values: Vec::new(),
-            keys: Vec::new(),
+            scratch: Vec::new(),
             found: Vec::with_capacity(ix(to)),
             runs: Vec::new(),
             walked: 0,
-            heap: Vec::new(),
+            tree: Vec::new(),
+            ready: Vec::new(),
+            next: 0,
+            versions: Vec::new(),
+            ended: Vec::new(),
             merging: false,
         }
     }
@@ -375,7 +417,14 @@ impl Cut {
     /// Whether every row has been handed out.
     #[must_use]
     pub fn done(&self) -> bool {
-        self.merging && self.heap.is_empty()
+        self.merging && self.tree.first().is_none_or(|h| h.pre == ENDED) && ix(self.next) == self.ready.len()
+    }
+
+    /// Whether it is in its second pass, handing rows out; in its first, a
+    /// piece hands out none.
+    #[must_use]
+    pub fn handing_out(&self) -> bool {
+        self.merging
     }
 
     /// Its room in bytes, for the room test.
@@ -385,25 +434,28 @@ impl Cut {
             + room(&self.state)
             + room(&self.saved)
             + room(&self.values)
-            + room(&self.keys)
+            + room(&self.scratch)
             + room(&self.found)
             + room(&self.runs)
-            + room(&self.heap)
+            + self.runs.iter().map(|r| room(&r.keys)).sum::<u64>()
+            + room(&self.tree)
+            + room(&self.ready)
+            + room(&self.versions)
+            + room(&self.ended)
     }
 
-    /// One piece: in the first pass, `size.rows` places walked and their
+    /// One piece: in the first pass, `size.places` places walked and their
     /// rows sorted into a run; in the second, rows added to `out` in
     /// order, at most `size`'s. True once every row has been handed out.
     pub fn piece(&mut self, g: &Group, c: &Chunks, size: Size, out: &mut Piece) -> bool {
         if !self.merging {
-            self.walk(g, c, size.rows.max(1));
+            self.walk(g, c, size.places.max(1));
             if self.walked == self.to {
                 self.merging = true;
-                let n = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
-                self.heap = (0..n).collect();
-                for k in (0..n).rev() {
-                    self.down(k);
-                }
+                self.ready.reserve_exact(ix(BATCH));
+                self.versions.reserve_exact(ix(BATCH));
+                self.ended.reserve_exact(ix(BATCH));
+                self.build();
             }
             return self.done();
         }
@@ -412,10 +464,13 @@ impl Cut {
     }
 
     /// The first pass: the next `most` places walked, each row there as of
-    /// the cut's index found, and the run sorted.
+    /// the cut's index found, and the run sorted, its keys laid in its
+    /// order.
     fn walk(&mut self, g: &Group, c: &Chunks, most: u32) {
         let end = self.walked.saturating_add(most).min(self.to);
         let start = len32(&self.found).expect("kernel: fewer than 2^32 rows");
+        let run = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
+        self.scratch.clear();
         for k in self.walked..end {
             let s = self.state[ix(k)];
             let Some(row) = g.share.row(k) else { break };
@@ -429,83 +484,147 @@ impl Cut {
                 self.state[ix(k)] = PASSED;
                 continue;
             }
-            let at = len32(&self.keys).expect("kernel: a cut's keys are under 4 GiB");
-            p.copy_key(&g.big, &mut self.keys);
-            let key = &self.keys[ix(at)..];
+            let at = len32(&self.scratch).expect("kernel: a piece's keys are under 4 GiB");
+            p.copy_key(&g.big, &mut self.scratch);
+            let key = &self.scratch[ix(at)..];
             let len = len32(key).expect("kernel: a key is under 4 GiB");
-            self.found.push(Found { pre: prefix(key), key: at, len, place: k });
+            self.found.push(Found { pre: prefix(key), run, key: at, len, place: k });
         }
         self.walked = end;
-        let Cut { found, keys, runs, .. } = self;
-        found[ix(start)..]
-            .sort_unstable_by(|a, b| a.pre.cmp(&b.pre).then_with(|| key_of(keys, a).cmp(key_of(keys, b))));
-        let end = len32(found).expect("kernel: fewer than 2^32 rows");
-        if end > start {
-            runs.push(Run { at: start, end });
+        let Cut { found, scratch, runs, .. } = self;
+        let rows = &mut found[ix(start)..];
+        if rows.is_empty() {
+            return;
         }
+        rows.sort_unstable_by(|a, b| a.pre.cmp(&b.pre).then_with(|| key_of(scratch, a).cmp(key_of(scratch, b))));
+        let mut keys = Vec::with_capacity(scratch.len());
+        for f in rows.iter_mut() {
+            let at = len32(&keys).expect("kernel: a piece's keys are under 4 GiB");
+            keys.extend_from_slice(key_of(scratch, f));
+            f.key = at;
+        }
+        let end = len32(found).expect("kernel: fewer than 2^32 rows");
+        runs.push(Run { at: start, end, keys });
     }
 
     /// The second pass: rows handed out in order into `out`, at most
-    /// `size`'s.
+    /// `size`'s, a batch taken from the heap at a time.
     fn hand_out(&mut self, g: &Group, c: &Chunks, size: Size, out: &mut Piece) {
         let from = len64(&out.bytes);
         let mut rows = 0u32;
-        while let Some(&r) = self.heap.first() {
-            if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes) {
-                break;
-            }
-            let run = &mut self.runs[ix(r)];
-            let f = self.found[ix(run.at)];
-            run.at += 1;
-            if run.at == run.end {
-                let last = self.heap.pop().unwrap_or(r);
-                if let Some(top) = self.heap.first_mut() {
-                    *top = last;
+        loop {
+            if ix(self.next) == self.ready.len() {
+                self.take();
+                if self.ready.is_empty() {
+                    return;
                 }
             }
-            self.down(0);
-            out.bytes.extend_from_slice(key_of(&self.keys, &f));
-            let s = self.state[ix(f.place)];
-            let (v, len) = if s == UNTOUCHED {
-                let p = g.share.row(f.place).map(|row| c.place(row)).expect("kernel: a cut's place is given");
-                let at = len64(&out.bytes);
-                p.copy_value(&g.big, &mut out.bytes);
-                (p.applied(), u32::try_from(len64(&out.bytes) - at).expect("kernel: a value is under 4 GiB"))
+            // Each place's version first, and with it a read of the place,
+            // so the reads overlap; each row then copied from it. A row
+            // taken in an earlier step is read again, since an entry
+            // applied since may have saved its place.
+            let Cut { state, saved, values, runs, ready, next, versions, .. } = self;
+            versions.clear();
+            versions.extend(ready[ix(*next)..].iter().map(|f| match state[ix(f.place)] {
+                UNTOUCHED => g.share.row(f.place).map_or(Version::default(), |row| c.place(row).applied()),
+                s => saved[ix(s - 1)].version,
+            }));
+            for &v in &*versions {
+                if rows >= size.rows.max(1) || len64(&out.bytes) - from >= u64::from(size.bytes) {
+                    return;
+                }
+                let f = ready[ix(*next)];
+                out.bytes.extend_from_slice(key_of(&runs[ix(f.run)].keys, &f));
+                let len = match state[ix(f.place)] {
+                    UNTOUCHED => {
+                        let p = g.share.row(f.place).map(|row| c.place(row)).expect("kernel: a cut's place is given");
+                        let at = len64(&out.bytes);
+                        p.copy_value(&g.big, &mut out.bytes);
+                        u32::try_from(len64(&out.bytes) - at).expect("kernel: a value is under 4 GiB")
+                    }
+                    s => {
+                        let s = saved[ix(s - 1)];
+                        out.bytes.extend_from_slice(&values[ix(s.at)..ix(s.at) + ix(s.len)]);
+                        s.len
+                    }
+                };
+                out.rows.push((f.len, len, v));
+                state[ix(f.place)] = PASSED;
+                *next += 1;
+                rows += 1;
+            }
+        }
+    }
+
+    /// The tree built over the runs: run `r` is leaf `k + r` of `k`, node
+    /// `n`'s children are `2n` and `2n + 1`, and each node `1..k` holds the
+    /// loser of its children's winners; node 0 holds the winner of all.
+    fn build(&mut self) {
+        let k = self.runs.len();
+        let mut win = Vec::with_capacity(2 * k);
+        win.resize(2 * k, Head::default());
+        for (r, run) in (0u32..).zip(&self.runs) {
+            win[k + ix(r)] = Head { pre: self.found[ix(run.at)].pre, run: r };
+        }
+        self.tree = vec![Head { pre: ENDED, run: 0 }; k.max(1)];
+        for n in (1..k).rev() {
+            let (a, b) = (win[2 * n], win[2 * n + 1]);
+            let (w, l) = if self.before(b, a) { (b, a) } else { (a, b) };
+            win[n] = w;
+            self.tree[n] = l;
+        }
+        if k > 0 {
+            self.tree[0] = win[1];
+        }
+    }
+
+    /// The next batch of rows taken from the tree into `ready`, the keys
+    /// of the runs that ended in the last batch let go first.
+    fn take(&mut self) {
+        for &r in &self.ended {
+            self.runs[ix(r)].keys = Vec::new();
+        }
+        self.ended.clear();
+        self.ready.clear();
+        self.next = 0;
+        let k = len32(&self.runs).expect("kernel: fewer than 2^32 runs");
+        while len32(&self.ready).is_some_and(|n| n < BATCH) {
+            let Some(&top) = self.tree.first().filter(|h| h.pre != ENDED) else { return };
+            let run = &mut self.runs[ix(top.run)];
+            self.ready.push(self.found[ix(run.at)]);
+            run.at += 1;
+            let mut up = if run.at == run.end {
+                self.ended.push(top.run);
+                Head { pre: ENDED, run: top.run }
             } else {
-                let saved = self.saved[ix(s - 1)];
-                out.bytes.extend_from_slice(&self.values[ix(saved.at)..ix(saved.at) + ix(saved.len)]);
-                (saved.version, saved.len)
+                Head { pre: self.found[ix(run.at)].pre, run: top.run }
             };
-            out.rows.push((f.len, len, v));
-            self.state[ix(f.place)] = PASSED;
-            rows += 1;
+            // From the run's leaf to the root, one compare a node: the
+            // row taken was the winner, so only its path changes.
+            let mut n = (k + top.run) >> 1;
+            while n > 0 {
+                let there = self.tree[ix(n)];
+                if self.before(there, up) {
+                    self.tree[ix(n)] = up;
+                    up = there;
+                }
+                n >>= 1;
+            }
+            self.tree[0] = up;
         }
     }
 
-    /// Whether run `a`'s next row comes before run `b`'s.
-    fn before(&self, a: u32, b: u32) -> bool {
-        let (x, y) = (&self.found[ix(self.runs[ix(a)].at)], &self.found[ix(self.runs[ix(b)].at)]);
-        x.pre < y.pre || x.pre == y.pre && key_of(&self.keys, x) < key_of(&self.keys, y)
+    /// Whether run `a`'s next row comes before run `b`'s: by their
+    /// prefixes, and on a tie by their whole keys; an ended run comes
+    /// after every row.
+    fn before(&self, a: Head, b: Head) -> bool {
+        a.pre < b.pre || a.pre == b.pre && a.pre != ENDED && self.key_at(a) < self.key_at(b)
     }
 
-    /// Sifts the heap's entry at `k` down to its place.
-    fn down(&mut self, mut k: u32) {
-        let n = len32(&self.heap).expect("kernel: fewer than 2^32 runs");
-        loop {
-            let (l, r) = (2 * k + 1, 2 * k + 2);
-            let mut least = k;
-            if l < n && self.before(self.heap[ix(l)], self.heap[ix(least)]) {
-                least = l;
-            }
-            if r < n && self.before(self.heap[ix(r)], self.heap[ix(least)]) {
-                least = r;
-            }
-            if least == k {
-                return;
-            }
-            self.heap.swap(ix(k), ix(least));
-            k = least;
-        }
+    /// A run's next row's key.
+    fn key_at(&self, h: Head) -> &[u8] {
+        let run = &self.runs[ix(h.run)];
+        key_of(&run.keys, &self.found[ix(run.at)])
     }
 
     /// The entry `data`, which the group applies next: each place it
