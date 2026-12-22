@@ -6,6 +6,7 @@
 // |---|---|---|
 // | 14 | the change | a kind byte as SHAPES 5.2 field 2, then the change as 5.1; for a bare mark, the kind byte, then the output slot as a u16 |
 // | 15 | the guard | a u8 kind, then its operand; a bare mark has none |
+// | 16 | the op | with more-flags bit 5 only: a u8 kind, then for the bounded add its bounds |
 // | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
 //
 // The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4
@@ -13,11 +14,27 @@
 // kind of 7 or more is refused BadGuard: a guard the leader does not know is never a write
 // taken unguarded.
 //
-// A write's kind byte has record kind 0 and bit 7 clear: an ask's more flags have no fields
-// yet. Change type 3 is refused MustUnderstand before anything else in the byte (SHAPES 11.11
-// rule 3); then another record kind, or bit 7, is refused BadKind. The
+// A write's kind byte has record kind 0. Change type 3 is refused MustUnderstand before anything
+// else in the byte (SHAPES 11.11 rule 3); then another record kind is refused BadKind. The
 // change's bytes are a record's field 11 as they stand, so the leader copies them once, and a
 // resend puts a fresh head before the same bytes (write-surface.2).
+//
+// **Ops** (field 16, since slice 4's step A2; wire's op.rs). A write with an op sets bit 7 of its
+// kind byte, and the more-flags byte after it is exactly bit 5 (MORE_OP); any other more-flags
+// byte is BadKind. The change is an update with no `at` (else BadOp), and its value is the
+// operand. After the guard comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds, 5
+// merge (since the merges' step, spec/SURFACE.md 5.9: no bytes past its kind, its operand an
+// object); for 4, a u8 that says which bounds follow, bit 0 a min and bit 1 a max, then each as
+// a value, the min first. Another kind, or a bounds byte of 0 or with another bit, is BadOp. The
+// bytes say nothing of the operand's kind or a bound's: the leader judges them.
+//
+// **A room write** (spec/SURFACE.md 5.9, since the merges' and rooms' step; wire's ask.rs). Its
+// kind byte sets bit 7 and the more-flags byte after it is exactly bit 6 (MORE_ROOM), the ask's
+// alone. `room.set(rows)` is an update of the room's one step, no field path, its value an
+// object of the rows; `room.remove()` a remove of it; the guard is none. Anything else is
+// BadRoom: a row key of more or fewer steps than one (no step at all is EmptyKey, as for any
+// write), a field path, `at` or an insert, an update whose value is not an object, a guard, and a
+// room write in a batch. Bits 5 and 6 together are BadKind; a mark on one is BadMark.
 //
 // **Marks** (SHAPES 7.5 field 14; server/derive/DESIGN.md 3). A deriver's write sets bit 6 of
 // its kind byte (`marked`): the ask's stream is the reader's, bit 63 set, and its number the
@@ -46,8 +63,101 @@ export type Guard =
   | { kind: 'lock', name: string, token: Parts }
   | { kind: 'expired' }
 
-/** One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives it. */
-export interface AskWrite { change: Change, guard: Guard, marked?: boolean }
+/**
+ * An op (field 16): what the leader works out on the number the write's path holds, the
+ * change's value its operand. A bound is boxed, since any value is a bound's bytes (the leader
+ * judges its kind); null when it is not there. The bounded add has at least one.
+ */
+export type Op =
+  | { kind: 'add' }
+  | { kind: 'max' }
+  | { kind: 'min' }
+  | { kind: 'bounded', min: { value: unknown } | null, max: { value: unknown } | null }
+  | { kind: 'merge' }
+
+/**
+ * One write of an ask. `marked` is bit 6, a deriver's write: absent is false. A read always gives
+ * it. `op` is field 16, absent when the write has none; a read gives it only when there is one.
+ * `room` is more-flags bit 6, a room write; a read gives it only when it is set.
+ */
+export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean }
+
+/** More-flags bit 5 (field 14): an op follows the guard. */
+export const MORE_OP = 0x20
+
+/** More-flags bit 6 (field 14; spec/SURFACE.md 5.9): a room write. */
+export const MORE_ROOM = 0x40
+
+/** Whether `v` is written as an object (SHAPES 4): a plain object, its prototype Object's or none. */
+const isObject = (v: unknown): boolean => {
+  if (v === null || typeof v !== 'object') return false
+  const proto: unknown = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+/** BadRoom unless a room write's change and guard are in its one form (wire's `room_form`). */
+const roomForm = (c: Change, g: Guard): void => {
+  if (c.rows.length === 0) throw new Refused('EmptyKey')
+  if (c.type === 'insert' || c.at !== null) throw new Refused('BadRoom', 'a room write with at, or an insert')
+  if (c.rows.length !== 1) throw new Refused('BadRoom', `a room write of a row key of ${c.rows.length} steps`)
+  if (c.path.length !== 0) throw new Refused('BadRoom', 'a room write with a field path')
+  if (c.type === 'update' && !isObject(c.value)) throw new Refused('BadRoom', 'a room\'s rows that are not an object')
+  if (g.kind !== 'none') throw new Refused('BadRoom', 'a room write with a guard')
+}
+
+const OP_ADD = 1
+const OP_MAX = 2
+const OP_MIN = 3
+const OP_BOUNDED = 4
+const OP_MERGE = 5
+const BOUND_MIN = 1
+const BOUND_MAX = 2
+
+/** An op's field 16: its kind, and for the bounded add which bounds follow, then each. */
+const putOp = (w: Writer, op: Op): void => {
+  switch (op?.kind) {
+    case 'add': w.u8(OP_ADD); return
+    case 'max': w.u8(OP_MAX); return
+    case 'min': w.u8(OP_MIN); return
+    case 'merge': w.u8(OP_MERGE); return
+    case 'bounded': {
+      const { min, max } = op
+      const boxed = (b: unknown): boolean => b === null || (typeof b === 'object' && 'value' in (b as object))
+      if (!boxed(min) || !boxed(max)) throw new Refused('Unencodable', 'a bound that is not boxed')
+      if (min === null && max === null) throw new Refused('BadOp', 'a bounded add with no bound')
+      w.u8(OP_BOUNDED)
+      w.u8((min === null ? 0 : BOUND_MIN) | (max === null ? 0 : BOUND_MAX))
+      if (min !== null) putValue(w, min.value)
+      if (max !== null) putValue(w, max.value)
+      return
+    }
+    default: throw new Refused('BadOp', `an op of kind ${String((op as { kind?: unknown } | null)?.kind)}`)
+  }
+}
+
+/** An op's field 16, read strictly. A refused read leaves the reader where it was. */
+const readOp = (r: Reader): Op => {
+  const at = r.at
+  try {
+    switch (r.u8()) {
+      case OP_ADD: return { kind: 'add' }
+      case OP_MAX: return { kind: 'max' }
+      case OP_MIN: return { kind: 'min' }
+      case OP_MERGE: return { kind: 'merge' }
+      case OP_BOUNDED: {
+        const which = r.u8()
+        if (which === 0 || (which & ~(BOUND_MIN | BOUND_MAX)) !== 0) throw new Refused('BadOp', `a bounds byte of ${which}`)
+        const min = which & BOUND_MIN ? { value: readValue(r) } : null
+        const max = which & BOUND_MAX ? { value: readValue(r) } : null
+        return { kind: 'bounded', min, max }
+      }
+      default: throw new Refused('BadOp', 'an op kind other than 1 to 5')
+    }
+  } catch (e) {
+    r.at = at
+    throw e
+  }
+}
 
 /** One item of an ask: a write, or a deriver's bare mark and its output slot. */
 export type AskItem = { kind: 'write', write: AskWrite } | { kind: 'mark', slot: number }
@@ -121,9 +231,25 @@ export const putAskWrite = (w: Writer, a: AskWrite): void => {
   const n = w.n
   try {
     if (a.marked !== undefined && typeof a.marked !== 'boolean') throw new Refused('Unencodable', `marked of ${String(a.marked)}`)
-    w.u8(changeBits(a.change) | (a.marked === true ? HAS_MARK : 0))
+    const op = a.op
+    const bits = changeBits(a.change) | (a.marked === true ? HAS_MARK : 0)
+    if (a.room !== undefined && typeof a.room !== 'boolean') throw new Refused('Unencodable', `room of ${String(a.room)}`)
+    if (a.room === true) {
+      if (op !== undefined) throw new Refused('BadKind', 'an op on a room write')
+      if (a.marked === true) throw new Refused('BadMark', 'a marked room write')
+      roomForm(a.change, a.guard)
+      w.u8(bits | HAS_MORE)
+      w.u8(MORE_ROOM)
+    } else if (op === undefined) {
+      w.u8(bits)
+    } else {
+      if (a.change.type !== 'update' || a.change.at !== null) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+      w.u8(bits | HAS_MORE)
+      w.u8(MORE_OP)
+    }
     putChange(w, a.change)
     putGuard(w, a.guard)
+    if (op !== undefined) putOp(w, op)
   } catch (e) {
     w.n = n
     throw e
@@ -138,10 +264,23 @@ export const readAskWrite = (r: Reader): AskWrite => {
     // Change type 3 wins over any other fault in the byte, as in a record (SHAPES 11.11
     // rule 3): a must-understand code first, then the record kind and bit 7.
     const type = typeOf(kind)
-    if (recordKind(kind) !== KIND_CHANGE || kind & HAS_MORE) throw new Refused('BadKind')
+    if (recordKind(kind) !== KIND_CHANGE) throw new Refused('BadKind')
+    const more = (kind & HAS_MORE) !== 0 ? r.u8() : 0
+    if ((kind & HAS_MORE) !== 0 && more !== MORE_OP && more !== MORE_ROOM) throw new Refused('BadKind', 'a more-flags byte other than bit 5 or bit 6')
+    if (more === MORE_OP && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    if (more === MORE_ROOM) {
+      if (kind & HAS_MARK) throw new Refused('BadMark', 'a marked room write')
+      if (type === 'insert' || kind & HAS_AT) throw new Refused('BadRoom', 'a room write with at, or an insert')
+    }
     const change = readChange(r, type, (kind & HAS_AT) !== 0)
     const guard = readGuard(r)
-    return { change, guard, marked: (kind & HAS_MARK) !== 0 }
+    const write: AskWrite = { change, guard, marked: (kind & HAS_MARK) !== 0 }
+    if (more === MORE_ROOM) {
+      roomForm(change, guard)
+      write.room = true
+    }
+    if (more === MORE_OP) write.op = readOp(r)
+    return write
   } catch (e) {
     r.at = at
     throw e
@@ -209,8 +348,8 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // | 10 | number before | varint |
 // | 11 | stage wanted | u8: 0 in slice 1; 1 and 2 are named but not built (NotZero), past 2 BadCode (11.6) |
 // | 12 | path | a key's two lists; both empty on a write and a hint |
-// | 13 | count | varint: 1 on a write, 0 on a call and a hint (BadCount otherwise) |
-// | 14, 15 | a write's one item | as above |
+// | 13 | count | varint: 1 on a write, 2 or more on a batch, 0 on a call and a hint (BadCount otherwise) |
+// | 14, 15 | a write's one item, or a batch's writes one after another | as above |
 // | 18 | a call's method and argument | text, then a value |
 //
 // By kind, as wire reads it: a write has its one item, whose bit 6 must agree with the
@@ -221,7 +360,16 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // the count (V5-49 item 2). Fields 6, 7 and 10 are bigints on a deriver's stream, where they are marks, and
 // JavaScript numbers on any other, as a record's numbers are. Every whole number kept as a
 // JavaScript number is refused UnsafeNumber from 2^53 once every other check has passed. The
-// count is not a field here: it is 1 when the ask has an item, else 0.
+// count is not a field here: it is 1 when the ask has an item, else 0, and for a batch 1 and
+// the writes in `more`.
+//
+// **A batch** (field 13 above 1, since slice 4's batches; spec/SURFACE.md 5.8 pick 1; wire's
+// `batch`): a write ask of count 2 or more, its writes one after another, all in one partition
+// (which the leader judges). It takes one number, as one write does. It takes no mark
+// (`srchi-marks.15`): a first write with bit 6 is BadMark, a later one BadMark too, and a bare
+// mark among them BadCount; so is a count past the writes given. `item` is its first write and
+// `more` the others. A batch's writes are encoded once together (`encodeAskItems`), and every
+// copy puts a fresh head before them, with the count the body carries.
 //
 // **Resends** (`write-surface.2`; client DESIGN 2.3 step 3). A write's item and a call's method
 // and argument are checked and encoded once where they are issued, and those bytes are kept:
@@ -250,7 +398,10 @@ export type AskNumbers =
   | { mark?: false, stream: bigint, number: number, floor: number, before: number }
   | { mark: true, stream: bigint, number: bigint, floor: bigint, before: bigint }
 
-/** An ASK. `item` is a write's one item, null on a call and a hint; `call` is a call's field 18. */
+/**
+ * An ASK. `item` is a write's one item, or a batch's first, null on a call and a hint; `more` a
+ * batch's later writes, absent or empty on any other ask; `call` is a call's field 18.
+ */
 export interface Ask {
   ask: number
   kind: AskKind
@@ -265,11 +416,12 @@ export interface Ask {
   rows: Step[]
   path: Step[]
   item: AskItem | null
+  more?: AskItem[]
   call: Call | null
 }
 
 /** An ASK's head, fields 1 to 12 and 19, to put before a body encoded once: an ask but its item and call. */
-export type AskHead = Omit<Ask, 'item' | 'call'>
+export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
 
 /**
  * What follows an ASK's head, encoded once where it is issued and kept for resends
@@ -279,7 +431,7 @@ export type AskHead = Omit<Ask, 'item' | 'call'>
  * beginAsk checks again only what a head must agree with: that an item has its kind byte, and
  * that `marked` is that byte's bit 6, the bit it checks against the stream.
  */
-export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array } | { kind: 'call', bytes: Uint8Array }
+export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
 export const HAS_CHECK = 1
@@ -338,12 +490,13 @@ const putCall = (w: Writer, call: Call): void => {
 }
 
 /**
- * Puts the message's head and fields 1 to 13 and 19, the count 1 when `hasItem`, else 0, with every
- * check of those fields and each kind's checks that come before its item or call, in the
+ * Puts the message's head and fields 1 to 13 and 19, the count `items` (0 with no item), with
+ * every check of those fields and each kind's checks that come before its item or call, in the
  * read's order. Gives where the message starts, and whether a number kept as a JavaScript
  * number is 2^53 or more, for the caller to refuse once its own checks pass.
  */
-const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: boolean } => {
+const askHead = (w: Writer, a: AskHead, items: number): { at: number, wide: boolean } => {
+  const hasItem = items > 0
   const at = beginMessage(w, ASK, a.check === null ? 0 : HAS_CHECK)
   let wide = isWide(a.ask, 'ask number')
   w.varint(wide ? 0 : a.ask)
@@ -380,7 +533,7 @@ const askHead = (w: Writer, a: AskHead, hasItem: boolean): { at: number, wide: b
   w.u8(checkStage(a.stage))
   putSteps(w, a.rows)
   putSteps(w, a.path)
-  w.varint(hasItem ? 1 : 0)
+  w.varint(items)
   const noPath = a.rows.length === 0 && a.path.length === 0
   switch (a.kind) {
     case 'write':
@@ -407,6 +560,22 @@ export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
   putAskItem(w, item)
   return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy() })
+}
+
+/**
+ * Encodes a batch's writes once together (field 13 above 1), for heads to come before
+ * (`write-surface.2`): two or more, none marked, as wire's `batch` reads them. Its body carries
+ * the count, which beginAsk puts.
+ */
+export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
+  if (writes.length < 2) throw new Refused('BadCount', 'a batch of fewer than two writes')
+  const w = new Writer(64 * writes.length)
+  for (const x of writes) {
+    if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
+    if (x.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+    putAskWrite(w, x)
+  }
+  return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
 }
 
 /** Encodes a call's method and argument once (field 18), for heads to come before (`write-surface.2`). */
@@ -436,7 +605,12 @@ export const beginAsk = (w: Writer, h: AskHead, body: AskBody | null): number =>
     if (body !== null && body.kind === 'item' && (body.bytes.length === 0 || body.marked !== (((body.bytes[0] as number) & HAS_MARK) !== 0))) {
       throw new Refused('Unencodable', 'an item whose bit 6 is not its bytes\' own')
     }
-    const { at, wide } = askHead(w, h, body !== null && body.kind === 'item')
+    // A batch's body carries its count, two or more, and no mark (srchi-marks.15).
+    const items = body === null || body.kind !== 'item' ? 0 : body.count ?? 1
+    if (!(Number.isInteger(items) && items >= 0) || (body !== null && body.kind === 'item' && (items === 0 || (items > 1 && body.marked)))) {
+      throw new Refused('Unencodable', 'a body whose count is not one item, or two or more unmarked')
+    }
+    const { at, wide } = askHead(w, h, items)
     switch (h.kind) {
       case 'write':
         if (body !== null && body.kind === 'item') markAgrees(h.numbers.stream, body.marked)
@@ -466,12 +640,26 @@ export const putAskBody = (w: Writer, body: AskBody): void => w.raw(body.bytes)
 export const putAsk = (w: Writer, a: Ask): void => {
   const start = w.n
   try {
-    const { at, wide } = askHead(w, a, a.item !== null)
+    const more = a.more ?? []
+    if (more.length > 0 && a.item === null) throw new Refused('Unencodable', 'a batch with no first write')
+    const { at, wide } = askHead(w, a, a.item === null ? 0 : 1 + more.length)
     switch (a.kind) {
       case 'write': {
         const item = a.item as AskItem
         putAskItem(w, item)
         checkMark(a.numbers.stream, item)
+        // A batch's writes, as wire's `batch` reads them: no bare mark, no mark (srchi-marks.15).
+        if (more.length > 0) {
+          if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+          if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+          if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+          for (const x of more) {
+            if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+            putAskWrite(w, x.write)
+            if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+            if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+          }
+        }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
         break
       }
@@ -526,13 +714,29 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   const count = r.varintOrBig()
   const noPath = rows.length === 0 && path.length === 0
   let item: AskItem | null = null
+  const more: AskItem[] = []
   let call: Call | null = null
   switch (kind) {
     case 'write':
-      if (count !== 1 || callId === 0) throw new Refused('BadCount', count !== 1 ? 'a write\'s count other than 1' : 'a write\'s call id of 0')
+      if (count === 0 || callId === 0) throw new Refused('BadCount', count === 0 ? 'a write\'s count of 0' : 'a write\'s call id of 0')
       if (!noPath) throw new Refused('NotZero', 'a write\'s path')
       item = readAskItem(r)
       checkMark(stream, item)
+      if (count > 1) {
+        // A batch, as wire's `batch` reads it: its first item a write with no mark, then each
+        // later one a write with no mark, a bare mark BadCount, and too few BadCount.
+        if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
+        if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
+        if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+        for (let k = 1; k < count; k++) {
+          if (r.done()) throw new Refused('BadCount', 'a batch\'s count past its writes')
+          if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
+          const x: AskItem = { kind: 'write', write: readAskWrite(r) }
+          if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
+          if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+          more.push(x)
+        }
+      }
       break
     case 'call': {
       if (count !== 0 || callId === 0) throw new Refused('BadCount', count !== 0 ? 'a call\'s count other than 0' : 'a call\'s call id of 0')
@@ -552,5 +756,5 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
   if (!(ask < SAFE_END && (check === null || check.incarnation < SAFE_END) && safe(number) && safe(floor) && safe(before) && copy < SAFE_END && callId < SAFE_END && timeLeft < SAFE_END)) {
     throw new Refused('UnsafeNumber', 'a number of 2^53 or more')
   }
-  return { ask, kind, resource, check, numbers, copy, callId, timeLeft, stage, rows, path, item, call }
+  return { ask, kind, resource, check, numbers, copy, callId, timeLeft, stage, rows, path, item, ...(more.length === 0 ? {} : { more }), call }
 }

@@ -29,6 +29,7 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
+use wire::op::Op;
 use wire::raft::{self, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
 use wire::{Keys, Reader, Refused};
@@ -76,6 +77,10 @@ const CASES: &[&str] = &[
     "msg-ask-call-root",
     "msg-ask-write-call-id-max",
     "msg-ask-hint",
+    "msg-ask-batch-two",
+    "msg-ask-batch-three",
+    "bad-msg-ask-batch-mark",
+    "bad-msg-ask-batch-bare-mark",
     "bad-msg-ask-kind-3",
     "bad-msg-ask-kind-4",
     "bad-msg-ask-stage-3",
@@ -113,9 +118,31 @@ const CASES: &[&str] = &[
     "bad-msg-ask-mark-stage-2",
     "bad-msg-ask-call-stage-1",
     "bad-msg-ask-hint-stage-1",
+    "msg-ask-write-op",
+    "msg-ask-write-op-max",
+    "msg-ask-marked-write-op",
+    "bad-msg-ask-write-op-more-0",
+    "bad-msg-ask-write-op-more-expiry",
+    "bad-msg-ask-write-op-kind-6",
+    "msg-ask-write-merge",
+    "msg-ask-room-set",
+    "msg-ask-room-remove",
+    "bad-msg-ask-room-batch",
+    "bad-msg-ask-room-batch-later",
+    "bad-msg-ask-room-two-steps",
+    "bad-msg-ask-room-path",
+    "bad-msg-ask-room-at",
+    "bad-msg-ask-room-insert",
+    "bad-msg-ask-room-not-object",
+    "bad-msg-ask-room-guard",
+    "bad-msg-ask-room-marked",
+    "bad-msg-ask-room-op-bits",
+    "bad-msg-ask-write-op-bounds-0",
+    "bad-msg-ask-write-op-remove",
     "msg-answer-done",
     "msg-answer-skipped",
     "msg-answer-result",
+    "msg-answer-op",
     "msg-answer-moved",
     "msg-answer-no-leader",
     "msg-answer-busy",
@@ -138,7 +165,6 @@ const CASES: &[&str] = &[
     "bad-msg-answer-skipped-refused",
     "bad-msg-answer-version-refused",
     "bad-msg-answer-skipped-version",
-    "bad-msg-answer-result-version",
     "bad-msg-answer-check-wrong-cluster",
     "bad-msg-answer-stage-3",
     "bad-msg-answer-stage-1",
@@ -332,6 +358,21 @@ fn change(c: &Change<'_>) -> String {
     )
 }
 
+/// An op (SHAPES 7.5 field 16, since slice 4's step A2): its kind, and for
+/// the bounded add its bounds. A write with no op prints no `op` key, so a
+/// file of before ops reads as it did.
+fn op(o: Op<'_>) -> String {
+    match o {
+        Op::Add => "[\"add\"]".into(),
+        Op::Max => "[\"max\"]".into(),
+        Op::Min => "[\"min\"]".into(),
+        Op::Merge => "[\"merge\"]".into(),
+        Op::Bounded { min, max } => {
+            format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", opt(min, value_of), opt(max, value_of))
+        }
+    }
+}
+
 /// A record, as golden.rs prints one: bit 6 from its kind byte.
 fn record(rec: &Record<'_>) -> String {
     let mut r = Reader::new(rec.bytes);
@@ -428,14 +469,24 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                     num(c.incarnation)
                 )
             });
-            let items = list(a.item.map(|item| match item {
-                Item::Write(w) => format!(
-                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}}}]",
+            let write = |w: &ask::Write<'_>| {
+                format!(
+                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}}}]",
                     change(&w.change),
                     guard(w.guard),
-                    w.marked
-                ),
-                Item::Mark(slot) => format!("[\"mark\",{}]", num(slot)),
+                    w.marked,
+                    w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
+                    if w.room { ",\"room\":true" } else { "" }
+                )
+            };
+            // A batch's later writes sit beside its first (`Write::next`),
+            // each read strictly with the ask.
+            let items = list(a.item.into_iter().flat_map(|item| match item {
+                Item::Write(w) => {
+                    let more: Vec<String> = w.more().map(|m| write(&m.expect("read strictly with the ask"))).collect();
+                    core::iter::once(write(&w)).chain(more).collect::<Vec<_>>()
+                }
+                Item::Mark(slot) => vec![format!("[\"mark\",{}]", num(slot))],
             }));
             let call = opt(a.call, |c| format!("{{\"method\":{},\"arg\":{}}}", text(c.method), value_of(c.arg)));
             format!(

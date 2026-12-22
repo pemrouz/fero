@@ -263,13 +263,15 @@ test('ASK: the read refuses by wire\'s names, in wire\'s order', () => {
   // A hint with no check and a count of 1: wire names the missing check first.
   refuses(() => readAsk(0, body('03' + '05' + '00'.repeat(16) + '0900000000000000' + '0000' + '00' + '00' + '8827' + '00' + '00' + '0000' + '01')), 'BadFlags')
   // A write: ask 3, stream 9, number 4, floor 2, copy 0, call id 7, 5000 ms, before 3, stage 0,
-  // then its path, its count and its item. A count other than 1, or a call id of 0, is named
-  // before a path, as wire has it.
+  // then its path, its count and its item. A count of 0, or a call id of 0, is named before a
+  // path, as wire has it; a count of 2 is a batch's (spec/SURFACE.md 5.8 pick 1), so with a path
+  // it is the path that is named, and with one write the count past it.
   const item = hex(encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' } } }).bytes)
   const writeAsk = (path: string, count: string, callId = '07'): Uint8Array =>
     body('03' + '01' + '07'.repeat(16) + '0900000000000000' + '0402' + '00' + callId + '8827' + '03' + '00' + path + count + item)
   assert.equal(readAsk(0, writeAsk('0000', '01')).kind, 'write')
-  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '02')), 'BadCount')
+  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '02')), 'NotZero')
+  refuses(() => readAsk(0, writeAsk('0101027531' + '00', '00')), 'BadCount')
   refuses(() => readAsk(0, writeAsk('0000' + '', '02')), 'BadCount')
   refuses(() => readAsk(0, writeAsk('0101027531' + '00', '01')), 'NotZero')
   refuses(() => readAsk(0, writeAsk('0000', '01', '00')), 'BadCount')
@@ -347,6 +349,8 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, code: 50, current: { epoch: 0, seq: 80 }, check },
     { ...base, version: { epoch: 0, seq: 77 }, check },
     { ...base, code: 124 },
+    // An op's done answer: its version and the number it made (since slice 4's A2).
+    { ...base, version: { epoch: 0, seq: 77 }, result: { value: 4 } },
   ]
   for (const a of answers) assert.deepEqual(again(putAnswer, readAnswer, a), a)
   const cases: [Answer, Why, string][] = [
@@ -354,7 +358,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     [{ ...base, code: 50, current: { epoch: 0, seq: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a version with a refusal'],
     [{ ...base, code: 56, reason: 'x', result: { value: 1 } }, 'BadFlags', 'a result with a refusal'],
     [{ ...base, skipped: true, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a version'],
-    [{ ...base, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'a result with a version'],
+    [{ ...base, skipped: true, result: { value: 1 }, version: { epoch: 0, seq: 1 } }, 'BadFlags', 'skipped with a result and a version'],
     [{ ...base, code: 124, check }, 'BadFlags', 'a check\'s answer with wrong-cluster'],
     [{ ...base, stage: 3 }, 'BadCode', 'stage 3'],
     [{ ...base, stage: 1 }, 'NotZero', 'stage 1, named but not built'],

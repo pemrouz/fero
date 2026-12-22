@@ -77,3 +77,51 @@ test('a version\'s text read back is the frozen read, parts and refusals alike',
   }
   for (const t of bad) assert.deepEqual(gave(() => readVersionText(t, { epoch: 0, seq: 0 })), gave(() => frozenReadVersionText(t, { epoch: 0, seq: 0 })), JSON.stringify(t))
 })
+
+test('C6, the order pin: inside one partition the texts compare under < as their (epoch, sequence) do, and a plain sort gives the log order (spec/SURFACE.md 5.5 pick 8)', () => {
+  // The versions of one partition's log, in its order: each text length's edges (1 to 13 digits:
+  // 32^k - 1 and 32^k as epoch × 2^47 + sequence), a raised epoch whose sequence starts again
+  // lower, epochs 63 and 64 (where a version passes what a JavaScript number holds exactly) and
+  // the largest version.
+  const at = new Map<string, Parts>()
+  const put = (epoch: number, seq: number): void => { at.set(`${epoch}:${seq}`, { epoch, seq }) }
+  for (let k = 1; k <= 13; k++) {
+    for (const n of [2n ** BigInt(5 * k) - 1n, 2n ** BigInt(5 * k), 2n ** BigInt(5 * k) + 1n]) {
+      if (n >= 2n ** 63n) continue
+      put(Number(n >> 47n), Number(n & BigInt(SEQ_TOP)))
+    }
+  }
+  put(0, 0)
+  put(0, 7_000)
+  put(1, 3)
+  put(1, 1)
+  put(2, 1)
+  for (const s of [0, 1, 2, SEQ_TOP - 1, SEQ_TOP]) {
+    put(63, s)
+    put(64, s)
+  }
+  put(65_535, SEQ_TOP - 1)
+  put(65_535, SEQ_TOP)
+  const log = [...at.values()].sort((x, y) => (x.epoch - y.epoch) || (x.seq - y.seq))
+  const texts = log.map((p) => versionText(p.epoch, p.seq))
+  const lengths = new Set(texts.map((t) => t.length - 1))
+  assert.deepEqual([...lengths].sort((x, y) => x - y), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], 'every length from 1 to 13 digits')
+  for (let i = 0; i < log.length; i++) {
+    for (let j = 0; j < log.length; j++) {
+      const a = log[i] as Parts
+      const b = log[j] as Parts
+      const before = a.epoch < b.epoch || (a.epoch === b.epoch && a.seq < b.seq)
+      assert.equal((texts[i] as string) < (texts[j] as string), before, `${texts[i]} < ${texts[j]}`)
+    }
+  }
+  const next = lcg(0xa5)
+  const shuffled = [...texts]
+  for (let i = shuffled.length - 1; i > 0; i--) {
+    const j = next() % (i + 1)
+    const t = shuffled[i] as string
+    shuffled[i] = shuffled[j] as string
+    shuffled[j] = t
+  }
+  assert.notDeepEqual(shuffled, texts)
+  assert.deepEqual(shuffled.sort(), texts, 'a plain sort of the texts is the log order')
+})

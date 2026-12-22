@@ -98,16 +98,25 @@ pub struct Tally {
     /// (`shape.rs`; its bound's counted test, DESIGN 2.5, "The walk's work
     /// under apply lag"): tail rows indexed and batches its cursor passed;
     /// rows let go from the index and rows whose key moved from the
-    /// overlay to a place; field changes folded, each a copy of the row.
-    /// Between two cuts, each row once in each, whatever the lag.
+    /// overlay to a place; field changes folded, each a copy of the row
+    /// but in a run. Between two cuts, each row once in each, whatever the
+    /// lag. And the runs of field sets one step deep folded in one pass,
+    /// one copy of the row each (spec/SURFACE.md 5.12).
     pub ends_indexed: u64,
     pub ends_dropped: u64,
     pub ends_folded: u64,
+    pub ends_runs: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,
     /// What the running calls' list cost (CP11).
     pub call_list: CallList,
+    /// `equals` compares whose blocks in the group's room for keys held
+    /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
+    /// the compare (CP1; spec/SURFACE.md 5.11, "Fixed at `equals`'
+    /// review"): a compare under that keeps its blocks warm, so in steady
+    /// state there are none.
+    pub compares_given_back: u64,
 }
 
 /// CP11's counts: what the running calls' list cost, counted inside the
@@ -227,6 +236,12 @@ pub struct Room {
     pub apply: u64,
     /// The judge's warming room.
     pub warm: u64,
+    /// Of that, each of the four buffers a merge or a room write takes out
+    /// and puts back (spec/SURFACE.md 5.9): its records' keys, a room
+    /// write's given rows' steps, where each sits, and the keys of the rows
+    /// it removes. Counted in `warm` too; apart, so a check sees a buffer
+    /// not put back, which leaves no room where one was.
+    pub expand: [u64; 4],
     /// The group's list of chunks.
     pub share: u64,
     /// The window: its notices, their bytes, its saved copies and their

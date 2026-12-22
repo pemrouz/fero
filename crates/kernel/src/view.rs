@@ -387,6 +387,7 @@ impl Group {
             tail: self.tail.room(),
             apply: self.room.room(),
             warm: self.warm.room(),
+            expand: self.warm.expand_rooms(),
             share: self.share.room(),
             window: self.window.room(),
             calls: self.calls.room(),
@@ -420,6 +421,7 @@ impl Group {
             ends_indexed: self.ends.indexed,
             ends_dropped: self.ends.dropped,
             ends_folded: self.ends.folded,
+            ends_runs: self.ends.runs,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             call_list: self.calls.counted(),
             ..self.tally

@@ -27,7 +27,7 @@ import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWher
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
-import { type Parts } from '../src/codec/version.ts'
+import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
 import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, BACKPRESSURE, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
 
@@ -123,6 +123,13 @@ export const spanned = (sessionMs: number | undefined): typeof Client => class e
   protected override sessionMs(): number { return sessionMs ?? super.sessionMs() }
 }
 
+
+/** A position's bytes, as a batch's answer lists each item's version (SHAPES 3). */
+export const positionBytes = (epoch: number, seq: number): Uint8Array => {
+  const w = new Writer(16)
+  putPosition(w, epoch, seq)
+  return w.copy()
+}
 export class Script {
   readonly client: Client
   /** Whether the script answers each kind by itself. */
@@ -299,10 +306,16 @@ export class Script {
         this.reply(g, { code: 0 })
         return
       }
-      // A write done commits as one batch of one record, whose DELTA follows the ANSWER.
+      // A write done commits as one batch of one record, whose DELTA follows the ANSWER; a
+      // batch's writes as one batch of a record each, answered with its list (spec/SURFACE.md
+      // 5.8 pick 2): an entry an item, its version's bytes, no op's result.
       const book = this.bookOf(a.resource)
-      const batch = this.#record(book, [item.write.change])
-      this.reply(g, { code: 0, version: { epoch: this.epoch, seq: (batch.recs[0] as { rec: LogRecord }).rec.seq } })
+      const more = (a.more ?? []).map((x) => (x.kind === 'write' ? x.write.change : null)).filter((c) => c !== null)
+      const batch = this.#record(book, [item.write.change, ...more])
+      const seqs = batch.recs.map((r) => (r as { rec: LogRecord }).rec.seq)
+      const last = seqs.at(-1) as number
+      this.reply(g, more.length === 0 ? { code: 0, version: { epoch: this.epoch, seq: last } }
+        : { code: 0, version: { epoch: this.epoch, seq: last }, result: { value: seqs.map((seq) => [positionBytes(this.epoch, seq)]) } })
       this.#fanOut(book, batch)
     } else if (a.kind === 'call' && this.auto.calls) {
       this.reply(g, { code: 0, result: { value: `${a.call?.method}:ok` } })

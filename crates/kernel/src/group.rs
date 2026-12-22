@@ -22,6 +22,7 @@ use crate::tail::Tail;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
 use crate::time::Time;
+use crate::whole::Whole;
 use crate::window::Window;
 
 /// The most slots a resource has: a slot is a `u16`.
@@ -80,8 +81,14 @@ pub struct Group {
     /// `shape-rule.2` (`shape.rs`).
     pub(crate) ends: Ends,
     pub(crate) lapses: Lapses,
+    /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
+    pub(crate) whole: Whole,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
+    /// Whether every write the judge takes is entered at once in its row's
+    /// pending value, the overlay A2 timed (feature `overlay`).
+    #[cfg(feature = "overlay")]
+    pub(crate) entered: bool,
 }
 
 impl Group {
@@ -125,9 +132,22 @@ impl Group {
             calls: Calls::default(),
             ends: Ends::default(),
             lapses: Lapses::default(),
+            whole: Whole::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
+            #[cfg(feature = "overlay")]
+            entered: false,
         }
+    }
+
+    /// For timing only (spec/SURFACE.md 5.6, the overlay's build): with
+    /// `on`, every write the judge takes is entered at once in the pending
+    /// value of its row, so a check finds the value made and walks
+    /// nothing; off, as the judge ships, a row's value is made at the next
+    /// read of it.
+    #[cfg(feature = "overlay")]
+    pub fn enter_at_judging(&mut self, on: bool) {
+        self.entered = on;
     }
 
     /// Takes one input. `fx` is cleared first, keeping its capacity, and

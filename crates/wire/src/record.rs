@@ -239,6 +239,29 @@ pub fn put_change_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Chan
     out.extend_from_slice(bytes);
 }
 
+/// Appends a record of a data change (kind 0) that sets `value` at
+/// `change`'s key: an update of the same row key and field path, with no
+/// `at`, its value the one given, not the change's. The leader logs an
+/// op's result so (`writer-judging.4`; SHAPES 7.5 field 16): `change` is
+/// the op's update, and `value` the value read strictly or made in its
+/// legal form. Bit 6 when `n` is a mark. It allocates nothing beyond `out`.
+pub fn put_set_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8]) {
+    let key = key_bytes(change);
+    let kind = Type::Update.code() | (KIND_CHANGE << 2);
+    put_head(out, kind, seq, n, len64(key) + len64(value));
+    out.extend_from_slice(key);
+    out.extend_from_slice(value);
+}
+
+/// A change's key's bytes, its row key's list then its field path's: the
+/// front of its bytes, before its `at` and its value.
+#[must_use]
+pub fn key_bytes<'a>(change: &Change<'a>) -> &'a [u8] {
+    let bytes = change.bytes();
+    let key = change.rows().bytes().len() + change.path().bytes().len();
+    bytes.get(..key).unwrap_or(bytes)
+}
+
 /// Appends an outcome's field 11 (SHAPES 5.2): the row's steps, as a list
 /// read strictly gave them, a field path of no steps, then the outcome.
 pub fn put_outcome(out: &mut Vec<u8>, row: &Steps<'_>, outcome: Outcome) {
