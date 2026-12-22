@@ -11,9 +11,11 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use io::hub::View;
 use io::kthread::Stats;
 use io::line::{Buf, Pins, Refusal, Settings, Shell, TAKE_ROOM};
 use io::split::{self, StepTimes};
+use io::tape::Threads;
 use wire::num::put_varint;
 use wire::value::{put_value, Value};
 
@@ -124,21 +126,26 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
 
 /// One server, driven as the addon drives it: an open, takes in place
 /// and into a buffer of the caller's own, call 4 until both groups lead, a
-/// read, the refusals before an input, and a stop that frees the dir.
+/// read, the refusals before an input, and a stop that frees the dir. On a
+/// thread a group, the product's, and then on one kernel thread, one
+/// server after the other, since a process has one take room.
 #[test]
 fn a_shell_opens_takes_reads_health_and_stops() {
+    for threads in [Threads::Group, Threads::One] {
+        drive(threads);
+    }
+}
+
+fn drive(threads: Threads) {
     let dir = scratch("one");
     let host = port();
     let wakes = Arc::new(AtomicU64::new(0));
     let w = Arc::clone(&wakes);
     let s = Settings::read(&settings(good(&dir, &host))).unwrap();
-    let mut shell = Shell::start(
-        s.clone(),
-        Box::new(move || {
-            w.fetch_add(1, Ordering::Relaxed);
-        }),
-    )
-    .unwrap();
+    let wake = Box::new(move || {
+        w.fetch_add(1, Ordering::Relaxed);
+    });
+    let mut shell = Shell::start_on(s.clone(), wake, threads).unwrap();
     let (ptr, len) = shell.take_room();
     assert_eq!(len, TAKE_ROOM);
     assert_eq!(shell.step(14, &open_input("orders"), Buf::None), Ok(1));
@@ -170,9 +177,9 @@ fn a_shell_opens_takes_reads_health_and_stops() {
         }
         thread::sleep(Duration::from_millis(20));
     }
-    // The read room grows to the largest size asked, and a later call into
-    // a smaller buffer asks only that buffer's size, so Node fills only
-    // what the caller can hold (H8's review, plant B: the ask dropped).
+    // A call into a smaller buffer after one into a larger asks only that
+    // buffer's size, so Node fills only what the caller can hold (H8's
+    // review, plant B: the ask dropped).
     let mut big = vec![0u8; 64 * 1024];
     let n = usize::try_from(shell.step(16, &varint(64 * 1024), Buf::Own(&mut big)).unwrap()).unwrap();
     let all = rows(&big[..n]);
@@ -204,7 +211,7 @@ fn a_shell_opens_takes_reads_health_and_stops() {
     let mut after = varint(1);
     after.push(0);
     refused(shell.step(22, &after, Buf::None));
-    assert!(wakes.load(Ordering::Relaxed) > 0, "the kernel thread called the wake");
+    assert!(wakes.load(Ordering::Relaxed) > 0, "a kernel thread called the wake");
     // One server for a Node process: a second shell beside it is refused
     // before its server starts, on any dir.
     let beside = scratch("beside");
@@ -212,11 +219,14 @@ fn a_shell_opens_takes_reads_health_and_stops() {
     let e = Shell::start(other, Box::new(|| {})).unwrap_err();
     assert!(e.to_string().contains("holds the take room"), "{e}");
     let _ = fs::remove_dir_all(&beside);
+    // No line of the stopped server is woken again: every thread that
+    // could is joined (2.15 item 7's row 19).
     assert!(shell.stop(), "the lock released its own record");
+    assert_eq!(Arc::strong_count(&wakes), 1, "nothing holds the wake after the stop");
     // The dir is free again: a second life starts on it, and takes into the
     // process's one take room, where the first life's was (pick 4; H8's
     // review, fix 2): a restart makes no second room.
-    let mut again = Shell::start(s, Box::new(|| {})).unwrap();
+    let mut again = Shell::start_on(s, Box::new(|| {}), threads).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
     assert_eq!(io::line::take_room_place(), Some((ptr.addr(), len)));
@@ -231,17 +241,29 @@ fn a_shell_opens_takes_reads_health_and_stops() {
 fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
     #[cfg(not(feature = "pins"))]
     assert_eq!(Pins::read(), Pins::default(), "no switch without the feature");
-    let stats = Stats::default();
-    stats.wakes.store(3, Ordering::Release);
-    stats.steps.store(9, Ordering::Release);
-    stats.flow[0].store(5, Ordering::Release);
-    stats.flow[1].store(4, Ordering::Release);
-    let t = StepTimes::default();
+    // Two kernel threads, each count summed, each step in one table.
+    let view = |thread: u64, steps: Option<StepTimes>| View {
+        thread,
+        group: "all".into(),
+        stats: Arc::new(Stats::default()),
+        meter: None,
+        steps: steps.map(Arc::new),
+    };
+    let fill = |s: &Stats, n: [u64; 4]| {
+        s.wakes.store(n[0], Ordering::Release);
+        s.steps.store(n[1], Ordering::Release);
+        s.flow[0].store(n[2], Ordering::Release);
+        s.flow[1].store(n[3], Ordering::Release);
+    };
+    let (t, u) = (StepTimes::default(), StepTimes::default());
     let (tick, line) = (split::ALL[5], split::ALL[6]);
     assert_eq!((split::NAMES[5], split::NAMES[6]), ("tick", "line"));
     t.add(tick, 1_200);
-    t.add(line, 30_000);
-    let lines = Pins::report(&stats, Some(&t), 7, true);
+    u.add(line, 30_000);
+    let views = [view(0, Some(t)), view(1, Some(u))];
+    fill(&views[0].stats, [2, 4, 5, 1]);
+    fill(&views[1].stats, [1, 5, 0, 3]);
+    let lines = Pins::report(&views, 7, true);
     for want in [
         "steps tick 1 1500 1500 1500",
         "steps line 1 30500 30500 30500",
@@ -254,6 +276,6 @@ fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
         assert!(lines.iter().any(|l| l == want), "{want} in {lines:?}");
     }
     assert_eq!(lines.last().map(String::as_str), Some("stopped true blocks 0 pauses 0/0/0/0 tape-lost 7"));
-    let untimed = Pins::report(&stats, None, 0, false);
+    let untimed = Pins::report(&[view(0, None)], 0, false);
     assert!(untimed.iter().all(|l| !l.starts_with("step")), "no step lines when steps were not timed");
 }

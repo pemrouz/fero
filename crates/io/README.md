@@ -76,6 +76,11 @@ its start check alone, which refuses to start a server with
 | `src/server.rs` | HT4 | `Opts.threads`: `one` (every group on thread 0, as before) or `group` (the front, thread 0, and a thread a group made at its open); its calls through the hub under `group`; `views()`, each kernel thread's number, group, stats and meter; kernel threads named `fero-kernel-<k>` |
 | `src/meter.rs`, `src/bin/bare.rs` | HT4 | `FERO_BARE_THREADS=one\|group`, `group` when unset (pick 1); under `group` a `meter` line a kernel thread, `meter thread=<k> group=<g> at=<ns> ...` with its counts and `records=<n>`, the journal's counts and the applied indexes on the front's alone (pick 15); the stop line's counts summed over the threads; the listen switch's fields a count of 0 |
 | `src/hub.rs`, `src/kthread.rs`, `src/server.rs` | HT4's second fix round | (SHELL 2.15, "HT4's second fix round is built") a queue found gone once the stop was asked ends the thread as a stop, no halt, and `Stats.gap` at 3 holds through a stop; an open's `Route` to its own two threads and a new thread's line queue to its resource's other thread alone (`#sessions`' threads to every one), the hub counting the line items it gives (`Hub::given`); a pass that stepped only ticks parks with no spin; a close puts `Unroute` on its threads, counted in `Stats.routes`; `records` summed with the meter on alone; the meter's `applied` from `Node::entries`; the front tells the hub its link downs with its count of line records (`Downs`), and a hand-in made while a root call is kept waits for the front to step its record, then lets go the root calls of each link the front saw end before it |
+| `src/hub.rs` | HT5 | every line call by `kernel::hub`'s `Line` over a door of this file's (SHELL 2.15, "As built at HT5", picks 1, 2, 4, 5, 8 and 9): only a gather, a read, health and a local `SUB` or `END` are waited for; the caller's buffer filled on the calling thread; a call that names no open resource whole to the front; a panic inside the call a kernel fault with every tape written (`inside`, `Hub::call`; pick 6); one function, `place`, saying where a group runs |
+| `src/lapse.rs` | HT5 | the `Relay`, a lapse's two phases across the threads: form 2 to every thread but the two of its resource, form 3 to the thread that waits once each holds it, form 7 after the apply or at a close of `#sessions`; the life's lapsed sessions; an open's form 4 read and its hand-offs queued under the same lock (pick 7) |
+| `src/kthread.rs`, `src/port.rs` | HT5 | the front's record left on its queue with no unpark (`Lane::leave`, `Bell::leave`), and stepped before the tape is handed at a fault (pick 3); forms 2, 3 and 7 by the relay |
+| `src/reader.rs` | HT5 | a group's restore held 50 ms at most for its resource's other group's, so a start reads the journal once (pick 13; `passed`) |
+| `src/line.rs`, `src/server.rs`, `src/split.rs` | HT5 | the addon's server under `group` (`Shell::start`; `start_on` a test's), its calls straight into the caller's buffer (`Server::line`); the feature `pins`' `FERO_PINS_THREADS`; the split and the report summed over the threads (pick 10); the panic hook lets a panic inside the hub's call through |
 
 ## Its gates
 
@@ -195,6 +200,15 @@ its start check alone, which refuses to start a server with
   a write on each group; `idle_cpu`, a server's time on a processor with
   nothing sent): run each alone under the box's timing lock with
   `-- --ignored --nocapture`; their numbers are provisional (V5-41).
+- Since HT5 (SHELL 2.15, "HT5 is built"), `tests/groups.rs` also runs the
+  line's calls and the lapse's two phases (`tests/common/calls.rs`, 12
+  rows: 8 to 13, 19 and the picks' three, each red on its wrong build),
+  which hold a thread between its line read and its inbox take by the
+  test's gap; `tests/line.rs` drives the server under `group` and then
+  under `one`; `tests/recorder.rs` holds a real process whose main thread
+  panics inside a call (`FERO_BARE_FAULT_HUB`), every thread's tape
+  written and each replaying the same; `tests/plants.rs` runs, for an id,
+  the one table of the five heavy ones that names its row.
 - `node tools/crates-gate.mjs` must end `ok crates-gate`, and its
   `--selftest` must end ok (SHELL 5.4, gate 4).
 - `cargo check -p io --target wasm32-unknown-unknown`, the build off Linux.
