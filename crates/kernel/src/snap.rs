@@ -370,9 +370,8 @@ pub struct Cut {
 
 impl Cut {
     /// Opens a cut of `g` at its applied index (`raft-snapshot.1`: a cut is
-    /// only ever of what the group has applied; held by how it is built,
-    /// its marker owed to the kernel's wall), with its tables as of now.
-    /// Node calls it between two steps.
+    /// only ever of what the group has applied), with its tables as of
+    /// now. Node calls it between two steps.
     ///
     /// # Panics
     /// If the next record's offset is not one past the sum of the slots'
@@ -382,7 +381,10 @@ impl Cut {
     pub fn open(g: &Group, _c: &Chunks) -> Cut {
         let to = g.share.given();
         Cut {
-            index: g.applied,
+            // `raft-snapshot.1`: the cut stands at the index its rows are
+            // of, the applied one. Off, it names the next entry, which no
+            // row of it holds.
+            index: rule!("raft-snapshot.1", g.applied, off = g.applied + 1),
             to,
             tables: Tables::of(g),
             // Zeroed room, so the open writes none of it.
@@ -853,12 +855,12 @@ pub struct Log {
 
 /// Whether an install of a snapshot at `index` and `term` keeps the log
 /// after it: only when the log holds `index` with `term`
-/// (`raft-snapshot.9`, held by its rows; its marker is owed to the
-/// kernel's wall). `term_at` is the term of the log's entry at `index`,
-/// none when it holds none.
+/// (`raft-snapshot.9`). `term_at` is the term of the log's entry at
+/// `index`, none when it holds none.
 #[must_use]
 pub fn keeps(term_at: Option<u64>, term: u64) -> bool {
-    term_at == Some(term)
+    // Off, an entry at the index keeps the log whatever its term.
+    rule!("raft-snapshot.9", term_at == Some(term), off = term_at.is_some())
 }
 
 /// The group's log once an install row of a snapshot at `index` is
@@ -916,10 +918,13 @@ impl Trim {
     /// The least log index the group must keep: entries below it may go.
     #[must_use]
     pub fn floor(&self, keep: &Keep<'_>) -> u64 {
-        // No log goes before a snapshot is flushed, and then only below its
-        // index (`raft-snapshot.4`, `.5`: held by their rows; their markers
-        // are owed to the kernel's wall).
-        let mut floor = self.written.max(1);
+        // Log goes only below the flushed snapshot's index
+        // (`raft-snapshot.5`). Off, its own entry goes too.
+        let flushed = rule!("raft-snapshot.5", self.written, off = self.written + 1);
+        // No log goes before a snapshot is flushed (`raft-snapshot.4`).
+        // Off, with none flushed every entry may go.
+        let mut floor =
+            rule!("raft-snapshot.4", flushed.max(1), off = if self.written == 0 { u64::MAX } else { flushed });
         // The history setting holds the log back to its window's start.
         // Off, the window holds nothing.
         if let Some(h) = keep.history {

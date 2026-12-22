@@ -29,16 +29,11 @@ use std::panic::catch_unwind;
 /// the cut, and a loaded copy that judges a repeat and an ended session's
 /// attempt anew); `tier.8`, `trim-safe` with a history setting; `tier.10`,
 /// a reader or a pin that names log or a snapshot file the trim would
-/// drop.
-///
-/// The `raft-snapshot` records the kernel holds (`.1`, the cut at the
-/// applied index; `.4` and `.5`, the floor; `.9`, the install row's kept
-/// log) have no marker to switch yet: the kernel's wall lets no file but
-/// Node's Raft drive name the port's word, a marker's id too (STATUS), as
-/// `raft-config.15`'s at G4. Their rows are `a_cut_stands_at_the_applied_index`,
-/// `no_log_goes_before_a_snapshot_is_flushed`,
-/// `log_goes_only_below_the_flushed_snapshots_index` and the three
-/// `an_install_*` rows.
+/// drop. And since G4's review, whose wall reads the port's word outside
+/// strings, the `raft-snapshot` records the kernel holds: `.1`, a cut
+/// named one past its applied index (9 rows red); `.4`, the floor with no
+/// snapshot flushed (1); `.5`, the floor one past the flushed snapshot's
+/// index (4); `.9`, an install that keeps the log by its index alone (1).
 const PLANTS: &[(&str, &str)] = &[
     ("judging-state.1", "the_cut_holds_each_streams_mark_and_kept_answers"),
     ("judging-state.1", "the_cut_holds_the_ended_sessions"),
@@ -49,6 +44,12 @@ const PLANTS: &[(&str, &str)] = &[
     ("tier.10", "a_reader_or_a_pin_holds_the_log_back"),
     ("tier.10", "a_segment_a_reader_needs_stays"),
     ("tier.10", "a_snapshot_a_pin_names_stays"),
+    ("raft-snapshot.1", "a_cut_stands_at_the_applied_index"),
+    ("raft-snapshot.1", "a_load_then_a_cut_gives_the_same_bytes"),
+    ("raft-snapshot.4", "no_log_goes_before_a_snapshot_is_flushed"),
+    ("raft-snapshot.5", "log_goes_only_below_the_flushed_snapshots_index"),
+    ("raft-snapshot.5", "a_segment_goes_once_its_last_entry_is_below_the_floor"),
+    ("raft-snapshot.9", "an_install_drops_the_whole_log_when_the_term_differs"),
 ];
 
 /// The rows that are red now, a panic counted as red.
