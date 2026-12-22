@@ -556,6 +556,9 @@ pub struct EachRoom {
     /// row, its length, and the place in `sets` of the last set of its
     /// name that changes it.
     swaps: Vec<(u32, u32, u32)>,
+    /// What each set of the run did, by its place in the run, as
+    /// [`EachRoom::did`] gives it.
+    did: Vec<Option<Edit>>,
 }
 
 impl EachRoom {
@@ -568,6 +571,21 @@ impl EachRoom {
             .saturating_add(size(cap(self.sets.capacity()), cap(size_of::<OneSet>())))
             .saturating_add(size(cap(self.fresh.capacity()), 8))
             .saturating_add(size(cap(self.swaps.capacity()), 12))
+            .saturating_add(size(cap(self.did.capacity()), cap(size_of::<Option<Edit>>())))
+    }
+
+    /// What set `i` of the last run, by its place in the run, did, as
+    /// [`set_at`] of each set in turn gives it: `Some(Edit::Changed)` when
+    /// it changed its field, `Some(Edit::Same)` when it left the field as
+    /// it was by `Object.is`, and `None` when `set_at` refuses it (an
+    /// inherited name, or a value that would nest past 60), which changes
+    /// nothing. A caller that folds the sets of a run as records reads it
+    /// for each record's own outcome. It holds only after [`set_each`]
+    /// gave an edit; past the run, and after a pass that gave none, it is
+    /// `None`.
+    #[must_use]
+    pub fn did(&self, i: u32) -> Option<Edit> {
+        self.did.get(ix(i)).copied().flatten()
     }
 }
 
@@ -634,11 +652,12 @@ pub fn set_each<'v>(
     room: &mut EachRoom,
     out: &mut Vec<u8>,
 ) -> (u32, Option<Edit>) {
-    let EachRoom { bytes, sets: all, fresh, swaps } = room;
+    let EachRoom { bytes, sets: all, fresh, swaps, did } = room;
     bytes.clear();
     all.clear();
     fresh.clear();
     swaps.clear();
+    did.clear();
     let mut taken = 0;
     let mut fits = true;
     for (i, (name, new)) in (0..u32::MAX).zip(sets) {
@@ -671,7 +690,7 @@ pub fn set_each<'v>(
 
 /// [`set_each`]'s pass, its sets in the room.
 fn each_in(row: &[u8], room: &mut EachRoom, out: &mut Vec<u8>) -> Option<Edit> {
-    let EachRoom { bytes, sets, fresh, swaps } = room;
+    let EachRoom { bytes, sets, fresh, swaps, did } = room;
     let span = |(at, len): (u32, u32)| &bytes[ix(at)..ix(at) + ix(len)];
     let order = |a: &OneSet, b: &OneSet| a.front.cmp(&b.front).then_with(|| span(a.name).cmp(span(b.name)));
     sets.sort_unstable_by(|a, b| order(a, b).then(a.i.cmp(&b.i)));
@@ -702,8 +721,10 @@ fn each_in(row: &[u8], room: &mut EachRoom, out: &mut Vec<u8>) -> Option<Edit> {
     if !r.is_done() {
         return None;
     }
-    // Each name's sets in the run's order: what the field holds after each.
+    // Each name's sets in the run's order: what the field holds after each,
+    // and what each set did, by its place in the run.
     let count = len32(sets)?;
+    did.resize(ix(count), None);
     let mut changed = false;
     let mut k = 0;
     while k < count {
@@ -722,6 +743,7 @@ fn each_in(row: &[u8], room: &mut EachRoom, out: &mut Vec<u8>) -> Option<Edit> {
                 Some(v) => Leaf::Value(v).is(new),
                 None => Leaf::Undefined.is(new),
             };
+            did[ix(s.i)] = Some(if same { Edit::Same } else { Edit::Changed });
             if same {
                 continue;
             }
