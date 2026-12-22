@@ -1,0 +1,11 @@
+= {"form":"journal-row","shape":"system","code":"128","body":{"version":"2","options":"08010667726f7570730504","hashes":[],"gate":["read-only","disk full"]},"tail":""}
+1b                        # SHAPES 5.2 field 1 length: varint, 27 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+80                        # SHAPES 8 body code: u8, 128 (11.11)
+02                        # SHAPES 8 code 128 settings version: varint, 2
+08 01 06 67 72 6f 75 70 73 05 04  # SHAPES 4 a value: an object of one field, groups: 2
+00                        # SHAPES 8 code 128 allowed code hashes: a varint count, 0
+01                        # SHAPES 8 code 128 write gate: u8, 1 (read-only)
+09                        # SHAPES 8 code 128 write gate: its reason, text, length 9
+64 69 73 6b 20 66 75 6c 6c  # SHAPES 8 code 128: the reason's UTF-8

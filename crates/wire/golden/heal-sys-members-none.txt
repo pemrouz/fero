@@ -1,0 +1,6 @@
+= {"form":"journal-row","shape":"system","code":"5","body":{"members":[]},"tail":""}
+04                        # SHAPES 5.2 field 1 length: varint, 4 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+05                        # SHAPES 8 body code: u8, 5 (11.11)
+00                        # SHAPES 8 code 5 members: a varint count, 0

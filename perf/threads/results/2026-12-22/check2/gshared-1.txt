@@ -1,0 +1,24 @@
+pin perf09
+commit dde97488
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+build: kept, commit dde974884c8450929b5f7fb4e52363a4a9728890; load the tree's
+kernel threads: group, asked
+started 2026-12-22T11:01:08Z, 4 processors, load 8.17 4.00 3.04
+servers: three bare on 127.0.0.1:47411,127.0.0.1:47412,127.0.0.1:47413, leaders on server 1
+fill: 1000000 rows in 15 s; answered 1000000 again 0 links 1
+64 sessions, 256 in flight each, frames of 64 asks, 15 s
+server 0: dials threads 2 ready 65536
+server 0: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 1: dials threads 2 ready 65536
+server 1: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 2: dials threads 2 ready 65536
+server 2: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 0: kernel threads: group
+server 1: kernel threads: group
+server 2: kernel threads: group
+the recorder: tape lost 0 bytes on all three
+no lock, no wait: blocks 0 on all three (judged)
+perf09: answered 1276682 over seconds 3 to 13, 127668 a second, from 64 of 64 sessions
+held: none; each session reached 256 in flight each second
+sessions ended: 64
+ended 2026-12-22T11:01:39Z, load 10.78 5.01 3.41

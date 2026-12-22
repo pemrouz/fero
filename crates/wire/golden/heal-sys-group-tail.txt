@@ -1,0 +1,21 @@
+= {"form":"journal-row","shape":"system","code":"2","body":{"group":"1","incarnation":"2","voters":["3","7"],"learners":["9"],"leader":"7","placement":["3","7","9"],"preferred":"0","kind":"update","at":"120"},"tail":"0102"}
+54                        # SHAPES 5.2 field 1 length: varint, 84 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+02                        # SHAPES 8 body code: u8, 2 (11.11)
+01 00                     # SHAPES 8 code 2 group: u16, 1
+02                        # SHAPES 8 code 2 incarnation: varint, 2
+02                        # SHAPES 8 code 2 voters, rising: a varint count, 2
+03 00 00 00 00 00 00 00   # SHAPES 8 code 2 voters, rising: a peer id u64, 3
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 voters, rising: a peer id u64, 7
+01                        # SHAPES 8 code 2 learners, rising: a varint count, 1
+09 00 00 00 00 00 00 00   # SHAPES 8 code 2 learners, rising: a peer id u64, 9
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 leader hint: a peer id u64, 7
+03                        # SHAPES 8 code 2 placement, in its order: a varint count, 3
+03 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 3
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 7
+09 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 9
+00 00 00 00 00 00 00 00   # SHAPES 8 code 2 preferred member: a peer id u64, 0
+03                        # SHAPES 8 code 2 kind: u8, 3, update
+78 00 00 00 00 00 00 00   # SHAPES 8 code 2 at: u64, 120
+01 02                     # SHAPES 11.11 rule 1: bytes past the body, a newer writer's, skipped by the length

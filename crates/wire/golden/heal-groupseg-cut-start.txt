@@ -1,0 +1,21 @@
+= {"form":"journal","shape":"groupseg","header":{"epoch":"3","member":"a0a1a2a3a4a5a6a7a8a9aaabacadaeaf"},"group":{"resource":"101112131415161718191a1b1c1d1e1f","group":"1"},"first":"5","rows":[{"place":"54","row":"02000000180000000a00000000000000101112131415161718191a1b1c1d1e1f0100000058709b9a030000000000000002000000000000000400000000000000"},{"place":"118","row":"03000000100000000b00000000000000101112131415161718191a1b1c1d1e1f01000000ee58426dbc020000000000000400000000000000"},{"place":"174","row":"01000000150000000c00000000000000101112131415161718191a1b1c1d1e1f010000005cd2c91d0500000000000000030000000000000001deadbeef"}],"index":["174"]}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+05                        # SHAPES 6.2 field 2 file kind: 5 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+1f 33 6d 84               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x846d331f
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 2 group: the resource id, 16 bytes
+01 00                     # SHAPES 6.9 field 2 group: the group number u16, 1
+02 00 00 00 18 00 00 00 0a 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 54: hard state, term 3
+01 00 00 00 58 70 9b 9a 03 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00  # SHAPES 6.9 field 3 a row (6.3) at place 54: hard state, term 3
+03 00 00 00 10 00 00 00 0b 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 118: a cut keeping to index 4
+01 00 00 00 ee 58 42 6d bc 02 00 00 00 00 00 00 04 00 00 00 00 00 00 00  # SHAPES 6.9 field 3 a row (6.3) at place 118: a cut keeping to index 4
+01 00 00 00 15 00 00 00 0c 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 174: entry 5, term 3, a batch
+01 00 00 00 5c d2 c9 1d 05 00 00 00 00 00 00 00 03 00 00 00 00 00 00 00 01 de ad be ef  # SHAPES 6.9 field 3 a row (6.3) at place 174: entry 5, term 3, a batch
+ae 00 00 00               # SHAPES 6.9 field 4 index: index 5 is at place 174
+01 00 00 00               # SHAPES 6.9 field 5 entries: u32, 1
+05 00 00 00 00 00 00 00   # SHAPES 6.9 field 6 first index: u64, 5
+eb 00 00 00 00 00 00 00   # SHAPES 6.9 field 7 rows' end: u64, 235
+42 b8 07 c8               # SHAPES 6.9 field 8 checksum: crc over fields 2 and 4 to 7, 0xc807b842

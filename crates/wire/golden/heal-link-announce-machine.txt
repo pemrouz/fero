@@ -1,0 +1,13 @@
+= {"form":"raft","shape":"link","verb":"announce","announce":["machine",{"peer":"2111197187544134066","address":"host-a:47101","copies":"12","room":"200","hashes":["a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1","b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"]}]}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+39 00 00 00               # SHAPES 7.2 field 3 length: u32, 57 bytes of body
+02                        # SHAPES 7.3 ANNOUNCE kind: u8, 2, the sender as a machine
+b2 31 5f 0e a8 7a 4c 1d   # SHAPES 7.3 ANNOUNCE kind 2: the peer id u64, 2111197187544134066
+0c                        # SHAPES 7.3 ANNOUNCE kind 2 the member address: text, varint length 12
+68 6f 73 74 2d 61 3a 34 37 31 30 31  # SHAPES 7.3 ANNOUNCE kind 2 the member address: its UTF-8
+0c                        # SHAPES 7.3 ANNOUNCE kind 2: the copies it holds, varint, 12
+c8                        # SHAPES 7.3 ANNOUNCE kind 2: its room u8, 200 of 256 free
+02                        # SHAPES 7.3 ANNOUNCE kind 2: its code hashes as HELLO field 8, varint count 2
+a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1 a1  # SHAPES 7.3 HELLO field 8: one code hash, 16 bytes
+b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2 b2  # SHAPES 7.3 HELLO field 8: one code hash, 16 bytes

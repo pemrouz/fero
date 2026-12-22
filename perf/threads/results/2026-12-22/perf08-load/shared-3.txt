@@ -1,0 +1,23 @@
+pin perf08-load
+commit dde97488
+toolchain rustc 1.97.0 (2d8144b78 2026-07-07)
+build: kept, commit dde974884c8450929b5f7fb4e52363a4a9728890; load the tree's
+kernel threads: shared, asked
+started 2026-12-22T14:38:14Z, 4 processors, load 10.75 10.29 66.73
+servers: three bare on 127.0.0.1:47411,127.0.0.1:47412,127.0.0.1:47413, leaders on server 1
+fill: 100000 rows in 1 s; answered 100000 again 0 links 1
+timing from 14:38:21Z for about 60 s: 64 sessions at 782 writes a second each
+server 0: dials threads 2 ready 65536
+server 0: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 1: dials threads 2 ready 65536
+server 1: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 2: dials threads 2 ready 65536
+server 2: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0
+server 0: kernel threads: shared
+server 1: kernel threads: shared
+server 2: kernel threads: shared
+the recorder: tape lost 0 bytes on all three
+no lock, no wait: blocks 0 on all three (judged)
+perf08-load: 3002286 writes timed at server 1; p50 19495 us, p99 100191 us, max 271460 us; 0 asks refused, not timed
+perf08-load: answered 3002924 over seconds 5 to 65, 50048 a second, from 64 of 64 sessions
+ended 2026-12-22T14:39:21Z, load 13.75 11.36 63.28

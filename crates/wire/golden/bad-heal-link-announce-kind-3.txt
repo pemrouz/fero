@@ -1,0 +1,7 @@
+= {"form":"raft","shape":"link","refused":"BadCode"}
+05                        # SHAPES 7.2 field 1 verb: 0x05, ANNOUNCE (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+08 00 00 00               # SHAPES 7.2 field 3 length: u32, 8 bytes of body
+03                        # SHAPES 7.3 ANNOUNCE kind: u8, 3, which the verb does not name
+06                        # SHAPES 7.3 ANNOUNCE a name: text, varint length 6
+6f 72 64 65 72 73         # SHAPES 7.3 ANNOUNCE a name: its UTF-8

@@ -1,0 +1,26 @@
+ok main: pass (want pass); 203613 generated, 102203 distinct; depth 35; 7 s
+ok cut: pass (want pass); 299105 generated, 138889 distinct; depth 37; 8 s
+ok long-main: pass (want pass); 184374 generated, 92318 distinct; depth 35; 6 s
+ok long-cut: pass (want pass); 257806 generated, 120086 distinct; depth 38; 7 s
+ok long: pass (want pass); 1325689 generated, 482395 distinct; depth 38; 25 s
+ok both: pass (want pass); 1508729 generated, 549330 distinct; depth 37; 25 s
+ok asis-long: violated (want violated); 18032 generated, 9855 distinct; depth 18; 3 s; fails: Invariant NoFreedTouch, 18 states in the trace
+ok hold: violated (want violated); 150738 generated, 73621 distinct; depth 26; 6 s; fails: Invariant NoFreedTouch, 26 states in the trace
+ok ptrfirst: violated (want violated); 18018 generated, 9836 distinct; depth 18; 2 s; fails: Invariant NoFreedTouch, 18 states in the trace
+ok plant-markafter: violated (want violated); 640 generated, 369 distinct; depth 9; 1 s; fails: Invariant MainReadRight, 9 states in the trace
+ok plant-nolook: violated (want violated); 678 generated, 394 distinct; depth 9; 1 s; fails: Invariant MainReadRight, 9 states in the trace
+ok plant-freeearly: violated (want violated); 1016 generated, 601 distinct; depth 10; 1 s; fails: Invariant NoFreedTouch, 10 states in the trace
+ok plant-bitafter: violated (want violated); 1052 generated, 630 distinct; depth 11; 0 s; fails: Invariant CutReadRight, 11 states in the trace
+ok plant-cutnolook: violated (want violated); 1066 generated, 639 distinct; depth 11; 2 s; fails: Invariant CutReadRight, 11 states in the trace
+ok reach-closed: violated (want violated); 1543 generated, 907 distinct; depth 11; 1 s; fails: Invariant NoClosedCopy, 11 states in the trace
+ok reach-open: violated (want violated); 1063 generated, 628 distinct; depth 10; 2 s; fails: Invariant NoOpenByLook, 10 states in the trace
+ok reach-torn: violated (want violated); 685 generated, 406 distinct; depth 9; 1 s; fails: Invariant NoTorn, 9 states in the trace
+ok reach-two: violated (want violated); 654 generated, 389 distinct; depth 9; 1 s; fails: Invariant NoTwo, 9 states in the trace
+ok reach-walk: violated (want violated); 2255 generated, 1322 distinct; depth 12; 1 s; fails: Invariant NoWalkBack, 12 states in the trace
+ok reach-freed: violated (want violated); 1011 generated, 598 distinct; depth 10; 2 s; fails: Invariant NoFreedWindow, 10 states in the trace
+ok reach-cutedit: violated (want violated); 1056 generated, 632 distinct; depth 11; 1 s; fails: Invariant NoCutEdited, 11 states in the trace
+ok reach-longfreed: violated (want violated); 370 generated, 240 distinct; depth 9; 1 s; fails: Invariant NoLongFreed, 9 states in the trace
+ok reach-held: violated (want violated); 18018 generated, 9836 distinct; depth 18; 2 s; fails: Invariant NoHeldUse, 18 states in the trace
+ok big-main: pass (want pass); 1467420 generated, 731430 distinct; depth 44; 30 s
+ok big: pass (want pass); 9771760 generated, 3498373 distinct; depth 44; 160 s
+ok big-cut: pass (want pass); 18854176 generated, 8551184 distinct; depth 52; 391 s

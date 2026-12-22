@@ -1,0 +1,34 @@
+= {"form":"raft","shape":"ask-system","refused":"NotZero"}
+20                        # SHAPES 7.2 field 1 verb: 0x20, ASK (11.1)
+00                        # SHAPES 7.2 field 2 flags: zero
+79 00 00 00               # SHAPES 7.2 field 3 length: u32, 121 bytes of body
+07                        # SHAPES 7.5 ASK field 1 ask number: varint, 7
+06                        # SHAPES 7.5 ASK field 2 ask kind: u8, 6, a system record (slice 2's draft)
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 7.5 ASK field 3 resource id: id16
+00 00 00 00 00 00 00 00   # SHAPES 7.5 ASK field 5 stream: u64, 0
+00                        # SHAPES 7.5 ASK field 6 number: varint, 0
+00                        # SHAPES 7.5 ASK field 7 floor: varint, 0
+00                        # SHAPES 7.5 ASK field 8 copy number: varint, 0
+00                        # SHAPES 7.5 ASK field 19 call id: varint, 0
+88 27                     # SHAPES 7.5 ASK field 9 time left: varint, 5000 ms
+00                        # SHAPES 7.5 ASK field 10 number before: varint, 0
+00                        # SHAPES 7.5 ASK field 11 stage wanted: u8, 0
+01 01 01 61 00            # SHAPES 7.5 ASK field 12 path: as a key, two lists
+01                        # SHAPES 7.5 ASK field 13 count: varint, 1
+10                        # SHAPES 7.5 ASK field 14 kind byte: 0x10
+02                        # SHAPES 8 body code: u8, 2
+01 00                     # SHAPES 8 code 2 group: u16, 1
+02                        # SHAPES 8 code 2 incarnation: varint, 2
+02                        # SHAPES 8 code 2 voters, rising: a varint count, 2
+03 00 00 00 00 00 00 00   # SHAPES 8 code 2 voters, rising: a peer id u64, 3
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 voters, rising: a peer id u64, 7
+01                        # SHAPES 8 code 2 learners, rising: a varint count, 1
+09 00 00 00 00 00 00 00   # SHAPES 8 code 2 learners, rising: a peer id u64, 9
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 leader hint: a peer id u64, 7
+03                        # SHAPES 8 code 2 placement, in its order: a varint count, 3
+03 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 3
+07 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 7
+09 00 00 00 00 00 00 00   # SHAPES 8 code 2 placement, in its order: a peer id u64, 9
+00 00 00 00 00 00 00 00   # SHAPES 8 code 2 preferred member: a peer id u64, 0
+03                        # SHAPES 8 code 2 kind: u8, 3, update
+78 00 00 00 00 00 00 00   # SHAPES 8 code 2 at: u64, 120

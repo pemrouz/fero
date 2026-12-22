@@ -259,7 +259,13 @@ The same 84 sites. The four `later: 3` tags accepted again, now on three bounds.
 | equivalent | `Join`'s `~OneBox(m)`, `Make`'s `g # 0`, `PlaceOk`'s `Len(place[g]) < 3`, `PlaceKeep`'s two guards, `Promote`'s `m \in Set(place[g])`, `DropLearner`'s `caught'`, `RecWrite`'s guard and update | covered by other guards, or (`RecWrite`) gated off by `CountFrom = "live"` |
 | unbounded | `PlaceOk`'s `Ordered(P)` | placements in every order pass the cap |
 
-**HealFound, the home form (fourth reading)** (`results/fourth-reading/mutants-home/`; bounds `home-hint1`, `home-crash`, `home-small`, `home-join`, `home-picks`; limit 1800 s; `JAVA_MEM=-Xmx2g`). Not finished. The tool ran the model on its five bounds (6,276, 50,213, 73,344, 85,728 and 188,988 states, as the runs above) and ablated the sites in order up to line 237: 20 sites, of which 18 are rules (caught by `OneId`, `OneLog`, `PlacedHold`, `LeadVoter`, `HomeFirst`, `Rest` and `Settles`, each on `home-hint1`) and 2 survived, the same two as in the third reading (`Found`'s `holds'`, `Drop`'s `disk[m].k = "cand"`), plus 5 `env` lines. At the next site (`Join`'s `~OneBox(m)`, line 245), whose drop held on every bound with the model's state counts, the graph dump for the equivalence check ran out of disk (TLC: `No space left on device`), and the tool stopped. Its last line: `mutant s027.drop did not hold again on home-crash when dumped`. This is no result on the model: no score is read from it. `mutants.json` keeps the 25 sites done; the run goes on with `RESUME=1 ./run.sh mutants-home` once the disk has room, with every input unchanged, and the bar is read on that run.
+**HealFound, the home form (fourth reading)** (`results/fourth-reading/mutants-home/`; bounds `home-hint1`, `home-crash`, `home-small`, `home-join`, `home-picks`; limit 1800 s; `JAVA_MEM=-Xmx2g`). Done, resumed with `RESUME=1 ./run.sh mutants-home` after each stop (a full disk once, restarts of the box after), with every input unchanged. Its last line *(checked; `mutants.md` there)*:
+
+```
+ok mutants HealFound-home: rules 76, made 87, equivalent 0, frame-dead 5, caught 81 of 82 (98.8 %), bar 85 %; flips and swaps 5 of 6 (83.3 %)
+```
+
+Drops: 76 of 76 caught (4 frame-dead). The one survivor is a flip in growth's fixed guard, `Cardinality(Known(g)) <= 2` to `< 2` (`s080.flip1`, line 342, `growth.2`): it changes the graph on `home-hint1` (4,716 states against 6,276) but breaks no property on the five bounds; why no bound needs the two-machine case is not read here, and a bound that grows a two-machine resource from one voter is owed beside `home-big2`.
 
 **The score.** HealFind 41 of 41 (100 %), HealFound 67 of 68 (98.5 %): both above the 85 % bar, read strictly. Both scores rest mostly on drops, which are caught by construction: the flips and swaps alone are 0 of 0 for HealFind and 3 of 4 for HealFound.
 

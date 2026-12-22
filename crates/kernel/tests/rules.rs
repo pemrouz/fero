@@ -20,7 +20,8 @@
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft (but the files of `src/consensus/`,
 //!   Node's Raft drive, the one place that may name `raft`, since step
-//!   H4b), a clock, a random source, a
+//!   H4b; the word is read outside strings, so since G4's review a rule
+//!   marker's id may name it, `raft-config.15`), a clock, a random source, a
 //!   build-time setting or a file read while building (`include!`,
 //!   `include_bytes!`, `include_str!`, which also bring in code or bytes
 //!   this scan never reads). The kernel reads only its inputs: a clock reading
@@ -95,7 +96,8 @@
 //! closing bracket, across lines and wherever it stands on its line, and so
 //! is a `cfg!`, with any bracket, and a `cfg_attr`'s test. `path` is banned
 //! only in an attribute, and not inside a string, so a field named `path`
-//! stays fine; `unix`, `windows` and `panic` are banned only in a `cfg`.
+//! stays fine; `raft` is read outside strings too, so a marker's id that
+//! names it stays fine; `unix`, `windows` and `panic` are banned only in a `cfg`.
 //!
 //! Since slice 1b's step H4b the kernel drives Raft itself, on the `raft`
 //! edge, named only in `src/consensus/` (spec/SHELL.md 1.2). Nothing else
@@ -777,14 +779,19 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     };
     let lines = shipped(&lines);
     let mut broken: Vec<(usize, String)> = Vec::new();
-    // Only Node's Raft drive may name the port (spec/SHELL.md 1.2).
+    // Only Node's Raft drive may name the port (spec/SHELL.md 1.2). Its
+    // word is read in the bare code, strings blanked, so a rule marker's
+    // id that names it (`raft-config.15`) is no name of the port; the ways
+    // a string is read as code or as a file (`include!`, `env!`, `#[path]`)
+    // are banned by their own words.
     let drive = name.starts_with(DRIVE);
     for &(n, code, bare) in &lines {
         for word in BANNED.iter().chain(OUTSIDE.iter()).chain(TARGET.iter()) {
             if drive && *word == "raft" {
                 continue;
             }
-            if has_word(code, word) {
+            let text = if *word == "raft" { bare } else { code };
+            if has_word(text, word) {
                 broken.push((n, word.to_string()));
             }
         }
@@ -1579,8 +1586,9 @@ const STREAM_FIELDS: [&str; 2] = ["list", "spills"];
 /// count, and `streams.rs`'s unit test
 /// `each_way_to_a_layer_counts_the_streams_it_hands_out` must call it, so
 /// each way is listed, counted and run.
-const STREAM_WAYS: [(&str, &str, &str); 11] = [
+const STREAM_WAYS: [(&str, &str, &str); 12] = [
     ("Streams", "get", "1"),
+    ("Streams", "layers", "1"),
     ("Streams", "stream_of", "1"),
     ("Streams", "note", "1"),
     ("Streams", "kept", "1"),
@@ -1599,7 +1607,7 @@ const STREAM_WAYS: [(&str, &str, &str); 11] = [
 /// that counts nothing is seen, as `each` was not until the review of step
 /// B9a's cuts, and a `layer_of` planted at the check of that review's
 /// fixes was not either.
-const STREAM_UNCOUNTED: [(&str, &str, &str); 7] = [
+const STREAM_UNCOUNTED: [(&str, &str, &str); 9] = [
     ("SpillOf", "get", "a layer's spill, reached only through a `SpillOf`, which only a counted way makes"),
     ("SpillAt", "get", "a layer's spill, reached only through a `SpillAt`, which only a counted way makes"),
     ("Streams", "room", "the tally's own measure of room (CP1), built only with it: the room the spills hold, not their answers"),
@@ -1611,6 +1619,12 @@ const STREAM_UNCOUNTED: [(&str, &str, &str); 7] = [
         "its probe reads streams' names, not their layers, and counts as a find (CP3); a new stream's layers are made empty",
     ),
     ("Streams", "grow", "puts each stream's name in the doubled index again, called only by `find`"),
+    (
+        "Streams",
+        "id_of",
+        "`find`'s probe, read only: it reads streams' names, not their layers, and makes no stream; a cut's `keep` calls it",
+    ),
+    ("Streams", "count", "how many streams the table holds, no layer"),
 ];
 
 /// Where the brackets that open at the `<` that starts `text` close, any
@@ -2272,6 +2286,39 @@ fn the_kernel_scan_can_fail() {
     ];
     for line in fine {
         assert!(broken_in("judge.rs", line).is_empty(), "reported, but fine: {line}");
+    }
+}
+
+/// A rule marker's id is a string, not code, so one that names the port's
+/// word (`raft-config.15`, `raft-snapshot.4`) passes in any kernel file;
+/// the port itself stays named only in Node's Raft drive, in every form a
+/// file could name it, and the ways a string becomes code or a file stay
+/// banned by their own words (G4's review, point 5).
+#[test]
+fn a_marker_may_name_the_ports_word_and_the_port_stays_walled() {
+    for fine in [
+        "let keep = rule!(\"raft-config.15\", None, off = Some(1));",
+        "rule!(\"raft-snapshot.4\", { floor = 1; });",
+        "let floor = rule!(\n    \"raft-snapshot.5\",\n    a,\n    off = b\n);",
+        "let word = \"raft\";",
+    ] {
+        assert!(broken_in("members.rs", fine).is_empty(), "reported, but fine: {fine}");
+    }
+    for port in
+        ["use raft::Ready;", "fn f(r: &raft::Ready) {}", "extern crate raft as port;", "fn f(r: &r#raft::Ready) {}"]
+    {
+        assert_eq!(broken_in("members.rs", port), ["members.rs:1: `raft`"], "the port named: {port}");
+        assert_eq!(broken_in("snap.rs", &format!("const S: &str = \"raft\";\n{port}")), ["snap.rs:2: `raft`"]);
+        assert!(broken_in("consensus/mod.rs", port).is_empty(), "the drive may name the port: {port}");
+    }
+    for (line, word) in [
+        ("include!(\"raft.rs\");", "include"),
+        ("const S: &str = include_str!(\"../../raft/src/lib.rs\");", "include_str"),
+        ("const B: &[u8] = include_bytes!(\"raft.bin\");", "include_bytes"),
+        ("const A: &str = env!(\"raft\");", "env"),
+        ("#[path = \"../../raft/src/lib.rs\"]\nmod port;", "path"),
+    ] {
+        assert_eq!(broken_in("members.rs", line), [format!("members.rs:1: `{word}`")], "not seen: {line}");
     }
 }
 

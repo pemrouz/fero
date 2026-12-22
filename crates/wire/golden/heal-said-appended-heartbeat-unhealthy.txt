@@ -1,0 +1,14 @@
+= {"form":"raft","shape":"said","verb":"appended","resource":"101112131415161718191a1b1c1d1e1f","group":"1","from":"2111197187544134066","to":"11114333127077818117","term":"6","index":"0","hint_index":"0","hint_term":"0","kind":"heartbeat","refused":false,"context":"01020304","unhealthy":true,"hand_back":false}
+13                        # SHAPES 7.2 field 1 verb: 0x13, APPENDED (11.1)
+32                        # SHAPES 7.2 field 2 flags: bit 1, answers a heartbeat, bit 4, a context follows, bit 5, not healthy
+47 00 00 00               # SHAPES 7.2 field 3 length: u32, 71 bytes of body
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 7.4 APPENDED field 1 group: the resource id, 16 bytes
+01 00                     # SHAPES 7.4 APPENDED field 1 group: the group number, u16, 1
+b2 31 5f 0e a8 7a 4c 1d   # SHAPES 7.4 APPENDED field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
+05 6f d4 c2 17 0b 3e 9a   # SHAPES 7.4 APPENDED field 3 to: u64, peer id 0x9a3e0b17c2d46f05
+06 00 00 00 00 00 00 00   # SHAPES 7.4 APPENDED field 4 term: u64, 6
+00 00 00 00 00 00 00 00   # SHAPES 7.4 APPENDED index: u64, 0
+00 00 00 00 00 00 00 00   # SHAPES 7.4 APPENDED hint index: u64, 0
+00 00 00 00 00 00 00 00   # SHAPES 7.4 APPENDED hint term: u64, 0
+04                        # SHAPES 7.4 APPENDED flag bit 4 context: varint length, 4
+01 02 03 04               # SHAPES 7.4 APPENDED flag bit 4 context: its bytes

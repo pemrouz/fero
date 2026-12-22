@@ -1,0 +1,10 @@
+= {"form":"journal-row","shape":"system","refused":"BadLayout"}
+0e                        # SHAPES 5.2 field 1 length: varint, 14 bytes of the rest
+10                        # SHAPES 5.2 field 2 kind: 0x10, change type 0, record kind 4 (11.3), bits 5 to 7 clear
+00                        # SHAPES 5.2 field 4 slot sequence: varint, 0 (SHAPES 8: 0 for a system record)
+01                        # SHAPES 8 body code: u8, 1 (11.11)
+01                        # SHAPES 8 code 1 slot table: a varint count of runs, 1
+00 00                     # SHAPES 7.5 ANSWER field 12 (5) run: first slot u16, 0
+80 20                     # SHAPES 7.5 ANSWER field 12 (5) run: length varint, 4096
+00 00                     # SHAPES 7.5 ANSWER field 12 (5) run: group number u16, 0
+00 00 00 00               # SHAPES 7.5 ANSWER field 12 (5) run: the slot's version, four zero bytes until question 13

@@ -23,7 +23,7 @@
 import { rule } from './rule.ts'
 import { Reader, Refused } from './codec/num.ts'
 import { type Message, DELTA, END as END_VERB, SNAP } from './codec/frame.ts'
-import { type Delta, type End, type Row, type Snap, BACKPRESSURE, ENDED, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE, putEnd, putSub, readDelta, readEnd, readSnap } from './codec/flow.ts'
+import { type Delta, type End, type Row, type Snap, BACKPRESSURE, ENDED, EXPIRED, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE, putEnd, putSub, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type SlotAt } from './codec/cursor.ts'
 import { type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
@@ -1141,6 +1141,9 @@ export class Selections {
   #end(net: Net, s: Sub, e: End): void {
     const sel = s.sel
     if (e.earliest !== null) sel.reads.positions.seeAll(e.earliest)
+    // Expired ends the reader: stopped below as any final end, a one-time read refused with its
+    // code (`subscribe.22`). Off, it is passed over: the reader reads on and no one is told.
+    if (!rule('subscribe.22', () => true, e.code !== EXPIRED)) return
     const elsewhere = e.code === RETRY || e.code === BACKPRESSURE || e.code === MOVED
     if (sel.kind === 'read') {
       if (sel.done) {
@@ -1238,7 +1241,11 @@ export class Selections {
   lost(net: Net, link: Wire): void {
     this.#ends = this.#ends.filter((x) => x.link !== link)
     for (const s of this.#all) {
-      if (s.waitOn === link || (s.link === link && (s.state === 'out' || s.state === 'live'))) this.#again(net, s, null, false)
+      if (s.waitOn !== link && !(s.link === link && (s.state === 'out' || s.state === 'live'))) continue
+      // A lost link is no answer: only the server's END says expired (`subscribe.21`). Off, the
+      // client takes the loss for one.
+      if (rule('subscribe.21', () => true, false)) this.#again(net, s, null, false)
+      else this.#end(net, s, { sub: s.no, code: EXPIRED, where: null, earliest: [] })
     }
   }
 

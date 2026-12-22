@@ -1,0 +1,21 @@
+= {"form":"journal","shape":"groupseg","refused":"Index"}
+f5 46 45 52               # SHAPES 6.2 field 1 magic: "a fero v5 file"
+05                        # SHAPES 6.2 field 2 file kind: 5 (11.4)
+01 00                     # SHAPES 6.2 field 3 format version: u16, 1
+00                        # SHAPES 6.2 field 4 reserved: zero
+03 00 00 00 00 00 00 00   # SHAPES 6.2 field 5 lease epoch: u64, 3
+a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 aa ab ac ad ae af  # SHAPES 6.2 field 6 member id: 16 bytes
+1f 33 6d 84               # SHAPES 6.2 field 7 checksum: crc over fields 1 to 6, 0x846d331f
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 2 group: the resource id, 16 bytes
+01 00                     # SHAPES 6.9 field 2 group: the group number u16, 1
+02 00 00 00 18 00 00 00 0a 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 54: hard state, term 3
+01 00 00 00 58 70 9b 9a 03 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 04 00 00 00 00 00 00 00  # SHAPES 6.9 field 3 a row (6.3) at place 54: hard state, term 3
+05 00 00 00 11 00 00 00 0b 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 118: an install at index 20, term 5, log kept 0
+01 00 00 00 d2 6d c3 25 14 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 00  # SHAPES 6.9 field 3 a row (6.3) at place 118: an install at index 20, term 5, log kept 0
+01 00 00 00 15 00 00 00 0c 00 00 00 00 00 00 00 10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 6.9 field 3 a row (6.3) at place 175: entry 22, term 5, a batch
+01 00 00 00 2f 69 18 2a 16 00 00 00 00 00 00 00 05 00 00 00 00 00 00 00 01 de ad be ef  # SHAPES 6.9 field 3 a row (6.3) at place 175: entry 22, term 5, a batch
+af 00 00 00               # SHAPES 6.9 field 4 index: index 22 is at place 175
+01 00 00 00               # SHAPES 6.9 field 5 entries: u32, 1
+16 00 00 00 00 00 00 00   # SHAPES 6.9 field 6 first index: u64, 22
+ec 00 00 00 00 00 00 00   # SHAPES 6.9 field 7 rows' end: u64, 236
+10 5e 08 8c               # SHAPES 6.9 field 8 checksum: crc over fields 2 and 4 to 7, 0x8c085e10

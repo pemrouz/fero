@@ -1,0 +1,20 @@
+= {"form":"raft","shape":"raft","refused":"BadList"}
+14                        # SHAPES 7.2 field 1 verb: 0x14, SNAPSHOT (11.1)
+01                        # SHAPES 7.2 field 2 flags: bit 0, the first chunk
+5f 00 00 00               # SHAPES 7.2 field 3 length: u32, 95 bytes of body
+10 11 12 13 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f  # SHAPES 7.4 SNAPSHOT field 1 group: the resource id, 16 bytes
+01 00                     # SHAPES 7.4 SNAPSHOT field 1 group: the group number, u16, 1
+02                        # SHAPES 7.4 SNAPSHOT field 5 incarnation: varint, 2, after field 1 since slice 2's draft
+b2 31 5f 0e a8 7a 4c 1d   # SHAPES 7.4 SNAPSHOT field 2 from: u64, peer id 0x1d4c7aa80e5f31b2
+05 6f d4 c2 17 0b 3e 9a   # SHAPES 7.4 SNAPSHOT field 3 to: u64, peer id 0x9a3e0b17c2d46f05
+06 00 00 00 00 00 00 00   # SHAPES 7.4 SNAPSHOT field 4 term: u64, 6
+28 00 00 00 00 00 00 00   # SHAPES 7.4 SNAPSHOT head: the last index u64, 40
+05 00 00 00 00 00 00 00   # SHAPES 7.4 SNAPSHOT head: its term u64, 5
+02                        # SHAPES 9 field 5 voters: varint count, 2
+03 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 3
+03 00 00 00 00 00 00 00   # SHAPES 9 field 5 voters: a peer id u64, 3
+00                        # SHAPES 9 field 5 learners: varint count, 0
+01 00 00 00 00 00 00 00   # SHAPES 7.4 SNAPSHOT head: the size in bytes u64, 1
+00 00 00 00 00 00 00 00   # SHAPES 7.4 SNAPSHOT chunk: its place u64, 0
+01                        # SHAPES 7.4 SNAPSHOT chunk: its bytes as bytes, the varint length
+01                        # SHAPES 7.4 SNAPSHOT chunk: its bytes
