@@ -37,7 +37,7 @@ export interface Sources {
   readonly cwd: string | null
   /** The home folder; null for none. */
   readonly home: string | null
-  /** A file's text, null when there is no such file; it throws when the file cannot be read. */
+  /** A file's text, null when there is no such file; it throws when the file cannot be read, or is not a regular file. */
   readonly read: (file: string) => string | null
 }
 
@@ -53,20 +53,31 @@ export interface ServerOpts {
 const processSources = (): Sources => {
   let cwd: string | null
   try { cwd = process.cwd() } catch { cwd = null }
-  return {
-    argv: process.argv.slice(2),
-    env: process.env,
-    cwd,
-    home: os.homedir() || null,
-    read: (file) => {
-      try {
-        return fs.readFileSync(file, 'utf8')
-      } catch (e) {
-        const code = (e as { code?: unknown }).code
-        if (code === 'ENOENT' || code === 'ENOTDIR') return null
-        throw e
-      }
-    },
+  let home: string | null
+  try { home = os.homedir() || null } catch { home = null }
+  return { argv: process.argv.slice(2), env: process.env, cwd, home, read: fileText }
+}
+
+/**
+ * The process's file reader: a regular file's text, or null when there is no such file. It
+ * opens the file without waiting and checks its kind before it reads, so a FIFO is never read
+ * (a read of one waits for a writer forever), and it throws when the file cannot be opened or
+ * is not a regular file (a folder, a FIFO, a device).
+ */
+export const fileText = (file: string): string | null => {
+  let fd: number
+  try {
+    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0))
+  } catch (e) {
+    const code = (e as { code?: unknown }).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') return null
+    throw e
+  }
+  try {
+    if (!fs.fstatSync(fd).isFile()) throw new Error('it is not a regular file')
+    return fs.readFileSync(fd, 'utf8')
+  } finally {
+    fs.closeSync(fd)
   }
 }
 
@@ -170,12 +181,25 @@ const readEnv = (env: Readonly<Record<string, string | undefined>>): Entry[] => 
   return out
 }
 
-/** The project's file: `fero.opt.ts` beside the nearest package.json at or above `cwd`, or null. */
-const projectFile = (s: Sources): string | null => {
+/** Why a read threw, in words. */
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+
+/**
+ * The project's file: `fero.opt.ts` beside the nearest package.json at or above `cwd`, null
+ * for none, or `config` naming a package.json that is there but cannot be read.
+ */
+const projectFile = (s: Sources, resource: string): string | null | FeroError => {
   if (s.cwd === null) return null
   let dir = path.resolve(s.cwd)
   for (;;) {
-    if (s.read(path.join(dir, 'package.json')) !== null) return path.join(dir, 'fero.opt.ts')
+    const marker = path.join(dir, 'package.json')
+    let text: string | null
+    try {
+      text = s.read(marker)
+    } catch (e) {
+      return config(resource, `the package.json at ${marker}, where the project's fero.opt.ts is looked for, could not be read: ${why(e)}`, 'Make the package.json a readable file, or take it away.')
+    }
+    if (text !== null) return path.join(dir, 'fero.opt.ts')
     const up = path.dirname(dir)
     if (up === dir) return null
     dir = up
@@ -204,7 +228,7 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
   try {
     text = s.read(file)
   } catch (e) {
-    return config(resource, `${where} could not be read: ${(e as Error).message}`, 'Make the file readable, or take it away.')
+    return config(resource, `${where} could not be read: ${why(e)}`, 'Make the file a readable file, or take it away.')
   }
   if (text === null) return []
   const got = readOpt(text)
@@ -218,7 +242,8 @@ const readFile = (s: Sources, file: string | null, words: string, resource: stri
 const readLayers = (s: Sources, resource: string): Read | FeroError => {
   const flag = readFlags(s.argv, resource)
   if (flag instanceof FeroError) return flag
-  const projectAt = projectFile(s)
+  const projectAt = projectFile(s, resource)
+  if (projectAt instanceof FeroError) return projectAt
   const project = readFile(s, projectAt, 'the project\'s', resource)
   if (project instanceof FeroError) return project
   const homeAt = s.home === null ? null : path.join(path.resolve(s.home), 'fero.opt.ts')

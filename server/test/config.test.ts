@@ -10,7 +10,8 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type Sources, type OpenConfig, connectProject, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
+import { spawnSync } from 'node:child_process'
+import { type Sources, type OpenConfig, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, serverSettings, sourcesSeam, unlike } from '../config.ts'
 import { fero } from '../index.ts'
 import { Main, useMain } from '../main.ts'
 import { scripted, settle, type Script } from './stub.ts'
@@ -42,7 +43,7 @@ const sources = (m: Made = {}): Sources => {
     home: m.home === undefined ? '/h' : m.home,
     read: (f) => {
       const t = files[f]
-      if (t === '<unreadable>') throw new Error('EACCES: permission denied')
+      if (t === '<unreadable>') throw Object.assign(new Error(`EACCES: permission denied, open '${f}'`), { code: 'EACCES' })
       return t ?? null
     },
   }
@@ -413,6 +414,69 @@ test('T6: the project\'s file is the one beside the nearest package.json, and no
   // A home folder that is the project's folder: its file is read once, as the project's.
   const same = sources({ home: '/w/app', files: { '/w/app/package.json': '{}', [PROJECT_FILE]: opt({ dir: '/p' }) } })
   assert.equal(notError(serverSettings(without('dir'), same)).dir, '/p')
+})
+
+test('T6: a package.json that cannot be read is config naming it, at every entry, and the open rejects, never throws', async () => {
+  const bad: Made = { cwd: '/w/app/src', files: { '/w/app/src/package.json': '<unreadable>', [PROJECT_FILE]: opt({ dir: '/p' }) } }
+  const where = /the package\.json at \/w\/app\/src\/package\.json, where the project's fero\.opt\.ts is looked for, could not be read: EACCES/
+  isConfig(serverSettings(BASE, sources(bad)), where)
+  isConfig(connectProject('shop', sources(bad)), where)
+  isConfig(openConfig('orders', {}, false, sources(bad)), where)
+  sourcesSeam(sources(bad))
+  let opened: Promise<unknown> | undefined
+  assert.doesNotThrow(() => { opened = fero('orders') }, 'the open gives a promise')
+  await assert.rejects(opened as Promise<unknown>, (e: unknown) => e instanceof FeroError && e.code === 'config' && where.test(e.message))
+  await rejectsConfig(fero.server(BASE), where)
+  // Whatever else the reader throws, the open rejects with it: here, variables that cannot be listed.
+  const env = new Proxy({}, { ownKeys: () => { throw new Error('planted: no variables') } })
+  sourcesSeam({ ...sources(), env })
+  let thrown: Promise<unknown> | undefined
+  assert.doesNotThrow(() => { thrown = fero('orders') }, 'the open gives a promise')
+  await assert.rejects(thrown as Promise<unknown>, /planted: no variables/)
+})
+
+test('T6: the process\'s own reader reads a regular file alone: a folder or a loop of links is config naming it, and a FIFO is config, never a wait', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'config-files-'))
+  try {
+    const at = (cwd: string): Sources => ({ argv: [], env: {}, cwd, home: null, read: fileText })
+    // A good file is read, and a missing one is none.
+    const good = path.join(tmp, 'good')
+    fs.mkdirSync(good)
+    fs.writeFileSync(path.join(good, 'package.json'), '{}')
+    fs.writeFileSync(path.join(good, 'fero.opt.ts'), opt({ dir: '/p' }))
+    assert.equal(notError(serverSettings(without('dir'), at(good))).dir, '/p')
+    assert.equal(fileText(path.join(good, 'none.ts')), null)
+    assert.equal(fileText(path.join(good, 'package.json', 'x')), null, 'a file where a folder would be is none')
+    // A package.json that is a folder, and one that is a loop of links.
+    const folder = path.join(tmp, 'folder')
+    fs.mkdirSync(path.join(folder, 'package.json'), { recursive: true })
+    isConfig(serverSettings(BASE, at(folder)), /the package\.json at .*folder\/package\.json, where the project's fero\.opt\.ts is looked for, could not be read: .*not a regular file/)
+    const loop = path.join(tmp, 'loop')
+    fs.mkdirSync(loop)
+    fs.symlinkSync(path.join(loop, 'b'), path.join(loop, 'package.json'))
+    fs.symlinkSync(path.join(loop, 'package.json'), path.join(loop, 'b'))
+    isConfig(serverSettings(BASE, at(loop)), /the package\.json at .*loop\/package\.json, .* could not be read: ELOOP/)
+    // A fero.opt.ts that is a folder.
+    fs.mkdirSync(path.join(folder, 'inner', 'fero.opt.ts'), { recursive: true })
+    fs.writeFileSync(path.join(folder, 'inner', 'package.json'), '{}')
+    isConfig(serverSettings(BASE, at(path.join(folder, 'inner'))), /the project's fero\.opt\.ts \(.*inner\/fero\.opt\.ts\) could not be read: .*not a regular file/)
+    // A FIFO named fero.opt.ts, read in a child process so that a read that waits fails the row
+    // and never the suite.
+    const fifo = path.join(tmp, 'fifo')
+    fs.mkdirSync(fifo)
+    fs.writeFileSync(path.join(fifo, 'package.json'), '{}')
+    const made = spawnSync('mkfifo', [path.join(fifo, 'fero.opt.ts')])
+    assert.equal(made.status, 0, 'mkfifo')
+    const reader = new URL('../config.ts', import.meta.url).href
+    const code = `const c = await import(${JSON.stringify(reader)}); const r = c.serverSettings(${JSON.stringify(BASE)}, { argv: [], env: {}, cwd: ${JSON.stringify(fifo)}, home: null, read: c.fileText }); console.log(JSON.stringify({ code: r.code, message: r.message }))`
+    const r = spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--input-type=module', '-e', code], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(r.signal, null, 'the read of a FIFO never ended')
+    const got = JSON.parse(r.stdout) as { code: string, message: string }
+    assert.equal(got.code, 'config', r.stderr)
+    assert.match(got.message, /the project's fero\.opt\.ts \(.*fifo\/fero\.opt\.ts\) could not be read: .*not a regular file/)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
 
 // ── T7, the process's keys (`config-cascade.3`) ─────────────────────────────────────────────

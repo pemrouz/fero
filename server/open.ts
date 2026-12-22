@@ -122,8 +122,14 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
     return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open a name the world binds.' }))
   }
   const call = opts ?? {}
-  // A1: the cascade's `server`, and below a client's `hosts` (config.ts).
-  const c = openConfig(name, call, worldOn())
+  // A1: the cascade's `server`, and below a client's `hosts` (config.ts). Whatever the reader
+  // throws, the open rejects with it: it never throws (A1's review, fix 4).
+  let c: ReturnType<typeof openConfig>
+  try {
+    c = openConfig(name, call, worldOn())
+  } catch (e) {
+    return Promise.reject(e)
+  }
   if (c instanceof FeroError) return Promise.reject(c)
   const o = c.server === undefined ? call : { ...call, server: c.server }
   // The client pin (V4-10): `server: false` from a flag, a variable or a file, and a server's
