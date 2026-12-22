@@ -641,9 +641,8 @@ impl Server {
             *self.stash() = Some(a);
             return;
         }
-        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Lined::Call(Posted { call, from: Some(thread::current()), at, posted_ns: t0 }))
+            .send(Lined::Call(Posted { call, from: Some(thread::current()), posted_ns: t0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.ring();
     }
@@ -659,9 +658,8 @@ impl Server {
             self.post(call);
             return;
         }
-        let at = self.stats.steps.load(Ordering::Relaxed);
         self.line
-            .send(Lined::Call(Posted { call, from: Some(thread::current()), at, posted_ns: 0 }))
+            .send(Lined::Call(Posted { call, from: Some(thread::current()), posted_ns: 0 }))
             .expect("io: the kernel thread has stopped");
         self.bell.count();
     }

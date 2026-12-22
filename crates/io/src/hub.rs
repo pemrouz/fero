@@ -937,7 +937,7 @@ impl Kernels {
     /// when `owed`.
     fn post(&self, t: u64, call: Call, owed: bool) {
         let from = owed.then(thread::current);
-        self.give(t, Lined::Call(Posted { call, from, at: 0, posted_ns: 0 }));
+        self.give(t, Lined::Call(Posted { call, from, posted_ns: 0 }));
     }
 
     /// A room that asks `n` bytes, one at home when it holds them.
