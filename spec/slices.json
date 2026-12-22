@@ -132,18 +132,19 @@
  {
   "slice": 4,
   "name": "read surface",
-  "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules), whose write goes up with its row and holds it (app-judging.1 to .4). The hold serves these rules only: a method is an awaited handler and holds nothing, so slice 4 adds nothing for methods (V5-43 item 3).",
+  "adds": "The lens in full, the four read verbs, positions, credits and pacing, methods on a path and at the root, the shape rule, room writes, field guards, the memory guard, config, the browser client and its WebSocket listener, and synchronous app rules (validation, schema and write rules), whose write goes up with its row and holds it (app-judging.1 to .4). A method called on a row or a partition becomes a step that acts as if it ran alone there (method-steps.1 to .9, V5-69); a method on the root stays an awaited handler and holds nothing (V5-43 item 3). The hold serves those app rules and a step that has clashed three times (method-steps.8).",
   "rules": {
-   "records": 151,
-   "low": 150,
-   "high": 203
+   "records": 160,
+   "low": 159,
+   "high": 214
   },
   "models": [
    "E-55 and E-56's claims as checks on real code",
    "E-61's planted-mistake score from 84 % to 90 %",
    "pacing in a real client and a reconnect storm",
    "TEST-12's shuffle",
-   "the hold, for writes with a synchronous app rule only (V5-43 item 3), in the leader's lockstep model with the commit lagging, before any hold is coded (spec/NOTES 49): a held row's write let through, a write let in after its hold's clock ran out, a hold kept across a lost leadership, a resend that comes while its rule runs judged a second time, and a write from app code left waiting behind another hold, and an op or `equals` judged on a row's value as applied, not at the log end (spec/ROWSTORE.md part 1), each caught",
+   "the step (V5-69): what it read checked at the log end, its writes and its answer one entry, its reruns, its place in line and its hold, with the commit lagging, before its code: each planted mistake spec/SURFACE.md 5.2 names caught",
+   "the hold, for writes with a synchronous app rule, in the leader's lockstep model with the commit lagging, before any hold is coded (spec/NOTES 49): a held row's write let through, a write let in after its hold's clock ran out, a hold kept across a lost leadership, a resend that comes while its rule runs judged a second time, and a write from app code left waiting behind an app rule's hold, and an op or `equals` judged on a row's value as applied, not at the log end (spec/ROWSTORE.md part 1), each caught",
    "TEST-09: methods run as simulator steps under one seed, each simulated server with its own copy of the handlers, through a copy dying between ask and answer, two copies racing and a retry landing twice; the planner is a simulated client whose hints come late, twice and out of order (planner-hints, slice 2)",
    "TEST-04: bind tests: a bound name reaches only the stand-in its binding picks, and an unbound one is refused unbound and makes no network call (world.1, world.4); the tape stand-in joins in slice 6"
   ],
