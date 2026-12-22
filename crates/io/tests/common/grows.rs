@@ -46,7 +46,8 @@
 //!   the halt every thread's tape holds its events, the others' handed
 //!   (`input-recorder.5`'s second site; off, the halt comes first).
 //! - (17) `one_wake_until_a_take`: writes on both groups wake the main
-//!   thread no more often than it takes (`main-wake.1`'s `io` site).
+//!   thread no more often than it takes, and once at most while it takes
+//!   nothing (`main-wake.1`'s `io` site).
 //! - (18) `a_sub_number_used_again_across_groups_drops_the_old_sub`: sub
 //!   5 on group 0, then sub 5 again on group 1, on one link: the old sub
 //!   ends with no `END`, and no delta of group 0 follows the new sub's
@@ -817,6 +818,16 @@ fn one_wake_until_a_take() -> Result<(), String> {
         }
         c.send(&sealed(&m));
     }
+    // No take while every call reaches its thread: both threads wake, and
+    // the main thread is woken once at most.
+    let end = Instant::now() + Duration::from_secs(10);
+    let came = || s.views()[1..].iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>() >= n;
+    while Instant::now() < end && !came() {
+        thread::sleep(Duration::from_millis(1));
+    }
+    check!(came(), "not every call came to its thread");
+    thread::sleep(Duration::from_millis(20));
+    let early = s.stats().wakes.load(Ordering::Acquire) - wakes;
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end && (c.answers.lock().unwrap().len() as u64) < n {
         if s.wait_wake(Duration::from_millis(5)) {
@@ -825,6 +836,7 @@ fn one_wake_until_a_take() -> Result<(), String> {
     }
     let given = s.stats().wakes.load(Ordering::Acquire) - wakes;
     check!(c.answers.lock().unwrap().len() as u64 >= n, "{} of {n} calls answered", c.answers.lock().unwrap().len());
+    check!(early <= 1, "{early} wakes before any take");
     check!(given <= takes + 1, "{given} wakes for {takes} takes");
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
