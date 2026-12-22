@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use kernel::hub::{Routed, Router, FRONT};
+use kernel::hub::{tagged, Routed, Router, FRONT};
 use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Token, Waker};
 use rule::rule;
@@ -790,8 +790,11 @@ struct Conn {
     /// `PING`s' places in it (kind 25).
     ping: Option<Arrived>,
     /// Under `group`, the ask number of the last call read on the link
-    /// (`links.3`'s second site, pick 8).
-    last_call: Option<u64>,
+    /// (`links.3`'s second site, pick 8): on a client link one, by thread
+    /// 0; on a member link one for each of the peer's threads, by the
+    /// number's bits from 40, since each numbers its own forwards (HT4's
+    /// review fixes, pick 1).
+    last_call: Vec<(u64, u64)>,
     /// Under `group`, a frame held at a `SUB` (pick 9).
     waiting: Option<Waiting>,
     /// The peer's kind, once its `HELLO` passed and its up was queued.
@@ -1091,7 +1094,7 @@ impl Worker {
             held: VecDeque::new(),
             hello: None,
             ping: None,
-            last_call: None,
+            last_call: Vec::new(),
             waiting: None,
             up: None,
             state: State::Open,
@@ -1312,18 +1315,22 @@ impl Worker {
     /// (pick 7), its messages from place `from` on: whole to its one
     /// thread, or in part to each thread with its places (kind 25); a
     /// `PING` to every thread. First, `links.3`'s second site (pick 8):
-    /// each call's ask number must rise on the link across every thread.
+    /// each call's ask number must rise on a client link across every
+    /// thread, and on a member link for each of the peer's threads.
     /// At a `SUB` whose number is live at another thread, that thread is
     /// handed form 9 and the rest of the frame waits (pick 9).
     fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) -> Result<(), Close> {
         let Some(r) = self.routing.as_mut() else { return Ok(()) };
         if from == 0 && rule!("links.3", true, off = false) {
+            let member = c.up == Some(Role::Member);
             for p in &parts.messages {
                 if p.verb == frame::ASK && matches!(p.ask, Some((AskKind::Call, _))) {
-                    if c.last_call.is_some_and(|n| p.number <= n) {
-                        return Err(Close::Shape);
+                    let peer = if member { tagged(p.number) } else { 0 };
+                    match c.last_call.iter_mut().find(|(t, _)| *t == peer) {
+                        Some((_, n)) if p.number <= *n => return Err(Close::Shape),
+                        Some((_, n)) => *n = p.number,
+                        None => c.last_call.push((peer, p.number)),
                     }
-                    c.last_call = Some(p.number);
                 }
             }
         }

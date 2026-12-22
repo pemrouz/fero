@@ -20,6 +20,12 @@
 //! - (7) `a_thread_made_after_its_links_are_up_holds_them`: three servers
 //!   link up first, then open: each group's new thread holds the links
 //!   handed over, and both groups elect and answer writes.
+//! - `calls_forwarded_from_two_threads_keep_their_member_link` (HT4's
+//!   review fixes, pick 1): both groups led by server 0; a client of
+//!   server 1 calls each group in turn, and server 1's two threads
+//!   forward the calls, each with its own count, on the one member link.
+//!   No link closes `bad-shape` and every call is answered: the link
+//!   thread keeps a member link's call numbers a peer thread.
 //! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
 //!   threads joined into one frame on the client link, each frame read
 //!   strictly, its header's version checked (`cluster-version.1`'s `io`
@@ -84,6 +90,10 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
         answers_to_two_threads_forwards_on_one_member_link_reach_each,
     ),
     ("a_thread_made_after_its_links_are_up_holds_them", a_thread_made_after_its_links_are_up_holds_them),
+    (
+        "calls_forwarded_from_two_threads_keep_their_member_link",
+        calls_forwarded_from_two_threads_keep_their_member_link,
+    ),
     ("a_joined_client_frame_is_read_whole", a_joined_client_frame_is_read_whole),
     (
         "a_fault_on_a_group_thread_stops_with_every_tape_written",
@@ -479,6 +489,50 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     for s in started {
         check!(s.stop(), "a clean stop");
     }
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn calls_forwarded_from_two_threads_keep_their_member_link() -> Result<(), String> {
+    let hosts = ports(3);
+    let halts: Halts = Arc::default();
+    let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
+    let mut started = Vec::new();
+    for (me, dir) in dirs.iter().enumerate() {
+        let mut o = opts(dir, &hosts, me, &halts);
+        o.raft.transfer = Some((kernel::Dials::EVERY_GROUP, 0));
+        started.push(Server::start(o).map_err(|e| e.to_string())?);
+    }
+    let servers: Vec<&Server> = started.iter().collect();
+    for s in &servers {
+        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    }
+    let mut room = Room::new(1 << 20);
+    let heard = |s: &Server| (0..2).all(|g| s.stats().commit[g].load(Ordering::Acquire) > 0);
+    let ready = || leads(servers[0]) && heard(servers[1]) && !servers[1].stats().leads[0].load(Ordering::Acquire);
+    check!(turn_all(&servers, &mut room, 20_000, ready), "server 0 leads both groups, server 1 follows");
+    let mut c = Client::new(&hosts[1]);
+    // Calls on group 1 and then group 0 in turn, a frame each: server 1's
+    // group 1 thread, made second, forwards under a higher tag than its
+    // group 0 thread, so the numbers fall across threads on the link.
+    let mut n = 0;
+    for i in 0..20 {
+        for g in [1u16, 0] {
+            n += 1;
+            let mut m = Vec::new();
+            call(&mut m, n, i + 1, g);
+            c.send(&sealed(&m));
+        }
+        let all = |c: &Client| (1..=n).all(|a| !c.codes(a).is_empty());
+        check!(turn_all(&servers, &mut room, 10_000, || all(&c)), "calls 1 to {n} answered");
+    }
+    let shape: u64 = servers.iter().filter_map(|s| s.links()).map(|l| l.closes(links::Close::Shape)).sum();
+    let ended = c.ended();
+    for s in started {
+        check!(s.stop(), "a clean stop");
+    }
+    check!(shape == 0, "{shape} links closed bad-shape: forwards from two threads on one member link");
+    check!(ended.is_none(), "the client's link: {ended:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
