@@ -25,9 +25,15 @@
 //!    ask whose count has halved since ranks as that count;
 //! 6. an ask only once the copy's facts said it wants the leadership at
 //!    every step for `settle.ms`, from its last return (`handback.1`), and a
-//!    `TRANSFER` only from a copy that wants it, to the leader it knows:
-//!    the preferred member, a voter (`handback.2`), caught up, neither
-//!    leaving (`planner-hints.6`) nor stalled.
+//!    `TRANSFER` only from a copy that was waiting for its grant and wants
+//!    the leadership, to the leader it knows: the preferred member, a voter
+//!    (`handback.2`), caught up, neither leaving (`planner-hints.6`) nor
+//!    stalled;
+//! 7. a copy's `due` is never while it is idle or waits, `since` plus
+//!    `settle.ms` while it settles and `since` plus `won` while it holds a
+//!    place;
+//! 8. once time passes and Node steps each copy whose due it reached, no
+//!    copy holds a place it took `won` or more before (`handback.4`).
 
 use alloc::collections::BTreeMap;
 
@@ -174,6 +180,13 @@ impl World {
                 self.step(k)?;
             }
         }
+        for c in self.copies.iter().filter(|c| c.open) {
+            if let PullState::Holding { since } = c.pull.state() {
+                if since + WON <= self.now {
+                    return Err(format!("8: {:?} holds its place from {} past won", c.key, since - NOW));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -275,7 +288,14 @@ impl World {
             return Ok(());
         }
         let k = usize::try_from(d.below(u64::try_from(self.grants.len()).unwrap())).unwrap();
-        self.grant_at(k)
+        let key = self.grants[k];
+        self.grant_at(k)?;
+        // A second grant for the group, of an ask made twice, may come
+        // just after the first.
+        match self.grants.iter().position(|&g| g == key) {
+            Some(k) if d.one_in(2) => self.grant_at(k),
+            _ => Ok(()),
+        }
     }
 
     /// The `k`-th grant on its way reaches its group's thread.
@@ -289,8 +309,18 @@ impl World {
         };
         let f = self.facts(i);
         let want = wants(&f);
+        let was = self.copies[i].pull.state();
+        if was != PullState::Waiting {
+            self.saw("grant to a copy that does not wait");
+        }
+        if matches!(was, PullState::Holding { .. }) {
+            self.saw("grant to a copy that holds");
+        }
         match self.copies[i].pull.granted(&f) {
             PullOut::Transfer { to } => {
+                if was != PullState::Waiting {
+                    return Err(format!("6: {key:?} sent TRANSFER at a grant, its ask {was:?}"));
+                }
                 if !want || to != f.leader {
                     return Err(format!("6: {key:?} sent TRANSFER to {to} with facts {f:?}"));
                 }
@@ -389,6 +419,16 @@ impl World {
         if self.cap.waiting() != waiting {
             return Err(format!("2: the front has {} asks waiting, not {waiting}", self.cap.waiting()));
         }
+        for c in self.copies.iter().filter(|c| c.open) {
+            let due = match c.pull.state() {
+                PullState::Idle | PullState::Waiting => u64::MAX,
+                PullState::Settling { since } => since + SETTLE,
+                PullState::Holding { since } => since + WON,
+            };
+            if c.pull.due() != due {
+                return Err(format!("7: {:?} due at {}, its ask {:?}", c.key, c.pull.due(), c.pull.state()));
+            }
+        }
         Ok(())
     }
 
@@ -475,6 +515,21 @@ impl World {
                         self.front.push(Hand::Return(c.key));
                     }
                     self.trail.push(format!("{} closed", c.key.group));
+                    if d.one_in(2) {
+                        // Opened again at once, so a grant on its way may
+                        // reach the new copy, waiting, settling or holding;
+                        // at times it settles at once too, and asks again
+                        // while its old grant is still on its way.
+                        c.open = true;
+                        c.pull = Pull::new(OPTS);
+                        c.wanted = None;
+                        self.trail.push(format!("{} opened", c.key.group));
+                        self.step(i)?;
+                        let due = self.copies[i].pull.due();
+                        if due != u64::MAX && d.one_in(2) {
+                            self.pass(due - self.now)?;
+                        }
+                    }
                 } else {
                     c.open = true;
                     c.pull = Pull::new(OPTS);
@@ -565,9 +620,15 @@ pub fn hold(seeds: &[u64], worlds: u32, inputs: u32, least: u64) -> Result<(), S
         "dropped with no place",
         "dropped leaving or stalled",
         "crash",
+        "grant to a copy that does not wait",
     ];
-    match kinds.iter().find(|k| seen.get(*k).copied().unwrap_or(0) < least) {
-        Some(k) => Err(format!("{k} came up fewer than {least} times: {seen:?}")),
+    // A grant reaches a copy that holds a place only when the copy closed,
+    // opened again and asked again while its old grant was on its way,
+    // and both grants come within `won`: rarer, so a quarter of the bar.
+    let rare = [("grant to a copy that holds", least / 4)];
+    let bars = kinds.iter().map(|&k| (k, least)).chain(rare);
+    match bars.into_iter().find(|&(k, n)| seen.get(k).copied().unwrap_or(0) < n) {
+        Some((k, n)) => Err(format!("{k} came up fewer than {n} times: {seen:?}")),
         None => Ok(()),
     }
 }
