@@ -606,7 +606,9 @@ impl Hub {
         k
     }
 
-    /// The close: out of every table first, then form 10's close to both.
+    /// The close: out of every table first, then form 10's close to both,
+    /// and the resource out of their own tables behind it, after the
+    /// hand-offs of every step before it.
     fn close(&mut self, env: Env<'_>, resource: u64) {
         let Some(ts) = self.router.threads(resource) else {
             // A close of no open resource: the front's, as Node's now.
@@ -619,6 +621,7 @@ impl Hub {
         put_hand(&mut b, &Hand::Close { resource });
         for t in ts {
             self.give(t, Lined::Hand(b.clone()));
+            self.give(t, Lined::Unroute { resource });
         }
     }
 

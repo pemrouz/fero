@@ -232,6 +232,13 @@ pub enum Lined {
         /// Group 0's thread and group 1's.
         threads: [u64; 2],
     },
+    /// A closed resource out of the table, behind its form 10's close
+    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 5
+    /// (a)).
+    Unroute {
+        /// The resource's number.
+        resource: u64,
+    },
 }
 
 /// The process's halt under `group` (pick 12): 0 while running, then
@@ -370,6 +377,9 @@ pub struct Stats {
     pub records: AtomicU64,
     /// Ticks stepped.
     pub ticks: AtomicU64,
+    /// Under `group`, the resources in this thread's table (spec/SHELL.md
+    /// 2.15, "HT4's second fix round: the picks", item 5 (a)).
+    pub routes: AtomicU64,
     /// `flow`'s counts as the last tick saw them: batches that joined a
     /// ring, records parts built, and walks again (`flow::Counts`; PERF-11's
     /// "encoded once", spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
@@ -817,6 +827,11 @@ impl Run {
             }
             Lined::Route { resource, threads } => {
                 self.routes.insert(resource, threads);
+                self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
+            }
+            Lined::Unroute { resource } => {
+                self.routes.remove(&resource);
+                self.k.stats.routes.store(self.routes.len() as u64, Ordering::Relaxed);
             }
         }
     }

@@ -81,6 +81,9 @@
 //! - `three_servers_stopped_in_a_flood_end_as_stops` (item 1): clients of
 //!   each of three servers write to both groups, and each server stops
 //!   while they write; no thread halts.
+//! - `a_closed_resource_leaves_each_thread_s_table` (item 5 (a)): `orders`
+//!   closed and opened again 20 times; each thread's table holds its own
+//!   resource at most.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -153,6 +156,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
         a_stop_with_a_client_leaving_ends_every_thread_as_a_stop,
     ),
     ("three_servers_stopped_in_a_flood_end_as_stops", three_servers_stopped_in_a_flood_end_as_stops),
+    ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -1143,5 +1147,26 @@ fn three_servers_stopped_in_a_flood_end_as_stops() -> Result<(), String> {
     }
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     check!(held.tape_closed.load(Ordering::Acquire), "server 0's held thread did not close its tape as at a stop");
+    Ok(())
+}
+
+fn a_closed_resource_leaves_each_thread_s_table() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, _hosts, mut room) = one_server(&dir, &halts)?;
+    let mut number = 1;
+    for _ in 0..20 {
+        let _ = s.call(Call::Close { resource: number });
+        number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    }
+    let views = s.views();
+    let tables = || views.iter().map(|v| v.stats.routes.load(Ordering::Acquire)).collect::<Vec<u64>>();
+    // Each thread steps what the hub put on its line queue.
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    let held = tables();
+    check!(s.stop(), "a clean stop");
+    check!(number == 21, "the last open's number is {number}, not 21");
+    check!(held.iter().all(|&n| n <= 1), "each thread's table, by thread: {held:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
