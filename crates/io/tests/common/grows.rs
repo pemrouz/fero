@@ -84,6 +84,10 @@
 //! - `a_closed_resource_leaves_each_thread_s_table` (item 5 (a)): `orders`
 //!   closed and opened again 20 times; each thread's table holds its own
 //!   resource at most.
+//! - `a_reopen_behind_writes_on_their_way_loses_none` (item 5 (d)): rounds
+//!   of writes to both groups, `orders` closed and opened again while
+//!   some are on their way; each write told `done` is there after the
+//!   last reopen: a write of its row guarded as new is told `conflict`.
 
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
@@ -157,6 +161,7 @@ pub const GROUP_ROWS: &[(&str, Row)] = &[
     ),
     ("three_servers_stopped_in_a_flood_end_as_stops", three_servers_stopped_in_a_flood_end_as_stops),
     ("a_closed_resource_leaves_each_thread_s_table", a_closed_resource_leaves_each_thread_s_table),
+    ("a_reopen_behind_writes_on_their_way_loses_none", a_reopen_behind_writes_on_their_way_loses_none),
 ];
 
 /// Server `me` of `hosts` under `group`, the test thread its main.
@@ -254,6 +259,40 @@ fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
     let (p, r) = (part(g), format!("r{n}"));
     put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
     end_message(m, at, 0).unwrap();
+}
+
+/// An `ASK` message, ask `n`: write `number` of `stream`, of `[<group g's
+/// partition>, row]`, guarded as a new row.
+fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u16, &str)) {
+    let at = begin_ask(m, &head(n, AskKind::Write, stream, number, NO_PATH, 1));
+    let mut v = Vec::new();
+    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
+    let new = Guard::Version(wire::version::Version::ZERO);
+    put_ask_write(m, Type::Update, &[Step::Text(&part(g)), Step::Text(row)], &[], None, Some(&v), new);
+    end_message(m, at, 0).unwrap();
+}
+
+/// What `write` of ask `n` is told once it is not `no-leader`, `moved` or
+/// `retry`: each such answer brings a new ask of it after 20 ms, at most
+/// 100 asks.
+fn told(
+    s: &Server,
+    c: &mut Client,
+    room: &mut Room,
+    n: &mut u64,
+    write: impl Fn(u64) -> Vec<u8>,
+) -> Result<u8, String> {
+    for _ in 0..100 {
+        *n += 1;
+        let ask = *n;
+        c.send(&sealed(&write(ask)));
+        check!(turn_all(&[s], room, 10_000, || !c.codes(ask).is_empty()), "ask {ask} is answered");
+        match c.codes(ask)[0] {
+            140..=142 => thread::sleep(Duration::from_millis(20)),
+            code => return Ok(code),
+        }
+    }
+    Err("100 asks told to ask again".into())
 }
 
 /// An `ASK` message, ask `n`: a write of `[<group g's partition>, "r<n>"]`
@@ -1167,6 +1206,78 @@ fn a_closed_resource_leaves_each_thread_s_table() -> Result<(), String> {
     check!(s.stop(), "a clean stop");
     check!(number == 21, "the last open's number is {number}, not 21");
     check!(held.iter().all(|&n| n <= 1), "each thread's table, by thread: {held:?}");
+    check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
+    Ok(())
+}
+
+fn a_reopen_behind_writes_on_their_way_loses_none() -> Result<(), String> {
+    let dir = Scratch::new();
+    let halts: Halts = Arc::default();
+    let (s, hosts, mut room) = one_server(&dir, &halts)?;
+    let views = s.views();
+    check!(views.len() == 3, "{} kernel threads, not 3", views.len());
+    let asks = || views.iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
+    let mut c = Client::new(&hosts[0]);
+    let (mut ask, mut number) = (0u64, 1u64);
+    // Each write of the rounds: its ask, its group and its row.
+    let mut sent = Vec::new();
+    for round in 0..10u64 {
+        // Both groups led: a write to each told other than `no-leader`.
+        for g in 0..2u16 {
+            let row = format!("led{round}");
+            let stream = 0x700 + 2 * round + u64::from(g);
+            let code = told(&s, &mut c, &mut room, &mut ask, |a| {
+                let mut m = Vec::new();
+                write_row(&mut m, a, (stream, 1), (g, &row));
+                m
+            })?;
+            check!(code == DONE, "round {round}: group {g}'s first write told {code}");
+        }
+        let from = asks();
+        // 40 writes, each in a frame of its own, a stream a group a round.
+        for n in 1..=40u64 {
+            ask += 1;
+            let g = u16::try_from(n % 2).unwrap();
+            let row = format!("w{ask}");
+            let mut m = Vec::new();
+            write_row(&mut m, ask, (0x800 + 2 * round + u64::from(g), n.div_ceil(2)), (g, &row));
+            c.send(&sealed(&m));
+            sent.push((ask, g, row));
+        }
+        // Most taken by the threads and four told `done`, the rest on
+        // their way: the close and the reopen behind them.
+        let round_done = || (ask - 39..=ask).filter(|&a| c.codes(a) == [DONE]).count();
+        let come = turn_all(&[&s], &mut room, 10_000, || asks() >= from + 30 && round_done() >= 4);
+        check!(come, "round {round}: the writes come");
+        let _ = s.call(Call::Close { resource: number });
+        number = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+        check!(halted(&halts).is_empty(), "round {round}: halted: {:?}", halted(&halts));
+    }
+    let _ = turn_all(&[&s], &mut room, 300, || false);
+    let mut codes = std::collections::BTreeMap::new();
+    for (a, _, _) in &sent {
+        *codes.entry(c.codes(*a)).or_insert(0) += 1;
+    }
+    let done: Vec<&(u64, u16, String)> = sent.iter().filter(|(a, _, _)| c.codes(*a) == [DONE]).collect();
+    check!(done.len() >= 40, "only {} writes of {} told `done`: {codes:?}", done.len(), sent.len());
+    // Each one told `done` is there: a write of its row guarded as new is
+    // told `conflict`.
+    let mut c = Client::new(&hosts[0]);
+    let mut n = 0;
+    let mut lost = Vec::new();
+    for &&(w, g, ref row) in &done {
+        let code = told(&s, &mut c, &mut room, &mut n, |a| {
+            let mut m = Vec::new();
+            write_row(&mut m, a, (0x9000 + w, 1), (g, row));
+            m
+        })?;
+        if code != kernel::judge::CONFLICT {
+            lost.push((w, code));
+        }
+    }
+    check!(s.stop(), "a clean stop");
+    check!(number == 11, "the last open's number is {number}, not 11");
+    check!(lost.is_empty(), "writes told `done`, then not there (ask, code): {lost:?}");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     Ok(())
 }
