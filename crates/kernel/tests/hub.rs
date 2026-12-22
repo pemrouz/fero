@@ -2,7 +2,7 @@
 //! the threads' gathers in pick 16's order (row 12's merge half), the take
 //! over the merged list, the router and the splits of a call.
 
-use kernel::hub::{self, merge, split_read, tag, tagged, Calls, Gathered, List, Routed, Router, FRONT};
+use kernel::hub::{self, merge, one_group, split_read, tag, tagged, Calls, Gathered, List, Routed, Router, FRONT};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::frame::{end_message, ANSWER, ASK, END, PING, SUB};
@@ -367,6 +367,24 @@ fn row_2_call_6_splits_form_1_by_slot_and_form_2_by_its_lowest_bit() {
     assert_eq!(read(&s.groups[0]), [6, 0]);
     assert_eq!(read(&s.groups[1]), [7, (1 << 32) - 3]);
     assert!(split_read(3, &[]).is_none());
+    // Entries of one group go whole to its thread, unsplit; those of both,
+    // none, and another form's do not.
+    let ops = |ns: &[u64]| {
+        let mut b = Vec::new();
+        wire::num::put_varint(&mut b, ns.len() as u64);
+        ns.iter().for_each(|&n| wire::num::put_varint(&mut b, n));
+        b
+    };
+    assert_eq!(one_group(2, &ops(&[6, 0])), Some(0));
+    assert_eq!(one_group(2, &ops(&[7])), Some(1));
+    assert_eq!((one_group(2, &ops(&[6, 7])), one_group(2, &ops(&[7, 6, 7]))), (None, None));
+    assert_eq!((one_group(2, &ops(&[])), one_group(4, &[])), (None, None));
+    let key = |g: u16| {
+        let mut b = vec![1];
+        wire::change::put_steps(&mut b, &[Step::Text(&part(g)), Step::Text("r")]);
+        b
+    };
+    assert_eq!((one_group(1, &key(0)), one_group(1, &key(1))), (Some(0), Some(1)));
 }
 
 /// A call `ASK` of method `m` on ask `ask`, its check naming `name`: a

@@ -24,7 +24,7 @@ use wire::num::{ix, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
-use super::{join, merge, split_read, take, Calls, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
+use super::{join, merge, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT, MASK, SPLIT};
 use crate::node::{resource_id, LOCAL};
 
 /// Call 2's number (SHAPES 10.1), the one call whose record waits for its
@@ -161,6 +161,14 @@ pub trait Door {
     /// or by a close whose parts were not yet: what keeps a copy of it
     /// takes one now.
     fn routed(&mut self, _router: &Router) {}
+}
+
+/// `out` at the start of the caller's buffer: its length, or 0 with nothing
+/// written when the buffer is too small.
+fn fill(out: &[u8], buf: &mut [u8]) -> u64 {
+    let Some(to) = buf.get_mut(..out.len()) else { return 0 };
+    to.copy_from_slice(out);
+    len64(out)
 }
 
 /// How many entries call 1's buffer holds: a hand-in takes every one
@@ -397,6 +405,11 @@ impl Line {
             thread: threads[ix(g)],
             ask: Ask::Read { resource, form, operands: operands.to_vec(), room },
         };
+        if let Some(g) = one_group(form, operands) {
+            // One thread's rows alone: its answer is the call's.
+            let got = door.step(vec![part(u32::from(g), operands, room)]);
+            return got.first().map_or(0, |g| fill(&g.filled, buf));
+        }
         let out = match form {
             1 | 2 => {
                 let split = split_read(form, operands).expect("kernel: forms 1 and 2 split");
@@ -431,11 +444,7 @@ impl Line {
             }
             _ => panic!("kernel: a read in form {form} is the caller's fault (SHAPES 10.1 call 6)"),
         };
-        if len64(&out) > room {
-            return 0;
-        }
-        buf[..out.len()].copy_from_slice(&out);
-        len64(&out)
+        fill(&out, buf)
     }
 
     /// Call 6's form 3: a pass over one partition, its group's thread's

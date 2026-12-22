@@ -529,6 +529,43 @@ impl Router {
     }
 }
 
+/// The one group every entry of call 6's form 1 or form 2 is of, when it is
+/// one: its thread takes the operands as they came, and its answer is the
+/// call's (most reads name one row). None for entries of both groups, for no
+/// entry, and for another form.
+///
+/// # Panics
+/// Operands that do not read: the caller's fault.
+#[must_use]
+pub fn one_group(form: u8, operands: &[u8]) -> Option<u8> {
+    let mut rd = Reader::new(operands);
+    let mut one = None;
+    let mut same = true;
+    if form == 1 || form == 2 {
+        for _ in 0..rd.varint().expect(OPERANDS) {
+            let g = entry_group(form, &mut rd);
+            same &= one.is_none_or(|o| o == g);
+            one = Some(g);
+        }
+        assert!(rd.is_done(), "{OPERANDS}");
+    }
+    one.filter(|_| same)
+}
+
+/// Why operands that do not read stop the kernel.
+const OPERANDS: &str = "kernel: a read's operands that do not read are the caller's fault";
+
+/// The next entry's group, `rd` left behind it: form 1's by its key's slot,
+/// form 2's by its number's lowest bit.
+fn entry_group(form: u8, rd: &mut Reader<'_>) -> u8 {
+    if form == 1 {
+        let slot = rd.steps().expect(OPERANDS).slot(MASK).expect("kernel: a read's key holds its partition");
+        u8::from(slot >= SPLIT)
+    } else {
+        u8::try_from(rd.varint().expect(OPERANDS) & 1).expect("one bit")
+    }
+}
+
 /// Call 6's form 1 or form 2 split by group: each group's operands, and
 /// each entry's group in the caller's order, by which the answers go back
 /// in that order.
@@ -548,36 +585,25 @@ pub struct SplitRead {
 /// Operands that do not read: the caller's fault.
 #[must_use]
 pub fn split_read(form: u8, operands: &[u8]) -> Option<SplitRead> {
-    let bad = "kernel: a read's operands that do not read are the caller's fault";
+    if form != 1 && form != 2 {
+        return None;
+    }
     let mut rd = Reader::new(operands);
     let mut entries: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
+    let mut counts = [0u64; 2];
     let mut order = Vec::new();
-    match form {
-        1 => {
-            for _ in 0..rd.varint().expect(bad) {
-                let key = rd.steps().expect(bad);
-                let slot = key.slot(MASK).expect("kernel: a read's key holds its partition");
-                let g = u8::from(slot >= SPLIT);
-                entries[ix(u32::from(g))].extend_from_slice(key.bytes());
-                order.push(g);
-            }
-        }
-        2 => {
-            for _ in 0..rd.varint().expect(bad) {
-                let n = rd.varint().expect(bad);
-                let g = u8::try_from(n & 1).expect("one bit");
-                put_varint(&mut entries[ix(u32::from(g))], n);
-                order.push(g);
-            }
-        }
-        _ => return None,
+    for _ in 0..rd.varint().expect(OPERANDS) {
+        let from = rd;
+        let g = entry_group(form, &mut rd);
+        entries[ix(u32::from(g))].extend_from_slice(rd.since(from));
+        counts[ix(u32::from(g))] += 1;
+        order.push(g);
     }
-    assert!(rd.is_done(), "{bad}");
-    let count = |g: u8| len64(&order.iter().filter(|&&o| o == g).collect::<Vec<_>>());
+    assert!(rd.is_done(), "{OPERANDS}");
     let mut groups: [Vec<u8>; 2] = [Vec::new(), Vec::new()];
-    for (g, e) in (0u8..).zip(entries) {
-        put_varint(&mut groups[ix(u32::from(g))], count(g));
-        groups[ix(u32::from(g))].extend_from_slice(&e);
+    for ((to, n), e) in groups.iter_mut().zip(counts).zip(entries) {
+        put_varint(to, n);
+        to.extend_from_slice(&e);
     }
     Some(SplitRead { groups, order })
 }
