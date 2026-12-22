@@ -1419,6 +1419,44 @@ fn nested(d: u32) -> Value {
     (0..d).fold(n(1), |v, _| arr(&[v]))
 }
 
+/// The smallest value that nests `d` deep: `d` arrays, the innermost
+/// empty, two bytes each. At 60 deep it is 120 bytes, the shortest value
+/// `set_each` walks for its depth.
+fn hollow(d: u32) -> Value {
+    (1..d).fold(arr(&[]), |v, _| arr(&[v]))
+}
+
+/// S3's names: short ones, and names of 8 bytes or more that share their
+/// first 8 bytes, which `set_each` compares by those bytes first and by
+/// the whole name only when they are equal (`userName1` and `userName2`
+/// are such keys); one a byte longer than another, one that differs past
+/// its 8th byte by a zero byte, by a byte past 127 or in a character of
+/// two bytes and more.
+const S3_NAMES: [&str; 22] = [
+    "a",
+    "b",
+    "c",
+    "d",
+    "x",
+    "y",
+    "0",
+    "1",
+    "12",
+    "length",
+    "",
+    "\u{e9}",
+    "abcdefg",
+    "abcdefgh",
+    "abcdefghi",
+    "abcdefgh\0",
+    "abcdefgi",
+    "abcdefgh\u{e9}",
+    "userName1",
+    "userName2",
+    "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{540d}",
+    "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{540d}\u{1f600}",
+];
+
 /// `set_at` of each set in turn on `row`, a refusal changing nothing: the
 /// row, and whether any set changed it.
 fn one_by_one(row: &[u8], sets: &[(Step<'_>, Vec<u8>)]) -> (Vec<u8>, bool) {
@@ -1454,9 +1492,10 @@ fn each(row: &[u8], sets: &[(Step<'_>, Vec<u8>)], room: &mut EachRoom) -> (Optio
 fn s3_set_each_gives_set_at_of_each_set_in_turn() {
     let mut rng = Rng(0x510e_527f_ade6_82d1);
     let mut room = EachRoom::default();
-    let pool = ["a", "b", "c", "d", "x", "y", "0", "1", "12", "length", "", "\u{e9}"];
+    let pool = S3_NAMES;
+    assert_eq!(enc(&hollow(DEPTH_MAX)).len(), 2 * usize::try_from(DEPTH_MAX).unwrap(), "the shortest 60 deep");
     let (mut changed, mut same, mut kept_out, mut added, mut held, mut twice, mut thrice) = (0, 0, 0, 0, 0, 0, 0);
-    let (mut deep, mut by_name, mut numbers) = (0, 0, 0);
+    let (mut deep, mut by_name, mut numbers, mut edge, mut fronts, mut long) = (0, 0, 0, 0, 0, 0);
     for case in 0..2_000 {
         // A row: an object of up to 24 fields, some named as the pool.
         let mut fields: Vec<(String, Value)> = Vec::new();
@@ -1469,16 +1508,19 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
         }
         let row_value = Value::Object(fields.clone());
         let row = enc(&row_value);
-        // A run of 2 to 40 sets: names the row holds, the pool's, the
-        // inherited ones, a number step for a name of digits. One run in
+        // A run of 2 to 40 sets, and one run in fifty of 150 to 400: names
+        // the row holds, the pool's, the inherited ones, a number step for
+        // a name of digits, and in a long run names it adds. One run in
         // eight is quiet: each set leaves its field as it was, by
         // `Object.is`, or is refused.
         let quiet = case % 8 == 0;
+        let len = if case % 50 == 1 { 150 + rng.below(251) } else { 2 + rng.below(39) };
         let held_as = |name: &str| fields.iter().find(|(f, _)| f == name).map(|(_, v)| v.clone());
-        let names: Vec<String> = (0..2 + rng.below(39))
+        let names: Vec<String> = (0..len)
             .map(|_| match rng.below(10) {
                 0..=2 if !fields.is_empty() => rng.pick(&fields).0.clone(),
                 3 => rng.pick(&OBJECT_PROTOTYPE).to_string(),
+                4 if len > 100 => format!("n{}", rng.below(len)),
                 _ => rng.pick(&pool).to_string(),
             })
             .filter(|name| !quiet || held_as(name).is_none_or(|v| wire::value::by_value(&enc(&v))))
@@ -1493,7 +1535,13 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
                 let value = match rng.below(12) {
                     _ if quiet => held_as(name).unwrap_or(U),
                     0..=2 => U,
-                    3 => nested(*rng.pick(&[DEPTH_MAX - 2, DEPTH_MAX - 1, DEPTH_MAX])),
+                    3 => match rng.below(5) {
+                        // 120 bytes, 60 deep: walked, and too deep; and 118
+                        // bytes, 59 deep, not walked.
+                        0 => hollow(DEPTH_MAX),
+                        1 => hollow(DEPTH_MAX - 1),
+                        _ => nested(*rng.pick(&[DEPTH_MAX - 2, DEPTH_MAX - 1, DEPTH_MAX])),
+                    },
                     _ => rng.value(2),
                 };
                 (step, enc(&value))
@@ -1519,6 +1567,8 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
             None => panic!("case {case}: an object read strictly is written in one pass"),
         }
         // What the run met, so each kind of case is seen to come up.
+        let front = |name: &str| name.as_bytes().iter().take(8).copied().collect::<Vec<u8>>();
+        long += usize::from(names.len() > 100);
         for (k, (step, value)) in sets.iter().enumerate() {
             let name = &names[k];
             let first = names.iter().position(|m| m == name) == Some(k);
@@ -1530,6 +1580,8 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
             added += usize::from(first && !in_row && want.len() > row.len());
             kept_out += usize::from(!in_row && value[..] == enc(&U)[..] && times == 1);
             deep += usize::from(value.len() > 100);
+            edge += usize::from(value.len() == 120 && *value == enc(&hollow(DEPTH_MAX)));
+            fronts += usize::from(first && names.iter().any(|m| m != name && front(m) == front(name)));
             by_name += usize::from(OBJECT_PROTOTYPE.contains(&name.as_str()));
             numbers += usize::from(matches!(step, Step::Number(_)));
         }
@@ -1544,9 +1596,13 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
             && thrice > 1_000
             && deep > 1_000
             && by_name > 2_000
-            && numbers > 1_000,
+            && numbers > 1_000
+            && edge > 300
+            && fronts > 2_000
+            && long > 30,
         "{changed} changed, {same} same, {kept_out} undefined on a field not held, {added} added, {held} held, \
-         {twice} named twice, {thrice} three times or more, {deep} deep, {by_name} inherited, {numbers} number steps"
+         {twice} named twice, {thrice} three times or more, {deep} deep, {by_name} inherited, {numbers} number \
+         steps, {edge} of 120 bytes 60 deep, {fronts} names sharing their first 8 bytes with another, {long} long runs"
     );
 }
 
@@ -1588,4 +1644,13 @@ fn s3_set_each_by_hand() {
     let mut bad = row.clone();
     bad.push(0);
     assert_eq!(each(&bad, &sets(&[("a", n(1)), ("b", n(2))]), &mut room), (None, vec![BEFORE]));
+    // A field count that crosses a varint's byte as the run adds fields:
+    // 127 fields and two added, 16,383 and one added beside one changed.
+    for (held, adds) in [(127, &[("x", n(1)), ("y", n(1))][..]), (16_383, &[("x", n(1)), ("f3", n(9))][..])] {
+        let big = enc(&Value::Object((0..held).map(|k| (format!("f{k}"), n(k))).collect()));
+        let sets = sets(adds);
+        let (edit, out) = each(&big, &sets, &mut room);
+        assert_eq!(edit, Some(Edit::Changed));
+        assert_eq!(&out[1..], &one_by_one(&big, &sets).0[..], "{held} fields");
+    }
 }
