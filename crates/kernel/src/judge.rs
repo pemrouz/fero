@@ -325,7 +325,7 @@ impl Group {
                 Item::Write(w) => {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
-                    } else if ask.parts.count != 1 || w.room || w.ttl != 0 {
+                    } else if ask.parts.count != 1 || (w.room | (w.ttl != 0)) {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
                         // that fills the batch while the open batch holds
