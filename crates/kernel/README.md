@@ -1092,7 +1092,9 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   made a learner again, a removal, a first placement or an update for
   the home group, or a dial), none for the group's log while one is in
   flight; then, with nothing else to do, a transfer of the leadership,
-  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), and
+  a lead hint's or a hand-back's (`Heal::asked`, `Heal::lead_hint`), or,
+  while its server's main thread is stalled, the watchdog's hand-away
+  (`Heal::stalled`, step G12; HEAL 2.8), and
   a lead hint's record for the home group; at rest a tick gives nothing
   at once, and `Heal::at_rest` says so before Node builds the facts.
   `Pull`, one a copy of a group, is the preferred member's ask: it
@@ -1143,6 +1145,21 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   `tests/repair_room.rs` holds every input to no heap word but the one
   that takes a new mark and, with `tally`, warm copies' room, and
   `tests/repair_speed.rs` is its timed reading, ignored in the suite.
+- `watch.rs` (step G12's kernel half; HEAL 2.8): the watchdog. `Watch`,
+  one a process on the front thread, judges the main thread from each
+  line call's record, each wait and each tick, and gives a verdict
+  only when it changes: stalled once a wait has gone W with no take,
+  healthy again at the next take. `Told`, one a kernel thread, is the
+  verdict as the front last told it, and each record is one field read
+  of it: hand the groups away (`hands_away`, which Node gives each
+  `Heal`), stand for none (`stands`), say so in each `APPENDED`
+  (`unhealthy`) and answer a call `busy` (`busy`). `tests/watch.rs`
+  runs its rows (`tests/watches/`, a small world of three servers on a
+  plain Raft stand-in among them, over drawn seeds, and the model's gap
+  scripted), `tests/watch_plants.rs` switches each of its four marked
+  ids off in turn, `tests/watch_room.rs` holds its code and the
+  hand-away to no heap word and, with `tally`, warm heals' room, and
+  `tests/watch_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
