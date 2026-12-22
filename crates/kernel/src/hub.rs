@@ -24,7 +24,7 @@
 //! - [`Line`]: every call of the line over all of these, asking the threads
 //!   by one door ([`Door`]).
 
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -289,6 +289,10 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     e - start + 5
 }
 
+/// The ended sub numbers the routing keeps for a link, the last ones
+/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
+pub const ENDED_KEPT: u64 = 64;
+
 /// Where a message goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Routed {
@@ -296,7 +300,8 @@ pub enum Routed {
     To(u64),
     /// To every thread.
     Every,
-    /// A `SUB` whose number is live on its link at thread `held`: form 9
+    /// A `SUB` whose number is live on its link at thread `held`, or was
+    /// till its `END`, which that thread may not have read yet: form 9
     /// goes to `held` first, and the `SUB` to thread `to` once `held`'s
     /// answer has come back.
     Again {
@@ -325,6 +330,9 @@ pub struct Router {
     names: BTreeMap<String, u64>,
     /// Each live sub by its link and number: the thread that holds it.
     subs: BTreeMap<(u32, u64), u64>,
+    /// Each link's last [`ENDED_KEPT`] ended numbers, the oldest first,
+    /// each with the thread that held it.
+    ended: BTreeMap<u32, VecDeque<(u64, u64)>>,
     /// The member links up ([`Router::up`]).
     members: BTreeSet<u32>,
     /// Each thread the table names, with the groups it holds, each its
@@ -412,6 +420,7 @@ impl Router {
     /// member's no more.
     pub fn down(&mut self, link: u32) {
         self.subs.retain(|&(l, _), _| l != link);
+        self.ended.remove(&link);
         self.calls.retain(|&(l, _), _| l != link);
         self.members.remove(&link);
     }
@@ -438,18 +447,34 @@ impl Router {
             SUB => {
                 let Ok(s) = wire::flow::sub(body) else { return Routed::To(FRONT) };
                 let Some(to) = self.by_id(&s.resource, s.group) else { return Routed::To(FRONT) };
-                match self.subs.insert((link, s.sub), to) {
+                let ended = self.used_again(link, s.sub);
+                match self.subs.insert((link, s.sub), to).or(ended) {
                     Some(held) if held != to => Routed::Again { held, to },
                     _ => Routed::To(to),
                 }
             }
             END => {
                 let sub = Reader::new(body).varint().ok();
-                Routed::To(sub.and_then(|s| self.subs.remove(&(link, s))).unwrap_or(FRONT))
+                let held = sub.and_then(|s| self.subs.remove(&(link, s)).map(|t| (s, t)));
+                let Some((sub, thread)) = held else { return Routed::To(FRONT) };
+                let kept = self.ended.entry(link).or_default();
+                if kept.len() == ix64(ENDED_KEPT) {
+                    kept.pop_front();
+                }
+                kept.push_back((sub, thread));
+                Routed::To(thread)
             }
             v if crate::consensus::verbs::is_verb(v) => Routed::To(self.verb(body)),
             _ => Routed::To(FRONT),
         }
+    }
+
+    /// The thread that held `sub` of `link` till its `END`, if the routing
+    /// keeps it; the number is in use again, so it is kept no more.
+    fn used_again(&mut self, link: u32, sub: u64) -> Option<u64> {
+        let kept = self.ended.get_mut(&link)?;
+        let at = kept.iter().position(|&(s, _)| s == sub)?;
+        kept.remove(at).map(|(_, thread)| thread)
     }
 
     /// A Raft verb: by the group its field 1 names, the first 18 bytes.

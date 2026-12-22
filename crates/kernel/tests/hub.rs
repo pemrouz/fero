@@ -285,8 +285,8 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(3));
     assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(FRONT));
     // The same number on another link is its own.
-    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
-    assert_eq!(r.route(8, SUB, 0, &sub(5, ID, 0)), Routed::To(3));
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 0)), Routed::To(3));
+    assert_eq!(r.route(8, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
     // A Raft verb by the group its first 18 bytes name.
     let mut verb = ID.to_vec();
     verb.extend_from_slice(&1u16.to_le_bytes());
@@ -301,6 +301,39 @@ fn the_router_names_each_message_s_thread() {
     r.close(1);
     assert_eq!(r.route(9, ASK, w0[1], &w0[6..]), Routed::To(FRONT));
     assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(FRONT));
+}
+
+/// An `END`, then a `SUB` of its number (spec/SHELL.md 2.15, "An `END`,
+/// then a `SUB` of its number: the pick"): for another thread the `SUB`
+/// waits for the old thread's form 9, behind the `END`, as one of a live
+/// number does; for the same thread it waits for nothing. A link keeps its
+/// last [`hub::ENDED_KEPT`] ended numbers, and none past its down.
+#[test]
+fn an_end_then_a_sub_of_its_number_waits_for_form_9() {
+    let mut r = Router::new();
+    r.open(1, ID, "orders", [3, 4]);
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(4));
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 0)), Routed::Again { held: 4, to: 3 }, "behind the END");
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 0)), Routed::To(3), "form 9 back: the frame routed again");
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(3));
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 0)), Routed::To(3), "the same thread: no wait");
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(3));
+    assert_eq!(r.route(9, END, 0, &[5, 0x2b]), Routed::To(FRONT), "an END of an ended number");
+    // Another link's ended number is its own.
+    assert_eq!(r.route(8, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
+    // Past ENDED_KEPT the oldest goes, and it alone.
+    let kept = u8::try_from(hub::ENDED_KEPT).unwrap();
+    for n in 0..=kept {
+        assert_eq!(r.route(7, SUB, 0, &sub(n, ID, 1)), Routed::To(4));
+        assert_eq!(r.route(7, END, 0, &[n, 0x2b]), Routed::To(4));
+    }
+    assert_eq!(r.route(7, SUB, 0, &sub(0, ID, 0)), Routed::To(3), "the oldest, kept no more");
+    assert_eq!(r.route(7, SUB, 0, &sub(1, ID, 0)), Routed::Again { held: 4, to: 3 }, "the oldest kept");
+    assert_eq!(r.route(7, SUB, 0, &sub(kept, ID, 0)), Routed::Again { held: 4, to: 3 }, "the last kept");
+    // A link's down forgets its ended numbers.
+    r.down(9);
+    assert_eq!(r.route(9, SUB, 0, &sub(5, ID, 1)), Routed::To(4));
 }
 
 /// A hint `ASK` on ask `ask`, its check naming `name`.
