@@ -50,7 +50,7 @@ def taskset(cpus):
 class Server:
     """One `many`, its lines read as they come."""
 
-    def __init__(self, k, hosts, folder, form, cpus, cores, lead):
+    def __init__(self, k, hosts, folder, form, cpus, cores, lead, many):
         env = dict(os.environ, FERO_BARE_THREADS=form)
         env.pop("FERO_BARE_CORES", None)
         if form == "shared" and cores:
@@ -62,7 +62,7 @@ class Server:
         self.k, self.form, self.dir = k, form, os.path.join(folder, f"s{k}")
         os.makedirs(self.dir, exist_ok=True)
         self.err = open(os.path.join(folder, f"err{k}"), "a")
-        args = taskset(cpus) + [os.path.join(BIN, "many"), self.dir, ",".join(hosts), str(k)]
+        args = taskset(cpus) + [many, self.dir, ",".join(hosts), str(k)]
         self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=env,
                                   text=True, bufsize=1)
         self.lines, self.cond = [], threading.Condition()
@@ -198,7 +198,8 @@ class World:
         self.order = [self.hosts[self.first]] + [h for k, h in enumerate(self.hosts) if k != self.first]
 
     def start(self, k):
-        s = Server(k, self.hosts, self.folder, self.form, self.cpus, self.a.cores, self.hand)
+        s = Server(k, self.hosts, self.folder, self.form, self.cpus, self.a.cores, self.hand,
+                   self.a.bins.get(self.form, os.path.join(BIN, "many")))
         s.wait("up")
         if k < len(self.s):
             self.s[k] = s
@@ -624,10 +625,13 @@ def main():
     p.add_argument("--calibrate", action="store_true")
     p.add_argument("--pairs", action="store_true")
     p.add_argument("--kept", action="store_true")
+    p.add_argument("--many", action="append", default=[], help="<form>=<a `many` of another tree>, when the "
+                   "versions are not one binary; the client is this tree's for all")
     p.add_argument("--open", type=int, default=24)
     p.add_argument("--cores", type=int, default=0)
     p.add_argument("--dir", default=tempfile.gettempdir())
     a = p.parse_args()
+    a.bins = dict(m.split("=", 1) for m in a.many)
     a.dir = tempfile.mkdtemp(prefix="run-", dir=a.dir)
     os.makedirs(a.out, exist_ok=True)
     rates, meet = os.path.join(a.out, "rates.json"), os.path.join(a.out, "pairs.json")

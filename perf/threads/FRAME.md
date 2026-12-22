@@ -93,6 +93,12 @@ The same day, still before any timed run, short checks on `group`'s fixed commit
 
 A run of row 4 that cannot open its 1,000 resources keeps what it read at 100 and 500 groups. Seen in those checks: `group` could not open them in 120 s, twice; and a thread held still stopped one resource of 16 at 2 s, and all 16 for a second at 4 s, one run each on the mended tools.
 
+**What is timed**, written on 2026-12-22 before the first timed run:
+
+- *Two builds.* `group`, and the control `one`, run from the plan's own build, 2eaba9ed. `shared` runs from its own, dde97488, which holds 2eaba9ed. The one binary of `shared` also runs `group`, but with changes of its own (a step's end looks only at the groups it touched, Raft's ticks go in turns). So check 2 comes first: `perf09`, three runs of each build's `group` in turns. If one is really faster (all three runs, and the middles 5 % apart), `group` is timed on that build in every row, so the thread a group is judged at its best. If not, on 2eaba9ed. The client is one program for all.
+- *Check 1, one word of it.* It asks that `shared` makes no thread after start. It makes its threads at the first opens, until it has its count, and none after (seen with a count of 3: 2 beside the front after the first resource, 3 after the second, and no more over 24 opens, 4 closes and 4 reopens; no group moved). Every row opens its resources before its window, so no reading holds the making of one. It is taken as met, and said here since the words are not met to the letter.
+- *Our own planted mistakes*, nine, each one line. Four in parts only `shared` has: all four caught by its tests. Five in parts both have (a full inbox that loses its order, a close that leaves the tables before its hand-off, the bytes sent told to one thread alone, a take recorded with no threads, a late thread not handed the last ping): none caught by the tests of either.
+
 ## How to run it
 
 ```
@@ -100,6 +106,7 @@ cd perf/threads && cargo build --release
 python3 run.py <out> --calibrate          # the control alone: rates.json
 python3 run.py <out> --pairs              # two names that share threads: pairs.json
 python3 run.py <out>                      # rows 3 to 13, five rounds, about 3 hours
+python3 pins.py <out> --build <form>=<folder> ...   # rows 1 and 2
 python3 judge.py <out>                    # each row, then what the rule gives
 python3 judge.py --selftest               # ends `ok threads judge`
 (cd kept && cargo build --release) && python3 run.py <out> --kept   # check 3's own run: ends `ok kept`
