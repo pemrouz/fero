@@ -266,8 +266,11 @@ impl Door for Replayed {
             }
             Err(g) => {
                 // Which thread it went to no tape says: a group's thread
-                // whose tape lost its end, with no part left before it.
-                let lost = self.threads.iter().zip(&self.lost).skip(1).any(|(t, lost)| *lost && t.0.is_empty());
+                // whose tape lost its end, with no part left before it; or,
+                // the front's own end lost, one the kill came before it was
+                // made, so the life's dir has no thread that never opened.
+                let lost = self.threads.iter().zip(&self.lost).skip(1).any(|(t, lost)| *lost && t.0.is_empty())
+                    || (self.lost.first() == Some(&true) && self.made.len() == self.threads.len());
                 self.missing(lost, format!("no thread's next part opens group {g} of {name}"));
                 u64::MAX - u64::from(g)
             }
@@ -756,6 +759,17 @@ mod tests {
         let none: &dyn Fn(&mut Vec<Parts>) = &|m| m[1].steps.0.clear();
         assert!(matches!(line([cut, cut, cut], none), Ok(Some(why)) if why.contains("no thread's next part opens")));
         assert!(line([cut, stopped, cut], none).is_err_and(|why| why.contains("no thread's next part opens")));
+        // The same open where the kill came before its thread was made, so
+        // the life's dir has no such thread: lost with the front's end, and
+        // a fault past no end, or while a thread it has never opened.
+        let gone: &dyn Fn(&mut Vec<Parts>) = &|m| m.truncate(1);
+        assert!(matches!(line([cut, cut, cut], gone), Ok(Some(why)) if why.contains("no thread's next part opens")));
+        assert!(line([stopped, cut, cut], gone).is_err_and(|why| why.contains("no thread's next part opens")));
+        let idle: &dyn Fn(&mut Vec<Parts>) = &|m| {
+            m.truncate(2);
+            m[1].steps.0.pop_front();
+        };
+        assert!(line([cut, stopped, cut], idle).is_err_and(|why| why.contains("no thread's next part opens")));
         // Parts left over past the front's end, and past no end.
         let short: &dyn Fn(&mut Vec<Parts>) = &|m| {
             let last = m[0].front.calls.iter().rposition(|c| !c.threads.is_empty()).expect("a take that gathered");
