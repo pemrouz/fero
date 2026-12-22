@@ -24,7 +24,7 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
-use common::replay::{line, viewed};
+use common::replay::{line, setting, viewed};
 use common::srows::{member_opts, ports, Halts};
 use common::Scratch;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
@@ -191,6 +191,10 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
     let o = member_opts(dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads, ..o }).unwrap();
     let orders = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    if threads.most().is_some() {
+        // A group of a second resource beside each of its own.
+        let _ = s.call(Call::Open { name: "stock".into(), options: vec![8, 0] });
+    }
     let mut t = Turns::new(1 << 16);
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
     t.until(&s, leads);
@@ -252,11 +256,17 @@ fn starts(tape: &[u8]) -> Vec<usize> {
 /// process.
 #[test]
 fn a_dirs_line_view_is_what_the_main_thread_was_given() {
-    for threads in [Threads::One, Threads::Group] {
+    for threads in [Threads::One, Threads::Group, Threads::Shared(2)] {
         let dir = Scratch::new();
         let was = life(&dir, threads);
         let mut trace = Trace::read(&RealDisk, dir.path()).unwrap();
         assert_eq!(trace.lives.len(), if threads == Threads::One { 1 } else { 3 }, "threads");
+        let word = match threads {
+            Threads::One => "one",
+            Threads::Group => "group",
+            Threads::Shared(_) => "shared 2",
+        };
+        assert_eq!(setting(&trace.lives).as_deref(), Ok(word), "what `<E>.threads` says");
         // Files are read a piece of 1 MiB at a time (pick 12), so these take more than one.
         let rows: usize = trace.journals.iter().flat_map(|j| &j.2).map(Vec::len).sum();
         assert!(rows > 1 << 20 && trace.lives.iter().any(|l| l.tape.len() > 1 << 20), "{rows} bytes of rows");
@@ -271,9 +281,16 @@ fn a_dirs_line_view_is_what_the_main_thread_was_given() {
                 assert!(s == g, "{threads:?}: {what} {k} gave {} bytes, and its replay {}", g.len(), s.len());
             }
         }
-        if threads == Threads::Group {
-            named(&mut trace);
-            cut(trace, &now.takes);
+        match threads {
+            Threads::One => {}
+            Threads::Group => {
+                named(&mut trace);
+                cut(trace, &now.takes);
+            }
+            Threads::Shared(_) => {
+                shared(&mut trace);
+                cut(trace, &now.takes);
+            }
         }
     }
 }
@@ -288,6 +305,54 @@ fn named(trace: &mut Trace) {
         trace.lives[2].made.group = group;
         let why = viewed(trace, &trace.lives[2]).map(|_| ()).err().unwrap_or_default();
         assert_eq!(why.starts_with("its tape opens a group its node record"), said, "{why}");
+    }
+}
+
+/// A shared thread's record names no group and says it is one, and its tape
+/// opens one group of a resource at most.
+fn shared(trace: &mut Trace) {
+    let why = |t: &Trace, k: usize| viewed(t, &t.lives[k]).map(|_| ()).err().unwrap_or_default();
+    let front = trace.lives[0].made.group.clone();
+    trace.lives[0].made.group = "opened".into();
+    assert!(
+        why(trace, 0).starts_with("its node record says `group=opened` of thread 0 under `threads=shared`"),
+        "{}",
+        why(trace, 0)
+    );
+    trace.lives[0].made.group = front;
+    trace.lives[1].made.group = "none".into();
+    assert!(
+        why(trace, 1).starts_with("its node record says `group=none` of thread 1 under `threads=shared`"),
+        "{}",
+        why(trace, 1)
+    );
+    trace.lives[1].made.group = "opened".into();
+    assert_eq!(why(trace, 1), "");
+    // The first open of thread 1's tape, its other group's behind it.
+    let was = trace.lives[1].tape.clone();
+    let at = starts(&was);
+    let opens =
+        |s: &&[usize]| matches!(wire::Reader::new(&was[s[0]..]).tape_event(), Ok(Event::Hand(Hand::Open { .. })));
+    let one = at.windows(2).find(opens).expect("an open on the tape");
+    let mut other = was[one[0]..one[1]].to_vec();
+    // Its kind, its length, form 10 and its 1, the number, then the group.
+    assert!(other[1] < 128 && other[2..4] == [10, 1] && other[4] < 128, "{other:?}");
+    other[5] ^= 1;
+    trace.lives[1].tape = [&was[..one[1]], &other, &was[one[1]..]].concat();
+    assert_eq!(why(trace, 1), "its tape opens both groups of a resource on one shared thread");
+    trace.lives[1].tape = was;
+    // A record of another setting beside its life's own.
+    let threads = std::mem::replace(&mut trace.lives[2].made.threads, Threads::Group);
+    let why = setting(&trace.lives).expect_err("two settings");
+    assert_eq!(why, "life 1: threads 0 and 2 were made under two settings");
+    // A life seated on more threads than its record says share: its replay looks for each open on another.
+    for l in &mut trace.lives {
+        l.made.threads = Threads::Shared(3);
+    }
+    let why = replayed(trace).expect_err("a seat its record's setting does not give");
+    assert!(why.contains("next part does not open group"), "{why}");
+    for l in &mut trace.lives {
+        l.made.threads = threads;
     }
 }
 

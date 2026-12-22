@@ -1,6 +1,6 @@
 //! `trace`: a real run's dirs made ready for the viewer (spec/SHELL.md
 //! 2.9, "TEST-08's viewer on real dirs"; 2.15, "As built at HT6: the
-//! picks", 1 to 4 and 12).
+//! picks", 1 to 4, 12 and 15).
 //!
 //! ```text
 //! cargo run --release -p io --example trace -- --out <folder> <dir>...
@@ -17,7 +17,9 @@
 //! It writes a folder a server, `s<k>`, `k` its place in `hosts`. In it,
 //! for thread `k` of the life of epoch `E`: `<E>-<k>.tape`, its tape files
 //! joined, and `<E>-<k>.sent`, or `<E>-<k>.gap`, why it has none: it does
-//! not replay the same or cannot be replayed. For the life: `<E>.lines`, its
+//! not replay the same or cannot be replayed. For the life: `<E>.threads`,
+//! how its groups sat on its threads (`one`, `group`, or `shared` and the
+//! most threads that share; pick 15); `<E>.lines`, its
 //! line view, or `<E>.gap`, why it has none; and `<E>.end`, when a hard
 //! kill lost a tape's end, where the line view ends and why. A tape that a
 //! kill left ahead of its journal, naming a row the journal has not, ends
@@ -67,7 +69,7 @@ mod linux {
     use io::tape::Trace;
     use sim::replay::Viewed;
 
-    use super::replay::{line, viewed};
+    use super::replay::{line, setting, viewed};
 
     pub fn main() -> i32 {
         let args: Vec<String> = std::env::args().skip(1).collect();
@@ -211,6 +213,7 @@ mod linux {
             let views = std::mem::take(&mut *views[k].lock().expect("each life is taken once"));
             let file = |ext: &str| life.folder.join(format!("{}.{ext}", life.epoch));
             let gone = views.iter().filter(|v| v.is_none()).count();
+            put(&file("threads"), setting(of)?.as_bytes())?;
             match line(of, views) {
                 Ok((view, end)) => {
                     put(&file("lines"), &view)?;

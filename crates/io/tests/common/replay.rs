@@ -15,6 +15,7 @@ use ::io::names::Cluster;
 use ::io::tape::{Threads, Trace, Traced};
 use sim::full_threads::groups_of;
 use sim::replay::{Made, Own, Viewed};
+use wire::tape::{Event, Hand};
 
 /// How one life replayed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,17 +80,31 @@ pub fn text(p: &(dyn std::any::Any + Send)) -> String {
 /// and its life's number. The groups its own row numbers count are the
 /// ones its tape opens (spec/SHELL.md 2.15, "As built at HT6: the picks",
 /// 1), so a thread that held none, one or several reads the same way; a
-/// record that names what its Node held is held to them.
+/// record that names what its Node held is held to them. One of threads that
+/// groups share (`opened`) names none, and its tape never opens both groups
+/// of a resource (spec/SHARED.md pick 1).
 ///
 /// # Errors
 /// What does not read, and a tape that opens a group its record does not
-/// name.
+/// name, or one its setting keeps off the thread.
 pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Result<T, String> {
     let m = &life.made;
     let hosts: Vec<&str> = m.hosts.iter().map(String::as_str).collect();
     let cluster = Cluster::new(&m.project, &hosts, m.me).map_err(|r| format!("its names: {r}"))?;
     let members = cluster.for_node();
     let groups = groups_of(&m.project, &life.tape);
+    let shares = matches!(m.threads, Threads::Shared(_)) && m.thread > 0;
+    if shares != (m.group == "opened") {
+        return Err(format!(
+            "its node record says `group={}` of thread {} under `threads={}`",
+            m.group,
+            m.thread,
+            m.threads.word()
+        ));
+    }
+    if shares && both(&life.tape) {
+        return Err(String::from("its tape opens both groups of a resource on one shared thread"));
+    }
     let named = match (m.group.as_str(), m.holds()) {
         ("opened", _) => None,
         ("none" | "all", _) => Some(None),
@@ -107,6 +122,17 @@ pub fn with_made<T>(life: &Traced, f: impl FnOnce(&Made<'_>, u32) -> T) -> Resul
     let made = Made { opts: m.opts(cluster.mine().name, &members), every: m.every, plant: None, own };
     let n = u32::try_from(life.epoch).map_err(|_| String::from("an epoch past u32"))?;
     Ok(f(&made, n))
+}
+
+/// Whether a tape opens both groups of one open: `io` gives an open's number
+/// to its two groups alone, and never again in a life.
+fn both(tape: &[u8]) -> bool {
+    let mut opened = std::collections::BTreeSet::new();
+    let events = wire::tape::read(tape);
+    events
+        .iter()
+        .flat_map(|r| r.iter())
+        .any(|e| matches!(e, Event::Hand(Hand::Open { resource, .. }) if !opened.insert(resource)))
 }
 
 /// One thread replayed, for its sent view and its side of the line's
@@ -130,6 +156,23 @@ pub fn viewed(trace: &Trace, life: &Traced) -> Result<Viewed, String> {
         Ok(Err(e)) => Err(format!("the replay {e}")),
         Err(p) => Err(format!("the replay faults at input {}: {}", at[1], text(p.as_ref()))),
     }
+}
+
+/// How a life's groups sat on its threads `of`, as each one's record names
+/// it: `one`, `group`, or `shared` and the most threads that share.
+///
+/// # Errors
+/// A life of no thread, and threads whose records name two settings.
+pub fn setting(of: &[Traced]) -> Result<String, String> {
+    let Some(first) = of.first() else { return Err(String::from("a life of no thread")) };
+    let t = first.made.threads;
+    if let Some(other) = of.iter().find(|x| x.made.threads != t) {
+        return Err(format!(
+            "life {}: threads {} and {} were made under two settings",
+            first.epoch, first.thread, other.thread
+        ));
+    }
+    Ok(t.most().map_or_else(|| t.word().to_string(), |most| format!("{} {most}", t.word())))
 }
 
 /// A life's line view, from its threads `of` and each one's replay, and
