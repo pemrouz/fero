@@ -449,6 +449,7 @@ mod tests {
         SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME, SENT_HAND,
     };
     use alloc::format;
+    use alloc::string::String;
     use alloc::vec::Vec;
     use wire::tape::Event;
 
@@ -528,10 +529,10 @@ mod tests {
             .collect()
     }
 
-    /// A real life's tape whose journal lost the last rows it names ends
-    /// before the first event that names one, under both settings; a
-    /// world's differs there, and so does one with a digest last, which a
-    /// clean stop's journal holds every row of.
+    /// A real life's tape whose journal lacks the last rows it names ends
+    /// before the first event that names one, under both settings, when
+    /// nothing after it says the journal had them; a world's differs there,
+    /// and so does one with a durable mark past the row, or a digest last.
     #[test]
     fn a_tape_ahead_of_its_journal_ends_before_the_row_it_lacks() {
         for (setting, every) in [(Setting::Group, 1 << 20), (Setting::One, 1 << 20), (Setting::Group, 1)] {
@@ -540,7 +541,7 @@ mod tests {
             e.world_mut().set_threads(setting);
             e.world_mut().set_every(Some(every));
             run_full_seed(&mut e, &mut d, 1);
-            let (w, mut ended) = (e.world(), 0);
+            let (w, mut tried) = (e.world(), 0);
             for s in 0..cfg.servers {
                 let (lives, journal) = (w.trace(s), w.journal(s).bytes());
                 let o = Opts { setting, dials: cfg.dials(setting), every, ..opts(cfg, 1, s) };
@@ -548,17 +549,18 @@ mod tests {
                 for (life, threads) in (1u32..).zip(&lives) {
                     let (rows, first) = rows_of(&segs, life).expect("the life's rows");
                     for (t, tape) in (0u32..).zip(threads) {
-                        ended += ahead_of(&o, (life, t), tape, (&rows, first));
+                        tried += ahead_of(&o, (life, t), tape, (&rows, first));
                     }
                 }
             }
-            assert!(ended > 10, "{setting:?} every {every}: {ended} tapes cut from their journals");
+            assert!(tried > 10, "{setting:?} every {every}: {tried} tapes cut from their journals");
         }
     }
 
     /// The row above for one thread's tape: its journal cut before the first
     /// row a frame in its pointer form names, for the last such frame and
-    /// for the one in the middle. Gives how many it tried.
+    /// for the one in the middle, and its tape cut before the mark that
+    /// says that row is durable, and left whole. Gives how many it tried.
     fn ahead_of(o: &Opts, who: (u32, u32), tape: &[u8], (rows, first): (&[&[u8]], u64)) -> usize {
         let groups = groups_of(PROJECT, tape);
         // The thread's own rows, each its place in the life's view.
@@ -568,14 +570,16 @@ mod tests {
                 o.setting == Setting::One || (c + 1 >= ix64(first) && groups.contains(&row.group))
             })
             .collect();
-        // Each such frame: its place, the inputs before it and its first row.
-        let (mut inputs, mut named) = (0, Vec::new());
+        // Each such frame: its place, the inputs before it and its first
+        // row; and each durable mark, its place and its row.
+        let (mut inputs, mut named, mut marks) = (0, Vec::new(), Vec::new());
         for (from, _) in ends(tape) {
             match wire::Reader::new(&tape[from..]).tape_event().expect("an event reads") {
                 Event::Digest { .. } => continue,
                 Event::Pointed { rows, .. } | Event::PartPointed { rows, .. } => {
                     named.extend(wire::tape::chains(rows).next().map(|n| (from, inputs, n)));
                 }
+                Event::Fsync { durable } => marks.push((from, durable)),
                 _ => {}
             }
             inputs += 1;
@@ -583,17 +587,25 @@ mod tests {
         let picked: Vec<_> = [named.last(), named.get(named.len() / 2)].into_iter().flatten().collect();
         for &&(from, before, n) in &picked {
             let short = &rows[..own[ix64(n) - 1]].to_vec();
-            let mut ahead = None;
-            let views = Views { ahead: Some(&mut ahead), ..Views::default() };
-            let real = replay_life(o, who, tape, (short, first), &mut [0; 4], views);
+            let real = |tape: &[u8]| {
+                let mut ahead = None;
+                let views = Views { ahead: Some(&mut ahead), ..Views::default() };
+                (replay_life(o, who, tape, (short, first), &mut [0; 4], views), ahead)
+            };
+            let red = |r: Result<u64, String>| r.is_err_and(|why| why.contains("does not put back whole"));
+            let mark = marks.iter().find(|m| m.1 >= n).map(|m| m.0);
+            let (cut, at) = real(&tape[..mark.unwrap_or(tape.len())]);
             if o.every == 1 {
-                assert!(real.is_err_and(|why| why.contains("does not put back whole")), "{who:?}: a digest last");
-                assert_eq!(ahead, None);
+                assert!(red(cut) && at.is_none(), "{who:?}: a digest last");
             } else {
-                assert_eq!((real, ahead), (Ok(before), Some(from as u64)), "{who:?}: where it ends");
+                assert_eq!((cut, at), (Ok(before), Some(from as u64)), "{who:?}: where it ends");
+            }
+            if mark.is_some() {
+                let (whole, at) = real(tape);
+                assert!(red(whole) && at.is_none(), "{who:?}: the row was durable");
             }
             let world = replay_life(o, who, tape, (short, first), &mut [0; 4], Views::default());
-            assert!(world.is_err_and(|why| why.contains("does not put back whole")), "{who:?}: a world's tape");
+            assert!(red(world), "{who:?}: a world's tape");
         }
         picked.len()
     }

@@ -453,7 +453,8 @@ pub struct Viewed {
     /// event that names a row of the thread's past the last its journal
     /// holds. A hard kill leaves such a tape, since the tape writer and the
     /// journal thread do not wait for each other (spec/SHELL.md 2.9, "A
-    /// hard kill"); only a tape with no digest last ends so.
+    /// hard kill"); only a tape with no digest last, and no durable mark
+    /// past that row, ends so.
     pub ahead: Option<u64>,
     /// Its side of the line's calls: the line view under `one`, else what
     /// [`crate::replay_hub::line_view`] makes the life's of.
@@ -702,11 +703,11 @@ fn replay_with(
 impl Views<'_> {
     /// Whether a real life's tape `t` ends here, before its bytes `rest`,
     /// ahead of its journal: the event names, in `list`, an own row past
-    /// the last of the view's `held` rows, and no digest ends the tape, as
-    /// a clean stop's would, whose journal holds every row.
+    /// the last of the view's `held` rows, and nothing in `rest` says the
+    /// journal had that row ([`had`]).
     fn ahead(&mut self, map: &Map<'_>, list: &[u8], held: u64, (t, rest): (&[u8], &[u8])) -> bool {
         let Some(at) = self.ahead.as_deref_mut() else { return false };
-        if !tape::chains(list).any(|o| map.past(o, held)) || digest_last(rest) {
+        if !tape::chains(list).any(|o| map.past(o, held)) || had(rest, |o| map.past(o, held)) {
             return false;
         }
         *at = Some(len64(t) - len64(rest));
@@ -721,11 +722,17 @@ impl Views<'_> {
     }
 }
 
-/// Whether the last of a tape's events, read before, is a digest.
-fn digest_last(events: &[u8]) -> bool {
+/// Whether the rest of a tape says that its journal had a row the life's
+/// view lacks, one that is `past` its last: a digest last, a clean stop's,
+/// which writes every row first; or a durable mark at such a row, which
+/// follows its flush.
+fn had(events: &[u8], past: impl Fn(u64) -> bool) -> bool {
     let (mut r, mut last) = (Reader::new(events), 0);
     while !r.is_done() {
         let Ok(e) = r.tape_event() else { return false };
+        if matches!(e, Event::Fsync { durable } if past(durable)) {
+            return true;
+        }
         last = e.kind();
     }
     last == kind::DIGEST
