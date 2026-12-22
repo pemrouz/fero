@@ -1,6 +1,7 @@
 // The main thread's switch-off check (server/DESIGN.md 2.10, as built at S5): runs J-turn,
 // J-open, their own-ask rows of S5a (own.test.ts), J11's tests and, since S7a, J-run and the
-// hand-in's golden rows, and since S6 J-backing, once with every rule on, which must be
+// hand-in's golden rows, since S6 J-backing, and since slice 4's A1 the config reader's tables
+// (config.test.ts), once with every rule on, which must be
 // green, then once per id the
 // turn and the open hold under RULE_OFF=<id>:ts, each file in a process of its own with the
 // client's rule-env.ts loaded first. An id bites when some test goes red with it switched off.
@@ -18,14 +19,14 @@ import { fileURLToPath } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const env = path.resolve(here, '../../client/src/rule-env.ts')
-const FILES = ['turn', 'open', 'own', 'sources', 'run', 'hand', 'backing'].map((f) => path.resolve(here, `${f}.test.ts`))
+const FILES = ['turn', 'open', 'own', 'sources', 'run', 'hand', 'backing', 'config'].map((f) => path.resolve(here, `${f}.test.ts`))
 
 /**
  * The ids of the server page's 4.2 that S5's main.ts, open.ts and world.ts's sources hold (J5 to
  * J11, J13), S7a's run.ts (J1, J2), S7b's (J3, J4) and S6's backing.ts (J14, J15: `data` 5's ids,
- * their halves here).
+ * their halves here), and since slice 4's A1 config.ts's three (spec/SURFACE.md 5.7).
  */
-export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1', 'methods.2', 'methods.10', 'writer-judging.10', 'stream-numbers.15', 'data-backing.5', 'data-backing.3']
+export const IDS = ['open.1', 'open.2', 'open.6', 'open.8', 'fault.1', 'world.1', 'world.2', 'main-wake.1', 'methods.2', 'methods.10', 'writer-judging.10', 'stream-numbers.15', 'data-backing.5', 'data-backing.3', 'config-cascade.1', 'config-cascade.2', 'config-cascade.3']
 
 /** One file's run: its failed tests, or a note when it timed out or ended with no count. */
 const run = (file: string, off: string | null, hit: string): string | null => {
