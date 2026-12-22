@@ -27,7 +27,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("two_voters_promote_the_second", two_voters_promote_the_second),
     ("a_two_machine_resource_promotes_its_one_learner", a_two_machine_resource_promotes_its_one_learner),
     ("a_third_machine_known_keeps_one_voter", a_third_machine_known_keeps_one_voter),
-    ("two_voters_with_a_dead_one_step_back", two_voters_with_a_dead_one_step_back),
+    ("two_voters_step_back_while_a_gone_machine_is_listed", two_voters_step_back_while_a_gone_machine_is_listed),
+    (
+        "two_voters_rest_once_the_gone_machine_is_no_longer_listed",
+        two_voters_rest_once_the_gone_machine_is_no_longer_listed,
+    ),
+    ("a_gone_voter_is_never_made_a_learner", a_gone_voter_is_never_made_a_learner),
+    ("one_voter_waits_while_a_listing_counts_a_gone_machine", one_voter_waits_while_a_listing_counts_a_gone_machine),
     ("a_two_machine_resource_rests_at_two_voters", a_two_machine_resource_rests_at_two_voters),
     ("a_gone_learner_is_dropped", a_gone_learner_is_dropped),
     ("two_voters_grow_again_when_a_machine_comes", two_voters_grow_again_when_a_machine_comes),
@@ -225,10 +231,9 @@ fn a_third_machine_known_keeps_one_voter() -> Result<(), String> {
     expect(&w.says(C, FULL), Got::Rest)
 }
 
-fn two_voters_with_a_dead_one_step_back() -> Result<(), String> {
-    // B is gone and no spare can take its place: two voters, two live
-    // machines of three, so B is made a learner again.
-    let w = W {
+/// Two voters, `A` and `B`, placed with `C`, which is not in the config.
+fn two_placed_on_three() -> W {
+    W {
         voters: vec![A, B],
         placement: vec![A, B, C],
         config_at: 6,
@@ -236,8 +241,50 @@ fn two_voters_with_a_dead_one_step_back() -> Result<(), String> {
         commit: 6,
         record: Some(updated(&[A, B], &[], &[A, B, C], 6)),
         ..founding()
-    };
-    expect(&w.st(B, St::Gone), Got::Demote(B))
+    }
+}
+
+fn two_voters_step_back_while_a_gone_machine_is_listed() -> Result<(), String> {
+    // Both voters answer; C is gone to the leader but a directory still
+    // lists it: three machines, two live, so B is made a learner again,
+    // as the founding model's step back does.
+    expect(&two_placed_on_three().st(C, St::GoneListed), Got::Demote(B))
+}
+
+fn two_voters_rest_once_the_gone_machine_is_no_longer_listed() -> Result<(), String> {
+    // No listing has named C within `evict.after`: the resource has two
+    // machines, and two voters rest.
+    expect(&two_placed_on_three().st(C, St::Gone), Got::Rest)
+}
+
+fn a_gone_voter_is_never_made_a_learner() -> Result<(), String> {
+    // B is gone and has not answered: a step back could not commit at two
+    // voters and would make B a learner once it was back and live. C, live
+    // and placed, is added instead.
+    expect(&two_placed_on_three().st(B, St::Gone).answer(B, 6, None), Got::Learner(C))
+}
+
+fn one_voter_waits_while_a_listing_counts_a_gone_machine() -> Result<(), String> {
+    // B is a ready learner; C, gone, with no address to dial, is still
+    // listed: three machines, so B is not promoted alone, and the step
+    // waits, since time alone takes C out of the count.
+    let w = W {
+        voters: vec![A],
+        learners: vec![B],
+        placement: vec![A, B],
+        config_at: 4,
+        applied: 4,
+        commit: 4,
+        record: Some(updated(&[A], &[B], &[A, B], 4)),
+        ..founding()
+    }
+    .with(C, M { st: St::GoneListed, address: false, ..UP });
+    let mut b = w.build();
+    same("while it is listed", b.step(NOW), Got::Wait)?;
+    same("a tick", b.tick(NOW + 1), Got::Wait)?;
+    let later = NOW + EVICT;
+    b.heal.answer(peer(B), b.commit, later);
+    same("once its listing is older than evict.after", b.step(later), Got::Promote(B))
 }
 
 fn a_two_machine_resource_rests_at_two_voters() -> Result<(), String> {
@@ -525,18 +572,8 @@ fn the_leader_is_never_removed() -> Result<(), String> {
 }
 
 fn the_leader_is_never_made_a_learner() -> Result<(), String> {
-    // B leads; A is gone: A is made a learner, never B.
-    let w = W {
-        me: B,
-        voters: vec![A, B],
-        placement: vec![A, B, C],
-        config_at: 6,
-        applied: 6,
-        commit: 6,
-        record: Some(updated(&[A, B], &[], &[A, B, C], 6)),
-        ..founding()
-    };
-    expect(&w.st(A, St::Gone), Got::Demote(A))
+    // B leads; C is gone and still listed: A is made a learner, never B.
+    expect(&W { me: B, ..two_placed_on_three() }.st(C, St::GoneListed), Got::Demote(A))
 }
 
 fn two_groups_keep_no_standby() -> Result<(), String> {
@@ -593,16 +630,7 @@ fn a_step_after_a_change_waits_for_its_index() -> Result<(), String> {
 /// A group of two voters that steps back: the world a step back is given
 /// on.
 fn stepping_back() -> W {
-    W {
-        voters: vec![A, B],
-        placement: vec![A, B, C],
-        config_at: 6,
-        applied: 6,
-        commit: 6,
-        record: Some(updated(&[A, B], &[], &[A, B, C], 6)),
-        ..founding()
-    }
-    .st(B, St::Gone)
+    two_placed_on_three().st(C, St::GoneListed)
 }
 
 /// Each kind of change for the group's log is in flight until Node tells

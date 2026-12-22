@@ -50,11 +50,18 @@ pub struct Opts {
 }
 
 /// The code hashes each machine said it can run, by server number: from
-/// its `HELLO` and from each directory listing (HEAL 2.13, 2.14).
+/// its `HELLO` and from each directory listing (HEAL 2.13, 2.14); and when
+/// a directory's listing last named each machine.
 #[derive(Clone, Debug, Default)]
 pub struct Codes {
     rows: Vec<Vec<u8>>,
+    /// When a listing last named each machine, by server number;
+    /// [`NEVER`] for one no listing named.
+    listed: Vec<u64>,
 }
+
+/// A machine no directory's listing named.
+const NEVER: u64 = u64::MAX;
 
 impl Codes {
     /// A table that knows no machine's hashes.
@@ -74,6 +81,24 @@ impl Codes {
         row.extend_from_slice(hashes);
     }
 
+    /// A directory's listing named machine `n` at `now`, saying it can run
+    /// `hashes`, 16 bytes each, back to back: they replace what it said
+    /// before.
+    pub fn listed(&mut self, n: u32, hashes: &[u8], now: u64) {
+        self.said(n, hashes);
+        if self.listed.get(ix(n)).is_none() {
+            self.listed.resize(ix(n) + 1, NEVER);
+        }
+        self.listed[ix(n)] = now;
+    }
+
+    /// When a directory's listing last named machine `n`; none for one no
+    /// listing named.
+    #[must_use]
+    pub fn listed_at(&self, n: u32) -> Option<u64> {
+        self.listed.get(ix(n)).copied().filter(|&at| at != NEVER)
+    }
+
     /// Whether machine `n` said it can run one of `allowed`, 16 bytes
     /// each, back to back. False for a machine that said nothing.
     #[must_use]
@@ -86,7 +111,7 @@ impl Codes {
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + self.rows.iter().map(cap).sum::<u64>()
+        cap(&self.rows) + self.rows.iter().map(cap).sum::<u64>() + cap(&self.listed)
     }
 }
 
@@ -177,6 +202,19 @@ impl Fx {
     pub fn room(&self) -> u64 {
         crate::tally::cap(&self.placement)
     }
+}
+
+/// The resource's machines as `growth.2` and `.3` count them (HEAL 2.5,
+/// "Counting machines").
+#[derive(Clone, Copy, Debug, Default)]
+struct Count {
+    /// The machines counted.
+    all: u64,
+    /// Those of them that are live: not gone, nor gone by a hint.
+    live: u64,
+    /// Whether one is counted only by a listing within `evict.after`,
+    /// which time alone ends.
+    timed: bool,
 }
 
 /// A follower's last answer.
@@ -500,14 +538,28 @@ impl Heal {
                 return Some(Out::Remove(x));
             }
         }
-        // 7. The step back, a promotion, an add.
-        let (count, live) = if len64(v) <= 2 { self.count(f, allowed) } else { (0, 0) };
+        // 7. The step back, a promotion, an add. A count that holds a
+        // machine only by its listing waits: time alone moves it.
+        let c = if len64(v) <= 2 { self.count(f, allowed) } else { Count::default() };
+        let count = c.all;
+        if c.timed {
+            *wait = true;
+        }
         if let [a, b] = *v {
-            if live < 3 && count > 2 && !self.retiring(f, a) && !self.retiring(f, b) && (a == me || b == me) {
+            let other = if a == me { b } else { a };
+            if c.live < 3
+                && count > 2
+                && !self.retiring(f, a)
+                && !self.retiring(f, b)
+                && (a == me || b == me)
+                && self.answers(f, other)
+            {
                 // `growth.3`: two voters with fewer than three live
-                // machines step back to one. Off, they stay at two.
+                // machines step back to one, the voter that is not the
+                // leader made a learner, only while it answers now (HEAL
+                // 2.4's pick). Off, they stay at two.
                 if rule!("growth.3", true, off = false) {
-                    return Some(Out::Demote(if a == me { b } else { a }));
+                    return Some(Out::Demote(other));
                 }
             }
         }
@@ -682,20 +734,42 @@ impl Heal {
 
     /// How many machines the resource has, to the leader, and how many of
     /// them are live (HEAL 2.5, "Counting machines"): the config's
-    /// members, and each machine not gone, not retiring and able to run an
-    /// allowed hash; the live ones are those not gone.
-    fn count(&self, f: &Facts<'_>, allowed: &[u8]) -> (u64, u64) {
-        let mut count = len64(f.voters) + len64(f.learners);
-        let mut gone = 0;
+    /// members, and each other machine not retiring, able to run an
+    /// allowed hash, and not gone nor gone by a hint or listed by a
+    /// directory within `evict.after`; the live ones are those not gone.
+    fn count(&self, f: &Facts<'_>, allowed: &[u8]) -> Count {
+        let mut c = Count::default();
+        for &x in f.voters.iter().chain(f.learners) {
+            c.all += 1;
+            c.live += u64::from(!self.gone(f, x));
+        }
         for (n, m) in f.machines.rows() {
-            let g = self.gone_row(n, m);
-            if member(f, m.peer) {
-                gone += u64::from(g);
-            } else if !g && !retiring(n, m) && (n == 0 || f.codes.runs(n, allowed)) {
-                count += 1;
+            if member(f, m.peer) || retiring(n, m) || !(n == 0 || f.codes.runs(n, allowed)) {
+                continue;
+            }
+            if !self.gone_row(n, m) {
+                c.all += 1;
+                c.live += 1;
+            } else if self.listed_lately(f, n) {
+                c.all += 1;
+                c.timed = true;
             }
         }
-        (count, count - gone)
+        c
+    }
+
+    /// Whether a directory's listing named machine `n` within
+    /// `evict.after`: a gone machine still counts then.
+    fn listed_lately(&self, f: &Facts<'_>, n: u32) -> bool {
+        f.codes.listed_at(n).is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
+    }
+
+    /// Whether follower `x` answers now: its last answer within two
+    /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
+    /// now").
+    fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
+        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
     }
 
     /// Whether follower `x` answers now and holds the commit index, for a

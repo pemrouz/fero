@@ -101,6 +101,9 @@ pub enum St {
     Listed,
     /// Silent past `evict.after`: gone.
     Gone,
+    /// Gone, and a directory listed it again just before now: it is
+    /// alive behind a cut, or the directory has not noticed yet.
+    GoneListed,
 }
 
 /// Another machine, as the world names it.
@@ -314,14 +317,18 @@ impl W {
             other => panic!("a listing of machines, not {other:?}"),
         };
         // The gone ones are listed at the first tick and never heard from.
-        let gone: Vec<u8> = others.iter().copied().filter(|&l| self.m(l).st == St::Gone).collect();
+        let gone: Vec<u8> =
+            others.iter().copied().filter(|&l| matches!(self.m(l).st, St::Gone | St::GoneListed)).collect();
         if !gone.is_empty() {
             take(&mut t, &list(&gone), T0, &mut mfx);
         }
-        // The rest are listed just before now; those reached, by a link.
-        let rest: Vec<u8> = others.iter().copied().filter(|&l| self.m(l).st != St::Gone).collect();
-        if !rest.is_empty() {
-            take(&mut t, &list(&rest), NOW - 1_000, &mut mfx);
+        // The rest are listed just before now, and the gone ones a
+        // directory still lists; those reached, by a link.
+        let rest: Vec<u8> =
+            others.iter().copied().filter(|&l| !matches!(self.m(l).st, St::Gone | St::GoneListed)).collect();
+        let listed: Vec<u8> = others.iter().copied().filter(|&l| self.m(l).st != St::Gone).collect();
+        if !listed.is_empty() {
+            take(&mut t, &list(&listed), NOW - 1_000, &mut mfx);
         }
         for (link, &l) in (1u32..).zip(&rest) {
             let m = self.m(l);
@@ -348,11 +355,9 @@ impl W {
         codes.said(0, &HASH);
         for &l in &others {
             if let Some(n) = t.server(peer(l)) {
-                if self.m(l).code {
-                    codes.said(n, &HASH);
-                } else {
-                    codes.said(n, &OTHER);
-                }
+                let hash: &[u8] = if self.m(l).code { &HASH } else { &OTHER };
+                let at = if self.m(l).st == St::Gone { T0 } else { NOW - 1_000 };
+                codes.listed(n, hash, at);
             }
         }
         let home = self.home();
@@ -655,7 +660,10 @@ pub fn model(w: &W) -> Got {
     let member = |x: u8| v.contains(&x) || l.contains(&x);
     let hinted = |x: u8| w.gone_hints.contains(&x);
     let linked = |x: u8| matches!(w.m(x).st, St::Up(_));
-    let gone = |x: u8| x != me && (w.m(x).st == St::Gone || (hinted(x) && !linked(x)));
+    let gone = |x: u8| x != me && (matches!(w.m(x).st, St::Gone | St::GoneListed) || (hinted(x) && !linked(x)));
+    // Listed by a directory within `evict.after`: all but the gone ones no
+    // listing named since the first tick.
+    let lately = |x: u8| w.m(x).st != St::Gone;
     let retiring = |x: u8| x != me && w.m(x).says & RETIRING != 0;
     let full = |x: u8| x != me && w.m(x).says & FULL != 0;
     let reached = |x: u8| {
@@ -701,9 +709,13 @@ pub fn model(w: &W) -> Got {
             })
             .min_by_key(|&x| (w.m(x).dialled.map_or(0, |age| NOW - age + 1), rank(x)))
     };
-    let count =
-        u64::try_from(known.iter().filter(|&&x| member(x) || (!gone(x) && !retiring(x) && code(x))).count()).unwrap();
-    let live = count - u64::try_from(known.iter().filter(|&&x| member(x) && gone(x)).count()).unwrap();
+    // The resource's machines: the members, and each other machine not
+    // retiring, able to run the code, and not gone or listed lately.
+    let counted = |x: u8| member(x) || (!retiring(x) && code(x) && (!gone(x) || lately(x)));
+    let count = u64::try_from(known.iter().filter(|&&x| counted(x)).count()).unwrap();
+    let live = u64::try_from(known.iter().filter(|&&x| counted(x) && !gone(x)).count()).unwrap();
+    // A machine counted only by its listing: time alone takes it out.
+    let timed = known.iter().any(|&x| counted(x) && !member(x) && gone(x));
     let busy = w.busy.is_some_and(|b| w.applied < b);
     let mut wait = busy;
     if !busy {
@@ -773,9 +785,15 @@ pub fn model(w: &W) -> Got {
                 return Got::Remove(x);
             }
         }
+        if v.len() <= 2 && timed {
+            wait = true;
+        }
         if v.len() == 2 && live < 3 && count > 2 && !retiring(v[0]) && !retiring(v[1]) && v.contains(&me) {
+            // The voter that is not the leader, only while it answers now.
             let other = if v[0] == me { v[1] } else { v[0] };
-            return Got::Demote(other);
+            if now_answers(other) {
+                return Got::Demote(other);
+            }
         }
         if v.len() <= 3 {
             let placed_learners: Vec<u8> =
@@ -878,11 +896,12 @@ impl Draw {
         let mut machines = BTreeMap::new();
         for &l in &others {
             let age = [0, 50, ANSWER + 100, EVICT / 2][usize::try_from(self.below(4)).unwrap()];
-            let st = match self.below(6) {
+            let st = match self.below(7) {
                 _ if calm => St::Up(age.min(50)),
                 0 => St::Listed,
                 1 => St::Gone,
                 2 => St::Down(age),
+                3 => St::GoneListed,
                 _ => St::Up(age),
             };
             let says = match (st, self.below(8)) {
