@@ -336,6 +336,8 @@ pub struct Journal {
     joins: Option<Sender<Joined>>,
     bell: Arc<OnceLock<Bell>>,
     meter: Arc<OnceLock<Arc<Meter>>>,
+    /// The stream's durable mark, a chain number, as the last flush left it.
+    durable: Arc<AtomicU64>,
     said: Option<Receiver<Said>>,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -359,6 +361,8 @@ impl Journal {
         let (said_tx, said) = mpsc::channel();
         let bell: Arc<OnceLock<Bell>> = Arc::default();
         let gauge: Arc<OnceLock<Arc<Meter>>> = Arc::default();
+        let durable = Arc::new(AtomicU64::new(start.next.max(1) - 1));
+        let d = Arc::clone(&durable);
         let (ask_tx, ask_rx) = mpsc::channel();
         let (made_tx, made_rx) = mpsc::channel();
         let slot = Arc::new(OnceLock::new());
@@ -370,6 +374,7 @@ impl Journal {
             let mut w = Writer::new(files, look, dials, start, (rx, said_tx), ends, (st, w));
             w.bell = b;
             w.meter = g;
+            w.durable = d;
             w.joins = Some(jrx);
             w.run();
         });
@@ -390,6 +395,7 @@ impl Journal {
             joins: Some(jtx),
             bell,
             meter: gauge,
+            durable,
             said: Some(said),
             stop,
             waits,
@@ -461,6 +467,14 @@ impl Journal {
     /// nothing.
     pub fn meter(&self, m: Arc<Meter>) {
         let _ = self.meter.set(m);
+    }
+
+    /// The stream's durable mark, a chain number: every row up to it is
+    /// flushed. Boot's last before the life's first flush. It is what the
+    /// health of a life of several kernel threads says (SHAPES 10.5).
+    #[must_use]
+    pub fn durable(&self) -> u64 {
+        self.durable.load(Ordering::Acquire)
     }
 
     /// What the journal gave since, if anything; never waits.
@@ -559,6 +573,8 @@ struct Writer {
     joined: BTreeMap<u64, (Sender<Said>, Bell)>,
     /// The meter, once it is given (a test's switch).
     meter: Arc<OnceLock<Arc<Meter>>>,
+    /// The stream's mark, for [`Journal::durable`].
+    durable: Arc<AtomicU64>,
     ends: Ends,
     stop: Arc<AtomicBool>,
     waits: Arc<AtomicU64>,
@@ -602,6 +618,7 @@ impl Writer {
             joins: None,
             joined: BTreeMap::new(),
             meter: Arc::default(),
+            durable: Arc::default(),
             ends,
             stop,
             waits,
@@ -876,6 +893,7 @@ impl Writer {
         }
         let (mark, owns) = rule!("journal.2", (self.written, self.written_owns()), off = self.queued_last());
         self.marked = mark;
+        self.durable.store(mark, Ordering::Release);
         self.owed = false;
         let mut marks = Vec::new();
         for (thread, own) in owns {

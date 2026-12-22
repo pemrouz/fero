@@ -228,6 +228,16 @@ impl Bell {
         self.wake();
     }
 
+    /// One item sent that waits for the thread's next pass: counted, with
+    /// no unpark, and counted as woken when every item before it is, since
+    /// none is owed it and it is no late wake (spec/SHELL.md 2.15, as built
+    /// at HT5, pick 3). An item before it whose wake is still to come stays
+    /// unwoken, and its wake, or the lack of it, tells for both.
+    pub fn leave(&self) {
+        let before = self.sent.fetch_add(1, Ordering::Release);
+        let _ = self.woken.compare_exchange(before, before + 1, Ordering::AcqRel, Ordering::Acquire);
+    }
+
     /// How many items were sent, all senders together.
     #[must_use]
     pub fn sent(&self) -> u64 {
@@ -460,6 +470,17 @@ impl<T> Lane<T> {
     pub fn give(&self, item: T) -> Result<(), Gone> {
         self.tx.send(item).map_err(|_| Gone)?;
         self.bell.ring();
+        Ok(())
+    }
+
+    /// Leaves `item` on the kernel thread's queue with no unpark: it takes
+    /// it at its next pass, a tick later at most.
+    ///
+    /// # Errors
+    /// [`Gone`] when the kernel thread hung up.
+    pub fn leave(&self, item: T) -> Result<(), Gone> {
+        self.tx.send(item).map_err(|_| Gone)?;
+        self.bell.leave();
         Ok(())
     }
 
