@@ -514,7 +514,28 @@ fn l2_a_row_goes_at_the_first_seal_past_its_end() {
     assert_eq!(r.reason, Some(Reason::Ttl));
     assert_eq!((r.path.len(), r.value.as_ref()), (0, None), "a whole remove");
     assert_eq!(t.end_at_end("x"), 0, "gone at the log end");
+    // The slot leader's stream notes the expiry at the log end, done with
+    // its version, as every copy's apply notes it.
+    let done = Some(v(r.seq));
+    let mut noted = Vec::new();
+    t.g[0].log_end(&t.c[0], &mut |e| match e {
+        kernel::EndItem::Mark { stream: 0, mark, .. } => noted.push((mark, None)),
+        kernel::EndItem::Kept { stream: 0, number, code, version, .. } => noted.push((number, Some((code, version)))),
+        _ => {}
+    });
+    assert_eq!(noted, [(r.seq, None), (r.seq, Some((0, done)))], "noted at the log end");
     t.apply_all();
+    for i in 0..2 {
+        let mut noted = Vec::new();
+        t.g[i].table(&mut |e| match e {
+            kernel::TableItem::Mark { stream: 0, mark, .. } => noted.push((mark, None)),
+            kernel::TableItem::Kept { stream: 0, number, code, version, .. } => {
+                noted.push((number, Some((code, version))))
+            }
+            _ => {}
+        });
+        assert_eq!(noted, [(r.seq, None), (r.seq, Some((0, done)))], "copy {i}'s, applied");
+    }
     assert_eq!(t.rows(0), t.rows(1), "the leader's rows and the follower's");
     assert_eq!(t.value(0, "x"), None);
     assert_eq!(t.value(0, "y"), Some(enc(&Value::Int(2))));
