@@ -233,22 +233,26 @@ pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
     if leader == 0 || leader == me {
         return true;
     }
-    let Some(m) = row(machines, leader) else { return true };
-    if m.says & DRAINED != 0 || m.link.is_none() || m.gone {
+    let Some(lm) = row(machines, leader) else { return true };
+    if lm.says & DRAINED != 0 || lm.link.is_none() || lm.gone {
         return true;
     }
     // `clean-stop.7`: a draining follower stays while its leader may still
     // need it to commit, unless the voters other than it that neither say
     // draining nor are gone are a majority without it (the clean-stop
     // model's `keepmajority`). It waits on any leader, heard draining or
-    // not, since pings lag. Off, it goes at once.
+    // not, since pings lag. Off, it goes at once. The leader's row, found
+    // above, is read again for its own place in the count.
     rule!(
         "clean-stop.7",
         {
             let stay = voters
                 .iter()
                 .filter(|&&v| v != me)
-                .filter(|&&v| row(machines, v).is_some_and(|m| !m.gone && m.says & DRAINING == 0))
+                .filter(|&&v| {
+                    let m = if v == leader { Some(lm) } else { row(machines, v) };
+                    m.is_some_and(|m| !m.gone && m.says & DRAINING == 0)
+                })
                 .fold(0u64, |n, _| n + 1);
             stay * 2 > len64(voters)
         },
