@@ -1,6 +1,5 @@
 //! Groups that share a fixed number of kernel threads, on real queues,
-//! sockets and dirs (spec/SHARED.md section 5, rows R1 to R6; an
-//! experiment).
+//! sockets and dirs (spec/SHARED.md sections 5 and 7, rows R1 to R9).
 //!
 //! `every_row_of_a_thread_a_group_*` runs HT4's rows (`common/grows.rs`)
 //! with two resources beside `orders`, so each thread holds groups of
@@ -665,11 +664,12 @@ fn metered(p: &mut Proc, threads: usize) -> [u64; 2] {
     })
 }
 
-/// R6: `bare`'s switches, its seats, its meter and what it refuses.
+/// R6: `bare`'s switches, its seats, its meter and what it refuses; and
+/// shared threads when `FERO_BARE_THREADS` is unset (pick 32).
 #[test]
 fn bare_shares_as_many_threads_as_it_is_told() {
     for (threads, cores, why) in
-        [("group", "2", "for FERO_BARE_THREADS=shared"), ("shared", "1", "2 or more"), ("shared", "x", "2 or more")]
+        [("group", "2", "for shared threads"), ("shared", "1", "2 or more"), ("shared", "x", "2 or more")]
     {
         let (hosts, dir) = (ports(1), Scratch::new());
         let mut p = Proc::start(dir.path(), &hosts, 0, &[("FERO_BARE_THREADS", threads), ("FERO_BARE_CORES", cores)]);
@@ -677,12 +677,7 @@ fn bare_shares_as_many_threads_as_it_is_told() {
         assert!(until(|| p.errs().iter().any(|l| l.contains(why))), "{:?}", p.errs());
     }
     let (hosts, dir) = (ports(1), Scratch::new());
-    let env = [
-        ("FERO_BARE_THREADS", "shared"),
-        ("FERO_BARE_CORES", "3"),
-        ("FERO_BARE_MORE", "stock,users"),
-        ("FERO_BARE_METER", "1"),
-    ];
+    let env = [("FERO_BARE_CORES", "3"), ("FERO_BARE_MORE", "stock,users"), ("FERO_BARE_METER", "1")];
     let mut p = Proc::start(dir.path(), &hosts, 0, &env);
     assert!(until(|| p.up()), "up");
     // Three threads made by the first two opens; the rest go to the least
