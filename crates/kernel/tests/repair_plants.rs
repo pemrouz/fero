@@ -18,9 +18,13 @@
 //!    committed entry at boot's cut stands, or votes, for a leader without
 //!    it);
 //! 2. an answer kept whatever its term: `an_answer_of_another_term_is_dropped`,
-//!    `a_late_answer_of_an_old_history_is_not_kept`, `each_reason_is_counted`;
-//!    the drawn world never brings an answer of another term, which needs
-//!    the same index to go bad twice across a replacement;
+//!    `a_late_answer_of_an_old_history_is_not_kept`, `each_reason_is_counted`,
+//!    and the world's scripted
+//!    `an_old_leaders_late_answer_after_a_replacement_is_dropped` (two
+//!    histories mixed); the drawn world never brings an answer of another
+//!    term, which needs the same index to go bad twice across a
+//!    replacement;
+
 //! 3. a marked leader that never hands over: four hand-over rows,
 //!    `each_reason_is_counted`, and the drawn
 //!    `every_drawn_run_ends_repaired_but_at_the_edge` (a leader's own new

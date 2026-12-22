@@ -84,6 +84,10 @@ pub const ROWS: &[(&str, Row)] = &[
         "an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut",
         an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut,
     ),
+    (
+        "an_old_leaders_late_answer_after_a_replacement_is_dropped",
+        an_old_leaders_late_answer_after_a_replacement_is_dropped,
+    ),
 ];
 
 /// A copy booted at `T0` with what boot found, its marks' write flushed,
@@ -673,5 +677,16 @@ fn an_unsure_copy_does_not_stand_after_a_heartbeat_below_its_cut() -> Result<(),
     if let Some((p, why)) = &w.broke {
         return Err(format!("{p:?}: {why}"));
     }
+    hold(w.reach.calm == 1, "the calm part did not end repaired")
+}
+
+/// The world's scripted answer of another term: dropped, and the learner
+/// repaired from the new leader's batch.
+fn an_old_leaders_late_answer_after_a_replacement_is_dropped() -> Result<(), String> {
+    let w = world::a_late_answer_after_a_replacement();
+    if let Some((p, why)) = &w.broke {
+        return Err(format!("{p:?}: {why}"));
+    }
+    same("answers dropped for their term", w.reach.term, 1)?;
     hold(w.reach.calm == 1, "the calm part did not end repaired")
 }

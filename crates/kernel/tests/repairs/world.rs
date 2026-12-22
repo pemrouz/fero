@@ -240,6 +240,16 @@ impl World {
         w
     }
 
+    /// A world of three voters and the learner, for a scripted row.
+    fn four(seed: u64) -> World {
+        let mut w = World::new(seed);
+        w.learner = true;
+        w.shorts = false;
+        w.copies.clear();
+        w.fill();
+        w
+    }
+
     fn new(seed: u64) -> World {
         let mut w = World {
             seed,
@@ -260,13 +270,19 @@ impl World {
             trail: Vec::new(),
         };
         w.learner = w.below(3) == 0;
-        let n = if w.learner { 4 } else { 3 };
-        let first = Entry { term: 1, id: 1, bad: false };
         w.batches.insert(batch(1, 1), (1, 1));
+        w.fill();
+        w
+    }
+
+    /// The copies, each holding the first entry, committed.
+    fn fill(&mut self) {
+        let n = if self.learner { 4 } else { 3 };
+        let first = Entry { term: 1, id: 1, bad: false };
         for id in 1..=n {
             let mut repair = Repair::new(id, Opts { again_ms: E, by_term: true });
-            repair.copies(&VOTERS, w.learners());
-            w.copies.push(Copy {
+            repair.copies(&VOTERS, self.learners());
+            self.copies.push(Copy {
                 id,
                 up: true,
                 term: 1,
@@ -290,7 +306,6 @@ impl World {
                 matches: [1; 3],
             });
         }
-        w
     }
 
     fn learners(&self) -> &'static [u64] {
@@ -1178,6 +1193,67 @@ pub fn unsure_after_a_heartbeat_below_its_cut() -> World {
     w.note(format!("3 unsure after the heartbeat: {}", w.cc(3).repair.unsure()));
     w.crash(1);
     w.elect(3, false);
+    w.check();
+    if w.broke.is_none() {
+        w.calm();
+    }
+    w
+}
+
+/// The flushed batch at `index` goes bad on `id`, in its log as on its
+/// disk, and `id` reads it.
+fn spoil(w: &mut World, id: u64, index: u64) {
+    let c = w.c(id);
+    c.disk[slot(index)].bad = true;
+    c.log[slot(index)].bad = true;
+    let term = c.disk[slot(index)].term;
+    w.note(format!("{index}:{term} goes bad on {id}"));
+    w.found(id, index, term);
+}
+
+/// Takes from the bag the messages to `to` and gives them to it.
+fn hand_to(w: &mut World, to: u64) {
+    let mine: Vec<Vec<u8>> = w.bag.iter().filter(|(t, _)| *t == to).map(|(_, b)| b.clone()).collect();
+    w.bag.retain(|(t, _)| *t != to);
+    for bytes in mine {
+        w.take(to, &read(&bytes));
+    }
+}
+
+/// An answer of another term (HEAL 2.12 item 2), which the drawn runs do
+/// not bring: copy 2 leads at term 2 and its new batch, index 2, reaches
+/// the learner only; it goes bad there, the learner asks, and copy 2's
+/// answer for (2, 2) stays in flight. Copy 3 leads at term 3 with copy 1's
+/// vote, and its own new batch at index 2 replaces the learner's; that one
+/// goes bad on the learner too, which marks (2, 3). Then copy 2's old
+/// answer comes. A peer answers before its commit covers the entry here
+/// (`by_term`): with it off no peer answers for an entry a later leader
+/// can replace. Gives the world after the answer, the learner's repair and
+/// a calm part.
+pub fn a_late_answer_after_a_replacement() -> World {
+    let mut w = World::four(9);
+    w.elect(2, false);
+    w.sync(2, LEARNER);
+    w.flush(2);
+    w.flush(LEARNER);
+    spoil(&mut w, LEARNER, 2);
+    hand_to(&mut w, 2);
+    let at = w.bag.iter().position(|(to, _)| *to == LEARNER).expect("2 answers the learner");
+    let (_, late) = w.bag.remove(at);
+    hand_to(&mut w, 1);
+    hand_to(&mut w, 3);
+    w.elect(3, false);
+    assert_eq!(w.leader(), Some(3), "3 leads at 3 with 1's vote");
+    w.flush(3);
+    w.sync(3, LEARNER);
+    w.flush(LEARNER);
+    w.check();
+    spoil(&mut w, LEARNER, 2);
+    let marks: Vec<Mark> = w.cc(LEARNER).repair.marks().collect();
+    assert_eq!(marks, [Mark { index: 2, term: 3 }], "the learner marks the new batch");
+    w.note(format!("2's answer for 2:2 comes to {LEARNER}"));
+    w.take(LEARNER, &read(&late));
+    w.flush(LEARNER);
     w.check();
     if w.broke.is_none() {
         w.calm();
