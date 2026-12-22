@@ -42,6 +42,15 @@ The forms come in slice 1a, a few at a time, in the order of the kernel's
 | `src/boot.rs` | 6.2, 11.4 | the boot record (since slice 1b's H2; spec/SHELL.md 2.4, as built at H2): 6.2's header (file kind 1, version 1), then the project (`text`), the retired folder's epoch (0 for none), the end, a bound in that folder (`u64`), and the peer id, with a CRC over those four fields; the whole file's read refuses bytes after the record. Its reasons are `boot::Bad`. Golden files `boot-*` and `bad-boot-*`, read by `tests/boot.rs`, their checksums worked out apart from this crate |
 | `src/hand.rs` | 10.2 | a hand-in, what one turn of one ask's app code hands down: the group (18 bytes; all zero is group "none", a root call's end), the ask it answers, how the turn ended (0 goes on, 1 ended with its return value, 2 refused with its code and its reason), a count that is always there, then each change as its number in the run and one write of an ask; `put_hand_in` and `put_number` write it, with `ask::put_ask_write` for each write; the read is strict and in place and takes one legal form (`BadHand` for an outcome past 2, a refusal code of 0 or one SHAPES 11.7 does not name, a change after a code other than `threw`, a number of 0 or not above the one before it, and group "none" with outcome 0 or with a change; `BadMark` for a marked write; `BadKind` for a bare mark; `Trailing` for a byte after the last change, where the bytes hold one hand-in); once read, its changes are walked by their structure, with no room for keys |
 | `src/parts.rs` | 7.1 to 7.6 | a frame from a peer read into its parts (since slice 1b's H5; spec/SHELL.md 2.7, as built at H5), what a server's link thread hands the kernel: `read` takes the frame under the cap its caller gives, its version, then each message by its verb's strict reader, and gives each one's verb, flags and where its legal body lies, in the frame or in the parts' own buffer, and an `ASK`'s kind and stream; from any peer `PING`, `ASK`, `SUB` and `END`, from a member also `ANSWER` and the five Raft verbs, and never `HELLO`, `SNAP` or `DELTA` (`BadVerb`); the caller's `Limits` give the version, the frame's cap, each `APPEND` batch's cap (`TooBig`), the Raft bound (`links.7`) and whether an `ASK` in a form with one meaning is written again (`links.5`). A batch's checksum and the link's own state are left to the caller. `tests/parts.rs` |
+| `src/rows.rs` | 6.3, 6.7, 7.4 | slice 2's journal rows (step GW's first half): a repair (kind 4), an install (kind 5) and an entry of type 2, a member change; `Reader::any_journal_row` reads a row of any kind as strictly as slice 1's reader, which is left as it was and still refuses them |
+| `src/raft_heal.rs` | 7.4 | slice 2's Raft verbs, `SNAPSHOT`, `QUIET`, `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`, each with the group's incarnation after the group; and the two new bits on slice 1's verbs, `APPENDED`'s bit 5 and `TIMEOUT-NOW`'s bit 0, read by `read_said`, which reads slice 1's bytes as `raft::read` does. Apart from `raft::Raft`, which the kernel matches in full |
+| `src/link_heal.rs` | 7.3 | slice 2's link verbs: the soft directory's `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT` |
+| `src/system.rs` | 7.5, 8, 11.11 | slice 2's system records (a record of kind 4, codes 1 to 6 and 128 to 132; codes a reader may skip given back whole; a newer writer's tail kept), one record read alone; and the `ASK` of kind 6 that carries a group record to the home group |
+| `src/snapshot.rs` | 6.8, 9 | a local snapshot's file (file kind 4): its head and the head's checksum, the digest, the rows and L2's five tables in blocks cut at 64 KiB by one rule |
+| `src/groupseg.rs` | 6.9 | a group segment (file kind 5): a group's own rows, with an index by entry that their replay must give |
+| `src/ids.rs` | 6.10, 6.12 | the resource id file (file kind 6) and the store's id object (file kind 9) |
+| `src/marks.rs` | 6.11 | a group copy's bad marks (file kind 7) and its unsure mark (file kind 8), which a failing checksum does not refuse |
+| `tests/golden_heal.rs` | 6 to 9 | the golden files of slice 2's shapes, `heal-*` and `bad-heal-*` (below) |
 
 Tags 9 and 10 (an array and bytes) came in step A3, ahead of the
 design's B11, because the edits' laws need values that hold them. Step A4
@@ -472,6 +481,28 @@ learns true pairs.
 The slot's two files carry the page's check values (SHAPES 2). The
 simulator's world takes its slot from the same hash, and
 `crates/sim/tests/slot.rs` checks the two agree.
+
+## Slice 2's shapes
+
+Step GW's first half (spec/HEAL.md 6) built the shapes of slice 2 that
+slice 1 never writes or sends: new rows, verbs, records and files. Each
+lives in a module of its own, beside slice 1's, and no reader or writer
+of slice 1's changed, so no byte slice 1 sends or writes moved. The
+shapes that would move them (the incarnation in slice 1's Raft verbs,
+`HELLO`'s new fields, the boot record's peer id, `ANSWER`'s field 13,
+and slice 1's readers taking the new rows, verbs, bits and records) wait
+for the second half.
+
+Their golden files are `golden/heal-*.txt` and `golden/bad-heal-*.txt`,
+read by `tests/golden_heal.rs`: 80 good and 184 bad. They are made by
+hand, as the others are, by a script outside the repo that shares no
+code with this crate. A meaning line's `form` is one that the readers of
+slice 1's files already leave alone (`journal-row`, `raft`, `journal`),
+and its second field, `shape`, names the new shape the test reads the
+bytes as. So `tests/golden.rs`, the plain codec and the client's codec
+pass over them until they learn the shapes. The test also changes each
+good file at random, 2,000 times: each change is refused by name, with
+the reader where it was, or read and written back as the same bytes.
 
 ## Rules the crate keeps
 
