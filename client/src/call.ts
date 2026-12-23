@@ -18,7 +18,8 @@ import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './session.ts'
 import { FeroError, NEVER_LEFT, codeName, refused } from './error.ts'
-import { type Tally, pastCap } from './write.ts'
+import { pastCap } from './size.ts'
+import { type Tally } from './write.ts'
 
 /** A call's deadline, from when it was made (pick 8; E15). */
 export const CALL_MS = 10_000

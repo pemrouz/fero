@@ -14,7 +14,8 @@
 import { rule } from './rule.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Handle, optsOf } from './write.ts'
+import { type Handle } from './handle.ts'
+import { optsOf } from './write.ts'
 import { isLens } from './lens.ts'
 
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */

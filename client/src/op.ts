@@ -22,7 +22,7 @@
 import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
-import { INHERITED } from './write.ts'
+import { INHERITED } from './key.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'

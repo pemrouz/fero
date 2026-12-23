@@ -8,7 +8,7 @@ import { putHello, putPing } from '../src/codec/link.ts'
 import { putAsk } from '../src/codec/ask.ts'
 import { putEnd } from '../src/codec/flow.ts'
 import { type Answer } from '../src/codec/answer.ts'
-import { type Handle } from '../src/write.ts'
+import { type Handle } from '../src/handle.ts'
 import { type Got, PROJECT, Script, answerBytes, frameOf, frameRaw, keyIn, opened, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */

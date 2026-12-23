@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT, FeroError } from '../src/error.ts'
-import { type Ack } from '../src/write.ts'
+import { type Ack } from '../src/handle.ts'
 import { TRIES } from '../src/setfn.ts'
 import { op } from '../src/index.ts'
 import { ONE_READ, WHOLE } from '../src/codec/flow.ts'

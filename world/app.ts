@@ -42,7 +42,7 @@
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
-import { type Ack } from '../client/src/write.ts'
+import { type Ack } from '../client/src/handle.ts'
 import { type Writer } from '../client/src/codec/num.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putText } from '../client/src/codec/text.ts'

@@ -11,7 +11,7 @@
 // so the deriver does not listen (pick 5, amended before R4b).
 import { currentMain } from '../main.ts'
 import { serverName } from '../open.ts'
-import { GROUPS } from '../../client/src/write.ts'
+import { GROUPS } from '../../client/src/key.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Entry, type Runner, options, start } from './derive.ts'
 import { localOf } from './local.ts'

@@ -2,7 +2,7 @@
 // its 6.3): a store behind the client's scripted server that answers each `#groups` write and
 // keeps a local copy that stands as of the last take, as call 6's reads do.
 import { Script, opened, settle, settled } from '../../../client/test/script.ts'
-import { GROUPS } from '../../../client/src/write.ts'
+import { GROUPS } from '../../../client/src/key.ts'
 import { type Opened } from '../../../client/src/index.ts'
 import { type Parts } from '../../../client/src/codec/version.ts'
 import { type GroupRow, type Local, type MarkAt } from '../marks.ts'

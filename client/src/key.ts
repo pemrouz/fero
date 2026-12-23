@@ -1,0 +1,111 @@
+// A write's key at issue (client DESIGN 2.3): how many of its steps are its row, a step's one form,
+// and the checks that refuse a bad key with nothing sent.
+//
+// A user resource is held at depth 1: a key's first step is its row and its partition, the rest
+// its field path. `#groups`, which only a server's own asks write, is held at depth 2. A number
+// step becomes its text in every form, so an assignment, `lens.set(v)` and `f.set(path, v)` make
+// one record (`write-surface.1`).
+import { rule } from './rule.ts'
+import { type ChangeType, type Step } from './codec/change.ts'
+import { DEPTH_MAX } from './codec/value.ts'
+import { FeroError, refused } from './error.ts'
+
+/** `Object.prototype`'s own names, as `wire`'s INHERITED lists them: a key the fold cannot take. */
+// 'constructor' is not first: the clock lint reads a quoted 'constructor' just after [ as an index.
+export const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
+  '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
+
+/** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
+export const GROUPS = '#groups'
+
+/**
+ * The names held at depth 2 besides `#groups`, a room's partition each row's first step
+ * (spec/SURFACE.md 5.9, the client's room forms, item 3). No step builds a user resource's depth
+ * yet, so only tests fill it; the package's entry does not export it.
+ */
+export const DEEP = new Set<string>()
+
+/** How many steps of a key are its row: 2 for `#groups` and the names in `DEEP`, 1 for every other resource. */
+export const depthOf = (resource: string): number => (resource === GROUPS || DEEP.has(resource) ? 2 : 1)
+
+/** A step as app code gave it, made a key's step: a number becomes its text (`write-surface.1`). */
+export const stepOf = (s: unknown): unknown =>
+  // Off, a number step stays a number.
+  typeof s === 'number' ? rule<unknown>('write-surface.1', () => String(s), s) : s
+
+/** The hint of every other way to write a whole room (`write-surface.5`; 7.3 item 21, the owner's to reword). */
+export const ROOM_WAY = 'Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole.'
+
+/** How deep a value nests: objects and arrays one inside another. Stops counting past the limit. */
+const nestOf = (v: unknown, around = 0): number => {
+  if (v === null || typeof v !== 'object' || around > DEPTH_MAX) return around
+  let most = around + 1
+  const items = Array.isArray(v) ? v : Object.getPrototypeOf(v) === Object.prototype || Object.getPrototypeOf(v) === null ? Object.values(v as object) : []
+  for (const x of items) most = Math.max(most, nestOf(x, around + 1))
+  return most
+}
+
+/** What a write asks: its type and value, as a verb or an assignment gave them. */
+export interface WriteAsk { type: ChangeType, value: unknown }
+
+/** A write's key: its row key and field path. */
+export interface Key { rows: Step[], path: Step[], text: string[] }
+
+/** A step as text, as String gives it; one String cannot read (an object with no prototype) by its type. */
+export const textOf = (s: unknown): string => {
+  try {
+    return String(s)
+  } catch {
+    return `(${typeof s})`
+  }
+}
+
+/**
+ * A write at the root (`write-surface.5`, its root half; spec/SURFACE.md 5.10 pick 2): `bad-path`,
+ * its hint naming the ways. Off, the plain hint of `bad-path`.
+ */
+export const rootWrite = (resource: string): FeroError =>
+  rule('write-surface.5', () => refused('bad-path', resource, {
+    detail: 'a write at the root',
+    hint: 'Write each row, or each room, on its own; to empty the whole resource, use fero.drop(name), which is not built yet.',
+  }), refused('bad-path', resource, { detail: 'a write at the root' }))
+
+/**
+ * A write's key from its steps, and the checks at issue (`write-surface.3`): the root is
+ * `bad-path`; an empty step, a step that is not text after `stepOf`, or one of Object.prototype's
+ * names is `invalid-key`, and so is a number step at or past 2^53 as the app gave it (V5-61); a field write
+ * whose path and value nest past 60 is `unencodable`.
+ */
+export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: WriteAsk): Key | FeroError => {
+  const depth = depthOf(resource)
+  const made = steps.map(stepOf)
+  // A step's text for a refusal: an object with no text form names its type, so nothing throws here.
+  const text = made.map(textOf)
+  // Off, nothing is checked at issue but what the codec refuses.
+  const fault = rule('write-surface.3', () => {
+    if (made.length === 0) return rootWrite(resource)
+    if (made.length < depth) {
+      const plain = refused('bad-path', resource, { key: text, detail: `a key of ${made.length} step, where a row of ${resource} takes ${depth}` })
+      // A room's key, one step on a resource held at depth 2: its hint names the way to write a
+      // room (`write-surface.5`, its room half; room.ts). Off, the plain bad-path, with no hint.
+      return rule('write-surface.5', () => (made.length === 1 && depth === 2
+        ? refused('bad-path', resource, { key: text, detail: 'a write of a whole room by a way other than room.set or room.remove', hint: ROOM_WAY })
+        : plain), plain)
+    }
+    // A number step at or past 2^53, as the app gave it: two such numbers can be one number, so the step could
+    // name another field or row on the server than the app meant (SHAPES 5.1). A text step of the same digits is the app's own word.
+    if (steps.some((s) => typeof s === 'number' && Math.abs(s) >= 2 ** 53)) {
+      return refused('invalid-key', resource, { key: text, detail: 'a number step at or past 2^53' })
+    }
+    for (const s of made) {
+      if (typeof s !== 'string' && typeof s !== 'number') return refused('invalid-key', resource, { key: text, detail: `a step of ${typeof s}` })
+      if (s === '' || (typeof s === 'string' && INHERITED.has(s))) return refused('invalid-key', resource, { key: text, detail: s === '' ? 'an empty step' : `the step ${s}` })
+    }
+    if (ask.type !== 'remove' && made.length - depth + nestOf(ask.value) > DEPTH_MAX) {
+      return refused('unencodable', resource, { key: text, detail: 'a field write nested past 60' })
+    }
+    return null
+  }, null)
+  if (fault !== null) return fault
+  return { rows: made.slice(0, depth) as Step[], path: made.slice(depth) as Step[], text }
+}

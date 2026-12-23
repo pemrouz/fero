@@ -25,7 +25,9 @@ import { type AskBody, type AskWrite, type Guard, type Op, encodeAskItems } from
 import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key, TTL_MORE, changeBytes, durationOf, guardOf, keyAtIssue, pastCap, pastRoom } from './write.ts'
+import { type Key, keyAtIssue } from './key.ts'
+import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
+import { durationOf, guardOf } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
 import { isLens } from './lens.ts'
 

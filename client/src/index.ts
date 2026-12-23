@@ -21,7 +21,9 @@ import { rule } from './rule.ts'
 import { type Client, type OpenEvent, type Resource } from './client.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, depthOf, ended, pastCap } from './write.ts'
+import { type Ack, type Handle, ended } from './handle.ts'
+import { depthOf } from './key.ts'
+import { pastCap } from './size.ts'
 
 /** A server's options: on a client's open, each is refused `config` (`open.1`'s half). */
 const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape'])
@@ -168,5 +170,5 @@ const handleOf = (c: Client, res: Resource): Opened => {
 
 export { Client } from './client.ts'
 export { FeroError } from './error.ts'
-export { Ack } from './write.ts'
+export { Ack } from './handle.ts'
 export { op, type Op } from './op.ts'
