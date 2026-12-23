@@ -2,7 +2,7 @@
 //! side of a reopen's restore, against the kernel's own input, the kernel
 //! unchanged.
 //!
-//! Node under `Inside` runs over this crate's journal thread: each step's
+//! Node runs over this crate's journal thread: each step's
 //! rows go to the journal, and each mark comes back as `Durable`. A dir
 //! that had a life before holds that life's rows, of another resource.
 //! The resource closed and opened again asks a restore

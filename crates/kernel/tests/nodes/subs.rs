@@ -84,7 +84,7 @@ impl T {
     /// `NAME`, its rows written and marked durable, closed and opened
     /// again in this life, as resource 2: its copies wait for the restore
     /// the open asked of the journal, so neither group's fold is loaded
-    /// (spec/SHELL.md 2.6). Under `Inside` this is how a group's fold is
+    /// (spec/SHELL.md 2.6). This is the one way a group's fold is
     /// not loaded: an open with no restore holds both groups, applied at
     /// 0, in its step.
     fn reopen(&mut self) {
@@ -219,7 +219,7 @@ impl T {
 }
 
 /// N17 (`subscribe.4`'s Node half): a client's `SUB` before the group has
-/// applied what was committed at the open ends `retry` (under `Inside`, a
+/// applied what was committed at the open ends `retry` (a
 /// reopen's before its restore); then a picture, then each batch as a
 /// `DELTA` whose shared records sit in place under the frame's checksum,
 /// beside Node's own answer in one frame; an `END` stops them; a resource
@@ -547,7 +547,7 @@ fn n_flow_loaded_comes_after_its_apply_with_each_slot_s_sequence() {
     t.done();
 }
 
-/// Under `Inside` a group's fold is not loaded only while a reopen's
+/// A group's fold is not loaded only while a reopen's
 /// restore runs: a `SUB` then ends `retry`. At the restore's last piece
 /// each copy commits what the journal held and applies it, and its fold
 /// is loaded: group 0's with its row, and group 1's, with nothing
@@ -762,7 +762,7 @@ fn n_flow_a_take_gives_local_items_after_notices_and_before_an_open() {
 /// no notice.
 #[test]
 fn n_flow_a_local_item_alone_wakes_the_main_thread() {
-    // Under `Inside`, a fold not loaded is a reopen's, before its restore.
+    // A fold not loaded is a reopen's, before its restore.
     let mut t = T::reopened();
     t.call3(&reader(3, &[]));
     assert!(t.out.wake, "a kind 11 item waits");

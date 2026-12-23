@@ -90,8 +90,7 @@ export interface FaultAt { readonly config: ConfigName, readonly seed: number, r
 /**
  * Makes the fault seed in this tree and holds 2.5's test (see the head of this file). With `off`,
  * that rule is switched off in the run, as a plant. `at` is the fault seed's, unless a test names
- * another (under `Inside`, spec/SHELL.md 5.1, the first batch a restore on its server applies goes
- * bad).
+ * another (on `disk`, the first batch a restore on its server applies goes bad).
  */
 export const faultSeed = async (module: WasmModule, off: string | null, at: FaultAt = FAULT): Promise<FaultCheck> => {
   const env = off === null ? {} : { RULE_OFF: off }

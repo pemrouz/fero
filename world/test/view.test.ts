@@ -126,9 +126,9 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   else assert.ok(sum.hands > 0 && sum.parts > 0, `hand-offs and frames taken in part: ${JSON.stringify(sum)}`)
 })
 
-// Under `Inside` (spec/SHELL.md 5.1), on `disk`: no tape holds a Raft fact, so the appended, commit
+// No tape holds a Raft fact, so the appended, commit
 // and apply hops come from the replay's sent view, and the check holds the same.
-for (const threads of THREADS) test(`TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
+for (const threads of THREADS) test(`TEST-08 on disk: every write answered done on seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)
   let done = 0, appended = 0, commits = 0

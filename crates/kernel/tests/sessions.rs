@@ -1,6 +1,6 @@
 //! N-sessions (server/DESIGN.md 2.12): `#sessions`' leader half in Node,
-//! with no world, on a Node of a cluster of three that drives its own Raft
-//! (`Inside`), its peers' messages written by the harness of
+//! with no world, on a Node of a cluster of three that drives its own
+//! Raft, its peers' messages written by the harness of
 //! `tests/common/inside.rs`, as `tests/node.rs` does.
 //!
 //! - A lease row's table entry comes from an applied update. No lapse

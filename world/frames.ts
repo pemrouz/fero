@@ -14,7 +14,7 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
 
 /**
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
- * own Raft verbs (under `Inside`, spec/SHELL.md 5.1), which the client's reader does not read,
+ * own Raft verbs, which the client's reader does not read,
  * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
  * kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
  * each a term and a type, and its context if it has one, since its length counts the batches. A

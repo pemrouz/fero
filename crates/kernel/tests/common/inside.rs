@@ -1,4 +1,4 @@
-//! The harness of the kernel's Node tests under `Inside` (spec/SHELL.md
+//! The peers of the kernel's Node tests, played by hand (spec/SHELL.md
 //! 5.1): Node drives its own Raft, and a row moves a copy only by its
 //! peers' messages, written by hand as the raft-door table writes them,
 //! and by the durable mark.

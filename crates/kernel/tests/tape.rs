@@ -17,7 +17,7 @@
 //!   that input, whole; among them a restore's piece that applies a batch
 //!   whose checksum is wrong (`batch-checksum.1`).
 //!
-//! Node runs `Inside`, in a cluster of three: a row that needs a copy to
+//! Node runs in a cluster of three: a row that needs a copy to
 //! lead moves it by its peers' messages, written by the harness of
 //! `tests/common/inside.rs`.
 //!
@@ -663,7 +663,7 @@ fn rp4_input_recorder_6_off_bites() {
 
 /// A row of S3's review: the digest of steps that send a frame, hand out
 /// a batch and fill a take's buffer, against this file's own hash; the
-/// seven inputs above have none of the three. Under `Inside` a batch
+/// seven inputs above have none of the three. A batch
 /// sealed takes its place in its step: it goes out as its entry row, which
 /// the digest folds, and no proposal is left at the step's end.
 #[test]
@@ -722,7 +722,7 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
 
 /// A row of S5c's review: the digest of a step that asks a fresh point's
 /// read indexes (server/DESIGN.md 2.13), against this file's own hash.
-/// Under `Inside` each goes into its copy in its step, so none is left at
+/// Each goes into its copy in its step, so none is left at
 /// the step's end: the copy that leads group 0 sends its heartbeat, and
 /// group 1's follower its read index to the leader known, each a frame the
 /// digest folds.

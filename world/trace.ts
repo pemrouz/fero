@@ -35,7 +35,7 @@ const DIGEST_EVERY = 1024n
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
- * A sent view's records (`sim::replay::replay_sent`). Under `Inside` (spec/SHELL.md 5.1) no tape
+ * A sent view's records (`sim::replay::replay_sent`). No tape
  * holds a Raft fact: the replay gives what the copies did instead, each its fact's name: a leader's
  * own entry (`Appended`), a commit index risen, an entry with a batch applied.
  */

@@ -126,14 +126,13 @@ pub enum NodeIn<'a> {
         /// The wall clock, in milliseconds since 1970.
         wall_ms: u64,
     },
-    /// Tape 4: the durable mark, under `Inside` (spec/SHELL.md 2.6): the
+    /// Tape 4: the durable mark (spec/SHELL.md 2.6): the
     /// last chain number of the rows Node handed out that a flush covers.
     Durable {
         /// The chain number.
         chain: u64,
     },
-    /// Tape 21, form 4: a read-back's answer, under `Inside`
-    /// (spec/SHELL.md 2.6): a group's entries from `first` on, each with
+    /// Tape 21, form 4: a read-back's answer (spec/SHELL.md 2.6): a group's entries from `first` on, each with
     /// its bytes and its row's chain number; of the first, only its term is
     /// kept.
     Back {
@@ -146,8 +145,7 @@ pub enum NodeIn<'a> {
         /// Each entry's row, by its chain number, strictly rising.
         chains: &'a [u64],
     },
-    /// Tape 6: one piece of a reopen's restore, under `Inside`
-    /// (spec/SHELL.md 2.6): every row of the journal from chain number
+    /// Tape 6: one piece of a reopen's restore (spec/SHELL.md 2.6): every row of the journal from chain number
     /// `first` to `last`, as the journal holds them; `end` on the
     /// restore's last piece.
     Boot {
@@ -302,14 +300,14 @@ pub struct NodeOut {
     pub line: u64,
     /// Whether the main thread is given a turn.
     pub wake: bool,
-    /// Under `Inside`, the rows for the journal, in chain number order
+    /// The rows for the journal, in chain number order
     /// (spec/SHELL.md 2.6).
     pub rows: Vec<Row>,
-    /// Under `Inside`, whether a row of this step needs a flush.
+    /// Whether a row of this step needs a flush.
     pub flush: bool,
-    /// Under `Inside`, the read-backs asked of the journal.
+    /// The read-backs asked of the journal.
     pub backs: Vec<Back>,
-    /// Under `Inside`, the restores asked of the journal, one a reopen of
+    /// The restores asked of the journal, one a reopen of
     /// a resource whose copies handed out a row in this life
     /// (spec/SHELL.md 2.6).
     pub restores: Vec<Restore>,
@@ -653,7 +651,7 @@ impl Node {
         }
         let mut links = Links::default();
         let dials = o.consensus;
-        links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
+        links.know(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
         let drive = Some(Drive::new(
             dials,
             cluster.iter().map(|s| s.peer).collect(),

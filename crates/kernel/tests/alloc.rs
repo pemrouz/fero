@@ -735,7 +735,7 @@ mod room {
     }
 
     /// CP1 with whole batches through Raft (spec/SHELL.md 2.6): three
-    /// `Inside` Nodes in a ring, every frame carried at once and every
+    /// Nodes in a ring, every frame carried at once and every
     /// flush landing at once. The leader of the known keys' group takes
     /// `PER` steady writes a step from a client link, as the group's
     /// steady test draws them, each an ask of its own in one frame; the

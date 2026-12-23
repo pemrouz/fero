@@ -6,7 +6,7 @@
 //! below it (`writer-time.3`), and at a gain's fold. Until then it stays
 //! where a new copy starts it, at 0.
 //!
-//! Under `Inside`, the clock a leader stamps is its writer time from the
+//! The clock a leader stamps is its writer time from the
 //! members' `PING`s (`writer-time.1`, `.2`): [`Readings`].
 
 use alloc::vec;
@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 
 use wire::num::{ix, ix64, len64};
 
-/// Under `Inside`, each member's last clock reading, from its `PING`, and
+/// Each member's last clock reading, from its `PING`, and
 /// this server's steady time when it came (spec/SHELL.md 2.6), by server
 /// number; and the room the median sorts in, kept.
 #[derive(Debug)]

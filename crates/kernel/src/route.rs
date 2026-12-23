@@ -82,7 +82,7 @@ impl Node {
                     self.remote_sub(k.link, k.verb, body);
                     continue;
                 }
-                // A member's Raft verb, under `Inside`, goes to its copy
+                // A member's Raft verb goes to its copy
                 // after the routing.
                 v if crate::consensus::verbs::is_verb(v) => continue,
                 _ => {}

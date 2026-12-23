@@ -11,7 +11,7 @@ use super::*;
 /// N7 (`main-wake.1`): a wake only once the main thread has taken.
 #[test]
 fn n_wake_once_the_main_thread_has_taken_since_the_last() {
-    // Under `Inside` an open holds both groups, applied at 0, in its step:
+    // An open holds both groups, applied at 0, in its step:
     // its kind 10 wakes the main thread.
     let mut t = T::cluster();
     assert!(t.out.wake, "the open's item wakes the main thread");
@@ -817,7 +817,7 @@ fn r11_a_read_that_just_fits_fills_its_buffer() {
 
 #[test]
 fn r13_a_resource_held_and_applied_alone_wakes_the_main_thread() {
-    // Under `Inside` the open holds both groups, applied at 0, in its step.
+    // The open holds both groups, applied at 0, in its step.
     let mut t = T::cluster();
     assert!(t.out.wake, "both groups held and applied");
     assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [10]);

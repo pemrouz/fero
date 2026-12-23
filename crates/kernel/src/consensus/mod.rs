@@ -225,7 +225,7 @@ pub struct Back {
     pub last: u64,
 }
 
-/// One copy of a group under `Inside`, as its Raft and Node know it
+/// One copy of a group, as its Raft and Node know it
 /// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md
 /// 5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,8 +342,7 @@ pub(crate) enum Said {
     Read { index: u64, point: u64 },
 }
 
-/// With the tally, under `Inside`: one thing a step of Node did, in the
-/// order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
+/// With the tally: one thing a step of Node did, in the order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
 /// 5.1). Kept only once the world asks ([`crate::Node::keep_done`]).
 #[cfg(feature = "tally")]
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -567,7 +566,7 @@ impl Drive {
     /// # Panics
     /// When a Raft id is 0, which Raft takes for none: the caller's fault.
     pub(crate) fn new(dials: Dials, peers: Vec<u64>, me: u32, seed: [u8; 16], grouped: bool) -> Drive {
-        assert!(peers.iter().all(|&p| p != 0), "kernel: under Inside a peer id of 0 is the caller's fault (2.6)");
+        assert!(peers.iter().all(|&p| p != 0), "kernel: a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
         Drive {
@@ -1405,7 +1404,7 @@ impl Drive {
     }
 }
 
-/// With the tally, under `Inside`: what Node's steps did in their order,
+/// With the tally: what Node's steps did in their order,
 /// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
 #[cfg(feature = "tally")]
 impl crate::Node {

@@ -195,8 +195,7 @@ impl Node {
     /// first that does not fit: the journal row, the durable mark; each
     /// copy's group row, by resource id and group, its role, term, the
     /// leader it knows (its place plus 1, 0 for none), its commit and
-    /// applied indexes; each member link up, by link. Only under `Inside`
-    /// is there a durable mark or a copy. The bytes filled.
+    /// applied indexes; each member link up, by link. The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let mut rows = Vec::new();
         let mut row = Vec::new();

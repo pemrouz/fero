@@ -1,7 +1,7 @@
-//! The raft-door table (spec/SHELL.md 5.3): Node under `Inside`, its own
+//! The raft-door table (spec/SHELL.md 5.3): Node and its own
 //! Raft copies in etcd's async storage writes.
 //!
-//! Each row is a short run of inputs to one `Inside` Node, its peers'
+//! Each row is a short run of inputs to one Node, its peers'
 //! messages written by hand, and the frames, rows and answers wanted
 //! (2.6): a storage append hands its rows out and holds its answers until
 //! the durable mark reaches the last row needing a flush, one with no rows
@@ -9,7 +9,7 @@
 //! flush; the leader counts its own vote and its own entry only once their
 //! flush has landed. Then the reads of a member's Raft verb: where it is
 //! taken, where it closes the link, and `links.7`'s bound, read through
-//! Node from the golden files at 2^62. Last, three `Inside` Nodes elect a
+//! Node from the golden files at 2^62. Last, three Nodes elect a
 //! leader and answer a client's write once a majority holds it.
 
 extern crate alloc;
@@ -226,7 +226,7 @@ impl T {
         T::new(dials())
     }
 
-    /// Under `Inside` with `dials`, this server elected leader of group 0
+    /// With `dials`, this server elected leader of group 0
     /// in term 1 by its peer's hand-written votes, its own entry at index 1
     /// handed out as row 2 and its flush not landed; the last tick at the
     /// steady time it gives.
@@ -614,7 +614,7 @@ fn d9_links_7_off_bites() {
 
 // D10: three Nodes.
 
-/// Three `Inside` Nodes over member links, each link `n + 1` to server
+/// Three Nodes over member links, each link `n + 1` to server
 /// `n`, their frames carried at once and each flush landing at once.
 struct Three {
     nodes: Vec<T>,
@@ -765,7 +765,7 @@ fn write_row(n: u64, guard: wire::ask::Guard<'_>, row: &str) -> Vec<u8> {
     out
 }
 
-/// D10: three `Inside` Nodes elect a leader of each group by their own
+/// D10: three Nodes elect a leader of each group by their own
 /// timers, and the leader answers a client's write `done` once a majority
 /// holds it; every server applies it, at the same index.
 #[test]
@@ -1584,7 +1584,7 @@ fn d23_under_the_cap_the_floor_is_the_slowest_voter_s_match() {
     assert_eq!(t.node.kept(1, 0), Some((2, 3)), "the floor at the other voter's match, 1");
 }
 
-/// D24 (2.6, "The drain"): under `Inside` a read state whose context names
+/// D24 (2.6, "The drain"): a read state whose context names
 /// another life is dropped, and one of this life reaches its point.
 #[test]
 fn d24_a_read_state_of_another_life_is_dropped() {
@@ -2029,8 +2029,8 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
     out
 }
 
-/// D31 (R12; `input-recorder.3`'s third site; SHAPES 10.4, kind 1): under
-/// `Inside` a member frame whose batches the step wrote as entry rows
+/// D31 (R12; `input-recorder.3`'s third site; SHAPES 10.4, kind 1): a
+/// member frame whose batches the step wrote as entry rows
 /// goes on the tape in its pointer form, naming those rows in the frame's
 /// order, and the frame put back from them is the frame heard; a frame
 /// whose batches the step did not write, as Raft already held them, stays

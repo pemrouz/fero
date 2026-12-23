@@ -84,10 +84,10 @@ test('the bars read what the page fixed', () => {
   assert.equal(grown.find((b) => b.name === 'B2')?.met, false)
   const fat = bars(a, [server({ kinds: new Map([['21', { n: 10, bytes: 350 }]]) }), server()])
   assert.equal(fat.find((b) => b.name === 'B1')?.met, false)
-  // Under `Inside` (spec/SHELL.md 5.1) a boot piece holds rows by reference too.
-  const inside = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })
-  assert.equal(bars([inside(60)], [inside(60)]).find((b) => b.name === 'B1')?.met, true)
-  assert.equal(bars([inside(60)], [inside(80)]).find((b) => b.name === 'B1')?.met, false)
+  // A boot piece holds rows by reference too.
+  const withBoot = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })
+  assert.equal(bars([withBoot(60)], [withBoot(60)]).find((b) => b.name === 'B1')?.met, true)
+  assert.equal(bars([withBoot(60)], [withBoot(80)]).find((b) => b.name === 'B1')?.met, false)
   // B3 (V5-61): the ask frames and the journal together at most twice the journal, over the servers together:
   // the bytes that grow with the values. The tape's other bytes are B2's, and only recorded here.
   assert.equal(bars(a, a).find((b) => b.name === 'B3 small')?.met, true)

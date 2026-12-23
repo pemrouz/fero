@@ -387,7 +387,7 @@ fn ended_write(link: u32, ask: u64, seq: u64) -> End {
     End { link, ask, code: DONE, result: None, reason: None }
 }
 
-/// A call goes up after its resource's kind 10. Under `Inside` the open's
+/// A call goes up after its resource's kind 10. The open's
 /// kind 10 waits from the open, and a call needs a copy that leads, so a
 /// take gives the kind 10 first, then the call; a call that waits for its
 /// kind 10 is a root call's, on a reopen before its restore (the rows of
