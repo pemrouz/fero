@@ -1,10 +1,7 @@
 //! How a planted mistake is caught on a configuration's seeds.
 
-use crate::args::panic_text;
-use sim::exec::Exec;
-use sim::lead::{run_lead_seed, Config, LeadWorld, Plant, StreamOption};
-use sim::lead_kernel::KernelPath;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use crate::seeds::Seeds;
+use sim::lead::{Config, Plant, StreamOption};
 
 /// Where a planted mistake was first caught on its configuration's seeds.
 #[derive(Debug, Default)]
@@ -49,23 +46,8 @@ fn first_catch(max: u64, mut run: impl FnMut(u64, bool) -> Result<(), String>) -
 
 /// `first_catch` on the leader-path world: `cfg`'s seeds under `opt`.
 pub(crate) fn plant_catch(cfg: Config, opt: StreamOption, plant: Plant, max: u64) -> Catch {
-    let world = |p: Plant| {
-        let mut w = LeadWorld::<KernelPath>::new(cfg, opt);
-        w.set_plant(p);
-        Exec::new(w)
-    };
-    // A red seed leaves its world broken: the next seed starts a new one.
-    let (mut planted, mut clean) = (world(plant), world(Plant::None));
-    first_catch(max, |seed, with| {
-        let e = if with { &mut planted } else { &mut clean };
-        match catch_unwind(AssertUnwindSafe(|| run_lead_seed(e, seed))) {
-            Ok(_) => Ok(()),
-            Err(p) => {
-                *e = world(if with { plant } else { Plant::None });
-                Err(panic_text(p.as_ref()))
-            }
-        }
-    })
+    let (mut planted, mut clean) = (Seeds::new(cfg, opt, plant), Seeds::new(cfg, opt, Plant::None));
+    first_catch(max, |seed, with| if with { &mut planted } else { &mut clean }.run(seed).map(|_| ()))
 }
 
 #[cfg(test)]

@@ -14,14 +14,13 @@
 //! V5-52). The first count is printed and judges nothing. `lead` prints both
 //! counts of its seeds on its error stream.
 
-use crate::args::{config_healed, flag, heal_dial, option, panic_text, quiet_hook, reading, writes_only_dial};
+use crate::args::{config_healed, flag, heal_dial, option, quiet_hook, reading, writes_only_dial};
+use crate::seeds::Seeds;
 use crate::usage;
-use sim::exec::Exec;
-use sim::lead::{cover_value, run_lead_seed, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA};
+use sim::lead::{cover_value, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA};
 use sim::lead_kernel::KernelPath;
 use sim::lead_monitor::Seen;
 use sim::rng::mix;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 
 /// `lead <config> <start> <count> --option <O>`: runs the seeds; a red seed
@@ -48,39 +47,21 @@ pub(crate) fn lead(args: &[String]) -> ExitCode {
     };
     // A monitor's panic is reported on one line below, not by the hook.
     quiet_hook();
-    let new = || {
-        let mut w = LeadWorld::<KernelPath>::new(cfg, opt);
-        w.set_plant(plant);
-        Exec::new(w)
-    };
-    let mut exec = new();
-    let mut sum = Counters::default();
-    let mut tally = PathTally::default();
-    let mut seen = Seen::default();
-    let mut order = (0, 0, 0);
-    let (mut first_def, mut first_unk): (Earliest, Earliest) = (None, None);
-    let (mut repeats, mut taken) = (Counted::default(), Counted::default());
+    let mut seeds = Seeds::new(cfg, opt, plant);
+    let mut sums = Sums::default();
     for seed in start..start + count {
-        match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
+        match seeds.run(seed) {
             Ok(o) => {
                 println!("{seed} {} {:016x}", o.events, o.hash);
-                count_seed(exec.world(), seed, &mut repeats, &mut taken);
-                sum.add(&exec.world().counters);
-                tally.add(&exec.world().tally());
-                seen.add(&exec.world().seen());
-                let w = &exec.world().order;
-                order = (order.0 + w.after_definite, order.1 + w.after_unknown, order.2 + w.seen);
-                earliest(&mut first_def, w.first_definite, seed);
-                earliest(&mut first_unk, w.first_unknown, seed);
+                sums.add(seeds.world(), seed);
             }
-            Err(p) => {
-                println!("FAIL lead {name} {oname} seed {seed}: {}", panic_text(p.as_ref()));
-                exec = new();
-                let _ = &exec;
+            Err(msg) => {
+                println!("FAIL lead {name} {oname} seed {seed}: {msg}");
                 return ExitCode::from(1);
             }
         }
     }
+    let Sums { counters: sum, tally, seen, order, first_def, first_unk, repeats, taken } = sums;
     eprintln!("counts (heal: the longest) {sum:?}");
     eprintln!("path tally {tally:?}");
     eprintln!("monitors compared {seen:?}");
@@ -115,11 +96,43 @@ pub(crate) fn lead(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// What a run of seeds sums to.
+#[derive(Default)]
+struct Sums {
+    counters: Counters,
+    tally: PathTally,
+    seen: Seen,
+    /// Pairs of the order monitor: broken after a definite answer, broken
+    /// after another, and checked.
+    order: (u64, u64, u64),
+    first_def: Earliest,
+    first_unk: Earliest,
+    /// The call asks judged a repeat, and of them the copies of a call a
+    /// leader took (the frame's (m)).
+    repeats: Counted,
+    taken: Counted,
+}
+
+impl Sums {
+    /// One seed's, read from its world at the seed's end.
+    fn add(&mut self, w: &LeadWorld<KernelPath>, seed: u64) {
+        self.counters.add(&w.counters);
+        self.tally.add(&w.tally());
+        self.seen.add(&w.seen());
+        let (o, was) = (&w.order, self.order);
+        self.order = (was.0 + o.after_definite, was.1 + o.after_unknown, was.2 + o.seen);
+        earliest(&mut self.first_def, o.first_definite, seed);
+        earliest(&mut self.first_unk, o.first_unknown, seed);
+        self.repeats.add(w.call_repeats, seed);
+        self.taken.add(w.call_repeats_taken(), seed);
+    }
+}
+
 /// The earliest break seen in a run of seeds: (tick, seed).
 type Earliest = Option<(u32, u64)>;
 
 /// Keeps the earliest break seen, by (tick, seed).
-pub(crate) fn earliest(best: &mut Earliest, tick: Option<u32>, seed: u64) {
+fn earliest(best: &mut Earliest, tick: Option<u32>, seed: u64) {
     if let Some(t) = tick {
         if best.is_none_or(|b| (t, seed) < b) {
             *best = Some((t, seed));
@@ -189,42 +202,29 @@ pub(crate) fn lead_sweep(args: &[String]) -> ExitCode {
             eprintln!("sim-run lead-sweep: no configuration {name} is built");
             return ExitCode::from(2);
         };
-        let new = || Exec::new(LeadWorld::<KernelPath>::new(cfg, opt));
-        let mut exec = new();
-        let (mut sum, mut tally, mut seen) = (Counters::default(), PathTally::default(), Seen::default());
-        let (mut order, mut first_def, mut first_unk) = ((0u64, 0u64, 0u64), None, None);
+        let mut seeds = Seeds::new(cfg, opt, Plant::None);
+        let mut sums = Sums::default();
         let (mut ran, mut digest, mut stopped, mut over) = (0u64, 0u64, false, 0u64);
-        // The call asks judged a repeat, the seeds with one, and the first;
-        // and the same of those that are copies of a call a leader took.
-        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
         for seed in (from..from + count).filter(|s| (s - from) % shards == shard) {
-            match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
+            match seeds.run(seed) {
                 Ok(o) => {
-                    let w = exec.world();
-                    count_seed(w, seed, &mut repeats, &mut taken);
+                    let w = seeds.world();
                     // The seed's line ends with the calm ticks its heal took.
                     println!("{name} {seed} {} {:016x} {}", o.events, o.hash, w.counters.heal);
                     ran += 1;
                     over += u64::from(w.counters.heal > u64::from(Config::BASE.heal_ticks));
                     digest = digest.wrapping_add(mix(seed ^ o.hash.rotate_left(17) ^ (o.events << 40)));
-                    sum.add(&w.counters);
-                    tally.add(&w.tally());
-                    seen.add(&w.seen());
-                    let o = &w.order;
-                    order = (order.0 + o.after_definite, order.1 + o.after_unknown, order.2 + o.seen);
-                    earliest(&mut first_def, o.first_definite, seed);
-                    earliest(&mut first_unk, o.first_unknown, seed);
+                    sums.add(w, seed);
                 }
-                Err(p) => {
-                    println!("FAIL lead sweep {oname} {name} seed {seed}: {}", panic_text(p.as_ref()));
+                Err(msg) => {
+                    println!("FAIL lead sweep {oname} {name} seed {seed}: {msg}");
                     red += 1;
                     stopped = true;
-                    exec = new();
-                    let _ = &exec;
                     break;
                 }
             }
         }
+        let Sums { counters: sum, tally, seen, order, first_def, first_unk, repeats, taken } = sums;
         total += ran;
         for m in &MINIMA {
             if let Some(v) = cover_value(m.id, &sum, &tally) {
@@ -304,15 +304,6 @@ impl Counted {
     }
 }
 
-/// One seed's two counts, read from its world at the seed's end (the
-/// frame's (m)): the call asks judged a repeat, and of them the copies of
-/// a call a leader took. `lead` and `lead-sweep` both read a seed here,
-/// and nowhere else.
-fn count_seed(w: &LeadWorld<KernelPath>, seed: u64, repeats: &mut Counted, taken: &mut Counted) {
-    repeats.add(w.call_repeats, seed);
-    taken.add(w.call_repeats_taken(), seed);
-}
-
 /// The fixed words of `lead-sweep`'s `repeats` line, each with its place.
 pub(crate) const REPEATS_WORDS: [(usize, &str); 6] =
     [(2, "asks"), (4, "seeds"), (6, "first"), (8, "taken"), (10, "taken-seeds"), (12, "taken-first")];
@@ -347,14 +338,12 @@ mod tests {
         // client sends a call a leader took again. Under the pick the copy
         // is judged a repeat, and on these seeds no monitor is red.
         let cfg = config_healed("lag", Config::BASE.heal_ticks, false).unwrap();
-        let mut w = LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick);
-        w.set_plant(Plant::S17);
-        let mut exec = Exec::new(w);
-        let (mut repeats, mut taken) = (Counted::default(), Counted::default());
+        let mut seeds = Seeds::new(cfg, StreamOption::Pick, Plant::S17);
+        let mut sums = Sums::default();
         let mut read = |seed: u64| {
-            run_lead_seed(&mut exec, seed);
-            count_seed(exec.world(), seed, &mut repeats, &mut taken);
-            (repeats, taken)
+            seeds.run(seed).expect("no monitor is red");
+            sums.add(seeds.world(), seed);
+            (sums.repeats, sums.taken)
         };
         let none = Counted::default();
         // Seed 5: no call ask is judged a repeat.

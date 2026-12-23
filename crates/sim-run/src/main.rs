@@ -59,6 +59,7 @@ mod full;
 mod kernel_plants;
 mod plants;
 mod scripts;
+mod seeds;
 mod sweep;
 #[cfg(test)]
 mod testing;

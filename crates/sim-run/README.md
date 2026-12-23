@@ -8,6 +8,7 @@ The native runner of the simulator: seeds in, a line a seed out. It is a command
 |---|---|
 | `src/main.rs` | the list of modes with their arguments, and the flags several of them take |
 | `src/args.rs` | how those flags are read, and how a panic is reported |
+| `src/seeds.rs` | seeds of the leader-path world run one after another, a red one caught |
 | `src/sweep.rs`, `cover.rs` | `lead` and `lead-sweep`; `lead-cover`, which reads a sweep's files back |
 | `src/kernel_plants.rs`, `plants.rs` | `lead-plants` and `kernel-plant`; the hunt for a seed that catches a plant |
 | `src/scripts.rs`, `checks.rs`, `full.rs` | the scripts; `lead-path` and `kernel-events`; `full` |
