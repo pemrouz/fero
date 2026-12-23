@@ -1475,6 +1475,7 @@ One line per call the builder made under V5-40: what, which ids, and why. The ow
 - **2026-12-23:** Space is short while the free space `io` last posted is below the reserve plus the snapshot room; at exactly that much it is not, and before any post it is not (HEAL 2.11). Why: the page's "below"; slice 1 posts none, so no world line moves.
 - **2026-12-23:** The refusal sits at the door in `judge.rs` and beside `too-large` in `hand.rs`, its flag in `batch.rs`'s open batch; `calls.rs` needs none (HEAL 2.11, "Why these sites"). Why: the cap is found in `batch.rs`, but its answers are given in those files, so the refusal goes where the answer is.
 - **2026-12-23:** A full follower counts as gone once its pings have said full for longer than `evict.after`, counted from the first ping that said it; a ping that stops saying it clears that time, and a machine says full while it is short (HEAL 2.11, F-20, `journal.15`; G13's full follower). Why: as a silent machine's silence counts from its last frame; and a machine whose data writes are refused should not be promoted before its disk stops taking entries.
+- **2026-12-23:** Full past `evict.after` is the table of machines' fact, found at a tick and told once as `Change::Full`, as a silent machine's gone mark is, not read from the time at each heal step (HEAL 2.11, "What it holds"). Why: a heal at rest must stay at rest as time passes, and healing's own row for that was red on the first form; Node already steps the heal at the table's changes.
 
 ## Open bugs
 
