@@ -547,7 +547,7 @@ impl Links {
         let me = opts.cluster.mine().address;
         if !opts.open && !me.ip().is_loopback() {
             return Err(Refused::config(format!(
-                "hosts: {me} is not this machine's own address; another address opens at slice 7's door"
+                "hosts: {me} is not a loopback address (127.0.0.1); a server on another address is not built yet"
             )));
         }
         // `links.6`: one port, on this server's own address alone. Off, it

@@ -486,7 +486,7 @@ Not built yet: slice 2's form ([HEAL.md](HEAL.md) 2.1, 2.5, 2.13), where the dir
 
 #### One port
 
-Members and clients dial the same port, and `HELLO`'s role says which they are (`links.1`). A server listens on its own entry of `hosts`, which must be a loopback address (`links.6`). Any other address refuses the start `config`, naming slice 7's door; only the links' own tests open it (`links::Opts::open`). A port already taken is `config` too, with the system's words.
+Members and clients dial the same port, and `HELLO`'s role says which they are (`links.1`). A server listens on its own entry of `hosts`, which must be a loopback address (`links.6`). Any other address refuses the start `config`, since it waits for slice 7's door; only the links' own tests open it (`links::Opts::open`). A port already taken is `config` too, with the system's words.
 
 #### The link threads
 
@@ -812,7 +812,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | Left out, or refused | Where it is met | Name |
 |---|---|---|
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
-| Listening past loopback, without the test setting (`links.6`) | start | `config` (120), naming slice 7's door |
+| Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
 | A full disk, with no reserve yet (`journal.13` to `.15`) | the next spare segment | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |

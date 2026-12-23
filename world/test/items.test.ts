@@ -188,7 +188,7 @@ test('what does not read is refused by name', () => {
   refused(Uint8Array.of(LEADERSHIP, 1, 0), /a head cut short/)
   refused(take([LEADERSHIP, leadership]).subarray(0, 12), /past the take's end/)
   // A kind the world does not give.
-  refused(take([4, leadership]), /kind 4: a kind slice 1a's world does not give/)
+  refused(take([4, leadership]), /kind 4: a kind the world does not give/)
   // Bytes after a body's end.
   refused(take([LEADERSHIP, Uint8Array.from([...leadership, 0])]), /bytes after the term/)
   refused(take([OPENED, Uint8Array.from([...opened, 0])]), /bytes after the row count/)

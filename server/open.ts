@@ -70,16 +70,16 @@ const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
 const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: Founding): number | FeroError => {
   const voters = founding.voters
   const live = founding.hosts !== undefined
-  const slice = live ? 'slice 1 founds each group with each host a voter and no standby' : 'slice 1a founds each group with its world\'s voters and no standby'
+  const founded = `each group has ${live ? 'each host' : 'each of its world\'s servers'} as a voter, and a standby is not built yet`
   if (o['server'] !== undefined && o['server'] !== true) return refused('config', name, { detail: 'server that is not true', hint: 'Give server: true to serve, or open as a client.' })
   for (const k of Object.keys(o)) {
-    if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: slice 1a takes no data seed.' })
-    if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: `Leave ${k} out: a server's open in slice 1a takes server, listen, dir, copies, standbys and methods.` })
+    if (k === 'data') return refused('config', name, { detail: 'a data seed', hint: 'Leave data out: a data seed is not built yet.' })
+    if (!TAKEN.has(k)) return refused('config', name, { detail: `the option ${k}`, hint: SERVER_KEYS.includes(k) ? `Leave ${k} out: it is not built yet.` : `Leave ${k} out: a server's open takes ${[...TAKEN].join(', ')}.` })
   }
   if (o['listen'] !== undefined && typeof o['listen'] !== 'boolean') return refused('config', name, { detail: 'listen that is not true or false' })
   const copies = o['copies']
   if (copies !== undefined && copies !== 1 && copies !== 3 && copies !== 5) return refused('config', name, { detail: `copies ${String(copies)}`, hint: 'Give copies as 1, 3 or 5.' })
-  if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${slice}.` })
+  if (o['standbys'] !== undefined && o['standbys'] !== 0) return refused('config', name, { detail: `standbys ${String(o['standbys'])}`, hint: `Leave standbys out: ${founded}.` })
   // listen: false is a solo node with no socket, the only voter of its groups (`open.8`).
   // Off, it asks for three.
   const solo = o['listen'] === false ? rule('open.8', () => 1, 3) : null
@@ -88,7 +88,7 @@ const votersOf = (name: string, o: Readonly<Record<string, unknown>>, founding: 
   if (asked !== voters) {
     const key = solo !== null ? 'listen' : 'copies'
     const has = live ? `this cluster has ${voters} host${voters === 1 ? '' : 's'}` : `this world has ${voters}`
-    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${slice}.` })
+    return refused('config', name, { detail: `${key} asks for ${asked} voter${asked === 1 ? '' : 's'}, and ${has}`, hint: `Open it as ${live ? 'its hosts found it' : 'the world is founded'}: ${founded}.` })
   }
   return asked
 }

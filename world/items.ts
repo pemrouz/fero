@@ -171,7 +171,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           const link = r.u32()
           const number = r.varint()
           const run = r.varint()
-          if (run === 0 && link !== 0) fail(at, kind, `an own ask's answer on local link ${link}: slice 1 has local link 0 alone`)
+          if (run === 0 && link !== 0) fail(at, kind, `an own ask's answer on local link ${link}: there is local link 0 alone`)
           const verb = r.u8()
           if (verb !== ANSWER) fail(at, kind, `a message of verb ${verb}, not an ANSWER`)
           const flags = r.u8()
@@ -226,7 +226,7 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
           items.push({ kind })
           continue
         default:
-          fail(at, kind, 'a kind slice 1a\'s world does not give')
+          fail(at, kind, 'a kind the world does not give')
       }
     } catch (e) {
       if (e instanceof Error && e.message.startsWith('a take\'s item')) throw e

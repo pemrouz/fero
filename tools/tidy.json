@@ -11,6 +11,10 @@
     "client/src/**": 8500, "server/*.ts": 3500, "server/derive/*.ts": 1500, "world/**": 15000, "tools/**": 3000
   },
   "story": 101,
+  "ships": [
+    "client/src/**", "server/*.ts", "server/derive/*.ts", "crates/wire/src/**", "crates/kernel/src/**", "crates/flow/src/**",
+    "crates/directory/src/**", "crates/io/src/**", "crates/node/src/**"
+  ],
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],
   "over": {
     "client/src/select.ts": 1300,

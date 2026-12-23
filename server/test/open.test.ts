@@ -130,7 +130,7 @@ test('under a world, a name it does not bind is refused unbound before any call 
   })
 })
 
-test('a server\'s options unlike the founding, or not taken in slice 1a, are refused config', async () => {
+test('a server\'s options unlike the founding, or not taken, are refused config', async () => {
   await aroundMain({}, async (line) => {
     const refusedFor = async (opts: Record<string, unknown>, detail: RegExp): Promise<void> => {
       const e = await outcome(fero('orders', opts))
