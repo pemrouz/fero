@@ -36,7 +36,8 @@ import { batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
-import { type Net, Selections } from './select.ts'
+import { type Net } from './net.ts'
+import { Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { callbackOf } from './connect.ts'
@@ -94,7 +95,7 @@ export class Client {
   /** The client's one `data` Runtime (2.9). */
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
-  readonly reads = new Selections()
+  readonly reads: Selections
   /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms. */
   readonly span: number
   readonly #wake: () => void
@@ -107,10 +108,10 @@ export class Client {
   readonly #opens: Opens
   readonly #attempts: Attempts
   /** The writes' answers and `set(fn)`s that wait for a selection here. */
-  readonly #behind = new Behind(this.reads)
+  readonly #behind: Behind
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
-  /** What its parts are given (select.ts). */
+  /** What its parts are given (net.ts). */
   readonly #net: Net
   /** The session's lease (2.7); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
@@ -147,6 +148,8 @@ export class Client {
     this.#net = net
     const lineWait = opts.lineWait ?? 0
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
+    this.reads = new Selections(net)
+    this.#behind = new Behind(this.reads)
     this.#opens = new Opens(net, this.#links, this.reads, (res, fresh) => { this.#attempts.learned(res, fresh) })
     this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
@@ -284,7 +287,7 @@ export class Client {
     runSetFn(name, text, path.length > 0, fn, {
       read: () => {
         if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: text, detail: 'set(fn) on a destroyed handle' }))
-        return this.reads.get(this.#net, res, rows, path, true)
+        return this.reads.get(res, rows, path, true)
       },
       wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
@@ -401,7 +404,7 @@ export class Client {
     if (fn instanceof FeroError) throw fn
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
-    return this.reads.connect(this.#net, res, key.rows, key.path, fn)
+    return this.reads.connect(res, key.rows, key.path, fn)
   }
 
   /** `get()` on the root or at `steps` (2.9): a promise of the value. */
@@ -413,7 +416,7 @@ export class Client {
     if (opts instanceof FeroError) return Promise.reject(opts)
     const key = readKey(res.name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
-    return this.reads.get(this.#net, res, key.rows, key.path, opts.version)
+    return this.reads.get(res, key.rows, key.path, opts.version)
   }
 
   /**
@@ -521,7 +524,7 @@ export class Client {
    */
   destroy(res: Resource): boolean {
     if (res.destroyed) return false
-    this.reads.destroyed(this.#net, res)
+    this.reads.destroyed(res)
     if (this.#opens.end(res)) {
       // The lease stops with `#sessions` (2.7); the next first open starts it again, for a new
       // session. A lease write still out ends `destroyed`, as an app's does at its resource's last
@@ -609,7 +612,7 @@ export class Client {
 
   /** Whether a hint, an attempt or a subscription is due to go. */
   #due(): boolean {
-    return this.#opens.due() || this.#attempts.due() || this.reads.due(this.#now)
+    return this.#opens.due() || this.#attempts.due() || this.reads.due()
   }
 
   /** Asks the driver for a drain, once until it comes. */
@@ -626,7 +629,7 @@ export class Client {
    */
   drain(): Drained {
     this.#woken = false
-    this.reads.send(this.#net)
+    this.reads.send()
     this.#opens.send()
     this.#attempts.send()
     this.#streams.letGo((s) => this.#attempts.rides(s))
@@ -655,7 +658,7 @@ export class Client {
         return
       case SNAP: case DELTA: case END:
         if (link.peer === null) throw new LinkFault('a message of the live link before the server\'s HELLO')
-        this.reads.message(this.#net, link, m)
+        this.reads.message(link, m)
         return
       case PING:
         if (link.peer === null) throw new LinkFault('a PING before the server\'s HELLO')
@@ -685,7 +688,7 @@ export class Client {
     this.#opens.lost(link)
     this.#attempts.lost(link)
     link.asks.clear()
-    this.reads.lost(this.#net, link)
+    this.reads.lost(link)
     if (this.#due()) this.#poke()
   }
 }

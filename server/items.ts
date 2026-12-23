@@ -153,7 +153,7 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (!r.done()) fail(at, kind, 'a body')
       return { kind }
     default:
-      return fail(at, kind, 'a kind slice 1a never gives')
+      return fail(at, kind, 'a kind Node never gives here')
   }
 }
 

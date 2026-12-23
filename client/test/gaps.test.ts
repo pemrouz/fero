@@ -8,7 +8,7 @@ import { Client } from '../src/client.ts'
 import { SESSIONS } from '../src/opens.ts'
 import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
 import { CALL_MS } from '../src/call.ts'
-import { AGAIN_MS } from '../src/select.ts'
+import { AGAIN_MS } from '../src/net.ts'
 import { streamHex } from '../src/error.ts'
 import { HEAD_MOST, nameBytes, stepBytes } from '../src/size.ts'
 import { open } from '../src/index.ts'
@@ -18,19 +18,7 @@ import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { answer, fails, frameOf, keyIn, layout, opened, Script, settle, settled, type Got } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** A script with an open resource, whose writes and calls it does not answer by itself. */
-const manual = async (name = 'orders'): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
-  const s = new Script()
-  const f = await opened(s, name)
-  s.auto.writes = false
-  s.auto.calls = false
-  return { s, f }
-}
+import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 
 // ---- The dials, against the values the page writes ----
 

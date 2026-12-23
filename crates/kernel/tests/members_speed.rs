@@ -1,4 +1,4 @@
-//! The table of machines' timed reading (spec/HEAL.md 2.1; step G4: a
+//! The table of machines' timed reading (spec/HEAL.md 2.1: a
 //! frame's sign of life and a `PING` run once a frame). A reading, never a
 //! bar: every number it prints is provisional until the quiet machine
 //! reads it.

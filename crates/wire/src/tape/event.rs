@@ -1,0 +1,540 @@
+//! An event (SHAPES 10.4, kinds of 11.10): its fields, its length and its
+//! writer. What a call of the line puts on the tape is here too.
+
+use alloc::vec::Vec;
+
+use super::hands::{put_hand, Hand};
+use super::{kind, POINTED};
+use crate::num::{len64, put_u16, put_u32, put_u64, put_varint, varint_len};
+use crate::text::put_text;
+
+/// One event of a tape: an input the kernel stepped on, or the digest.
+/// Each byte run is a slice of the bytes read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event<'a> {
+    /// Kind 1: a frame received on `link`, whole.
+    Frame {
+        /// The link's number.
+        link: u32,
+        /// The frame: its 12-byte header, then exactly the body its length says.
+        frame: &'a [u8],
+    },
+    /// Kind 1 in its pointer form (SHAPES 10.4, kind 1): a member frame
+    /// whose batches the step wrote as journal rows, each left out and
+    /// named by its row. On the tape the link has bit 31 set
+    /// ([`POINTED`]); here it is the link's number, bit 31 clear.
+    Pointed {
+        /// The link's number, bit 31 clear.
+        link: u32,
+        /// How many batches were left out, at least 1.
+        count: u64,
+        /// Each left-out batch's row by the thread's own number, a strictly
+        /// rising list in the frame's order, as [`Event::Back`]'s ([`chains`](super::chains)).
+        rows: &'a [u8],
+        /// The frame's bytes with each named batch left out
+        /// ([`leave_out`](super::leave_out)); [`put_back`](super::put_back) makes it whole again.
+        frame: &'a [u8],
+    },
+    /// Kind 2: a journal pointer standing alone.
+    Pointer(Pointer),
+    /// Kind 3: a tick. In 1a both clocks are world time.
+    Tick {
+        /// The steady clock, in nanoseconds.
+        steady_ns: u64,
+        /// The wall clock, in milliseconds since 1970.
+        wall_ms: u64,
+    },
+    /// Kind 4: an fsync done.
+    Fsync {
+        /// The durable mark: the thread's own number of the last row the
+        /// flush covers.
+        durable: u64,
+    },
+    /// Kind 5: a store call done.
+    Store {
+        /// The call's number.
+        call: u64,
+        /// Its result code.
+        code: u8,
+    },
+    /// Kind 6: one piece of the rows a boot read. The rows are in the
+    /// journal.
+    Boot {
+        /// The piece's first chain number.
+        first: u64,
+        /// Its last; never below `first`.
+        last: u64,
+        /// Whether it is the boot's last piece.
+        end: bool,
+    },
+    /// Kind 7: a bad batch found.
+    BadBatch {
+        /// Its group.
+        group: Group,
+        /// Its offset.
+        offset: u64,
+    },
+    /// Kind 8: call 1's buffer as handed in, whole (TE1).
+    HandIn(&'a [u8]),
+    /// Kind 9: a link up, with the peer's `HELLO` body.
+    LinkUp {
+        /// The link's number.
+        link: u32,
+        /// The `HELLO` body.
+        hello: &'a [u8],
+    },
+    /// Kind 10: a link down.
+    LinkDown {
+        /// The link's number.
+        link: u32,
+    },
+    /// Kind 11: a take, with the size of the caller's buffer.
+    Take {
+        /// The buffer's size in bytes.
+        room: u64,
+    },
+    /// Kind 12: a listen (call 7).
+    Listen {
+        /// The resource's number.
+        resource: u64,
+        /// Whether anything listens to its rows now.
+        on: bool,
+        /// The fields its listeners read: a `varint` count, then each as
+        /// SHAPES 5.1's field-path list. A count of 0 is the whole row, and
+        /// it is always 0 when nothing listens.
+        fields: &'a [u8],
+    },
+    /// Kind 13: a read of rows (call 6, TE8).
+    Read {
+        /// The resource's number.
+        resource: u64,
+        /// The size of the caller's buffer: a pass's result depends on it.
+        room: u64,
+        /// The read's form, 1 to 5 ([`form`]).
+        form: u8,
+        /// The form's operands, as SHAPES 10.1 draws them.
+        operands: &'a [u8],
+    },
+    /// Kind 14, open: call 8 opening a resource.
+    Open {
+        /// The resource's name.
+        name: &'a str,
+        /// Its options, as a value (SHAPES 4).
+        options: &'a [u8],
+    },
+    /// Kind 14, close: call 8 closing a resource.
+    Close {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// Kind 15: a drain of the tape, with the size of the caller's buffer.
+    Drain {
+        /// The buffer's size in bytes.
+        room: u64,
+    },
+    /// Kind 16: a read of health, with the size of the caller's buffer.
+    Health {
+        /// The buffer's size in bytes.
+        room: u64,
+    },
+    /// Kind 17: the effects digest, not an input (TE4).
+    Digest {
+        /// How many inputs so far in this life.
+        inputs: u64,
+        /// The running digest so far.
+        digest: u64,
+    },
+    /// Kind 19: a local subscription: call 3's `SUB` or `END` message.
+    Sub {
+        /// The local link's number.
+        link: u32,
+        /// The `SUB` or `END` message, as SHAPES 7.2 draws it: verb, flags,
+        /// length, body.
+        message: &'a [u8],
+    },
+    /// Kind 20: bytes a link sent.
+    Sent {
+        /// The link's number.
+        link: u32,
+        /// How many bytes the network took.
+        count: u64,
+    },
+    /// Kind 21, form 1: where a group's log starts, for a reader below the
+    /// ring (`LogFrom`).
+    LogFrom {
+        /// The reader's local link.
+        link: u32,
+        /// The reader's sub number.
+        sub: u64,
+        /// The log's first kept index.
+        first: u64,
+        /// The cut's positions: a `varint` count, then each its slot `u16`
+        /// and sequence `varint`, the slots strictly rising, each below
+        /// 4,096 ([`cut`](super::cut)); a count of 0 when the log was never cut.
+        cut: &'a [u8],
+    },
+    /// Kind 21, form 2: one committed entry of a group's log, for a reader
+    /// below the ring (`Past`).
+    Past {
+        /// The reader's local link.
+        link: u32,
+        /// The reader's sub number.
+        sub: u64,
+        /// The entry's index.
+        index: u64,
+        /// Its batch in the journal: a count of 1, or of 0 with a
+        /// first chain number of 0 for an entry that holds none.
+        entry: Pointer,
+    },
+    /// Kind 21, form 4: Raft's read-back of a group's entries below the
+    /// memory floor (spec/SHELL.md 2.6). Its link and sub number are 0 on
+    /// the tape and not kept here.
+    Back {
+        /// The group.
+        group: Group,
+        /// The first entry's index.
+        first: u64,
+        /// How many entries, at least 1.
+        count: u64,
+        /// Each entry's row by its chain number, a strictly rising list:
+        /// the first a `u64`, then each next as a `varint` step up from the
+        /// one before ([`chains`](super::chains)).
+        rows: &'a [u8],
+    },
+    /// Kind 22: a fresh point (call 9), by the resource's number.
+    Fresh {
+        /// The resource's number.
+        resource: u64,
+    },
+    /// Kind 23: a hand-off, under `group`.
+    Hand(Hand<'a>),
+    /// Kind 24: a line call recorded whole on the front thread, under
+    /// `group` (`input-recorder.6`).
+    Called {
+        /// The call's number, 1 to 9 (SHAPES 10.1).
+        call: u8,
+        /// Its input as SHAPES 10.1 gives it: the body of its own kind's
+        /// event ([`call_kind`], [`called`](super::called)); for a take, its buffer's size.
+        input: &'a [u8],
+        /// For a take, the threads it gathered from, a strictly rising
+        /// list ([`put_rising`](super::put_rising)); empty for every other call.
+        threads: &'a [u8],
+    },
+    /// Kind 25: a frame of which the thread takes some messages, not all,
+    /// under `group` (`input-recorder.2`).
+    Part {
+        /// The link's number.
+        link: u32,
+        /// The places of the messages the thread takes, from 0, a strictly
+        /// rising list ([`put_rising`](super::put_rising)), at least one and not every one.
+        list: &'a [u8],
+        /// The frame, whole.
+        frame: &'a [u8],
+    },
+    /// Kind 25 in its pointer form: as kind 1's ([`Event::Pointed`]), the
+    /// batches named being those of the messages on the list.
+    PartPointed {
+        /// The link's number, bit 31 clear.
+        link: u32,
+        /// The places of the messages the thread takes ([`Event::Part`]).
+        list: &'a [u8],
+        /// How many batches were left out, at least 1.
+        count: u64,
+        /// Each left-out batch's row, as [`Event::Pointed`]'s.
+        rows: &'a [u8],
+        /// The frame with each named batch left out.
+        frame: &'a [u8],
+    },
+}
+
+impl Event<'_> {
+    /// The event's kind (SHAPES 11.10).
+    #[must_use]
+    pub const fn kind(&self) -> u8 {
+        match self {
+            Event::Frame { .. } | Event::Pointed { .. } => kind::FRAME,
+            Event::Pointer(_) => kind::POINTER,
+            Event::Tick { .. } => kind::TICK,
+            Event::Fsync { .. } => kind::FSYNC,
+            Event::Store { .. } => kind::STORE,
+            Event::Boot { .. } => kind::BOOT,
+            Event::BadBatch { .. } => kind::BAD_BATCH,
+            Event::HandIn(_) => kind::HAND_IN,
+            Event::LinkUp { .. } => kind::LINK_UP,
+            Event::LinkDown { .. } => kind::LINK_DOWN,
+            Event::Take { .. } => kind::TAKE,
+            Event::Listen { .. } => kind::LISTEN,
+            Event::Read { .. } => kind::READ,
+            Event::Open { .. } | Event::Close { .. } => kind::OPEN,
+            Event::Drain { .. } => kind::DRAIN,
+            Event::Health { .. } => kind::HEALTH,
+            Event::Digest { .. } => kind::DIGEST,
+            Event::Sub { .. } => kind::SUB,
+            Event::Sent { .. } => kind::SENT,
+            Event::LogFrom { .. } | Event::Past { .. } | Event::Back { .. } => kind::LOG,
+            Event::Fresh { .. } => kind::FRESH,
+            Event::Hand(_) => kind::HAND,
+            Event::Called { .. } => kind::CALL,
+            Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
+        }
+    }
+
+    /// How many bytes the body takes, so its length goes first with no
+    /// copy.
+    #[must_use]
+    pub fn body_len(&self) -> u64 {
+        const GROUP: u64 = 18;
+        let v = |n: u64| u64::from(varint_len(n));
+        let pointer = |p: &Pointer| 8 + v(p.count);
+        match self {
+            Event::Frame { frame: b, .. } | Event::LinkUp { hello: b, .. } | Event::Sub { message: b, .. } => {
+                4 + len64(b)
+            }
+            Event::Pointed { count, rows, frame, .. } => 4 + v(*count) + len64(rows) + len64(frame),
+            Event::Pointer(p) => pointer(p),
+            Event::Tick { .. } | Event::Digest { .. } => 16,
+            Event::Fsync { .. } => 8,
+            Event::Boot { .. } => 17,
+            Event::Store { call, .. } => v(*call) + 1,
+            Event::BadBatch { .. } => GROUP + 8,
+            Event::HandIn(b) => len64(b),
+            Event::Open { name, options } => {
+                let n = len64(name.as_bytes());
+                1 + v(n) + n + len64(options)
+            }
+            Event::Close { resource } => 1 + v(*resource),
+            Event::Fresh { resource } => v(*resource),
+            Event::LinkDown { .. } => 4,
+            Event::Take { room } | Event::Drain { room } | Event::Health { room } => v(*room),
+            Event::Listen { resource, fields, .. } => v(*resource) + 1 + len64(fields),
+            Event::Read { resource, room, operands, .. } => v(*resource) + v(*room) + 1 + len64(operands),
+            Event::Sent { count, .. } => 4 + v(*count),
+            Event::LogFrom { sub, first, cut, .. } => 4 + v(*sub) + 1 + v(*first) + len64(cut),
+            Event::Past { sub, index, entry, .. } => 4 + v(*sub) + 1 + v(*index) + pointer(entry),
+            Event::Back { first, count, rows, .. } => 4 + 1 + 1 + GROUP + v(*first) + v(*count) + len64(rows),
+            Event::Hand(h) => 1 + h.len(),
+            Event::Called { input, threads, .. } => 1 + len64(input) + len64(threads),
+            Event::Part { list, frame, .. } => 4 + len64(list) + len64(frame),
+            Event::PartPointed { list, count, rows, frame, .. } => {
+                4 + len64(list) + v(*count) + len64(rows) + len64(frame)
+            }
+        }
+    }
+}
+
+/// Appends one event: its kind, its length, its body. It writes what it is
+/// given; the reader is the check ([`Reader::tape_event`](crate::Reader::tape_event)).
+pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
+    out.push(e.kind());
+    put_varint(out, e.body_len());
+    match e {
+        Event::Frame { link, frame: b } | Event::LinkUp { link, hello: b } | Event::Sub { link, message: b } => {
+            put_u32(out, *link);
+            out.extend_from_slice(b);
+        }
+        Event::Pointed { link, count, rows, frame } => {
+            put_u32(out, *link | POINTED);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
+            out.extend_from_slice(frame);
+        }
+        Event::Pointer(p) => put_pointer(out, p),
+        Event::Tick { steady_ns: a, wall_ms: b } | Event::Digest { inputs: a, digest: b } => {
+            put_u64(out, *a);
+            put_u64(out, *b);
+        }
+        Event::Fsync { durable } => put_u64(out, *durable),
+        Event::Boot { first, last, end } => {
+            put_u64(out, *first);
+            put_u64(out, *last);
+            out.push(u8::from(*end));
+        }
+        Event::Store { call, code } => {
+            put_varint(out, *call);
+            out.push(*code);
+        }
+        Event::BadBatch { group, offset } => {
+            put_group(out, group);
+            put_u64(out, *offset);
+        }
+        Event::HandIn(b) => out.extend_from_slice(b),
+        Event::Open { name, options } => {
+            out.push(1);
+            put_text(out, name);
+            out.extend_from_slice(options);
+        }
+        Event::Close { resource } => {
+            out.push(2);
+            put_varint(out, *resource);
+        }
+        Event::LinkDown { link } => put_u32(out, *link),
+        Event::Take { room } | Event::Drain { room } | Event::Health { room } => put_varint(out, *room),
+        Event::Listen { resource, on, fields } => {
+            put_varint(out, *resource);
+            out.push(u8::from(*on));
+            out.extend_from_slice(fields);
+        }
+        Event::Read { resource, room, form, operands } => {
+            put_varint(out, *resource);
+            put_varint(out, *room);
+            out.push(*form);
+            out.extend_from_slice(operands);
+        }
+        Event::Sent { link, count } => {
+            put_u32(out, *link);
+            put_varint(out, *count);
+        }
+        Event::LogFrom { link, sub, first, cut } => {
+            put_u32(out, *link);
+            put_varint(out, *sub);
+            out.push(log::FROM);
+            put_varint(out, *first);
+            out.extend_from_slice(cut);
+        }
+        Event::Past { link, sub, index, entry } => {
+            put_u32(out, *link);
+            put_varint(out, *sub);
+            out.push(log::PAST);
+            put_varint(out, *index);
+            put_pointer(out, entry);
+        }
+        Event::Back { group, first, count, rows } => {
+            put_u32(out, 0);
+            put_varint(out, 0);
+            out.push(log::BACK);
+            put_group(out, group);
+            put_varint(out, *first);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
+        }
+        Event::Fresh { resource } => put_varint(out, *resource),
+        Event::Hand(h) => put_hand(out, h),
+        Event::Called { call, input, threads } => {
+            out.push(*call);
+            out.extend_from_slice(input);
+            out.extend_from_slice(threads);
+        }
+        Event::Part { link, list, frame } => {
+            put_u32(out, *link);
+            out.extend_from_slice(list);
+            out.extend_from_slice(frame);
+        }
+        Event::PartPointed { link, list, count, rows, frame } => {
+            put_u32(out, *link | POINTED);
+            out.extend_from_slice(list);
+            put_varint(out, *count);
+            out.extend_from_slice(rows);
+            out.extend_from_slice(frame);
+        }
+    }
+}
+
+/// The tape kind whose body a line call's input is (SHAPES 10.1's call
+/// numbers to 10.4's kinds), for kind 24; none for a number past 9 or 0.
+#[must_use]
+pub const fn call_kind(call: u8) -> Option<u8> {
+    match call {
+        1 => Some(kind::HAND_IN),
+        2 => Some(kind::TAKE),
+        3 => Some(kind::SUB),
+        4 => Some(kind::HEALTH),
+        5 => Some(kind::DRAIN),
+        6 => Some(kind::READ),
+        7 => Some(kind::LISTEN),
+        8 => Some(kind::OPEN),
+        9 => Some(kind::FRESH),
+        _ => None,
+    }
+}
+
+/// A line call's number (SHAPES 10.1) for an event of a line kind, the
+/// inverse of [`call_kind`]; none for an event of another kind.
+#[must_use]
+pub const fn kind_call(kind: u8) -> Option<u8> {
+    match kind {
+        kind::HAND_IN => Some(1),
+        kind::TAKE => Some(2),
+        kind::SUB => Some(3),
+        kind::HEALTH => Some(4),
+        kind::DRAIN => Some(5),
+        kind::READ => Some(6),
+        kind::LISTEN => Some(7),
+        kind::OPEN => Some(8),
+        kind::FRESH => Some(9),
+        _ => None,
+    }
+}
+
+/// Appends an event's body alone, with no kind and no length: for a line
+/// call, its input as SHAPES 10.1 gives it, which kind 24 carries.
+pub fn put_body(out: &mut Vec<u8>, e: &Event<'_>) {
+    let at = out.len();
+    put_event(out, e);
+    let head = 1 + crate::num::ix64(u64::from(varint_len(e.body_len())));
+    out.drain(at..at + head);
+}
+
+/// A group (SHAPES 2): the resource id, then the group number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Group {
+    /// The resource id, 16 bytes.
+    pub resource: [u8; 16],
+    /// The group's number in its resource, as a `u16`.
+    pub group: u16,
+}
+
+/// A journal pointer (SHAPES 10.4): rows of the journal by chain number.
+/// The count is at least 1: a pointer names rows. Inside a log read's
+/// entry only, a count of 0 says the entry holds no batch, and then its
+/// first chain number is 0 too, so the entry has one form.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pointer {
+    /// The first row's chain number.
+    pub first: u64,
+    /// How many rows, from it on.
+    pub count: u64,
+}
+
+impl From<(u64, u64)> for Pointer {
+    /// The pointer to `count` rows from chain number `first`. So a caller
+    /// can make one without naming the type: the kernel's walls keep the
+    /// word for an address.
+    fn from((first, count): (u64, u64)) -> Self {
+        Pointer { first, count }
+    }
+}
+
+pub(super) fn put_group(out: &mut Vec<u8>, g: &Group) {
+    out.extend_from_slice(&g.resource);
+    put_u16(out, g.group);
+}
+
+pub(super) fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
+    put_u64(out, p.first);
+    put_varint(out, p.count);
+}
+
+/// A log read's form (SHAPES 10.4, kind 21).
+pub mod log {
+    /// Where the log starts: `LogFrom`.
+    pub const FROM: u8 = 1;
+    /// One entry: `Past`.
+    pub const PAST: u8 = 2;
+    /// Raft's read-back: a group's entries by their rows.
+    pub const BACK: u8 = 4;
+}
+
+/// A read's form (SHAPES 10.1 call 6).
+pub mod form {
+    /// By key: a `varint` count of row keys, each a row-key list.
+    pub const BY_KEY: u8 = 1;
+    /// By row number: a `varint` count of row numbers, each a `varint`.
+    pub const BY_NUMBER: u8 = 2;
+    /// A pass: its cursor `varint`, then `u8` 0, the whole resource, or 1
+    /// and a partition's row-key list.
+    pub const PASS: u8 = 3;
+    /// A count: no operands.
+    pub const COUNT: u8 = 4;
+    /// Marks: a reader's name part `u64`.
+    pub const MARKS: u8 = 5;
+}

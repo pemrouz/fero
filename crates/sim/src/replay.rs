@@ -25,13 +25,12 @@
 //! main thread, so the runner can run a method call's handler again on what
 //! the replayed kernel hands up.
 //!
-//! Since R7 (spec/RECORDER.md 2.10) it can give its sent view instead
-//! ([`replay_sent`]): for each input, the frames Node handed out and the
+//! It can give its sent view instead (spec/RECORDER.md 2.10;
+//! [`replay_sent`]): for each input, the frames Node handed out and the
 //! batches it proposed, the effects a trace never stores, so the viewer can
 //! follow a write through its seal, its `ANSWER` and its `DELTA`s.
 //!
-//! Since H4c (spec/SHELL.md 5.1), each life's Node drives its own Raft
-//! (`Inside`), its first chain number its journal segment's; a life reads
+//! Each life's Node drives its own Raft (spec/SHELL.md 5.1), its first chain number its journal segment's; a life reads
 //! the journal as that life's view (the segments of its life and those
 //! before, each ended by the next one's first chain number, a crash's
 //! loss), and the disk's answers on the tape (a durable mark, a boot piece,
@@ -39,17 +38,17 @@
 //! The sent view then also holds what the copies did: each leader's own
 //! entry, each commit index risen and each batch applied.
 //!
-//! Since H7 (spec/SHELL.md 2.9) the loop over one life's tape can also take
+//! The loop over one life's tape can also take (spec/SHELL.md 2.9)
 //! the life's Node options from its caller ([`replay_made`]): for a real
 //! dir's life, the options its `node-<E>` file holds, on the view of the
 //! journal its caller reads from the dir's segments. The world's replays
-//! build their options as before and run the same loop, so the two cannot
+//! build their own options and run the same loop, so the two cannot
 //! drift. A real life's clean stop ends its tape with one more digest
 //! (RECORDER 2.4), which the world's tapes never hold: the replay's own
 //! stop must put the same.
 //!
-//! Since HT6 (spec/SHELL.md 2.15) one replay of a real thread's tape
-//! ([`replay_made_views`]) gives both of its views, and
+//! One replay of a real thread's tape (spec/SHELL.md 2.15;
+//! [`replay_made_views`]) gives both of its views, and
 //! [`crate::replay_hub`] makes a life's line view of its threads', for a
 //! real life as for a world's.
 

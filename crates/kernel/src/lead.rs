@@ -79,14 +79,7 @@ use crate::place::KeyWords;
 use crate::streams::Side;
 use crate::tail::{Bytes, Kind, Row, Spot};
 
-/// The refusal a deposed leader gives every answer still waiting: it cannot
-/// know whether the record will commit (SHAPES 11.7).
-pub(crate) const UNKNOWN: u8 = 91;
-/// The refusal of a write dropped while no leader is known (SHAPES 11.7).
-pub(crate) const NO_LEADER: u8 = 140;
-/// The refusal of a write dropped by a leader transfer, naming its target
-/// (SHAPES 11.7).
-pub(crate) const MOVED: u8 = 141;
+pub(crate) use wire::code::{MOVED, NO_LEADER, UNKNOWN};
 
 impl Group {
     /// E8: this copy leads in `term`. Its log end is built again from the

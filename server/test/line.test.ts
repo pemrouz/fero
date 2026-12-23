@@ -67,7 +67,7 @@ test('off Linux x64 a live server is refused no-server-here before any load, at 
 })
 
 
-test('a start whose room() throws is undone: the server is stopped, and no line is left (H8\'s review, nit 3)', () => {
+test('a start whose room() throws is undone: the server is stopped, and no line is left', () => {
   const settings = { project: 'p', hosts: ['127.0.0.1:1'], me: 0, dir: '/nowhere' }
   const calls: string[] = []
   // A test's addon, through the loader's seam: its start works, then its room() throws.

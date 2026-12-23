@@ -81,9 +81,7 @@ fn a_seed_gives_the_same_trace_twice_and_in_a_world_used_before() {
 /// end"): the heal restarts server 0, and its new life wakes its main
 /// thread for its kind 10 item in that same tick, so at the heal's start
 /// all else the world reads is settled but that turn. The heal must still
-/// give it its turn; before, it ended at once, and `world` now fails a wake
-/// still owed at the end. (Seeds 282 and 360 until H4c's switch to
-/// `Inside`, where the heal also waits for the new life's copy to lead.)
+/// give it its turn: `world` fails a wake still owed at the end.
 #[test]
 fn a_life_the_heal_starts_gets_its_turn() {
     let cfg = FullConfig::SOLO;
@@ -154,12 +152,10 @@ fn base_seeds_are_green_and_reach_the_chaos_and_the_scripted_frames() {
     assert!(m.forwards > 0 && m.answers > 0 && s.turns > 0, "{sum:?}");
     assert!(s.done > 1000 && s.refused > 0, "{sum:?}");
     assert!(s.snaps > 0 && s.deltas > 0, "{sum:?}");
-    // Under `Inside` (since H4c's switch) no Raft fact names a journal row:
     // `journal` checks the rows each frame in its pointer form names, and
     // `raft` reads each index a copy applied against the log as written,
-    // the replays of each restore among them, at the bar `Outside` had for
-    // the pointers, over 40 seeds, as H4c's switch made fewer writes done. `world` checked each `Sent`; `leader` each copy's leader known
-    // at each tick (no copy's start is a fact under `Inside`).
+    // the replays of each restore among them, over 40 seeds. `world` checked
+    // each `Sent`; `leader` each copy's leader known at each tick.
     assert!(m.pointers > 0, "{sum:?}");
     let applies = m.applies + run(FullConfig::BASE, 31, 40, false).monitor.applies;
     assert!(applies > 10_000, "{applies} applies over 40 seeds: {sum:?}");
@@ -229,8 +225,7 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
     sum
 }
 
-/// H4c's first step (spec/SHELL.md 5.1): `base` and `solo` with Node's
-/// Raft, each seed green, with writes done, flushes landed, crashes that
+/// `base` and `solo` with Node's Raft (spec/SHELL.md 5.1), each seed green, with writes done, flushes landed, crashes that
 /// lose rows no flush covered, and later lives that restore their copies
 /// from the journal.
 #[test]
@@ -244,8 +239,7 @@ fn inside_seeds_run_green() {
     }
 }
 
-/// H4c's second step: the monitors that read Raft's facts until then read
-/// Node's copies and the logs as written: `raft` each index applied,
+/// The monitors read Node's copies and the logs as written: `raft` each index applied,
 /// `leader` each copy's leader known after a tick.
 #[test]
 fn inside_monitors_read_node_s_copies() {

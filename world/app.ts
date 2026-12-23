@@ -534,7 +534,7 @@ export class App {
     for (const e of c.diff) if (e.version !== undefined) this.#saw(name, e.key, e.version)
   }
 
-  /** Each link's last state, after the heal, for M-rows (2.16, as built). */
+  /** Each link's last state, after the heal, for M-rows (2.16). */
   finals(): Final[] {
     const out: Final[] = []
     for (const [link, part] of [[this.#link, null], [this.#part, PART_LINK]] as const) {

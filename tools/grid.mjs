@@ -47,7 +47,7 @@ export function renderGrid(ledger, slices, budget, later, scanned) {
   out.push(`known by: model ${n('model')} (${ledger.filter(isPartial).length} of them on a smaller or older model), seeds ${n('seeds')}, spec ${n('spec')}, code ${n('code')}, measured ${n('measured')}, reasoned only ${n('reasoned')} of ${ledger.length}.`)
   out.push(`unsure grain: ${ledger.filter(r => r.low === 0).length} records may fold into a named other record (low 0); ${ledger.filter(r => r.high > 1).length} may hide more than one rule (high over 1).`)
   out.push(`S0 builds no rule: it proves the Raft port, which carries ${raft.filter(inPort).length} of the ${raft.length} Raft records; S1 turns those on.`)
-  out.push(`proven: ${ledger.filter(r => !String(r.proof).startsWith('none-yet')).length} of ${ledger.length}.   kept for after the first build: ${later.length} records (spec/later.json).`)
+  out.push(`kept for after the first build: ${later.length} records (spec/later.json).`)
   if (scanned) {
     out.push(`built: rule-scan finds ${scanned.sites} marker sites (${scanned.rust} in Rust, ${scanned.ts} in TypeScript); ${scanned.ids} of ${scanned.of} ledger ids have a site. A site is a marker in the code, not a proof.`)
     out.push(`bars: judged by each step's own gates and pins and by the owner's cards, not by this map.`)

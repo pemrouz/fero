@@ -29,14 +29,13 @@
 //! outside in the own stream"). An ask that comes in by the door's ask
 //! inputs and names [`OWN`] is left out ([`leave_out_own`]): a write
 //! where the judge walks a step's asks (`judge.rs`), a call in `calls.rs`.
-//! It is refused at once `forbidden` (`judge::FORBIDDEN`; before, the code
-//! that never ships, `judge::LEFT_OUT`), before the stream check, so it
+//! It is refused at once `forbidden` (`judge::FORBIDDEN`), before the
+//! stream check, so it
 //! neither reads nor moves the stream's state. Else an outside ask
 //! numbered above a slot's sequence would make each later handed-in write
 //! to that slot a repeat, never logged, and one at the number of a
 //! handler's record would be told that record's answer. SHAPES 5.2 field 5
-//! says that only a handler's write goes in that stream; the link's
-//! refusal of such an ask by name is still owed (the design, 7.2).
+//! says that only a handler's write goes in that stream.
 //!
 //! **Its answer** is an answer like any other, with the call's token and
 //! copy 0, and [`Effects::hands`] names it with the change's number in
@@ -378,9 +377,8 @@ impl Group {
 }
 
 /// Leaves out an ask from outside that names the own stream, a write or a
-/// call: refused at once `forbidden` ([`FORBIDDEN`]; before,
-/// [`crate::judge::LEFT_OUT`]), with no record and no change to the log
-/// end. Nothing of the stream is read, so the judgement's mark is 0. The
+/// call: refused at once `forbidden` ([`FORBIDDEN`]), with no record and
+/// no change to the log end. Nothing of the stream is read, so the judgement's mark is 0. The
 /// world never sends one, so the path that calls this is cold.
 #[cold]
 pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {

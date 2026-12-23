@@ -8,7 +8,7 @@
 // that floor as its cursor (`positions.2`): its picture is the answer, `END end` follows it, and
 // nothing is kept (`get.1`, `subscribe.28`). On the root, the ready whole's rows once its place
 // is at the floor in every slot; refused `not-held` with no whole ready, or where a stopped
-// group is behind the floor. select.ts decides, sends and reads the frames; this file holds the
+// group is behind the floor. reads.ts decides and takes the answer; this file holds the
 // checks and the rules. One option is built, `{ version: true }` (`get.3`; spec/SURFACE.md 5.5
 // picks 1 to 3): on a row's or a field's lens the answer is `{ value, version }`, the row's
 // version as text, from the store's version column where held and from the picture's row on a

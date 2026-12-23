@@ -9,7 +9,8 @@ import { VERSION } from './codec/frame.ts'
 import { fromWire, refused } from './error.ts'
 import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
-import { AGAIN_MS, type Net, type Selections } from './select.ts'
+import { AGAIN_MS, type Net } from './net.ts'
+import { type Selections } from './select.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
@@ -187,7 +188,7 @@ export class Opens {
       res.learned = true
       this.#tellLearned()
       // A SUB that waited for this check may go.
-      if (this.#reads.due(this.#net.now)) this.#net.poke()
+      if (this.#reads.due()) this.#net.poke()
       return
     }
     if (hasRetry(ans.code)) {
@@ -199,7 +200,7 @@ export class Opens {
     }
     h.state = 'done'
     // A link's own hint, refused: each subscription waiting on it stops.
-    if (h.fixed !== null) this.#reads.refusedCheck(this.#net, res, link, ans.code)
+    if (h.fixed !== null) this.#reads.refusedCheck(res, link, ans.code)
     else this.#failed(res, ans.code)
   }
 

@@ -49,16 +49,9 @@ use draws::{small, Draw, How, Writers};
 use plain::{PlainCopy, Row};
 use sim::lead::{
     AnswerOut, Ask, AskBody, CallId, Change, EndItem, HandIn, HandOutcome, Judged, LogEntry, Path, StreamOption,
-    TableItem, Verdict,
+    TableItem, Verdict, ABSENT_ROW, GAP, RETRY, THREW, UNKNOWN,
 };
 use sim::lead_kernel::KernelPath;
-
-/// Refusal codes of SHAPES 11.7.
-const ABSENT_ROW: u8 = 15;
-const THREW: u8 = 56;
-const UNKNOWN: u8 = 91;
-const RETRY: u8 = 142;
-const GAP: u8 = 144;
 
 /// Set in the copy of this test binary that runs as the control.
 const CONTROL: &str = "KERNEL_BESIDE_CONTROL";

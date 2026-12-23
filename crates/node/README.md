@@ -1,7 +1,7 @@
 # node
 
-The addon: the boundary between a server's JavaScript and its Rust (step
-H8 of [spec/SHELL.md](../../spec/SHELL.md), 2.8, "As built at H8"). It is
+The addon: the boundary between a server's JavaScript and its Rust
+([spec/SHELL.md](../../spec/SHELL.md) 2.8). It is
 a `cdylib`, built as `target/release/libfero_node.so`, which a Node
 process loads by `process.dlopen` through `server/line.ts`, the one file
 of the server's TypeScript that loads native code. Packed, it is
@@ -14,7 +14,7 @@ loader refuses `no-server-here` (126) before any load.
 
 | Function | What it does |
 |---|---|
-| `start(settings, wake)` | starts the process's one server from one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, and the function a kernel thread wakes the main thread with (a Node-API threadsafe function with no data and no bound on its queue). Its groups share a fixed set of kernel threads, one for each processor the process may use, beside a front thread that holds none (since HT5, SHELL 2.15 and SHARED); `stop()` lets the wake go only once every one has ended. The Node environment that calls it (the main thread's or a worker's) owns the server: it alone may call `step`, `room()` and `stop()` while the server runs. The addon adds a cleanup hook for that environment, so when Node tears it down (a worker that ends) the server is stopped cleanly and the wake let go before Node frees it |
+| `start(settings, wake)` | starts the process's one server from one SHAPES 4 object of `project`, `hosts`, `me` and `dir`, each of its type and no other key, and the function a kernel thread wakes the main thread with (a Node-API threadsafe function with no data and no bound on its queue). Its groups share a fixed set of kernel threads, one for each processor the process may use, beside a front thread that holds none (SHELL 2.15); `stop()` lets the wake go only once every one has ended. The Node environment that calls it (the main thread's or a worker's) owns the server: it alone may call `step`, `room()` and `stop()` while the server runs. The addon adds a cleanup hook for that environment, so when Node tears it down (a worker that ends) the server is stopped cleanly and the wake let go before Node frees it |
 | `step(kind, input, buf)` | `LineStep`: one line call, its tape kind (8, 11, 12, 13, 14, 16, 19 or 22; a whole number from 0 to 255, else refused, never cut) and its input in SHAPES 10.1's bytes, the buffer it fills or `null`; its result is a number below 2^53. Kind 15, the drain, is refused: the tape goes to its writer thread |
 | `room()` | one external `ArrayBuffer` over the take room (1 MiB, made once for the process and never freed), the first time the process asks; a take into a view of it is filled in place. `null` after that, and when V8 refuses an external buffer (SHELL 7.1, risk 9); every take is then copied. `server/line.ts` keeps the view it got across its stops and starts |
 | `stop()` | stops the server cleanly, then lets the wake go and removes the cleanup hook |
@@ -26,8 +26,7 @@ throws one with no `code` (SHELL 1.1). These are refused with a plain `Error`
 before the call is an input: a call from a Node environment other than
 the one that started the server, a buffer that overlaps part of the take
 room, and a `Uint8Array` over a `SharedArrayBuffer` (settings, an input or
-a buffer), which another thread could write during the call (SHELL 2.8,
-"H8's review fixes").
+a buffer), which another thread could write during the call (SHELL 2.8).
 
 ## Where the code is
 
@@ -52,7 +51,7 @@ a buffer), which another thread could write during the call (SHELL 2.8,
 - `cargo test --release -p node`: the unit tests of where a buffer lies
   against the take room and of a kind read from its bits, and
   `tests/rules.rs`, the wall. The wall reads
-  SHELL 2.8's pick 8 for the count and holds `napi.rs` to it; it finds no
+  SHELL 2.8's `unsafe` line for the count and holds `napi.rs` to it; it finds no
   `unsafe`, `#[no_mangle]`, `#[export_name]`, `#[link_section]`,
   `allow(unsafe_code)`, `extern` block or `#[link]` outside `napi.rs`, and
   no `#[path]` or `include!` anywhere; it holds the manifest to `io` alone,

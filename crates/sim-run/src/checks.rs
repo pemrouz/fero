@@ -116,8 +116,8 @@ mod tests {
 
     #[test]
     fn lead_path_refuses_the_writes_only_reading() {
-        // The cost behind a call is read only with calls (stage D). The
-        // mode once ignored the flag and ran with calls.
+        // The cost behind a call is read only with calls, so the flag
+        // is refused, not ignored.
         let a = args(&["lead-path", "--option", "kag-c0", "--writes-only"]);
         assert_eq!(code(lead_path(&a)), code(ExitCode::from(2)));
     }

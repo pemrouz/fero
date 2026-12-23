@@ -56,6 +56,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::change::Steps;
+use wire::code::DONE;
 use wire::num::{ix, len32, len64};
 use wire::record::{Numbers, Outcome};
 use wire::{Reader, Version};
@@ -86,9 +87,6 @@ macro_rules! listed {
         }
     };
 }
-
-/// Done (SHAPES 11.7: 0).
-const DONE: u8 = 0;
 
 /// How a handler ended, kept while the call's answer waits.
 #[derive(Clone, Copy, Debug)]

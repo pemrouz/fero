@@ -75,7 +75,7 @@ client lens.2: caught; ts: table tools/bite.mjs, seed -
 client lens.3: caught; ts: table tools/bite.mjs, seed -
 client link-ends.4: caught; ts: table tools/bite.mjs, seed -
 client methods.1: caught, by a seed; ts: table tools/bite.mjs, seed methods: methods seed 1, monitor: CL7: client 3: a still path call (stream 5bdd9937dd60b2ba, call 8
-client positions.1: caught, by a seed; rust: table flow plants.rs, seed base: base seed 1, monitor: frames: client 4 link 0: FlowFault: fero: a record past its slot's l
+client positions.1: caught, by a seed; rust: table flow plants.rs, seed base: base seed 1, monitor: frames: client 4 link 0: LinkFault: fero: a record past its slot's l
 client positions.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 4, monitor: M-mono: client 4: a read of totals row p3 gave 80, which no version 
 client presence-rows.1: caught, by a seed; ts: table tools/bite.mjs, seed lapse: lapse seed 2, monitor: M-lease: session 75d34acde9b0720f lapsed at 1824 with no lease writ
 client route-smart.1: caught; ts: table tools/bite.mjs, seed -

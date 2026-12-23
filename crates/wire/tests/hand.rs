@@ -30,7 +30,7 @@ const NULL: [u8; 1] = [0x01];
 
 /// The refusal codes SHAPES 11.7 names, typed from its table number by
 /// number, block by block: 77 of them. This list is the test's own; it
-/// takes nothing from `wire::answer`, so the two are held against each
+/// takes nothing from `wire::code`, so the two are held against each
 /// other below.
 #[rustfmt::skip]
 const NAMED: [u8; 77] = [
@@ -369,9 +369,9 @@ fn a_refusal_code_is_one_shapes_11_7_names_and_only_threw_brings_changes() {
     // The test's own table and wire's agree on every byte: 0 is done, and
     // no refusal.
     assert!(NAMED.contains(&THREW) && NAMED.contains(&RULE) && !NAMED.contains(&0));
-    assert_eq!((THREW, wire::answer::DONE), (wire::answer::THREW, 0));
+    assert_eq!((THREW, wire::code::DONE), (wire::code::THREW, 0));
     for code in 0..=u8::MAX {
-        assert_eq!(wire::answer::is_named(code), code == 0 || NAMED.contains(&code), "code {code}");
+        assert_eq!(wire::code::is_named(code), code == 0 || NAMED.contains(&code), "code {code}");
     }
     let object = [0x08, 0x01, 0x01, 0x61, 0x05, 0x02];
     for code in 0..=u8::MAX {

@@ -210,7 +210,7 @@ pub(crate) struct Hub {
     /// (form 9) until its number is used again (row 18).
     subs: BTreeMap<(u32, u64), Option<u32>>,
     /// The asks handed on and not yet read by a Node, each by its link and
-    /// number: the thread its slot names (row 3 of 2.15 item 7).
+    /// number: the thread its slot names (spec/SHELL.md 2.15).
     asks: BTreeMap<(u32, u64), u32>,
     /// The woken set, and whether the main thread has taken since its last
     /// wake.
@@ -765,7 +765,7 @@ impl FullWorld {
 
     // ---- what a step is checked by ----
 
-    /// Row 7 of 2.15 item 7: as a thread is handed its group's open, it
+    /// A late thread misses nothing: as it is handed its group's open, it
     /// holds every link up, and on each member link the clock the front read
     /// last. A link with an item still waiting for either thread is passed
     /// over.
@@ -791,7 +791,7 @@ impl FullWorld {
         }
     }
 
-    /// Row 18 of 2.15 item 7: a thread handed form 9 for a sub hands out no
+    /// A sub number used again: a thread handed form 9 for a sub hands out no
     /// message of it from that step on, no `END` either.
     pub(crate) fn drops(&mut self, server: u32, thread: u32, link: u32, sub: u64) {
         let of = self.servers[ix(server)].hub.subs.get_mut(&(link, sub));
@@ -1007,7 +1007,7 @@ impl FullWorld {
 }
 
 /// The thread an ask's slot names, read beside [`Router`]'s own reading
-/// (row 3 of 2.15 item 7): the front for a resource not open.
+/// (spec/SHELL.md 2.15): the front for a resource not open.
 fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, flags: u8, body: &[u8]) -> u32 {
     let mut keys = Keys::new();
     let a = read_ask(flags, body, &mut keys).expect("full: an ask routed reads");
@@ -2020,7 +2020,7 @@ mod tests {
         s.e.world_mut().servers[0].hub.taken = false;
         let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let _ = s.line(0, &Event::Sub { link: 0, message: &m });
         s.send(link, &[write(3, "orders", &[&part(1)], 6, 2)]);
         s.run(30);
@@ -2106,7 +2106,7 @@ mod tests {
     #[test]
     fn row_18_what_comes_behind_a_sub_that_waits_goes_after_it() {
         let mut end = Vec::new();
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let (mut s, link, other) = used_again(&[hint(9, "orders"), end]);
         s.late_hands(0, 60);
         s.run(30);

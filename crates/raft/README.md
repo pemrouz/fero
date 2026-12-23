@@ -79,35 +79,32 @@ count an entry's encoded size.
 
 Four files are not Go files: [src/num.rs](src/num.rs) and
 [src/gostd.rs](src/gostd.rs) hold what Go's `int` and Go's standard
-library give for free; [src/seeded.rs](src/seeded.rs) (since slice 1b's
-step H4b) holds a seeded random source for the election timeouts,
+library give for free; [src/seeded.rs](src/seeded.rs) holds a seeded
+random source for the election timeouts,
 splitmix64 behind the port's `Rand`, and a `Config` that holds it, so a
 host that replays a run draws the same timeouts. etcd draws from Go's
 global source. Its state is an `AtomicU64`, since `Rand` takes `&self`
 and must be `Send + Sync`; it is the crate's one atomic, which the rules
 test holds. The port's Go-matching tests do not touch it.
-[src/raftpb/data.rs](src/raftpb/data.rs) (since the cuts before slice 1b's
-step H4c, spec/SHELL.md 2.6) holds `Data`, an entry's data: an `Rc` of a
+[src/raftpb/data.rs](src/raftpb/data.rs) holds `Data`, an entry's data
+(spec/SHELL.md 2.6): an `Rc` of a
 value the host made, which gives the bytes (the trait `Payload`) and may
 keep something beside them that Raft never reads. A clone counts a
 reference and copies no byte, as a copy of a Go slice shares its array;
 two handles are equal, and print, by their bytes, so every output of the
-port reads as before. `Rc` holds no atomic, and the crate keeps one thread,
+port reads as Go's. `Rc` holds no atomic, and the crate keeps one thread,
 as Go's `RawNode` does.
 
-## Known costs of this round
+## Where the lists are made
 
 - Lists of entries are made where Go shares a slice (the `Ready`'s
   committed entries, the storage messages' entries and their answers', each
   follower's `MsgApp`, the proposal's list of one): each is a list of
-  handles, so no entry's bytes are copied (`src/raftpb/data.rs`, since the
-  cuts before slice 1b's step H4c). Since slice 1b's step H4b,
+  handles, so no entry's bytes are copied (`src/raftpb/data.rs`).
   `RawNode::ready` takes the outgoing messages instead of copying them, as
-  `accept_ready` empties them in any case (spec/SHELL.md 2.6, CP1's cuts);
+  `accept_ready` empties them in any case (spec/SHELL.md 2.6);
   the order of `Ready.messages` is Go's, which a unit test in
-  `src/rawnode.rs` holds (since H4b's review: before it only
-  `raft-datadriven` caught a `Ready` that put the local messages first).
-  Since the cuts before H4c, `RawNode::ready_into` (not Go's) fills a
+  `src/rawnode.rs` holds. `RawNode::ready_into` (not Go's) fills a
   `Ready` the host keeps, each of its lists keeping its room, which a unit
   test holds equal to `ready`'s, `Ready` for `Ready`, on two clusters run
   side by side; and Raft's own lists of messages, read states and

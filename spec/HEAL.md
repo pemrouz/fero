@@ -938,8 +938,8 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `bulk-rate-cap.1` | 2.10 | G6 | io (`rate.rs`) | G6's rate table: a catch-up's bytes a second above the cap |
 | `subscribe.8` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a reader below the trim skipped ahead |
 | `subscribe.9` | 2.10 | G2 | kernel (a reader below the trim) | `trim`: a follower answers `expired` |
-| `subscribe.21` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/derive.ts`) | the client's bite: a lost link taken as `expired`; the deriver's bite: a batch that does not read taken as `expired` (its `SUB`s are local, so it has no link to lose) |
-| `subscribe.22` | 2.10 | GC | TypeScript (`client/src/select.ts`, `server/derive/reader.ts`) | the same bites: a reader told `expired` reads on, or its caller is not told |
+| `subscribe.21` | 2.10 | GC | TypeScript (`client/src/reads.ts`, `server/derive/derive.ts`) | the client's bite: a lost link taken as `expired`; the deriver's bite: a batch that does not read taken as `expired` (its `SUB`s are local, so it has no link to lose) |
+| `subscribe.22` | 2.10 | GC | TypeScript (`client/src/reads.ts`, `server/derive/reader.ts`) | the same bites: a reader told `expired` reads on, or its caller is not told |
 | `raft-snapshot.1` | 2.10 | G2 | kernel (`snap.rs`) | `snapshot-equal`: a cut at an index not yet applied |
 | `raft-snapshot.4` | 2.10 | G2 | kernel (`snap.rs`); io (`snapfile.rs`) | `trim-safe` under the power-cut sweep |
 | `raft-snapshot.5` | 2.10 | G2 | kernel (`snap.rs`) | `trim-safe` |
@@ -992,7 +992,7 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 
 Of the 142: 137 can be switched off, each with a named test; 5 cannot, since they say what a structure is (`healing-self.5`, `.9`, `.13`, `row-store.5`, `fold-version.3`). T4's 85 % is then at least 117 of the 137 caught, the rest listed on the map with a reason. *(G0's table had 135 and 115, with `subscribe.21` and `.22` stepless; GC takes them since its review.)* Each test this table names is named in its step's "what turns green" (section 6) or in 5.1.
 
-**Two records a small step takes** (G0's finding; step GC since its review). `subscribe.21` and `.22` are a reader's: a subscription is expired only on a server's answer, and expired ends it. Their behaviour is already slice 1's code: the client's selections end a subscription on an `END` with any code but those they go elsewhere on, `expired` among them (`client/src/select.ts`), and the deriver takes `END expired` as the end of its life (`server/derive/derive.ts`); a lost link is never read as `expired`. Only the markers are missing, so GC puts them in, in `client/` and `server/derive/`, each biting when switched off.
+**Two records a small step takes** (G0's finding; step GC since its review). `subscribe.21` and `.22` are a reader's: a subscription is expired only on a server's answer, and expired ends it. Their behaviour is already slice 1's code: the client's selections end a subscription on an `END` with any code but those they go elsewhere on, `expired` among them (`client/src/reads.ts`), and the deriver takes `END expired` as the end of its life (`server/derive/derive.ts`); a lost link is never read as `expired`. Only the markers are missing, so GC puts them in, in `client/` and `server/derive/`, each biting when switched off.
 
 ## 5. Tests
 

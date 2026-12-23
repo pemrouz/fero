@@ -343,6 +343,17 @@ sitting() {
   series line base one shared
 }
 
+# The runs a series made since it started, moved to <folder>.void when the clock stopped it: a step
+# on a clock that was off has nothing it wrote read (5.5, "The clock"), and turns.sh would keep a
+# run whose file ends with its status. Runs from an earlier start, stopped otherwise, stay.
+void_since() {
+  find "$1" -maxdepth 1 -name '*.txt' -newer "$2" | while read -r f; do
+    mkdir -p "$1.void"
+    mv -f "$f" "$1.void/"
+    [ ! -d "${f%.txt}" ] || { rm -rf "$1.void/$(basename "${f%.txt}")"; mv "${f%.txt}" "$1.void/"; }
+  done
+}
+
 # One series of the sitting: series <name> <setting>..., the name a pin or a row on the addon, with
 # -meter or -own for that kind of form; the turns' reading in <name>/turns.txt.
 series() {
@@ -359,12 +370,15 @@ series() {
   so=$sd/$name
   # A series stopped after its last run, but before its mark, reads its runs again.
   rm -f "$so/turns.txt"
+  mkdir -p "$so"
+  touch "$so.from"
   log_start "shared-$name"
   rc=0
   # shellcheck disable=SC2086
   env TURNS_BASE="$SP/base" TURNS_TIMING="sh $LAP/run.sh before shared-$name" PINS_DIR="$SP/pins-work" \
     ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
-  log_stop "shared-$name"
+  log_stop "shared-$name" || rc=$?
+  if grep -q '^the clock is off' "$OUT/stopped" 2> /dev/null; then void_since "$so" "$so.from"; fi
   stopped
   [ $rc = 0 ] || die "the series $name stopped (exit $rc): see $so.log"
   mark "shared.$name"

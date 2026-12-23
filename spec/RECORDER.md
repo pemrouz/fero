@@ -26,7 +26,7 @@ What sits beside it has its own page:
 
 | Piece | Where |
 |---|---|
-| The tape's bytes: writer, strict reader, running hash | `crates/wire/src/tape.rs` |
+| The tape's bytes: writer, strict reader, running hash | `crates/wire/src/tape/` |
 | Recording and the digest: `Tape` | `crates/kernel/src/tape.rs`, called first and last in `Node::step` (`node.rs`) |
 | The tape's owner | the world (`crates/sim/src/full.rs`, `full_threads.rs`), or live each kernel thread and the tape writer (`crates/io/src/tape.rs`) |
 | The bulk bytes tapes point to | the world's journal (`crates/sim/src/full_journal.rs`), or `io`'s |
@@ -327,7 +327,7 @@ For each configuration it prints what the configuration does, its chaos in words
 
 SHAPES holds every byte: a tape file 6.2, a journal row and a segment 6.3 and 6.6, a frame 7.1, the line calls' inputs 10.1 and 10.2, the tape's kinds 10.4 and 11.10. A change to a tape's form changes SHAPES first, then `wire::tape` and its golden files.
 
-`crates/wire/src/tape.rs` cites these choices by name:
+`crates/wire/src/tape/` cites these choices by name:
 
 | Name | The choice |
 |---|---|

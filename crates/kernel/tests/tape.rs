@@ -4,8 +4,7 @@
 //! - Each input Node takes goes on the tape as `wire`'s golden file of its
 //!   event says, byte for byte; a call Node does not take yet, and a call
 //!   that names a resource a new Node has not opened, panics after its
-//!   record, and its row checks the same bytes. A Raft fact's rows (kind
-//!   18) went with the kind at H4c's step 4. A read, a listen and a close
+//!   record, and its row checks the same bytes. A read, a listen and a close
 //!   of a resource opened go on the tape as their events. A read of a
 //!   group's log goes on as kind 21, an entry by its pointer alone, and a
 //!   cut the tape could not read panics before its record.
@@ -130,7 +129,7 @@ fn read<'a>(form: u8, operands: &'a [u8], buf: &'a mut [u8]) -> NodeIn<'a> {
 const BATCH: &[u8] = &[0xb0, 0xb1, 0xb2];
 
 /// Each golden file of an input Node takes, with the input it records, and
-/// whether Node panics on it on a new Node: as built at S3b, a call not
+/// whether Node panics on it on a new Node: a call not
 /// built yet, and a call naming a resource not open.
 #[test]
 fn each_input_goes_on_the_tape_as_its_golden_file() {
@@ -263,8 +262,8 @@ impl Hash {
                 self.bytes(&point.to_le_bytes());
             }
         }
-        // The rows and whether one needs a flush, the read-backs and,
-        // since H4b's review, the restores, each only when there are any.
+        // The rows and whether one needs a flush, the read-backs and
+        // the restores, each only when there are any.
         if !out.rows.is_empty() {
             self.bytes(&u64::try_from(out.rows.len()).unwrap().to_le_bytes());
             for r in &out.rows {

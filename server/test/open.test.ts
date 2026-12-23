@@ -99,7 +99,7 @@ test('listen: false is one voter: it opens in a world of one, and is refused in 
   })
 })
 
-test('a live founding holds its hosts, each a voter: listen: false or copies unlike them refused config (H8)', async () => {
+test('a live founding holds its hosts, each a voter: listen: false or copies unlike them refused config', async () => {
   const { line, done } = scripted(() => true)
   const m = new Main({ founding: { voters: 3, hosts: ['a:1', 'b:1', 'c:1'] }, print: () => {} })
   useMain(m)
@@ -130,7 +130,7 @@ test('under a world, a name it does not bind is refused unbound before any call 
   })
 })
 
-test('a server\'s options unlike the founding, or not taken in slice 1a, are refused config', async () => {
+test('a server\'s options unlike the founding, or not taken, are refused config', async () => {
   await aroundMain({}, async (line) => {
     const refusedFor = async (opts: Record<string, unknown>, detail: RegExp): Promise<void> => {
       const e = await outcome(fero('orders', opts))

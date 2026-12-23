@@ -38,8 +38,8 @@
 
 use alloc::vec::Vec;
 
-use crate::answer::is_named;
 use crate::change::STEP_TEXT;
+use crate::code::is_named;
 use crate::crc::{crc32, update, update_fnv};
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::file::{self, put_header, Header};

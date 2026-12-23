@@ -1305,7 +1305,7 @@ impl Drive {
         }
         if let Some(mut m) = apply {
             for e in &m.entries {
-                assert!(e.get_type() == pb::EntryNormal, "kernel: slice 1 proposes no member change (2.6)");
+                assert!(e.get_type() == pb::EntryNormal, "kernel: no member change is proposed yet (2.6)");
                 assert_eq!(e.get_index(), c.applied + 1, "kernel: committed entries come in order");
                 c.applied = e.get_index();
                 self.given += 1;
@@ -1350,7 +1350,7 @@ impl Drive {
     fn append(&mut self, key: Key, m: pb::Message, must_sync: bool) {
         assert!(
             m.snapshot.as_ref().is_none_or(|s| s.get_metadata_index() == 0),
-            "kernel: slice 1's storage gives no snapshot, so Raft hands none to save (2.6)"
+            "kernel: the storage gives no snapshot yet, so Raft hands none to save (2.6)"
         );
         let group = Group { resource: key.0, group: key.1 };
         let before = self.next;

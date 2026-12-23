@@ -41,10 +41,7 @@ pub use crate::heals::{hold, same, Row};
 pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
-/// SHAPES 11.7's `disk-full`, written out here so a row does not read the
-/// kernel's own constant, and `cross-partition`.
-pub const DISK_FULL: u8 = 71;
-pub const CROSS_PARTITION: u8 = 13;
+pub use wire::code::{CROSS_PARTITION, DISK_FULL};
 
 /// The partition every row is in, but [`It::Elsewhere`]'s, in [`Q`].
 pub const P: &str = "p";

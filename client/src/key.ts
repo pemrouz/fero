@@ -120,3 +120,7 @@ export const textKey = (resource: string, steps: readonly unknown[], ask: WriteA
   if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', resource, { key: key.text, detail: `a number step in ${where}` })
   return key as { rows: string[], path: string[], text: string[] }
 }
+
+/** A path for the array forms: an array, else `bad-path`. */
+export const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
+  Array.isArray(path) ? path : refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' })

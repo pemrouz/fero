@@ -3,8 +3,7 @@
 // It fails when:
 //   1. a record in spec/ledger.json or spec/later.json is malformed, holds more than one sentence, or an id repeats or is used again
 //      after it was retired (spec/retired.json);
-//   2. a record claims more than it has: a proof, a site or a test before anything is built; a "known" by model, seeds or
-//      measurement that names no experiment or file; a low of 0 that names no record it may fold into;
+//   2. a record claims more than it has: a "known" by model, seeds or measurement that names no experiment or file; a low of 0 that names no record it may fold into;
 //   3. spec/budget.json is missing, names no card, differs from the line its card holds, has more than 10 % of headroom,
 //      or a layer, a slice or the whole passes it;
 //   4. spec/slices.json is missing or disagrees with the ledger's own counts or its data 5 mechanisms;
@@ -116,7 +115,6 @@ console.log(`  ledger   ${show(t.total)} at low and high; ${new Set(ledger.map(r
 console.log(`  layers   ${LAYERS.map(l => `${l} ${t.layers[l].records}`).join('  ')}`)
 console.log(`  slices   ${SLICES.map(s => `S${s} ${t.slices[s].records}`).join('  ')}`)
 console.log(`  known    ${KNOWN.map(k => `${k} ${ledger.filter(r => r.known === k).length}`).join('  ')}; ${ledger.filter(isPartial).length} of the models are partial`)
-console.log(`  proof    ${ledger.filter(r => !String(r.proof).startsWith('none-yet')).length} earned, ${ledger.filter(r => String(r.proof).startsWith('none-yet')).length} none yet`)
 console.log(`  later    ${later.length} records kept for after the first build; ${retired.length} ids retired`)
 console.log(`  budget   ${budget ? `${budget.status}; ${budget.total} records, ${budget.headroom_pct} % of headroom on any line` : 'missing'}`)
 console.log(`  slices   ${slices ? 'spec/slices.json read' : 'spec/slices.json is missing or broken'}`)

@@ -32,6 +32,7 @@ use wire::answer::LAPSED;
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
+use wire::code::{NO_LEADER, UNKNOWN};
 use wire::record::{put_outcome_record, Body, Numbers, Outcome, HAS_MARK, MARK_STREAM};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
@@ -42,10 +43,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [7; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a loss and a drop give.
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
 
 /// The session the tests lapse, another, and a deriver reader's stream
 /// with the session's low bits.

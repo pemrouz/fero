@@ -280,7 +280,7 @@ impl Node {
             let link = rd.u32().expect(bad);
             assert!(
                 link == LINE_LINK,
-                "kernel: an own ask on local link {link} is the caller's fault: slice 1 takes local link 0 alone \
+                "kernel: an own ask on local link {link} is the caller's fault: it comes on local link 0 alone \
                  (server/DESIGN.md 2.10)"
             );
             let verb = rd.u8().expect(bad);

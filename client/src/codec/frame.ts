@@ -14,7 +14,7 @@
 //
 // **The verbs read here** are HELLO and PING (7.3, link.ts), ASK and ANSWER (7.5, ask.ts and
 // answer.ts), and SUB, SNAP, DELTA and END (7.6, flow.ts). A verb SHAPES 11.1 lists that is not
-// read yet (DOOR and DIAG, slice 7; the Raft family, whose links come in slice 1b; CREDIT,
+// read yet (DOOR and DIAG, slice 7; the Raft family, never on a client's link; CREDIT,
 // slice 4) is refused VerbNotYet, and a verb it does not list ends the link (BadVerb). So no
 // batch rides a frame read here, and the checksum covers every byte after field 5.
 //

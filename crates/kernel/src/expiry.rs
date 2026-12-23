@@ -48,6 +48,7 @@ use alloc::vec::Vec;
 use core::cmp::Reverse;
 
 use rule::rule;
+use wire::code::DONE;
 use wire::num::{len64, Reader};
 use wire::record::{Numbers, Reason};
 
@@ -68,9 +69,6 @@ const IN_OVERLAY: u64 = 1 << 32;
 /// The pairs the heap may hold past twice the live ends before it is made
 /// again from them (spec/SURFACE.md 5.13 pick 5).
 const SLACK: u64 = 64;
-
-/// The answer an expiry keeps in its stream: done, with no answer sent.
-const DONE: u8 = 0;
 
 /// A group's ends: the side table every copy keeps, and the leader's heap.
 #[derive(Debug, Default)]

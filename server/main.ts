@@ -406,7 +406,7 @@ export class Main {
         // An answer to an own ask: to the life's client, as a frame of its one message.
         const c = this.#client
         if (c === null) throw new Error(`fero: an answer to own ask ${it.ask}, in a life that made no own ask`)
-        if (it.link !== LINE_LINK) throw new Error(`fero: an answer on local link ${it.link}; slice 1 has local link 0 alone`)
+        if (it.link !== LINE_LINK) throw new Error(`fero: an answer on local link ${it.link}; there is local link 0 alone`)
         const f = new Writer(it.message.length + 16)
         beginFrame(f)
         f.raw(it.message)

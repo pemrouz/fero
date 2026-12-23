@@ -31,9 +31,7 @@ use crate::input::Ask;
 use crate::judge::{answer, judged};
 use crate::members::{Machine, FULL};
 
-/// SHAPES 11.7's `disk-full`: a "not now" code (70 to 89), given at once
-/// with no record.
-pub const DISK_FULL: u8 = 71;
+pub use wire::code::DISK_FULL;
 
 /// How far past the threshold free space must come before short goes
 /// (HEAL 2.11): one batch's cap (`links.4`), the most one seal hands `io`,

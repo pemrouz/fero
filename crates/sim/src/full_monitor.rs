@@ -72,12 +72,10 @@ use alloc::vec::Vec;
 use kernel::{resource_id, Node, NodeOut, BAD_SHAPE, WRONG_PROJECT};
 use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
+use wire::code::MOVED;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{hello, ping};
 use wire::{Keys, Refused};
-
-/// SHAPES 11.7's `moved`.
-const MOVED: u8 = 141;
 
 /// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, "In Node",
 /// item 5).

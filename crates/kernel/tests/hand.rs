@@ -50,6 +50,7 @@ use rule::copy::bites;
 use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
+use wire::code::{ABSENT_ROW, CONFLICT, GAP, MOVED, UNKNOWN};
 use wire::hand::{put_hand_in, put_number, put_whole_hand_in, Head, Outcome};
 use wire::record::{put_change_record, put_outcome_record, Body, Numbers, Outcome as RecordOutcome};
 use wire::slot::slot_of;
@@ -61,13 +62,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a hand-in's tests meet.
-const ABSENT_ROW: u8 = 15;
-const CONFLICT: u8 = 50;
-const UNKNOWN: u8 = 91;
-const MOVED: u8 = 141;
-const GAP: u8 = 144;
 
 /// The partition every test's rows are in, and one in the other slot.
 const P: &str = "p";

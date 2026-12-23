@@ -11,12 +11,12 @@
     "client/src/**": 8500, "server/*.ts": 3500, "server/derive/*.ts": 1500, "world/**": 15000, "tools/**": 3000
   },
   "story": 101,
+  "ships": [
+    "client/src/**", "server/*.ts", "server/derive/*.ts", "crates/wire/src/**", "crates/kernel/src/**", "crates/flow/src/**",
+    "crates/directory/src/**", "crates/io/src/**", "crates/node/src/**"
+  ],
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],
   "over": {
-    "client/src/select.ts": 1300,
-    "client/test/answer.test.ts": 1400,
-    "client/test/select.test.ts": 2250,
-    "client/test/write.test.ts": 1250,
     "crates/flow/tests/common/rows.rs": 2200,
     "crates/io/src/kthread.rs": 1750,
     "crates/io/src/links.rs": 1900,
@@ -39,12 +39,11 @@
     "crates/sim/src/lead_kernel.rs": 1700,
     "crates/sim/src/lead_plain.rs": 1750,
     "crates/sim/src/lead_plain_shapes.rs": 1550,
-    "crates/wire/src/tape.rs": 2050,
     "crates/wire/tests/edit.rs": 1700,
     "crates/wire/tests/golden.rs": 1850,
     "perf/laptop/results/2026-12-20/sheet.md": 90,
     "spec/HEAL.md": 375,
-    "spec/SHAPES.md": 205,
+    "spec/SHAPES.md": 200,
     "spec/SHELL.md": 140,
     "spec/SURFACE.md": 450
   }

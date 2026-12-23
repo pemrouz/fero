@@ -1021,7 +1021,7 @@ fn one_port_on_this_machine_alone() -> Result<(), String> {
     // An address not this machine's, without the test setting.
     let far = vec!["192.0.2.1:7000".to_string()];
     let refused = Side::start(&far, 0, QUIET, 64).err().unwrap_or_default();
-    check!(refused.contains("120") && refused.contains("slice 7"), "another machine's address: {refused}");
+    check!(refused.contains("120") && refused.contains("not built yet"), "another machine's address: {refused}");
     let bad = Side::start(&ports(1), 0, Dials { threads: 3, ..QUIET }, 64).err().unwrap_or_default();
     check!(bad.contains("120"), "three link threads: {bad}");
     Ok(())

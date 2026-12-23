@@ -343,6 +343,20 @@ grep -qF 'PERF-11, the measured server on half the processors alone' "$fake/shee
 # data_pin runs inside steps that keep their folder in `d`; it must not set it.
 sed -n '/^data_pin() {/,/^}/p' "$LAP/run.sh" | grep -qE '^[[:space:]]*d=' &&
   { echo "FAIL laptop-check: data_pin sets d, a step's folder"; exit 1; }
+# A series the clock stopped sets aside the runs of that start, a metered run's folder with its
+# file, and keeps those of an earlier start; series does so before `stopped` ends the step.
+v=$fake/void-series
+mkdir -p "$v/s/one-meter-1"
+touch -d @1000 "$v/s/base-1.txt"
+touch -d @2000 "$v/s.from"
+touch -d @3000 "$v/s/one-1.txt" "$v/s/one-meter-1.txt"
+eval "$(sed -n '/^void_since() {/,/^}/p' "$LAP/run.sh")"
+void_since "$v/s" "$v/s.from"
+{ [ -f "$v/s/base-1.txt" ] && [ ! -e "$v/s/one-1.txt" ] && [ ! -e "$v/s/one-meter-1.txt" ] && [ ! -e "$v/s/one-meter-1" ] &&
+  [ -f "$v/s.void/one-1.txt" ] && [ -d "$v/s.void/one-meter-1" ]; } ||
+  { echo "FAIL laptop-check: a series the clock stopped kept a run of that start, or lost an earlier one"; exit 1; }
+sed -n '/^series() {/,/^}/p' "$LAP/run.sh" | sed -n '/log_stop/,/^  stopped$/p' | grep -q "the clock is off.*void_since" ||
+  { echo "FAIL laptop-check: series does not set aside its runs when the clock stops it"; exit 1; }
 # PERF-09's look: look.py reads two `meter` lines and two thread readings as shares of their
 # window, and the sheet shows each run's reading and its split.
 mkdir -p "$fake/meter"

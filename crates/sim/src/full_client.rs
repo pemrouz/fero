@@ -38,20 +38,12 @@ use alloc::vec::Vec;
 use wire::answer::answer;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{put_steps, Step, Type};
+use wire::code::{CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{put_event, Event, Fnv};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
-
-// SHAPES 11.7's codes the client reads.
-const DONE: u8 = 0;
-const CONFLICT: u8 = 50;
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
-const RETRY: u8 = 142;
-const GAP: u8 = 144;
 
 /// Partitions a resource has, by name.
 const PARTS: [&str; 6] = ["p0", "p1", "p2", "p3", "p4", "p5"];

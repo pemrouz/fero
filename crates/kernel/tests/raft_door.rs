@@ -27,6 +27,7 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::{put_hello, Hello, Role};
 use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
@@ -441,9 +442,8 @@ fn d3_a_commit_only_hard_state_marks_no_flush() {
     assert_eq!(t.node.group(1, 0).unwrap().0.applied(), 1);
 }
 
-/// HT4's second fix round, item 5 (c) (spec/SHELL.md 2.15): Node counts
-/// each entry it applies, of every group it holds, a view for a server's
-/// meter, which before followed one resource's applied indexes alone.
+/// Node counts each entry it applies, of every group it holds: a view for
+/// a server's meter.
 #[test]
 fn node_entries_counts_every_group_s_entries() {
     let mut t = T::inside();
@@ -549,9 +549,7 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
 
 // D6-D8: where a member's Raft verb is read.
 
-/// D6: on a client link a Raft verb closes its link, as in 1a. (Its
-/// `Outside` half, a member's verb closing its link there too, went with
-/// `Outside` at H4c's step 4.)
+/// D6: on a client link a Raft verb closes its link.
 #[test]
 fn d6_a_raft_verb_from_a_client_closes_the_link() {
     let v = vote(PEER_ID, ME_ID, 1, (0, 0), false);
@@ -849,9 +847,6 @@ fn d10_three_nodes_elect_a_leader_and_commit_a_write() {
 }
 
 // D11-D13: the transfer, writer time and pings.
-
-/// SHAPES 11.7's `moved`.
-const MOVED: u8 = 141;
 
 /// A client's write on client link `link`, as one frame: the answers it
 /// got in the same step, each its ask, its code and the server it names.
@@ -1383,11 +1378,10 @@ fn d19_batch_checksum_1_off_bites() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row");
 }
 
-/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): the link's
+/// D19 (spec/SHELL.md 2.6): the link's
 /// read reads a member's batch strictly, its records too, so a batch whose
 /// checksum is right but whose records do not read closes the link
-/// `bad-shape` there, never a row; before, the apply faulted on it after
-/// its row was written.
+/// `bad-shape` there, and never becomes a row.
 #[test]
 fn d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link() {
     let mut t = T::inside();
@@ -1410,7 +1404,7 @@ fn d19_batch_checksum_1_off_bites_the_records() {
     bites("batch-checksum.1", "d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link");
 }
 
-/// D19, since the cuts before H4c's switch (spec/SHELL.md 2.6): a follower
+/// D19 (spec/SHELL.md 2.6): a follower
 /// runs each batch's checksum once. The link's strict read marks a
 /// member's batch, the mark rides with the entry through Raft, and the
 /// apply opens the batch by it: with the tally built, no follower's apply
@@ -1531,8 +1525,7 @@ fn d20_a_close_during_a_restore_drops_it() {
     assert_eq!(s, [(TO_OTHER, V::Voted { from: ME_ID, to: OTHER_ID, term: 1, pre: false, refused: true })]);
 }
 
-/// D20: a piece with no restore waiting is the caller's fault until H6
-/// builds boot.
+/// D20: a piece with no restore waiting is the caller's fault.
 #[test]
 #[should_panic(expected = "no restore waiting")]
 fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
@@ -1585,8 +1578,7 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
     assert_eq!(t.node.ping_links(), [TO_PEER], "forgotten at its LinkDown");
 }
 
-// The rows below came of the review of H4b: each one a one-line plant of
-// it found no test to turn red.
+// Each row below is the one test that a one-line plant turns red.
 
 /// D22 (`raft-leader-transfer.2`'s site, no switch): during a transfer a
 /// write the judge would answer at once, with no batch (a version guard
@@ -1595,7 +1587,7 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
 /// target; without the dial the same write is refused `conflict` at once.
 #[test]
 fn d22_raft_leader_transfer_2_a_write_with_no_batch_is_refused_naming_the_target() {
-    const CONFLICT: u8 = 50;
+    use wire::code::CONFLICT;
     let guarded = write_guarded(1, wire::ask::Guard::Version(wire::Version::new(0, 9).unwrap()));
     let (mut t, _) = T::leader(Dials { transfer: Some((0, 1)), ..dials() });
     t.durable(2);
@@ -1732,8 +1724,6 @@ fn d26_journal_7_off_bites() {
 
 /// 400 KiB.
 const KIB_400: usize = 400 << 10;
-/// `too-large` (SHAPES 11.7).
-const TOO_LARGE: u8 = 11;
 
 /// A client's write of bytes of `len` bytes to `[part0, row]`, ask `n`,
 /// number `n` of stream 5.
@@ -2037,7 +2027,7 @@ fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
 }
 
 /// D30: without the dial, the shell's first value, the same life starts
-/// its copies empty at the open and asks no restore, as before H4c; so
+/// its copies empty at the open and asks no restore; so
 /// does a life on a new journal with the dial on.
 #[test]
 fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
@@ -2281,9 +2271,9 @@ fn far_below() -> (T, u64) {
 /// With the memory cap at 0 the floor is the applied index; the voter comes
 /// back holding index 1 alone, 30 entries below the floor, and the reader
 /// gives three entries a read, two of them below the floor, one read a
-/// tick: about 15 reads, past one election timeout of ticks. As built
-/// before the fix, the pin went at the first tick after a clear, the floor
-/// rose back over what was read, and the reads started again for ever.
+/// tick: about 15 reads, past one election timeout of ticks. A pin
+/// that went at the first tick after a clear would let the floor rise back
+/// over what was read, and the reads would start again for ever.
 #[test]
 fn d34_a_voter_that_answers_keeps_its_pin_past_an_election_timeout() {
     let (mut t, ms) = far_below();

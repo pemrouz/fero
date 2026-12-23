@@ -630,7 +630,7 @@ test('a write to the other group\'s row is an own ask in the run\'s stream, not 
   })
 })
 
-test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, naming A9, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, item 4, as fixed at the review)', async () => {
+test('the rooms\' S2: a handler\'s room.set on a room of its own group is refused bad-arg at issue, saying it is not built yet, and nothing is sent for it; its row writes after it go in the hand-in; a room\'s assignment throws bad-path there (spec/SURFACE.md 5.9, item 4, as fixed at the review)', async () => {
   // Only tests hold a resource at depth 2 (spec/SURFACE.md 5.9, the client's room forms, item 3).
   DEEP.add('orders')
   try {
@@ -659,7 +659,7 @@ test('the rooms\' S2: a handler\'s room.set on a room of its own group is refuse
       const e = await outcome(w!)
       assert.ok(e instanceof FeroError)
       assert.deepEqual([e.code, e.key, e.hint], ['bad-arg', [P0], ROOM_OWN])
-      assert.match(e.hint ?? '', /A9/)
+      assert.match(e.hint ?? '', /not built yet/)
       const first = step(line, m)
       assert.deepEqual(first.own, [], 'nothing of the room write is sent')
       assert.deepEqual(first.hands.map(brief), [[['ended', null], [[1, [P0, 'u9'], [], 9]]]], 'the row write after it goes in the hand-in')

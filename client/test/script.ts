@@ -21,11 +21,13 @@ import { Client } from '../src/client.ts'
 import { type Drained } from '../src/link.ts'
 import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
+import { type Resource } from '../src/opens.ts'
+import { NOT_NOW_MS } from '../src/route.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
-import { type Ask, readAsk } from '../src/codec/ask.ts'
+import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
@@ -126,7 +128,6 @@ export interface ScriptOptions {
 export const spanned = (sessionMs: number | undefined): typeof Client => class extends Client {
   protected override sessionMs(): number { return sessionMs ?? super.sessionMs() }
 }
-
 
 /** A position's bytes, as a batch's answer lists each item's version (SHAPES 3). */
 export const positionBytes = (epoch: number, seq: number): Uint8Array => {
@@ -548,7 +549,6 @@ export class Script {
     g.answered = true
   }
 
-
   /** Puts any message's bytes on link `link`, whole. */
   bytes(link: number, b: Uint8Array): void {
     const end = this.#ends.get(link) as End
@@ -661,3 +661,58 @@ export const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> =>
   s.flush()
   await settle()
 }
+
+/** A script with an open resource, whose writes and calls it does not answer by itself. */
+export const manual = async (name = 'orders'): Promise<{ s: Script, f: Opened, res: Resource }> => {
+  const s = new Script()
+  const f = await opened(s, name)
+  s.auto.writes = false
+  s.auto.calls = false
+  return { s, f, res: s.client.resource(name, ['a']) }
+}
+
+/** The write of the last ASK sent. */
+export const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
+  const item = s.last().ask.item
+  assert.ok(item !== null && item.kind === 'write')
+  return item
+}
+
+/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
+export const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
+  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
+}
+
+/** A FeroError's code and outcome. */
+export const codeOf = async (p: PromiseLike<unknown>): Promise<[string, string]> => {
+  const e = await rejection(p)
+  assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
+  return [e.code, e.outcome]
+}
+
+/** The asks sent from `from` on, as [number, copy, address]. */
+export const sent = (s: Script, from = 0): Array<[unknown, number, string]> => s.got.slice(from).map((g) => [g.ask.numbers.number, g.ask.copy, g.address])
+
+/**
+ * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
+ * lets the client's wait pass, so the next copy has gone (2.4, "The wait after not now").
+ */
+export const notNow = async (s: Script, g: Got, code: number): Promise<void> => {
+  await answer(s, g, { code, retryAfter: 0 })
+  s.tick(NOT_NOW_MS)
+  await settle()
+}
+
+/** A value nested `n` deep. */
+export const deep = (n: number): unknown => {
+  let v: unknown = 1
+  for (let i = 0; i < n; i++) v = { v }
+  return v
+}
+
+/** The bytes of a write of `value` at row `k`, as encoded once at issue. */
+export const itemBytes = (k: string, value: unknown): number =>
+  encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
+
+/** The lens as app code holds it, untyped. */
+export type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any

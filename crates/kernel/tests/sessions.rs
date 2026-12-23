@@ -32,6 +32,7 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::CONFLICT;
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::{put_hello, Hello, Role};
 use wire::record::Body;
@@ -49,9 +50,6 @@ const MEMBERS: [Member<'static>; 3] = [
 /// The world's spans (S5b's pick 4).
 const SESSION_MS: u64 = 1_500;
 const ELECTION_MS: u64 = 10;
-
-/// SHAPES 11.7's `conflict` and `unknown`.
-const CONFLICT: u8 = 50;
 
 const SESSIONS: &str = "#sessions";
 const ORDERS: &str = "orders";

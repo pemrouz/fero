@@ -84,7 +84,7 @@ Init ==
   /\ goals = {}
 
 ---------------------------------------------------------------------------
-\* The client (client.ts, link.ts and select.ts; client/DESIGN.md 2.2).
+\* The client (client.ts, opens.ts, link.ts and subs.ts; client/DESIGN.md 2.2).
 
 \* An open's hint, with the resource's check (2.2 step 3).
 OpenHint(r) ==
@@ -112,7 +112,7 @@ Write(r, i) ==
 
 \* A subscription, once its resource is open: its SUB goes only where its
 \* resource's check was answered on this link; else that link's own hint
-\* goes first, once (select.ts #go, client.ts #linkHint).
+\* goes first, once (subs.ts #go, opens.ts check).
 Sub(r) ==
   /\ open[r] = "open"
   /\ sub[r] \in {"none", "wait"}
@@ -187,7 +187,7 @@ ClientRead ==
 
 \* The link is lost: the next goes to the other server. Nothing is checked or
 \* answered on it yet; every ask out and every subscription goes again; a
-\* link's own hint is dropped (client.ts #lose, select.ts lost). The servers
+\* link's own hint is dropped (client.ts #lose, subs.ts lost). The servers
 \* end the old link's relay entries with no answer (relay.rs ended).
 Lose ==
   /\ ln < Drops

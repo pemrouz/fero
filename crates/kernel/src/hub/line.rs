@@ -19,7 +19,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use wire::flow::{put_end, ENDED};
+use wire::code;
+use wire::flow::put_end;
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
@@ -286,7 +287,7 @@ impl Line {
                 let point = self.point;
                 assert!(
                     point <= MOST_TARGET,
-                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
                 );
                 let ask = Ask::hand(&Hand::Fresh { resource, point });
                 door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());
@@ -352,7 +353,7 @@ impl Line {
             Routed::Again { held, to } => {
                 let sub = Reader::new(body).varint().expect(bad);
                 let mut end = Vec::new();
-                put_end(&mut end, sub, ENDED, None, None).expect(bad);
+                put_end(&mut end, sub, code::END, None, None).expect(bad);
                 door.step(vec![Part { thread: held, ask: Ask::Sub(end) }]);
                 to
             }

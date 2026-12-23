@@ -187,7 +187,7 @@ test('a start that fails on the system throws config with the system\'s words, a
   assert.equal(lineRoom(), null)
 })
 
-test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied (H8\'s review, fix 1)', LIMIT, async () => {
+test('a worker that starts the server and ends: the main thread\'s calls are refused, then its own server runs on the same dir, every take copied', LIMIT, async () => {
   // In a child process (crates/node/tests/envs.mjs), so a crash fails this row and not the suite.
   const dir = path.join(scratch, 'envs')
   fs.mkdirSync(dir)

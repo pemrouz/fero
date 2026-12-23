@@ -36,6 +36,7 @@ use rule::copy::bites;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{Step, Type};
+use wire::code::{MOVED, NO_LEADER, UNKNOWN};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
@@ -45,11 +46,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a gain, a loss and a drop give.
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -662,7 +658,7 @@ fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() 
 /// that kept the rows of the batches appended turns no event table red,
 /// since the apply's own check of the term still applies such an entry
 /// from its bytes, and this count is the one test that sees the apply pop
-/// them. The marker bites in the runner's test of step B7's markers, where
+/// them. The marker bites in the runner's test, where
 /// E9's and E10's tables go red only through it (DESIGN 4.1, gate 10).
 #[cfg(feature = "tally")]
 #[test]

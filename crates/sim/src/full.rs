@@ -514,7 +514,7 @@ pub(crate) struct Thr {
     /// The last durable mark it was given, its own row's number.
     posted: u64,
     /// The links its Node holds up, and the clock of the last `PING` it has
-    /// read on each member link (row 7 of 2.15 item 7).
+    /// read on each member link (`link-pings.1`).
     pub(crate) links: BTreeSet<u32>,
     pub(crate) pinged: BTreeMap<u32, u64>,
 }
@@ -2306,7 +2306,7 @@ impl FullWorld {
     }
 
     /// The `world` monitor on a take's kind 2 item: a call comes up only
-    /// once its resource's kind 10 has (row 10 of spec/SHELL.md 2.15).
+    /// once its resource's kind 10 has (spec/SHELL.md 2.15).
     fn called(&mut self, server: u32, item: &[u8]) {
         let mut b = wire::num::Reader::new(item);
         let link = b.u32().expect("monitor: world: a kind 2 item names its link");

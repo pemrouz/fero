@@ -1,0 +1,157 @@
+// Guards at issue (spec/SURFACE.md 5.5, 5.11, 5.13): each kind on the wire, and what is refused.
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { op } from '../src/index.ts'
+import { versionText } from '../src/codec/version.ts'
+import { encodeAskItem } from '../src/codec/ask.ts'
+import { Writer } from '../src/codec/num.ts'
+import { putValue } from '../src/codec/value.ts'
+import { deep, fails, keyIn, lastWrite, opened, Script, settle, type Any } from './script.ts'
+
+// ---- A version ----
+
+test('a version guard takes the version\'s text and goes out as field 15 kind 1, its epoch and sequence (SHAPES 3.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  await f.set([keyIn(0)], 1, { if: { version: versionText(1, 5) } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 1, seq: 5 } })
+  await f.set([keyIn(0)], 1, { if: { version: versionText(65_535, 2 ** 47 - 1) } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'version', version: { epoch: 65_535, seq: 2 ** 47 - 1 } }, 'past 2^53 too: no number is made')
+})
+
+test('a version guard that is not one version\'s one text is refused bad-position at issue, and nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const n = s.kind('write').length
+  for (const v of [2 ** 47 + 5, 5, '', '5', '15X', '205', '1I', '1i', '1 ', 'ZZZZZZZZZZZZZZ', null, undefined, {}, 5n]) {
+    const e = await fails(f.set([keyIn(0)], 1, { if: { version: v } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-position', 'refused'], String(v))
+    assert.ok(e.hint.length > 0)
+  }
+  assert.equal(s.kind('write').length, n)
+})
+
+// ---- Absent, present, equals, expired ----
+
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  await f.set([k], 1, { if: { absent: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'absent' })
+  await f.set([k], 2, { if: { present: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'present' })
+  await f.remove([k], { if: { present: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'present' }])
+  await f.remove([k], { if: { absent: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'absent' }])
+  // On a field's lens each tests the field at the leader (`field-guards.1`): the same kinds go.
+  for (const one of ['absent', 'present'] as const) {
+    await f.set([k, 'n'], 1, { if: { [one]: true } })
+    assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], { kind: one }], `a field write, ${one}`)
+    await (f.data as Any)[k].a.b.remove({ if: { [one]: true } })
+    assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.change.path, lastWrite(s).write.guard], ['remove', ['a', 'b'], { kind: one }], `a field remove, ${one}`)
+  }
+  const n = s.kind('write').length
+  for (const cond of [{ absent: false }, { present: false }, { absent: 1 }, { absent: 'true' }, { absent: true, version: versionText(0, 1) },
+    { absent: true, present: true }, { equals: 1, version: versionText(0, 1) }, { equals: 1, absent: true }, { lock: 'x' }, { expired: false }, { expired: 1 },
+    { expired: true, absent: true }, {}, null, 5]) {
+    const e = await fails(f.set([k], 1, { if: cond }))
+    assert.equal(e.code, 'bad-arg', JSON.stringify(cond))
+    for (const named of [/if: \{ version \}/, /if: \{ absent: true \}/, /if: \{ present: true \}/, /if: \{ expired: true \}/, /if: \{ equals: value \}/]) {
+      assert.match(e.hint, named, 'the hint names the five conditions built')
+    }
+  }
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+})
+
+test('C5: the wire\'s guard kinds are 3 for absent and 4 for present (SHAPES 7.5 field 15)', () => {
+  const k = keyIn(0)
+  const tail = (kind: 'none' | 'absent' | 'present'): number[] => {
+    const b = encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value: 1 }, guard: { kind }, marked: false } }).bytes
+    return [...b]
+  }
+  const none = tail('none')
+  const at = (kind: 'absent' | 'present'): number => {
+    const b = tail(kind)
+    let i = 0
+    while (i < none.length && b[i] === none[i]) i++
+    return b[i] as number
+  }
+  assert.equal(at('absent'), 3)
+  assert.equal(at('present'), 4)
+})
+
+test('C5: a refused absent or present rejects conflict, its current the row\'s version as text', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  const h = f.set([k], 1, { if: { absent: true } })
+  await settle()
+  s.reply(s.last(), { code: 50, current: { epoch: 2, seq: 9 } })
+  s.flush()
+  const e = await fails(h)
+  assert.deepEqual([e.code, e.current], ['conflict', versionText(2, 9)])
+  const g = f.set([k], 1, { if: { present: true } })
+  await settle()
+  s.reply(s.last(), { code: 50, current: { epoch: 0, seq: 0 } })
+  s.flush()
+  const e2 = await fails(g)
+  assert.deepEqual([e2.code, e2.current], ['conflict', versionText(0, 0)], 'a row never written: (0, 0)')
+})
+
+test('C2 (spec/SURFACE.md 5.11): if: { equals: v } goes out as guard kind 2 with v\'s bytes, on a row\'s lens, a field\'s lens and a batch\'s item, undefined among them; a v the codec refuses is unencodable, nothing sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const v = { b: [1, 'x', { c: null }], a: new Uint8Array([7, 8]) }
+  await f.set([k], 1, { if: { equals: v } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'equals', value: v }, 'a row\'s lens')
+  await (f.data as Any)[k].set(2, { if: { equals: undefined } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'equals', value: undefined }, 'undefined, through the lens')
+  assert.ok(Object.hasOwn(lastWrite(s).write.guard, 'value'), 'undefined is sent as a value')
+  await (f.data as Any)[k].n.set(5, { if: { equals: 4 } })
+  assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], { kind: 'equals', value: 4 }], 'a field\'s lens')
+  await (f.data as Any)[k].a.b.remove({ if: { equals: 'x' } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'equals', value: 'x' }], 'a field remove')
+  await f.batch([{ key: [k, 'a'], value: 1, if: { equals: v } }, { key: [k, 'b'], remove: true, if: { equals: undefined } }])
+  const items = [s.last().ask.item, ...(s.last().ask.more ?? [])].map((i) => (i !== null && i.kind === 'write' ? i.write.guard : null))
+  assert.deepEqual(items, [{ kind: 'equals', value: v }, { kind: 'equals', value: undefined }], 'a batch\'s items')
+  // The bytes: kind 2, then v as SHAPES 4 puts it, where the guard sits (SHAPES 7.5 field 15).
+  const item = (guard: Any): number[] => [...encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value: 1 }, guard, marked: false } }).bytes]
+  for (const operand of [v, undefined, null, 4, 'x']) {
+    const none = item({ kind: 'none' })
+    const eq = item({ kind: 'equals', value: operand })
+    let i = 0
+    while (i < none.length && eq[i] === none[i]) i++
+    const w = new Writer(64)
+    putValue(w, operand)
+    assert.deepEqual(eq.slice(i, i + 1 + w.n), [2, ...w.copy()], `kind 2 and the bytes of ${String(operand)}`)
+    assert.equal(eq.length, none.length + w.n, 'the operand alone added')
+  }
+  // A v the codec refuses: unencodable, on a write and on a batch's item; nothing sent.
+  const n = s.kind('write').length
+  for (const bad of [() => 1, 1n, new Date(0), deep(61), { a: op.incr(1) }]) {
+    const e = await fails(f.set([k], 1, { if: { equals: bad } }))
+    assert.deepEqual([e.code, e.outcome], ['unencodable', 'refused'], String(bad))
+    const b = await fails(f.batch([{ key: [k, 'a'], value: 1 }, { key: [k, 'b'], value: 1, if: { equals: bad } }]))
+    assert.equal(b.code, 'unencodable', `a batch's item, ${String(bad)}`)
+  }
+  assert.equal(s.kind('write').length, n, 'nothing sent')
+})
+
+test('C3: if: { expired: true } goes out as guard kind 6 on a row\'s lens, a field\'s lens and a remove (judged-writes.1; spec/SURFACE.md 5.13 pick 10)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  await data[k].set({ n: 1 }, { if: { expired: true } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'expired' }, 'a row\'s lens')
+  await data[k].n.set(2, { if: { expired: true } })
+  assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], { kind: 'expired' }], 'a field\'s lens')
+  await f.remove([k], { if: { expired: true } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'expired' }], 'a remove')
+  await f.set([k], 1, { if: { expired: true }, ttl: '1h' })
+  assert.deepEqual([lastWrite(s).write.guard, lastWrite(s).write.ttl], [{ kind: 'expired' }, 3_600_000], 'with a ttl')
+})

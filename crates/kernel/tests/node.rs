@@ -113,6 +113,7 @@ use wire::ask::{
     AskHead, AskKind, Check, Guard, NO_PATH,
 };
 use wire::change::{Step, Type};
+use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, THREW, UNKNOWN, WRONG_CLUSTER};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::link::{put_hello, Hello, Role};
@@ -681,17 +682,8 @@ fn id() -> [u8; 16] {
     resource_id("shop", NAME)
 }
 
-/// SHAPES 11.7's codes these rows read.
-const DONE: u8 = 0;
 const LEFT_OUT_AS: u8 = 5;
 const BAD_SHAPE_CODE: u8 = 5;
-const ABSENT_ROW: u8 = 15;
-const CONFLICT: u8 = 50;
-const UNKNOWN: u8 = 91;
-const WRONG_CLUSTER: u8 = 124;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
-const GAP: u8 = 144;
 
 /// The leader hints of field 12 when no leader is known, and when this
 /// server leads group 0: it is third by peer id.
@@ -3079,12 +3071,6 @@ fn r29_raft_s_word_outlasts_a_gain_and_a_loss() {
 
 // N-flow (server/DESIGN.md 2.11 and 5.3).
 
-/// SHAPES 7.6's `END` codes these rows read.
-const END_RETRY: u8 = 142;
-const END_ENDED: u8 = 143;
-const END_EXPIRED: u8 = 104;
-const END_BACKPRESSURE: u8 = 72;
-
 /// What a subscriber's link got: each message of a frame Node sent on it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum F {
@@ -3141,7 +3127,7 @@ fn reader(sub: u64, cursor: &[(u16, u64)]) -> Vec<u8> {
 /// A subscriber's `END`.
 fn end_msg(sub: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    wire::flow::put_end(&mut m, sub, END_ENDED, None, None).unwrap();
+    wire::flow::put_end(&mut m, sub, code::END, None, None).unwrap();
     m
 }
 
@@ -3306,7 +3292,7 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     // Before the restore, the fold is not loaded. Off (N17), its picture
     // goes.
     t.frame(3, &framed(&whole(1, 0), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_RETRY }]], "a SUB before the fold is loaded ends retry");
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: code::RETRY }]], "a SUB before the fold is loaded ends retry");
     t.restore();
     t.gain(0, 2);
     t.commit(3, &p, 1);
@@ -3333,7 +3319,7 @@ fn n_flow_a_sub_waits_for_the_fold_then_gets_its_picture_and_its_deltas() {
     // picture, not `retry`.
     let other = sub_msg(5, [5; 16], wire::flow::WHOLE, wire::flow::STATE, 0, &[], None);
     t.frame(3, &framed(&[other, whole(6, 2)].concat(), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: END_RETRY }, F::End { sub: 6, code: END_RETRY }]]);
+    assert_eq!(t.flows(3), [vec![F::End { sub: 5, code: code::RETRY }, F::End { sub: 6, code: code::RETRY }]]);
     t.done();
 }
 
@@ -3355,7 +3341,7 @@ fn n_flow_a_partition_s_picture_and_a_one_time_read() {
     t.frame(3, &framed(&b, 1));
     assert_eq!(
         t.flows(3),
-        [vec![F::Snap { sub: 2, rows: vec![q.clone()], last: true }, F::End { sub: 2, code: END_ENDED }]]
+        [vec![F::Snap { sub: 2, rows: vec![q.clone()], last: true }, F::End { sub: 2, code: code::END }]]
     );
     t.done();
 }
@@ -3377,8 +3363,8 @@ fn n_flow_links_down_closes_and_bytes_sent() {
     let mut t = T::dialed(Dials { queue_cap: 64, ..DIALS });
     t.client(3);
     let closed = t.frame(3, &framed(&whole(1, 1), 1));
-    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: END_BACKPRESSURE }]]);
-    assert_eq!(closed, [(3, END_BACKPRESSURE)], "flow's Close closes the link backpressure");
+    assert_eq!(t.flows(3), [vec![F::End { sub: 1, code: code::BACKPRESSURE }]]);
+    assert_eq!(closed, [(3, code::BACKPRESSURE)], "flow's Close closes the link backpressure");
     assert!(!t.was_up(3));
     // A hint and a `SUB` in one frame: the answer's bytes and the header
     // are Node's, the picture's `flow`'s.
@@ -3413,7 +3399,7 @@ fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
     t.client(3);
     let p = part(0);
     t.call3(&reader(3, &[]));
-    assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
+    assert_eq!(t.local(), [(11, 3, vec![code::RETRY])]);
     t.restore();
     t.gain(0, 2);
     t.commit(3, &p, 1);
@@ -3514,17 +3500,17 @@ fn n_flow_a_reader_below_the_ring_is_fed_the_log() {
     t.call3(&reader(4, &[(s, 0)]));
     t.log(4, LogRead::From { first: 3, cut: &[(s, 1)] });
     assert_eq!(t.feeds(), []);
-    assert_eq!(t.local(), [(11, 4, vec![END_EXPIRED])]);
+    assert_eq!(t.local(), [(11, 4, vec![code::EXPIRED])]);
     // A `Past` past the next index.
     t.call3(&reader(5, &[(s, 0)]));
     t.log(5, LogRead::From { first: 2, cut: &[] });
     t.log(5, LogRead::Past { index: 3, batch: &b[1], chain: 2 });
-    assert_eq!(t.local(), [(11, 5, vec![END_RETRY])]);
+    assert_eq!(t.local(), [(11, 5, vec![code::RETRY])]);
     // A `Past` that does not read.
     t.call3(&reader(6, &[(s, 0)]));
     t.log(6, LogRead::From { first: 2, cut: &[] });
     t.log(6, LogRead::Past { index: 2, batch: &[1, 2, 3], chain: 9 });
-    assert_eq!(t.local(), [(11, 6, vec![END_RETRY])]);
+    assert_eq!(t.local(), [(11, 6, vec![code::RETRY])]);
     let [f] = t.node.faults() else { panic!("{:?}", t.node.faults()) };
     assert!(matches!(f, FlowFault { resource: 1, group: 0, why: Cause::Bytes(_), log: true }), "{f:?}");
     // A read for no feed.
@@ -3636,7 +3622,7 @@ fn n_flow_a_reopened_group_loads_once_its_restore_is_applied() {
     t.commit(3, &p, 1);
     t.reopen();
     t.frame(3, &framed(&[whole(1, 0), whole(2, 1)].concat(), 1));
-    let retry = [F::End { sub: 1, code: END_RETRY }, F::End { sub: 2, code: END_RETRY }];
+    let retry = [F::End { sub: 1, code: code::RETRY }, F::End { sub: 2, code: code::RETRY }];
     assert_eq!(t.flows(3), [retry.to_vec()]);
     t.restore();
     t.frame(3, &framed(&[whole(3, 0), whole(4, 1)].concat(), 1));
@@ -3664,7 +3650,7 @@ fn n_flow_an_expired_item_carries_the_cut_s_places() {
     let mut r = wire::num::Reader::new(body);
     assert_eq!(r.varint().unwrap(), 4);
     let e = wire::flow::end(r.rest()).unwrap();
-    assert_eq!(e.code, END_EXPIRED);
+    assert_eq!(e.code, code::EXPIRED);
     let places: Vec<(u16, u64)> = e.earliest.unwrap().into_iter().map(|(sl, v)| (sl, v.seq())).collect();
     assert_eq!(places, [(s, 1)]);
     t.done();
@@ -3841,7 +3827,7 @@ fn n_flow_a_local_item_alone_wakes_the_main_thread() {
     let mut t = T::reopened();
     t.call3(&reader(3, &[]));
     assert!(t.out.wake, "a kind 11 item waits");
-    assert_eq!(t.local(), [(11, 3, vec![END_RETRY])]);
+    assert_eq!(t.local(), [(11, 3, vec![code::RETRY])]);
     t.done();
 }
 
@@ -4646,9 +4632,6 @@ fn n_call_a_hand_in_s_faults_panic_after_their_record() {
 
 /// Node's name for local link 0: bit 31 set.
 const LOCAL: u32 = 1 << 31;
-
-/// SHAPES 11.7's `threw`.
-const THREW: u8 = 56;
 
 /// A root call of method `m`, its argument the int 7, of resource `name`:
 /// ask `ask` on its link, in stream `stream` with number 0, with a check
@@ -5585,12 +5568,12 @@ fn n_held_a_write_storm_on_a_stalled_link_ends_backpressure() {
     let held = t.node.flow().waiting(four);
     assert!(held >= before + 10 * 128, "the copies count in the link's held bytes: {before} then {held}");
     let closed = t.fill_once(3, &p, &names(0..300), 70, &mut n);
-    assert_eq!(closed, [(4, END_BACKPRESSURE)], "the copies took the link past its cap");
+    assert_eq!(closed, [(4, code::BACKPRESSURE)], "the copies took the link past its cap");
     let mut w = Watcher::default();
     for f in &core::mem::take(&mut t.watched.as_mut().unwrap().1) {
         w.read(f, &mut (0, 0));
     }
-    assert_eq!(w.ends, [END_BACKPRESSURE], "the link ends backpressure");
+    assert_eq!(w.ends, [code::BACKPRESSURE], "the link ends backpressure");
     assert!(!w.done(), "the picture never finished");
     assert_eq!(t.node.pictures(), (0, 0), "the hold and its copies went");
     assert_eq!(t.node.flow().waiting(four), 0, "the link is gone");

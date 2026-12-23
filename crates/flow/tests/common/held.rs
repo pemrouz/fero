@@ -356,7 +356,7 @@ pub fn a_one_time_read_keeps_no_runs() -> Result<(), String> {
     let p = l.picture(L1, 1).ok_or("no picture waits")?;
     p.end();
     let (msgs, _) = walk_across(&mut l, L1, &[], &mut none)?;
-    same("ends", ends_in(&msgs), vec![(1, wire::flow::ENDED)])?;
+    same("ends", ends_in(&msgs), vec![(1, wire::code::END)])?;
     same("runs", seqs_of(&msgs, 1), Vec::<u64>::new())?;
     same("rows", joined(&msgs, 1)?.0, vec![row])?;
     same("held after", l.waiting(L1), 0)

@@ -27,6 +27,7 @@ use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::CONFLICT;
 use wire::frame::end_message;
 use wire::tape::Event;
 use wire::value::{put_value, Value};
@@ -39,8 +40,6 @@ use common::replay::{replay_dir, Replayed};
 use common::server::{halted, ports, turn_all, Halts};
 use common::Scratch;
 
-/// A write guarded on a row that is there, and refused for it.
-const CONFLICT: u8 = 50;
 /// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
 /// opened, a fresh point ended, more to take.
 const NOTICES: u8 = 7;

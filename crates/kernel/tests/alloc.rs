@@ -198,9 +198,7 @@ mod room {
     /// taken while the call of the step before still runs.
     const CALL_STREAM: u64 = 5;
     const CALL_LINK: u32 = 7;
-    /// `retry` (SHAPES 11.7), which an ask behind a live call is refused
-    /// with.
-    const RETRY: u8 = 142;
+    use wire::code::RETRY;
     /// The most bytes of text a call's value holds.
     const VALUE: u64 = 64;
     /// The deriver's streams (bit 63, a name part each) and the output
@@ -632,8 +630,7 @@ mod room {
         assert!(late.is_empty(), "rooms grew after the warm-up of {WARM} rounds: {late:?}");
     }
 
-    /// `unknown` (SHAPES 11.7), which a drop answers with.
-    const UNKNOWN: u8 = 91;
+    use wire::code::UNKNOWN;
 
     /// How the older of two running calls leaves, in the two tests below.
     #[derive(Clone, Copy, Debug)]

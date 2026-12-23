@@ -133,7 +133,7 @@ for (const threads of THREADS) test(`a write's hops come by identity and cause: 
   assert.ok(checked > 20, `writes checked: ${checked}`)
 })
 
-/** Base seed 1 with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 3). */
+/** Base seed 1 with the tape of one leader life's thread cut after a digest, as a hard kill cuts it (8, row 4). */
 const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: number, thread: number } => {
   // The life's thread that sealed the most batches, and its seals' inputs.
   const by = new Map<string, Map<string, number>>()

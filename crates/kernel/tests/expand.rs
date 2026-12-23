@@ -34,6 +34,7 @@ use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
+use wire::code::{NO_LEADER, RETRY};
 use wire::op::Op;
 use wire::record::Body;
 use wire::value::{put_value, Value};
@@ -49,11 +50,6 @@ const OPTS: GroupOpts =
 const P: &str = "p";
 /// Another room, whose rows a write to `P`'s room never touches.
 const Q: &str = "q";
-/// `no-leader` (SHAPES 11.7): a dropped batch's answer.
-const NO_LEADER: u8 = 140;
-/// `retry` (SHAPES 11.7).
-const RETRY: u8 = 142;
-
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
 }
@@ -621,7 +617,7 @@ fn r2_a_room_write_that_made_no_record_is_answered_alike_when_resent() {
 /// refused `unencodable` whole: no record, the slot's sequence and the
 /// log end as before. A row nested 60 deep, past a room's row's 59, never
 /// reaches the judge: the read refuses the room's value `TooDeep`
-/// (spec/SURFACE.md 5.9, as built).
+/// (spec/SURFACE.md 5.9).
 #[test]
 fn r3_a_room_write_is_all_or_none() {
     let (mut j, _) = ready();
@@ -649,8 +645,7 @@ fn nested(n: usize) -> Value {
 /// R3's limit, stated exactly: a room write's value is one value, the
 /// object of its rows, and a value nests at most 60 deep with that object
 /// counting one. So a room's row nests at most 59 deep, where the same row
-/// written alone nests 60 (spec/SURFACE.md 5.9, as built, stated at the
-/// step's review).
+/// written alone nests 60 (spec/SURFACE.md 5.9).
 #[test]
 fn r3_a_room_s_row_nests_at_most_59_deep() {
     let read = |a: A| Reader::new(&a.bytes()).ask_write(&mut Keys::new()).map(|_| ());
@@ -901,7 +896,7 @@ fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
 /// and for each key a record's most, the row key's bytes and 2) against an
 /// empty batch's room, 2^20 less 55. At it, taken, its 2,000 records in
 /// one batch; one byte past it, `too-large`, nothing logged. The client
-/// reckons it the same way (`client/test/write.test.ts`, W1).
+/// reckons it the same way (`client/test/size.test.ts`, W1).
 #[test]
 fn w1_a_merge_at_an_empty_batch_s_room_is_taken_and_one_byte_past_is_too_large() {
     const ROOM: usize = (1 << 20) - 55;

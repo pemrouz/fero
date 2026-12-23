@@ -28,19 +28,20 @@ Words used throughout:
 **Files.**
 
 ```
-client/src/   index.ts (the open)  client.ts (the step object)  live.ts (drives one on Node's sockets)
+client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
+              client.ts (the step object)  live.ts (drives one on Node's sockets)
               world.ts (clock, ids, timers)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
-              link opens route session attempts queue behind lease (each keeps its part's state)
+              net link opens route session attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
-              select fold connect get positions (the reads)
+              select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -319,7 +320,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 The handle has:
 
-- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view.
+- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
 - `ready`, and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).
@@ -567,9 +568,9 @@ These ids have no switch. A test holds each:
 | Id | Held by |
 |---|---|
 | `lens.1` | `write.test.ts`: a million steps keep and send nothing |
-| `subscribe.24`, `.26` | the rows of `write.test.ts` and `select.test.ts` on when a write resolves; no test names `.26` |
+| `subscribe.24`, `.26` | `write.test.ts` and `behind.test.ts`; no test names `.26` alone |
 | `subscribe.12` | `fold.test.ts` |
-| `subscribe.28` | `select.test.ts`; `flow`'s table |
+| `subscribe.28` | `get.test.ts`; `flow`'s table |
 | `subscribe.3` | `flow`'s table |
 | `write-surface.10`, `whole-hold.1` (the client's half) | `fold.test.ts`: only `fold.ts` writes the store, and a resource has one store |
 | `connect.1` | `fold.test.ts` |
@@ -637,8 +638,10 @@ No monitor sees a client that stops reading: its configuration, `slow`, is not b
 
 A table holds inputs against outputs, with no world. The client's run on `client/test/script.ts`, a scripted server on the client's own codec.
 
-- **C-open**, **C-write**, **C-link**, **C-select** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
-- **C-answer** (`answer.test.ts`) is 2.4's table row by row, for a write, a call and a stream the caller gives, with holes and a new life.
+- **C-open**, **C-link** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
+- **C-select** is `select.test.ts`, and beside it `picture`, `delta`, `subs`, `get` and `behind`, one file a subject.
+- **C-write** is `write.test.ts`, and beside it `issue`, `size`, `guard`, `op`, `ttl` and `queue`: what a write says, and what is refused where it is called.
+- **C-answer** is `answer.test.ts`, 2.4's table row by row, and beside it `wait`, `stream`, `call` and `mark`.
 - **C-codec** is `golden.test.ts` and `codec-*.test.ts` (3.3).
 - **F-flow** ([crates/flow/tests/common](../crates/flow/tests/common)) gives `flow` each input in each state, in both modes, holds its frames byte for byte to `wire`'s golden files, and holds CL4.
 

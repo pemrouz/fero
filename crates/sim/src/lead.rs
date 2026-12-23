@@ -65,7 +65,9 @@ const HEARTBEAT_TICK: i64 = 1;
 const MAX_SIZE_PER_MSG: u64 = 1 << 20;
 const MAX_INFLIGHT_MSGS: i64 = 256;
 
-// Answer codes (SHAPES 11.7). 0 is done.
+// Answer codes (SHAPES 11.7). 0 is done. Written out, not taken from `wire`:
+// the plain model reads them here, and it shares no code with the kernel
+// (`tests/rules.rs`).
 pub const DONE: u8 = 0;
 /// `bad-key`, a step `__proto__` (`shape-rule.2`, V5-59).
 pub const BAD_KEY: u8 = 3;

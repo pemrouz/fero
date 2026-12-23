@@ -118,7 +118,7 @@ test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte 
   }
 })
 
-test('kind 13 reads only last, with no body, after another item (H4c)', () => {
+test('kind 13 reads only last, with no body, after another item', () => {
   const t = take([FRESH, Uint8Array.of(1, 0)], [MORE, new Uint8Array(0)])
   assert.deepEqual(readItems(t, t.length).map((i) => i.kind), [FRESH, MORE])
   for (const [x, why] of [
@@ -189,7 +189,7 @@ test('what does not read is refused by name', () => {
   refused(Uint8Array.of(LEADERSHIP, 1, 0), /a head cut short/)
   refused(take([LEADERSHIP, leadership]).subarray(0, 12), /past the take's end/)
   // A kind the world does not give.
-  refused(take([4, leadership]), /kind 4: a kind slice 1a's world does not give/)
+  refused(take([4, leadership]), /kind 4: a kind the world does not give/)
   // Bytes after a body's end.
   refused(take([LEADERSHIP, Uint8Array.from([...leadership, 0])]), /bytes after the term/)
   refused(take([OPENED, Uint8Array.from([...opened, 0])]), /bytes after the row count/)

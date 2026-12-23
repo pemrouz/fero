@@ -35,19 +35,11 @@ use wire::Keys;
 use crate::consensus::verbs;
 use crate::node::{NodeOut, LOCAL};
 
+pub use wire::code::{BAD_SHAPE, ENDED, WRONG_PROJECT};
+
 /// The protocol version Node speaks: the one version of slice 1 (SHAPES
 /// 7.1 field 2).
 pub const VERSION: u8 = frame::VERSION;
-
-/// SHAPES 11.7's `bad-shape`: a `HELLO` or a frame that does not decode.
-pub const BAD_SHAPE: u8 = 5;
-
-/// SHAPES 11.7's `ended`: a link that a newer link to the same peer
-/// replaced.
-pub const ENDED: u8 = 102;
-
-/// SHAPES 11.7's `wrong-project`: a peer of another project.
-pub const WRONG_PROJECT: u8 = 123;
 
 /// One link that is up: its peer's kind, and a member's id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
