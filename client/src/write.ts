@@ -15,6 +15,7 @@ import { type Change, type Step, HAS_MORE } from './codec/change.ts'
 import { readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
+import { type Attempt } from './session.ts'
 import { holdsOp } from './op.ts'
 import { TTL_MORE, changeBytes, mergeMore, pastCap, pastRoom } from './size.ts'
 
@@ -213,9 +214,12 @@ export const encodeMark = (resource: string, slot: number, tally: Tally): AskBod
 }
 
 /** The body a copy carries: the bytes encoded once at issue. */
-export const bodyOf = (body: AskBody, again: () => AskBody): AskBody =>
+export const bodyOf = (a: Pick<Attempt, 'body' | 'encode'>): AskBody => {
+  if (rule('write-surface.2', () => true, false)) return a.body
   // Off, each copy encodes the write again from what app code handed in.
-  rule('write-surface.2', () => true, false) ? body : again()
+  const again = a.encode()
+  return again instanceof FeroError ? a.body : again
+}
 
 /** The deriver's hook on `from`, if it carries one. */
 export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
