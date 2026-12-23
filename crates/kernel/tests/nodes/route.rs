@@ -148,6 +148,28 @@ fn n_route_a_quiet_group_s_row_goes_at_a_tick_past_its_end() {
     t.done();
 }
 
+/// A ttl counts from the write's own step, not from the group's last seal
+/// (spec/SURFACE.md 5.13 pick 1): after ticks that touch nothing, a set
+/// with a ttl of 1,000 ms at 60,000 ms makes no expiry in its own batch,
+/// and its row goes at the first tick past 61,000 ms.
+#[test]
+fn n_route_a_ttl_on_a_quiet_group_counts_from_its_write() {
+    let mut t = T::cluster();
+    t.tick(10);
+    t.gain(0, 1);
+    t.client(1);
+    t.tick(60_000);
+    assert_eq!(t.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]), []);
+    let p = t.proposed();
+    assert_eq!(expiries(&p[0].1), [None], "the write's batch holds the write alone");
+    assert_eq!(t.commits(0), [a(1, 0, DONE).version(1).hints(ME_0).sent()]);
+    t.tick(61_000);
+    assert_eq!(t.proposed(), [], "no batch before the row's end");
+    t.tick(61_100);
+    assert_eq!(expiries(&t.proposed()[0].1), [Some(wire::record::Reason::Ttl)]);
+    t.done();
+}
+
 /// A follower that gains builds its heap of ends from the rows it applied,
 /// and so owes Node its earliest end as a wake (spec/SURFACE.md 5.13,
 /// "A quiet group"): a row with a ttl it applied from its leader goes at the

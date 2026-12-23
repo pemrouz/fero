@@ -40,7 +40,6 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 with the bar missed (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
 3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
 4. **Raft: some rules have no test that fails without them.** About 100 mutants live; `raft-snapshot.2`, `.3` and `raft-term-vote.3` have no red row, and `.9` has one only in the kernel. Closes with a row each, or Go's unit tests ported.
-5. **A row set with a `ttl` on a group that was quiet for longer than that `ttl` goes at once.** Its end is counted from the group's last seal ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 33). Closes with the fix there.
 
 ## Waiting on the owner
 

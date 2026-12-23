@@ -1186,7 +1186,7 @@ impl Node {
 
     /// The time a batch sealed now is stamped with: the leader's writer
     /// time (`kernel/src/time.rs`).
-    fn writer_clock(&mut self) -> u64 {
+    pub(crate) fn writer_clock(&mut self) -> u64 {
         self.readings.median(self.wall, self.now)
     }
 

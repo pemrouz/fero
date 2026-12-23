@@ -21,10 +21,10 @@
 //! **The judge** moves the log-end end (`judge.rs`): a whole-row set with
 //! a ttl, a whole-row op with one and a touch set it to W + ttl; a
 //! whole-row set or op without one, and a whole remove, clear it; a field
-//! write keeps it. W is the writer time of the leader's last seal in its
-//! term, an empty batch's seal included, and never goes back in the term
-//! ([`Expiry::now`]); before the term's first seal there is none, and
-//! what needs it is refused `retry`.
+//! write keeps it. W is the largest writer time of the leader's judged
+//! steps and seals in its term ([`Expiry::now`]), so it never goes back in
+//! the term; before the first of them there is none, and what needs it is
+//! refused `retry`.
 //!
 //! **The leader's table of ends ordered by time** is a binary heap of
 //! (end, row) pairs with lazy removal: a moved or dropped end leaves its
@@ -92,8 +92,8 @@ pub(crate) struct Expiry {
     /// spec/SURFACE.md 5.13, "A quiet group"). A plain write never sets it,
     /// and it sits in the struct's spare room, so its size is as before.
     owes: bool,
-    /// W: the largest writer time of the leader's seals in its term, the
-    /// seal of an empty batch included; none before the term's first seal.
+    /// W: the largest writer time of the leader's judged steps and seals in
+    /// its term, an empty batch's seal included; none before the first.
     pub(crate) now: Option<u64>,
     /// Room for an expired row's key, and for a place's key unpacked.
     key: Vec<u8>,
