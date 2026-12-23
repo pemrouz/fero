@@ -138,9 +138,9 @@ test('the box shows a typed seed\'s line, its words, its chaos and its commands'
   assert.equal(show('base', 'x'), 'Type a seed number.')
 })
 
-/** Reads crates/sim/src/full.rs's `FullConfig` consts as values: the subset of Rust they are written in. */
+/** Reads the `FullConfig` consts of crates/sim/src/full.rs and full_machines.rs as values: the subset of Rust they are written in. */
 const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
-  const src = readFileSync(path.join(ROOT, 'crates', 'sim', 'src', 'full.rs'), 'utf8').replace(/\/\/.*$/gm, '')
+  const src = ['full.rs', 'full_machines.rs'].map((f) => readFileSync(path.join(ROOT, 'crates', 'sim', 'src', f), 'utf8')).join('\n').replace(/\/\/.*$/gm, '')
   const flow = readFileSync(path.join(ROOT, 'crates', 'flow', 'src', 'lib.rs'), 'utf8')
   const num = (t: string): number => t.split('<<').map((x) => Number(x.trim().replace(/_/g, ''))).reduce((a, b) => a * 2 ** b)
   const consts: Record<string, Record<string, unknown>> = {}
@@ -159,6 +159,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
       if (t.startsWith('"')) return JSON.parse(t)
       if (/^\d/.test(t)) return toks[k] === '<<' ? num(`${t} << ${(k++, next())}`) : num(t)
       if (t === 'true' || t === 'false') return t === 'true'
+      if (t.startsWith('Changes::')) return t.slice(9).toLowerCase()
       if (toks[k] === '{') return (k++, struct())
       const f = t.startsWith('kernel::flow::') ? new RegExp(`pub const ${t.slice(14)}: u64 = ([^;]+);`).exec(flow) : null
       if (f === null) throw new Error(`full.rs: what is ${t}?`)
@@ -187,7 +188,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
 
 test('the copy of FullConfig is full.rs\'s, field for field, and the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 12)
+  assert.equal(rust.all.length, 15)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
   for (const c of CONFIGS) assert.ok(WORLDS[CONFIG[c].world ?? c] !== undefined, `configuration ${c} has a world`)

@@ -12,12 +12,12 @@ import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'n
 import path from 'node:path'
 import { CONFIG, CONFIGS, type ConfigName, ROOT } from './wasm.ts'
 
-/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs, field for field. test/dash.test.ts holds the two equal. */
+/** `flow`'s own caps (crates/flow/src/lib.rs), and the world each configuration runs: a copy of `FullConfig` in crates/sim/src/full.rs and full_machines.rs, field for field. test/dash.test.ts holds the two equal. */
 const FLOW = { ring_cap: 4 << 20, part_cap: 1 << 20, queue_cap: 8 << 20, thread_queue_cap: 8 << 20, frame_budget: 2 << 20 }
 const BASE = {
   name: 'base', servers: 3, clients: 2, resources: ['orders', 'totals'],
   chaos: { ticks: 400, crash_per_1000: 20, crash_min: 3, crash_span: 10, cut_per_1000: 20, cut_min: 5, cut_span: 10, loss_per_1000: 50, client_loss_per_1000: 20, delay_min: 1, delay_span: 3, write_per_1000: 0 },
-  heal_ticks: 300, scripted: true, ...FLOW, e01: false,
+  heal_ticks: 300, scripted: true, ...FLOW, e01: false, changes: 'none',
 }
 export type World = typeof BASE
 const CALM = { cut_per_1000: 0, cut_min: 1, cut_span: 1, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }
@@ -34,6 +34,9 @@ export const WORLDS: Readonly<Record<string, World>> = {
   churn: { ...BASE, name: 'churn', ring_cap: 1 << 10, part_cap: 24, queue_cap: 12 << 10, thread_queue_cap: 8256, frame_budget: 4 << 10 },
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
   disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
+  grow: { ...BASE, name: 'grow', scripted: false, changes: 'grow' },
+  heal: { ...BASE, name: 'heal', servers: 4, scripted: false, changes: 'heal' },
+  wipe: { ...BASE, name: 'wipe', servers: 4, scripted: false, changes: 'wipe' },
 }
 /** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
@@ -54,6 +57,9 @@ const DOES: Record<ConfigName, string> = {
   disk: '`base`, but a step\'s rows, written at once, are made durable by a flush that takes one of E-01\'s measured times, not one tick, and crashes are three times as likely, so a crash often loses rows written and not yet flushed.',
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
   'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
+  grow: '`base` with no scripted frames, but only machine 0 starts at tick 0: machine 1 first starts at a tick from 20 to 119, machine 2 at one from 140 to 239, each with an empty dir. Red until the group grows as its machines come (spec/HEAL.md 5.1).',
+  heal: '`base` with no scripted frames on four machines, one of them killed for good at a tick from 100 to 299. Red until the group heals to three voters, none of them the dead machine.',
+  wipe: '`base` with no scripted frames, three names on four machines: one of the first three is killed for good at a tick from 100 to 299, and 3 to 12 ticks later the fourth starts under its name and address with an empty dir. Red until a wiped dir comes back as a new peer.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`

@@ -189,7 +189,7 @@ impl Scripted {
         Scripted {
             endpoint,
             index,
-            servers: cfg.servers,
+            servers: cfg.names(),
             rng,
             stream: (1 << 40) | u64::from(index),
             attempts: 0,
@@ -430,6 +430,12 @@ impl Scripted {
                 continue;
             }
             let target = w.target;
+            // A name no machine runs under any more fails each dial at once
+            // (spec/HEAL.md 5.1): the copy moves on to the next server.
+            if exec.world().machines.at(ADDRESSES[ix(target)].as_bytes()).is_none() {
+                self.writes[ix(k)].target = (target + 1) % self.servers;
+                continue;
+            }
             let Some(link) = self.link_to(target, exec) else {
                 // Dialing: the copy goes when the link is up, unless the
                 // dial fails, which moves it on to the next server.
@@ -932,7 +938,7 @@ fn more(items: &[u8]) -> bool {
 
 /// Runs one seed whole with the Rust driver: the chaos, then the heal (every
 /// cut ended, each server down restarted, calm ticks until settled), then
-/// `finish`.
+/// `finish`, then `voters`.
 ///
 /// # Panics
 /// A monitor's failure, by its name.
@@ -942,7 +948,11 @@ pub fn run_full_seed(exec: &mut Exec<FullWorld>, d: &mut Driver, seed: u64) -> O
     d.reset(seed);
     d.run_to_end(exec);
     heal(exec, d);
-    finish(exec, d)
+    let o = finish(exec, d);
+    if let Some(red) = voters_end(exec.world()) {
+        panic!("{red}");
+    }
+    o
 }
 
 /// The heal: every cut ended, each server down restarted, then calm ticks,
@@ -1031,7 +1041,8 @@ pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
         // gets no turn, and rightly makes none; nor does one whose readers
         // fall due at the end or after it, when no tick is left.
         let end = exec.now();
-        for (k, due) in (0..).zip(&d.reader_at) {
+        let gone = |k: u32| exec.world().machines.is_gone(k);
+        for (k, due) in (0..).zip(&d.reader_at).filter(|(k, _)| !gone(*k)) {
             match (*due, exec.world().last_owed(k, end)) {
                 (None, _) => exec.world().holds_readers(k, d.cfg.resources[0]),
                 (Some(at), Some(owed)) => assert!(
@@ -1045,6 +1056,13 @@ pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     let open = exec.world().open_asks();
     assert!(open.is_empty(), "monitor: node-asks: asks with no answer at the end: {open:?}");
     exec.end()
+}
+
+/// `voters` (2), a seed's last check, after every other monitor
+/// (spec/HEAL.md 5.1): what is wrong, in words.
+#[must_use]
+pub fn voters_end(w: &FullWorld) -> Option<String> {
+    w.machines.end(w.config().names())
 }
 
 /// The seed line's hash (spec/RECORDER.md 2.7): FNV-1a 64 over the
