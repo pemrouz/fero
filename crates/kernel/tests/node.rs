@@ -1786,6 +1786,33 @@ fn applied() -> T {
     t
 }
 
+/// One notice a row (spec/SURFACE.md 5.15): a window whose rows were all
+/// made and removed hands up no notice, so it owes the main thread nothing
+/// and Node wakes it for nothing (`main-wake.1`); a row made and removed
+/// beside one that stays wakes it for the one that stays.
+#[test]
+fn n_wake_a_window_of_rows_made_and_removed_wakes_nothing() {
+    let mut t = applied();
+    t.take(1 << 16);
+    // A row made and removed in one batch.
+    let made = W { row: "s", ..w(1, 0, 2) };
+    let gone = W { row: "s", remove: true, ..w(2, 0, 3) };
+    assert_eq!(t.send(1, &[made, gone]), []);
+    t.commits(0);
+    assert!(!t.out.wake, "a window of a row made and removed wakes nothing");
+    assert_eq!(items(&t.take(1 << 16)), [], "and its take gives nothing");
+    // The same, beside a write to the row that stays: one notice, its wake.
+    let made = W { row: "s", ..w(3, 0, 4) };
+    let gone = W { row: "s", remove: true, ..w(4, 0, 5) };
+    let stays = W { value: 2, ..w(5, 0, 6) };
+    assert_eq!(t.send(1, &[made, gone, stays]), []);
+    t.commits(0);
+    assert!(t.out.wake, "the row that stays wakes the main thread");
+    let got = items(&t.take(1 << 16));
+    assert_eq!(got.iter().map(|i| i.0).collect::<Vec<_>>(), [7], "one notice item");
+    t.done();
+}
+
 #[test]
 fn n_wake_a_take_hands_its_items_in_order_and_whole() {
     let mut t = applied();

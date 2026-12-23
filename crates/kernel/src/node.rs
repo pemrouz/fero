@@ -412,7 +412,8 @@ pub(crate) struct Held {
     pub(crate) waits: bool,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
-    /// Whether an apply made a notice since the last take.
+    /// Whether the group's window owes the next take a notice, as the last
+    /// apply left it.
     pub(crate) made: bool,
     /// The server known to lead the group, by its number.
     pub(crate) leader: Option<u32>,
@@ -1122,7 +1123,9 @@ impl Node {
                     None => Input::Apply(entry),
                 };
                 h.g.step(&mut r.chunks, input, fx);
-                h.made |= fx.made > 0;
+                // A window whose rows were all made and removed owes no take
+                // (spec/SURFACE.md 5.15).
+                h.made = h.g.window.owes();
             }
             Fact::Gained { term, tail, .. } => {
                 h.g.step(&mut r.chunks, Input::Gained { term, tail }, fx);

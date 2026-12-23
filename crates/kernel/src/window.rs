@@ -334,6 +334,16 @@ impl Window {
         }
     }
 
+    /// Whether the next take hands up an item of the window's rows: a
+    /// notice not let go, or, at a take that reads again, any row the
+    /// window's records moved. A window whose rows were all made and
+    /// removed owes none, so Node wakes the main thread for none
+    /// (spec/SURFACE.md 5.15).
+    pub(crate) fn owes(&self) -> bool {
+        let again = self.next.unwrap_or(self.listening) && (self.off || !self.listening);
+        len32(&self.notices).is_none_or(|n| n > self.dropped) || (again && !self.notices.is_empty())
+    }
+
     /// E13: the take. Hands the open window's notices to `fx` by swap, or,
     /// at a take something listens to whose window had nothing listening
     /// at some moment since the take before, the rows they named to read
