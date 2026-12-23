@@ -20,8 +20,6 @@ import { type Printer, printer } from './fault.ts'
 import { type AskBody } from './codec/ask.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
-import { type Change, type Step } from './codec/change.ts'
-import { Refused } from './codec/num.ts'
 import { ANSWER, DELTA, END, HELLO, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
@@ -31,13 +29,11 @@ import { type Ask, Attempts, type Told } from './attempts.ts'
 import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './opens.ts'
 import { type Attempt, Stream, Streams } from './session.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { depthOf, keyAtIssue } from './key.ts'
-import { stepBytes } from './size.ts'
-import { type Tally, encodeMark, encodeWrite, guardOf, hookOf, type Issued, type Item, optsOf } from './write.ts'
+import { NO_KEY, depthOf, textKey } from './key.ts'
+import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { batchAtIssue } from './batch.ts'
-import { changeAtIssue } from './op.ts'
 import { roomAtIssue } from './room.ts'
-import { callOpts, encodeCall } from './call.ts'
+import { callAtIssue } from './call.ts'
 import { isLens } from './lens.ts'
 import { type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
@@ -45,12 +41,15 @@ import { type FoldTally } from './fold.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
-import { runSetFn, setFnOpts } from './setfn.ts'
+import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { FeroError, refused } from './error.ts'
 
 /** The resource an issue names, and the handle that issued it, if one did. */
-const whose = (at: Resource | Holder): { res: Resource, holder: Holder | null } =>
-  'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
+interface To { readonly res: Resource, readonly holder: Holder | null }
+
+/** A read's key: none on the root; else a row and a path, checked as a write's key is. */
+const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
+  steps.length === 0 ? { rows: [], path: [] } : textKey(resource, steps, { type: 'remove', value: undefined }, 'a read')
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -202,161 +201,117 @@ export class Client {
   /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
   listen(res: Resource, fn: (e: OpenEvent) => void): void { this.#opens.listen(res, fn) }
 
-  // ---- Issue (2.3, 2.6) ----
+  // ---- What app code issues (2.3, 2.6, 2.9) ----
 
   /**
-   * A write at issue: its options, its key and its checks, one encode, then its number and its
-   * attempt (2.3). Gives its handle; a FeroError when a check at issue refuses it, so a verb's
-   * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
-   * what the deriver's hook gives. `given` is a caller-supplied stream and its number; a session's
-   * number is taken here, and so is one for a stream given with no number (a server's run stream:
-   * the server page's 2.9). `assign`: an assignment made it, so no one reads its handle.
+   * The resource an issue names and the handle it came from, or why it takes none: `destroyed`,
+   * then, for a plain write or a bare mark (`plain`), `methods-only`.
    */
-  write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
-    const plain = this.#methodsOnly(res, false)
-    if (plain !== null) return plain
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      // An app's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7). A caller's stream, the lease's
-      // write and the line take none: a handler's reads are A9's.
-      if (given !== undefined || told !== undefined || this.#links.line !== null) {
-        return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-      }
-      return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts, assign)
-    }
-    // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
-    const o = optsOf(name, opts, steps.length > depthOf(name))
-    if (o instanceof FeroError) return o
-    const ttl = o.ttl
-    if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
-    const guard = guardOf(name, o.cond)
-    if (guard instanceof FeroError) return guard
-    const hook = hookOf(o.from)
-    if (o.from !== undefined && hook === null) {
-      return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    }
-    const w = changeAtIssue(name, steps, type, value, ttl)
-    if (w instanceof FeroError) return w
-    const { key } = w
-    const item: Item = { ...w, guard, ttl }
-    const stream = given?.stream ?? this.session
-    // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
-    const marked = hook !== null || stream.mark
-    const encode = (): AskBody | FeroError => encodeWrite(name, item, marked, this.tally)
-    const body = encode()
-    if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ ...item, resource: name, body })
-    // An app's write counts in the queue; a marked one, the lease's and the line's do not.
-    const counted = !marked && this.#counts(res)
-    const full = counted ? this.#attempts.queue.full(name, key.text, body.bytes.length) : null
-    if (full !== null) return full
-    const slot = slotOfStep(key.rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'write', stream, slot, given: given?.number, marked, body, encode, key: key.text, told, counted })
+  #to(at: Resource | Holder, what: string, plain: 'write' | 'mark' | null): To | FeroError {
+    const to: To = 'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
+    if (to.res.destroyed || to.holder?.closed === true) return refused('destroyed', to.res.name, { detail: `${what} on a destroyed handle` })
+    return (plain === null ? null : this.#methodsOnly(to.res, plain)) ?? to
   }
 
   /**
-   * A touch at issue (`judged-writes.5`; spec/SURFACE.md 5.13 picks 7 and 12): `touch({ ttl, if })`
-   * on a row's lens, or `f.touch([k], opts)`. It sets the row's end anew from its `ttl` and keeps
-   * its value: an update of the whole row whose value is `undefined`, with op kind 6 and the ttl,
-   * which the leader logs as a set of the row's value at the log end. Checked as a write is, then
-   * its number and its attempt, answered as a set is. A FeroError when a check refuses it: a field
-   * (`bad-path`: a touch is a row's verb), no `ttl` (`bad-arg`: no record holds the ttl a row was
-   * given, only its end; 7.3 item 26), `lease` (A9's), and any option a write does not take.
+   * `methods-only` for a client's plain write (`write-surface.14`) or bare mark
+   * (`write-surface.15`) to a resource whose method table is known and not empty: its hint lists
+   * the methods (2.3). Never on the line: a server's own write is its handler's. Null when it goes.
    */
-  touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): unknown {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a touch on a destroyed handle' })
-    const plain = this.#methodsOnly(res, false)
-    if (plain !== null) return plain
-    if (steps.length > depthOf(name)) {
-      return refused('bad-path', name, { key: steps.map(String), detail: 'touch() on a field', hint: 'Touch the row: a ttl is a row\'s, so a field has no touch.' })
-    }
-    if (opts !== undefined && opts !== null && typeof opts === 'object' && Object.hasOwn(opts, 'lease')) {
-      return refused('bad-arg', name, { detail: 'a touch with a lease', hint: 'Leave lease out: a lease is not built yet.' })
-    }
-    const o = optsOf(name, opts)
-    if (o instanceof FeroError) return o
-    if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from on a touch', hint: 'Leave from out: a touch carries no mark.' })
-    const ttl = o.ttl
-    if (ttl === undefined) {
-      return refused('bad-arg', name, { detail: 'touch() with no ttl', hint: 'Give the row\'s new ttl: touch({ ttl: \'30s\' }).' })
-    }
-    const guard = guardOf(name, o.cond)
-    if (guard instanceof FeroError) return guard
-    const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
-    if (key instanceof FeroError) return key
-    const change: Change = { type: 'update', rows: key.rows, path: [], at: null, value: undefined }
-    const item: Item = { key, change, guard, op: { kind: 'touch' }, ttl }
-    const encode = (): AskBody | FeroError => encodeWrite(name, item, false, this.tally)
-    const body = encode()
-    if (body instanceof FeroError) return body
-    const counted = this.#counts(res)
-    const full = counted ? this.#attempts.queue.full(name, key.text, body.bytes.length) : null
-    if (full !== null) return full
-    const slot = slotOfStep(key.rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'write', stream: this.session, slot, marked: false, body, encode, key: key.text, counted })
-  }
-
-  /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
-  #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
-
-  /**
-   * `methods-only` for a client's plain write (`write-surface.14`), or bare mark (`mark`,
-   * `write-surface.15`), to a resource whose method table is known and not empty: its hint lists
-   * the methods (spec/SURFACE.md 5.10 pick 9). Never on the line: a server's own write is its
-   * handler's. Null when it goes.
-   */
-  #methodsOnly(res: Resource, mark: boolean): FeroError | null {
+  #methodsOnly(res: Resource, what: 'write' | 'mark'): FeroError | null {
     if (this.#links.line !== null || res.methods.length === 0) return null
     // Off, the write goes.
-    const on = mark ? rule('write-surface.15', () => true, false) : rule('write-surface.14', () => true, false)
+    const on = what === 'mark' ? rule('write-surface.15', () => true, false) : rule('write-surface.14', () => true, false)
     if (!on) return null
     return refused('methods-only', res.name, {
-      detail: mark ? 'a bare mark on a resource written through its methods' : 'a write on a resource written through its methods',
+      detail: `${what === 'mark' ? 'a bare mark' : 'a write'} on a resource written through its methods`,
       hint: `Call one of its methods: ${res.methods.join(', ')}.`,
     })
   }
 
+  /** Whether an app's write to `res` waits in the queue (`write-surface.12`): not on the line, and not fero's own. */
+  #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
+
   /**
-   * `set(fn)` at issue (spec/SURFACE.md 5.10 picks 3 to 7; setfn.ts): its options and its key
-   * checked here, a FeroError when they refuse it; else its handle, and its first read. Each try
-   * reads as `get({ version: true })` does, calls `fn` and writes through `write`, guarded by
-   * what it read, so a write of it is checked and counted as a set's. An assignment's has no
-   * reader, so what ends it refused goes to the fault printer instead (`fault.1`).
+   * An ask whose checks are made goes: its one encode, the queue's limit for an app's write, then
+   * its number and its attempt. Gives its handle.
    */
-  #setFn(res: Resource, holder: Holder | null, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown,
-    assign: boolean): Handle<unknown> | FeroError {
-    const name = res.name
-    const bad = setFnOpts(name, opts, steps.length > depthOf(name))
-    if (bad !== null) return bad
-    const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
-    if (key instanceof FeroError) return key
-    // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
-    if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', name, { key: key.text, detail: 'a number step in set(fn)' })
-    // A full queue refuses it here, before its first read, with nothing sent and `fn` not called
-    // (`write-surface.12`; spec/SURFACE.md 5.10 pick 8): its first write's bytes are not known
-    // yet, so they count as none. Each of its writes is checked again as it is issued.
-    const full = this.#counts(res) ? this.#attempts.queue.full(name, key.text, 0) : null
+  #put(ask: Ask): Handle<unknown> | FeroError {
+    const body = ask.body ?? ask.encode()
+    if (body instanceof FeroError) return body
+    const counted = ask.kind === 'write' && !ask.marked && this.#counts(ask.res)
+    const full = counted ? this.#attempts.queue.full(ask.res.name, ask.items === undefined ? ask.key.text : undefined, body.bytes.length) : null
     if (full !== null) return full
-    const rows = key.rows as string[]
-    const path = key.path as string[]
+    // Another client's stream keeps its ids apart from that client's alone, and its new life
+    // would end none of this client's attempts: refused here, before any state changes.
+    if (!this.#streams.has(ask.stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
+    return this.#attempts.add(ask, body, counted)
+  }
+
+  /**
+   * A set, a remove, an assignment or an op. Gives its handle; a FeroError when a check at issue
+   * refuses it, so a verb's handle rejects and an assignment throws; or, for a deriver's `from`,
+   * what the deriver's hook gives. `given` is a caller's stream and its number; the client takes
+   * the number on its session, and on a stream given with none (a server's run stream: the server
+   * page's 2.9). `assign`: an assignment made it, so no one reads its handle.
+   */
+  write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
+    given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
+    const to = this.#to(at, 'a write', 'write')
+    if (to instanceof FeroError) return to
+    const name = to.res.name
+    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+      // An app's set(fn) (2.27). A caller's stream, the lease's write and the line take none.
+      if (given !== undefined || told !== undefined || this.#links.line !== null) {
+        return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
+      }
+      return this.#setFn(to, steps, value as (now: unknown) => unknown, opts, assign)
+    }
+    const o = optsOf(name, opts, steps.length > depthOf(name))
+    if (o instanceof FeroError) return o
+    const hook = hookOf(o.from)
+    if (o.from !== undefined && hook === null) {
+      return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
+    }
+    const item = itemAtIssue(name, steps, type, value, o)
+    if (item instanceof FeroError) return item
+    if (hook !== null) {
+      // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
+      // (2.15): `writeGiven` sends it later.
+      const body = encodeWrite(name, item, true, this.tally)
+      return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
+    }
+    const stream = given?.stream ?? this.session
+    return this.#put({ ...to, kind: 'write', stream, given: given?.number, marked: stream.mark, key: item.key, told, encode: () => encodeWrite(name, item, stream.mark, this.tally) })
+  }
+
+  /**
+   * `set(fn)` (2.27; setfn.ts): its handle, and its first read. Each try reads as `get({ version:
+   * true })` does, calls `fn` and writes through `write`, guarded by what it read, so a write of
+   * it is checked and counted as a set's. An assignment's has no reader, so what ends it refused
+   * goes to the fault printer instead (`fault.1`).
+   */
+  #setFn({ res, holder }: To, steps: readonly unknown[], fn: (now: unknown) => unknown, opts: unknown, assign: boolean): Handle<unknown> | FeroError {
+    const name = res.name
+    const key = setFnAtIssue(name, steps, opts)
+    if (key instanceof FeroError) return key
+    const { rows, path, text } = key
+    // A full queue refuses it here, before its first read, with nothing sent and `fn` not called:
+    // its first write's bytes are not known yet, so they count as none. Each of its writes is
+    // checked again as it is issued.
+    const full = this.#counts(res) ? this.#attempts.queue.full(name, text, 0) : null
+    if (full !== null) return full
     const row = rows[0] as string
-    const slot = slotOfStep(row)
-    const at = holder ?? res
     const handle = new Handle<unknown>(name)
     this.#setFns++
-    runSetFn(name, key.text, path.length > 0, fn, {
+    runSetFn(name, text, path.length > 0, fn, {
       read: () => {
-        if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: key.text, detail: 'set(fn) on a destroyed handle' }))
+        if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: text, detail: 'set(fn) on a destroyed handle' }))
         return this.reads.get(this.#net, res, rows, path, true)
       },
-      wait: (current, go, stop) => this.#behind.add({ res: name, slot, row, at: current, go, fn: { holder, stop } }),
+      wait: (current, go, stop) => this.#behind.add({ res: name, slot: slotOfStep(row), row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
-        const w = this.write(at, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
+        const w = this.write(holder ?? res, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
         return w instanceof FeroError ? w : null
       },
       over: () => { this.#setFns-- },
@@ -366,75 +321,65 @@ export class Client {
   }
 
   /**
-   * A write the deriver's hook took (pick 14), issued later on a deriver's stream with its number
-   * (2.15 pick 3). Its checks were made at the hook, where `fn` wrote, and its bytes, marked, were
-   * encoded there once: they go as they are, so a write that waited behind a join sends what `fn`
-   * handed in then, not what its value holds now (`write-surface.2`).
+   * A write the deriver's hook took, issued later on a deriver's stream with its number (2.15).
+   * Its checks were made at the hook, where `fn` wrote, and its bytes, marked, were encoded there
+   * once: they go as they are, so a write that waited behind a join sends what `fn` handed in
+   * then, not what its value holds now (`write-surface.2`).
    */
   writeGiven(at: Resource | Holder, w: Issued, given: { stream: Stream, number: bigint }): Handle<Ack> | FeroError {
-    const { res, holder } = whose(at)
-    const name = res.name
+    const to = this.#to(at, 'a write', null)
+    if (to instanceof FeroError) return to
+    const name = to.res.name
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
     if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
-    const body = w.body
-    if (body.kind !== 'item' || !body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
-    const { key } = w
-    const encode = (): AskBody | FeroError => encodeWrite(name, w, true, this.tally)
-    const slot = slotOfStep(key.rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'write', stream: given.stream, slot, given: given.number, marked: true, body, encode, key: key.text }) as Handle<Ack>
+    if (w.body.kind !== 'item' || !w.body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
+    return this.#put({ ...to, kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, encode: () => encodeWrite(name, w, true, this.tally) }) as Handle<Ack>
+  }
+
+  /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
+  touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): Handle<Ack> | FeroError {
+    const to = this.#to(at, 'a touch', 'write')
+    if (to instanceof FeroError) return to
+    const name = to.res.name
+    const item = touchAtIssue(name, steps, opts)
+    if (item instanceof FeroError) return item
+    return this.#put({ ...to, kind: 'write', stream: this.session, marked: false, key: item.key, encode: () => encodeWrite(name, item, false, this.tally) }) as Handle<Ack>
   }
 
   /**
-   * A batch at issue (spec/SURFACE.md 5.8 picks 1 and 9; batch.ts): its checks, then, for two
-   * items or more, one attempt of one number whose body holds every item, answered `Ack[]` in
-   * the items' order. A list of no item answers `[]` and sends nothing; a list of one goes as
-   * that one write, answered `[ack]`. A FeroError when a check at issue refuses it. `given` is a
-   * stream a caller gives with no number (a server's run stream), as a write's.
+   * A batch (2.25; batch.ts): two items or more are one attempt of one number, answered `Ack[]`
+   * in the items' order. A list of no item answers `[]` and sends nothing; a list of one goes as
+   * that one write, answered `[ack]`. `given` is a stream a caller gives with no number (a
+   * server's run stream).
    */
   batch(at: Resource | Holder, writes: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack[]> | FeroError {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a batch on a destroyed handle' })
-    const plain = this.#methodsOnly(res, false)
-    if (plain !== null) return plain
+    const to = this.#to(at, 'a batch', 'write')
+    if (to instanceof FeroError) return to
+    const name = to.res.name
     const stream = given?.stream ?? this.session
     // A batch takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a batch goes on a stream with no mark')
-    const b = batchAtIssue(name, writes, opts)
+    const b = batchAtIssue(name, writes, opts, this.tally)
     if (b instanceof FeroError) return b
-    const first = b.items[0]
+    const [first] = b.items
     if (first === undefined) return ended<Ack[]>(name, true, [])
-    const slot = slotOfStep(first.key.rows[0] as Step)
     const encode = (): AskBody | FeroError => {
-      // One item: the one write it is, its Ack the batch's one.
       if (b.body === null) return encodeWrite(name, first, false, this.tally)
-      this.tally.encodes++
-      const again = batchAtIssue(name, writes, undefined)
+      const again = batchAtIssue(name, writes, undefined, this.tally)
       return again instanceof FeroError ? again : again.body as AskBody
     }
-    if (b.body !== null) this.tally.encodes++
-    const body = b.body ?? encode()
-    if (body instanceof FeroError) return body
-    const counted = this.#counts(res)
-    const full = counted ? this.#attempts.queue.full(name, undefined, body.bytes.length) : null
-    if (full !== null) return full
-    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body, encode, key: first.key.text, items: b.items.map((i) => i.key.text), counted }) as Handle<Ack[]>
+    return this.#put({ ...to, kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body: b.body, encode }) as Handle<Ack[]>
   }
 
   /**
-   * A room write at issue (spec/SURFACE.md 5.9; room.ts): `room.set(rows, opts)`, `type`
-   * update, or `room.remove(opts)`, remove, on the room `steps`, its one step. Its checks and
-   * one encode, then its number and its attempt, answered one `Ack` of key `[room]`. A FeroError
-   * when a check at issue refuses it. `given` is a stream a caller gives (a server's run stream),
-   * with no number, as a write's.
+   * A room write (2.26; room.ts): `room.set(rows, opts)`, `type` update, or `room.remove(opts)`,
+   * remove, on the room `steps`, its one step; answered one `Ack` of key `[room]`. `given` is a
+   * batch's.
    */
   room(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack> | FeroError {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
-    const plain = this.#methodsOnly(res, false)
-    if (plain !== null) return plain
+    const to = this.#to(at, 'a write', 'write')
+    if (to instanceof FeroError) return to
+    const name = to.res.name
     const stream = given?.stream ?? this.session
     // A room write takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
@@ -444,116 +389,59 @@ export class Client {
       const again = roomAtIssue(name, steps, type, rows, undefined, this.tally)
       return again instanceof FeroError ? again : again.body
     }
-    const counted = this.#counts(res)
-    const full = counted ? this.#attempts.queue.full(name, r.key.text, r.body.bytes.length) : null
-    if (full !== null) return full
-    const slot = slotOfStep(r.key.rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body: r.body, encode, key: r.key.text, counted }) as Handle<Ack>
+    return this.#put({ ...to, kind: 'write', stream, marked: false, key: r.key, body: r.body, encode }) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
   mark(at: Resource | Holder, stream: Stream, slot: number, number: bigint): Handle<Ack> | FeroError {
-    const { res, holder } = whose(at)
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', res.name, { detail: 'a mark on a destroyed handle' })
-    const plain = this.#methodsOnly(res, true)
-    if (plain !== null) return plain
+    const to = this.#to(at, 'a mark', 'mark')
+    if (to instanceof FeroError) return to
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
-    const encode = (): AskBody | FeroError => encodeMark(res.name, slot, this.tally)
-    const body = encode()
-    if (body instanceof FeroError) return body
-    return this.#issue({ res, holder, kind: 'mark', stream, slot, given: number, marked: true, body, encode, key: [] }) as Handle<Ack>
+    return this.#put({ ...to, kind: 'mark', stream, given: number, marked: true, key: NO_KEY, slot, encode: () => encodeMark(to.res.name, slot, this.tally) }) as Handle<Ack>
   }
 
   /**
-   * A method call at issue (2.6): its options, its path, its one encode, then its number in the
-   * session's stream, or none on the root. Gives its handle, or a FeroError when a check at issue
-   * refuses it. `opts` is the call's second argument: no option is built yet, so any is refused
-   * (`callOpts`). `stream` is the session's but for a server's run stream (the server page's 2.9).
+   * A method call (2.6; call.ts), numbered in the session's stream, or not at all on the root.
+   * `stream` is the session's but for a server's run stream (the server page's 2.9).
    */
   call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a call on a destroyed handle' })
-    let rows: Step[] = []
-    let path: Step[] = []
-    let text: string[] = []
-    if (steps.length > 0) {
-      const key = keyAtIssue(name, steps, { type: 'remove', value: undefined })
-      if (key instanceof FeroError) return key
-      rows = key.rows
-      path = key.path
-      text = key.text
-    }
-    // Its options: none is built yet, so any is refused here, and nothing is sent (2.11).
-    const badOpts = callOpts(name, text, opts)
-    if (badOpts !== null) return badOpts
-    // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.
-    let pathBytes: number
-    try {
-      pathBytes = stepBytes(rows, path)
-    } catch (e) {
-      if (!(e instanceof Refused)) throw e
-      return refused('unencodable', name, { key: text, detail: e.message })
-    }
-    const encode = (): AskBody | FeroError => encodeCall(name, text, pathBytes, method, arg, this.tally)
-    const body = encode()
-    if (body instanceof FeroError) return body
-    const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'call', stream, slot, marked: false, body, encode, rows, path, key: text }) as Handle<unknown>
-  }
-
-  /** A checked ask goes: its number, its attempt, its handle. */
-  #issue(ask: Ask): Handle<unknown> {
-    // Another client's stream keeps its ids apart from that client's alone, and its new life
-    // would end none of this client's attempts: refused here, before any state changes.
-    if (!this.#streams.has(ask.stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
-    return this.#attempts.add(ask)
+    const to = this.#to(at, 'a call', null)
+    if (to instanceof FeroError) return to
+    const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
+    return c instanceof FeroError ? c : this.#put({ ...to, kind: 'call', stream, marked: false, ...c })
   }
 
   /**
-   * `connect()` on the root or at `steps` (2.9; 2.14 picks 13 and 14): its handle. Its arguments
-   * and its key are checked at issue, and a refusal throws there (2.11).
+   * `connect()` on the root or at `steps` (2.9): its handle. Its arguments and its key are checked
+   * at issue, and a refusal throws there.
    */
   connect(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): unknown {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) throw refused('destroyed', name, { detail: 'connect() on a destroyed handle' })
-    const fn = callbackOf(name, args)
+    const to = this.#to(at, 'connect()', null)
+    if (to instanceof FeroError) throw to
+    const { res } = to
+    const fn = callbackOf(res.name, args)
     if (fn instanceof FeroError) throw fn
-    const key = this.#readKey(name, steps)
+    const key = readKey(res.name, steps)
     if (key instanceof FeroError) throw key
     return this.reads.connect(this.#net, res, key.rows, key.path, fn)
   }
 
-  /** `get()` on the root or at `steps` (2.14 pick 15): a promise of the value. */
+  /** `get()` on the root or at `steps` (2.9): a promise of the value. */
   get(at: Resource | Holder, steps: readonly unknown[], args: readonly unknown[]): Promise<unknown> {
-    const { res, holder } = whose(at)
-    const name = res.name
-    if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { detail: 'get() on a destroyed handle' }))
-    const opts = getArgs(name, args, steps.length === 0)
+    const to = this.#to(at, 'get()', null)
+    if (to instanceof FeroError) return Promise.reject(to)
+    const { res } = to
+    const opts = getArgs(res.name, args, steps.length === 0)
     if (opts instanceof FeroError) return Promise.reject(opts)
-    const key = this.#readKey(name, steps)
+    const key = readKey(res.name, steps)
     if (key instanceof FeroError) return Promise.reject(key)
     return this.reads.get(this.#net, res, key.rows, key.path, opts.version)
   }
 
-  /** A read's key: none on the root; else a row and a path, checked as a write's key is. */
-  #readKey(name: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError {
-    if (steps.length === 0) return { rows: [], path: [] }
-    const key = keyAtIssue(name, steps, { type: 'remove', value: undefined })
-    if (key instanceof FeroError) return key
-    // A lens's steps are text; a number step names no row a client reads (7.2 item 4).
-    if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) {
-      return refused('invalid-key', name, { key: key.text, detail: 'a number step in a read' })
-    }
-    return { rows: key.rows as string[], path: key.path as string[] }
-  }
-
   /**
-   * A caller-supplied stream (pick 19): its caller names its id and gives its numbers. With
-   * `given` false the client numbers it as a session's (a server's run stream: the server page's
-   * 2.9).
+   * A caller-supplied stream (2.4): its caller names its id and gives its numbers. With `given`
+   * false the client numbers it as a session's (a server's run stream: the server page's 2.9).
    */
   stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
 

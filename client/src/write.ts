@@ -14,9 +14,9 @@ import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, en
 import { type Change, HAS_MORE } from './codec/change.ts'
 import { readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key } from './key.ts'
+import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './session.ts'
-import { holdsOp } from './op.ts'
+import { changeAtIssue, holdsOp } from './op.ts'
 import { TTL_MORE, changeBytes, mergeMore, pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
@@ -71,6 +71,9 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   }
 }
 
+/** A write's options, read: its `if`, its `from`, its ttl in milliseconds. */
+export interface Opts { cond: unknown, from: unknown, ttl: number | undefined }
+
 /**
  * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (spec/SURFACE.md
  * 5.13 pick 12), read by [`durationOf`]. On a field write (`field`), a `ttl` or a `while` is
@@ -78,7 +81,7 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
  * the row's ttl in whole milliseconds, undefined when there is none; the caller refuses it where a
  * write takes none (a remove, `set(fn)`).
  */
-export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown, ttl: number | undefined } | FeroError => {
+export const optsOf = (resource: string, opts: unknown, field = false): Opts | FeroError => {
   if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
@@ -234,4 +237,45 @@ export const bodyOf = (a: Pick<Attempt, 'body' | 'encode'>): AskBody => {
 export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
   const hook = from !== null && typeof from === 'object' ? (from as { [FROM]?: unknown })[FROM] : undefined
   return typeof hook === 'function' ? hook as (w: Issued) => unknown : null
+}
+
+/**
+ * A write's checks at issue once its options are read (2.3, "What is checked at issue"): its ttl,
+ * its guard, its op and its key. A client's write and a handler's (server/run.ts) both make them.
+ */
+export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts): Item | FeroError => {
+  if (o.ttl !== undefined && type === 'remove') {
+    return refused('bad-arg', resource, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
+  }
+  const guard = guardOf(resource, o.cond)
+  if (guard instanceof FeroError) return guard
+  const w = changeAtIssue(resource, steps, type, value, o.ttl)
+  return w instanceof FeroError ? w : { ...w, guard, ttl: o.ttl }
+}
+
+/**
+ * A touch's checks at issue (`judged-writes.5`; 2.29): an update of the whole row whose value is
+ * `undefined`, with op kind 6 and the row's new `ttl`. A FeroError on a field (`bad-path`: a touch
+ * is a row's verb), with no `ttl` (`bad-arg`: no record holds the ttl a row was given, only its
+ * end; spec/SURFACE.md 7.3 item 26), with a `lease`, which is not built, or with any option a
+ * write does not take.
+ */
+export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): Item | FeroError => {
+  if (steps.length > depthOf(resource)) {
+    return refused('bad-path', resource, { key: steps.map(String), detail: 'touch() on a field', hint: 'Touch the row: a ttl is a row\'s, so a field has no touch.' })
+  }
+  if (opts !== undefined && opts !== null && typeof opts === 'object' && Object.hasOwn(opts, 'lease')) {
+    return refused('bad-arg', resource, { detail: 'a touch with a lease', hint: 'Leave lease out: a lease is not built yet.' })
+  }
+  const o = optsOf(resource, opts)
+  if (o instanceof FeroError) return o
+  if (o.from !== undefined) return refused('bad-arg', resource, { detail: 'a from on a touch', hint: 'Leave from out: a touch carries no mark.' })
+  if (o.ttl === undefined) {
+    return refused('bad-arg', resource, { detail: 'touch() with no ttl', hint: 'Give the row\'s new ttl: touch({ ttl: \'30s\' }).' })
+  }
+  const guard = guardOf(resource, o.cond)
+  if (guard instanceof FeroError) return guard
+  const key = keyAtIssue(resource, steps, { type: 'update', value: undefined })
+  if (key instanceof FeroError) return key
+  return { key, change: { type: 'update', rows: key.rows, path: [], at: null, value: undefined }, guard, op: { kind: 'touch' }, ttl: o.ttl }
 }

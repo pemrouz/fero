@@ -312,7 +312,7 @@ export interface Attempt {
    * A batch's items' keys, in its order, one `Ack` each (spec/SURFACE.md 5.8 pick 2); absent on
    * any other attempt. A batch's FeroError names no key (7.3 item 15).
    */
-  readonly items?: readonly (readonly string[])[]
+  readonly items?: readonly (readonly string[])[] | undefined
   /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
   readonly name: AttemptName
   /** The resource's name. */

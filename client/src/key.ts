@@ -51,6 +51,9 @@ export interface WriteAsk { type: ChangeType, value: unknown }
 /** A write's key: its row key and field path. */
 export interface Key { rows: Step[], path: Step[], text: string[] }
 
+/** The key of an ask that names no row: a root call's, or a bare mark's. */
+export const NO_KEY: Key = { rows: [], path: [], text: [] }
+
 /** A step as text, as String gives it; one String cannot read (an object with no prototype) by its type. */
 export const textOf = (s: unknown): string => {
   try {
@@ -108,4 +111,12 @@ export const keyAtIssue = (resource: string, steps: readonly unknown[], ask: Wri
   }, null)
   if (fault !== null) return fault
   return { rows: made.slice(0, depth) as Step[], path: made.slice(depth) as Step[], text }
+}
+
+/** The key of a row or a field this client reads (`where`), its steps all text: a number step names no row here. */
+export const textKey = (resource: string, steps: readonly unknown[], ask: WriteAsk, where: string): { rows: string[], path: string[], text: string[] } | FeroError => {
+  const key = keyAtIssue(resource, steps, ask)
+  if (key instanceof FeroError) return key
+  if (![...key.rows, ...key.path].every((s) => typeof s === 'string')) return refused('invalid-key', resource, { key: key.text, detail: `a number step in ${where}` })
+  return key as { rows: string[], path: string[], text: string[] }
 }

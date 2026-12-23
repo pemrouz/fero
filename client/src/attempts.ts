@@ -6,15 +6,16 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
-import { type Step } from './codec/change.ts'
 import { DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
+import { slotOfStep } from './codec/slot.ts'
 import { versionText } from './codec/version.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
 import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
+import { type Key, NO_KEY } from './key.ts'
 import { type Link, LinkFault, type Links } from './link.ts'
 import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
 import { Queue } from './queue.ts'
@@ -34,32 +35,28 @@ export const GAP_MS = 1
 /** Told when an attempt ends, after its handle: the lease's way to hear its own writes (2.7). */
 export type Told = (ok: boolean, value: unknown) => void
 
-/** What a verb asks to go: its checks made, its body encoded once. */
+/** What a verb asks to go, its checks made. */
 export interface Ask {
   readonly res: Resource
+  /** The handle that issued it, if one did. */
   readonly holder: Holder | null
   readonly kind: Attempt['kind']
   readonly stream: Stream
-  /** Null for a root call, which takes no number. */
-  readonly slot: number | null
   /** The caller's number, else the stream's next. */
   readonly given?: bigint | undefined
+  /** Whether it is a deriver's marked write, or a bare mark. */
   readonly marked: boolean
-  readonly body: AskBody
+  /** Its key, a batch's first item's. A root call names no row. */
+  readonly key: Key
+  /** A bare mark's output slot; any other ask's slot is its key's. */
+  readonly slot?: number
+  readonly items?: Attempt['items']
   readonly encode: Attempt['encode']
-  /** A call's path; none on a write. */
-  readonly rows?: readonly Step[]
-  readonly path?: readonly Step[]
-  readonly key: readonly string[]
-  readonly items?: readonly (readonly string[])[]
+  /** What `encode` gave the verb already, so it is encoded once. */
+  readonly body?: AskBody | null
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
-  /** Whether it waits in the queue of app writes (`write-surface.12`). */
-  readonly counted?: boolean
 }
-
-/** No step: the path of an attempt that is no call. */
-const NONE: readonly Step[] = []
 
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
@@ -106,9 +103,14 @@ export class Attempts {
   /** Whether one of them rides stream `s`. */
   rides(s: Stream): boolean { return this.#open.some((a) => a.state !== 'done' && a.stream === s) }
 
-  /** Takes an ask's number and makes its attempt. Gives its handle. */
-  add(ask: Ask): Handle<unknown> {
-    const { res, stream, slot, given, body, told } = ask
+  /**
+   * Takes an ask's number, none on a root call, and makes its attempt with its `body`. `counted`:
+   * it waits in the queue of app writes. Gives its handle.
+   */
+  add(ask: Ask, body: AskBody, counted: boolean): Handle<unknown> {
+    const { res, stream, given, told, key, items } = ask
+    const first = key.rows[0]
+    const slot = ask.slot ?? (first === undefined ? null : slotOfStep(first))
     // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
     if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
     let number = 0n
@@ -122,11 +124,12 @@ export class Attempts {
     const { now } = this.#net
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
-    const queued = ask.counted === true ? body.bytes.length : -1
+    const queued = counted ? body.bytes.length : -1
+    // A call's path rides its head; a write's its body.
+    const path = ask.kind === 'call' ? key : NO_KEY
     this.#open.push({
       kind: ask.kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
-      rows: ask.rows ?? NONE, path: ask.path ?? NONE, key: ask.key,
-      ...(ask.items === undefined ? {} : { items: ask.items }),
+      rows: path.rows, path: path.path, key: key.text, items,
       name: { stream: stream.id, call },
       resource: res.name, holder: ask.holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {

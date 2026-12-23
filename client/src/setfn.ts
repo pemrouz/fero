@@ -15,6 +15,7 @@ import { rule } from './rule.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Handle } from './handle.ts'
+import { depthOf, textKey } from './key.ts'
 import { optsOf } from './write.ts'
 import { isLens } from './lens.ts'
 
@@ -52,7 +53,7 @@ export interface SetFnHost {
  * `set(fn)` takes no mark (`srchi-marks.15`, its `set(fn)` half), and `if`, which is `bad-arg`
  * since `set(fn)` makes its own guard. Null when they pass.
  */
-export const setFnOpts = (resource: string, opts: unknown, field: boolean): FeroError | null => {
+const setFnOpts = (resource: string, opts: unknown, field: boolean): FeroError | null => {
   const o = optsOf(resource, opts, field)
   if (o instanceof FeroError) return o
   // Off, a from is let through and left unread.
@@ -68,6 +69,10 @@ export const setFnOpts = (resource: string, opts: unknown, field: boolean): Fero
   }
   return null
 }
+
+/** `set(fn)`'s checks at issue: its options, then its key, checked as a write's is. */
+export const setFnAtIssue = (resource: string, steps: readonly unknown[], opts: unknown): ReturnType<typeof textKey> =>
+  setFnOpts(resource, opts, steps.length > depthOf(resource)) ?? textKey(resource, steps, { type: 'update', value: undefined }, 'set(fn)')
 
 /** A refusal's `current` as a position, or null when it names none. */
 const currentOf = (e: FeroError): Parts | null => {

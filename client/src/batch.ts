@@ -26,7 +26,7 @@ import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key, keyAtIssue } from './key.ts'
 import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
-import { type Item, askOf, durationOf, guardOf } from './write.ts'
+import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
 import { isLens } from './lens.ts'
 
@@ -116,9 +116,9 @@ const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]
 
 /**
  * A batch at issue (pick 9): its options, its items checked in order, the first refusal given
- * back, then their partition, then, for two items or more, their one encode.
+ * back, then their partition, then, for two items or more, their one encode, counted in `tally`.
  */
-export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): Batched | FeroError => {
+export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, tally?: Tally): Batched | FeroError => {
   if (!Array.isArray(writes)) {
     return refused('bad-arg', resource, { detail: 'a batch that is not an array', hint: 'Give batch() an array of items: f.batch([{ key: [k], value }]).' })
   }
@@ -153,6 +153,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
     if (pastCap(resource, 2, body.bytes.length + varintLen(items.length) - 1)) {
       return refused('too-large', resource, { detail: `a batch of ${body.bytes.length} bytes, past one frame with its head`, hint: 'Write less in one batch: it must fit one frame.' })
     }
+    if (tally !== undefined) tally.encodes++
     return { items, body }
   } catch (e) {
     if (!(e instanceof Refused)) throw e
