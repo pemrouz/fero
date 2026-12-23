@@ -1,5 +1,5 @@
 //! `load`: a client of one session over real sockets (spec/SHELL.md 2.2),
-//! for `three.rs`, the thread hop and `bin/load.rs`.
+//! for the tests and `bin/load.rs`.
 //!
 //! Each write is one item, an update of `[part, "r"]` (or of one of
 //! `rows` rows, in that one partition or, with `spread`, each row in a

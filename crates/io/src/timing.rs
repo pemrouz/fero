@@ -79,7 +79,7 @@ impl AskTimes {
     }
 
     /// The top of the bucket that holds quantile `per` per million, in
-    /// nanoseconds, as the hop's (`server::Hop`): `990_000` is the p99 and
+    /// nanoseconds, as [`Times`](crate::steps::Times)'s: `990_000` is the p99 and
     /// `1_000_000` the bucket of the longest; 0 when none was timed.
     #[must_use]
     pub fn quantile(&self, per: u64) -> u64 {

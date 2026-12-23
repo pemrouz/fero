@@ -1,5 +1,5 @@
 //! `bare`: one server and a stand-in main thread (spec/SHELL.md 2.2), for
-//! `three.rs` and the thread hop (2.8).
+//! `three.rs`, the recorder's tests and the server pins (5.5).
 //!
 //! `bare <dir> <hosts> <me> [<project> [<resource>]]`: `hosts` is the
 //! cluster's addresses with commas between, `me` this server's place
@@ -17,10 +17,7 @@
 //! the kernel thread's last tick saw them; 5.5, "PERF-11 on `bare` and
 //! `load`"), then `stopped <released> blocks <n> pauses
 //! <journal>/<links>/<reader>/<tape> tape-lost <bytes>` (5.5's counted
-//! block; the tape's bytes let go after a failed write, 2.9), with the
-//! hop's buckets first (`hop <count> <p50 ns> <p99 ns> <max ns>`, then
-//! `buckets <i>:<count> ...`, and the same of the hand-ins alone, `hands`
-//! and `hand-buckets`) when it timed them.
+//! block; the tape's bytes let go after a failed write, 2.9).
 //!
 //! Its test switches, read from the environment: `FERO_BARE_EARLY=1`, the
 //! plant of the shell's one duty (`Durable` as the rows go out);
@@ -28,15 +25,8 @@
 //! `FERO_BARE_LEASE_MS=<ms>`, a lease that long, touched each twentieth of
 //! it (a restart after a kill waits out the rest of the dead holder's
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
-//! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_SPLIT=1`, with the
-//! hop's, each call's time split into its parts and each step timed by
-//! its input (spec/SHELL.md 2.8), printed after the hop's lines as `split
-//! <set> ...` for all calls (`all`), the p99 tail (`tail`) and the calls
-//! at or past 12 µs (`over`), each part's sum in ns, then `slow ...`, the
-//! ten slowest calls, and `steps <input> <count> <p50 ns> <p99 ns> <max
-//! ns>`; `FERO_BARE_LISTEN=1`, the listen call on, whole rows, for the
-//! hop's fourth case; `FERO_BARE_WAKE_US=<µs>`, the wake's window that
-//! long, 0 for none (2.8); `FERO_BARE_FAULT=<path>`, R11's plant (2.9):
+//! `FERO_BARE_LISTEN=1`, the listen call on, whole rows;
+//! `FERO_BARE_FAULT=<path>`, R11's plant (2.9):
 //! once that file is there, the main thread makes a fresh point of
 //! resource 1,000, never opened, which Node faults on, so the process
 //! writes its tape and aborts with `kernel fault: <text>`;
@@ -53,7 +43,7 @@
 //! to server `k` by the transfer's test setting (spec/SHELL.md 5.5, "The
 //! server pins"); `FERO_BARE_ASKS=1`, each client ask timed inside the
 //! server from a line `time` on the standard input on (`io::timing`), and
-//! printed before the `stopped` line in the hop's form, `asks <count> <p50
+//! printed before the `stopped` line, `asks <count> <p50
 //! ns> <p99 ns> <max ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets,
 //! then `ask-refused <n>`: only asks answered `done` are timed. It prints
 //! `timing` once a `time` line has started the count, so a client that
@@ -120,33 +110,9 @@ mod linux {
     use ::io::kthread::{self, Call, Loop};
     use ::io::meter::Meter;
     use ::io::room::Room;
-    use ::io::server::{self, Hop, Opts, Server};
-    use ::io::split::{self, Sums};
+    use ::io::server::{self, Opts, Server};
     use ::io::timing::AskTimes;
     use ::io::{journal, lease, links, sock, tape};
-
-    /// The split's lines (spec/SHELL.md 2.8): the parts over all calls,
-    /// the p99 tail (the calls at or past the p99's bucket) and the calls
-    /// at or past the room, 12 µs; the slowest calls; each input's steps.
-    fn say_split(h: &Hop, sums: &Sums, views: &[::io::hub::View]) {
-        let tail = h.quantile(990_000).saturating_sub(Hop::WIDTH);
-        say(&sums.from(0).line("all"));
-        say(&sums.from(tail).line("tail"));
-        say(&sums.from(12_000).line("over"));
-        for p in sums.slowest() {
-            say(&split::slow_line(p));
-        }
-        let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
-        for (name, t) in split::pooled(&times) {
-            say(&format!(
-                "steps {name} {} {} {} {}",
-                t.count(),
-                t.quantile(500_000),
-                t.quantile(990_000),
-                t.quantile(1_000_000)
-            ));
-        }
-    }
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -214,8 +180,6 @@ mod linux {
             Some(ms) => Arc::new(SlowFlush { ms }),
             None => Arc::new(RealDisk),
         };
-        let hop = switch("FERO_BARE_HOP").is_some();
-        let split = hop && switch("FERO_BARE_SPLIT").is_some();
         let mut fault = switch("FERO_BARE_FAULT").map(PathBuf::from);
         let mut fault_hub = switch("FERO_BARE_FAULT_HUB").map(PathBuf::from);
         let mut panic_other = switch("FERO_BARE_PANIC").map(PathBuf::from);
@@ -295,12 +259,7 @@ mod linux {
             links: link_dials,
             raft,
             flow: kernel::flow::Dials::default(),
-            run: Loop {
-                after_wake_ns: switch("FERO_BARE_WAKE_US")
-                    .and_then(|v| v.parse::<u64>().ok())
-                    .map_or(Loop::SHELL.after_wake_ns, |us| us * 1_000),
-                ..Loop::SHELL
-            },
+            run: Loop::SHELL,
             tape: tape::Dials::SHELL,
             wake: Some(kthread::unpark(thread::current())),
             on_lost: lease::stop_process(),
@@ -308,7 +267,7 @@ mod linux {
             early: switch("FERO_BARE_EARLY").is_some(),
             asks: asks.clone(),
             tape_off,
-            split,
+            time_steps: false,
             tls,
             meter: meter.clone(),
             threads,
@@ -395,7 +354,6 @@ mod linux {
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
         // notices past it come in parts (SHELL 2.8).
         let mut room = Room::new(1 << 20);
-        let mut timed = hop.then(|| Hop { split: split.then(Box::default), ..Hop::default() });
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
         let mut said_at = 0;
@@ -426,7 +384,7 @@ mod linux {
                 s.stats().plant.store(true, Ordering::Release);
             }
             if woke {
-                let _ = s.turn(&mut room, timed.as_mut());
+                let _ = s.turn(&mut room);
             }
             let st = s.stats();
             for (g, was) in leads.iter_mut().enumerate() {
@@ -448,25 +406,6 @@ mod linux {
                 at = now;
                 said_at = t;
                 say(&format!("at {} {} {} {}", now[0], now[1], now[2], now[3]));
-            }
-        }
-        if let Some(h) = &timed {
-            for (name, h, buckets) in [("hop", h.clone(), "buckets"), ("hands", h.hand_ins(), "hand-buckets")] {
-                say(&format!(
-                    "{name} {} {} {} {}",
-                    h.count(),
-                    h.quantile(500_000),
-                    h.quantile(990_000),
-                    h.quantile(1_000_000)
-                ));
-                let mut line = String::from(buckets);
-                for (i, c) in h.buckets.iter().enumerate().filter(|(_, c)| **c > 0) {
-                    line.push_str(&format!(" {i}:{c}"));
-                }
-                say(&line);
-            }
-            if let Some(sums) = h.split.as_deref() {
-                say_split(h, sums, &s.views());
             }
         }
         if let Some(t) = &asks {

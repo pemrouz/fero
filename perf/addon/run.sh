@@ -4,7 +4,7 @@
 # (perf/addon/server.ts), each on the addon's test build (the cargo
 # feature `pins`, built into target/pins, never over the plain addon),
 # both groups' leaders handed to server 1 (FERO_PINS_LEAD=1), each kernel
-# step timed (FERO_PINS_SPLIT=1) and the addon's report read at each stop
+# step timed (FERO_PINS_STEPS=1) and the addon's report read at each stop
 # (FERO_PINS_REPORT=1). One row a run:
 #
 #   sh perf/addon/run.sh <row> > out.txt
@@ -178,7 +178,7 @@ start() {
     sf=""
     [ $i = 1 ] && sf="$*"
     # shellcheck disable=SC2086
-    FERO_ADDON=$addon FERO_PINS_LEAD=1 FERO_PINS_SPLIT=1 FERO_PINS_REPORT=1 \
+    FERO_ADDON=$addon FERO_PINS_LEAD=1 FERO_PINS_STEPS=1 FERO_PINS_REPORT=1 \
       node --experimental-strip-types --no-warnings perf/addon/server.ts $i "$work/s$i" "$hosts" $sf \
       <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "srv$i=\$!"

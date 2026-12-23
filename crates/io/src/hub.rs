@@ -72,7 +72,7 @@ use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::ReaderThread;
 use crate::room::Room;
 use crate::server::{kernel_thread, node_of, DIGEST_EVERY};
-use crate::split::StepTimes;
+use crate::steps::StepTimes;
 use crate::tape::{Made, TapeWriter};
 use crate::wake::Hook;
 
@@ -246,8 +246,8 @@ pub struct Template {
     pub answers: Sender<Answer>,
     /// The server's lapses.
     pub relay: Arc<Relay>,
-    /// Whether the hop's split is on: each thread times its own steps.
-    pub split: bool,
+    /// Whether each thread times its steps ([`Opts::time_steps`](crate::server::Opts::time_steps)).
+    pub time_steps: bool,
 }
 
 impl std::fmt::Debug for Template {
@@ -292,7 +292,7 @@ impl Template {
         let stats = Arc::new(Stats::default());
         let meter = self.metered.then(|| Arc::new(Meter::default()));
         let woken = Arc::new(AtomicBool::new(false));
-        let steps = self.split.then(|| Arc::new(StepTimes::default()));
+        let steps = self.time_steps.then(|| Arc::new(StepTimes::default()));
         let kit = Kit {
             tape,
             writer,
@@ -317,7 +317,7 @@ impl Template {
             stop: Arc::clone(&self.stop),
             halt: self.halter.halt_for(),
             early: self.early,
-            split: steps.clone(),
+            steps: steps.clone(),
             meter: meter.clone(),
             group: Some(Grouped {
                 hook: Arc::clone(&self.hook),
@@ -353,7 +353,7 @@ pub struct Kt {
     pub stats: Arc<Stats>,
     /// Its meter, when the meter is on.
     pub meter: Option<Arc<Meter>>,
-    /// Its steps' times, when the hop's split is on.
+    /// Its steps' times, when they are taken.
     pub steps: Option<Arc<StepTimes>>,
     /// Its node record's `group` field: the group it holds, `none` for the
     /// front, `opened` for a shared thread.
@@ -374,7 +374,7 @@ pub struct View {
     pub stats: Arc<Stats>,
     /// Its meter, when the meter is on.
     pub meter: Option<Arc<Meter>>,
-    /// Its steps' times, when the hop's split is on.
+    /// Its steps' times, when they are taken.
     pub steps: Option<Arc<StepTimes>>,
 }
 
@@ -933,7 +933,7 @@ impl Kernels {
     /// when `owed`.
     fn post(&self, t: u64, call: Call, owed: bool) {
         let from = owed.then(thread::current);
-        self.give(t, Lined::Call(Posted { call, from, posted_ns: 0 }));
+        self.give(t, Lined::Call(Posted { call, from }));
     }
 
     /// A room that asks `n` bytes, one at home when it holds them.

@@ -381,7 +381,7 @@ test('T5: another resource\'s rung is not this entry\'s to judge (config-cascade
 })
 
 test('T5: the variables that are not config are neither refused nor read (5.7 pick 10)', () => {
-  const env = { FERO_ADDON: '/x.so', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_BARE_LISTEN: '1', FERO_BARE_FLUSH_MS: '5', FERO_PINS_SPLIT: '1', NOT_FERO: 'x' }
+  const env = { FERO_ADDON: '/x.so', FERO_WASM: '/x.wasm', FERO_GUARD: '/g', FERO_TYPES: '/t', FERO_SPEC_DIR: '/s', FERO_SLOTS: '4', FERO_BARE_LEAD: '1', FERO_BARE_LISTEN: '1', FERO_BARE_FLUSH_MS: '5', FERO_PINS_STEPS: '1', NOT_FERO: 'x' }
   assert.deepEqual(notError(serverSettings(BASE, sources({ env }))), BASE)
   assert.equal(notError(openConfig('orders', {}, false, sources({ env }))).server, undefined)
 })
@@ -410,7 +410,7 @@ test('T5: every switch the shell\'s test binaries and the timed runs read is on 
   for (const f of [...walk(path.join(repo, 'crates')), ...walk(path.join(repo, 'perf'))]) {
     for (const m of fs.readFileSync(f, 'utf8').matchAll(/\bFERO_(?:BARE|PINS)_[A-Z0-9]+(?:_[A-Z0-9]+)*\b/g)) names.add(m[0])
   }
-  assert.ok(names.has('FERO_BARE_LEAD') && names.has('FERO_PINS_SPLIT'), 'the walk found the switches')
+  assert.ok(names.has('FERO_BARE_LEAD') && names.has('FERO_PINS_STEPS'), 'the walk found the switches')
   assert.deepEqual([...names].filter((n) => !NOT_CONFIG.has(n)).sort(), [], 'switches missing from NOT_CONFIG')
   for (const n of ['FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS']) assert.ok(NOT_CONFIG.has(n), n)
 })

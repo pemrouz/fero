@@ -2,7 +2,7 @@
 //! goes, counted. A test's switch, `bare`'s `FERO_BARE_METER=1`, off in the
 //! product.
 //!
-//! The kernel thread counts, by input (the split's seven), its steps,
+//! The kernel thread counts, by input (`steps::Input`), its steps,
 //! their time inside Node's step and the time of their effects; its passes,
 //! its spin's time, its parks and their time; the client frames and the
 //! asks in them; the rows it hands the journal, their entries and the
@@ -16,7 +16,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::split::{Input, INPUTS, NAMES};
+use crate::steps::{Input, INPUTS, NAMES};
 
 /// The counts. Each is written by one thread: the kernel thread's by it,
 /// the journal's by the journal thread.
@@ -151,7 +151,7 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::{add, Meter};
-    use crate::split::Input;
+    use crate::steps::Input;
 
     #[test]
     fn a_step_is_counted_by_its_input_and_the_line_names_each_count() {

@@ -92,7 +92,7 @@ fn start(dir: &Scratch, hosts: &[String], me: usize, threads: Threads, halts: &H
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads,
@@ -202,7 +202,7 @@ impl Client {
 fn turn_until(s: &Server, room: &mut Room, until: Instant, what: impl Fn() -> bool) -> bool {
     while Instant::now() < until {
         if s.woke() {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
         if what() {
             return true;
@@ -235,7 +235,7 @@ fn open_and_answer(s: &Server, hosts: &[String], room: &mut Room, n: u64, until:
         }
         // The main thread takes now and then, as a server's would.
         if s.woke() {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
     }
     let opened = t0.elapsed().as_secs_f64();

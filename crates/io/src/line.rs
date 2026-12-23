@@ -26,7 +26,7 @@
 //!   backing reads while a take's items are still being told.
 //! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
 //!   addon"): only with the cargo feature `pins`, which no build that
-//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`,
+//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_STEPS=1`,
 //!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group|shared` from
 //!   the environment ([`Pins`]).
 
@@ -44,8 +44,8 @@ use crate::disk::{Disk, RealDisk};
 use crate::hub::View;
 use crate::kthread::{Call, Loop, Stats, Wake};
 use crate::room::Room;
-use crate::server::{self, Error, Hop, Opts, Server};
-use crate::split;
+use crate::server::{self, Error, Opts, Server};
+use crate::steps::{self, Times};
 use crate::tape::Threads;
 use crate::{journal, lease, links, tape, Refused};
 
@@ -125,9 +125,9 @@ pub struct Pins {
     /// `FERO_PINS_LEAD=<k>`: every group a copy gains handed to server `k`
     /// (the transfer's test setting, as `bare`'s `FERO_BARE_LEAD`).
     pub lead: Option<u32>,
-    /// `FERO_PINS_SPLIT=1`: each kernel step timed by its input
-    /// (`server::Opts.split`).
-    pub split: bool,
+    /// `FERO_PINS_STEPS=1`: each kernel step timed by its input
+    /// (`server::Opts.time_steps`).
+    pub time_steps: bool,
     /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
     /// ([`Pins::report`]).
     pub report: bool,
@@ -150,7 +150,7 @@ impl Pins {
         });
         Ok(Pins {
             lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
-            split: on("FERO_PINS_SPLIT"),
+            time_steps: on("FERO_PINS_STEPS"),
             report: on("FERO_PINS_REPORT"),
             threads: threads.transpose()?,
         })
@@ -162,7 +162,7 @@ impl Pins {
     /// None.
     #[cfg(not(feature = "pins"))]
     pub const fn read() -> Result<Pins, Refused> {
-        Ok(Pins { lead: None, split: false, report: false, threads: None })
+        Ok(Pins { lead: None, time_steps: false, report: false, threads: None })
     }
 
     /// The report's lines, as `bare` says them, each count summed over the
@@ -172,7 +172,7 @@ impl Pins {
     #[must_use]
     pub fn report(views: &[View], lost: u64, released: bool) -> Vec<String> {
         let mut out = Vec::new();
-        let line = |name: &str, h: &Hop| {
+        let line = |name: &str, h: &Times| {
             format!(
                 "steps {name} {} {} {} {}",
                 h.count(),
@@ -183,8 +183,8 @@ impl Pins {
         };
         let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
         if !times.is_empty() {
-            let mut all = Hop::default();
-            for (name, h) in split::pooled(&times) {
+            let mut all = Times::default();
+            for (name, h) in steps::pooled(&times) {
                 all.pool(&h);
                 out.push(line(name, &h));
             }
@@ -299,7 +299,7 @@ impl Settings {
             early: false,
             asks: None,
             tape_off: false,
-            split: pins.split,
+            time_steps: pins.time_steps,
             tls: None,
             meter: None,
             threads,

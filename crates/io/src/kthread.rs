@@ -62,7 +62,7 @@ use crate::meter::{self, Meter};
 use crate::port::{Bell, Lane, PortBack, PortIn, PortOut};
 use crate::reader::{Asked, ReadAnswer, ReadAsk};
 use crate::room::Room;
-use crate::split::{Input, Split, StepTimes};
+use crate::steps::{Input, StepTimes};
 use crate::tape::TapeEnd;
 use crate::wake::Hook;
 use crate::Refused;
@@ -241,9 +241,6 @@ pub struct Answer {
     pub room: Option<Room>,
     /// Any other call's bytes, back.
     pub buf: Vec<u8>,
-    /// The hop's split of the call (SHELL 2.8): all 0 unless the split is
-    /// on.
-    pub split: Split,
     /// Under `group`, a gather's answer: where each kind 7 and 8 entry
     /// starts in `buf`, which holds the items.
     pub cuts: Vec<u64>,
@@ -354,9 +351,6 @@ pub struct Posted {
     /// The thread that waits for its answer; none under `group` for a part
     /// of a call no answer of which is read (spec/SHELL.md 2.15).
     pub from: Option<Thread>,
-    /// When it was posted, on the steady clock, with the hop's split on; 0
-    /// otherwise.
-    pub posted_ns: u64,
 }
 
 /// Why the loop stopped the process (SHELL 2.2).
@@ -517,10 +511,9 @@ pub struct Kit {
     /// A test's plant of the shell's one duty: `Durable` stepped as the
     /// rows go out, before their flush (section 4). Off in the product.
     pub early: bool,
-    /// The hop's split (SHELL 2.8), a test's switch: with it each step is
-    /// timed, by its input, and each line call's answer tells how its wait
-    /// was spent. Off in the product.
-    pub split: Option<Arc<StepTimes>>,
+    /// A test's switch: with it each step is timed, by its input. Off in
+    /// the product.
+    pub steps: Option<Arc<StepTimes>>,
     /// The meter (SHELL 5.5, "PERF-09's look"), a test's switch: with it
     /// the loop counts its steps, their time and their effects, its spin
     /// and its parks. Off in the product.
@@ -625,8 +618,6 @@ struct Run {
     worked: bool,
     /// Node faulted: it is never stepped again.
     faulted: bool,
-    /// The split's marks, when it is on.
-    marks: Option<Marks>,
     /// With the meter on: the entries Node applied, of every group it
     /// holds, after the last step.
     applied: u64,
@@ -640,44 +631,6 @@ struct Run {
     opened: Vec<u64>,
     /// The front's buffer of records left, empty between passes.
     records: Vec<u8>,
-}
-
-/// How many of the last steps the split keeps: more than any line call
-/// waits behind, since the loop looks at the line after each step.
-const RING: usize = 64;
-
-/// The split's marks on the kernel thread (SHELL 2.8, the split's frame).
-struct Marks {
-    times: Arc<StepTimes>,
-    /// The last steps: each one's start, its end and its input.
-    ring: [(u64, u64, Input); RING],
-    next: usize,
-    /// The last park's start and end.
-    park: (u64, u64),
-}
-
-impl Marks {
-    /// A step of `input` from `from` to `to`.
-    fn stepped(&mut self, input: Input, from: u64, to: u64) {
-        self.times.add(input, to.saturating_sub(from));
-        self.ring[self.next % RING] = (from, to, input);
-        self.next = self.next.wrapping_add(1);
-    }
-
-    /// How the span from `t0` to `t1` was spent: in the last park, and in
-    /// each step, whole or in part.
-    fn spent(&self, t0: u64, t1: u64) -> Split {
-        let over = |(a, b): (u64, u64)| b.min(t1).saturating_sub(a.max(t0));
-        let mut s = Split { taken_ns: t1, parked_ns: over(self.park), ..Split::default() };
-        for &(from, to, input) in &self.ring {
-            let ns = over((from, to));
-            if ns > 0 {
-                s.behind_ns[input as usize] += ns;
-                s.steps += 1;
-            }
-        }
-        s
-    }
 }
 
 /// Makes Node, then runs the loop over it until `stop` is set or the
@@ -695,7 +648,6 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         }
     };
     let (mark, chain) = (k.mark, k.chain);
-    let marks = k.split.clone().map(|times| Marks { times, ring: [(0, 0, Input::Tick); RING], next: 0, park: (0, 0) });
     let mut r = Run {
         node,
         k,
@@ -723,7 +675,6 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         leaving: false,
         worked: false,
         faulted: false,
-        marks,
         applied: 0,
         routes: BTreeMap::new(),
         first: 1,
@@ -1027,9 +978,8 @@ impl Run {
 
     /// One line call: one step, its answer back.
     fn call(&mut self, p: Posted) {
-        let Posted { call, from, posted_ns } = p;
+        let Posted { call, from } = p;
         let opens = matches!(call, Call::Open { .. });
-        let mut split = self.marks.as_ref().map_or_else(Split::default, |m| m.spent(posted_ns, clock::steady_ns()));
         let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(self.looked);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
         let (buf, room) = match call {
@@ -1079,15 +1029,12 @@ impl Run {
             // for the meter's records.
             self.opened.push(line);
         }
-        if self.marks.is_some() {
-            split.done_ns = clock::steady_ns();
-        }
         let Some(from) = from else { return };
         // A call Node faulted on has no answer: the process stops.
         if !self.faulted {
             // The caller is gone only when the process stops.
             let thread = self.k.thread;
-            let _ = self.k.answered.give(Answer { line, room, buf, split, cuts: Vec::new(), thread });
+            let _ = self.k.answered.give(Answer { line, room, buf, cuts: Vec::new(), thread });
         }
         from.unpark();
     }
@@ -1253,8 +1200,7 @@ impl Run {
         self.k.stats.records.store(records, Ordering::Release);
     }
 
-    /// One step, then its effects; `kind` is its input as the split
-    /// keeps it.
+    /// One step, then its effects; `kind` is its input.
     fn step(&mut self, kind: Input, input: NodeIn<'_>) {
         if matches!(input, NodeIn::Boot { .. }) {
             self.stepped += 1;
@@ -1270,7 +1216,7 @@ impl Run {
         if self.faulted {
             return;
         }
-        let from = self.marks.as_ref().map(|_| clock::steady_ns());
+        let from = self.k.steps.as_ref().map(|_| clock::steady_ns());
         let metered = self.k.meter.as_ref().map(|_| (clock::steady_ns(), self.k.tape.buf.len()));
         let (node, tape, out) = (&mut self.node, &mut self.k.tape, &mut self.out);
         if kind != Input::Tick {
@@ -1283,8 +1229,8 @@ impl Run {
             },
             Err(p) => self.fault(&*p),
         }
-        if let (Some(from), Some(m)) = (from, self.marks.as_mut()) {
-            m.stepped(kind, from, clock::steady_ns());
+        if let (Some(from), Some(s)) = (from, &self.k.steps) {
+            s.add(kind, clock::steady_ns().saturating_sub(from));
         }
     }
 
@@ -1613,9 +1559,6 @@ impl Run {
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
-        if let Some(m) = self.marks.as_mut() {
-            m.park = (now, clock::steady_ns());
-        }
         if let Some(m) = &self.k.meter {
             meter::add(&m.parks, 1);
             meter::add(&m.park_ns, clock::steady_ns().saturating_sub(now));

@@ -292,7 +292,7 @@ pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: SETTING.get(),
@@ -1023,7 +1023,7 @@ fn one_wake_until_a_take() -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(30);
     while Instant::now() < end && (c.answers.lock().unwrap().len() as u64) < n {
         if s.wait_wake(Duration::from_millis(5)) {
-            takes += s.turn(&mut room, None).takes;
+            takes += s.turn(&mut room).takes;
         }
     }
     let given = s.stats().wakes.load(Ordering::Acquire) - wakes;
@@ -1093,7 +1093,7 @@ fn every_line_call_is_on_the_front_s_tape_in_order() -> Result<(), String> {
     let mut takes = 0;
     while Instant::now() < end && !writer.is_finished() {
         if s.wait_wake(Duration::from_millis(5)) {
-            let t = s.turn(&mut room, None);
+            let t = s.turn(&mut room);
             takes += t.takes + t.hands;
         }
     }

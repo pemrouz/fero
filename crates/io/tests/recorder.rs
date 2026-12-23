@@ -103,7 +103,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::Group,
@@ -117,7 +117,7 @@ fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     while Instant::now() < end {
         // A turn only after a wake, as the page's main thread (SHELL 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room, None);
+            let _ = s.turn(&mut room);
         }
         if what(s) {
             return true;
@@ -940,7 +940,7 @@ fn a_panic_in_the_line_s_hub_writes_every_tape_and_aborts() {
     assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
 }
 
-/// `bare`'s listen (`FERO_BARE_LISTEN`), the hop's reading's switch, names
+/// `bare`'s listen (`FERO_BARE_LISTEN`), names
 /// whole rows by a count of 0 fields: its call is on the tape, and the
 /// tape reads and replays `same`. An empty list of fields is not a count
 /// and leaves the tape unread.

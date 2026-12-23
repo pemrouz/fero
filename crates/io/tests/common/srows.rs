@@ -99,7 +99,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::One,
@@ -113,7 +113,7 @@ fn turn_until(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&Server) -> bo
         // A turn only after a wake, as the page's main thread (SHELL
         // 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
         if what(s) {
             return true;
@@ -154,7 +154,7 @@ pub fn turn_all(servers: &[&Server], room: &mut Room, ms: u64, what: impl Fn() -
     while Instant::now() < end {
         for s in servers {
             if s.woke() {
-                let _ = s.turn(room, None);
+                let _ = s.turn(room);
             }
         }
         if what() {
@@ -362,7 +362,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(60);
     while halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room)));
         }
     }
     stop.store(true, Ordering::Release);

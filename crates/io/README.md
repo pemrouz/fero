@@ -35,7 +35,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `line.rs`, `room.rs` | the addon's safe half: the settings, each line call read; the buffer a call fills |
 | **Tests' tools** | |
 | `load.rs`, `load/watch.rs` | a client of one session; subscribers that count deliveries |
-| `meter.rs`, `split.rs`, `timing.rs` | where the time goes: a server's, a line call's, an ask's |
+| `meter.rs`, `steps.rs`, `timing.rs` | where the time goes: a server's, a kernel step's, an ask's |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
 
 Three cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches) and `tls-timing` (`rustls` under the links, 2.11).
@@ -64,12 +64,10 @@ Its switches come from the environment. One shown with `=1` is on at any value, 
 | `DIALS=threads=<n>,ready=<bytes>` | the link threads (1, 2 or 4); the most committed bytes one Raft `Ready` hands out |
 | `LEASE_MS=<ms>` | the lease's length (10 s when unset); after a kill, a restart waits out the rest |
 | `FLUSH_MS=<ms>` | a disk whose every flush takes that long |
-| `WAKE_US=<µs>` | how long a kernel thread spins after a wake (500), 0 for none |
 | `TAPE=off` | the tape records nothing |
 | `TLS=<dir>` | links under TLS by its `ca.pem`, `server.pem` and `server.key`; needs `tls-timing` |
 | `METER=1` | a line `meter` on the input prints each kernel thread's counts so far |
 | `ASKS=1` | after a line `time` on the input, each client ask is timed; printed at the stop |
-| `HOP=1`, `SPLIT=1` | each line call timed; with `HOP`, split into its parts too |
 | `LISTEN=1` | the listen call on for the first resource |
 | `EARLY=1` | a planted fault: answers go out before their flush |
 | `FAULT=<path>`, `FAULT_HUB=<path>` | once that file is there, a kernel fault: in Node, or in the hub |

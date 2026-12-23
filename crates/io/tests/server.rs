@@ -76,7 +76,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::One,
@@ -90,7 +90,7 @@ fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     while Instant::now() < end {
         // A turn only after a wake, as the page's main thread (SHELL 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room, None);
+            let _ = s.turn(&mut room);
         }
         if what(s) {
             return true;
@@ -247,7 +247,7 @@ fn one_room_goes_through_takes_and_a_read() {
     let mut items = 0;
     while !(leads(&s) && writer.is_finished()) && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            items += s.turn(&mut room, None).items;
+            items += s.turn(&mut room).items;
             assert!(same(&room), "a turn's takes keep the room");
         }
     }
@@ -409,8 +409,8 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
     assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
-    let client = ::io::split::Input::Client as usize;
-    let line = ::io::split::Input::Line as usize;
+    let client = ::io::steps::Input::Client as usize;
+    let line = ::io::steps::Input::Line as usize;
     assert_eq!(r(&m.asks) - asks0, 50, "each write's ask counted once");
     assert!(r(&m.frames) >= 1 && r(&m.steps[client]) >= r(&m.frames), "each client frame a client step");
     assert!(r(&m.step_ns[client]) > 0 && r(&m.effect_ns[client]) > 0, "a client step's time and its effects'");
@@ -677,7 +677,7 @@ fn the_stand_in_turns_only_on_a_wake() {
         let (mut turns, mut most) = (0u64, 0u64);
         while Instant::now() < end {
             if s.wait_wake(Duration::from_millis(100)) {
-                let t = s.turn(&mut room, None);
+                let t = s.turn(&mut room);
                 turns += 1;
                 most = most.max(t.takes + t.hands);
             }
@@ -1239,14 +1239,14 @@ fn an_idle_wake_is_given_at_once() {
         let end = Instant::now() + Duration::from_secs(5);
         let mut first = None;
         while first.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).hands == 1 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).hands == 1 {
                 first = Some(Instant::now());
             }
         }
         let first = first.expect("the call's wake and its hand-in");
         let mut answered = None;
         while answered.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).kinds & (1 << 9) != 0 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).kinds & (1 << 9) != 0 {
                 answered = Some(first.elapsed());
             }
         }
@@ -1509,7 +1509,7 @@ fn a_full_disk_halts_the_server_disk_full() {
     let mut room = Room::new(64 << 10);
     while halts.lock().unwrap().is_empty() && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room)));
         }
     }
     let halted = !halts.lock().unwrap().is_empty();
