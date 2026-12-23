@@ -30,7 +30,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
-import { type Callback, type Handle, type Holder, LiveLink } from './connect.ts'
+import { type Callback, type Handle, type LinkSource, LiveLink } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -187,7 +187,7 @@ export class Reads {
       if (sel === had) this.#restartPart(sel)
     }
     sel.holds++
-    const link = new LiveLink(this.#holder(sel), path, fn)
+    const link = new LiveLink(this.#source(sel), path, fn)
     sel.links.add(link)
     if (sel.ready) link.due()
     this.#net.poke()
@@ -240,7 +240,7 @@ export class Reads {
   }
 
   /** What a link asks of its selection. */
-  #holder(sel: Whole | Part): Holder {
+  #source(sel: Whole | Part): LinkSource {
     const store = this.#store
     const { tally, print } = this.#net
     return {
