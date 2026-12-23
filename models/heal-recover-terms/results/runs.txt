@@ -1,0 +1,25 @@
+ok three: pass (want pass); 24053 generated, 10157 distinct; depth 15; 5 s
+ok four: pass (want pass); 26260 generated, 8426 distinct; depth 17; 6 s
+ok four-cut: pass (want pass); 1071875 generated, 295467 distinct; depth 22; 132 s
+ok four-two: pass (want pass); 164473 generated, 52376 distinct; depth 19; 31 s
+ok five-small: pass (want pass); 78831 generated, 23699 distinct; depth 21; 23 s
+ok raft-small: violated (want violated); 27665 generated, 10461 distinct; depth 13; 6 s; fails: Action property KnownKept, 13 states in the trace
+ok long-ack: violated (want violated); 25844 generated, 11483 distinct; depth 11; 4 s; fails: Action property NoAckLost, 11 states in the trace
+ok long-known: violated (want violated); 3534 generated, 1592 distinct; depth 9; 2 s; fails: Action property KnownKept, 9 states in the trace
+ok long-list: pass (want pass); 165029 generated, 52326 distinct; depth 19; 27 s
+ok three-long: pass (want pass); 24053 generated, 10157 distinct; depth 15; 3 s
+ok raft-four: pass (want pass); 164473 generated, 52376 distinct; depth 19; 31 s
+ok reach-recover: violated (want violated); 23 generated, 9 distinct; depth 3; 1 s; fails: Invariant NotRecovered, 3 states in the trace
+ok reach-one: violated (want violated); 1495 generated, 727 distinct; depth 8; 2 s; fails: Action property NotOneHeld, 8 states in the trace
+ok reach-differ: violated (want violated); 975 generated, 505 distinct; depth 7; 1 s; fails: Action property NotDiffer, 7 states in the trace
+ok reach-new: violated (want violated); 1169 generated, 610 distinct; depth 7; 1 s; fails: Invariant NotNewWrite, 7 states in the trace
+ok reach-back: violated (want violated); 476 generated, 219 distinct; depth 5; 1 s; fails: Invariant NotBack, 5 states in the trace
+ok reach-unheld: violated (want violated); 17017 generated, 7403 distinct; depth 9; 3 s; fails: Action property NotUnheld, 9 states in the trace
+ok five: pass (want pass); 1436882 generated, 450068 distinct; depth 23; 449 s
+ok five-ack: violated (want violated); 177527 generated, 75159 distinct; depth 13; 28 s; fails: Action property NoAckLost, 13 states in the trace
+ok raft-five: pass (want pass); 1436882 generated, 450068 distinct; depth 23; 331 s
+ok raft-five-ack: violated (want violated); 177527 generated, 75159 distinct; depth 13; 22 s; fails: Action property NoAckLost, 13 states in the trace
+ok raft-five-known: violated (want violated); 168648 generated, 71468 distinct; depth 13; 22 s; fails: Action property KnownKept, 13 states in the trace
+ok reach-known: violated (want violated); 168648 generated, 71468 distinct; depth 13; 25 s; fails: Action property NotKnownDiffer, 13 states in the trace
+ok reach-sight-one: violated (want violated); 494138 generated, 222239 distinct; depth 13; 64 s; fails: Invariant NotSightOne, 13 states in the trace
+ok reach-sight-two: violated (want violated); 227805 generated, 103014 distinct; depth 12; 28 s; fails: Invariant NotSightTwo, 12 states in the trace
