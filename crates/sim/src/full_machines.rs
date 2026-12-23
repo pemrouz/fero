@@ -268,6 +268,8 @@ impl FullWorld {
             return;
         }
         let mut heads = core::mem::take(&mut self.monitor.raft_heads);
+        // A head the same as the one before it reads the same (spec/HEAL.md 5.1, `new-peer`).
+        heads.dedup();
         for &(link, from, to, asks) in &heads {
             let wl = self.servers[ix(server)].ends.get(&link);
             let far = wl.and_then(|wl| self.links.get(wl)).map(|l| l.far(server));
