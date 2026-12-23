@@ -39,7 +39,7 @@ import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADE
 import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
-import { mono, randomBytes } from '../client/src/world.ts'
+import { mono } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
@@ -49,6 +49,7 @@ import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } 
 import type { Client, ClientOptions } from '../client/src/client.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { freshStreamId } from '../client/src/stream.ts'
 
 /** A take's room: 1 MiB. An item past it makes Node panic, the caller's fault (7.2). */
 export const TAKE_ROOM = 1 << 20
@@ -136,15 +137,6 @@ const sameId = (a: Uint8Array, b: Uint8Array): boolean => {
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
-
-/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9). */
-const runStreamId = (): bigint => {
-  const b = randomBytes(8)
-  b[7] = (b[7] as number) & 0x7f
-  let id = 0n
-  for (let i = 7; i >= 0; i--) id = (id << 8n) | BigInt(b[i] as number)
-  return id
-}
 
 export class Main {
   readonly founding: Founding
@@ -572,7 +564,7 @@ export class Main {
   #own(name: string): Own | null {
     const c = this.client()
     if (c === null) return null
-    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(runStreamId(), false) }
+    return { client: c, resource: c.resource(name, ['line']), stream: () => c.stream(freshStreamId(), false) }
   }
 
   /** Runs app code: a throw is one line of the fault printer, never into the turn (`fault.1`). */
