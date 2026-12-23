@@ -14,7 +14,6 @@ import { K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, de
 
 // ---- Sent again ----
 
-
 test('END retry, backpressure and moved: again after 200 ms, at another member or where moved names; a frame for the old number is dropped (subscribe.10)', async () => {
   for (const code of [RETRY, BACKPRESSURE, MOVED]) {
     const { s, f } = await start()
@@ -43,7 +42,6 @@ test('END retry, backpressure and moved: again after 200 ms, at another member o
     assert.equal(s.ends.length, 0, `${code}: the server ended it, so the client sends no END`)
   }
 })
-
 
 test('a lost link sends its subscriptions to another member with their cursors, the server\'s positions, after 200 ms (subscribe.18, .20; selection.2)', async () => {
   const { s, f } = await start()
@@ -79,7 +77,6 @@ test('a lost link sends its subscriptions to another member with their cursors, 
   await m
 })
 
-
 test('a lost link sends again a subscription whose picture had not come (subscribe.18)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -94,7 +91,6 @@ test('a lost link sends again a subscription whose picture had not come (subscri
   assert.equal(s.subs.length, 4, 'each group again')
   assert.equal(await settled(h.ready), true)
 })
-
 
 test('a resume may send again the batch that holds its cursor\'s record, as flow does: the record at the cursor is dropped and the rest taken, with no gap (selection.3)', async () => {
   const { s, f } = await start()
@@ -120,7 +116,6 @@ test('a resume may send again the batch that holds its cursor\'s record, as flow
   assert.deepEqual(k.got.slice(1).map((x) => x.c.diff.map((e: Any) => e.key)), [[K], [J]], 'the record at the cursor makes no call')
 })
 
-
 test('a subscription sent again takes its first run\'s time step as milliseconds since 1970 (subscribe.41)', async () => {
   const { s, f } = await start()
   const k = keeper()
@@ -143,7 +138,6 @@ test('a subscription sent again takes its first run\'s time step as milliseconds
 
 // ---- The numbers a link keeps ----
 
-
 test('after a skipped record\'s fresh-picture SUB, a frame in flight for the number before it is dropped, not taken by the new one (subscribe.10)', async () => {
   const { s, f } = await start()
   const h = f.data.connect()
@@ -165,7 +159,6 @@ test('after a skipped record\'s fresh-picture SUB, a frame in flight for the num
   assert.equal(h.value[J], undefined)
   assert.deepEqual(s.faults, [])
 })
-
 
 test('a link forgets a subscription once it ended: one-time reads, a disconnect and a subscription sent again keep no number past its next; a late frame for a forgotten number is dropped', async () => {
   const { s, f } = await start()
@@ -198,7 +191,6 @@ test('a link forgets a subscription once it ended: one-time reads, a disconnect 
   assert.ok(s.closed.includes(link))
 })
 
-
 test('a stopped subscription leaves its link\'s numbers, and a later connect\'s restart adds only its own (a link keeps no subscription it no longer serves)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -228,7 +220,6 @@ test('a stopped subscription leaves its link\'s numbers, and a later connect\'s 
 
 // ---- Stopped, or told no more ----
 
-
 test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscription with one named fault; the handle keeps its value', async () => {
   for (const code of [END_CODE, BAD_CURSOR, EXPIRED, REDEPLOYED, VIEW_TOO_BIG]) {
     const { s, f } = await start()
@@ -248,7 +239,6 @@ test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscri
     assert.equal(await settled(h.closed), false)
   }
 })
-
 
 test('a lost link is never read as expired: a selection and a one-time read go elsewhere and no one is told (subscribe.21)', async () => {
   const { s, f } = await start()
@@ -275,7 +265,6 @@ test('a lost link is never read as expired: a selection and a one-time read go e
   assert.equal(told, 'nothing', 'the read is not refused')
   assert.notEqual(subOf(one.s, ONE_READ, K), r, 'it goes again')
 })
-
 
 test('END expired ends the reader: no later frame is taken, it is not sent again, and its caller is told (subscribe.22)', async () => {
   const { s, f } = await start()
@@ -306,7 +295,6 @@ test('END expired ends the reader: no later frame is taken, it is not sent again
   await go(one.s)
   assert.ok(told instanceof FeroError && told.code === 'expired', String(told))
 })
-
 
 test('a must-understand record: a fresh picture at the same server; one in that picture too stops it with a named fault', async () => {
   const { s, f } = await start()
@@ -350,7 +338,6 @@ test('a must-understand record: a fresh picture at the same server; one in that 
   assert.equal(await settled(h.closed), false)
 })
 
-
 /** A SNAP's bytes with its sub number set to `n`, below 128. */
 const snapFor = (snap: Uint8Array, n: number): Uint8Array => {
   const b = snap.slice()
@@ -358,7 +345,6 @@ const snapFor = (snap: Uint8Array, n: number): Uint8Array => {
   b[6] = n
   return b
 }
-
 
 test('a version past 2^53 or a number step in a key stops the subscription with a named fault, before anything folds', async () => {
   for (const bad of ['version', 'step', 'picture'] as const) {

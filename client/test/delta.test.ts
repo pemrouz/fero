@@ -12,7 +12,6 @@ import { K, J, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, 
 
 // ---- The cursor ----
 
-
 test('the cursor: each slot takes the picture\'s place and moves with each record taken, as the server\'s positions (subscribe.13, .16)', async () => {
   const { s, f } = await start()
   for (let i = 0; i < 3; i++) s.put({ [K]: { n: i } })
@@ -28,7 +27,6 @@ test('the cursor: each slot takes the picture\'s place and moves with each recor
   assert.equal(s.ends.length, 0, 'no gap')
   assert.equal(s.subs.length, 2, 'CL3: no SUB again')
 })
-
 
 test('kinds 1 and 2 move the cursor only, with no lane() call; a marked change folds as any change', async () => {
   const { s, f } = await start()
@@ -50,7 +48,6 @@ test('kinds 1 and 2 move the cursor only, with no lane() call; a marked change f
   assert.equal(s.ends.length, 0)
   assert.equal(s.faults.length, 0)
 })
-
 
 test('a skipped record: on a whole link a fresh picture at once, at the same server; on a partition\'s link its cursor moves', async () => {
   const { s, f } = await start()
@@ -78,7 +75,6 @@ test('a skipped record: on a whole link a fresh picture at once, at the same ser
   assert.equal(t.s.ends.length, 0)
 })
 
-
 test('a record at or below its slot\'s cursor is dropped (selection.3)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -93,7 +89,6 @@ test('a record at or below its slot\'s cursor is dropped (selection.3)', async (
   assert.equal(k.got.length, 1, 'no call')
   assert.equal(s.ends.length, 0)
 })
-
 
 test('on a partition\'s link a record at or below its cursor is dropped too, the value it carries not shown (selection.3)', async () => {
   const { s, f } = await start()
@@ -110,7 +105,6 @@ test('on a partition\'s link a record at or below its cursor is dropped too, the
   assert.equal(k.got.length, 1, 'no call')
   assert.deepEqual([s.ends.length, s.faults.length], [0, 0])
 })
-
 
 test('on a partition\'s link records skip sequences: one up to the listed sequence is taken and the cursor moves to it; past it, a bare mark, or another key closes the link', async () => {
   const { s, f } = await start()
@@ -138,7 +132,6 @@ test('on a partition\'s link records skip sequences: one up to the listed sequen
 
 // ---- A gap, and a frame that cannot be ----
 
-
 test('a record past the next is a gap: END, and SUB again from the cursor, the record not taken (subscribe.14)', async () => {
   const { s, f } = await start()
   const h = f.data.connect()
@@ -158,7 +151,6 @@ test('a record past the next is a gap: END, and SUB again from the cursor, the r
   assert.equal(seqIn(again.sub.cursor, slot(K)), 0)
 })
 
-
 test('after a DELTA, a listed slot whose cursor is behind is a gap', async () => {
   const { s, f } = await start()
   const h = f.data.connect()
@@ -169,7 +161,6 @@ test('after a DELTA, a listed slot whose cursor is behind is a gap', async () =>
   assert.equal(s.ends.length, 1)
   assert.deepEqual(h.value[K], 1, 'the record before it was taken')
 })
-
 
 test('a DELTA before its picture, a record of a slot it does not list or of another group, and a frame for a number the link never named close the link', async () => {
   for (const bad of ['early', 'unlisted', 'group', 'number'] as const) {
@@ -191,7 +182,6 @@ test('a DELTA before its picture, a record of a slot it does not list or of anot
 
 // ---- An expiry (spec/SURFACE.md 5.13) ----
 
-
 // C4 of spec/SURFACE.md 5.13 (pick 11): an expiry, record kind 3, folds as any whole remove.
 // Planted: kind 3 folded as nothing (reads.ts) turns it red.
 
@@ -200,7 +190,6 @@ const expiryOf = (key: string, seq: number): LogRecord => ({
   seq, more: NONE, tail: NONE, reason: 'ttl',
   body: { kind: 'change', numbers: { stream: 0n, number: seq, floor: seq }, change: { type: 'remove', rows: [key], path: [], at: null, value: undefined } },
 })
-
 
 test('C4: an expiry record (kind 3, reason ttl) in a DELTA removes its row from a whole resource\'s selection, its diff a remove (writer-time.5)', async () => {
   const { s, f } = await start()
@@ -220,7 +209,6 @@ test('C4: an expiry record (kind 3, reason ttl) in a DELTA removes its row from 
   assert.equal(seqIn(cursorOf(h.cursor).slots, slot(K)), 2, 'the cursor moved past it')
   assert.deepEqual([s.ends.length, s.faults.length], [0, 0])
 })
-
 
 test('C4: an expiry record in a partition\'s DELTA removes its row (writer-time.5)', async () => {
   const { s, f } = await start()

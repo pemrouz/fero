@@ -9,7 +9,6 @@ import { versionText } from '../src/codec/version.ts'
 import { EPOCH_MS, settle, settled } from './script.ts'
 import { K, J, X, slot, NONE, start, go, whole, change } from './reading.ts'
 
-
 test('a write under a selection resolves once the selection has its version, and shows then (subscribe.25, .26; write-surface.10)', async () => {
   const { s, f } = await start()
   const h = f.data.connect()
@@ -28,7 +27,6 @@ test('a write under a selection resolves once the selection has its version, and
   assert.deepEqual(shown, { n: 1 }, 'it shows when it resolves')
 })
 
-
 test('a write under a selection whose picture is still to come waits for it, for a whole and for a partition (subscribe.25)', async () => {
   for (const which of ['part', 'whole'] as const) {
     const { s, f } = await start()
@@ -45,7 +43,6 @@ test('a write under a selection whose picture is still to come waits for it, for
     assert.equal(which === 'part' ? h.value : h.value[K], 1)
   }
 })
-
 
 test('a write whose record lands in a DELTA\'s first run resolves then, though a later run of that DELTA is a gap or a skipped record', async () => {
   for (const later of ['gap', 'skipped'] as const) {
@@ -71,7 +68,6 @@ test('a write whose record lands in a DELTA\'s first run resolves then, though a
   }
 })
 
-
 test('a write resolves at its answer where no selection holds it, and when its holder ends first (subscribe.24)', async () => {
   const { s, f } = await start()
   s.auto.deltas = false
@@ -92,7 +88,6 @@ test('a write resolves at its answer where no selection holds it, and when its h
   assert.equal(await settled(x), false, 'a ready partition holds X')
   assert.equal(await settled(y), true, 'J is held by none')
 })
-
 
 test('a write in a group whose whole subscription stopped resolves at its answer: a stopped subscription holds nothing', async () => {
   const { s, f } = await start()

@@ -129,7 +129,6 @@ export const spanned = (sessionMs: number | undefined): typeof Client => class e
   protected override sessionMs(): number { return sessionMs ?? super.sessionMs() }
 }
 
-
 /** A position's bytes, as a batch's answer lists each item's version (SHAPES 3). */
 export const positionBytes = (epoch: number, seq: number): Uint8Array => {
   const w = new Writer(16)
@@ -549,7 +548,6 @@ export class Script {
     end.waiting = true
     g.answered = true
   }
-
 
   /** Puts any message's bytes on link `link`, whole. */
   bytes(link: number, b: Uint8Array): void {

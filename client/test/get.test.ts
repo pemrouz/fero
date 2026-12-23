@@ -14,7 +14,6 @@ import { K, J, M, slot, start, go, whole, subOf, seqIn, change, deltaOn, plain }
 
 // ---- A row ----
 
-
 test('get on a row not held: one SUB of selector 3 with its slot\'s floor; its picture\'s row, frozen; nothing kept; END end settles it (get.1, positions.2, subscribe.28)', async () => {
   const { s, f } = await start()
   const ack = await f.set([K], { n: 1, deep: { x: 1 } })
@@ -32,7 +31,6 @@ test('get on a row not held: one SUB of selector 3 with its slot\'s floor; its p
   assert.deepEqual(subOf(s, ONE_READ, J).sub.cursor, [], 'a slot never seen: no floor')
   assert.equal(s.faults.length, 0)
 })
-
 
 test('get on a held row answers from the store with no trip (get.2; CL6)', async () => {
   const { s, f } = await start()
@@ -53,7 +51,6 @@ test('get on a held row answers from the store with no trip (get.2; CL6)', async
   assert.equal(t.s.subs.length, n, 'a ready partition holds it too')
 })
 
-
 test('get() on a partition whose own SUB stopped makes a trip: a stopped subscription holds nothing', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -69,7 +66,6 @@ test('get() on a partition whose own SUB stopped makes a trip: a stopped subscri
   assert.equal(s.subs.length, before + 1, 'a trip')
   assert.equal(subOf(s, ONE_READ, K).sub.selector, ONE_READ)
 })
-
 
 test('a one-time read goes again after 200 ms on retry or a lost link, and is refused with the code of any other END', async () => {
   const { s, f } = await start()
@@ -98,7 +94,6 @@ test('a one-time read goes again after 200 ms on retry or a lost link, and is re
 
 // ---- The root ----
 
-
 test('get on the root: with the whole ready, a plain object of its rows, frozen; else not-held', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -111,7 +106,6 @@ test('get on the root: with the whole ready, a plain object of its rows, frozen;
   assert.ok(Object.isFrozen(all[K]))
 })
 
-
 test('get() on the root gives a frozen object: no row can be added, removed or put in its place', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -123,7 +117,6 @@ test('get() on the root gives a frozen object: no row can be added, removed or p
   assert.throws(() => { delete all[K] }, TypeError)
   assert.ok(Object.isFrozen(all[K]))
 })
-
 
 test('get() on the root with a stopped group behind the floor is refused not-held, a FeroError, at once or while it waits', async () => {
   const notHeld = (e: unknown): boolean => e instanceof FeroError && e.code === 'not-held' && e.outcome === 'refused' && /connect\(\) the root again/.test(e.hint ?? '')
@@ -174,7 +167,6 @@ test('get() on the root with a stopped group behind the floor is refused not-hel
 
 // ---- With its version (spec/SURFACE.md 5.5, tests C1 to C3; get.3) ----
 
-
 test('C1: get({ version: true }) on a held row answers { value, version } from the store, the write\'s ack.version, with no trip; a removed row answers undefined (get.3)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 }, [J]: { n: 2 } })
@@ -208,7 +200,6 @@ test('C1: get({ version: true }) on a held row answers { value, version } from t
   assert.equal(s.faults.length + t.s.faults.length, 0)
 })
 
-
 test('C2: get({ version: true }) on a row not held: one SUB of selector 3, and the picture row\'s version as text; no row, undefined; nothing kept (get.3, get.1)', async () => {
   const { s, f } = await start()
   s.epoch = 1
@@ -232,7 +223,6 @@ test('C2: get({ version: true }) on a row not held: one SUB of selector 3, and t
   assert.equal(s.client.reads.live, 0, 'settled')
   assert.equal(s.faults.length, 0)
 })
-
 
 test('C3: get()\'s other arguments, and { version: true } on the root, are bad-arg where called, and nothing is sent (spec/SURFACE.md 5.5 pick 3)', async () => {
   const { s, f } = await start()
@@ -274,7 +264,6 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
 })
 
 // ---- The floor it carries (positions.2) ----
-
 
 test('positions come from a picture\'s place, a DELTA\'s slots touched, an END\'s earliest place and a refusal\'s current version, and a lower one never lowers them: a one-time read carries the highest (positions.2)', async () => {
   const floor = (s: Script, key: string): number | undefined => seqIn(subOf(s, ONE_READ, key).sub.cursor, slot(key))
@@ -333,7 +322,6 @@ test('positions come from a picture\'s place, a DELTA\'s slots touched, an END\'
 
 // ---- Its refusals (error-shape.1) ----
 
-
 test('a one-time read whose check is refused on its link rejects with that code, a FeroError, outcome refused', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -349,7 +337,6 @@ test('a one-time read whose check is refused on its link rejects with that code,
   assert.ok(e instanceof FeroError && e.code === 'wrong-cluster' && e.outcome === 'refused', String(e))
   assert.deepEqual(e.key, [K])
 })
-
 
 test('a one-time read that stops with no wire code, a must-understand item in its fresh picture or a key with a number step, rejects ended, a FeroError, and prints one fault line', async () => {
   for (const bad of ['must', 'number'] as const) {

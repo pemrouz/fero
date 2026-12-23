@@ -320,7 +320,7 @@ A client has one `data` Runtime and one store a resource (`whole-hold.1`), which
 
 The handle has:
 
-- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view.
+- `value` and `cursor`, which throw `not-ready` before the first picture (`connect.2`). On the root `value` is one live view. A handle kept after its end still says the place it ended at.
 - `ready`, and `closed`, which resolves when the link ends by its own `disconnect` or its resource's `destroy`. Each promise is made when first read.
 - a bound `disconnect`, safe twice.
 - no `then` (`connect.5`).

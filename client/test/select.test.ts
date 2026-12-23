@@ -12,7 +12,6 @@ import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change,
 
 // ---- What a connect sends (CL3) ----
 
-
 test('a whole resource is one SUB per group, selector 1, state mode, an empty cursor; it is ready only once every group\'s picture is in', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -31,7 +30,6 @@ test('a whole resource is one SUB per group, selector 1, state mode, an empty cu
   assert.deepEqual(Object.keys(h.value), [])
 })
 
-
 test('a later connect shares the selection: no SUB for a second connect of the root or of a row inside it (CL3)', async () => {
   const { s, f } = await start()
   const a = f.data.connect()
@@ -44,7 +42,6 @@ test('a later connect shares the selection: no SUB for a second connect of the r
   await settle()
   assert.equal(s.subs.length, 2, 'a partition inside the whole sends none')
 })
-
 
 test('a partition outside a whole sends one SUB of selector 2, its key and its slot\'s cursor; inside a whole whose picture of its group is in, none', async () => {
   const { s, f } = await start()
@@ -61,7 +58,6 @@ test('a partition outside a whole sends one SUB of selector 2, its key and its s
   await settle()
   assert.equal(s.subs.filter((x) => x.sub.selector === PARTITION).length, 1, 'J sends no SUB: the whole holds its group')
 })
-
 
 test('a partition sends its own SUB while the whole\'s picture of its group is not in, or once the whole stopped there (selection.4)', async () => {
   const { s, f } = await start()
@@ -82,7 +78,6 @@ test('a partition sends its own SUB while the whole\'s picture of its group is n
   await settle()
   assert.deepEqual(t.s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X], 'X\'s group stopped: its own SUB; K\'s goes on: none')
 })
-
 
 test('a SUB goes only where the resource\'s check was answered: on a new link a hint goes first, and a hint refused there stops it with a named fault', async () => {
   const { s, f } = await start()
@@ -114,7 +109,6 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
 
 // ---- Ready, and the floor this process holds (M-mono) ----
 
-
 test('a whole is not ready while its pictures\' places leave a slot out, though every group\'s picture is in (selection.1)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -127,7 +121,6 @@ test('a whole is not ready while its pictures\' places leave a slot out, though 
   assert.equal(await settled(w.ready), false, 'M\'s slot has no place')
   assert.deepEqual(s.faults, [])
 })
-
 
 test('a whole whose picture is behind this process\'s floor is not ready until its DELTAs reach it; get() meanwhile makes a trip', async () => {
   const { s, f } = await start()
@@ -154,7 +147,6 @@ test('a whole whose picture is behind this process\'s floor is not ready until i
   assert.deepEqual(w.value[K], { n: 2 })
 })
 
-
 test('a whole behind the floor is not ready at a DELTA short of it: floor 3, a DELTA to 2', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -176,7 +168,6 @@ test('a whole behind the floor is not ready at a DELTA short of it: floor 3, a D
   await w.ready
   assert.deepEqual(w.value[K], { n: 3 })
 })
-
 
 test('a partition that reads a whole behind this process\'s floor is ready once the whole reaches it; a root get() waits for it too', async () => {
   const { s, f } = await start()
@@ -202,7 +193,6 @@ test('a partition that reads a whole behind this process\'s floor is ready once 
   await ackJ
 })
 
-
 test('a partition\'s own picture behind this process\'s floor is not taken: it goes again elsewhere after 200 ms', async () => {
   const { s, f } = await start()
   await f.set([K], 1)
@@ -224,7 +214,6 @@ test('a partition\'s own picture behind this process\'s floor is not taken: it g
   assert.equal(p.value, 1)
   assert.deepEqual(k.got.map((x) => x.v), [1], 'the app never saw the row go back')
 })
-
 
 test('a ready whole\'s fresh picture behind this process\'s floor is not taken: it goes again elsewhere, and the older row is never shown', async () => {
   const { s, f } = await start()
@@ -254,7 +243,6 @@ test('a ready whole\'s fresh picture behind this process\'s floor is not taken: 
 })
 
 // ---- The handover (selection.4, .5) ----
-
 
 test('the handover: a whole\'s picture behind a partition leaves its row; the whole\'s records at or below its cursor are dropped; once the whole reaches it, the partition ends its SUB', async () => {
   const { s, f } = await start()
@@ -287,7 +275,6 @@ test('the handover: a whole\'s picture behind a partition leaves its row; the wh
   assert.deepEqual(k.got.map((x) => x.v), [{ n: 2 }, { n: 3 }])
 })
 
-
 test('the handover at once: a whole\'s picture at or past the partition\'s cursor ends its SUB', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -301,7 +288,6 @@ test('the handover at once: a whole\'s picture at or past the partition\'s curso
   await settle()
   assert.deepEqual(p.value, { n: 2 })
 })
-
 
 test('the handover waits for the whole to reach the partition\'s cursor: a whole DELTA short of it leaves the partition its SUB', async () => {
   const { s, f } = await start()
@@ -328,7 +314,6 @@ test('the handover waits for the whole to reach the partition\'s cursor: a whole
   assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub]), [[ps.link, ps.sub.sub]], 'it reached it: the handover')
   assert.deepEqual(plain(w.value), { [K]: { n: 2 }, [J]: { n: 5 } })
 })
-
 
 test('a partition the whole hands over to again reads it from the floor it holds then, not the one it held before it left (selection.5)', async () => {
   const { s, f } = await start()
@@ -365,7 +350,6 @@ test('a partition the whole hands over to again reads it from the floor it holds
   assert.deepEqual(k.got.map((x) => x.v), [{ n: 3 }], 'the app never saw the row at 2')
 })
 
-
 test('when the whole ends, a partition it covered subscribes again from the whole\'s place for its slot, its row kept (selection.5)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -387,7 +371,6 @@ test('when the whole ends, a partition it covered subscribes again from the whol
   assert.deepEqual(p.value, { n: 4 })
 })
 
-
 test('when the whole stops for one group, only the partitions of that group subscribe on their own (selection.5)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -406,7 +389,6 @@ test('when the whole stops for one group, only the partitions of that group subs
   assert.deepEqual(s.subs.filter((x) => x.sub.selector === PARTITION).map((x) => x.sub.key?.[0]), [X])
   assert.deepEqual([pk.value, px.value], [{ n: 1 }, { n: 2 }])
 })
-
 
 test('a partition not ready yet, reading a whole behind the floor, is ready once the whole ends or stops for its group: it takes one fresh picture, and a write under it resolves (selection.5)', async () => {
   for (const how of ['disconnect', 'bad-cursor'] as const) {
@@ -442,7 +424,6 @@ test('a partition not ready yet, reading a whole behind the floor, is ready once
 })
 
 // ---- A later connect after a stop (hold.1) ----
-
 
 test('a later connect on a selection one of whose subscriptions stopped takes that group, or that partition, again as one fresh picture (hold.1)', async () => {
   // A whole stopped for group 0 before its picture: the next connect sends group 0 again.
@@ -504,7 +485,6 @@ test('a later connect on a selection one of whose subscriptions stopped takes th
   }
 })
 
-
 test('a later connect\'s restart reads the stopped group as lacking until its fresh picture is in: get() makes a trip meanwhile (hold.1)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -524,7 +504,6 @@ test('a later connect\'s restart reads the stopped group as lacking until its fr
   await go(s)
   assert.deepEqual(await g, { n: 2 }, 'the server\'s row, by a trip')
 })
-
 
 test('a later connect on a partition whose own SUB stopped, while the whole reads its group, sends no SUB: the whole takes it over', async () => {
   const { s, f } = await start()
@@ -558,7 +537,6 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
 
 // ---- How a selection ends ----
 
-
 test('the last disconnect sends END on each subscription at once, and the rows no selection holds are removed; disconnect twice is safe (subscribe.27)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -582,6 +560,23 @@ test('the last disconnect sends END on each subscription at once, and the rows n
   assert.equal(s.subs.length, 4, 'a new selection, new SUBs')
 })
 
+test('a kept handle\'s cursor says the place it ended at: a partition that read the whole\'s rows too, once both ended', async () => {
+  const { s, f } = await start()
+  s.put({ [K]: { n: 1 } })
+  const w = f.data.connect()
+  await w.ready
+  const p = f.data[K].connect()
+  await p.ready
+  s.put({ [K]: { n: 2 } })
+  await settle()
+  const [whole, part] = [w.cursor, p.cursor]
+  p.disconnect()
+  assert.equal(p.cursor, part)
+  w.disconnect()
+  await settle()
+  assert.equal(p.cursor, part)
+  assert.equal(w.cursor, whole)
+})
 
 test('destroy ends the selections with their ENDs, settles their handles\' closed and refuses a read in flight destroyed', async () => {
   const { s, f } = await start()
@@ -600,7 +595,6 @@ test('destroy ends the selections with their ENDs, settles their handles\' close
   assert.equal(s.client.reads.live, 0)
   assert.deepEqual(s.ends.map((x) => x.end.sub).sort(), s.subs.map((x) => x.sub.sub).sort(), 'an END for each SUB')
 })
-
 
 test('a whole stopped for one group keeps that group\'s rows when another selection ends: its handles keep their last value', async () => {
   const { s, f } = await start()
@@ -652,7 +646,6 @@ test('a whole stopped for one group keeps that group\'s rows when another select
   assert.deepEqual(s.client.reads.held('orders'), [])
 })
 
-
 test('a callback that disconnects its whole mid-DELTA: the DELTA\'s later runs are not folded, and no row comes back after the prune', async () => {
   const { s, f } = await start()
   let h: Any = null
@@ -674,7 +667,6 @@ test('a callback that disconnects its whole mid-DELTA: the DELTA\'s later runs a
   assert.equal(s.client.reads.live, 0)
   assert.equal(s.faults.length, 0)
 })
-
 
 test('a whole that its own callback disconnects, after a partition behind it handed over: the partition subscribes again and follows later writes', async () => {
   const { s, f } = await start()
@@ -710,7 +702,6 @@ test('a whole that its own callback disconnects, after a partition behind it han
   assert.equal(s.faults.length, 0)
 })
 
-
 test('destroy() inside a callback, with a second DELTA for the same subscription in the frame: it is dropped, with no fault', async () => {
   const { s, f } = await start()
   // A second resource keeps the links up.
@@ -730,7 +721,6 @@ test('destroy() inside a callback, with a second DELTA for the same subscription
 })
 
 // ---- What holds a live process (spec/SHELL.md 2.12) ----
-
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
   {

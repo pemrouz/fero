@@ -73,14 +73,12 @@ export const placeOf = (s: Script, g: number, at: Record<number, number> = {}): 
   return out
 }
 
-
 /** A value's bytes, as a row's bytes hold it (SHAPES 4). */
 export const valueBytes = (v: unknown): Uint8Array => {
   const w = new Writer(64)
   putValue(w, v)
   return w.copy()
 }
-
 
 /** A view's rows as a plain object. */
 export const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))

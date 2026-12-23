@@ -263,8 +263,8 @@ export class Reads {
       const copy = sel.places.copy()
       return () => cursorText(res.id, res.incarnation, slotsOf(copy))
     }
-    // A partition's place: its own subscription's, or the whole's for its slot.
-    const at = sel.sub !== null ? sel.places.get(sel.slot) : this.#whole?.places.get(sel.slot) ?? null
+    // A partition's place: its own, or while it reads the whole's rows, the whole's for its slot.
+    const at = sel.sub !== null || sel.done ? sel.places.get(sel.slot) : this.#whole?.places.get(sel.slot) ?? null
     const slots: SlotAt[] = at === null ? [] : [{ slot: sel.slot, at }]
     return () => cursorText(res.id, res.incarnation, slots)
   }
@@ -365,7 +365,13 @@ export class Reads {
       if (this.#whole === sel) this.#whole = null
       this.#uncover(sel, null)
     } else {
-      if (sel.sub !== null) this.#subs.close(sel.sub, 'ended', true)
+      if (sel.sub !== null) {
+        this.#subs.close(sel.sub, 'ended', true)
+      } else {
+        // It read the whole's rows: a handle kept says the place it had there, its own from now on.
+        const at = this.#whole?.places.get(sel.slot) ?? null
+        if (at !== null) sel.places.set(sel.slot, at)
+      }
       if (this.#parts.get(sel.key) === sel) this.#parts.delete(sel.key)
     }
     this.#prune()

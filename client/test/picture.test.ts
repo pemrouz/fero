@@ -12,7 +12,6 @@ import { K, J, M, X, slot, start, go, whole, subOf, keeper, placeOf, valueBytes,
 
 // ---- What a picture changes ----
 
-
 test('a picture: held rows it lacks are removed, rows whose version differs are put, an unchanged row keeps its object (subscribe.11, .12)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -51,7 +50,6 @@ test('a picture: held rows it lacks are removed, rows whose version differs are 
   assert.equal(k.got.length, 2, 'one change')
 })
 
-
 test('a partition\'s picture: one holding another row closes the link and puts nothing; one that lacks its row removes it (subscribe.11)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -83,7 +81,6 @@ test('a partition\'s picture: one holding another row closes the link and puts n
   assert.deepEqual(t.s.client.reads.held('orders'), [])
 })
 
-
 test('a picture\'s place that names another group\'s slot, or a row its place does not name, closes the link', async () => {
   for (const bad of ['slot', 'row']) {
     const { s, f } = await start()
@@ -99,7 +96,6 @@ test('a picture\'s place that names another group\'s slot, or a row its place do
 })
 
 // ---- In parts (subscribe.37) ----
-
 
 test('a picture in parts goes in as one change, at its last part (subscribe.37)', async () => {
   const { s, f } = await start()
@@ -127,7 +123,6 @@ test('a picture in parts goes in as one change, at its last part (subscribe.37)'
   assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`]], 'one change, no row removed on the way')
 })
 
-
 test('a picture part out of turn closes the link: a part with none begun, a first inside one, a picture for a live subscription', async () => {
   for (const bad of ['no-first', 'two-firsts', 'live'] as const) {
     const { s, f } = await start()
@@ -144,7 +139,6 @@ test('a picture part out of turn closes the link: a part with none begun, a firs
     assert.equal(s.faults.length, 1, bad)
   }
 })
-
 
 test('a picture cut after its first part, by END backpressure or a lost link, leaves no part behind: the next picture is taken whole (subscribe.37)', async () => {
   const { s, f } = await start()
@@ -178,7 +172,6 @@ test('a picture cut after its first part, by END backpressure or a lost link, le
   assert.deepEqual(t.s.faults, [])
 })
 
-
 test('a picture cut inside a cut row, by a lost link, leaves no piece behind: the next picture is taken whole (subscribe.37)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
@@ -200,7 +193,6 @@ test('a picture cut inside a cut row, by a lost link, leaves no piece behind: th
 })
 
 // ---- A row cut across parts (SHAPES question 27) ----
-
 
 test('a row cut across parts is joined, then goes in with its picture as one change (SHAPES question 27; subscribe.37)', async () => {
   const { s, f } = await start()
@@ -239,7 +231,6 @@ test('a row cut across parts is joined, then goes in with its picture as one cha
   assert.deepEqual(k.got.map((x) => x.c.diff.map((e: Any) => e.type + ':' + e.key)), [[`add:${K}`, `add:${J}`], [`update:${K}`, `update:${J}`]], 'one change')
   assert.deepEqual([s.faults.length, s.closed.length], [0, 0])
 })
-
 
 test('a cut row\'s pieces that do not follow a cut, or do not come to its whole length exactly, close the link (2.10, the reader\'s half)', async () => {
   const row = valueBytes('abcdefghij')
@@ -288,7 +279,6 @@ test('a cut row\'s pieces that do not follow a cut, or do not come to its whole 
   }
 })
 
-
 test('a cut row completed in a part that then holds whole rows, then a part of whole rows: each row goes in (2.10, the reader\'s half)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -306,7 +296,6 @@ test('a cut row completed in a part that then holds whole rows, then a part of w
   assert.equal(await settled(h.ready), true)
   assert.deepEqual([h.value[K], h.value[J], h.value[M]], ['abcdefghij', 2, 3])
 })
-
 
 test('a partition\'s picture and a one-time read whose row is cut take the row joined (2.10, the reader\'s half)', async () => {
   const row = valueBytes('abcdefghij')
@@ -337,7 +326,6 @@ test('a partition\'s picture and a one-time read whose row is cut take the row j
   }
 })
 
-
 test('a row past 64 KiB joins from its pieces, its buffer growing with them (2.10, the reader\'s half)', async () => {
   const { s, f } = await start()
   s.auto.subs = false
@@ -367,7 +355,6 @@ test('a row past 64 KiB joins from its pieces, its buffer growing with them (2.1
     sub = w0.sub.sub
   }
 })
-
 
 test('a cut row whose joined bytes hold a must-understand value takes a fresh picture, as a whole row\'s does (11.11)', async () => {
   const { s, f } = await start()
