@@ -3,7 +3,8 @@
 # thread settings"): `bare`, `load` and the addon with the test feature
 # `pins`, built at this tree's commit, which must be clean, or at <commit>
 # in a worktree of its own, into a new folder, with `build.txt`: `commit
-# <hash>`, the toolchain and when it was made. It never writes into a folder
+# <hash>`, the cargo profile (release, as every timed run's; not the ship
+# profile's link-time optimisation), the toolchain and when it was made. It never writes into a folder
 # that holds a build.
 #
 #   sh perf/pins/keep.sh <dir> [<commit>]
@@ -50,6 +51,7 @@ cp "$target/release/bare" "$target/release/load" "$dir/"
 cp "$target/pins/release/libfero_node.so" "$dir/"
 {
   echo "commit $commit"
+  echo "profile release"
   echo "toolchain $(rustc --version)"
   echo "made $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } >"$dir/build.txt"

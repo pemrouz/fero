@@ -133,9 +133,9 @@ if [ -n "$build" ]; then
   fi
   build=$(cd "$build" && pwd)
   sbin=$build/bare
-  echo "build: kept, $(head -1 "$build/build.txt"); load the tree's"
+  echo "build: kept, $(head -1 "$build/build.txt"), profile $(sed -n 's/^profile //p' "$build/build.txt" | grep . || echo release); load the tree's"
 else
-  echo "build: the tree's"
+  echo "build: the tree's, profile release"
 fi
 kthreads=${PINS_THREADS:-}
 case $kthreads in

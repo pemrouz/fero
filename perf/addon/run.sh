@@ -106,14 +106,14 @@ if [ -n "$abuild" ]; then
   fi
   abuild=$(cd "$abuild" && pwd)
   addon=$abuild/libfero_node.so
-  echo "build: kept, $(head -1 "$abuild/build.txt"); load and the TypeScript the tree's"
+  echo "build: kept, $(head -1 "$abuild/build.txt"), profile $(sed -n 's/^profile //p' "$abuild/build.txt" | grep . || echo release); load and the TypeScript the tree's"
   # A kept build may be older than the step-time switch's name, FERO_PINS_STEPS; it reads FERO_PINS_SPLIT.
   export FERO_PINS_SPLIT=1
 else
   # The test build, in a target of its own: the plain addon is never built over.
   CARGO_TARGET_DIR="$root/target/pins" cargo build -q --release -p node --features pins
   addon=$root/target/pins/release/libfero_node.so
-  echo "build: the tree's"
+  echo "build: the tree's, profile release"
 fi
 dials=${ADDON_DIALS:-}
 if [ -n "$dials" ]; then export FERO_PINS_DIALS="$dials" && echo "dials: $dials"; else unset FERO_PINS_DIALS; fi
