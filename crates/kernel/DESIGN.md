@@ -408,7 +408,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the models by `crates/sim/tests/kernel_judge.rs` and `kernel_lead.rs`.
+This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by `crates/sim/tests/kernel_beside/`.
 
 ### 2.6 The tail
 
@@ -449,7 +449,7 @@ Raft may drop the batch just sealed, at a leader transfer for one. A drop with n
 
 Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave.
 
-The world never judges between a seal and its `Appended`; `crates/sim/tests/kernel_lead.rs` does, on both paths. Node refuses a write that comes during a transfer before the judge (4.3). The leader-path world has no Node, so there this table refuses it, with the same answer.
+The world never judges between a seal and its `Appended`; `crates/sim/tests/kernel_beside/` does. Node refuses a write that comes during a transfer before the judge (4.3). The leader-path world has no Node, so there this table refuses it, with the same answer.
 
 ### 2.8 Path method to kernel function
 
@@ -661,7 +661,7 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 | Tier | What holds it |
 |---|---|
 | T0 | the lints; `tests/rules.rs` in `wire`, `kernel` and `sim` (1.2); `node tools/kernel-switch.mjs` (1.3) |
-| T1 | the crates' own tests; seeded runs beside the model's path (`kernel_judge.rs`, `kernel_lead.rs` in `crates/sim/tests/`) |
+| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`) |
 | T2 | the leader-path world with `--path kernel` (5.3) |
 | T4 | 4.1 to 4.5 |
 | T6 | the codec guard, `node world/guard.ts` (SHELL 5.6) |

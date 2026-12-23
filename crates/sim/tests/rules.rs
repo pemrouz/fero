@@ -335,7 +335,7 @@ fn unreadable(name: &str, n: usize) -> String {
     format!("{name}:{n}: a string or a comment that never closes")
 }
 
-/// Every `.rs` file under `dir`, in a fixed order, as (path from `src/`, path).
+/// Every `.rs` file under `dir`, in a fixed order, as (path from `dir`, path).
 fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
     let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
     entries.sort();
@@ -1091,17 +1091,15 @@ const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
 /// reaches the kernel only through the world's path (`sim::lead_kernel`),
 /// so a test that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut files: Vec<_> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
-    files.sort();
+    let mut files = Vec::new();
+    sources(&Path::new(env!("CARGO_MANIFEST_DIR")).join("tests"), "", &mut files);
     let mut out = Vec::new();
-    for file in &files {
-        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+    for (name, file) in &files {
         let text = fs::read_to_string(file).unwrap();
         if !WIRE_TESTS.contains(&name.as_str()) {
-            out.extend(wire_in(&name, &text));
+            out.extend(wire_in(name, &text));
         }
-        out.extend(named_in(&name, &text, "kernel"));
+        out.extend(named_in(name, &text, "kernel"));
     }
     out
 }

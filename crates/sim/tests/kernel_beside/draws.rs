@@ -1,0 +1,199 @@
+//! What a seeded run draws: the writers' asks and the values, keys, paths
+//! and guards in them.
+
+use alloc::collections::BTreeMap;
+
+use sim::lead::{slot_of, Ask, AskBody, Call, Change, ChangeKind, EndItem, Guard, Key, Method, Val, Version, Writer};
+
+/// A seeded source of draws: splitmix64.
+pub struct Draw(pub u64);
+
+impl Draw {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    pub fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    /// Yes, one time in `n`.
+    pub fn one_in(&mut self, n: u64) -> bool {
+        self.below(n) == 0
+    }
+
+    pub fn pick<'a, T>(&mut self, of: &'a [T]) -> &'a T {
+        &of[self.index(of.len())]
+    }
+
+    pub fn index(&mut self, len: usize) -> usize {
+        usize::try_from(self.below(u64::try_from(len).unwrap())).unwrap()
+    }
+}
+
+/// How a run draws its asks.
+#[derive(Clone, Copy, Debug)]
+pub struct How {
+    /// The rows of each of three partitions. None: the partition's own row
+    /// and two more, so that writes meet often. Some hundreds fill the key
+    /// index's tables past what they start with.
+    pub rows: Option<u64>,
+    /// The most asks a leader judges in one step.
+    pub most: u64,
+    /// A leader loses in one of this many of the steps that would end it.
+    pub stays: u64,
+    /// Calls come among the writes.
+    pub calls: bool,
+    /// The calls handed up get hand-ins.
+    pub hands: bool,
+}
+
+/// One writer's stream as the test's client keeps it.
+#[derive(Default)]
+struct Stream {
+    /// Its high mark in each slot.
+    mark: [u64; 2],
+    floor: [u64; 2],
+    /// Each ask it sent, to send again.
+    sent: Vec<Ask>,
+}
+
+/// The writers, and what they know of the rows.
+pub struct Writers {
+    pub how: How,
+    streams: [Stream; 3],
+    /// The version each key had when it was last taken.
+    pub versions: BTreeMap<Key, Version>,
+    link: u64,
+}
+
+/// A slot as an index.
+fn at(slot: u32) -> usize {
+    usize::try_from(slot).unwrap()
+}
+
+impl Writers {
+    pub fn new(how: How) -> Writers {
+        Writers { how, streams: Default::default(), versions: BTreeMap::new(), link: 0 }
+    }
+
+    /// The writers number their next asks from the marks of this log end.
+    pub fn marks(&mut self, end: &[EndItem]) {
+        for w in &mut self.streams {
+            w.mark = [0; 2];
+        }
+        for i in end {
+            if let EndItem::Mark { slot, stream: stream @ 1.., mark } = i {
+                self.streams[usize::try_from(stream - 1).unwrap()].mark[at(*slot)] = *mark;
+            }
+        }
+    }
+
+    /// The next ask: most often a new write right after its stream's mark;
+    /// else a write past a gap, or a copy of one sent before. Now and then
+    /// the writer raises its floor, so a copy of an old one is answered
+    /// `skipped`. With calls, one new ask in five is a call.
+    pub fn ask(&mut self, d: &mut Draw) -> Ask {
+        let s = d.index(3);
+        let r = d.below(100);
+        let sent = &mut self.streams[s].sent;
+        if r < 20 && !sent.is_empty() {
+            // Half the copies are of the last ask, so that a copy often
+            // meets a record not yet appended or committed.
+            let i = if d.one_in(2) { sent.len() - 1 } else { d.index(sent.len()) };
+            sent[i].copy += 1;
+            return sent[i].clone();
+        }
+        let body = if self.how.calls && d.one_in(5) {
+            AskBody::Call(Call { method: Method::Empty, path: Some(self.change(d).key), other: None, pick: 0 })
+        } else {
+            AskBody::Write(self.change(d))
+        };
+        let slot = at(slot_of(&body.key().expect("drawn with a key").partition));
+        let w = &mut self.streams[s];
+        let before = w.mark[slot] + u64::from(r >= 95);
+        if d.one_in(7) {
+            w.floor[slot] = w.floor[slot].max(d.below(w.mark[slot] + 1));
+        }
+        self.link += 1;
+        let origin = u32::try_from(s + 1).unwrap();
+        let stream = u64::from(origin);
+        let a = Ask {
+            group: 1,
+            origin,
+            reply: origin,
+            relayed: false,
+            session: stream,
+            link_ask: self.link,
+            copy: 0,
+            writer: Writer::Session(stream),
+            inside: None,
+            stream,
+            number: before + 1,
+            before,
+            floor: w.floor[slot].min(before),
+            body,
+        };
+        w.sent.push(a.clone());
+        // The writer sends on as if this ask were taken.
+        if before == w.mark[slot] {
+            w.mark[slot] = a.number;
+        }
+        a
+    }
+
+    /// A write: a key, a path or none, a set or a remove, and a guard: none,
+    /// the version the key had when it was last taken, or another.
+    pub fn change(&self, d: &mut Draw) -> Change {
+        let partition = d.pick(&[b"p".as_slice(), b"q", b"r"]).to_vec();
+        let row = match self.how.rows {
+            None => d.pick(&[None, Some(b"a".as_slice()), Some(b"b")]).map(<[u8]>::to_vec),
+            Some(rows) => Some(format!("r{}", d.below(rows)).into_bytes()),
+        };
+        let key = Key { group: 1, partition, row };
+        let known = self.versions.get(&key).copied();
+        // An ask refused at its first send makes each later ask of its
+        // stream in the step a gap. On many keys most keys are new, so there
+        // a field write goes only to a key taken before, and no guard is
+        // made up, or few asks would be taken.
+        let many = self.how.rows.is_some();
+        let path = match d.below(20) {
+            0..=9 => Vec::new(),
+            _ if many && known.is_none() => Vec::new(),
+            10..=17 => vec![b"f".to_vec()],
+            _ => vec![b"f".to_vec(), b"g".to_vec()],
+        };
+        let kind = if d.below(10) < 7 { ChangeKind::Set(value(d)) } else { ChangeKind::Remove };
+        let version = known.unwrap_or_default();
+        let guard = match d.below(8) {
+            0..=4 => Guard::None,
+            5 | 6 => Guard::Version(version),
+            _ if many => Guard::None,
+            _ => Guard::Version(Version { epoch: 0, seq: d.below(version.seq + 2) }),
+        };
+        Change { key, path, kind, guard }
+    }
+}
+
+/// A small number.
+pub fn small(d: &mut Draw) -> Val {
+    Val::Int(i32::try_from(d.below(5)).unwrap())
+}
+
+/// A value to write: an object with a field `f` most often, so that field
+/// writes find one.
+fn value(d: &mut Draw) -> Val {
+    match d.below(16) {
+        0 | 1 => small(d),
+        2 => Val::Text(b"t".to_vec()),
+        3 => Val::Null,
+        4 => Val::Bool(d.one_in(2)),
+        5 => Val::Bytes(vec![7, 8]),
+        6 => Val::Array(vec![small(d), small(d)]),
+        _ => Val::Obj(vec![(b"f".to_vec(), small(d))]),
+    }
+}

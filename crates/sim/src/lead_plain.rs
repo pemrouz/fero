@@ -32,7 +32,7 @@ use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, Change, ChangeKind, En
 use crate::lead::{HandOutcome, Judged, Key, LogEntry, RecFact, TableItem, Val, Verdict, Version};
 use crate::lead_plain_shapes::{self, Body, Head, Numbers, Outcome, Record, Step, Type, Value};
 use crate::num::{ix, ix64, len64};
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -166,16 +166,6 @@ impl Tree {
             };
         }
         None
-    }
-
-    /// Whether the value holds bytes anywhere.
-    fn holds_bytes(&self) -> bool {
-        match self {
-            Tree::Bytes(_) => true,
-            Tree::Object(fs) => fs.iter().any(|(_, v)| v.holds_bytes()),
-            Tree::Array(items) => items.iter().any(Tree::holds_bytes),
-            _ => false,
-        }
     }
 }
 
@@ -859,16 +849,10 @@ fn fold_one(t: &mut Option<Tree>, it: &Item) {
 /// value there: its key's value folded from the plain rows at `k`, then
 /// `tail`, then `items`, the records the copy accepted earlier in this
 /// step. A field write below bytes by a name is `bad-shape`
-/// (`shape-rule.3`), looked at only once a write held bytes (`seen`);
-/// then `shape-rule.2`'s kinds (V5-59), for every field write and remove.
-fn shape_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[Item], c: &Change) -> Option<u8> {
-    let remove = match &c.kind {
-        ChangeKind::Set(v) => {
-            *seen |= tree_of(v).holds_bytes();
-            false
-        }
-        ChangeKind::Remove => true,
-    };
+/// (`shape-rule.3`); then `shape-rule.2`'s kinds (V5-59), for every field
+/// write and remove.
+fn shape_at(g: &mut Group, k: u64, tail: &[LogEntry], items: &[Item], c: &Change) -> Option<u8> {
+    let remove = matches!(c.kind, ChangeKind::Remove);
     if c.path.is_empty() {
         return None;
     }
@@ -880,7 +864,7 @@ fn shape_at(g: &mut Group, seen: &mut bool, k: u64, tail: &[LogEntry], items: &[
     }
     items.iter().filter(|it| it.key == key).for_each(|it| fold_one(&mut t, it));
     let t = t?;
-    if !remove && *seen && t.below_bytes(&c.path) {
+    if !remove && t.below_bytes(&c.path) {
         return Some(BAD_SHAPE);
     }
     t.shape(&c.path, remove)
@@ -948,11 +932,12 @@ impl Group {
     }
 }
 
-/// Where a waiting answer rests: the batch this step is filling, or a
-/// log entry. Entry 0 rests on nothing.
+/// Where a waiting answer rests: the batch this step is filling, the batch
+/// sealed and not yet appended, or a log entry. Entry 0 rests on nothing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rest {
     Batch,
+    Sealed,
     Entry(u64),
 }
 
@@ -976,6 +961,19 @@ struct End {
     last: u64,
     /// How many of this step's records are folded in.
     folded: u32,
+    /// `last` is the batch sealed and not yet appended.
+    sealed: bool,
+}
+
+impl End {
+    /// What an answer made at entry `i` rests on.
+    fn rest(&self, i: u64) -> Rest {
+        if self.sealed && i == self.last {
+            Rest::Sealed
+        } else {
+            Rest::Entry(i)
+        }
+    }
 }
 
 /// One call the copy took in this term: the answer it owes, what its run's
@@ -1025,6 +1023,18 @@ struct Mine {
     time: u64,
     /// The calls it took in this term, by (session, link ask).
     runs: BTreeMap<(u64, u64), Run>,
+    /// A batch is sealed and not yet appended or dropped.
+    sealed: bool,
+}
+
+impl Mine {
+    /// What rests on `from` now rests on `to`.
+    fn moves(&mut self, from: Rest, to: Rest) {
+        let runs = self.runs.values_mut().flat_map(|r| &mut r.rests);
+        for r in self.waits.iter_mut().map(|(r, _, _)| r).chain(runs).filter(|r| **r == from) {
+            *r = to;
+        }
+    }
 }
 
 /// E4's checks on a write past its stream, in plain form.
@@ -1129,9 +1139,6 @@ pub struct Plain {
     /// here waits for the run's answer. Off, it is asked again like any
     /// other.
     table: bool,
-    /// An ask it judged held bytes (the `bytes` configuration): from then
-    /// on a field write's log-end value is folded, to see bytes on its path.
-    bytes_seen: bool,
 }
 
 fn reply(ask: &Ask, s: Said) -> AnswerOut {
@@ -1172,16 +1179,7 @@ impl Plain {
             g.snaps.push((Facts::default(), Values::new()));
             gs.push(g);
         }
-        Plain {
-            bytes,
-            groups: gs,
-            mine: BTreeMap::new(),
-            retry: false,
-            at_end: false,
-            first: false,
-            table: true,
-            bytes_seen: false,
-        }
+        Plain { bytes, groups: gs, mine: BTreeMap::new(), retry: false, at_end: false, first: false, table: true }
     }
 
     /// The stream option's kernel side (K-a-gap): a later ask of a writer to
@@ -1293,17 +1291,50 @@ impl Plain {
     /// each written key's version and presence (and whether it had no row
     /// at `a`), the sequences, the marks and the time.
     pub fn end_view(&self, group: u32, a: u64, tail: &[LogEntry], f: &mut dyn FnMut(EndItem)) {
-        let mut facts = self.groups[ix(group)].facts_at(a);
-        let had: BTreeSet<Vec<Vec<u8>>> = facts.rows.keys().cloned().collect();
+        let had = self.groups[ix(group)].facts_at(a);
+        let mut facts = had.clone();
         for e in tail {
             facts.fold_entry(e.index, &e.data, self.bytes);
         }
+        self.visit_end(&facts, &had, f);
+    }
+
+    /// The log end copy `server` of `group` judges its next ask on, as
+    /// [`Plain::end_view`] gives one: the records it accepted since its last
+    /// batch are in it, their answers at index 0. `tail` and `commit` are
+    /// [`Plain::judge`]'s.
+    pub fn log_end(&mut self, group: u32, server: u32, tail: &[LogEntry], commit: u64, f: &mut dyn FnMut(EndItem)) {
+        self.prepare(group, server, tail, commit);
+        let end = self.mine[&(server, group)].end.as_ref().expect("prepared");
+        self.visit_end(&end.facts, &self.groups[ix(group)].facts, f);
+    }
+
+    /// A key's version at the log end copy `server` of `group` judges its
+    /// next ask on, and as applied: none where the key has none. `tail` and
+    /// `commit` are [`Plain::judge`]'s.
+    pub fn versions(
+        &mut self,
+        group: u32,
+        server: u32,
+        key: &Key,
+        tail: &[LogEntry],
+        commit: u64,
+    ) -> (Option<Version>, Option<Version>) {
+        self.prepare(group, server, tail, commit);
+        let key = steps_of(key);
+        let of = |f: &Facts| f.rows.get(&key).map(|r| version(r.version));
+        let end = self.mine[&(server, group)].end.as_ref().expect("prepared");
+        (of(&end.facts), of(&self.groups[ix(group)].facts))
+    }
+
+    /// A log end's facts; a key `had` has no row fact of is marked `overlay`.
+    fn visit_end(&self, facts: &Facts, had: &Facts, f: &mut dyn FnMut(EndItem)) {
         for (key, fact) in &facts.rows {
             f(EndItem::Row {
                 key: key_out(key, self.bytes),
                 version: version(fact.version),
                 here: fact.here,
-                overlay: !had.contains(key),
+                overlay: !had.rows.contains_key(key),
             });
         }
         for (s, seq) in facts.seqs.iter().enumerate() {
@@ -1361,14 +1392,15 @@ impl Plain {
                     last = e.index;
                 }
             }
-            m.end = Some(End { inputs, facts, last, folded: 0 });
+            m.end = Some(End { inputs, facts, last, folded: 0, sealed: m.sealed });
         }
         fold_items(m);
     }
 
     /// Judges one ask as the copy `server` of `group` would, from its log:
     /// `tail` is that copy's log from `base(group, commit) + 1` to its last
-    /// index. Returns the judgement and the answers that go at once.
+    /// index, and past it the batch sealed and not yet appended, if there is
+    /// one. Returns the judgement and the answers that go at once.
     pub fn judge(
         &mut self,
         group: u32,
@@ -1382,7 +1414,7 @@ impl Plain {
             AskBody::Write(c) => {
                 let k = self.base(group, commit);
                 let items = self.mine.get(&(server, group)).map_or(&[][..], |m| &m.items[..]);
-                shape_at(&mut self.groups[ix(group)], &mut self.bytes_seen, k, tail, items, c)
+                shape_at(&mut self.groups[ix(group)], k, tail, items, c)
             }
             AskBody::Call(_) => None,
         };
@@ -1392,7 +1424,7 @@ impl Plain {
         let end = end.as_ref().expect("prepared");
         let facts = &end.facts;
         // A refusal outside the log rests on the log end it was judged on.
-        let rest = if items.is_empty() { Rest::Entry(end.last) } else { Rest::Batch };
+        let rest = if items.is_empty() { end.rest(end.last) } else { Rest::Batch };
         let mut now = Vec::new();
         // An answer goes now if what it rests on has committed.
         let what = if matches!(ask.body, AskBody::Call(_)) { For::Call } else { For::Write };
@@ -1424,7 +1456,7 @@ impl Plain {
         if ask.number <= mark {
             match line.and_then(|l| l.said.get(&ask.number)) {
                 Some((said, 0)) => owe(Rest::Batch, reply(ask, *said)),
-                Some((said, index)) => owe(Rest::Entry(*index), reply(ask, *said)),
+                Some((said, index)) => owe(end.rest(*index), reply(ask, *said)),
                 None => owe(rest, reply(ask, Said { code: OK, version: None, current: None, skipped: true })),
             }
             return (Judged { verdict: Verdict::Repeat, stamped: None, mark }, now);
@@ -1569,19 +1601,19 @@ impl Plain {
         }
         self.prepare(group, server, tail, commit);
         let k = self.base(group, commit);
-        let Plain { groups, mine, bytes_seen, at_end, .. } = self;
+        let Plain { groups, mine, at_end, .. } = self;
         let at_end = *at_end;
         let m = mine.get_mut(&(server, group)).expect("prepared");
         for (link, c) in &h.changes {
             let end = m.end.as_ref().expect("prepared");
             let facts = &end.facts;
-            let rest = if m.items.is_empty() { Rest::Entry(end.last) } else { Rest::Batch };
+            let rest = if m.items.is_empty() { end.rest(end.last) } else { Rest::Batch };
             let key = steps_of(&c.key);
             let s = slot_of_part(&c.key.partition);
             let own = facts.lines.get(&(s, 0)).map_or(0, |l| l.mark);
             let fact = facts.rows.get(&key).copied().unwrap_or(Fact { version: (0, 0), here: false });
             let seq = facts.seqs[ix(s)] + 1;
-            let shape = shape_at(&mut groups[ix(group)], &mut *bytes_seen, k, tail, &m.items, c);
+            let shape = shape_at(&mut groups[ix(group)], k, tail, &m.items, c);
             let p = plan(fact, c, shape);
             let (verdict, said) = match p {
                 Plan::Refuse(code, current) => {
@@ -1708,28 +1740,24 @@ impl Plain {
         };
         mine.items.clear();
         mine.end = None;
+        mine.moves(Rest::Batch, Rest::Sealed);
+        mine.sealed = true;
         Some(b)
     }
 
     /// The batch is in the copy's log at `index`.
     pub fn appended(&mut self, group: u32, server: u32, index: u64) {
         let mine = self.mine.entry((server, group)).or_default();
-        for (r, _, _) in &mut mine.waits {
-            if *r == Rest::Batch {
-                *r = Rest::Entry(index);
-            }
-        }
-        for run in mine.runs.values_mut() {
-            for r in &mut run.rests {
-                if *r == Rest::Batch {
-                    *r = Rest::Entry(index);
-                }
-            }
+        mine.moves(Rest::Sealed, Rest::Entry(index));
+        mine.sealed = false;
+        if let Some(end) = &mut mine.end {
+            end.sealed = false;
         }
     }
 
-    /// Raft dropped the batch, while a transfer to `target` ran if Raft
-    /// names one: what rests on the batch is answered now. A plain write is
+    /// Raft dropped the batch sealed, while a transfer to `target` ran if
+    /// Raft names one: what rests on it, or on a record judged after it, is
+    /// answered now. A plain write is
     /// refused `moved` naming the target, or `no-leader` naming none when
     /// there is none; a call, and a write its handler handed in, is
     /// `unknown`; the calls it held a record of leave the table, told
@@ -1738,7 +1766,9 @@ impl Plain {
         let mine = self.mine.entry((server, group)).or_default();
         mine.items.clear();
         mine.end = None;
-        let (gone, kept): (Vec<_>, Vec<_>) = mine.waits.drain(..).partition(|(r, _, _)| *r == Rest::Batch);
+        mine.sealed = false;
+        mine.moves(Rest::Batch, Rest::Sealed);
+        let (gone, kept): (Vec<_>, Vec<_>) = mine.waits.drain(..).partition(|(r, _, _)| *r == Rest::Sealed);
         mine.waits = kept;
         let refuse = |o: &AnswerOut| {
             let mut r = unknown(o);
@@ -1757,7 +1787,7 @@ impl Plain {
             })
             .collect();
         let dead: Vec<(u64, u64)> =
-            mine.runs.iter().filter(|(_, r)| r.rests.contains(&Rest::Batch)).map(|(id, _)| *id).collect();
+            mine.runs.iter().filter(|(_, r)| r.rests.contains(&Rest::Sealed)).map(|(id, _)| *id).collect();
         for id in dead {
             let r = mine.runs.remove(&id).expect("found above");
             out.push(unknown(&r.reply));
