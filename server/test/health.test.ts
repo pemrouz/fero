@@ -1,6 +1,6 @@
-// `decodeHealth` (spec/SHELL.md 2.12, "H9's review fixes", pick 3): call 4's bytes read into a
-// `Health`, on hand-made bytes, each field a different number so that two read in the wrong
-// order cannot agree. The live read, over the addon, is live.test.ts's.
+// `decodeHealth` (spec/SHELL.md 2.12): call 4's bytes read into a `Health`, on hand-made
+// bytes, each field a different number so that two read in the wrong order cannot agree. The
+// live read, over the addon, is live.test.ts's.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { decodeHealth } from '../shell.ts'

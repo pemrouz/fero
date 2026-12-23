@@ -1,6 +1,6 @@
 # Question 14. A deriver restarted after its source's log is cut: when is the restart rule fixed?
 
-**Open from 2026-12-14.** One question, yours under V5-40: a written count is not met, and the step that would meet it changes a rule of the deriver's design. Raised by step R4c of the deriver's build ([server/derive/DESIGN.md](../../server/derive/DESIGN.md) 6.4, R4c's amendment 2; STATUS, Open bugs).
+**Open from 2026-12-14.** One question, yours under V5-40: a written count is not met, and the step that would meet it changes a rule of the deriver's design. Raised by step R4c of the deriver's build ([server/derive/DESIGN.md](../../server/derive/DESIGN.md) 2.4).
 
 When it is due, and what waits:
 - R4c is built, reviewed and fixed. Every seed of its five configurations is green, twice with the same lines. Its done line, gate 28, fails on one count alone: in `cut`, no deriver ever jumps past a cut (`derive-loop.7`). R4c can merge with that line marked owed, or wait.

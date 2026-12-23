@@ -1,13 +1,16 @@
 // C-answer (client DESIGN 5.3): 2.4's table row by row, for a write, a call and a caller-supplied
 // stream; each hole case; a new life; the deadlines, a call's `timeout` (`error-shape.3`); and an
-// attempt's text, its stream and call id (V5-49; client DESIGN 2.13). Each marker of
-// session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
+// attempt's text, its stream and call id (V5-49; client DESIGN 2.6). Each marker of session.ts,
+// call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AGAIN_MS, GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { AGAIN_MS } from '../src/select.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, streamHex } from '../src/error.ts'
-import { type Ack, FROM, GROUPS, type Handle, type Issued } from '../src/write.ts'
+import { type Ack, type Handle } from '../src/handle.ts'
+import { GROUPS } from '../src/key.ts'
+import { FROM, type Issued } from '../src/write.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'

@@ -98,13 +98,13 @@ pub struct Tally {
     /// a walk of every slot shows here, wherever it is made.
     pub slots_reached: u64,
     /// The walk of the log end, for `shape-rule.2` and `shape-rule.3`
-    /// (`shape.rs`; its bound's counted test, DESIGN 2.5, "The walk's work
-    /// under apply lag"): tail rows indexed and batches its cursor passed;
-    /// rows let go from the index and rows whose key moved from the
-    /// overlay to a place; field changes folded, each a copy of the row
-    /// but in a run. Between two cuts, each row once in each, whatever the
-    /// lag. And the runs of field sets one step deep folded in one pass,
-    /// one copy of the row each (spec/SURFACE.md 5.12).
+    /// (`shape.rs`; its bound's counted test, DESIGN 2.5): tail rows
+    /// indexed and batches its cursor passed; rows let go from the index
+    /// and rows whose key moved from the overlay to a place; field changes
+    /// folded, each a copy of the row but in a run. Between two cuts, each
+    /// row once in each, whatever the lag. And the runs of field sets one
+    /// step deep folded in one pass, one copy of the row each
+    /// (spec/SURFACE.md 5.12).
     pub ends_indexed: u64,
     pub ends_dropped: u64,
     pub ends_folded: u64,
@@ -116,9 +116,8 @@ pub struct Tally {
     pub call_list: CallList,
     /// `equals` compares whose blocks in the group's room for keys held
     /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
-    /// the compare (CP1; spec/SURFACE.md 5.11, "Fixed at `equals`'
-    /// review"): a compare under that keeps its blocks warm, so in steady
-    /// state there are none.
+    /// the compare (CP1; spec/SURFACE.md 5.11): a compare under that keeps
+    /// its blocks warm, so in steady state there are none.
     pub compares_given_back: u64,
 }
 
@@ -251,7 +250,7 @@ pub struct Room {
     /// bytes. A take swaps the notices and their bytes with the caller's
     /// effects, so a check sums those too.
     pub window: u64,
-    /// The running calls (step D1).
+    /// The running calls.
     pub calls: u64,
     /// The walk of the log end: its index of the tail, its kept folds and
     /// its buffers (`shape.rs`; DESIGN 2.5).
@@ -259,8 +258,7 @@ pub struct Room {
 }
 
 impl Room {
-    /// Every buffer's room, the window's with the rest: from step B8 a take
-    /// empties it.
+    /// Every buffer's room, the window's with the rest: a take empties it.
     #[must_use]
     pub fn steady(&self) -> u64 {
         self.open

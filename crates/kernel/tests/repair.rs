@@ -1,7 +1,6 @@
-//! Repair from a peer, the kernel's half (spec/HEAL.md 2.12, step G13's
-//! kernel half), every row with every rule on. Its rows are in
-//! `repairs/rows.rs`, so that `repair_plants.rs` can run them with one rule
-//! switched off.
+//! Repair from a peer, the kernel's half (spec/HEAL.md 2.12), every row
+//! with every rule on. Its rows are in `repairs/rows.rs`, so that
+//! `repair_plants.rs` can run them with one rule switched off.
 
 extern crate alloc;
 

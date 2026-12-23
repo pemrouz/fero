@@ -1,9 +1,9 @@
-//! Repair's rows (spec/HEAL.md 2.12, step G13's kernel half): each row a
-//! few inputs to one `kernel::repair::Repair` and what it must give, and
-//! rows that run a small group of copies, each a plain Raft stand-in with
-//! its `Repair` beside it, as Node will wire them (`world.rs`). A row
-//! returns `Err` naming what it found when the copy gives something else,
-//! so a planted mistake can be told by the rows it turns red
+//! Repair's rows (spec/HEAL.md 2.12): each row a few inputs to one
+//! `kernel::repair::Repair` and what it must give, and rows that run a
+//! small group of copies, each a plain Raft stand-in with its `Repair`
+//! beside it, as Node will wire them (`world.rs`). A row returns `Err`
+//! naming what it found when the copy gives something else, so a planted
+//! mistake can be told by the rows it turns red
 //! (`tests/repair_plants.rs`).
 //!
 //! Every `REPAIR` and `REPAIRED` a row hands in is written by `wire`'s

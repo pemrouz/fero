@@ -1,4 +1,4 @@
-//! The links table (spec/SHELL.md 5.3; 2.7, "As built at H5"): each row of
+//! The links table (spec/SHELL.md 5.3; 2.7): each row of
 //! `tests/common/lrows.rs`, the rows on one link's bytes and the rows on
 //! real loopback sockets, with every rule on. `tests/plants.rs` runs the
 //! same rows with each rule switched off in turn.
@@ -39,10 +39,10 @@ fn the_links_table_under_tls() {
     run(common::lrows::tls::TLS_ROWS);
 }
 
-/// The row that runs a process out of handles (SHELL 7.2, found at H5): in
-/// a child process of this binary, named by `IO_LINKS_HANDLES`, since it
-/// takes every handle the process may open and the other tests here run
-/// beside it.
+/// The row that runs a process out of handles (SHELL 7.2): in a child
+/// process of this binary, named by `IO_LINKS_HANDLES`, since it takes
+/// every handle the process may open and the other tests here run beside
+/// it.
 #[test]
 fn an_accept_out_of_handles_is_tried_again() {
     const ROW: &str = "an_accept_out_of_handles_is_tried_again";

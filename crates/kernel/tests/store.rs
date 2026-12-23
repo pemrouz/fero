@@ -1,6 +1,6 @@
-//! The row store's parts (DESIGN 2.2, 2.3; ROWSTORE parts 2 and 4), as
-//! step B2 builds them: long rows and their free list, the place, the
-//! chunks of places, and the parts at work together against a plain model.
+//! The row store's parts (DESIGN 2.2, 2.3; ROWSTORE parts 2 and 4): long
+//! rows and their free list, the place, the chunks of places, and the
+//! parts at work together against a plain model.
 //!
 //! A test that reaches a rule marker calls `common::arm` first, so a stray
 //! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3). One test may
@@ -455,13 +455,12 @@ fn a_new_place_takes_its_log_end_facts() {
 #[cfg(feature = "switch")]
 #[test]
 fn row_store_1_switched_off_turns_the_new_place_check_red() {
-    // No input of the kernel's door reaches a place before the apply
-    // (step B4), so no event table can show row-store.1's first marker
-    // bite yet. This test shows it: it runs the check above in a copy of
-    // this binary with row-store.1 switched off, and wants it red there
-    // (DESIGN 5.4 gate 10). It stays after B4: switched off, the id's site
-    // in apply.rs can turn a table red alone, which says nothing of this
-    // site.
+    // No input of the kernel's door reaches a place before the apply, so
+    // no event table can show row-store.1's first marker bite yet. This
+    // test shows it: it runs the check above in a copy of this binary with
+    // row-store.1 switched off, and wants it red there (DESIGN 5.4 gate
+    // 10). It stays after B4: switched off, the id's site in apply.rs can
+    // turn a table red alone, which says nothing of this site.
     if std::env::var_os(COPY).is_some() {
         return;
     }

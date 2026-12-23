@@ -8,11 +8,11 @@
 //! |---|---|---|
 //! | 1 | group | 18 bytes: the resource id, 16, then the group number as a `u16`; all 18 zero for group "none", a root call's |
 //! | 2 | link and ask number | a `u32`, then a `varint`: the ask this answers |
-//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole (since slice 4's batches) |
+//! | 3 | outcome | `u8`: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7 beside it, taken whole |
 //! | 4 | refusal code | `u8`, only after outcome 2; a code SHAPES 11.7 names, never 0 |
 //! | 5 | reason or result | a value, only after outcome 1 (the return value) or 2 (the reason) |
 //! | 7 | checks | a `varint` count, only with bit 7, after fields 4 and 5; 0 until slice 4's A9 draws the kinds |
-//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op since slice 4's A2) |
+//! | 6 | changes | a `varint` count, always there, 0 when no change follows, and 0 after a refusal code other than `threw`; then each change: its number in the run, a `varint` from 1, then one write as SHAPES 7.5 fields 14, 15 and 16 (an op) |
 //!
 //! The fields come in this order, each at its place, with nothing between
 //! them. Fields 4 and 5 carry no flag of their own: the outcome alone says
@@ -45,10 +45,10 @@
 //! ([`Refused::BadMark`]), and so is a bare mark ([`Refused::BadKind`]),
 //! as [`Reader::ask_write`] refuses one.
 //!
-//! **No touch.** Since slice 4's A3 a change may carry a ttl as an ask's
-//! write does, but never a touch (op kind 6): a hand-in's cap is reckoned
-//! from its bytes before any row is read, and a touch's record holds its
-//! row's value (spec/SURFACE.md 5.13 pick 7). The read refuses one
+//! **No touch.** A change may carry a ttl as an ask's write does, but never
+//! a touch (op kind 6): a hand-in's cap is reckoned from its bytes before
+//! any row is read, and a touch's record holds its row's value
+//! (spec/SURFACE.md 5.13 pick 7). The read refuses one
 //! ([`Refused::BadOp`]).
 //!
 //! **Group "none"** is all 18 bytes of field 1 zero ([`Head::no_group`]).
@@ -107,8 +107,7 @@ const OUTCOME_ENDED: u8 = 1;
 const OUTCOME_REFUSED: u8 = 2;
 
 /// Field 3's bit 7: the hand-in is taken whole or not at all, and field 7,
-/// its count of checks, follows field 5 (since slice 4's batches,
-/// spec/SURFACE.md 5.8 pick 7).
+/// its count of checks, follows field 5 (spec/SURFACE.md 5.8 pick 7).
 const WHOLE: u8 = 0x80;
 
 /// A hand-in's fields 1 and 2: the group whose log takes it, and the ask it
@@ -305,8 +304,7 @@ impl<'a> HandIn<'a> {
         self.outcome
     }
 
-    /// Field 3's bit 7: taken whole or not at all (since slice 4's
-    /// batches), its count of checks 0.
+    /// Field 3's bit 7: taken whole or not at all, its count of checks 0.
     #[inline]
     #[must_use]
     pub const fn whole(&self) -> bool {

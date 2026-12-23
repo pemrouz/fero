@@ -1,5 +1,4 @@
-//! The segment maker (spec/SHELL.md 2.3, "As built at H3"): `journal.11`
-//! and `.18`.
+//! The segment maker (spec/SHELL.md 2.3): `journal.11` and `.18`.
 //!
 //! A thread of its own keeps one spare segment. It makes `spare-<E>-<n>`
 //! through this life's epoch check (`dir-lease.14`), writes SHAPES 6.2's
@@ -12,8 +11,8 @@
 //! whole head on disk. A full disk shows here alone: the spare's reserve
 //! fails "no space", and the next ask is answered [`Made::Full`]. At a
 //! clean stop the maker removes the spare it holds and flushes the folder,
-//! so no unused segment is left in a folder that retires (SHELL 2.5, "H3's
-//! review fixes"); a life that dies leaves it, and boot passes over it.
+//! so no unused segment is left in a folder that retires (SHELL 2.5); a
+//! life that dies leaves it, and boot passes over it.
 
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -176,7 +175,7 @@ impl Making {
     /// Names a spare `journal-<E>-<n>`: the head's fields 2 and 3, flushed,
     /// then the rename, flushed (`.11`), at a site of its own: the next
     /// spare's make flushes the folder a moment later, but a power cut in
-    /// between would lose the name (SHELL 2.5, "H3's review fixes").
+    /// between would lose the name (SHELL 2.5).
     fn name(&self, h: &Handle, spare: &str, n: u64) -> io::Result<()> {
         let d = self.files.disk();
         let header = Header { epoch: self.files.epoch(), member: self.files.member() };

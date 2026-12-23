@@ -1309,7 +1309,7 @@ const CASES: &[(&str, Case)] = &[
             changes: &[(1, U1_NAME, Guard::None, PLAIN), (2, U1_NULL, Guard::Absent, PLAIN)],
         })),
     ),
-    // A handler's ttl and op (since slice 4's A2 and A3).
+    // A handler's ttl and op.
     (
         "hand-ttl-op",
         Good(Meaning::Hand(H {

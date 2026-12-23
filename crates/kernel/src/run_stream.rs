@@ -29,8 +29,7 @@
 //! its end, then its partition's name. Before the walk the ask's own
 //! partition is read from its row key, whether or not a run has its
 //! stream: a cost every ask from outside pays while any call runs, and a
-//! cut of it that was counted and not kept (DESIGN 2.5, "The walk an
-//! outside ask pays").
+//! cut of it that was counted and not kept (DESIGN 2.5).
 //!
 //! **The answer** is `retry`, at once, to the ask's own reply token and
 //! copy number, with no version. It rests on nothing and waits for no

@@ -262,7 +262,7 @@ export const outside = (f: Found): number => f.reds.length + f.splits.other.leng
 /** The run's report: each class's count and its first `n` splits, the reds, and the last line. */
 export const report = (f: Found, n: number): { lines: string[], ok: boolean } => {
   const lines: string[] = []
-  const names: Record<Class, string> = { array: 'below an array (NOTES 50, open: SHELL 7.3 item 16)', proto: "a prototype's name (STATUS, Next item 4: shape-rule.2, slice 4)", other: 'other (a finding)' }
+  const names: Record<Class, string> = { array: 'below an array (NOTES 50)', proto: "a prototype's name (shape-rule.2)", other: 'other (a finding)' }
   for (const cls of ['array', 'proto', 'other'] as const) {
     const list = f.splits[cls]
     lines.push(`split ${cls}: ${list.length}, ${names[cls]}`)

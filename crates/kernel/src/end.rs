@@ -116,8 +116,7 @@ pub(crate) fn after(here: bool, whole: bool, remove: bool, v: Version) -> Option
 /// may already (`pending`, its `bp`, unless `settled` says no record was
 /// judged past the applied version, so `pending` says nothing), or when
 /// the change's value `holds` bytes. The key's `bp` becomes the answer;
-/// `shape-rule.3` reads the log end only where it is on. (Until SR2b it
-/// said which changes went into the bytes log.)
+/// `shape-rule.3` reads the log end only where it is on.
 pub(crate) fn may_hold(applied: bool, pending: bool, settled: bool, holds: bool) -> bool {
     applied || (pending && !settled) || holds
 }

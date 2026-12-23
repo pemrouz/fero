@@ -1,7 +1,7 @@
 //! Founding, the kernel's half (spec/HEAL.md 2.3, "As built in the
-//! kernel"; step G5's founding parts), every row with every rule on. Its
-//! rows are in `founds/rows.rs`, so that `found_plants.rs` can run them
-//! with one rule switched off.
+//! kernel"), every row with every rule on. Its rows are in
+//! `founds/rows.rs`, so that `found_plants.rs` can run them with one
+//! rule switched off.
 
 extern crate alloc;
 

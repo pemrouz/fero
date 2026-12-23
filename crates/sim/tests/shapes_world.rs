@@ -1,12 +1,12 @@
 //! The plain model in SHAPES's form, run in the leader-path world.
 //!
-//! The kernel's path (slice 1a, from step B1) writes SHAPES's bytes, so the
-//! world builds its plain model with `Bytes::Shapes` for it. Until that
-//! path exists, this test stands one in: `ShapesPath`, a test-only path
-//! that runs the model's path and speaks SHAPES at the edge. It turns each
-//! batch the model writes into SHAPES's form, with the copy's term and the
-//! next record offset in its head, and turns each SHAPES entry back into
-//! the model's form before the model applies it. Each row's key it shows as
+//! The kernel's path (slice 1a) writes SHAPES's bytes, so the world builds
+//! its plain model with `Bytes::Shapes` for it. Until that path exists,
+//! this test stands one in: `ShapesPath`, a test-only path that runs the
+//! model's path and speaks SHAPES at the edge. It turns each batch the
+//! model writes into SHAPES's form, with the copy's term and the next
+//! record offset in its head, and turns each SHAPES entry back into the
+//! model's form before the model applies it. Each row's key it shows as
 //! SHAPES's row-key list.
 //!
 //! It finds the next offset its own way, as the kernel will: from the log's

@@ -51,50 +51,49 @@
 //! table in `kernel_events.rs` does. The second run also bites the seal's
 //! `writer-time.3`, with a clock gone back (checked once by hand).
 //!
-//! Since step D1 both runs are made again with calls among the writes
-//! (the kernel's design, 2.5): a call on a row, a copy of a call sent
-//! before, a call past a gap. The model's path then runs with the table
-//! dial off, as every kernel run has it, so a copy of a taken call is a
-//! repeat in both. Every judgement, answer, record and
-//! count is compared as for a write: the take record is in the batch byte
-//! for byte, a copy's `skipped` waits for the take record's commit and
-//! goes with it, and after it goes at once. A take follows each ask or
-//! step, and both must hand up the same calls, each once. The test counts
-//! each kind and fails if one never came. `stream-numbers.5` switched off
-//! in the kernel's path bites there at the first call taken, whose
-//! judgement is stamped with nothing (checked once by hand when the calls
-//! were added).
+//! Both runs are made again with calls among the writes (the kernel's
+//! design, 2.5): a call on a row, a copy of a call sent before, a call
+//! past a gap. The model's path then runs with the table dial off, as
+//! every kernel run has it, so a copy of a taken call is a repeat in
+//! both. Every judgement, answer, record and count is compared as for a
+//! write: the take record is in the batch byte for byte, a copy's
+//! `skipped` waits for the take record's commit and goes with it, and
+//! after it goes at once. A take follows each ask or step, and both must
+//! hand up the same calls, each once. The test counts each kind and fails
+//! if one never came. `stream-numbers.5` switched off in the kernel's
+//! path bites there at the first call taken, whose judgement is stamped
+//! with nothing (checked once by hand when the calls were added).
 //!
-//! Since step D2 both runs are made a third time with hand-ins of the
-//! calls handed up (the kernel's design, 2.5). The test stands in for the
-//! server's main thread: it keeps the calls the takes handed up and, now
-//! and then, hands in a turn of one: up to three writes, numbered by its
-//! own count, and an outcome: the handler goes on, ends with a value, or
-//! throws. Now and then a hand-in names a call that was never taken, or
-//! one that was answered. Every judgement, answer, record and count is
-//! compared as for a write: a handed-in write's record is in the batch
-//! byte for byte, in the slot leader's stream, numbered by the slot's
-//! sequence; its refusal leaves no record; a late hand-in's writes are
-//! each `unknown` at once; and a call's own answer leaves once every
-//! record of its run has committed, with its return value. At a commit
-//! the answers that waited must be the same in the same order, and the
-//! calls' own the same as a set, since the kernel gives them in the order
-//! taken and the model in the order of its table. The test counts each
-//! kind and fails if one never came.
+//! Both runs are made a third time with hand-ins of the calls handed up
+//! (the kernel's design, 2.5). The test stands in for the server's main
+//! thread: it keeps the calls the takes handed up and, now and then,
+//! hands in a turn of one: up to three writes, numbered by its own count,
+//! and an outcome: the handler goes on, ends with a value, or throws. Now
+//! and then a hand-in names a call that was never taken, or one that was
+//! answered. Every judgement, answer, record and count is compared as for
+//! a write: a handed-in write's record is in the batch byte for byte, in
+//! the slot leader's stream, numbered by the slot's sequence; its refusal
+//! leaves no record; a late hand-in's writes are each `unknown` at once;
+//! and a call's own answer leaves once every record of its run has
+//! committed, with its return value. At a commit the answers that waited
+//! must be the same in the same order, and the calls' own the same as a
+//! set, since the kernel gives them in the order taken and the model in
+//! the order of its table. The test counts each kind and fails if one
+//! never came.
 //!
-//! Since step D3 both paths run under `kag-c0` in every run, with calls
-//! or without (the kernel's design, 2.5, "`retry` behind a live call"). A
-//! later ask of a writer to a partition where its call still runs, a
-//! write or a call, is refused `retry` at once on both paths and changes
-//! nothing. A copy of it is judged afresh: refused again while the call's
-//! handler has not ended, and judged by the steps below once it has. The
-//! test counts a write refused so, a call refused so, a copy refused
-//! again, and in the runs with hand-ins a refused ask that is taken when
-//! sent again, and fails if one never came. In the runs with calls and no
-//! hand-in no handler ends, so no refused ask is taken there. The test
-//! also reckons the rule itself, from the calls it saw taken, answered
-//! and ended: an ask past the stream check must be refused `retry` when
-//! it is behind a live call, and never else.
+//! Both paths run under `kag-c0` in every run, with calls or without (the
+//! kernel's design, 2.5, "`retry` behind a live call"). A later ask of a
+//! writer to a partition where its call still runs, a write or a call, is
+//! refused `retry` at once on both paths and changes nothing. A copy of
+//! it is judged afresh: refused again while the call's handler has not
+//! ended, and judged by the steps below once it has. The test counts a
+//! write refused so, a call refused so, a copy refused again, and in the
+//! runs with hand-ins a refused ask that is taken when sent again, and
+//! fails if one never came. In the runs with calls and no hand-in no
+//! handler ends, so no refused ask is taken there. The test also reckons
+//! the rule itself, from the calls it saw taken, answered and ended: an
+//! ask past the stream check must be refused `retry` when it is behind a
+//! live call, and never else.
 //!
 //! Each run with calls or hand-ins is made again as the control `ka-c0`,
 //! whose judge is `kag-c0`'s without that refusal: both paths run under
@@ -253,12 +252,11 @@ fn sent(o: &AnswerOut) -> Sent {
     (o.answer.session, o.answer.link_ask, o.answer.copy)
 }
 
-/// The test's stand-in for the server's main thread, since step D2: the
-/// calls the takes handed up whose handler it still runs, each with
-/// whether its handler has ended, and its count of the writes it handed
-/// in, from 0, as the model numbers them. And the calls as the test
-/// reckons them: each call taken and not yet answered, and those of them
-/// whose handler has ended.
+/// The test's stand-in for the server's main thread: the calls the takes
+/// handed up whose handler it still runs, each with whether its handler
+/// has ended, and its count of the writes it handed in, from 0, as the
+/// model numbers them. And the calls as the test reckons them: each call
+/// taken and not yet answered, and those of them whose handler has ended.
 #[derive(Default)]
 struct StandIn {
     runs: Vec<(Ask, bool)>,
@@ -1174,8 +1172,8 @@ fn steps_of_many_asks_on_many_keys_give_the_models_answers_and_rows() {
 #[test]
 fn calls_and_copies_of_taken_calls_give_the_models_answers_and_records() {
     // Step D1: both runs again, with calls among the writes, against the
-    // model's path with the table dial off (`leaders`). Since step D3 an
-    // ask behind a live call is refused `retry` in both.
+    // model's path with the table dial off (`leaders`). An ask behind a
+    // live call is refused `retry` in both.
     let mut seen = Seen::default();
     let mut stepped = Stepped::default();
     for seed in 1..=60 {

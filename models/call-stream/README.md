@@ -444,7 +444,7 @@ It ends `ok call-stream` once every run has completed. A safety property that fa
 | [CallStream.tla](CallStream.tla) | the model: every candidate as constants, the marked rule lines (`@rule`, `@keeps`), the plant points and the properties |
 | [CallStreamLive.tla](CallStreamLive.tla) | the tag the "always can finish" walk needs, as models/founding's `SettingsLive.tla` |
 | [CallStreamReach.tla](CallStreamReach.tla) | the reach checks, with a ghost variable that notes events, kept out of `CallStream.tla` so the safety runs are the page's model exactly |
-| [configs.py](configs.py) | writes the 713 `.cfg` files, one per run and kept in git, and [runs.list](runs.list): each run's stage, candidate, module, cfg and wanted end |
+| [configs.py](configs.py) | writes the `.cfg` files, one per run, and `runs.list`, neither kept in git; `run.sh` runs it first: each run's stage, candidate, module, cfg and wanted end |
 | `*.cfg` | one run each, made by `configs.py` |
 | [run.sh](run.sh) | the runner: stages 1 to 3, `big`, one candidate, `only`, `resend`, `trace`, `mutants` (stage 4, with `PICK` and `RESUME`) and `resume` |
 | [agef.py](agef.py) | the "always can finish" walk over TLC's graph, from models/founding unchanged |
@@ -454,7 +454,7 @@ It ends `ok call-stream` once every run has completed. A safety property that fa
 
 ## Results
 
-Run on 2026-11-30 and 2026-12-01, on one box with 4 cores that the leader-path runs shared. TLC ran one model at a time with 2 workers (`JOBS=1 WORKERS=2`), and every run passed `-fp 31` *(checked: run.sh)*. The record is in [results/](results): [runs.txt](results/runs.txt) has one line per run of stages 1 and 2; [counts.md](results/counts.md) counts the new records; [mutants.md](results/mutants.md) and [mutants.json](results/mutants.json) hold stages 3 and 4; [base.json](results/base.json) holds the unplanted model run again where a stage 2 run stopped at its first failing property; [traces/](results/traces) holds the shortest trace of every failing order, `OtherOnce` and resend run (one worker, so each is a shortest one); [misses.txt](misses.txt) says why each one-line mistake was missed. A check called *scratch* below was run on a copy of the model, outside the record.
+Run on 2026-11-30 and 2026-12-01, on one box with 4 cores that the leader-path runs shared. TLC ran one model at a time with 2 workers (`JOBS=1 WORKERS=2`), and every run passed `-fp 31` *(checked: run.sh)*. The record is in [results/](results): [runs.txt](results/runs.txt) has one line per run of stages 1 and 2; [counts.md](results/counts.md) counts the new records; [mutants.md](results/mutants.md) and [mutants.json](https://github.com/pemrouz/fero/blob/06104b4d/models/call-stream/results/mutants.json) hold stages 3 and 4; [base.json](https://github.com/pemrouz/fero/blob/06104b4d/models/call-stream/results/base.json) holds the unplanted model run again where a stage 2 run stopped at its first failing property; [traces/](results/traces) holds the shortest trace of every failing order, `OtherOnce` and resend run (one worker, so each is a shortest one); [misses.txt](misses.txt) says why each one-line mistake was missed. A check called *scratch* below was run on a copy of the model, outside the record.
 
 The ids in brackets name the run's notes: D1 to D17 and E13 are decisions taken on findings during the run; F, the early check's E1 to E7, L, P, R, A2, A5, AF, C1, S4 and S4C are findings of the builder and of the second reader, by the step that found them.
 
@@ -1163,7 +1163,6 @@ AnswerWrite(a) ==
 
 ```sh
 export TLA_JAR=<the tools jar>
-python3 configs.py                                  # every cfg and runs.list
 python3 mutate.py --check                           # 91 lines, each plants and parses
 JOBS=2 WORKERS=2 ./run.sh kag-c0b                   # stages 1 to 3, as built (judged)
 JOBS=2 WORKERS=2 ./run.sh kag-c0r                   # stages 1 to 3, as run (the record frame)

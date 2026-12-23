@@ -1,5 +1,4 @@
-//! Member names, peer ids and who dials (spec/SHELL.md 2.7, "As built at
-//! H5").
+//! Member names, peer ids and who dials (spec/SHELL.md 2.7).
 //!
 //! Every member works out every other's name from the founding settings,
 //! the project and `hosts`, so a member's `HELLO` is checked with no

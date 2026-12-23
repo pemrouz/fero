@@ -1,8 +1,8 @@
-// The replay of one method call (spec/RECORDER.md 2.8, as built at R9): world/calls.ts and the
-// runner's `call-replay` monitor. A green `methods` seed's every call replays the same, in the
-// runner and again from its trace; a handler changed is named by the item it changes, a row each:
-// a `stamp` that counts its calls names its write, a `boom` that throws another text its end, a
-// `spread` that writes another value its own ask.
+// The replay of one method call (spec/RECORDER.md 2.8): world/calls.ts and the runner's
+// `call-replay` monitor. A green `methods` seed's every call replays the same, in the runner and
+// again from its trace; a handler changed is named by the item it changes, a row each: a `stamp`
+// that counts its calls names its write, a `boom` that throws another text its end, a `spread`
+// that writes another value its own ask.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Handler } from '../../server/run.ts'

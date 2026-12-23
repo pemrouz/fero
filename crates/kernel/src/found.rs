@@ -1,8 +1,7 @@
 //! Founding, the kernel's half (spec/HEAL.md 2.3, "As built in the
-//! kernel"; step G5's founding parts): the opener's steps for a name whose
-//! id this server does not know yet, the two entries a founding makes, and
-//! the check that lets a leader's frame make a new copy (2.5, "How a new
-//! copy is born").
+//! kernel"): the opener's steps for a name whose id this server does not
+//! know yet, the two entries a founding makes, and the check that lets a
+//! leader's frame make a new copy (2.5, "How a new copy is born").
 //!
 //! - [`Opener`]: one a name being opened. It decides each step, from a
 //!   candidate drawn to the id held: on one box the candidate written,

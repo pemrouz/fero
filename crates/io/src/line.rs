@@ -1,21 +1,20 @@
-//! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): one server
-//! for a Node process, its settings, each line call's input read into an
-//! `io` call, and the two rooms. The `node` crate is the boundary alone: it
-//! hands this module bytes and buffers and gives JavaScript the answers,
-//! so all that can be safe Rust is here, tested with no Node.
+//! The addon's safe half (spec/SHELL.md 2.8): one server for a Node
+//! process, its settings, each line call's input read into an `io` call,
+//! and the two rooms. The `node` crate is the boundary alone: it hands
+//! this module bytes and buffers and gives JavaScript the answers, so all
+//! that can be safe Rust is here, tested with no Node.
 //!
-//! - **The settings** (pick 2) are one SHAPES 4 object, `{ project, hosts,
-//!   me, dir }`, each of its type and no other key, else `config`. Every
-//!   dial is the shell's, as `bare` runs with no switch.
+//! - **The settings** are one SHAPES 4 object, `{ project, hosts, me, dir
+//!   }`, each of its type and no other key, else `config`. Every dial is
+//!   the shell's, as `bare` runs with no switch.
 //! - **A call** (pick 3) is its tape kind and its input in SHAPES 10.1's
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
 //!   refused: the shell's tape goes to its writer thread (2.9).
-//! - **The threads** (2.15, "HT5 on shared threads: the picks", 1): a
-//!   server's groups share a fixed set of kernel threads, so a call goes
-//!   by the line's hub, which fills the caller's buffer on the calling
-//!   thread. `one`, a single kernel
-//!   thread, is a test's: there the kernel thread fills the rooms below.
+//! - **The threads** (2.15): a server's groups share a fixed set of kernel
+//!   threads, so a call goes by the line's hub, which fills the caller's
+//!   buffer on the calling thread. `one`, a single kernel thread, is a
+//!   test's: there the kernel thread fills the rooms below.
 //! - **The rooms** (pick 4): the take room, one for the process, made at
 //!   its first start and kept home here between its servers, which
 //!   JavaScript reads through one external buffer and which a take whose
@@ -26,7 +25,7 @@
 //!   backing reads while a take's items are still being told.
 //! - **A test build's switches** (spec/SHELL.md 5.5, "The rows on the
 //!   addon"): only with the cargo feature `pins`, which no build that
-//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_SPLIT=1`,
+//!   ships has, the start reads `FERO_PINS_LEAD=<k>`, `FERO_PINS_STEPS=1`,
 //!   `FERO_PINS_REPORT=1` and `FERO_PINS_THREADS=one|group|shared` from
 //!   the environment ([`Pins`]).
 
@@ -44,22 +43,21 @@ use crate::disk::{Disk, RealDisk};
 use crate::hub::View;
 use crate::kthread::{Call, Loop, Stats, Wake};
 use crate::room::Room;
-use crate::server::{self, Error, Hop, Opts, Server};
-use crate::split;
+use crate::server::{self, Error, Opts, Server};
+use crate::steps::{self, Times};
 use crate::tape::Threads;
 use crate::{journal, lease, links, tape, Refused};
 
-/// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
-/// pick 13).
+/// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8).
 pub const TAKE_ROOM: usize = 1 << 20;
 
 /// Call 5's number (SHAPES 10.1), the drain, which the shell refuses.
 const DRAIN: u8 = 5;
 
 /// The process's take room while no server holds it (spec/SHELL.md 2.8,
-/// pick 4, and "H8's review fixes", fix 2): made at the first start, then
-/// home here between servers, so every server of the process takes into
-/// the same bytes and a restart makes no second room.
+/// fix 2): made at the first start, then home here between servers, so
+/// every server of the process takes into the same bytes and a restart
+/// makes no second room.
 static HOME: Mutex<Option<Room>> = Mutex::new(None);
 
 /// Where the take room is and how long, from when it is made: the same
@@ -126,15 +124,14 @@ pub struct Pins {
     /// `FERO_PINS_LEAD=<k>`: every group a copy gains handed to server `k`
     /// (the transfer's test setting, as `bare`'s `FERO_BARE_LEAD`).
     pub lead: Option<u32>,
-    /// `FERO_PINS_SPLIT=1`: each kernel step timed by its input
-    /// (`server::Opts.split`).
-    pub split: bool,
+    /// `FERO_PINS_STEPS=1`: each kernel step timed by its input
+    /// (`server::Opts.time_steps`).
+    pub time_steps: bool,
     /// `FERO_PINS_REPORT=1`: at stop, the report on the error stream
     /// ([`Pins::report`]).
     pub report: bool,
     /// `FERO_PINS_THREADS=one|group|shared`: where the groups run, the
-    /// product's `shared` when unset (spec/SHELL.md 2.15 item 8 and "HT5
-    /// on shared threads: the picks", 1).
+    /// product's `shared` when unset (spec/SHELL.md 2.15).
     pub threads: Option<Threads>,
 }
 
@@ -152,7 +149,7 @@ impl Pins {
         });
         Ok(Pins {
             lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
-            split: on("FERO_PINS_SPLIT"),
+            time_steps: on("FERO_PINS_STEPS"),
             report: on("FERO_PINS_REPORT"),
             threads: threads.transpose()?,
         })
@@ -164,7 +161,7 @@ impl Pins {
     /// None.
     #[cfg(not(feature = "pins"))]
     pub const fn read() -> Result<Pins, Refused> {
-        Ok(Pins { lead: None, split: false, report: false, threads: None })
+        Ok(Pins { lead: None, time_steps: false, report: false, threads: None })
     }
 
     /// The report's lines, as `bare` says them, each count summed over the
@@ -174,7 +171,7 @@ impl Pins {
     #[must_use]
     pub fn report(views: &[View], lost: u64, released: bool) -> Vec<String> {
         let mut out = Vec::new();
-        let line = |name: &str, h: &Hop| {
+        let line = |name: &str, h: &Times| {
             format!(
                 "steps {name} {} {} {} {}",
                 h.count(),
@@ -185,8 +182,8 @@ impl Pins {
         };
         let times: Vec<_> = views.iter().filter_map(|v| v.steps.as_deref()).collect();
         if !times.is_empty() {
-            let mut all = Hop::default();
-            for (name, h) in split::pooled(&times) {
+            let mut all = Times::default();
+            for (name, h) in steps::pooled(&times) {
                 all.pool(&h);
                 out.push(line(name, &h));
             }
@@ -301,7 +298,7 @@ impl Settings {
             early: false,
             asks: None,
             tape_off: false,
-            split: pins.split,
+            time_steps: pins.time_steps,
             tls: None,
             meter: None,
             threads,
@@ -416,8 +413,8 @@ impl Shell {
             ));
         }
         if self.server.grouped() {
-            // The hub fills the caller's buffer on this thread (spec/SHELL.md
-            // 2.15, as built at HT5, pick 4).
+            // The hub fills the caller's buffer on this thread
+            // (spec/SHELL.md 2.15).
             let out = match buf {
                 Buf::None => &mut [][..],
                 Buf::Room => {

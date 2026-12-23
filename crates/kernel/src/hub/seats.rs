@@ -1,5 +1,5 @@
-//! Which kernel thread each group of a life runs on (spec/SHARED.md picks
-//! 1 to 4), pure: the hub asks it at an open and tells it a close.
+//! Which kernel thread each group of a life runs on (spec/SHELL.md 2.15),
+//! pure: the hub asks it at an open and tells it a close.
 //!
 //! With no limit each group's first open makes a thread, which is `group`
 //! (spec/SHELL.md 2.15). With a limit of T an open makes threads until
@@ -61,7 +61,7 @@ impl Seats {
     /// groups: the caller's fault.
     #[must_use]
     pub fn new(most: Option<u64>) -> Seats {
-        assert!(most.is_none_or(|t| t >= 2), "kernel: groups share at least two threads (spec/SHARED.md pick 1)");
+        assert!(most.is_none_or(|t| t >= 2), "kernel: groups share at least two threads (spec/SHELL.md 2.15)");
         Seats { most, loads: Vec::new(), pins: BTreeMap::new(), open: BTreeMap::new() }
     }
 

@@ -17,9 +17,9 @@
 //
 // The bytes say which fields follow, so a reader needs no memory of the ask. **One legal
 // form**: bits 0, 2 and 3 only with code 0; bit 0 with bit 3 clear; bits 2 and 3 together only
-// as bits 2 and 3 are, with code 0: an op's done answer, its version and the value it made (since
-// slice 4's step A2); bit 1 never with wrong-cluster (124), since a failed check is answered with
-// it clear. Flags that do not fit are refused BadFlags. The code is 0 or one of the 77 refusal codes 11.7 names (0 to
+// as bits 2 and 3 are, with code 0: an op's done answer, its version and the value it made; bit
+// 1 never with wrong-cluster (124), since a failed check is answered with it clear. Flags that
+// do not fit are refused BadFlags. The code is 0 or one of the 77 refusal codes 11.7 names (0 to
 // 26, 50 to 60, 70 to 75, 90 to 93, 100 to 109, 120 to 132, 140 to 146), checked before the
 // flags, so an unnamed code is BadCode: the client never reads a refusal it cannot name.
 //

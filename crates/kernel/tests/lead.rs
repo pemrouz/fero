@@ -1,6 +1,5 @@
 //! A gain, a loss, a dropped proposal and a cut (DESIGN 2.6, 2.7; the
-//! leader-path page's E5, E8, E9 and E10), as step B7 builds them, through
-//! the door:
+//! leader-path page's E5, E8, E9 and E10) through the door:
 //!
 //! - a gain: on seeded steps, a copy that applied what an old leader
 //!   applied and gains with the rest of the log builds the old leader's
@@ -757,7 +756,7 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
 fn row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one() {
     // The test above, run in a copy of this binary with `row-store.9` off,
     // must go red: the regression test of the apply letting the tail go at
-    // an empty entry (DESIGN 7.2, "T4 under its bar at stage B").
+    // an empty entry (DESIGN 7.2).
     if std::env::var_os(COPY).is_some() {
         return;
     }

@@ -1,7 +1,7 @@
-//! The full-stack world under the Rust driver (server/DESIGN.md 2.1, as
-//! built at S4a): `base` and `solo` seeds green, a seed the same run twice
-//! and in a world used before, the chaos and the scripted frames reached,
-//! and local readers below a small ring fed the log.
+//! The full-stack world under the Rust driver (server/DESIGN.md 2.1):
+//! `base` and `solo` seeds green, a seed the same run twice and in a world
+//! used before, the chaos and the scripted frames reached, and local
+//! readers below a small ring fed the log.
 
 use sim::exec::{Exec, Outcome};
 use sim::full::{Counters, FullConfig, FullWorld};
@@ -118,12 +118,12 @@ fn a_life_the_heal_starts_gets_its_turn() {
 /// each life's Node drives its own Raft over the world's disk and a turn
 /// takes until a take ends without kind 13; gains are the terms a copy was
 /// seen leading in. Made again when a member link's lost message began to
-/// go again (spec/SHELL.md 5.1, "Finishing H4c"), and when a relay began to
-/// end at its leader's link down (server/DESIGN.md 2.5); `solo`, with no
-/// member link, kept its line both times. Made again when a take began to
-/// hold one notice a row (spec/SURFACE.md 5.15): Node's tape folds each
-/// take's items, so every hash moved, with each seed's events and counters
-/// as they were.
+/// go again (spec/SHELL.md 5.1), and when a relay began to end at its
+/// leader's link down (server/DESIGN.md 2.5); `solo`, with no member link,
+/// kept its line both times. Made again when a take began to hold one
+/// notice a row (spec/SURFACE.md 5.15): Node's tape folds each take's
+/// items, so every hash moved, with each seed's events and counters as
+/// they were.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
@@ -230,10 +230,10 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
     sum
 }
 
-/// H4c's first step (spec/SHELL.md 5.1, as built at H4c): `base` and `solo`
-/// with Node's Raft, each seed green, with writes done, flushes landed,
-/// crashes that lose rows no flush covered, and later lives that restore
-/// their copies from the journal.
+/// H4c's first step (spec/SHELL.md 5.1): `base` and `solo` with Node's
+/// Raft, each seed green, with writes done, flushes landed, crashes that
+/// lose rows no flush covered, and later lives that restore their copies
+/// from the journal.
 #[test]
 fn inside_seeds_run_green() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
@@ -256,11 +256,11 @@ fn inside_monitors_read_node_s_copies() {
     }
 }
 
-/// `durable`'s bite (spec/SHELL.md 5.1, as built at H4c): with the plant
-/// `early_mark` the disk posts the durable mark as it writes the rows,
-/// before the flush lands, so a copy may apply an entry a majority has not
-/// flushed; `durable` turns red within 20 seeds of `disk`. Without it the
-/// same seeds are green.
+/// `durable`'s bite (spec/SHELL.md 5.1): with the plant `early_mark` the
+/// disk posts the durable mark as it writes the rows, before the flush
+/// lands, so a copy may apply an entry a majority has not flushed;
+/// `durable` turns red within 20 seeds of `disk`. Without it the same seeds
+/// are green.
 #[test]
 fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
     let (mut e, mut d) = world(FullConfig::DISK);
@@ -283,10 +283,9 @@ fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
 }
 
 /// Under `Inside`, the heal waits for each group to have a copy that leads
-/// and has applied every entry its log holds (spec/SHELL.md 5.1, "The
-/// heal's end under `Inside`"): on `solo` seeds 167 and 339 the heal ended
-/// before a restarted copy led again, and `finish` read a row one version
-/// below a write told `done`.
+/// and has applied every entry its log holds (spec/SHELL.md 5.1): on `solo`
+/// seeds 167 and 339 the heal ended before a restarted copy led again, and
+/// `finish` read a row one version below a write told `done`.
 #[test]
 fn inside_the_heal_waits_for_a_leader_that_applied_its_log() {
     for seed in [167, 339] {

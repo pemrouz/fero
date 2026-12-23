@@ -1,7 +1,7 @@
 #!/bin/sh
-# The dials' runs (spec/SHELL.md 5.5, "The dials: the picks"), on whatever box this is: one dial's
-# values in turn, three rounds, each run a server pin on fresh servers by perf/pins/run.sh, then
-# judge.py's readings and verdict by the rule the page fixed before any run.
+# The dials' runs (spec/SHELL.md 5.5), on whatever box this is: one dial's values in turn, three
+# rounds, each run a server pin on fresh servers by perf/pins/run.sh, then judge.py's readings and
+# verdict by the rule the page fixed before any run.
 #
 #   sh perf/dials/run.sh threads   the link threads, the code's value then 1 and 4, on PERF-09 and PERF-11
 #   sh perf/dials/run.sh ready     Raft's most bytes of committed entries a Ready hands out, the code's

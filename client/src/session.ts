@@ -1,9 +1,9 @@
 // A writer's stream (client DESIGN 2.4): a session's, or one whose caller names its id and
-// numbers (a deriver's reader, bit 63 set; client DESIGN 2.12 pick 19). The stream id with the
-// slot of the ask's partition names one stream (SHAPES 7.5 field 5) in one resource: each
-// resource has its own groups and their own stream tables (the server page's 2.4; the kernel's
-// streams.rs), so two resources that share a session share its id and nothing else. A stream
-// here keeps its numbers per resource and slot.
+// numbers (a deriver's reader, bit 63 set; client DESIGN 2.4). The stream id with the slot of
+// the ask's partition names one stream (SHAPES 7.5 field 5) in one resource: each resource has
+// its own groups and their own stream tables (the server page's 2.4; the kernel's streams.rs),
+// so two resources that share a session share its id and nothing else. A stream here keeps its
+// numbers per resource and slot.
 //
 // Per resource and slot a stream keeps the last number it made, its open numbers (made, with no final
 // answer yet), and the made numbers a later number before may name: those at or above the
@@ -113,8 +113,8 @@ export class Stream {
   give(res: string, slot: number, n: bigint): void {
     const s = this.#slot(res, slot)
     if (!(typeof n === 'bigint' && n > 0n && n < 1n << 64n)) throw new RangeError('fero: a caller\'s number is a bigint from 1 below 2^64')
-    // A plain stream's numbers go out as JavaScript numbers (client DESIGN 3.3 pick 5), so one at
-    // 2^53 or past it could never be put: refused here, never in a drain.
+    // A plain stream's numbers go out as JavaScript numbers (client DESIGN 3.3), so one at 2^53
+    // or past it could never be put: refused here, never in a drain.
     if (!this.mark && n >= 1n << 53n) throw new RangeError('fero: a caller\'s number on a plain stream is below 2^53')
     if (n <= s.last) throw new RangeError(`fero: a caller's number must rise in its slot: ${n} after ${s.last}`)
     s.last = n

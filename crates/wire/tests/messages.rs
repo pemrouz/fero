@@ -891,8 +891,8 @@ fn each_refusal_is_named() {
     };
     cases.push((ans(answer::SKIPPED, 50, &[0, 0, 0]), Refused::BadFlags));
     cases.push((ans(answer::HAS_VERSION | answer::SKIPPED, 0, &[0, 5, 0]), Refused::BadFlags));
-    // An op's done answer carries both a version and the value it made
-    // (since slice 4's A2), so the two bits together read.
+    // An op's done answer carries both a version and the value it made, so
+    // the two bits together read.
     assert!(again(&ans(answer::HAS_VERSION | answer::HAS_RESULT, 0, &[0, 5, 1, 0])).is_ok());
     // A refusal with a result: only done carries one.
     cases.push((ans(answer::HAS_RESULT, 50, &[0, 5, 1, 0]), Refused::BadFlags));
@@ -1042,8 +1042,8 @@ fn each_refusal_is_named() {
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 0]), Refused::BadCount));
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x1c, 1]), Refused::MustUnderstand));
-    // Since slice 4's A3 record kind 3 is an expiry, a remove alone: an
-    // update of kind 3 is not its form.
+    // Record kind 3 is an expiry, a remove alone: an update of kind 3 is
+    // not its form.
     cases.push((msg(DELTA, 0, &[1, 1, 3, 0, 0, 1, 1, 0, 1, 2, 0x0c, 1]), Refused::BadKind));
     // END: a code it does not name; expired with no slot.
     cases.push((msg(END, 0, &[1, 50]), Refused::BadCode));

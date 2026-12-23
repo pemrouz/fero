@@ -1,8 +1,10 @@
 # A thread a group, or shared threads: the results
 
+**Finished; this page and [FRAME.md](FRAME.md) are its record.** The bench and its readings left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/perf/threads).
+
 Read on 2026-12-22 by [FRAME.md](FRAME.md), whose rows and rule were fixed before the first timed run. Cloud box, 4 processors, provisional (V5-41). `group` and the control `one` ran at 2eaba9ed, `shared` at dde97488 with its own default, 3 threads that hold groups. Five rounds in turns. Readings are the middle of five runs, with the lowest and the highest in brackets.
 
-The readings are in [results/2026-12-22](results/2026-12-22): `python3 judge.py results/2026-12-22` prints each row and the rule again. One line of each pin's output, which named a folder of the box, is shortened. `side/` holds what was read once and never judged, `check2/` the choice of `group`'s build (no real difference, so the plan's own).
+The readings are in [results/2026-12-22](https://github.com/pemrouz/fero/tree/06104b4d/perf/threads/results/2026-12-22): `python3 judge.py results/2026-12-22` prints each row and the rule again. One line of each pin's output, which named a folder of the box, is shortened. `side/` holds what was read once and never judged, `check2/` the choice of `group`'s build (no real difference, so the plan's own).
 
 ## In short
 

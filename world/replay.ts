@@ -1,6 +1,5 @@
-// Replay of a seed's trace (spec/RECORDER.md 2.7, as built at R5): each server's tapes fed to a
-// fresh Node through the WASM build's `full_replay`, its own tape held to the recorded one input
-// by input.
+// Replay of a seed's trace (spec/RECORDER.md 2.7): each server's tapes fed to a fresh Node through
+// the WASM build's `full_replay`, its own tape held to the recorded one input by input.
 //
 //   node world/replay.ts [<folder>...]
 //       replays each trace folder, as the runner's `--keep` writes one (with its `run.txt`), and
@@ -18,11 +17,10 @@
 //       the same with a rule off in the Rust half: ends `ok plant <id>: red, ...` when the check
 //       is red, `FAIL plant <id>: ...` when it stays green.
 //   node world/replay.ts --calls <folder>...
-//       replays each method call of each kept trace (spec/RECORDER.md 2.8, as built at R9): its
-//       handler alone, fed by the replayed kernel, held to what the run handed down. One line a
-//       trace; ends `ok calls: <n> traces, <c> calls`, or `FAIL calls <folder>: <the first
-//       difference>`. A trace of a run with a TypeScript rule off replays so only with the same
-//       RULE_OFF.
+//       replays each method call of each kept trace (spec/RECORDER.md 2.8): its handler alone, fed
+//       by the replayed kernel, held to what the run handed down. One line a trace; ends `ok
+//       calls: <n> traces, <c> calls`, or `FAIL calls <folder>: <the first difference>`. A trace
+//       of a run with a TypeScript rule off replays so only with the same RULE_OFF.
 // Exit 0 or 1; 2 for a command it cannot run.
 import { mkdtempSync, readFileSync, readdirSync, existsSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
@@ -37,7 +35,7 @@ import { install, worldOn } from '../client/src/world.ts'
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
 /** The fault seed: its configuration, its seed and the server whose disk goes bad. */
 export const FAULT = { config: 'base', seed: 1, server: 1 } as const
-/** A digest's tape kind, and a boot piece's (SHAPES 11.10): a restore's batches come in boot pieces (spec/SHELL.md 5.1, as built at H4c). */
+/** A digest's tape kind, and a boot piece's (SHAPES 11.10): a restore's batches come in boot pieces (spec/SHELL.md 5.1). */
 const DIGEST = 17, BOOT = 6
 
 /** One trace's replay line: each server's result, in server order. */
@@ -94,8 +92,8 @@ export interface FaultAt { readonly config: ConfigName, readonly seed: number, r
 /**
  * Makes the fault seed in this tree and holds 2.5's test (see the head of this file). With `off`,
  * that rule is switched off in the run, as a plant. `at` is the fault seed's, unless a test names
- * another (under `Inside`, spec/SHELL.md 5.1, as built at H4c, the first batch a restore on its
- * server applies goes bad).
+ * another (under `Inside`, spec/SHELL.md 5.1, the first batch a restore on its server applies goes
+ * bad).
  */
 export const faultSeed = async (module: WasmModule, off: string | null, at: FaultAt = FAULT): Promise<FaultCheck> => {
   const env = off === null ? {} : { RULE_OFF: off }
@@ -178,7 +176,7 @@ const place = (i: number, n: number): number => Number((BigInt(i) * 0x9e3779b97f
 /** RP9's floor: tapes that must differ by `its effects` with no fault (the reading is 20 of 100). */
 export const RP9_EFFECTS = 10
 
-/** RP9 (RECORDER 2.7, as built at R5, and 5.3's stricter reading): 100 tapes of `base`, each with two neighbouring inputs swapped and replayed. */
+/** RP9 (RECORDER 2.7, and 5.3's stricter reading): 100 tapes of `base`, each with two neighbouring inputs swapped and replayed. */
 export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: number, faults: number, effects: number, seeds: number }> => {
   const r = new Runner(module, readArgs(['--config', 'base'], {}))
   const sim = new Sim(module)

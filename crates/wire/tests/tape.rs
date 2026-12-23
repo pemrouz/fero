@@ -108,8 +108,8 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-frame-short", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-frame-long", BadEvent(Bad::NotOneFrame)),
     ("bad-tape-frame-no-header", BadEvent(Bad::NotOneFrame)),
-    // The pointer form (since step H4c): two batches left out, rows 40
-    // and 43, from one APPEND of two type 1 entries of empty batches.
+    // The pointer form: two batches left out, rows 40 and 43, from one
+    // APPEND of two type 1 entries of empty batches.
     (
         "tape-frame-pointed",
         Case::Event(Event::Pointed { link: 7, count: 2, rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3], frame: POINTED_FRAME }),
@@ -190,8 +190,8 @@ const CASES: &[(&str, Case)] = &[
     ("tape-log-from-uncut", Case::Event(Event::LogFrom { link: 0, sub: 300, first: 1, cut: &[0] })),
     ("tape-log-past", Case::Event(Event::Past { link: 5, sub: 3, index: 200, entry: Pointer { first: 40, count: 1 } })),
     ("tape-log-past-empty", Case::Event(Event::Past { link: 0, sub: 3, index: 7, entry: NONE })),
-    // Raft's read-back (since step H4b): rows 40, 43 and 300; and one row
-    // at the last chain number.
+    // Raft's read-back: rows 40, 43 and 300; and one row at the last chain
+    // number.
     (
         "tape-log-back",
         Case::Event(Event::Back { group: G_BACK, first: 200, count: 3, rows: &[40, 0, 0, 0, 0, 0, 0, 0, 3, 0x81, 2] }),
@@ -217,7 +217,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
     ("bad-tape-kind-26", BadEvent(Bad::Kind)),
-    // Kinds 23 to 25 (since the shell's step HT1; SHAPES 10.4).
+    // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
     ("tape-hand-held", Case::Event(Event::Hand(Hand::Held { resource: 1, sessions: SESSIONS_ONE }))),
@@ -1044,10 +1044,10 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     assert_eq!(ping, PING);
 }
 
-/// Kind 25's pointer form (spec/SHELL.md 2.15, as built at HT2, pick 7):
-/// only the batches of the `APPEND`s among the messages on the list are
-/// left out and named; the others stay in, and the frame is put back whole
-/// from the list and the rows named.
+/// Kind 25's pointer form (spec/SHELL.md 2.15): only the batches of the
+/// `APPEND`s among the messages on the list are left out and named; the
+/// others stay in, and the frame is put back whole from the list and the
+/// rows named.
 #[test]
 fn a_frame_in_part_leaves_out_only_its_listed_messages_batches() {
     let (whole, batches) = member_frame();

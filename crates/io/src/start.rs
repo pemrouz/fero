@@ -1,5 +1,5 @@
 //! A server's start. So far its first check: a server runs on Linux only
-//! (spec/SHELL.md 0, pick 2), and anywhere else it refuses to start with
+//! (spec/SHELL.md 1.1), and anywhere else it refuses to start with
 //! `no-server-here` (126), naming Linux (SHELL 2.14). The laptop runs its
 //! servers in WSL2, which is Linux.
 

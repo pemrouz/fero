@@ -1,5 +1,5 @@
 //! A clean stop, a drain and a leave, the kernel's half (spec/HEAL.md 2.7,
-//! "As built in the kernel"; step G10's kernel half).
+//! "As built in the kernel").
 //!
 //! - [`Stop`]: one a process, on the front thread, which sends the pings:
 //!   the stop's kind, its due time (`leave.ms` after it was asked), whether

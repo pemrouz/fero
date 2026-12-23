@@ -1,4 +1,4 @@
-// R4a (server/derive/DESIGN.md 6.4): `derive()` on a server's main thread, on the scripted line.
+// R4a (server/derive/DESIGN.md 1.2): `derive()` on a server's main thread, on the scripted line.
 // The seams it finds there: the source's id from kind 10, fresh sub numbers and a close for call
 // 3, R2's reads over call 6 in forms 1, 3 and 5, a wait for the next take (no listen: a notice
 // wakes the main thread anyway), and a tick at each step's start. The deriver's lives themselves
@@ -25,7 +25,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { DONE } from '../../client/src/error.ts'
 import { layout } from '../../client/test/script.ts'
 import { type Entry } from '../derive/derive.ts'
-import { GROUPS } from '../../client/src/write.ts'
+import { GROUPS } from '../../client/src/key.ts'
 import { localOf, readMarks, readOne, readPass } from '../derive/local.ts'
 import { derive } from '../derive/index.ts'
 import { namePart } from '../derive/issue.ts'
@@ -94,7 +94,7 @@ const subOf = (sub: number, id: Uint8Array): Uint8Array => {
   return w.copy()
 }
 
-test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'s rows with their keys and its cursor (pick 4)', () => {
+test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'s rows with their keys and its cursor', () => {
   const w = new Writer(64)
   w.u16(7); w.u64(1n << 63n | 5n); w.varintBig(3n * 256n + 255n)
   w.u16(4095); w.u64(1n << 63n | 9n); w.varintBig(1n << 60n)
@@ -127,7 +127,7 @@ test('call 6\'s forms read strictly: marks to the end, one row or none, a pass\'
   assert.throws(() => readPass(noRow.copy()), /gave 2 before a row/, 'each row starts with 1')
 })
 
-test('Local reads marks on the target, a row by key and a partition pass after pass on #groups; a read past its room throws (pick 4)', async () => {
+test('Local reads marks on the target, a row by key and a partition pass after pass on #groups; a read past its room throws', async () => {
   await withMain(async (line, m) => {
     await handle(line, m, 'totals', 1)
     m.system(GROUPS)
@@ -166,7 +166,7 @@ test('Local reads marks on the target, a row by key and a partition pass after p
   })
 })
 
-test('the main thread keeps each id, gives fresh sub numbers above app code\'s, closes a reader with END end and drops what still names it (picks 2, 3)', async () => {
+test('the main thread keeps each id, gives fresh sub numbers above app code\'s, closes a reader with END end and drops what still names it', async () => {
   await withMain(async (line, m) => {
     await handle(line, m, 'orders', 1)
     assert.deepEqual(m.idOf('orders'), Uint8Array.from({ length: 16 }, (_, k) => k + 1), 'kind 10\'s id')
@@ -198,7 +198,7 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
   })
 })
 
-test('the next take settles at the end of a turn whose takes gave bytes; each step\'s begin() ticks with the step\'s time (picks 2, 4)', async () => {
+test('the next take settles at the end of a turn whose takes gave bytes; each step\'s begin() ticks with the step\'s time', async () => {
   await withMain(async (line, m) => {
     let taken = false
     void m.nextTake().then(() => { taken = true })
@@ -227,7 +227,7 @@ test('the next take settles at the end of a turn whose takes gave bytes; each st
   })
 })
 
-test('derive() refuses what is not a server handle, and a life with no client; it opens #groups and never listens there (picks 2, 5)', async () => {
+test('derive() refuses what is not a server handle, and a life with no client; it opens #groups and never listens there', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)
@@ -249,7 +249,7 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     await two.stop()
     await settle()
     // A notice wakes the main thread whether or not something listens, so no deriver listens
-    // (pick 5, amended before R4b): a listen would make each notice carry its row's bytes.
+    // (amended before R4b): a listen would make each notice carry its row's bytes.
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
   })
   await withMain(async (line, m) => {
@@ -273,7 +273,7 @@ test('derive() refuses what is not a server handle, and a life with no client; i
  * outside a step. Own asks are answered as their leaders would: a hint with the layout, a write
  * to `#groups` applied to the rows the reads give, a marked write and a bare mark done.
  */
-test('a deriver\'s life runs whole through the main thread, every line call inside a step: start, SUBs, fn, a life\'s end, the pause, the next life (picks 2 to 5)', { timeout: 30_000 }, async () => {
+test('a deriver\'s life runs whole through the main thread, every line call inside a step: start, SUBs, fn, a life\'s end, the pause, the next life', { timeout: 30_000 }, async () => {
   let now = 1_700_000_000_000
   const { line, done } = scripted(() => true, () => now)
   const said: string[] = []
@@ -402,7 +402,8 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
     const ends = line.calls.filter((c) => c.call === 'sub' && (c as { body: Uint8Array }).body[0] === END)
     assert.deepEqual(ends.map((c) => readEnd((c as { body: Uint8Array }).body.subarray(MESSAGE_HEAD)).sub), [FRESH_BASE + 1, FRESH_BASE + 2])
     assert.ok(m.due() !== null, 'the pause asks for a step at its end')
-    // The reader's own marks: each start also reads its done streams', with bit 50 of the name part set (R5).
+    // The reader's own marks: each start also reads its done streams', with bit 50 of the name part
+    // set.
     const marksReads = (): number => line.calls.filter((c) => c.call === 'read' && c.q.form === 'marks' && c.q.name < 2 ** 50).length
     const before = marksReads()
     await steps(2)
@@ -433,7 +434,7 @@ test('a deriver\'s life runs whole through the main thread, every line call insi
   }
 })
 
-test('the deriver holds the source and the target: an app that destroys its handles leaves them open until the deriver stops (pick 2)', async () => {
+test('the deriver holds the source and the target: an app that destroys its handles leaves them open until the deriver stops', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)

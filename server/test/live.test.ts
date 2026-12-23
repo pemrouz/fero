@@ -1,8 +1,8 @@
 // A live client in a process of its own talking to a real server over loopback (spec/SHELL.md
-// 2.12, "As built at H9", picks 3 and 5): `fero.connect`, the client's open through the package's
-// entry, a write answered `done`, its row seen through `connect`, and call 4 read by `server.health()`
-// with the resource named. One server of one host in this process, over the addon (one a
-// process, so this file of its own); the client is the same process's, on a socket.
+// 2.12): `fero.connect`, the client's open through the package's entry, a write answered `done`,
+// its row seen through `connect`, and call 4 read by `server.health()` with the resource named. One
+// server of one host in this process, over the addon (one a process, so this file of its own); the
+// client is the same process's, on a socket.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -84,9 +84,9 @@ test('a live client on a socket opens, writes and reads a real server\'s resourc
   // A second start or link is refused while these run, as built (rejected, not thrown).
   await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch }), /already started/)
   await assert.rejects(fero.connect('live-test'), /already runs/)
-  // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7, A1's
-  // review, fix 3): another dir or project is config naming both, before any start, and the
-  // refusals above left the running server's and client's keys in place.
+  // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7): another
+  // dir or project is config naming both, before any start, and the refusals above left the running
+  // server's and client's keys in place.
   const config = (re: RegExp) => (e: unknown): boolean => e instanceof Error && (e as { code?: string }).code === 'config' && re.test(e.message)
   await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: path.join(scratch, 'other') }), config(/dir ".*other", while this process runs with dir/))
   await assert.rejects(fero.connect('other'), config(/project "other", while this process runs with project "live-test"/))

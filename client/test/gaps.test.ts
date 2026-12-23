@@ -1,13 +1,14 @@
-// What C4's second review found no test for (client DESIGN 2.12): the dials against the page's
+// What C4's second review found no test for (client DESIGN 2.3): the dials against the page's
 // values, the code table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the
 // links, the opens and a few small points. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { AGAIN_MS, Client, GAP_MS, SESSIONS, WRITE_MS } from '../src/client.ts'
+import { Client, GAP_MS, SESSIONS, WRITE_MS } from '../src/client.ts'
 import { CALL_MS } from '../src/call.ts'
+import { AGAIN_MS } from '../src/select.ts'
 import { FeroError, codeName, streamHex } from '../src/error.ts'
-import { HEAD_MOST, nameBytes, stepBytes } from '../src/write.ts'
+import { HEAD_MOST, nameBytes, stepBytes } from '../src/size.ts'
 import { open } from '../src/index.ts'
 import { isNamed } from '../src/codec/answer.ts'
 import { CAP, HELLO, endMessage, readFrame } from '../src/codec/frame.ts'

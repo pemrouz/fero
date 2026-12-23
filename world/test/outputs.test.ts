@@ -1,7 +1,7 @@
-// world/outputs.ts, the `outputs` monitor of `text-key` (server/DESIGN.md 2.8, as built at S6, pick
-// 19), on plain `data` sources in place of a server's backed ones: each of its checks red on its
-// planted fault, and green on the same rows read the same way. The runner's seeds hold it over
-// real backed sources, and the plants of `data-backing.3` and `.5` hold (a) and (c) there.
+// world/outputs.ts, the `outputs` monitor of `text-key` (server/DESIGN.md 2.8), on plain `data`
+// sources in place of a server's backed ones: each of its checks red on its planted fault, and
+// green on the same rows read the same way. The runner's seeds hold it over real backed sources,
+// and the plants of `data-backing.3` and `.5` hold (a) and (c) there.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { $ } from 'data'

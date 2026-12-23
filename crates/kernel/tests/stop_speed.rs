@@ -1,6 +1,6 @@
 //! The clean stop's and the versions' timed reading (spec/HEAL.md 2.7 and
-//! 2.14; step G10's kernel half). A reading, never a bar: every number it
-//! prints is provisional until the quiet machine reads it.
+//! 2.14). A reading, never a bar: every number it prints is provisional
+//! until the quiet machine reads it.
 //!
 //! The gate and the version checks run on every write and every apply of
 //! every group, so each must be a field read or two and touch no heap.

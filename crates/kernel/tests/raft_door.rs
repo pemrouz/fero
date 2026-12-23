@@ -1,5 +1,5 @@
-//! The raft-door table (spec/SHELL.md 5.3, as built at H4b): Node under
-//! `Inside`, its own Raft copies in etcd's async storage writes.
+//! The raft-door table (spec/SHELL.md 5.3): Node under `Inside`, its own
+//! Raft copies in etcd's async storage writes.
 //!
 //! Each row is a short run of inputs to one `Inside` Node, its peers'
 //! messages written by hand, and the frames, rows and answers wanted
@@ -1093,8 +1093,8 @@ fn beat_answer(from: u64, to: u64, term: u64) -> Vec<u8> {
 /// leader asks a read-back from the journal, one at a time; its entries go
 /// in below the floor, pinned, are sent on the voter's next answer, and
 /// are let go once the voter's match passes them. An answer that ends
-/// short of the read's last ends no read and changes nothing (as fixed at
-/// H4b's review; D16 to D18 hold the rest of the rule).
+/// short of the read's last ends no read and changes nothing (D16 to D18
+/// hold the rest of the rule).
 #[test]
 fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
@@ -1170,12 +1170,12 @@ fn d15_a_voter_below_the_floor_is_sent_a_read_back_pinned_until_taken() {
     assert_eq!(t.node.kept(1, 0), Some((4, 3)), "let go once taken");
 }
 
-/// D16 (as fixed at H4b's review): a voter that is down holds neither the
-/// floor nor the memory cap, and none is asked a read-back; with the cap
-/// at 0 the floor follows the applied index. When it comes back holding
-/// nothing, its read-back is asked from index 1, never 0, which no row
-/// holds, and the answer is kept whole. A voter that goes down while
-/// pinned lets its pin go; back again, it is asked again and catches up.
+/// D16: a voter that is down holds neither the floor nor the memory cap,
+/// and none is asked a read-back; with the cap at 0 the floor follows the
+/// applied index. When it comes back holding nothing, its read-back is
+/// asked from index 1, never 0, which no row holds, and the answer is
+/// kept whole. A voter that goes down while pinned lets its pin go; back
+/// again, it is asked again and catches up.
 #[test]
 fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_1() {
     let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
@@ -1227,10 +1227,10 @@ fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_
     assert_eq!(t.node.kept(1, 0), Some((14, 13)), "let go once taken");
 }
 
-/// D17 (as fixed at H4b's review): a voter whose next index falls below
-/// its read-back's first at a conflict is asked again for what it still
-/// lacks, and catches up. The voter is an old leader of term 1 holding a
-/// tail the new leader's log replaced.
+/// D17: a voter whose next index falls below its read-back's first at a
+/// conflict is asked again for what it still lacks, and catches up. The
+/// voter is an old leader of term 1 holding a tail the new leader's log
+/// replaced.
 #[test]
 fn d17_a_voter_whose_next_falls_at_a_conflict_is_asked_again() {
     let mut t = T::new(Consensus::Inside(Dials { memory_cap: 0, ..dials() }));
@@ -1290,12 +1290,11 @@ fn d17_a_voter_whose_next_falls_at_a_conflict_is_asked_again() {
     assert_eq!(t.node.kept(1, 0), Some((5, 4)), "caught up, the pin let go");
 }
 
-/// D18 (as fixed at H4b's review): the journal reader gives a read past
-/// its cap a read as its top part, whole entries ending at the floor; the
-/// floor falls to that part, and the next tick asks for the rest, until
-/// the voter catches up. Here the reader gives three entries a read, of
-/// which the first gives only its term, so a voter eleven entries below
-/// the floor takes six reads.
+/// D18: the journal reader gives a read past its cap a read as its top
+/// part, whole entries ending at the floor; the floor falls to that part,
+/// and the next tick asks for the rest, until the voter catches up. Here
+/// the reader gives three entries a read, of which the first gives only
+/// its term, so a voter eleven entries below the floor takes six reads.
 #[test]
 fn d18_a_read_back_answered_in_parts_completes() {
     let (mut t, ms) = T::leader(Dials { memory_cap: 0, ..dials() });
@@ -1383,11 +1382,11 @@ fn append_batch(batch: &[u8]) -> Vec<u8> {
     m
 }
 
-/// D19 (`batch-checksum.1`, as fixed at H4b's review): a member's batch is
-/// checked as it comes, at the link's read: one whose checksum is wrong
-/// (the frame's checksum leaves batches out) closes the link `bad-shape`
-/// before Raft takes it, so it is never a row, an answer or a count
-/// toward a commit. A good batch is taken.
+/// D19 (`batch-checksum.1`): a member's batch is checked as it comes, at
+/// the link's read: one whose checksum is wrong (the frame's checksum
+/// leaves batches out) closes the link `bad-shape` before Raft takes it,
+/// so it is never a row, an answer or a count toward a commit. A good
+/// batch is taken.
 #[test]
 fn d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row() {
     let mut t = T::inside();
@@ -1498,11 +1497,11 @@ fn kinds(t: &mut T) -> Vec<u8> {
     out
 }
 
-/// D20 (as fixed at H4b's review): a resource closed and opened again in
-/// one life restores its copies from the journal, so they keep their
-/// vote, their term and the entries they acked. Its copies start only at
-/// the restore's last piece; until then a member's verb for them is
-/// dropped, and the open's kind 10 waits for the replay.
+/// D20: a resource closed and opened again in one life restores its
+/// copies from the journal, so they keep their vote, their term and the
+/// entries they acked. Its copies start only at the restore's last piece;
+/// until then a member's verb for them is dropped, and the open's kind 10
+/// waits for the replay.
 #[test]
 fn d20_a_reopen_restores_its_copies_from_the_journal() {
     let mut t = T::inside();
@@ -1575,9 +1574,9 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
 }
 
-/// D21 (`link-pings.1`, as fixed at H4b's review): a member link's first
-/// frame after `HELLO` is a `PING`, so a reading of its clock exists
-/// before the first write; a client's link gets none.
+/// D21 (`link-pings.1`): a member link's first frame after `HELLO` is a
+/// `PING`, so a reading of its clock exists before the first write; a
+/// client's link gets none.
 #[test]
 fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
     start();
@@ -1600,8 +1599,8 @@ fn d21_link_pings_1_off_bites() {
     bites("link-pings.1", "d21_link_pings_1_a_member_link_s_first_frame_is_a_ping");
 }
 
-/// D21 (as fixed at H4b's review): the pings keep only member links, and
-/// forget one at its `LinkDown`, as at a close Node makes.
+/// D21: the pings keep only member links, and forget one at its
+/// `LinkDown`, as at a close Node makes.
 #[test]
 fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
     let (mut t, ms) = T::leader(dials());
@@ -1761,7 +1760,7 @@ fn d26_journal_7_off_bites() {
 }
 
 // D27 to D29: the leader's seal at 1 MiB (`links.4`'s batch half;
-// spec/SHELL.md 2.6, "Before H4c's switch"; SHAPES question 27).
+// spec/SHELL.md 2.6; SHAPES question 27).
 
 /// 400 KiB.
 const KIB_400: usize = 400 << 10;
@@ -2044,11 +2043,11 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     (t, asked)
 }
 
-/// D30 (spec/SHELL.md 5.1, "As built at H4c"): with `restore_at_open`, a
-/// life that began on a journal holding rows restores its copies at the
-/// open, as a reopen does: no copy before the restore's last piece, then
-/// the copy keeps its vote, its term, its entries and its commit, and
-/// `Node::copy` shows it so.
+/// D30 (spec/SHELL.md 5.1): with `restore_at_open`, a life that began on
+/// a journal holding rows restores its copies at the open, as a reopen
+/// does: no copy before the restore's last piece, then the copy keeps its
+/// vote, its term, its entries and its commit, and `Node::copy` shows it
+/// so.
 #[test]
 fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
@@ -2115,12 +2114,12 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
     out
 }
 
-/// D31 (R12; `input-recorder.3`'s third site, since H4c; SHAPES 10.4, kind
-/// 1): under `Inside` a member frame whose batches the step wrote as entry
-/// rows goes on the tape in its pointer form, naming those rows in the
-/// frame's order, and the frame put back from them is the frame heard; a
-/// frame whose batches the step did not write, as Raft already held them,
-/// stays whole.
+/// D31 (R12; `input-recorder.3`'s third site; SHAPES 10.4, kind 1): under
+/// `Inside` a member frame whose batches the step wrote as entry rows
+/// goes on the tape in its pointer form, naming those rows in the frame's
+/// order, and the frame put back from them is the frame heard; a frame
+/// whose batches the step did not write, as Raft already held them, stays
+/// whole.
 #[test]
 fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
     let (b1, b2) = two_batches();
@@ -2193,11 +2192,10 @@ fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
     assert_eq!(t.tape.buf.len(), at, "nothing recorded");
 }
 
-/// D32 (`link-pings.1`, spec/SHELL.md 2.2, "As built at H6"): with
-/// `Dials::ping_idle`, the shell's setting, Node pings every member link
-/// that is up while it holds no group, so a member link does not fall
-/// silent before the first open; without it, the world's, none goes after
-/// the first.
+/// D32 (`link-pings.1`, spec/SHELL.md 2.2): with `Dials::ping_idle`, the
+/// shell's setting, Node pings every member link that is up while it
+/// holds no group, so a member link does not fall silent before the first
+/// open; without it, the world's, none goes after the first.
 #[test]
 fn d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open() {
     start();
@@ -2227,13 +2225,13 @@ fn d32_link_pings_1_off_bites() {
     bites("link-pings.1", "d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open");
 }
 
-/// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2, "As built at H6"):
-/// `Node::step_frame` walks the parts the link thread read, and reads no
-/// frame itself. A client's write stepped with its parts is answered as
-/// one stepped plain; the same parts lent beside a frame whose checksum
-/// is broken are still taken, which only a Node that reads no frame does;
-/// parts with no message leave the frame to Node's own read, which closes
-/// that link `bad-shape`; and the caller's parts come back as they went.
+/// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2): `Node::step_frame`
+/// walks the parts the link thread read, and reads no frame itself. A
+/// client's write stepped with its parts is answered as one stepped
+/// plain; the same parts lent beside a frame whose checksum is broken are
+/// still taken, which only a Node that reads no frame does; parts with no
+/// message leave the frame to Node's own read, which closes that link
+/// `bad-shape`; and the caller's parts come back as they went.
 #[test]
 fn d33_links_8_node_takes_the_link_thread_s_parts_and_reads_no_frame() {
     use wire::parts::{Limits, Parts};
@@ -2379,8 +2377,8 @@ fn d34_a_run_of_raft_ticks_in_one_tick_misses_no_answer() {
 /// D35 (2.8, "A resource's notices told in parts"): a resource closed and
 /// opened again restores its copies from the journal, and the restore's
 /// applies make one notices item of every record restored, which can pass
-/// the main thread's room (at H6, about 31,000 entries made 1.5 MB against
-/// 1 MiB). A take into a room too small for it gives it in parts, each an
+/// the main thread's room (about 31,000 entries made 1.5 MB against 1
+/// MiB). A take into a room too small for it gives it in parts, each an
 /// item of kind 7 for group 0 with whole notices, kind 13 after each take
 /// but the last, and the parts joined are the item a take with room
 /// gives. Red before the cut: the first take panicked.
@@ -2486,10 +2484,10 @@ fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
     rows
 }
 
-/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8, as built at
-/// H8): the journal row, each copy's group row by resource id and group,
-/// then each member link up by link, whole rows only, and on the tape as
-/// kind 16 with its buffer's size.
+/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8): the journal
+/// row, each copy's group row by resource id and group, then each member
+/// link up by link, whole rows only, and on the tape as kind 16 with its
+/// buffer's size.
 #[test]
 fn d36_call_4_reads_health_in_whole_rows() {
     let (mut t, _) = T::leader(dials());
@@ -2534,7 +2532,7 @@ fn d36_call_4_reads_health_in_whole_rows() {
     assert_eq!(t.out.line, u64::try_from(two).unwrap());
     assert_eq!(health_rows(&small[..two]), want[..2]);
     // A buffer that ends exactly at the second row's end holds both rows
-    // (H8's review, plant C: a row that fits exactly left out).
+    // (plant C: a row that fits exactly left out).
     let mut exact = vec![0u8; two];
     t.step(NodeIn::Line(LineCall::Health(&mut exact)));
     assert_eq!(t.out.line, u64::try_from(two).unwrap(), "a row that ends at the buffer's end fits");

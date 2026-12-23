@@ -1,5 +1,5 @@
 // One link: one connection from this client to one server, shared by every resource the two
-// share (`links.1`; client DESIGN 2.12 pick 15).
+// share (`links.1`; client DESIGN 2.1).
 //
 // Its first message is the client's HELLO (SHAPES 7.3): the client's project, protocol 1,
 // lowest 1, role 2, member id zero and 16 fresh nonce bytes (`links.2`'s client half). Each
@@ -58,7 +58,7 @@ export class Link {
 
   /**
    * `hello`: whether its first message is the client's HELLO. The line, a server life's own
-   * link to its Node, has none, since it is no socket (the server page's 2.10, as built at S5a).
+   * link to its Node, has none, since it is no socket (the server page's 2.10).
    */
   constructor(id: number, address: string, project: string, hello = true) {
     this.id = id

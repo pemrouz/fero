@@ -58,3 +58,11 @@ print_stderr = "deny"
 opt-level = 3
 debug = false
 overflow-checks = true
+
+# What ships (the addon a package carries) is built with link-time
+# optimisation across every crate (V5-73): `cargo build --profile ship -p
+# node`. Tests and tools keep the release profile, which builds a few
+# times faster after a change to the kernel.
+[profile.ship]
+inherits = "release"
+lto = "fat"

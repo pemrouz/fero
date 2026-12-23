@@ -1,12 +1,12 @@
-// A client endpoint of the full-stack world (server/DESIGN.md 2.1, as built at S4b, "A client
-// endpoint"): one product client, its step object (client/src/client.ts), with its app and, on
-// `base`'s client 1, the scripted frames. The world's events map one for one: an up is
-// `client.up(link)`, a down `client.down(link)`, a frame `client.deliver(link, bytes)`. A
-// delivery step takes the events; a client tick takes them first (a down filed outside phase 4),
-// then the client's tick, then the app's. After the step the drain goes out in its order: the
-// dials, the frames, the closes. A frame the client cannot read is a fault, and the seed is red.
-// Each frame on the client's own links, sent or handed, and each link's loss, also go to the
-// client's watch (`watch.ts`; client DESIGN 2.16 pick 7), a frame handed before the client reads it.
+// A client endpoint of the full-stack world (server/DESIGN.md 2.1, "A client endpoint"): one
+// product client, its step object (client/src/client.ts), with its app and, on `base`'s client 1,
+// the scripted frames. The world's events map one for one: an up is `client.up(link)`, a down
+// `client.down(link)`, a frame `client.deliver(link, bytes)`. A delivery step takes the events; a
+// client tick takes them first (a down filed outside phase 4), then the client's tick, then the
+// app's. After the step the drain goes out in its order: the dials, the frames, the closes. A frame
+// the client cannot read is a fault, and the seed is red. Each frame on the client's own links,
+// sent or handed, and each link's loss, also go to the client's watch (`watch.ts`; client DESIGN
+// 5.1), a frame handed before the client reads it.
 import { Client, SESSIONS } from '../client/src/client.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
@@ -18,29 +18,29 @@ import { SCRIPTED_LINK, Scripted } from './scripted.ts'
 import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, resourceId, rests } from './wasm.ts'
 
 /**
- * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 2.19 pick 10),
- * and, since the server's S5b, each server life's client's too (server DESIGN 2.12, pick 11).
+ * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
+ * each server life's client's too (server DESIGN 2.12).
  */
 export const SESSION_MS = 1_500
 
 /**
  * The world's client. A seed runs about 2 s of world time, under the default's renew span of 3.3 s, so a
- * shorter `session.ms` has each client renew its lease a few times a seed (client DESIGN 2.19 pick 10).
- * No option names it (V5-61, 2.19 pick 13): the span comes from this subclass.
+ * shorter `session.ms` has each client renew its lease a few times a seed (client DESIGN 5.1). No
+ * option names it (V5-61, 2.19 pick 13): the span comes from this subclass.
  */
 export class WorldClient extends Client {
   protected override sessionMs(): number { return SESSION_MS }
 }
 
 /**
- * The stop of the `lapse` configuration (server DESIGN 2.12, S5b's pick 12) and of a resting seed
- * (`rests`; its 2.5, "Seeds that rest"): client 0 takes no tick and no delivery for `session.ms`,
- * the world's election timeout of 10 ms and 200 ms more, so its lease lapses while it is stopped.
- * It stops at the first of its steps at or past a tick drawn in [20, 300), within the world's 400
- * ticks of chaos, at which a write of its app is open and no ask of its lease is: a register or
- * renew in flight would commit in the stop and move the lease's end past it. A client 0 whose
- * opens resolve only in the heal has made no write by then, so it writes on in the heal until its
- * stop begins. (Both found at S5b2's first run.)
+ * The stop of the `lapse` configuration (server DESIGN 2.12) and of a resting seed (`rests`; its
+ * 2.5, "Seeds that rest"): client 0 takes no tick and no delivery for `session.ms`, the world's
+ * election timeout of 10 ms and 200 ms more, so its lease lapses while it is stopped. It stops at
+ * the first of its steps at or past a tick drawn in [20, 300), within the world's 400 ticks of
+ * chaos, at which a write of its app is open and no ask of its lease is: a register or renew in
+ * flight would commit in the stop and move the lease's end past it. A client 0 whose opens resolve
+ * only in the heal has made no write by then, so it writes on in the heal until its stop begins.
+ * (Both found at S5b2's first run.)
  */
 export const STOP_MS = SESSION_MS + 10 + 200
 
@@ -120,9 +120,9 @@ export class Endpoint {
     }
     const servers = ADDRESSES.slice(0, cfg.servers)
     // The reads draw from a stream of their own, so the writes keep the draws they had.
-    // On `methods`, the calls draw from a third stream (S7a), so the writes and reads keep theirs.
+    // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
-    // On `churn`, its removes and second writes draw from a fourth (C9a's pick 2), so `base`'s keep theirs.
+    // On `churn`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
@@ -132,9 +132,9 @@ export class Endpoint {
   }
 
   /**
-   * On `churn`, the seed's `TakeAway` (the client page's 2.21, "`subscribe.11`'s case, drawn by
-   * design"), given to each app: client 0's hold of row `p3` is away while its store holds the row
-   * and its frames show the last `SUB` covering it sent away.
+   * On `churn`, the seed's `TakeAway` (the client page's 5.4), given to each app: client 0's hold
+   * of row `p3` is away while its store holds the row and its frames show the last `SUB` covering
+   * it sent away.
    */
   static takeAway(endpoints: readonly Endpoint[]): void {
     const e0 = endpoints[0]
@@ -225,7 +225,7 @@ export class Endpoint {
     // C9b's pick 2: each lease write's first step among the open attempts is when it was made; a
     // write made wakes the client, since its copy is to go.
     for (const a of this.client.open) {
-      // Its own lease row only (C9b's review): a write of another row is no renew.
+      // Its own lease row only: a write of another row is no renew.
       if (a.resource === SESSIONS && a.kind === 'write' && a.key.length === 1 && a.key[0] === leaseKey(a.name.stream)) this.watch.leaseMade(a.name.stream, a.number)
     }
     // C9c's pick 5: where each path call's copy is to go, as the client's routes name it now; the
@@ -242,7 +242,7 @@ export class Endpoint {
       this.watch.addresses.set(x.link, x.address)
       this.#sim.dial(this.at, x.link, x.address)
     }
-    // CL1 (client DESIGN 5.5; C9a): one frame a link a turn.
+    // CL1 (client DESIGN 5.5): one frame a link a turn.
     const links = new Set<number>()
     for (const x of d.frames) {
       if (links.has(x.link)) this.fault ??= `monitor: CL1: client ${this.at} link ${x.link}: two frames in one turn`

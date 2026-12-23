@@ -1,11 +1,11 @@
 //! Groups that share a fixed number of kernel threads, on real queues,
-//! sockets and dirs (spec/SHARED.md sections 5 and 7, rows R1 to R9).
+//! sockets and dirs (spec/SHELL.md 2.15).
 //!
-//! `every_row_of_a_thread_a_group_*` runs HT4's rows (`common/grows.rs`)
-//! with two resources beside `orders`, so each thread holds groups of
-//! several. The others open, close and open again resources whose groups
-//! cross on the threads, and `three_servers_*` runs three `bare`
-//! processes, each with a number of threads of its own.
+//! `every_row_of_a_thread_a_group_*` runs the rows of a thread a group
+//! (`common/grows.rs`) with two resources beside `orders`, so each thread
+//! holds groups of several. The others open, close and open again
+//! resources whose groups cross on the threads, and `three_servers_*` runs
+//! three `bare` processes, each with a number of threads of its own.
 //! `IO_GROUP_ROW=<name>` runs that one row of the first.
 
 mod common;
@@ -463,8 +463,7 @@ fn a_reopen_behind_writes_on_their_way_loses_none() {
 /// on a thread of its own. Both close and open again while the first one's
 /// other thread is held, so its restore waits for its pair and the second
 /// one's overtakes it at the reader: each restore still gets its own rows,
-/// and every write is there (spec/SHELL.md 2.15, "HT5 on shared threads:
-/// its review's fix, the picks", 1).
+/// and every write is there (spec/SHELL.md 2.15).
 #[test]
 fn a_restore_that_overtakes_another_of_its_thread_gives_each_its_own_rows() {
     let (dir, halts) = (Scratch::new(), Halts::default());
@@ -517,8 +516,8 @@ fn a_restore_that_overtakes_another_of_its_thread_gives_each_its_own_rows() {
 
 /// R7: a resource of over 1,000 pieces, each one row, opens beside a flood
 /// on each of its threads: the pieces and the asks take turns
-/// (spec/SHARED.md pick 28). Each flood is of one group, on one thread, so
-/// one thread's asks never wait in a client's window behind the other's.
+/// (spec/SHELL.md 2.15). Each flood is of one group, on one thread, so one
+/// thread's asks never wait in a client's window behind the other's.
 #[test]
 fn a_large_open_and_a_flood_beside_it_take_turns() {
     let (dir, halts) = (Scratch::new(), Halts::default());
@@ -721,7 +720,7 @@ fn metered(p: &mut Proc, threads: usize) -> [u64; 2] {
 }
 
 /// R6: `bare`'s switches, its seats, its meter and what it refuses; and
-/// shared threads when `FERO_BARE_THREADS` is unset (pick 32).
+/// shared threads when `FERO_BARE_THREADS` is unset.
 #[test]
 fn bare_shares_as_many_threads_as_it_is_told() {
     for (threads, cores, why) in

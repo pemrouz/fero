@@ -1,5 +1,5 @@
-//! Boot's read of the retired folders (spec/SHELL.md 2.5, "As built at
-//! H3"): `journal.3`, `.4`, `.5`, `.8`, `.16` and `.17`.
+//! Boot's read of the retired folders (spec/SHELL.md 2.5): `journal.3`,
+//! `.4`, `.5`, `.8`, `.16` and `.17`.
 //!
 //! In order: refuse what slice 1 cannot read (a `condemned-*` file, a file
 //! whose kind or version boot cannot read, a segment of another dir); list
@@ -10,11 +10,11 @@
 //! more than the last, never past its end (`.4`), the newest folder's last
 //! segment to where its chain stops (`.3`), where a look past the bad bytes
 //! tells a torn end, cut (`.5`), from a row that cannot be read with whole
-//! rows after it (SHELL 2.5, "H3's review fixes"); taint on a row that
-//! cannot be read (`.16`) or a group whose log does not chain after its
-//! cut rows (`.8`); flush each segment read through its read-only handle;
-//! and hand back the rows as tape kind 6's pieces, the next chain number
-//! and each group's offsets.
+//! rows after it (SHELL 2.5); taint on a row that cannot be read (`.16`)
+//! or a group whose log does not chain after its cut rows (`.8`); flush
+//! each segment read through its read-only handle; and hand back the rows
+//! as tape kind 6's pieces, the next chain number and each group's
+//! offsets.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -241,13 +241,13 @@ struct Read {
 /// The least row's bytes: a cut row's head and body (SHAPES 6.3, 6.5).
 const LEAST: u64 = ROW_HEAD as u64 + 16;
 
-/// The look past a bad row at chain `bad` (SHELL 2.5, "H3's review
-/// fixes"): the groups of the rows that read whole after it, in `rest`
-/// (its segment from the bad row's first byte) and in the folder's
-/// `later` segments, from their heads. A look only: no row it finds is
-/// read on. A row counts when its chain number is above `bad` and no
-/// higher than rows of the least size could reach in the bytes between; in
-/// a later segment, from its first chain number. None found: a torn end.
+/// The look past a bad row at chain `bad` (SHELL 2.5): the groups of the
+/// rows that read whole after it, in `rest` (its segment from the bad
+/// row's first byte) and in the folder's `later` segments, from their
+/// heads. A look only: no row it finds is read on. A row counts when its
+/// chain number is above `bad` and no higher than rows of the least size
+/// could reach in the bytes between; in a later segment, from its first
+/// chain number. None found: a torn end.
 fn rows_past(rest: &[u8], bad: u64, later: &[Found]) -> Vec<([u8; 16], u16)> {
     let mut groups = BTreeSet::new();
     look(rest, 1, (bad + 1, bad), &mut groups);
@@ -554,8 +554,8 @@ mod tests {
         assert!(rows_past(&cut_short, 10, &[]).is_empty(), "a row cut short does not read whole");
     }
 
-    /// The review's P17 (SHELL 2.5, "H3's review fixes"): rows whose bodies
-    /// fill a piece's cap exactly go in one piece.
+    /// The review's P17 (SHELL 2.5): rows whose bodies fill a piece's cap
+    /// exactly go in one piece.
     #[test]
     fn pieces_fill_to_their_cap() {
         // Bodies of 1,000 bytes: the entry's 17 and a batch of 983.

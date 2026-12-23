@@ -1,0 +1,99 @@
+// What a write or a call gives back: its handle, and the Ack a committed write ends with.
+//
+// The handle is a PromiseLike whose promise is made at the first `then`, so a refusal nobody
+// awaits makes no unhandled rejection.
+import { type AttemptName, FeroError, attemptText, refused } from './error.ts'
+
+/**
+ * The committed answer to a write (API 6's Ack). Its version is the version's text, `38S9`
+ * (SHAPES 3.2), as `if: { version }` takes it back. Its attempt is shown as its text (SHAPES 2).
+ * `value` is the number an op made (the answer's field 10; spec/SURFACE.md 5.6 pick 8), on an
+ * op's answer only. A repeat's answer, from the leader's kept answer, has none (5.6 pick 8, 7.3
+ * item 12).
+ */
+export class Ack {
+  readonly key: readonly string[]
+  readonly version?: string
+  readonly skipped?: true
+  readonly value?: unknown
+  readonly #name: AttemptName | null
+
+  constructor(key: readonly string[], version: string | undefined, skipped: boolean, name: AttemptName | null, result: { value: unknown } | null = null) {
+    this.key = key
+    if (version !== undefined) this.version = version
+    if (skipped) this.skipped = true
+    if (result !== null) this.value = result.value
+    this.#name = name
+  }
+
+  /** The attempt's text: the stream in hex, a dash, the call id (SHAPES 2). */
+  get attempt(): string | undefined {
+    return this.#name === null ? undefined : attemptText(this.#name)
+  }
+}
+
+/** A write's or a call's handle: a PromiseLike whose promise is made only when it is awaited (2.3 step 4). */
+export class Handle<T> implements PromiseLike<T> {
+  #state: 0 | 1 | 2 = 0
+  #value: unknown = undefined
+  #promise: Promise<T> | null = null
+  #ok: ((v: T) => void) | null = null
+  #err: ((e: unknown) => void) | null = null
+  readonly #resource: string
+
+  constructor(resource: string) { this.#resource = resource }
+
+  /** Ends the handle: once, with a value or an error. */
+  end(ok: boolean, value: unknown): void {
+    if (this.#state !== 0) return
+    this.#state = ok ? 1 : 2
+    this.#value = value
+    if (this.#promise !== null) {
+      if (ok) (this.#ok as (v: T) => void)(value as T)
+      else (this.#err as (e: unknown) => void)(value)
+    }
+  }
+
+  /** Whether it has ended. */
+  get settled(): boolean { return this.#state !== 0 }
+
+  /** Whether anyone has awaited it: its promise is made at the first `then` (2.15 pick 1). */
+  get awaited(): boolean { return this.#promise !== null }
+
+  #made(): Promise<T> {
+    if (this.#promise === null) {
+      if (this.#state === 1) this.#promise = Promise.resolve(this.#value as T)
+      else if (this.#state === 2) this.#promise = Promise.reject(this.#value)
+      else this.#promise = new Promise<T>((ok, err) => { this.#ok = ok; this.#err = err })
+    }
+    return this.#promise
+  }
+
+  then<A = T, B = never>(ok?: ((v: T) => A | PromiseLike<A>) | null, err?: ((e: unknown) => B | PromiseLike<B>) | null): Promise<A | B> {
+    return this.#made().then(ok, err)
+  }
+
+  catch<B = never>(err: (e: unknown) => B | PromiseLike<B>): Promise<T | B> {
+    return this.#made().catch(err)
+  }
+
+  /**
+   * Stage 1, not built in slice 1 (SHAPES 11.6; 2.11): a handle ended `bad-arg`. Like the write's
+   * own, its promise is made only when it is awaited, so a stage read and never awaited makes no
+   * unhandled rejection.
+   */
+  get received(): Handle<never> { return ended<never>(this.#resource, false, this.#stage('received')) }
+  /** Stage 2, not built in slice 1: a handle ended `bad-arg`, as `received`. */
+  get replicated(): Handle<never> { return ended<never>(this.#resource, false, this.#stage('replicated')) }
+
+  #stage(name: string): FeroError {
+    return refused('bad-arg', this.#resource, { detail: `w.${name}`, hint: `Await the write itself: w.${name} is not built yet.` })
+  }
+}
+
+/** A handle that has ended already. */
+export const ended = <T>(resource: string, ok: boolean, value: unknown): Handle<T> => {
+  const h = new Handle<T>(resource)
+  h.end(ok, value)
+  return h
+}

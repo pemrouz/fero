@@ -1,6 +1,5 @@
-//! `trace`: a real run's dirs made ready for the viewer (spec/SHELL.md
-//! 2.9, "TEST-08's viewer on real dirs"; 2.15, "As built at HT6: the
-//! picks", 1 to 4, 12 and 15).
+//! `trace`: a real run's dirs made ready for the viewer (spec/SHELL.md 2.9;
+//! 2.15).
 //!
 //! ```text
 //! cargo run --release -p io --example trace -- --out <folder> <dir>...
@@ -8,23 +7,22 @@
 //!
 //! Each dir is read as a trace (`io::tape::Trace`): a life is an epoch, on
 //! one kernel thread or several. Each thread's Node is made from its
-//! `node-<E>-<k>` and the members' names, as the replay of H7's tests makes
-//! it, and its tape is replayed once through `sim`'s loop, which gives its
-//! sent view and its side of the line's calls; a life's line view is then
-//! the hub run again over its threads'. A world life's views come from the
-//! same code, so `world/view.ts --real` reads these as it reads a world's.
+//! `node-<E>-<k>` and the members' names, as the tests' replay makes it,
+//! and its tape is replayed once through `sim`'s loop, which gives its sent
+//! view and its side of the line's calls; a life's line view is then the
+//! hub run again over its threads'. A world life's views come from the same
+//! code, so `world/view.ts --real` reads these as it reads a world's.
 //!
 //! It writes a folder a server, `s<k>`, `k` its place in `hosts`. In it,
 //! for thread `k` of the life of epoch `E`: `<E>-<k>.tape`, its tape files
 //! joined, and `<E>-<k>.sent`, or `<E>-<k>.gap`, why it has none: it does
 //! not replay the same or cannot be replayed. For the life: `<E>.threads`,
 //! how its groups sat on its threads (`one`, `group`, or `shared` and the
-//! most threads that share; pick 15); `<E>.lines`, its
-//! line view, or `<E>.gap`, why it has none; and `<E>.end`, when a hard
-//! kill lost a tape's end, where the line view ends and why. A tape that a
-//! kill left ahead of its journal, naming a row the journal has not, ends
-//! before that event: it is written so, and a line says it (SHELL 2.9, "A
-//! hard kill").
+//! most threads that share); `<E>.lines`, its line view, or `<E>.gap`, why
+//! it has none; and `<E>.end`, when a hard kill lost a tape's end, where
+//! the line view ends and why. A tape that a kill left ahead of its
+//! journal, naming a row the journal has not, ends before that event: it is
+//! written so, and a line says it (SHELL 2.9).
 //!
 //! Each `s<k>` is new or empty: files of an earlier run left in it would
 //! be read as this one's, a `.gap` or an `.end` among them, so a folder that

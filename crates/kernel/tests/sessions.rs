@@ -1,7 +1,7 @@
-//! N-sessions (server/DESIGN.md 2.12, S5b's pick 10): `#sessions`' leader
-//! half in Node, with no world, on a Node of a cluster of three that
-//! drives its own Raft (`Inside`), its peers' messages written by the
-//! harness of `tests/common/inside.rs`, as `tests/node.rs` does.
+//! N-sessions (server/DESIGN.md 2.12): `#sessions`' leader half in Node,
+//! with no world, on a Node of a cluster of three that drives its own Raft
+//! (`Inside`), its peers' messages written by the harness of
+//! `tests/common/inside.rs`, as `tests/node.rs` does.
 //!
 //! - A lease row's table entry comes from an applied update. No lapse
 //!   comes before the lease's end, nor before `election_ms` after a gain;
@@ -702,11 +702,11 @@ fn n16_writer_time_6_off_bites() {
     bites("writer-time.6", "a_lease_lapses_once_past_its_end_and_not_before");
 }
 
-/// `#sessions` closed and opened again in one life (spec/SHELL.md 7.5, as
-/// built at H8; server/DESIGN.md 7.2): the close keeps the lapse writer's
-/// numbers, so its next remove in a slot is numbered past its last, never
-/// again from 1, which the group's stream table, restored from the log,
-/// would answer as a repeat with no record.
+/// `#sessions` closed and opened again in one life
+/// (server/DESIGN.md 2.12): the close keeps the lapse writer's numbers, so
+/// its next remove in a slot is numbered past its last, never again from
+/// 1, which the group's stream table, restored from the log, would answer
+/// as a repeat with no record.
 #[test]
 fn a_close_of_sessions_keeps_the_writer_s_numbers() {
     let mut t = T::new(7);

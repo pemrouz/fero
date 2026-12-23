@@ -208,8 +208,8 @@ fn a_leave_waits_past_its_due_time_while_every_group_keeps_it() -> Result<(), St
 
 /// `clean-stop.3` and the clean-stop model's `CrashStop`: at `leave.ms` a
 /// leaver stops as a crash would once one group it holds cannot be
-/// carried, though another still could be (G10's review: as first built,
-/// one carried group kept it waiting).
+/// carried, though another still could be (as first built, one carried
+/// group kept it waiting).
 fn a_leave_stops_at_its_due_time_once_one_group_does_not_keep_it() -> Result<(), String> {
     let s = said(Kind::Leave, report(0, 0, 2, 1));
     same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
@@ -350,7 +350,7 @@ fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> 
 
 /// The clean-stop model's `Carry` counts the leaver among the group's
 /// voters only: `B` is out of `A`, `C` and `D` and hears `A` alone, one
-/// of three (G10's review: as first built, it counted itself as well).
+/// of three (as first built, it counted itself as well).
 fn a_leaver_counts_itself_only_where_it_is_a_voter() -> Result<(), String> {
     let three = [A, C, D];
     let w = W {
@@ -421,8 +421,7 @@ fn a_stopping_leader_hands_the_group_to_a_caught_up_voter() -> Result<(), String
 
 /// HEAL 2.7 and 2.8: a kept lead hint's record goes before a stopping
 /// leader's hand-over, as before the watchdog's hand-away, else it is lost
-/// with this leadership (G10's review: as first built, the hand-over went
-/// first).
+/// with this leadership (as first built, the hand-over went first).
 fn a_stopping_leader_sends_a_kept_hints_record_before_it_hands_over() -> Result<(), String> {
     let mut b = stopping(&W { lead_hint: Some(C), ..healthy() }, Kind::Drain);
     same("the first step", b.step(NOW), Got::Hint(C))?;
@@ -548,8 +547,8 @@ fn a_leave_waits_while_a_spare_can_take_its_place() -> Result<(), String> {
 /// counts only while it can be reached. `D`, placed in `B`'s stead and
 /// added as a learner, has gone down without a word (a server that left
 /// before a ping said so is one), so it cannot take `B`'s place and the
-/// yes comes (G10's review, found by the drawn world: as first built, the
-/// leave waited on `D` until `evict.after`).
+/// yes comes (found by the drawn world: as first built, the leave waited
+/// on `D` until `evict.after`).
 fn a_placed_spare_that_cannot_be_reached_holds_no_leave() -> Result<(), String> {
     let w = W {
         learners: vec![D],
@@ -617,8 +616,8 @@ fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
 /// A voter that says retiring leaves too, so it is not counted for the
 /// yes's majority: `B` and `C` of three both retire, and neither has a
 /// yes, which would leave `A` one voter of three once both went. Of five,
-/// `A`, `D` and `E` stay, a majority, and `B` has its yes (G10's review:
-/// as first built, `B` and then `C` each had one).
+/// `A`, `D` and `E` stay, a majority, and `B` has its yes (as first built,
+/// `B` and then `C` each had one).
 fn a_voter_that_says_retiring_is_not_counted_for_the_yes() -> Result<(), String> {
     let w = three_no_spare().says(C, RETIRING);
     let mut b = asked(&w, B, 0, dials(false));
@@ -794,8 +793,8 @@ fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String>
 /// HEAL 2.7: `D`, a retiring learner, asks first, and its yes waits (`B`
 /// retires too, `C` is dead: only `A` stays). Kept, its ask would hold
 /// the place for good; it gives way to `B`'s, a voter's, whose leave then
-/// has `C` removed past `leave.ms` (G10's review, found by the drawn world
-/// with two stoppers: as first built, `B`'s ask was passed over).
+/// has `C` removed past `leave.ms` (found by the drawn world with two
+/// stoppers: as first built, `B`'s ask was passed over).
 fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     let w = W {
         learners: vec![D],
@@ -815,7 +814,7 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
 /// The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver that came
 /// back as a new life says nothing, its leave no longer runs, and the ask
 /// it left is dropped, so no voter is removed and no yes is given for it
-/// (G10's review: as first built, `C` was removed for it).
+/// (as first built, `C` was removed for it).
 fn a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring() -> Result<(), String> {
     let mut b = asked(&healthy().answer(C, 12, Some(5_000)), B, LEAVE, dials(false));
     let got = b.step(NOW);

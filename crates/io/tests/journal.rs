@@ -1,5 +1,5 @@
-//! The journal table (spec/SHELL.md 5.3; 2.5, "As built at H3"): each row
-//! of `tests/common/jrows.rs`'s `JOURNAL_ROWS` with every rule on.
+//! The journal table (spec/SHELL.md 5.3; 2.5): each row of
+//! `tests/common/jrows.rs`'s `JOURNAL_ROWS` with every rule on.
 //! `tests/plants.rs` runs the same rows with each rule switched off in
 //! turn.
 
@@ -20,8 +20,7 @@ fn the_journal_table() {
     assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
 }
 
-/// The power-cut sweep, the journal table's heavy row (SHELL 2.5, "H3's
-/// review fixes").
+/// The power-cut sweep, the journal table's heavy row (SHELL 2.5).
 #[test]
 fn the_power_cut_sweep() {
     for (name, row) in common::jrows::HEAVY_ROWS {

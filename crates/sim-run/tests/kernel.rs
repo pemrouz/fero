@@ -81,9 +81,8 @@ fn a_sweep_on_the_kernels_path_says_so() {
 fn the_scripts_run_on_the_kernels_path_with_no_plant() {
     // The scripts run on the kernel's path, each with no plant: since step
     // B9 the kernel's plants run their scripts in `lead-plants`, one
-    // process a part. Since step B8 built the take, the listen and the
-    // reads, every script passes there, `read-between` and `listen-window`
-    // among them.
+    // process a part. Built the take, the listen and the reads, every
+    // script passes there, `read-between` and `listen-window` among them.
     let (code, out) = run(&["lead-scripts", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
     assert_eq!(code, Some(0), "{out}");
     let lines: Vec<&str> = out.lines().collect();
@@ -184,25 +183,24 @@ fn the_event_tables_are_green_and_a_rule_no_marker_holds_does_not_bite() {
 fn each_rule_step_b4_marks_bites_in_the_apply_tables() {
     // Step B4's markers (the kernel's design, 5.4 gate 10): each one
     // switched off turns the apply's three tables red, and leaves a new
-    // copy green, since a new copy applies nothing. Since step B7 the
-    // drop's table applies too, and the gain's reads a leader's log end
-    // through an apply; so `fold-all.1` turns 4 red, and `row-version.1`
-    // 5, with the gain's. `row-store.1` turns E4's, the gain's and the
-    // loss's red as well, since each applies a batch and reads the rows
-    // after: 6. Since step B8 the take's three tables apply and read the
-    // notices or the rows after, and each goes red with each of the three
-    // off: 7, 8 and 9. Step D1's five tables of calls stay green with each
-    // off: a take record writes no row. Of step D2's six tables of
-    // hand-ins, one goes red, with `row-store.1` off: it sets one row twice
-    // and reads the rows after, so that id turns 10 red. The other two ids
-    // are about field writes, and a table of hand-ins applies none. Step
-    // D3's four tables stay green with each off: none reads a row.
-    // Since `srchi-marks.6` was built, the table of a deriver's refusals
-    // reads a leader's rows after its apply too, so `row-store.1` turns it
-    // red as well. Since stage M's review the table of a deriver's bare
-    // marks applies a step of writes and a bare mark on the leader and a
-    // follower and reads the rows after, so each of the three turns it red
-    // too: 8, 9 and 12.
+    // copy green, since a new copy applies nothing. The drop's table
+    // applies too, and the gain's reads a leader's log end through an
+    // apply; so `fold-all.1` turns 4 red, and `row-version.1` 5, with the
+    // gain's. `row-store.1` turns E4's, the gain's and the loss's red as
+    // well, since each applies a batch and reads the rows after: 6. The
+    // take's three tables apply and read the notices or the rows after,
+    // and each goes red with each of the three off: 7, 8 and 9. Step D1's
+    // five tables of calls stay green with each off: a take record writes
+    // no row. Of step D2's six tables of hand-ins, one goes red, with
+    // `row-store.1` off: it sets one row twice and reads the rows after,
+    // so that id turns 10 red. The other two ids are about field writes,
+    // and a table of hand-ins applies none. Step D3's four tables stay
+    // green with each off: none reads a row. Since `srchi-marks.6` was
+    // built, the table of a deriver's refusals reads a leader's rows after
+    // its apply too, so `row-store.1` turns it red as well. Since stage
+    // M's review the table of a deriver's bare marks applies a step of
+    // writes and a bare mark on the leader and a follower and reads the
+    // rows after, so each of the three turns it red too: 8, 9 and 12.
     for id in ["fold-all.1", "row-version.1", "row-store.1"] {
         let (code, out) = run(&["kernel-events", "--off", id]);
         assert_eq!(code, Some(0), "{out}");
@@ -314,21 +312,20 @@ fn each_rule_step_b7_marks_bites_in_its_events_table() {
     // off, and the tables that go red: the loss's for its `unknown`
     // answers; the drop's, the gain's and the loss's for the log end each
     // builds again; the drop's for its rebuild. B6's `row-store.9` has a
-    // site in the loss since B7, and the gain's, the loss's and the cut's
-    // tables each apply an entry the copy did not judge in its term. The
-    // loss's and the cut's go red only through the site in the loss, so
-    // here is where that site's marker bites (the kernel's design, 4.1). A
-    // new copy stays green. Since step D1 a call's tables at a drop and at
-    // a loss go red with the first three too: each reads the answers of a
-    // write that waited beside the call, or the log end built again. Since
-    // step D2 so do a hand-in's tables at a drop and at a loss: each reads
-    // the `unknown` of a handed-in write, or the sequences a new call
-    // takes on the log end built again. Since step D3 so do its tables
-    // that end in a loss or hold a drop: two read the `unknown` of a write
-    // that waited at a loss, and the drop's reads the sequence a write
-    // takes on the log end built again. Since stage M's M3 the table of a
-    // deriver's records through a change of leader reads a loss's log end
-    // too.
+    // site in the loss, and the gain's, the loss's and the cut's tables
+    // each apply an entry the copy did not judge in its term. The loss's
+    // and the cut's go red only through the site in the loss, so here is
+    // where that site's marker bites (the kernel's design, 4.1). A new
+    // copy stays green. A call's tables at a drop and at a loss go red
+    // with the first three too: each reads the answers of a write that
+    // waited beside the call, or the log end built again. So do a
+    // hand-in's tables at a drop and at a loss: each reads the `unknown`
+    // of a handed-in write, or the sequences a new call takes on the log
+    // end built again. So do its tables that end in a loss or hold a drop:
+    // two read the `unknown` of a write that waited at a loss, and the
+    // drop's reads the sequence a write takes on the log end built again.
+    // Since stage M's M3 the table of a deriver's records through a change
+    // of leader reads a loss's log end too.
     let ids: [(&str, &[&str]); 4] = [
         (
             "writer-judging.3",
@@ -428,9 +425,9 @@ fn each_rule_step_d2_marks_bites_in_a_hand_ins_table() {
     // in its call's stream under its call's number, so it is a repeat,
     // in every table that hands a write in for a running call; a hand-in
     // whose call does not run is judged all the same, in every table with
-    // a late hand-in on a copy that leads. A new copy stays green. Since
-    // step D3 its table of the rule hands a write in too, and goes red
-    // with `stream-numbers.12` off.
+    // a late hand-in on a copy that leads. A new copy stays green. Its
+    // table of the rule hands a write in too, and goes red with
+    // `stream-numbers.12` off.
     let ids: [(&str, &[&str]); 3] = [
         ("writer-judging.9", &["hand (E3)"]),
         ("stream-numbers.12", &["retry (E2)", "hand (E3)", "hand-threw (E3)", "hand-drop (E5)", "hand-loss (E9)"]),
@@ -585,11 +582,11 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // kernel's source holds and this list does not, or the other way, is
     // red too. A new copy stays green. Node's ids, in its own files, reach
     // no group table: each is pinned as turning none red, and bites in a
-    // switched copy of `tests/node.rs`, `tests/tape.rs` or, since the
-    // server's S5b, `tests/sessions.rs` instead (the kernel's README, "Node,
-    // the tape and the links"). Since slice 1b's H4b the source has a folder,
-    // `src/consensus/`, walked too; its ids are Node's, and bite in a
-    // switched copy of `tests/raft_door.rs`.
+    // switched copy of `tests/node.rs`, `tests/tape.rs` or,
+    // `tests/sessions.rs` instead (the kernel's README, "Node, the tape
+    // and the links"). The source has a folder, `src/consensus/`, walked
+    // too; its ids are Node's, and bite in a switched copy of
+    // `tests/raft_door.rs`.
     let node_only: [&str; 22] = [
         "client-sessions.14",
         "cluster-version.1",
@@ -616,7 +613,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ];
     // Stage L's ids: no world of the simulator feeds a lapse, so each is
     // pinned as turning no table red, and bites in a switched copy of
-    // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L, pick 7).
+    // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L).
     let unfed: [&str; 2] = ["client-sessions.5", "client-sessions.9"];
     // The full API's ids (spec/SURFACE.md 7.2 item 14): no world of the
     // simulator draws an op, a field's guard, a batch, a merge or a room
@@ -641,15 +638,15 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "judged-writes.5",
         "field-records.2",
     ];
-    // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md 2.6,
-    // "Before H4c's switch"): no world of the simulator fills a batch near
-    // 1 MiB, so it is pinned as turning no table red, and bites in a
-    // switched copy of `tests/raft_door.rs` instead (rows D27 to D29).
+    // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
+    // 2.6): no world of the simulator fills a batch near 1 MiB, so it is
+    // pinned as turning no table red, and bites in a switched copy of
+    // `tests/raft_door.rs` instead (rows D27 to D29).
     let unfilled: [&str; 1] = ["links.4"];
-    // `journal.7`'s marker at Node's storage append (spec/SHELL.md 5.1, as
-    // built at H4c): no table of the simulator's drives Node's own Raft, so
-    // it is pinned as turning no table red, and bites in a switched copy
-    // of `tests/raft_door.rs` instead (row D26).
+    // `journal.7`'s marker at Node's storage append (spec/SHELL.md 5.1):
+    // no table of the simulator's drives Node's own Raft, so it is pinned
+    // as turning no table red, and bites in a switched copy of
+    // `tests/raft_door.rs` instead (row D26).
     let unstored: [&str; 1] = ["journal.7"];
     // Slice 2's kernel files, built beside step HT and not yet called by
     // Node (spec/HEAL.md 6): no world of the simulator reaches them, so

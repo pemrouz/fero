@@ -1,20 +1,19 @@
-//! The journal thread (spec/SHELL.md 2.3 and 2.5, "As built at H3"):
-//! `journal.1`, `.2`, `.6`, `.7` and `.12`.
+//! The journal thread (spec/SHELL.md 2.3 and 2.5): `journal.1`, `.2`,
+//! `.6`, `.7` and `.12`.
 //!
 //! One thread a process writes the journal, one stream (`.1`). It takes a
 //! [`Buffer`] a step, Node's rows and the step's "flush", on a queue it
 //! reads with `try_recv` and a park, and it gives on a queue of its own the
 //! durable mark, the last chain number a flush covers, or a [`Stop`].
 //!
-//! **Chain numbers** (spec/SHELL.md 2.15, as built at HT2, picks 2 and
-//! 3). A buffer names its kernel thread. Each Node numbers its own rows;
-//! the journal thread gives each row its chain number as it takes each
-//! buffer off its queue, in the order the buffers reached it (`.1`).
-//! Thread 0's rows carry their chain numbers already (the one Node under
-//! `one`; under `group` the front, which writes no row); any other
-//! thread's own numbers run from 1 each life. A mark goes back to each
-//! thread with rows the flush newly covers, as the own number of its last
-//! such row, with the stream's mark.
+//! **Chain numbers** (spec/SHELL.md 2.15). A buffer names its kernel
+//! thread. Each Node numbers its own rows; the journal thread gives each
+//! row its chain number as it takes each buffer off its queue, in the
+//! order the buffers reached it (`.1`). Thread 0's rows carry their chain
+//! numbers already (the one Node under `one`; under `group` the front,
+//! which writes no row); any other thread's own numbers run from 1 each
+//! life. A mark goes back to each thread with rows the flush newly covers,
+//! as the own number of its last such row, with the stream's mark.
 //!
 //! **A round.** The rows queued, up to the round's cap (one row at least),
 //! their chain numbers checked to follow on one by one, are turned into
@@ -59,7 +58,7 @@ use crate::port::{Bell, Gone, PortIn, PortOut, Taker, Weigh};
 use crate::segment::{self, Made, Maker};
 use crate::Refused;
 
-/// The journal's dials (SHELL 2.3, "As built at H3").
+/// The journal's dials (SHELL 2.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// A segment's size in bytes, made whole before use (`journal.18`).
@@ -112,8 +111,8 @@ impl Dials {
     }
 }
 
-/// The journal's queue in, in buffers (SHELL 2.2, "As built at H6"); what
-/// does not fit waits in the kernel thread's outbox.
+/// The journal's queue in, in buffers (SHELL 2.2); what does not fit waits
+/// in the kernel thread's outbox.
 pub const QUEUE: usize = 1024;
 
 /// What a step hands the journal: its kernel thread, Node's rows and its
@@ -124,7 +123,7 @@ pub struct Buffer {
     pub thread: u64,
     /// The rows, in the thread's own order, each numbered by the thread:
     /// thread 0's by their chain numbers, any other's from 1 each life
-    /// (spec/SHELL.md 2.15, as built at HT2, pick 2).
+    /// (spec/SHELL.md 2.15).
     pub rows: Vec<Row>,
     /// Whether the step asked for a flush. A buffer with no rows that
     /// asks for one flushes the rows handed before it.
@@ -151,8 +150,7 @@ pub enum Stop {
     Held(Refused),
 }
 
-/// A durable mark, as one thread takes it (spec/SHELL.md 2.15, as built at
-/// HT2, pick 3).
+/// A durable mark, as one thread takes it (spec/SHELL.md 2.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mark {
     /// The thread.
@@ -275,7 +273,7 @@ pub fn put(out: &mut Vec<u8>, row: &Row, offsets: &mut Offsets) {
 /// cut row before the entries that replace the tail it cuts). This is the
 /// journal's half of `.7`, a pass-through: Node puts the cut row first, at
 /// a storage append in the kernel's `consensus/mod.rs` (raft-door D26),
-/// where the rule's text is held (SHELL 2.5, "H3's review fixes").
+/// where the rule's text is held (SHELL 2.5).
 fn in_order(rows: Vec<Row>) -> Vec<Row> {
     rule!("journal.7", rows, off = cut_after_its_entries(rows))
 }
@@ -308,9 +306,9 @@ fn cut_after_its_entries(mut rows: Vec<Row>) -> Vec<Row> {
     rows
 }
 
-/// `.1`'s off form at its second site (spec/SHELL.md 2.15 item 7): the
-/// first two buffers taken together that hold rows of two threads, the
-/// later one put first, so its rows are given the lower chain numbers.
+/// `.1`'s off form at its second site (spec/SHELL.md 2.15): the first two
+/// buffers taken together that hold rows of two threads, the later one put
+/// first, so its rows are given the lower chain numbers.
 #[cfg_attr(not(feature = "switch"), allow(dead_code))]
 fn two_threads_swapped(mut taken: Vec<Buffer>) -> Vec<Buffer> {
     let full: Vec<usize> = (0..taken.len()).filter(|&k| !taken[k].rows.is_empty()).collect();
@@ -430,10 +428,10 @@ impl Journal {
         Ok(())
     }
 
-    /// The kernel thread's end of the journal's queue (SHELL 2.2, "As
-    /// built at H6"): a bounded queue of [`QUEUE`] buffers with an outbox
-    /// of `cap` bytes, the journal thread unparked after each send. Taken
-    /// once; [`Journal::send`] is gone after.
+    /// The kernel thread's end of the journal's queue (SHELL 2.2): a
+    /// bounded queue of [`QUEUE`] buffers with an outbox of `cap` bytes,
+    /// the journal thread unparked after each send. Taken once;
+    /// [`Journal::send`] is gone after.
     pub fn port(&mut self, cap: usize) -> Option<PortOut<Buffer>> {
         let tx = self.tx.take()?;
         self.spare = Some(tx.clone());
@@ -442,11 +440,11 @@ impl Journal {
     }
 
     /// Kernel thread `thread`'s ends under a thread a group (spec/SHELL.md
-    /// 2.15, as built at HT4, pick 13): its own port into the journal's
-    /// one queue, with an outbox of `cap` bytes, and its own queue of
-    /// marks, each mark and stop rung on `bell`. A mark goes to its
-    /// thread's queue, and a stop to every thread's. None before
-    /// [`Journal::port`] or once the journal stopped.
+    /// 2.15): its own port into the journal's one queue, with an outbox of
+    /// `cap` bytes, and its own queue of marks, each mark and stop rung on
+    /// `bell`. A mark goes to its thread's queue, and a stop to every
+    /// thread's. None before [`Journal::port`] or once the journal
+    /// stopped.
     pub fn join(&self, thread: u64, cap: usize, bell: Bell) -> Option<(PortOut<Buffer>, PortIn<Said>)> {
         let tx = self.spare.clone()?;
         let (stx, said) = mpsc::channel();
@@ -496,7 +494,7 @@ impl Journal {
     }
 
     /// Stops both threads, once every row given is written (spec/SHELL.md
-    /// 2.15, "The clean stop: the picks", 4).
+    /// 2.15).
     pub fn stop(mut self) {
         self.halt();
     }
@@ -708,10 +706,9 @@ impl Writer {
                 Err(TryRecvError::Disconnected) => break false,
             }
         };
-        // `.1`, its second site (spec/SHELL.md 2.15, as built at HT2): the
-        // chain given in the order the buffers came. Off, two threads'
-        // buffers taken together are given theirs swapped, the later one's
-        // rows first.
+        // `.1`, its second site (spec/SHELL.md 2.15): the chain given in
+        // the order the buffers came. Off, two threads' buffers taken
+        // together are given theirs swapped, the later one's rows first.
         let taken = rule!("journal.1", taken, off = two_threads_swapped(taken));
         for b in taken {
             self.queue_buffer(b);

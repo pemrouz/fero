@@ -1,14 +1,13 @@
-// TEST-08's test (spec/RECORDER.md 2.10, as built at R7): world/view.ts. On `base` seeds 1, 2
-// and 3, every write answered `done`, a client's or a server's own, is found once and in time
-// order: its input, its ask in one sealed batch, its record at one position on every copy and in
-// every DELTA, and its answer at that position; and every write the runner saw told done is one
-// the viewer checked. What the seeds must show is counted, so the test cannot pass by reading
-// nothing. The check's rows: each fault planted in what the viewer found
-// is red by its name, RP10's join by the ask number alone among them. Hop 9 on `derive` seed 1;
-// the lines, the page and the command. Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the
-// picks") each runs under `group`, the runner's own setting, a tape a kernel thread, and what must
-// hold under both under `one` beside it; and what a life's threads had between them, an ask of a
-// frame taken in part and a hand-off, each red by name when a side of it is taken away.
+// TEST-08's test (spec/RECORDER.md 2.10): world/view.ts. On `base` seeds 1, 2 and 3, every write
+// answered `done`, a client's or a server's own, is found once and in time order: its input, its
+// ask in one sealed batch, its record at one position on every copy and in every DELTA, and its
+// answer at that position; and every write the runner saw told done is one the viewer checked. What
+// the seeds must show is counted, so the test cannot pass by reading nothing. The check's rows:
+// each fault planted in what the viewer found is red by its name, RP10's join by the ask number
+// alone among them. Hop 9 on `derive` seed 1; the lines, the page and the command. Since HT6
+// (spec/SHELL.md 2.15) each runs under `group`, the runner's own setting, a tape a kernel thread,
+// and what must hold under both under `one` beside it; and what a life's threads had between them,
+// an ask of a frame taken in part and a hand-off, each red by name when a side of it is taken away.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -26,7 +25,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 
 const wasm = modulePath()
 const module = loadModule(wasm)
-/** TEST-08's seeds: the first three of gate 16, taken before any run (2.10, R7's picks). */
+/** TEST-08's seeds: the first three of gate 16, taken before any run (2.10). */
 const SEEDS = [1, 2, 3]
 
 /** A fresh folder of the system's temporary folder, removed after the test. */
@@ -46,7 +45,7 @@ const seedTrace = async (r: Runner, sim: Sim, config: 'base' | 'churn' | 'derive
   return { tr: new Trace(`${config}-${seed}`, worldSource(sim, `${config}-${seed}`, trace)), line, trace }
 }
 
-/** What the viewer finds by its keys (spec/SHELL.md 2.15, "As built at HT6: the picks", 12) is what a scan of the whole trace finds. */
+/** What the viewer finds by its keys (spec/SHELL.md 2.15) is what a scan of the whole trace finds. */
 const scanned = (tr: Trace): void => {
   const on = (a: At, b: At): boolean => a.s === b.s && a.l === b.l && a.k === b.k
   const paths = tr.writes().map((w) => follow(tr, w))
@@ -64,7 +63,7 @@ const scanned = (tr: Trace): void => {
   }
 }
 
-/** Under `group` a sub is on its group's thread alone, and what a sub is sent comes from there; and a server's own writes are numbered as it made them (picks 5 and 8). */
+/** Under `group` a sub is on its group's thread alone, and what a sub is sent comes from there; and a server's own writes are numbered as it made them. */
 const onOneThread = (tr: Trace): void => {
   const thread = new Map<string, number>()
   for (const subs of tr.subs.values()) {
@@ -98,8 +97,8 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
       // Every write the runner saw told done is one the viewer found and checked (changed in the
       // build, stricter: an own write forwarded to a server read before its own was missed).
       assert.equal(c.counts.done - c.counts.own, r.counts.tally.done - done0, `base seed ${seed}: client writes done`)
-      // The runner counts its apps' own writes; a life's lease writes, since the server's S5b, are
-      // own writes the viewer follows too, counted apart.
+      // The runner counts its apps' own writes; a life's lease writes, are own writes the viewer
+      // follows too, counted apart.
       assert.equal(c.counts.own - c.counts.lease, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
       for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
       scanned(tr)
@@ -108,7 +107,7 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   } finally {
     r.close()
   }
-  // What the seeds must show (R7's picks), each at 1 or more.
+  // What the seeds must show, each at 1 or more.
   assert.ok(sum.done - sum.own > 0, `client writes done: ${JSON.stringify(sum)}`)
   // A world's check never passes a write by a lost tape end (spec/DEBUGGER.md 4).
   assert.equal(sum.lost, 0)
@@ -123,8 +122,8 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   else assert.ok(sum.hands > 0 && sum.parts > 0, `hand-offs and frames taken in part: ${JSON.stringify(sum)}`)
 })
 
-// Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: no tape holds a Raft fact, so the
-// appended, commit and apply hops come from the replay's sent view, and the check holds the same.
+// Under `Inside` (spec/SHELL.md 5.1), on `disk`: no tape holds a Raft fact, so the appended, commit
+// and apply hops come from the replay's sent view, and the check holds the same.
 for (const threads of THREADS) test(`TEST-08 under Inside: every write answered done on disk seeds 1 to 3 is found once and in time order, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)
@@ -277,7 +276,7 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
   assert.equal(checkTrace(tr).red, null)
 })
 
-/** The sent view's records: each its kind and its bytes (spec/SHELL.md 2.15, "As built at HT6: the picks", 3). */
+/** The sent view's records: each its kind and its bytes (spec/SHELL.md 2.15). */
 const records = (v: Uint8Array): { kind: number, bytes: Uint8Array }[] => {
   const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
   // Where each record's length is, after its kind and input; none: 31 bytes.
@@ -376,7 +375,7 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
   const second = known[1] as Buffer
   assert.equal(known.filter((x) => x.equals(second)).length, 1, 'a hand-off with bytes of its own')
   red(with1(0, 1, 2, { tape: (evs) => bytes(evs.filter((ev) => ev.kind !== HAND || !second.equals(ev.body))) }), /^view base-1: a hand-off of form 1: server 0 life 1 thread 1 sent it to thread 2 at input \d+, which never took it and took a later one$/, 'a later hand-off passed over')
-  // Each form a thread alone sends (spec/SHELL.md 2.15 item 3) needs its sender.
+  // Each form a thread alone sends (spec/SHELL.md 2.15) needs its sender.
   for (const form of [1, 2, 5, 6, 8]) red(with1(0, 1, 1, { tape: (evs) => [...bytes(evs), Uint8Array.from([HAND, 22, form, 1, ...new Array<number>(20).fill(0)])] }), new RegExp(`^view base-1: a hand-off of form ${form}: server 0 life 1 thread 1 took it at input \\d+, and no thread sent it$`), `form ${form} that no thread sent`)
   // A lapse applied (form 7, its last byte 1) comes from a thread; one never applied (0) is `io`'s, and needs no sender.
   const lapse = (applied: number) => (evs: ReturnType<typeof events>): Uint8Array[] => [...bytes(evs), Uint8Array.from([HAND, 3, 7, 1, applied])]
@@ -472,10 +471,10 @@ test('a real run\'s folder says how its groups sat on their threads, or is refus
   }
 })
 
-// What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15, "As built at HT6: the
-// picks", 4; spec/DEBUGGER.md 4, rule 1): what the ends of the tapes that lost them can hold, and no
-// more. The runs are a seed's, read as a real run's, each tape ended as a clean stop ends it or cut:
-// seed 2, whose runs hold every case under both settings.
+// What a hard kill's lost tape ends excuse on a real run (spec/SHELL.md 2.15; spec/DEBUGGER.md 4,
+// rule 1): what the ends of the tapes that lost them can hold, and no more. The runs are a seed's,
+// read as a real run's, each tape ended as a clean stop ends it or cut: seed 2, whose runs hold
+// every case under both settings.
 for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tape ends excuse what they can hold alone: an ask, a hand-off and a seal, under ${threads}`, async (t) => {
   const r = runner(t, threads)
   const sim = new Sim(module)

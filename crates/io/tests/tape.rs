@@ -1,10 +1,10 @@
-//! The tape writer's table (spec/SHELL.md 2.9, "As built at H7"): each
-//! buffer written whole and in order behind each file's header, with the
-//! dir's member id; files named by their first event's number and rolled
-//! before a buffer at the roll size; the window over this life's files; no
-//! flush; a failed write that ends the tape while buffers still come back;
-//! a writer that stalls fills the outbox past its cap; a stop that writes
-//! every buffer given; and the buffers back, kept to the dial.
+//! The tape writer's table (spec/SHELL.md 2.9): each buffer written whole
+//! and in order behind each file's header, with the dir's member id; files
+//! named by their first event's number and rolled before a buffer at the
+//! roll size; the window over this life's files; no flush; a failed write
+//! that ends the tape while buffers still come back; a writer that stalls
+//! fills the outbox past its cap; a stop that writes every buffer given;
+//! and the buffers back, kept to the dial.
 
 mod common;
 
@@ -332,10 +332,9 @@ fn a_hole_between_two_tape_files_is_refused() {
     assert!(err.contains("begins at event"), "{err}");
 }
 
-/// A life past the window (SHELL 2.9, "H7's review fixes", pick 5): the
-/// window took its first files, so its tape begins past event 0. It reads,
-/// from its first kept event, as the tape's end, whole, and says where it
-/// begins; it is not refused.
+/// A life past the window (SHELL 2.9): the window took its first files, so
+/// its tape begins past event 0. It reads, from its first kept event, as
+/// the tape's end, whole, and says where it begins; it is not refused.
 #[test]
 fn a_life_past_the_window_reads_from_its_first_kept_event() {
     let (_m, o, all) = rolled(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
@@ -354,10 +353,10 @@ fn tick() -> usize {
     buffer(0, 1).len()
 }
 
-/// A quiet thread's buffer is handed by its age (spec/SHELL.md 2.15, "As
-/// built at HT6: the picks", 14): at a look `age_ns` after the last hand and
-/// not one nanosecond before, a hand by size counted from the look that
-/// sees it, ticks alone never, and an empty buffer never.
+/// A quiet thread's buffer is handed by its age (spec/SHELL.md 2.15): at a
+/// look `age_ns` after the last hand and not one nanosecond before, a hand
+/// by size counted from the look that sees it, ticks alone never, and an
+/// empty buffer never.
 #[test]
 fn a_quiet_buffer_is_handed_at_its_age() {
     let (_m, _d, o, w, mut end) = writer(Dials { hand: 4_096, age_ns: 1_000, ..Dials::SHELL });
@@ -460,11 +459,10 @@ fn a_buffer_is_handed_at_the_dial_exactly() {
     w.stop();
 }
 
-/// The window's removal skips a file that is gone (SHELL 2.9, "H7's review
-/// fixes", pick 7): the oldest file is removed behind the writer's back,
-/// and the next roll's removal of it finds nothing. The tape goes on, no
-/// failure is kept, and the window still holds. The old code ended the
-/// tape.
+/// The window's removal skips a file that is gone (SHELL 2.9): the oldest
+/// file is removed behind the writer's back, and the next roll's removal
+/// of it finds nothing. The tape goes on, no failure is kept, and the
+/// window still holds. The old code ended the tape.
 #[test]
 fn a_file_the_window_finds_gone_does_not_end_the_tape() {
     let (_m, _d, o, w, mut end) = writer(Dials { hand: 1, roll: 1_000, window: 3_500, ..Dials::SHELL });
@@ -491,8 +489,8 @@ fn a_file_the_window_finds_gone_does_not_end_the_tape() {
 }
 
 /// The kernel thread's end makes its spares when it is made, so the first
-/// swaps allocate nothing on the kernel thread (SHELL 2.9, "H7's review
-/// fixes", pick 7); a give takes one, and the writer hands the buffer back.
+/// swaps allocate nothing on the kernel thread (SHELL 2.9); a give takes
+/// one, and the writer hands the buffer back.
 #[test]
 fn a_new_end_holds_its_spares() {
     let (_m, d, _o, w, mut end) = writer(Dials { hand: 1, keep: 3, ..Dials::SHELL });

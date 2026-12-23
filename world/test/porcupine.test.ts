@@ -1,5 +1,5 @@
-// Porcupine's check (world/porcupine.ts, world/porcupine/main.go; client DESIGN 2.18, C9a's pick
-// 5) on hand-made histories of one row: green as made, and red on each mistake it exists for.
+// Porcupine's check (world/porcupine.ts, world/porcupine/main.go; client DESIGN 5.2) on hand-made
+// histories of one row: green as made, and red on each mistake it exists for.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -40,6 +40,6 @@ test('Porcupine: versions that go down, a cas told done off its version, a confl
   assert.equal(porcupine([op(1, 2, 5, null, 1), op(3, 4, 6, 1, 'conflict')], other), null)
   // A remove of a row there told the version it stood at.
   assert.match(porcupine([op(1, 2, 5, null, 1), op(3, 4, undefined, null, 1)], none) ?? '', /^illegal porcupine/)
-  // After a remove told unknown the row's version is above 1 whether or not it is there (C9a's review).
+  // After a remove told unknown the row's version is above 1 whether or not it is there.
   assert.match(porcupine([op(1, 2, 5, null, 1), op(3, 4, undefined, null, 'unknown'), op(5, 6, undefined, null, 1)], none) ?? '', /^illegal porcupine/)
 })

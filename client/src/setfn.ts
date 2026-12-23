@@ -14,7 +14,8 @@
 import { rule } from './rule.ts'
 import { type Parts, readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Handle, optsOf } from './write.ts'
+import { type Handle } from './handle.ts'
+import { optsOf } from './write.ts'
 import { isLens } from './lens.ts'
 
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */
@@ -61,7 +62,7 @@ export const setFnOpts = (resource: string, opts: unknown, field: boolean): Fero
   if (o.cond !== undefined) {
     return refused('bad-arg', resource, { detail: 'an if on set(fn)', hint: 'Leave if out: set(fn) makes its own guard from what it read.' })
   }
-  // Not built with set(fn) (spec/SURFACE.md 5.13, as built): each try writes with its guard alone.
+  // Not built with set(fn) (spec/SURFACE.md 5.13): each try writes with its guard alone.
   if (o.ttl !== undefined) {
     return refused('bad-arg', resource, { detail: 'a ttl on set(fn)', hint: 'Leave ttl out of set(fn): set the row with a value to give it a ttl.' })
   }

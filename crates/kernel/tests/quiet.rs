@@ -1,6 +1,6 @@
-//! Quiet groups' kernel half (spec/HEAL.md 2.9, step G11's kernel half),
-//! every row with every rule on. Its rows are in `quiets/rows.rs`, so that
-//! `quiet_plants.rs` can run them with one rule switched off.
+//! Quiet groups' kernel half (spec/HEAL.md 2.9), every row with every rule
+//! on. Its rows are in `quiets/rows.rs`, so that `quiet_plants.rs` can run
+//! them with one rule switched off.
 
 extern crate alloc;
 

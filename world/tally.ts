@@ -1,10 +1,9 @@
-// The slice's T4 tally (server/DESIGN.md 4.4; S8's picks 5 and 6): every switched id of 4.4's
-// first five rows, on its counting page, caught or not. An id's halves are its Rust half (a site
-// under crates/) and its TypeScript half (a site in client/ or server/), as rule-scan finds them;
-// an id is caught when every half is, and a half is caught by a named test or by a seed.
-//   A named test: a TypeScript half's line in a bite script reads red (server/test/bite.ts,
-//   server/test/derive-bite.ts, client/test/bite.ts); a Rust half's `*_off_bites` test in
-//   crates/kernel/tests passes, flow's `each_marker_bites` passes with the id in its list, or
+// The slice's T4 tally (server/DESIGN.md 4.4): every switched id of 4.4's first five rows, on its
+// counting page, caught or not. An id's halves are its Rust half (a site under crates/) and its
+// TypeScript half (a site in client/ or server/), as rule-scan finds them; an id is caught when
+// every half is, and a half is caught by a named test or by a seed.
+//   A named test: a TypeScript half's line of tools/bite.mjs reads red; a Rust half's
+//   `*_off_bites` test in crates/kernel/tests passes, flow's `each_marker_bites` passes with the id in its list, or
 //   `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's 33 by
@@ -50,9 +49,9 @@ const SLICE = { all: 136, bar: 116 }
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
 
 /**
- * Each id's configurations for a seed (S8's pick 5): this page's from 4.2, `leader` and `part`
- * read on those that exist; the deriver's from its 4.1, its `base` read as `derive`; the
- * recorder's on `base`. Else the client's `configsOf`, for an id its `SITES` has.
+ * Each id's configurations for a seed: this page's from 4.2, `leader` and `part` read on those
+ * that exist; the deriver's from its 4.1, its `base` read as `derive`; the recorder's on `base`.
+ * Else the client's `configsOf`, for an id its `SITES` has.
  */
 const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'route-forward.1': ['base'], 'route-forward.2': ['base', 'crash', 'methods'], 'route-forward.3': ['methods', 'crash'],
@@ -133,14 +132,10 @@ const main = async (argv: readonly string[]): Promise<number> => {
   })
   for (const p of pages) if (p.ids.length !== p.switched) process.stderr.write(`tally: ${p.page} has ${p.ids.length} switched ids, 4.4 counts ${p.switched}\n`)
 
-  // Named tests: the three TypeScript bites.
+  // Named tests: the TypeScript halves, by tools/bite.mjs.
   const tsRed = new Map<string, string>()
-  for (const script of ['server/test/bite.ts', 'server/test/derive-bite.ts', 'client/test/bite.ts']) {
-    const text = await cached(out, `bite-${script}`, () => exec(node, ['--experimental-strip-types', '--no-warnings', script]))
-    // A red line counts only where the id's own marker was reached: a bite prints "its marker
-    // was never reached" when some test failed with the switch doing nothing.
-    for (const m of text.matchAll(/^\s+(\S+)\s+red: (.*)$/gm)) if (!(m[2] as string).includes('never reached')) tsRed.set(m[1] as string, script)
-  }
+  const biteText = await cached(out, 'bite', () => exec(node, ['tools/bite.mjs']))
+  for (const m of biteText.matchAll(/^\s+(\S+)\s+red: /gm)) tsRed.set(m[1] as string, 'tools/bite.mjs')
   // The Rust bites: each `*_off_bites` test and the ids it names; then flow's list.
   const rsRed = new Map<string, string>()
   const kernelTests = ['node', 'sessions', 'tape', 'lapse']
@@ -230,7 +225,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     seedAll += bySeed
     lines.push(`page ${p.page}: ${caught} of ${p.switched} caught, bar ${p.bar}: ${caught >= p.bar ? 'met' : 'NOT met'}; ${bySeed} by seeds alone${missed.length === 0 ? '' : `; not caught: ${missed.join(', ')}`}`)
   }
-  // The client page's own reading (C9a's pick 3): its sites caught by a seed, bar 39 of 62.
+  // The client page's own reading: its sites caught by a seed, bar 39 of 62.
   const sites = SITES.filter((s) => s.side === 'both' ? seeded.has(`${s.id}:rust`) && seeded.has(`${s.id}:ts`) : seeded.has(`${s.id}:${s.side}`)).length
   lines.push(`client sites: ${sites} of 62 caught by a seed, bar 39: ${sites >= 39 ? 'met' : 'NOT met'}`)
   lines.push(`kernel lead-plants: ${t4Line}`)

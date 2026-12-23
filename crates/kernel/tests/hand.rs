@@ -1,5 +1,5 @@
 //! Hand-ins (DESIGN 2.4, 2.5, 2.7; the leader-path page's E3, E5, E6 and
-//! E9), as step D2 builds them, through the door:
+//! E9) through the door:
 //!
 //! - a handed-in write: judged by the judge's own code, logged in the slot
 //!   leader's stream, numbered by the slot's sequence with its floor that
@@ -121,7 +121,7 @@ struct W {
     /// An `equals` guard of this int, in place of the version guard
     /// (spec/SURFACE.md 5.11).
     equals: Option<i32>,
-    /// An add of the int (since slice 4's A2).
+    /// An add of the int.
     add: bool,
     /// When above 0, the value set is bytes of this length.
     size: usize,
@@ -1234,7 +1234,7 @@ fn a_loss_answers_unknown_for_each_handed_in_write_that_waits_then_for_each_call
 fn an_ask_from_outside_in_the_slot_leaders_stream_is_left_out_and_a_handed_in_write_still_passes() {
     // DESIGN 2.5, "An ask from outside in the own stream": only a
     // hand-in's write is judged in stream 0; the others are answered
-    // `forbidden` (21) since slice 1b's H6.
+    // `forbidden` (21).
     let left_out = |ask: u64, copy: u64| (1, ask, copy, FORBIDDEN, None, None);
     let mut t = T::new(2);
     let c = t.running("y");

@@ -461,11 +461,11 @@ impl Group {
             "kernel: a call with no row step is a root call, which no group's kernel takes (SHAPES 7.5 field 5)"
         );
         assert!(self.term.is_some(), "kernel: a call on a copy that leads in no term; Input::Gained comes first");
-        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
-        // switch"), before anything of the call is judged: its take record
-        // is its row steps. One that does not fit what is left of a batch
-        // that holds records waits for the seal, or is refused `retry`
-        // while the batch before waits for its place.
+        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6), before
+        // anything of the call is judged: its take record is its row
+        // steps. One that does not fit what is left of a batch that holds
+        // records waits for the seal, or is refused `retry` while the
+        // batch before waits for its place.
         let fit = self.fit(RECORD_MOST + len64(call.rows.bytes()));
         match fit {
             Fit::Full => {

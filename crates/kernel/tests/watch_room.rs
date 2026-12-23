@@ -1,8 +1,8 @@
-//! The watchdog takes no heap room (spec/HEAL.md 2.8; step G12's speed).
-//! The front records every line call and looks at each tick, and each
-//! kernel thread reads its verdict at every record it guards, so none of
-//! it may make a heap call; a stalled leader's step that hands its group
-//! away runs at each tick of every group it leads.
+//! The watchdog takes no heap room (spec/HEAL.md 2.8). The front records
+//! every line call and looks at each tick, and each kernel thread reads
+//! its verdict at every record it guards, so none of it may make a heap
+//! call; a stalled leader's step that hands its group away runs at each
+//! tick of every group it leads.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

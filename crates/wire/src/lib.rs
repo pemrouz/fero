@@ -1,79 +1,13 @@
 //! The bytes of SHAPES (`spec/SHAPES.md`), and nothing else.
 //!
-//! This crate writes and reads the byte forms the page fixes: numbers and
-//! text (SHAPES 1), a partition's slot (2), a version (3.1, 3.2), a cursor
-//! (3.3), a value (4), a change, a record and a batch (5.1 to 5.3) with its
-//! checksum, on the wire a frame (7.1, 7.2) and the link messages of
-//! slice 1a (7.3, 7.5, 7.6), the parts of an ask the judge reads among
-//! them, and a hand-in (10.2). It also holds the edit laws on value bytes:
-//! setting or removing a field inside a value.
+//! This crate writes and reads the byte forms the page fixes, and holds the
+//! edit laws on value bytes: a field set or removed inside a value.
+//! `README.md` says which file holds which form.
 //!
-//! It holds no state, makes no decision and knows no rule: the kernel decides
-//! and calls this crate for bytes. (Its own unit test build alone counts the
-//! bytes every reader steps over, for E3, `equals`' count: `num.rs`.) So the rule markers live in the kernel,
-//! and this crate needs no dependency at all.
-//!
-//! The forms come in the order of the kernel's design
-//! (`crates/kernel/DESIGN.md`, section 6, stage A). Built so far:
-//! - `num`: whole numbers, the strict reader and the one bridge to `usize`;
-//! - `text`: runs of bytes, and text;
-//! - `crc`: the checksum;
-//! - `version`: a version, as a position and as a number;
-//! - `slot`: a partition's slot, from its hash;
-//! - `value`: a value, written, read strictly, walked and compared;
-//! - `edit`: a field set or removed inside a value's bytes, by `data` 5's
-//!   laws;
-//! - `change`: a change, its key as two lists of steps, `at` and the value;
-//! - `record`: a record in the log, written in place into a batch's buffer
-//!   and read strictly, its marks and its unknown tail included;
-//! - `batch`: a batch, sealed in place under one checksum, and read
-//!   strictly from one Raft entry's bytes;
-//! - `ask`: the parts of an ask the judge reads, and one write's bytes,
-//!   its change, its guard and its mark; and the whole `ASK`, written and
-//!   read strictly;
-//! - `again`: the read that encodes again (`links.5`): an `ASK`'s body
-//!   in a form with one meaning that is not the legal one, written in its
-//!   legal form for the strict read;
-//! - `frame`: a frame on a link and the walk of its messages; a frame
-//!   sealed over parts that several frames share;
-//! - `cursor`: a cursor, and its run of slots that messages hold;
-//! - `link`: `HELLO` and `PING`;
-//! - `answer`: `ANSWER`, and the resource check's answer it may carry;
-//! - `flow`: `SUB`, `SNAP`, `DELTA` and `END`;
-//! - `raft`: the Raft verbs of slice 1 (SHAPES 7.4), `VOTE`, `VOTED`,
-//!   `APPEND`, `APPENDED` and `TIMEOUT-NOW`, every term and index held to
-//!   the bound the caller gives (`links.7`'s check, since slice 1b's H4a);
-//! - `tape`: the recorder's tape (SHAPES 10.4): the file's header, each
-//!   event kind, the strict reader that cuts a torn last event, and a
-//!   running FNV-1a for the effects digest (`spec/RECORDER.md`).
-//! - `file`: the file header every binary file starts with (SHAPES 6.2),
-//!   one writer and one reader for the tape and the journal;
-//! - `journal`: a journal segment and its rows (SHAPES 6.3 to 6.6), the
-//!   stand-in journal's bytes in slice 1a (`spec/RECORDER.md` 2.3);
-//! - `boot`: the boot record (SHAPES 6.2, file kind 1), which a dir's new
-//!   holder writes before it reads the folder it retired (slice 1b's H2);
-//! - `hand`: a hand-in (SHAPES 10.2), what one turn of an ask's app code
-//!   hands down: the group, the ask it answers, how the turn ended, and
-//!   its changes, each its number in the run and one write as an ask holds
-//!   it (the kernel's stage D);
-//! - `rows`: slice 2's journal rows (SHAPES 6.3, 6.7): a repair, an
-//!   install and a member change, and a reader of a row of any kind;
-//! - `raft_heal`: slice 2's Raft verbs (SHAPES 7.4), `SNAPSHOT`, `QUIET`,
-//!   `REPAIR`, `REPAIRED`, `TRANSFER` and `LEAVE`, with the group's
-//!   incarnation in their head, and the new bits of `APPENDED` and
-//!   `TIMEOUT-NOW`;
-//! - `link_heal`: slice 2's link verbs (SHAPES 7.3), the soft directory's
-//!   `ANNOUNCE`, `WITHDRAW`, `LOOKUP` and `LISTING`, and `HINT`;
-//! - `system`: slice 2's system records (SHAPES 8), one record read alone
-//!   and each body written, and the `ASK` of kind 6 that carries a group
-//!   record to the home group;
-//! - `snapshot`: a local snapshot's file (SHAPES 6.8, 9), its head
-//!   checked by its own checksum, its rows and L2's five tables in blocks;
-//! - `groupseg`: a group segment (SHAPES 6.9), a group's own rows with an
-//!   index by entry that their replay must give;
-//! - `ids`: the resource id file (SHAPES 6.10) and the store's id object
-//!   (SHAPES 6.12);
-//! - `marks`: a group copy's bad marks and its unsure mark (SHAPES 6.11).
+//! It holds no state, makes no decision and knows no rule: the kernel decides and calls this crate
+//! for bytes. So the rule markers live in the kernel, and this crate needs no dependency at all.
+//! (Its own unit test build alone counts the bytes every reader steps over, for `equals`:
+//! `num.rs`.)
 //!
 //! Every read is strict but `again`'s, which takes more forms and writes
 //! the legal one. None panics or reads past the end of its bytes: each
@@ -318,23 +252,23 @@ pub enum Refused {
     /// index past 2^64, whatever the bound. Like every name here it is no
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
-    /// An op's bytes (SHAPES 7.5 field 16, since slice 4's step A2) not in
-    /// their one form: a kind other than 1 to 6, a bounds byte of 0 or
-    /// with a bit other than 0 and 1, or an op on a change that is not an
-    /// update with no `at`; or a touch (kind 6) on a field path, with a
-    /// value other than `undefined`, or in a hand-in.
+    /// An op's bytes (SHAPES 7.5 field 16) not in their one form: a kind
+    /// other than 1 to 6, a bounds byte of 0 or with a bit other than 0 and
+    /// 1, or an op on a change that is not an update with no `at`; or a
+    /// touch (kind 6) on a field path, with a value other than `undefined`,
+    /// or in a hand-in.
     BadOp,
-    /// A room write (SHAPES 7.5 field 14 with more-flags bit 6, since
-    /// slice 4's merges' and rooms' step; spec/SURFACE.md 5.9) not in its
-    /// one form: a row key of more steps than one (one of none is
-    /// [`Refused::EmptyKey`], as any write's is), a field path,
-    /// `at` or an insert, an update whose value is not an object, a guard
-    /// other than none, or a room write in a batch; or a hand-in's change
-    /// that is a room write, since a handler's room write is an own ask.
+    /// A room write (SHAPES 7.5 field 14 with more-flags bit 6;
+    /// spec/SURFACE.md 5.9) not in its one form: a row key of more steps
+    /// than one (one of none is [`Refused::EmptyKey`], as any write's is),
+    /// a field path, `at` or an insert, an update whose value is not an
+    /// object, a guard other than none, or a room write in a batch; or a
+    /// hand-in's change that is a room write, since a handler's room write
+    /// is an own ask.
     BadRoom,
-    /// A write's ttl (SHAPES 7.5 field 20, since slice 4's A3;
-    /// spec/SURFACE.md 5.13 pick 8) not in its one form: 0, or 2^53 and
-    /// more, or a ttl on a remove, an insert or a change with `at`.
+    /// A write's ttl (SHAPES 7.5 field 20; spec/SURFACE.md 5.13 pick 8) not
+    /// in its one form: 0, or 2^53 and more, or a ttl on a remove, an
+    /// insert or a change with `at`.
     BadTtl,
     /// Slice 2's: a list the shape says rises strictly that does not, or
     /// a peer named in two lists that share no peer: a snapshot's voters

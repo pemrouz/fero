@@ -3,8 +3,8 @@
 // PK6 and PK8 (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
-// file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
-// as the working tree holds them) into a new folder of the system's
+// file, crates/kernel and the crates under it, and this folder, as the working tree
+// holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
 // with no plant, where `calls.mjs` must end `ok calls` and the bench is
 // judged on its checks alone (`judgeNoPlant` below): every frame's check
@@ -31,14 +31,14 @@
 // committed`. Each copy runs its own `calls.mjs` and `run.sh`, so a change
 // to either is tested.
 //
-// Since step B10's review three more plants sit in the frames of PK3, PK4
-// and PK6, one each, and each must be stopped by its own frame's check, by
-// that check's words, after the frame is made and before its check line or
-// any of its rounds: PK3's field write aimed at a field best does not
-// write, PK4's kernel follower applying nothing, and PK6's late batches
-// never applied. Since the check of B10's fix round a second sits in PK6's
-// frame: its lag taken away, so the late side commits at once. PK2's frame is PK1's code and check at fewer rows, and
-// PK5 is read in PK1's frame, so PK1's plants stand for them.
+// Three more plants sit in the frames of PK3, PK4 and PK6, one each, and
+// each must be stopped by its own frame's check, by that check's words,
+// after the frame is made and before its check line or any of its rounds:
+// PK3's field write aimed at a field best does not write, PK4's kernel
+// follower applying nothing, and PK6's late batches never applied. A second
+// sits in PK6's frame: its lag taken away, so the late side commits at
+// once. PK2's frame is PK1's code and check at fewer rows, and PK5 is read
+// in PK1's frame, so PK1's plants stand for them.
 //
 // Run it after a change to `calls.mjs`, to `run.sh`, to the bench's forms
 // or either place form, to a frame or its check, or to the toolchain. A plant whose text no longer
@@ -63,7 +63,8 @@ const FROM = [
   'crates/kernel',
   'crates/wire',
   'crates/rule',
-  'probes/p4-perf/best',
+  'crates/flow',
+  'crates/raft',
   'perf/kernel-vs-best',
 ];
 const BYTES = 'perf/kernel-vs-best/bytes/src/lib.rs';

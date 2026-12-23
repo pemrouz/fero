@@ -1,4 +1,4 @@
-//! Links and frames (server/DESIGN.md 2.11, as built at S3a).
+//! Links and frames (server/DESIGN.md 2.11).
 //!
 //! A link is a connection to one peer: a member of the cluster or a
 //! client. Node keeps one link a peer (`links.1`), takes the peer's `HELLO`
@@ -9,17 +9,16 @@
 //! (`links.5`). Every frame Node makes carries its protocol version
 //! (`cluster-version.1`).
 //!
-//! Since slice 1b's H6 a frame's parts come from the link thread that read
-//! it (`links.8`; spec/SHELL.md 2.2, "As built at H6"), lent for the step,
-//! and this file runs no frame read and no ask read of its own: a frame
-//! stepped with no parts (the world, a replay, the kernel's tests) is read
-//! into parts here by `wire::parts::read`, the link thread's own function,
-//! and then walked the same way.
+//! A frame's parts come from the link thread that read it (`links.8`;
+//! spec/SHELL.md 2.2), lent for the step, and this file runs no frame read
+//! and no ask read of its own: a frame stepped with no parts (the world, a
+//! replay, the kernel's tests) is read into parts here by
+//! `wire::parts::read`, the link thread's own function, and then walked
+//! the same way.
 //!
 //! A frame's asks, and the answers a member sends to relayed asks, are
 //! kept in the order they came, for the routing (`route.rs`) and the
-//! relays (`relay.rs`), and since S3f its `SUB`s and `END`s, for `flow`
-//! (`live.rs`).
+//! relays (`relay.rs`), and its `SUB`s and `END`s, for `flow` (`live.rs`).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -86,14 +85,13 @@ pub(crate) struct Links {
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
     /// Under `Inside`, this server's peer id and each member's, by its
-    /// member id: a member's Raft verbs are read then (since H4b).
+    /// member id: a member's Raft verbs are read then.
     ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
     /// The last frame's `PING`s from members: each member's id and its
-    /// clock (since H4b, for writer time).
+    /// clock (for writer time).
     pings: Vec<([u8; 16], u64)>,
     /// The marks of the strict reads of the last frame's members' batches,
-    /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6,
-    /// "Before H4c's switch").
+    /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6).
     marks: Vec<Option<wire::batch::Checked>>,
     /// Under `Threads::Group`, the places of the messages of the frame
     /// being stepped that this thread takes (tape kind 25); none for a
@@ -106,8 +104,7 @@ pub(crate) struct Links {
 
 impl Links {
     /// Under `Inside`: this server's peer id, and each member's by its
-    /// member id, which a member's Raft verbs name (spec/SHELL.md 2.6, as
-    /// built at H4b).
+    /// member id, which a member's Raft verbs name (spec/SHELL.md 2.6).
     pub(crate) fn inside(&mut self, me: u64, peers: BTreeMap<[u8; 16], u64>) {
         self.ids = Some((me, peers));
     }
@@ -129,7 +126,7 @@ impl Links {
         assert!(
             link & LOCAL == 0,
             "kernel: LinkUp for link {link}, past 2^31, is the caller's fault: Node names a local link with bit 31 \
-             (server/DESIGN.md 2.10, as built at S5a)"
+             (server/DESIGN.md 2.10)"
         );
         assert!(
             !self.up.contains_key(&link),
@@ -270,7 +267,7 @@ impl Links {
             ANSWER | SUB | END => self.keep(link, p.verb, p.flags, body),
             // A Raft verb (SHAPES 7.4), from a member under `Inside`, read
             // under `links.7`'s bound and naming the link's member and this
-            // server (spec/SHELL.md 2.6, as built at H4b).
+            // server (spec/SHELL.md 2.6).
             v if verbs::is_verb(v) => l.role == Role::Member && self.take_verb(link, l.member, p.verb, p.flags, body),
             // The read refused every other verb.
             _ => false,

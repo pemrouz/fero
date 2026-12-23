@@ -8,10 +8,8 @@
 //! in this order, so its hash differs from the model's path for the same
 //! rows; no gate compares the two.
 //!
-//! A view of state no step has built yet gives nothing; each later step
-//! that builds the state makes its view read it. A new group has no rows,
-//! and its tables and log end hold only each slot's sequence and writer
-//! time, all 0.
+//! A new group has no rows, and its tables and log end hold only each
+//! slot's sequence and writer time, all 0.
 //!
 //! Most views show the rows as applied now. The reads ([`Group::read`],
 //! [`Group::read_pass`], [`Group::key_at`], [`Group::count`]) show them as
@@ -115,7 +113,7 @@ impl Group {
     /// How many records the group has applied, outcome records among
     /// them: one less than the offset of the next record to apply (SHAPES
     /// 5.3 field 5). The meter's `records` under a thread a group
-    /// (spec/SHELL.md 2.15, as built at HT4, pick 15).
+    /// (spec/SHELL.md 2.15).
     #[must_use]
     pub fn records(&self) -> u64 {
         self.next - 1
@@ -128,8 +126,8 @@ impl Group {
     }
 
     /// How many calls taken since the last take are still running: the
-    /// next take hands each up (the server page's 2.9, as built at S7,
-    /// "In Node", item 4). Node reads it to know it holds an item.
+    /// next take hands each up (the server page's 2.9, "In Node", item 4).
+    /// Node reads it to know it holds an item.
     #[must_use]
     pub fn fresh_calls(&self) -> u32 {
         self.calls.fresh()
@@ -277,8 +275,7 @@ impl Group {
     /// its stream and its applied mark, in the order the streams were made.
     /// A mark still in the tail is never given (`srchi-marks.14`), and a
     /// stream is given only once a record of it has applied, so the marks
-    /// are the applied log's on any copy. Call 6's form at the WASM seam
-    /// comes with the server's step S6.
+    /// are the applied log's on any copy.
     pub fn marks(&self, h: u64, f: &mut dyn FnMut(u16, u64, u64)) {
         self.streams.marks_of(h, f);
     }
@@ -399,11 +396,10 @@ impl Group {
         }
     }
 
-    /// The ends of the row whose key's bytes are `key` (`writer-time.4`;
-    /// since slice 4's A3), applied and at the log end, each 0 for none: a
-    /// place's from the group's table of ends, a key in the overlay's log
-    /// end alone (it has no applied end). None for a key the index does not
-    /// hold.
+    /// The ends of the row whose key's bytes are `key` (`writer-time.4`),
+    /// applied and at the log end, each 0 for none: a place's from the
+    /// group's table of ends, a key in the overlay's log end alone (it has
+    /// no applied end). None for a key the index does not hold.
     #[must_use]
     pub fn ends(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
         let kw = KeyWords::pack(key);
