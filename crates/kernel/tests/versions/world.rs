@@ -131,7 +131,7 @@ fn run(seed: u64) -> Result<(), String> {
             // A raise of the resource version.
             1 => {
                 let v = home.version() + 1;
-                if v <= 3 && version::raise(v, &home, &tables.machines, &tables.codes) {
+                if v <= 3 && version::raise(v, &home, &tables.machines, &tables.codes).goes() {
                     for (k, c) in copies.iter().enumerate() {
                         if !c.build.speaks(v) {
                             return Err(format!("version {v} raised past copy {k}'s build"));

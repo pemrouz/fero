@@ -3,8 +3,8 @@
 
 use kernel::home::{Home, Own};
 use kernel::version::{
-    self, alter, check, fold_due, fold_raise, open, raise, take, Build, Differs, Gate, Held, Take, Unfit, READ_ONLY,
-    RETRY,
+    self, alter, check, fold_due, fold_raise, open, raise, take, Build, Differs, Gate, Held, Raise, Take, Unfit,
+    READ_ONLY, RETRY,
 };
 
 use super::{
@@ -20,6 +20,7 @@ pub const ROWS: &[(&str, Row)] = &[
         a_machine_speaks_only_what_its_hello_said_since_its_link_opened,
     ),
     ("a_raise_waits_for_every_copy_to_say_it_speaks_it", a_raise_waits_for_every_copy_to_say_it_speaks_it),
+    ("a_raise_names_the_copy_it_waits_on", a_raise_names_the_copy_it_waits_on),
     ("a_copy_that_is_down_holds_a_raise", a_copy_that_is_down_holds_a_raise),
     ("a_learner_holds_a_raise_too", a_learner_holds_a_raise_too),
     ("a_raise_is_never_at_or_below_the_tables_version", a_raise_is_never_at_or_below_the_tables_version),
@@ -106,7 +107,19 @@ fn a_machine_speaks_only_what_its_hello_said_since_its_link_opened() -> Result<(
 }
 
 fn raise_of(b: &Built, v: u8) -> bool {
-    raise(v, &b.home, &b.machines, &b.codes)
+    raise(v, &b.home, &b.machines, &b.codes).goes()
+}
+
+/// A raise that waits names the first copy that has not said it speaks
+/// the version, so health can name it; one at or below the version in
+/// force says so.
+fn a_raise_names_the_copy_it_waits_on() -> Result<(), String> {
+    let mut b = healthy().build();
+    all_say(&mut b, &[A, B], 2, &[(1, 1)]);
+    same("the answer", raise(2, &b.home, &b.machines, &b.codes), Raise::Waits(peer(C)))?;
+    all_say(&mut b, &[C], 2, &[(1, 1)]);
+    same("every copy speaks it", raise(2, &b.home, &b.machines, &b.codes), Raise::Goes)?;
+    same("version 0", raise(0, &b.home, &b.machines, &b.codes), Raise::Low)
 }
 
 /// `cluster-version.2`: `C` has not said it speaks 2.

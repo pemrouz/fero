@@ -9,7 +9,8 @@
 //!   ([`Gate::stands`]), and the fold version in force with whether this
 //!   build runs it ([`Gate::fold`], [`Gate::applies`]).
 //! - The raises and the take-up, each a check a group's leader asks before
-//!   it appends: [`raise`], [`fold_raise`], [`fold_due`], [`take`].
+//!   it appends: [`raise`] (its answer, [`Raise`], names the copy a raise
+//!   waits on), [`fold_raise`], [`fold_due`], [`take`].
 //! - The checks at a join and an open: [`joins`] (called by `heal.rs`'s
 //!   pick and add), [`check`], [`open`] and [`alter`].
 //! - The guards `home.rs` calls: [`raised`], a version never lowered, and
@@ -191,28 +192,51 @@ pub enum Take {
     Version(u8),
 }
 
+/// A raise's answer ([`raise`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Raise {
+    /// It may go.
+    Goes,
+    /// The version is not above the one in force (`cluster-version.5`).
+    Low,
+    /// This copy, by its peer id, the first one met, has not said it speaks
+    /// the version (`cluster-version.2`): health can name it.
+    Waits(u64),
+}
+
+impl Raise {
+    /// Whether the raise may go.
+    #[inline]
+    #[must_use]
+    pub fn goes(self) -> bool {
+        self == Raise::Goes
+    }
+}
+
 /// Whether the home group's leader may raise the resource version to `v`
-/// (`cluster-version.2`, `.5`).
+/// (`cluster-version.2`, `.5`), and if not, why.
 #[must_use]
 ///
 /// Every copy in every group's config, as the home table's records name
 /// them, voters and learners, must have said by a `HELLO` of the life it
 /// runs now that it speaks `v`: a copy that is down has said nothing
-/// (`Codes::down`), so it holds the raise (the format model's `now`).
-pub fn raise(v: u8, home: &Home, machines: &Machines, codes: &Codes) -> bool {
+/// (`Codes::down`), so it holds the raise (the format model's `now`). The
+/// first copy that has not is the answer, found by the walk the check
+/// makes anyway.
+pub fn raise(v: u8, home: &Home, machines: &Machines, codes: &Codes) -> Raise {
     // `cluster-version.5`: a version is never raised to or below the one
     // in force. Off, it may be.
     if !rule!("cluster-version.5", v > home.version(), off = true) {
-        return false;
+        return Raise::Low;
     }
+    let silent = home.groups().find_map(|(_, r)| {
+        r.voters.iter().chain(r.learners).copied().find(|&p| !machines.server(p).is_some_and(|n| codes.speaks(n, v)))
+    });
     // `cluster-version.2`: only once every copy speaks it. Off, at once.
-    rule!(
-        "cluster-version.2",
-        home.groups().all(|(_, r)| {
-            r.voters.iter().chain(r.learners).all(|&p| machines.server(p).is_some_and(|n| codes.speaks(n, v)))
-        }),
-        off = true
-    )
+    match rule!("cluster-version.2", silent, off = None) {
+        Some(p) => Raise::Waits(p),
+        None => Raise::Goes,
+    }
 }
 
 /// Whether a group's leader may raise its fold version to `pair`

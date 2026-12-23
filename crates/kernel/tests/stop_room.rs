@@ -108,6 +108,7 @@ fn the_stop_and_the_versions_name_no_heap_word() {
     copy::<kernel::version::Held>();
     copy::<kernel::version::Gate>();
     copy::<kernel::version::Take>();
+    copy::<kernel::version::Raise>();
     copy::<kernel::version::Differs>();
     let stop = source("stop.rs");
     none_in(
