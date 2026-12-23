@@ -688,7 +688,7 @@ It rests on Raft's read index (`raft-readindex.1` to `.3`): one round of heartbe
 
 "Not reached" is common just after a start, before a heartbeat names the leader. The caller asks again; the deriver takes it as a failed life, never as a reason to stop.
 
-With several kernel threads the line's hub numbers the point and each group's thread ends its own half. A half reached is told only once its applied changes have been gathered by a take, since a read answers as of the last gather (SHELL 2.15).
+With several kernel threads the line's hub numbers the point and each group's thread ends its own half. A half reached is told only once its group's window owes the next take nothing, since a read answers as of the last gather (SHELL 2.15): a window whose rows were all made and removed owes none (SURFACE 5.15).
 
 ## 3. Bytes
 
