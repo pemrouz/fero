@@ -87,11 +87,13 @@ test('the open waits for both hints\' answers, not the server\'s HELLO (open.2)'
 })
 
 test('a server\'s option on a client\'s open is refused config (open.1)', async () => {
-  for (const opts of [{ server: true }, { listen: ':0' }, { methods: {} }, { dir: '/tmp/x' }, { rows: {} }]) {
+  for (const opts of [{ server: true }, { listen: ':0' }, { methods: {} }, { dir: '/tmp/x' }, { rows: {} }, { copies: 3 }, { standbys: 0 }]) {
     const s = new Script()
     const p = open('orders', { hosts: ['a'], ...opts } as never, s.client)
     s.pump()
-    assert.equal(await codeOf(p), 'config', JSON.stringify(opts))
+    const e = await p.then(() => null, (x: unknown) => x)
+    assert.ok(e instanceof FeroError && e.code === 'config', JSON.stringify(opts))
+    assert.match(e.message, /a server's option on a client's open/, JSON.stringify(opts))
   }
 })
 

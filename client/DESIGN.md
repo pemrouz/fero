@@ -28,7 +28,8 @@ Words used throughout:
 **Files.**
 
 ```
-client/src/   index.ts (the open)  client.ts (the step object)  live.ts (drives one on Node's sockets)
+client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
+              client.ts (the step object)  live.ts (drives one on Node's sockets)
               world.ts (clock, ids, timers)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)

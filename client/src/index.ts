@@ -21,11 +21,9 @@ import { type OpenEvent, type Resource } from './opens.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, ended } from './handle.ts'
-import { depthOf } from './key.ts'
+import { depthOf, pathOf } from './key.ts'
+import { SERVER_KEYS, badName } from './opening.ts'
 import { pastCap } from './size.ts'
-
-/** A server's options: on a client's open, each is refused `config` (`open.1`'s half). */
-const SERVER_KEYS = new Set(['listen', 'dir', 'data', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape'])
 
 /** What a client's open takes in slice 1. */
 export interface OpenOptions { server?: false, hosts?: string | readonly string[] }
@@ -60,7 +58,7 @@ const noClient = (): Error => new Error('fero: no client runs in this process ye
 
 /** Whether the options name a server's option (`open.1`'s half). */
 const isServer = (o: Readonly<Record<string, unknown>>): boolean =>
-  Object.keys(o).some((k) => SERVER_KEYS.has(k) || (k === 'server' && o[k] !== false))
+  Object.keys(o).some((k) => SERVER_KEYS.includes(k) || (k === 'server' && o[k] !== false))
 
 /** The open's options, checked: its seeds, or a FeroError `config`. */
 const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
@@ -71,7 +69,7 @@ const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
     return refused('config', name, { detail: 'a server\'s option on a client\'s open', hint: 'Open a server where it serves; a client takes hosts and server: false.' })
   }
   for (const k of Object.keys(o)) {
-    if (k === 'hosts' || k === 'server' || SERVER_KEYS.has(k)) continue
+    if (k === 'hosts' || k === 'server' || SERVER_KEYS.includes(k)) continue
     const hint = k === 'rendezvous' ? 'Name the servers in hosts: the directory is not built yet.' : `Leave ${k} out: a client takes hosts and server: false.`
     return refused('config', name, { detail: `the option ${k}`, hint })
   }
@@ -87,9 +85,8 @@ const seedsOf = (name: string, opts: unknown): string[] | FeroError => {
 export const open = (name: string, opts?: OpenOptions, client?: Client): Promise<Opened> => {
   const c = client ?? current
   if (c === null) return Promise.reject(noClient())
-  if (typeof name !== 'string' || name === '' || name.startsWith('#')) {
-    return Promise.reject(refused('bad-name', String(name), { detail: 'a name that is empty or starts with #', hint: 'Name the resource: a name that starts with # is fero\'s own.' }))
-  }
+  const bad = badName(name)
+  if (bad !== null) return Promise.reject(bad)
   // A name whose hint could not fit one frame, or that has no UTF-8 form, could never be sent.
   if (pastCap(name, 2, 0)) {
     return Promise.reject(refused('bad-name', name.slice(0, 64), { detail: 'a name too long for a frame, or with no UTF-8 form', hint: 'Name the resource with a shorter name of whole UTF-8 letters.' }))
@@ -105,10 +102,6 @@ export const open = (name: string, opts?: OpenOptions, client?: Client): Promise
     })
   })
 }
-
-/** A path for the array forms: an array, else `bad-path`. */
-const pathOf = (name: string, path: unknown): readonly unknown[] | FeroError =>
-  Array.isArray(path) ? path : refused('bad-path', name, { detail: 'a path that is not an array', hint: 'Give the path as an array: f.set([k, \'field\'], v).' })
 
 /** A resource's handle on `c`. */
 const handleOf = (c: Client, res: Resource): Opened => {
