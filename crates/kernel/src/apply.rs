@@ -103,7 +103,7 @@ use wire::edit::{FieldPath, Step};
 use wire::num::ix;
 #[cfg(feature = "tally")]
 use wire::num::{len32, len64};
-use wire::record::{Body, Numbers, Outcome, Record};
+use wire::record::{Body, Numbers, Record};
 use wire::{Keys, Reader, Refused, Version};
 
 use crate::big::Big;
@@ -114,7 +114,6 @@ use crate::fold::{fold, fold_run, run_set, Buffers, Folded};
 use crate::group::Group;
 use crate::index::{Hole, Id, Index};
 use crate::input::{Entry, GroupOpts};
-use crate::judge::CONFLICT;
 use crate::lapse::ends;
 use crate::overlay::Overlay;
 use crate::place::KeyWords;
@@ -1051,14 +1050,7 @@ fn end_after(e: Entry<'_>, value: TailBytes) -> u64 {
 /// The answer kept for a tail row's record, as [`kept`] gives it for the
 /// same record read from bytes.
 fn kept_of(kind: Kind, number: u64, v: Version, before: Version, index: u64) -> Kept {
-    let (code, version, current, skipped) = match kind {
-        Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (0, Some(v), None, false),
-        // A room write's that made no record keeps its own version.
-        Kind::Nothing(room) => (0, Some(if room { v } else { before }), None, false),
-        Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
-        Kind::Call => (0, None, None, true),
-        Kind::Mark => (0, None, None, false),
-    };
+    let (code, version, current, skipped) = kind.told(v, before);
     Kept::new(number, code, skipped, version, current, index)
 }
 
@@ -1072,24 +1064,10 @@ pub(crate) fn parts<'a>(body: &Body<'a>) -> Option<(Steps<'a>, Numbers, Option<C
     }
 }
 
-/// The answer kept for a record applied from entry `index`: a change's own
-/// version `v`, as for a room write that made no record (outcome 4; spec/
-/// SURFACE.md 5.9, "The answers"); for a remove of nothing, the row's
-/// version `before` it; for a resend's refusal, its code, and for a
-/// `conflict` the version it named; for a call taken, `skipped`, since a
-/// call's answer is its run's; for a bare mark, done with no version,
-/// since it changes no row.
+/// The answer kept for the record `body`, read from entry `index`'s bytes,
+/// with its version `v` and its key's `before` it.
 pub(crate) fn kept(body: &Body<'_>, number: u64, v: Version, before: Version, index: u64) -> Kept {
-    let (code, version, current, skipped) = match *body {
-        Body::Outcome { outcome: Outcome::Nothing, .. } => (0, Some(before), None, false),
-        Body::Outcome { outcome: Outcome::CallTaken, .. } => (0, None, None, true),
-        Body::Mark { .. } => (0, None, None, false),
-        Body::Outcome { outcome: Outcome::Refusal(code), .. } => {
-            (code, None, (code == CONFLICT).then_some(before), false)
-        }
-        _ => (0, Some(v), None, false),
-    };
-    Kept::new(number, code, skipped, version, current, index)
+    kept_of(Kind::of(body), number, v, before, index)
 }
 
 #[cfg(test)]

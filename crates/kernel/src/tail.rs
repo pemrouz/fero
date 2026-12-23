@@ -42,8 +42,9 @@ use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 
 use rule::rule;
+use wire::code::DONE;
 use wire::num::{ix, ix64, len64};
-use wire::record::Numbers;
+use wire::record::{Body, Numbers, Outcome};
 use wire::Version;
 
 use crate::effect::{Answer, Effects, Reply};
@@ -102,6 +103,47 @@ pub(crate) enum Kind {
     /// A deriver's bare mark: no key, no place and no change, only its
     /// slot and numbers (`srchi-marks.12`).
     Mark,
+}
+
+impl Kind {
+    /// The kind of the record `body`, read from bytes, as far as its
+    /// answer goes: a change is an update, whatever it does.
+    #[inline]
+    pub(crate) fn of(body: &Body<'_>) -> Kind {
+        match *body {
+            Body::Outcome { outcome: Outcome::Nothing, .. } => Kind::Nothing(false),
+            Body::Outcome { outcome: Outcome::RoomNothing, .. } => Kind::Nothing(true),
+            Body::Outcome { outcome: Outcome::Refusal(code), .. } => Kind::Refusal(code),
+            Body::Outcome { outcome: Outcome::CallTaken, .. } => Kind::Call,
+            Body::Mark { .. } => Kind::Mark,
+            _ => Kind::Update(false),
+        }
+    }
+
+    /// What such a record tells its ask, at once or as its kept answer: a
+    /// code, a done one's version, the version a `conflict` met, and
+    /// whether it is `skipped`. `v` is the record's own version, and
+    /// `before` its key's just before it.
+    #[inline]
+    pub(crate) fn told(self, v: Version, before: Version) -> (u8, Option<Version>, Option<Version>, bool) {
+        match self {
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove => (DONE, Some(v), None, false),
+            // A room write's that made no record keeps its own version.
+            Kind::Nothing(room) => (DONE, Some(if room { v } else { before }), None, false),
+            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(before), false),
+            // A call's answer is its run's, so a repeat of it is told
+            // `skipped`.
+            Kind::Call => (DONE, None, None, true),
+            // Done, with no version: a bare mark changes no row.
+            Kind::Mark => (DONE, None, None, false),
+        }
+    }
+
+    /// The one version such a record names in its answer, 0 for none.
+    pub(crate) fn named(self, v: Version, before: Version) -> Version {
+        let (_, version, current, _) = self.told(v, before);
+        version.or(current).unwrap_or(Version::ZERO)
+    }
 }
 
 /// The most bytes a number takes as a value in its one legal form: a tag
@@ -230,15 +272,8 @@ impl Row {
 
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
-        let (code, version, current, skipped) = match self.kind {
-            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) => (0, Some(self.version), None, false),
-            Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
-            // A take record's row holds no reply, so no ask is answered
-            // from it; a repeat of its call is told `skipped`.
-            Kind::Call => (0, None, None, true),
-            // Done, with no version: a bare mark changes no row.
-            Kind::Mark => (0, None, None, false),
-        };
+        // The row keeps the one version its answer names.
+        let (code, version, current, skipped) = self.kind.told(self.version, self.version);
         Answer { reply, copy, code, version, current, skipped, server: None }
     }
 }

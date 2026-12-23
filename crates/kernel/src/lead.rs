@@ -63,7 +63,7 @@ use rule::rule;
 use wire::batch::HEAD;
 use wire::change::Type;
 use wire::num::len32;
-use wire::record::{Body, Outcome};
+use wire::record::Body;
 use wire::Version;
 
 use crate::apply::{check_head, kept, parts, version};
@@ -73,7 +73,6 @@ use crate::end::after;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
-use crate::judge::CONFLICT;
 use crate::lapse::ends;
 use crate::place::KeyWords;
 use crate::streams::Side;
@@ -352,8 +351,8 @@ impl Group {
                 let k = kept(&rec.body, numbers.number, v, before, e.index);
                 streams.note(sid, Side::End, numbers.floor, k, true);
             }
-            let (kind, answer, path, value) = match (change, &rec.body) {
-                (Some(ch), _) => {
+            let (kind, path, value) = match change {
+                Some(ch) => {
                     let remove = match ch.ty() {
                         Type::Update => false,
                         Type::Remove => true,
@@ -413,33 +412,25 @@ impl Group {
                     } else {
                         Kind::Update(holds)
                     };
-                    (kind, v, path, value)
+                    (kind, path, value)
                 }
-                (None, Body::Outcome { outcome: Outcome::Nothing, .. }) => {
-                    (Kind::Nothing(false), before, Bytes::default(), Bytes::default())
-                }
-                // A room write that made no record answers its own version
-                // (spec/SURFACE.md 5.9, "The answers").
-                (None, Body::Outcome { outcome: Outcome::RoomNothing, .. }) => {
-                    (Kind::Nothing(true), v, Bytes::default(), Bytes::default())
-                }
-                (None, Body::Outcome { outcome: Outcome::Refusal(code), .. }) => {
-                    let current = if *code == CONFLICT { before } else { Version::ZERO };
-                    (Kind::Refusal(*code), current, Bytes::default(), Bytes::default())
-                }
-                // A take record names no place: its key is a call's path,
-                // and it changes no row. Its fold makes no running call:
-                // that call ran under the leader that took it.
-                (None, _) => {
-                    spot = Spot::None;
-                    (Kind::Call, Version::ZERO, Bytes::default(), Bytes::default())
+                None => {
+                    let kind = Kind::of(&rec.body);
+                    // A take record names no place: its key is a call's
+                    // path, and it changes no row. Its fold makes no
+                    // running call: that call ran under the leader that
+                    // took it.
+                    if kind == Kind::Call {
+                        spot = Spot::None;
+                    }
+                    (kind, Bytes::default(), Bytes::default())
                 }
             };
             if let Spot::Overlay(o) = spot {
                 overlay.hold(o);
             }
             let row = Row::new(rec.seq, &numbers, sid, slot, kind);
-            tail.push_silent(Row { spot, path, value, version: answer, ..row });
+            tail.push_silent(Row { spot, path, value, version: kind.named(v, before), ..row });
             rows += 1;
         }
         tail.fold_batch(e.index, e.term, rows, head.time, mine);
