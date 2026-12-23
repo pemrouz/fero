@@ -12,14 +12,12 @@ import { fileURLToPath } from 'node:url'
 /** The repo's root. */
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-/**
- * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
- * `two`, 5 `methods`, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the client's C9c,
- * 10 `still`). `lapse` and `text-key`, have none of their own: each runs `base`'s world
- * (`rustIndex`).
- */
-export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key'] as const
+/** The configurations. `lapse` and `text-key` have no world of their own: each runs `base`'s (`rustIndex`). */
+export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe'] as const
 export type ConfigName = typeof CONFIGS[number]
+
+/** The module's worlds, by their index: crates/sim's `FullConfig::ALL`. */
+const WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe']
 
 /** One seed in this many rests (server/DESIGN.md 2.5). */
 const REST_EVERY = 4n
@@ -43,7 +41,7 @@ export type Pause = 'behind' | 'cut' | 'cut-one'
  * (2.9) is `base`'s world with no scripted frames, where the TypeScript clients call the methods
  * each server life gives `totals`.
  */
-export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean }> = {
+export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean, names?: number }> = {
   // `points` (server/DESIGN.md 2.13): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
@@ -75,13 +73,24 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // The server's S6 (server/DESIGN.md 2.8): `base`'s world, whose server lives, with the TypeScript
   // clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
+  // spec/HEAL.md 5.1: `base`'s world with no scripted frames, on machines that change. `servers` counts
+  // machines; `names`, when fewer, the members they run under (crates/sim/src/full_machines.rs).
+  grow: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
+  heal: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
+  wipe: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], names: 3 },
 }
 
-/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (the recorder's R6). */
-export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still')
+/** How many members a configuration's machines run under: each Node's voters. */
+export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? CONFIG[config].servers
+
+/** The configurations later steps make green (spec/HEAL.md 5.1): out of a bare run and the sweep until then. */
+export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe']
+
+/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (the recorder's R6), and those `OWED`. */
+export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still' && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
-export const rustIndex = (config: ConfigName): number => CONFIGS.indexOf(CONFIG[config].world ?? config)
+export const rustIndex = (config: ConfigName): number => WORLDS.indexOf(CONFIG[config].world ?? config)
 
 /** One group's cut of a log: its number, its cut index, each slot's last sequence up to it. */
 export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }
@@ -100,8 +109,8 @@ export const TRAP_THREADS = 16
 /** The forms of a hand-off between kernel threads (SHAPES 10.4, kind 23): 1 to this. */
 export const HAND_FORMS = 12
 
-/** The servers' addresses, by server number. */
-export const ADDRESSES = ['s0', 's1', 's2'] as const
+/** The addresses machines run under, by name (crates/sim's `ADDRESSES`). */
+export const ADDRESSES = ['s0', 's1', 's2', 's3'] as const
 
 /** The partitions a resource's rows are on, by name: the Rust driver's six. */
 export const PARTS = ['p0', 'p1', 'p2', 'p3', 'p4', 'p5'] as const
@@ -164,6 +173,8 @@ interface Exports {
   full_settled(): number
   full_open_asks(): number
   full_finish(): number
+  full_voters(): number
+  full_gone(server: number): number
   full_hash_lo(): number
   full_hash_hi(): number
   full_count(which: number): number
@@ -318,6 +329,10 @@ export class Sim {
   /** The asks Node has taken and not yet answered. */
   openAsks(): number { return this.x.full_open_asks() >>> 0 }
   finish(): number { return this.x.full_finish() >>> 0 }
+  /** `voters` (2), a seed's last check (spec/HEAL.md 5.1): its red text, or null. */
+  voters(): string | null { return this.x.full_voters() === 0 ? null : new TextDecoder().decode(this.output()) }
+  /** Whether a machine is killed for good. */
+  gone(server: number): boolean { return this.x.full_gone(server) === 1 }
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
   /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
