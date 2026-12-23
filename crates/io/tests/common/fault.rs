@@ -41,39 +41,9 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
+pub use ::io::disk::Op;
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
 use nix::errno::Errno;
-
-/// Each call the seam has.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Op {
-    CreateNew,
-    OpenRead,
-    OpenWrite,
-    ReadAt,
-    ReadAll,
-    WriteAllAt,
-    WriteAt,
-    SyncData,
-    SyncAll,
-    Reserve,
-    Cut,
-    Size,
-    SizeOf,
-    Modified,
-    SetModified,
-    HardLink,
-    Rename,
-    RemoveFile,
-    CreateDir,
-    SyncDir,
-    List,
-    ReadSmall,
-    ReadLink,
-    Hold,
-    FileId,
-    FileIdOf,
-}
 
 /// One call, as the log keeps it: the call and its (first) path.
 #[derive(Clone, Debug, PartialEq, Eq)]

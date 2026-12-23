@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::{Disk, FileId, Handle, RealDisk};
+use ::io::disk::{Disk, Hooked, Op, RealDisk};
 use ::io::kthread::Call;
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
@@ -198,19 +198,18 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
         let dir = Scratch::new();
         let hosts = ports(1);
         let halts: Halts = Arc::default();
-        let disk = Arc::new(SlowReads::default());
-        let as_disk: Arc<dyn Disk> = Arc::clone(&disk) as Arc<dyn Disk>;
-        let s = led(Opts { threads, ..opts(&dir, &hosts, as_disk, &halts) });
+        let slow = Arc::new(Slow::default());
+        let s = led(Opts { threads, ..opts(&dir, &hosts, slow.disk(), &halts) });
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
         c.write_all(&hello()).unwrap();
-        disk.held.store(true, Ordering::Release);
+        slow.held.store(true, Ordering::Release);
         let all: Vec<u8> = (1..=3_000).flat_map(write_frame).collect();
         c.write_all(&all).unwrap();
         let asks = |s: &Server| s.views().iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
         assert!(turn_until(&s, 10_000, |s| asks(s) > 3_000), "{threads:?}: {} inputs stepped", asks(&s));
         let stopper = thread::spawn(move || s.stop());
         thread::sleep(Duration::from_millis(300));
-        disk.held.store(false, Ordering::Release);
+        slow.held.store(false, Ordering::Release);
         assert!(stopper.join().unwrap(), "{threads:?}: stops cleanly");
         assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
         let trace = Trace::read(&RealDisk, dir.path()).unwrap();
@@ -238,13 +237,13 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
         let dir = Scratch::new();
         let hosts = ports(1);
         let halts: Halts = Arc::default();
-        let disk = Arc::new(SlowReads::default());
-        let mut o = Opts { threads, ..opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts) };
+        let slow = Arc::new(Slow::default());
+        let mut o = Opts { threads, ..opts(&dir, &hosts, slow.disk(), &halts) };
         o.run.outbox = 4 << 10;
         let s = led(o);
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
         c.write_all(&hello()).unwrap();
-        disk.held.store(true, Ordering::Release);
+        slow.held.store(true, Ordering::Release);
         let mut all = Vec::new();
         for n in 1..=FRAMES {
             let mut m = Vec::new();
@@ -257,7 +256,7 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
         assert!(turn_until(&s, 10_000, |s| paused(s) == 2), "{threads:?}: {} threads paused, not 2", paused(&s));
         let stopper = thread::spawn(move || s.stop());
         thread::sleep(Duration::from_millis(300));
-        disk.held.store(false, Ordering::Release);
+        slow.held.store(false, Ordering::Release);
         assert!(stopper.join().unwrap(), "{threads:?}: stops cleanly");
         assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
         let took: Vec<(u64, u64)> =
@@ -280,12 +279,12 @@ fn a_halt_in_the_last_pass_waits_for_no_thread_that_ended() {
     let dir = Scratch::new();
     let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let disk = Arc::new(SlowReads::default());
-    let s = led(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts));
+    let slow = Arc::new(Slow::default());
+    let s = led(opts(&dir, &hosts, slow.disk(), &halts));
     let views = s.views();
     let held = Arc::clone(&views[1].stats);
     grows::held_through(&held).unwrap();
-    disk.held.store(true, Ordering::Release);
+    slow.held.store(true, Ordering::Release);
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
     c.write_all(&hello()).unwrap();
     for n in 1..=9 {
@@ -302,8 +301,8 @@ fn a_halt_in_the_last_pass_waits_for_no_thread_that_ended() {
         thread::sleep(Duration::from_millis(1));
     }
     assert!(ended(0) && ended(2), "the other threads never ended");
-    disk.fails.store(true, Ordering::Release);
-    disk.held.store(false, Ordering::Release);
+    slow.fails.store(true, Ordering::Release);
+    slow.held.store(false, Ordering::Release);
     thread::sleep(Duration::from_millis(200));
     held.gap.store(0, Ordering::Release);
     let _ = stopper.join().unwrap();
@@ -313,113 +312,44 @@ fn a_halt_in_the_last_pass_waits_for_no_thread_that_ended() {
     assert!(took < Duration::from_secs(5), "the stop took {took:?}");
 }
 
-/// The real disk, with each read of a journal segment made `ms` long once
-/// `on` is set, a restore that takes its time; and with each write of rows
-/// (the journal thread alone calls `write_at`) waiting while `held` is set,
-/// and failing once `fails` is.
+/// What a disk is slow at: each read of a journal segment takes `ms` once
+/// `on` is set, a restore that takes its time; and each write of rows (the
+/// journal thread alone calls `write_at`) waits while `held` is set, and
+/// fails once `fails` is.
 #[derive(Debug, Default)]
-struct SlowReads {
+struct Slow {
     ms: u64,
     on: AtomicBool,
     held: AtomicBool,
     fails: AtomicBool,
 }
 
-impl SlowReads {
-    fn slow(&self, path: &Path) {
-        let segment = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal-"));
-        if segment && self.on.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(self.ms));
-        }
+impl Slow {
+    /// The real disk, slow at these.
+    fn disk(self: &Arc<Slow>) -> Arc<dyn Disk> {
+        let slow = Arc::clone(self);
+        Arc::new(Hooked(move |op, path: &Path| slow.before(op, path)))
     }
-}
 
-impl Disk for SlowReads {
-    fn create_new(&self, path: &Path) -> stdio::Result<Handle> {
-        RealDisk.create_new(path)
-    }
-    fn open_read(&self, path: &Path) -> stdio::Result<Handle> {
-        RealDisk.open_read(path)
-    }
-    fn open_write(&self, path: &Path) -> stdio::Result<Handle> {
-        RealDisk.open_write(path)
-    }
-    fn read_at(&self, h: &Handle, at: u64, buf: &mut [u8]) -> stdio::Result<usize> {
-        self.slow(h.path());
-        RealDisk.read_at(h, at, buf)
-    }
-    fn read_all(&self, h: &Handle) -> stdio::Result<Vec<u8>> {
-        self.slow(h.path());
-        RealDisk.read_all(h)
-    }
-    fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> stdio::Result<()> {
-        RealDisk.write_all_at(h, at, bytes)
-    }
-    fn write_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> stdio::Result<usize> {
-        while self.held.load(Ordering::Acquire) {
-            thread::sleep(Duration::from_millis(1));
+    fn before(&self, op: Op, path: &Path) -> stdio::Result<()> {
+        match op {
+            Op::ReadAt | Op::ReadAll => {
+                let segment = path.file_name().is_some_and(|n| n.to_string_lossy().starts_with("journal-"));
+                if segment && self.on.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(self.ms));
+                }
+            }
+            Op::WriteAt => {
+                while self.held.load(Ordering::Acquire) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                if self.fails.load(Ordering::Acquire) {
+                    return Err(stdio::Error::other("a planted failure"));
+                }
+            }
+            _ => {}
         }
-        if self.fails.load(Ordering::Acquire) {
-            return Err(stdio::Error::other("a planted failure"));
-        }
-        RealDisk.write_at(h, at, bytes)
-    }
-    fn sync_data(&self, h: &Handle) -> stdio::Result<()> {
-        RealDisk.sync_data(h)
-    }
-    fn sync_all(&self, h: &Handle) -> stdio::Result<()> {
-        RealDisk.sync_all(h)
-    }
-    fn reserve(&self, h: &Handle, len: u64) -> stdio::Result<()> {
-        RealDisk.reserve(h, len)
-    }
-    fn cut(&self, h: &Handle, len: u64) -> stdio::Result<()> {
-        RealDisk.cut(h, len)
-    }
-    fn size(&self, h: &Handle) -> stdio::Result<u64> {
-        RealDisk.size(h)
-    }
-    fn size_of(&self, path: &Path) -> stdio::Result<u64> {
-        RealDisk.size_of(path)
-    }
-    fn modified_ns(&self, h: &Handle) -> stdio::Result<u64> {
-        RealDisk.modified_ns(h)
-    }
-    fn set_modified_ns(&self, h: &Handle, ns: u64) -> stdio::Result<()> {
-        RealDisk.set_modified_ns(h, ns)
-    }
-    fn hard_link(&self, from: &Path, to: &Path) -> stdio::Result<()> {
-        RealDisk.hard_link(from, to)
-    }
-    fn rename(&self, from: &Path, to: &Path) -> stdio::Result<()> {
-        RealDisk.rename(from, to)
-    }
-    fn remove_file(&self, path: &Path) -> stdio::Result<()> {
-        RealDisk.remove_file(path)
-    }
-    fn create_dir(&self, path: &Path) -> stdio::Result<()> {
-        RealDisk.create_dir(path)
-    }
-    fn sync_dir(&self, path: &Path) -> stdio::Result<()> {
-        RealDisk.sync_dir(path)
-    }
-    fn list(&self, path: &Path) -> stdio::Result<Vec<String>> {
-        RealDisk.list(path)
-    }
-    fn read_small(&self, path: &Path) -> stdio::Result<Vec<u8>> {
-        RealDisk.read_small(path)
-    }
-    fn read_link(&self, path: &Path) -> stdio::Result<String> {
-        RealDisk.read_link(path)
-    }
-    fn hold(&self, h: &Handle) -> stdio::Result<bool> {
-        RealDisk.hold(h)
-    }
-    fn file_id(&self, h: &Handle) -> stdio::Result<FileId> {
-        RealDisk.file_id(h)
-    }
-    fn file_id_of(&self, path: &Path) -> stdio::Result<FileId> {
-        RealDisk.file_id_of(path)
+        Ok(())
     }
 }
 
@@ -470,9 +400,9 @@ fn a_root_call_during_a_slow_restore_waits_for_its_open() {
 
     // The second life: its boot reads at full speed, its open's restore
     // slowly.
-    let disk = Arc::new(SlowReads { ms: 300, ..SlowReads::default() });
-    let s = Server::start(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts)).unwrap();
-    disk.on.store(true, Ordering::Release);
+    let slow = Arc::new(Slow { ms: 300, ..Slow::default() });
+    let s = Server::start(opts(&dir, &hosts, slow.disk(), &halts)).unwrap();
+    slow.on.store(true, Ordering::Release);
     let from = Instant::now();
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
     let mut c = TcpStream::connect(&hosts[0]).unwrap();

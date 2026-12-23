@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::{Disk, RealDisk, SlowFlush};
+use ::io::disk::{slow_flush, Disk, RealDisk};
 use ::io::kthread::{Call, Loop};
 use ::io::load::{self, Load};
 use ::io::room::Room;
@@ -568,7 +568,7 @@ fn the_stand_in_turns_only_on_a_wake() {
     let dir = Scratch::new();
     let hosts = ports(1);
     let mut o = opts(&dir, &hosts, 0, &halts);
-    o.disk = Arc::new(SlowFlush { ms: 100 });
+    o.disk = Arc::new(slow_flush(100));
     let s = led(o);
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 256;
