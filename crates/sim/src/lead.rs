@@ -1,7 +1,7 @@
 //! The leader-path world: the model study `models/leader-path`.
 //!
 //! Three servers and two Raft groups, each copy the ported `raft::RawNode`
-//! on a memory disk, as in the P2 world. Raft's own proposal forwarding is
+//! on a memory disk. Raft's own proposal forwarding is
 //! off: every write goes through a leader's path first. Three clients sit on
 //! endpoints of the fake network after the servers. Chaos never crashes or
 //! cuts a client.
@@ -10,17 +10,17 @@
 //! - a **copy** is one server's replica of one group;
 //! - an **ask** is a plain write or a call; a **writer** owns a stream of
 //!   asks, numbered per slot;
-//! - a **path** is what a copy runs to judge, append, apply and answer. It
-//!   plugs in through the [`Path`] trait, so the kernel's own store can take
-//!   the model's place later;
+//! - a **path** is what a copy runs to judge, append, apply and answer: the
+//!   kernel's group, behind the [`Path`] trait, so neither the world nor the
+//!   plain model names the kernel;
 //! - a **relay** is a server that does not lead and passes an ask on, once,
 //!   to the leader it knows.
 //!
-//! The world runs the plain model beside the paths, in lockstep: each
+//! The world runs the plain model beside the path, in lockstep: each
 //! judgement, append, gain, answer and apply is compared at once (see
-//! `lead_monitor`). A **planted mistake** ([`Plant`]) is one value of a
-//! runtime switch, named by the page's id; the path tests it at the one
-//! point the page names.
+//! `lead_monitor`). A **planted mistake** ([`Plant`]) is a rule id the
+//! kernel's switch turns off, or one of the page's that the client or the
+//! world makes.
 //!
 //! The model's lines that hold a rule carry `@rule <id>` comments, never
 //! the rule marker, so the rule scan does not list a model as where a rule
@@ -83,8 +83,7 @@ pub const MOVED: u8 = 141;
 pub const RETRY: u8 = 142;
 pub const GAP: u8 = 144;
 
-// Trace tags of this world. The executive's own are below 0x20; P2's are
-// 0x20 to 0x30.
+// Trace tags of this world. The executive's own are below 0x20.
 const T_STEP: u8 = 0x40;
 const T_PROPOSE: u8 = 0x41;
 const T_DROPPED: u8 = 0x42;
@@ -292,8 +291,7 @@ pub struct Ask {
     /// 0 for a first send, then 1, 2, ... (SHAPES 7.5 field 8).
     pub copy: u32,
     pub writer: Writer,
-    /// The call whose handler made it, if one did. Only the first form's
-    /// exemption reads it (planted mistake s09; decision E10).
+    /// The call whose handler made it, if one did.
     pub inside: Option<CallId>,
     /// The stream: a session, a run stream, or 0 for the slot leader's.
     pub stream: u64,
@@ -349,18 +347,12 @@ pub enum Verdict {
     Repeat,
     Held,
     NoLeader,
-    /// A call taken: its number is logged (K-a's take record) and it goes up
+    /// A call taken: its number is logged (its take record) and it goes up
     /// to the main thread.
     Call,
     /// A hand-in dropped: the copy does not lead, or its call is not in this
     /// term's table of running calls (`stream-numbers.13`).
     Dropped,
-    /// K-b: a run's end put its call's end record in the open batch.
-    Ended,
-    /// A copy of a call whose run is live in this term: it waits for that
-    /// run's answer (the model's `new:call.table`, read under
-    /// `stream-numbers.8`).
-    Waits,
 }
 
 /// A judgement as the `judge` monitor compares it: the verdict, the
@@ -485,10 +477,6 @@ pub struct PathTally {
     /// a leader (earlier terms' entries).
     pub from_parts: u64,
     pub earlier_from_bytes: u64,
-    /// The free list: places given to another key, and removed places held
-    /// back because a judged record named them (each once).
-    pub places_given: u64,
-    pub places_held: u64,
     /// Calls taken, and hand-ins dropped as late.
     pub calls_taken: u64,
     pub hands_dropped: u64,
@@ -508,8 +496,6 @@ impl PathTally {
         self.nothing += o.nothing;
         self.from_parts += o.from_parts;
         self.earlier_from_bytes += o.earlier_from_bytes;
-        self.places_given += o.places_given;
-        self.places_held += o.places_held;
         self.calls_taken += o.calls_taken;
         self.hands_dropped += o.hands_dropped;
     }
@@ -532,7 +518,7 @@ pub struct Notice {
     pub bytes: Option<Vec<u8>>,
     /// The row's bytes as the last take left them, empty when it was not
     /// there, on its first notice in a take while something listens
-    /// (SHAPES 10.6 field 5). The kernel's path alone gives them.
+    /// (SHAPES 10.6 field 5).
     pub before: Option<Vec<u8>>,
 }
 
@@ -549,8 +535,7 @@ pub struct Taken {
     /// Whether these notices carry bytes: a listener was on in the window.
     pub listened: bool,
     /// The rows to read again, in place of the notices, at a take something
-    /// listens to whose window had nothing listening at some moment. The
-    /// kernel's path alone gives them.
+    /// listens to whose window had nothing listening at some moment.
     pub again: Vec<Again>,
     pub calls: Vec<CallUp>,
 }
@@ -563,94 +548,31 @@ pub struct LogEntry {
     pub data: Vec<u8>,
 }
 
-/// The kernel side of a call-stream candidate (models/call-stream, "The
-/// candidates").
+/// A stream option, by its name in models/call-stream: the pick, which the
+/// kernel builds, or the control, which has none of its rules for a writer's
+/// asks behind a call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kernel {
-    Ka,
-    Kag,
-    Kah,
-    Kbg,
-    Kbh,
-}
-
-/// The client side of a call-stream candidate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClientRule {
-    C0,
-    C1,
-}
-
-/// A stream option: one candidate of models/call-stream.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StreamOption {
-    pub kernel: Kernel,
-    pub client: ClientRule,
+pub enum StreamOption {
+    /// `kag-c0`.
+    Pick,
+    /// `ka-c0`.
+    Control,
 }
 
 impl StreamOption {
-    /// The control: K-a with C0.
-    pub const CONTROL: StreamOption = StreamOption { kernel: Kernel::Ka, client: ClientRule::C0 };
-
-    /// Whether this option's forms are built for every run: K-a with C0 or
-    /// C1, K-a-gap with C0, and K-b-gap with C0 (the pick's runner-up). The
-    /// other kernel sides plug in at the path's call take (`take_call`).
-    #[must_use]
-    pub fn built(self) -> bool {
-        matches!(self.kernel, Kernel::Ka | Kernel::Kag) || (self.kernel == Kernel::Kbg && self.client == ClientRule::C0)
-    }
-
-    /// Reads a name such as `ka-c0` or `kbh-c1`. Only the eight candidates
-    /// of models/call-stream are names.
     #[must_use]
     pub fn parse(name: &str) -> Option<StreamOption> {
-        let (k, c) = name.split_once('-')?;
-        let kernel = match k {
-            "ka" => Kernel::Ka,
-            "kag" => Kernel::Kag,
-            "kah" => Kernel::Kah,
-            "kbg" => Kernel::Kbg,
-            "kbh" => Kernel::Kbh,
-            _ => return None,
-        };
-        let client = match c {
-            "c0" => ClientRule::C0,
-            "c1" => ClientRule::C1,
-            _ => return None,
-        };
-        let o = StreamOption { kernel, client };
-        let run = ["ka-c0", "ka-c1", "kag-c0", "kah-c0", "kbg-c0", "kbh-c0", "kbg-c1", "kbh-c1"];
-        run.contains(&name).then_some(o)
+        match name {
+            "kag-c0" => Some(StreamOption::Pick),
+            "ka-c0" => Some(StreamOption::Control),
+            _ => None,
+        }
     }
-}
-
-/// The bytes a path writes in the log: the model's own form, or SHAPES's.
-/// The plain model writes and reads the same form, so the `append` monitor
-/// compares a batch byte for byte either way.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Bytes {
-    /// The model's form (the header of `lead_path.rs`), which the model's
-    /// path writes.
-    #[default]
-    Model,
-    /// SHAPES 5.1 to 5.3, which the kernel's path writes. The plain model
-    /// writes it with its own codec, `lead_plain_shapes`: a batch's whole
-    /// head, its CRC, and each row's key as SHAPES's row-key list.
-    Shapes,
 }
 
 /// What a copy runs: the leader's path, and a follower's apply. One per
-/// copy. The model's own path is [`crate::lead_path::ModelPath`]; the
-/// kernel's is [`crate::lead_kernel::KernelPath`].
+/// copy. The kernel's is [`crate::lead_kernel::KernelPath`].
 pub trait Path {
-    /// The bytes this path writes in the log; the world builds its plain
-    /// model with the same.
-    const BYTES: Bytes = Bytes::Model;
-    /// Whether this path builds the table of running calls, in which a copy
-    /// of a live call is looked up. The world reads its table dial
-    /// ([`Config::call_table`]) with this, so a world on a path that
-    /// builds none runs with the dial off whatever its configuration says.
-    const CALL_TABLE: bool = true;
     /// A new copy with nothing applied: a first start or a restart.
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> Self;
     /// E1, E2, E4: judge one ask at the log end. Only a copy that leads is
@@ -669,9 +591,8 @@ pub trait Path {
     /// E6: the commit index is now `c`.
     fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>);
     /// E7, E11: apply the next committed entry. Returns a count the trace
-    /// hashes: the model's path gives the records the entry holds, and the
-    /// kernel's the notices it made, which leaves out a record that changed
-    /// nothing. Each path's trace is its own, as its rows' order is.
+    /// hashes: the notices it made, which leaves out a record that changed
+    /// nothing.
     fn apply(&mut self, e: &LogEntry) -> u32;
     /// E8: this copy leads in `term`. `tail` is the log past the applied
     /// index.
@@ -713,22 +634,9 @@ pub trait Path {
     fn listen(&mut self, on: bool);
 }
 
-/// A planted mistake can be switched on in a path. The model's path holds
-/// each of the page's at one point; the kernel's path takes only
-/// `Plant::RuleOff`, since the kernel switches its own with rule markers.
-/// Each path refuses the other's plants by name.
+/// A planted mistake can be switched on in a path.
 pub trait Plantable {
     fn set_plant(&mut self, _p: Plant) {}
-    /// A restart replaced `old` with this copy. A plant's own count may run
-    /// on across the copy's lives; nothing the path decides with does.
-    fn carry_from(&mut self, _old: &Self) {}
-    /// The free list, which exists in the model only: slice 1 gives no
-    /// place to another key, so the kernel's switch for M4 comes with slice
-    /// 3 (`row-store.7`).
-    fn set_free_list(&mut self, _on: bool) {}
-    /// The table dial ([`Config::call_table`]). The model's path keeps it;
-    /// a path that builds no table has nothing to switch.
-    fn set_call_table(&mut self, _on: bool) {}
 }
 
 /// A visitor of rows: the key's bytes, its version, its value's bytes.
@@ -762,52 +670,15 @@ pub fn stream_slot(key: &Key) -> u32 {
 /// of a runtime switch, named by the page's id. One build runs them all.
 /// `RuleOff` is the kernel's: one rule id of the kernel's design's 4.1,
 /// switched off by the kernel's path at each call it arms (`KERNEL_PLANTS`).
-/// The world, the clients and the plain model read it as no plant, and the
-/// model's path refuses it.
+/// The world, the clients and the plain model read it as no plant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Plant {
     None,
     RuleOff(&'static str),
-    M1,
-    M1o,
-    M1p,
-    M1s,
-    M1m,
-    M2,
-    M2c,
-    M2t,
-    M2r,
-    M3,
-    M4,
-    M5,
-    M6,
-    M7,
-    X1,
-    X2,
-    X3,
-    X4,
-    X5,
-    X6,
-    X7,
-    G1,
-    G2,
-    G3,
-    D1,
     S01,
     S02,
-    S03,
-    S04,
-    S08,
-    S09,
-    S10,
-    S11,
-    S12,
     S13,
-    S14,
-    S15,
     S17,
-    S19,
-    S20,
 }
 
 /// One row of the page's plant tables: the id, the rule it breaks, its
@@ -834,81 +705,17 @@ const fn row(
     PlantRow { plant, id, breaks, config, scenarios, monitors }
 }
 
-/// The page's plant tables, as fixed before any run. A row is never widened
-/// after a run. Each row names the ledger id its plant breaks, or the
-/// model's own `new:` name where the ledger holds no rule of that form;
-/// models/leader-path/README.md maps the old names to the new.
-/// tests/plant_ids.rs checks each row against the ledger.
-pub const PLANTS: [PlantRow; 40] = [
-    row(Plant::M1, "M1", "writer-judging.1", "base", &["lag-two-writes"], &["judge", "guard", "current"]),
-    row(Plant::M1o, "M1o", "fold-all.2", "base", &["new-key-tail"], &["judge", "guard"]),
-    row(Plant::M1p, "M1p", "judged-writes.4", "base", &["remove-tail"], &["judge", "answers"]),
-    row(Plant::M1s, "M1s", "slot-sequence.1", "base", &[], &["judge", "positions"]),
-    row(Plant::M1m, "M1m", "stream-numbers.4", "links", &[], &["judge", "streams"]),
-    row(Plant::M2, "M2", "writer-judging.5", "tail", &["gain-fold"], &["judge", "gain", "guard"]),
-    row(Plant::M2c, "M2c", "writer-judging.5", "tail", &["gain-fold"], &["judge", "gain"]),
-    row(
-        Plant::M2t,
-        "M2t",
-        "writer-judging.5",
-        "tail",
-        &["gain-fold"],
-        &["gain", "judge", "positions", "streams", "time"],
-    ),
-    row(Plant::M2r, "M2r", "writer-judging.5", "cut", &["cut-and-replace"], &["judge", "gain"]),
-    row(Plant::M3, "M3", "row-store.9", "cut", &["cut-and-replace"], &["rows"]),
-    row(Plant::M4, "M4", "row-store.7", "free", &["remove-add-write"], &["judge", "rows"]),
-    row(Plant::M5, "M5", "writer-judging.9", "calls", &["sell-race"], &["judge", "guard"]),
-    row(Plant::M6, "M6", "row-store.3", "listen", &["read-between"], &["reads"]),
-    row(Plant::M7, "M7", "row-store.4", "listen", &["listen-window"], &["mirror"]),
-    row(Plant::X1, "X1", "row-store.1", "base", &["new-key-tail"], &["judge", "guard"]),
-    row(Plant::X2, "X2", "row-store.1", "base", &["new-key-tail"], &["rows", "judge"]),
-    row(Plant::X3, "X3", "writer-judging.5", "cut", &["cut-and-replace"], &["judge", "gain"]),
-    row(Plant::X4, "X4", "stream-numbers.13", "calls", &["late-hand-in"], &["judge", "calls", "streams", "answers"]),
-    row(Plant::X5, "X5", "writer-judging.2", "base", &["answer-timing"], &["answers"]),
-    row(Plant::X6, "X6", "writer-judging.3", "tail", &["answer-timing"], &["answers"]),
-    row(Plant::X7, "X7", "fold-all.1", "base", &["field-97"], &["rows"]),
-    row(Plant::G1, "G1", "writer-judging.1", "base", &["remove-tail"], &["judge"]),
-    row(Plant::G2, "G2", "judged-writes.4", "base", &["remove-tail"], &["judge", "append", "streams", "finish"]),
-    row(Plant::G3, "G3", "judged-writes.6", "base", &["remove-tail"], &["judge"]),
-    row(Plant::D1, "D1", "writer-judging.11", "", &["transfer-drop"], &["judge", "gain"]),
+/// The rows of the page's plant tables that plant a mistake in a client or in
+/// the world, as fixed before any run; the kernel's own are `KERNEL_PLANTS`.
+/// A row is never widened after a run. Each names the ledger id its plant
+/// breaks.
+pub const PLANTS: [PlantRow; 4] = [
     row(Plant::S01, "s01", "stream-numbers.14", "links", &["call-unknown"], &["finish"]),
     row(Plant::S02, "s02", "stream-numbers.14", "links", &["call-unknown"], &["calls", "streams"]),
-    row(
-        Plant::S03,
-        "s03",
-        "stream-numbers.5",
-        "tail",
-        &["late-hand-in"],
-        &["judge", "append", "calls", "streams", "finish"],
-    ),
-    row(Plant::S04, "s04", "stream-numbers.12", "calls", &[], &["judge", "calls", "streams"]),
-    row(Plant::S08, "s08", "new:client.wait", "calls", &["call-behind"], &["order"]),
-    row(Plant::S09, "s09", "stream-numbers.15", "calls", &["chain", "nest-pipe", "nest-cross"], &["finish"]),
-    // s10 stands for `stream-numbers.8`. The model's `new:call.table` (a copy
-    // of a call whose run is live waits for that run's answer) is read under
-    // the same id: under K-a the take record put the call's number at or
-    // below the mark, so the copy is a repeat whose first answer is not made
-    // yet. s10 plants only the repeat's kept answer, not the table.
-    row(Plant::S10, "s10", "stream-numbers.8", "tail", &["call-unknown"], &["answers", "calls"]),
-    row(Plant::S11, "s11", "new:call.cancel", "links", &[], &["streams", "finish"]),
-    row(Plant::S12, "s12", "new:hold.drop", "tail", &[], &["finish"]),
     row(Plant::S13, "s13", "stream-numbers.15", "calls", &["nested"], &["finish"]),
-    row(Plant::S14, "s14", "stream-numbers.12", "tail", &["leader-stream"], &["judge", "gain", "streams"]),
-    row(Plant::S15, "s15", "writer-judging.10", "calls", &[], &["calls", "answers"]),
-    // s17 runs on `tail`, not the page's `links` (a schedule fix, its row
-    // unchanged): under the table of running calls a copy sent again after
-    // a relay's `retry` makes a second run only at a new leader, and in
-    // `links` the 6 to 10 tick call timeouts end the call before a leader
-    // change can come between (200 seeds of `links`: not caught).
+    // Under the pick no monitor catches s17 (the page, "Applies to"). It is
+    // here for the count of call asks judged a repeat, which it alone moves.
     row(Plant::S17, "s17", "route-forward.3", "tail", &[], &["calls"]),
-    // s19 and s20 are read with `judge` too (decision E8): the page's own
-    // rule, fixed before the run, puts `judge` in every row whose rule the
-    // plain model holds, and it holds `stream-numbers.16` (the page's
-    // `call.busy`) and `call.hold`. The rows as the page writes them slipped
-    // on that rule; this is no widening.
-    row(Plant::S19, "s19", "stream-numbers.16", "calls", &["call-behind"], &["order", "judge"]),
-    row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order", "judge"]),
 ];
 
 /// One row of the kernel's plants (the kernel's design, 4.1, 4.5): a rule
@@ -1109,119 +916,6 @@ impl KernelPlantRow {
 }
 
 impl Plant {
-    /// The plants built: the page's, but for those of stream forms not
-    /// built for sweeps (s12, s20: the forms that hold) and s11, which
-    /// applies to no option (see `applies`).
-    pub const BUILT: [Plant; 37] = [
-        Plant::M1,
-        Plant::M1o,
-        Plant::M1p,
-        Plant::M1s,
-        Plant::M1m,
-        Plant::M2,
-        Plant::M2c,
-        Plant::M2t,
-        Plant::M2r,
-        Plant::M3,
-        Plant::M4,
-        Plant::M5,
-        Plant::M6,
-        Plant::M7,
-        Plant::X1,
-        Plant::X2,
-        Plant::X3,
-        Plant::X4,
-        Plant::X5,
-        Plant::X6,
-        Plant::X7,
-        Plant::G1,
-        Plant::G2,
-        Plant::G3,
-        Plant::D1,
-        Plant::S01,
-        Plant::S02,
-        Plant::S03,
-        Plant::S04,
-        Plant::S08,
-        Plant::S09,
-        Plant::S10,
-        Plant::S13,
-        Plant::S14,
-        Plant::S15,
-        Plant::S17,
-        Plant::S19,
-    ];
-
-    /// The stage-B plants of the writes-only reading (models/leader-path,
-    /// "Stage B: writes-only"): 21 of the page's, on 17 ledger ids, each
-    /// run by its row on this page, writes-only.
-    pub const STAGE_B: [Plant; 21] = [
-        Plant::M1,
-        Plant::G1,
-        Plant::M1p,
-        Plant::G2,
-        Plant::M1o,
-        Plant::M1s,
-        Plant::M1m,
-        Plant::S10,
-        Plant::G3,
-        Plant::X5,
-        Plant::X6,
-        Plant::M2,
-        Plant::M2r,
-        Plant::X3,
-        Plant::D1,
-        Plant::X1,
-        Plant::X2,
-        Plant::M3,
-        Plant::X7,
-        Plant::M6,
-        Plant::M7,
-    ];
-
-    /// Of the stage-B plants, those counted only if a seed reaches them
-    /// (the kernel's design, 4.1): s10, whose own script makes calls, runs
-    /// on `tail`'s writes-only seeds, where writes are sent again and
-    /// answered as repeats too. Reached and not caught is a miss; reached
-    /// on no seed, it counts neither way. Each has a `reached` counter.
-    pub const IF_REACHED: [Plant; 1] = [Plant::S10];
-
-    /// For a plant counted only if reached, how often a seed reached it on
-    /// the model's path, from that seed's tally: the places where its
-    /// planted form acts otherwise than the clean one. s10: repeats whose
-    /// kept answer waits on an entry not yet committed (a kept answer whose
-    /// entry has committed goes at once either way). None for the rest.
-    #[must_use]
-    pub fn reached(self, t: &PathTally) -> Option<u64> {
-        match self {
-            Plant::S10 => Some(t.repeats_tail),
-            _ => None,
-        }
-    }
-
-    /// Whether the plant applies to a stream option (the page's "Applies
-    /// to" column; every plant on the path applies to every option).
-    /// s11 applies "only if models/call-stream shows cancel needed", and it
-    /// did not: its need probe was caught on no world for any K-b form
-    /// (models/call-stream/results/counts.md, `call.cancel`: not written).
-    #[must_use]
-    pub fn applies(self, opt: StreamOption) -> bool {
-        let (k, c) = (opt.kernel, opt.client);
-        let holds = matches!(k, Kernel::Kah | Kernel::Kbh);
-        let kb = matches!(k, Kernel::Kbg | Kernel::Kbh);
-        match self {
-            Plant::S08 => c == ClientRule::C1,
-            Plant::S09 => c == ClientRule::C1 || matches!(k, Kernel::Kag | Kernel::Kah),
-            Plant::S11 => false,
-            Plant::S17 => kb,
-            Plant::S12 => holds,
-            Plant::S13 => opt != StreamOption::CONTROL,
-            Plant::S19 => k == Kernel::Kag,
-            Plant::S20 => k == Kernel::Kah,
-            _ => true,
-        }
-    }
-
     /// The page's row for this plant.
     #[must_use]
     pub fn row(self) -> Option<&'static PlantRow> {
@@ -1352,8 +1046,6 @@ pub struct Config {
     /// A listener on every server's stand-in, and reads by key a take.
     pub listen: bool,
     pub reads_per_take: u32,
-    /// The free list, in the model only (`row-store.7` is slice 3).
-    pub free_list: bool,
     /// An ask's one timeout, counted from when it was made (decision E15).
     pub call_timeout_min: u32,
     pub call_timeout_span: u32,
@@ -1368,16 +1060,6 @@ pub struct Config {
     /// seed changes only where it drew a call, and in `calls` where server
     /// code ran. The trace does not hold it.
     pub writes_only: bool,
-    /// The table dial: the model's table of running calls (its
-    /// `new:call.table`, read under `stream-numbers.8`). On, a copy of a
-    /// call whose run is live waits for that run's answer, in the path and
-    /// in the plain model alike. Off, that one check is skipped in both and
-    /// nothing else changes, so such a copy falls to the repeat check: what
-    /// the kernel builds in slice 1 (its design, 2.5 and 5.3). On in every
-    /// named configuration. A world on a path that builds no table runs
-    /// with it off ([`Path::CALL_TABLE`], [`LeadWorld::call_table`]). The
-    /// trace does not hold it.
-    pub call_table: bool,
     /// A field write of one step draws a bytes value one time in two, from
     /// bits its value draw already holds (V5-51; the `bytes`
     /// configuration).
@@ -1389,7 +1071,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// `base`: P2's faults, the clients' mix: 60 % whole-row sets, 10 %
+    /// `base`: every kind of fault, the clients' mix: 60 % whole-row sets, 10 %
     /// field writes, 10 % removes, 10 % new keys, 10 % calls.
     pub const BASE: Config = Config {
         name: "base",
@@ -1428,12 +1110,10 @@ impl Config {
         hand_span: 3,
         listen: false,
         reads_per_take: 0,
-        free_list: false,
         call_timeout_min: 60,
         call_timeout_span: 21,
         server_pair_per_1000: 0,
         writes_only: false,
-        call_table: true,
         bytes: false,
         shapes: false,
     };
@@ -1484,11 +1164,11 @@ impl Config {
         ..Config::BASE
     };
 
-    /// `free`: `base`, with the free list on, 20 % removes and 20 % new keys.
+    /// `free`: `base`, with 20 % removes and 20 % new keys. (The page's has a
+    /// free list too, which comes with `row-store.7`.)
     pub const FREE: Config = Config {
         name: "free",
         mix: Mix { set: 400, field: 100, remove: 200, new_key: 200, calls: CallMix::PAGE },
-        free_list: true,
         ..Config::BASE
     };
 
@@ -1533,7 +1213,7 @@ impl Config {
 }
 
 /// What a copy has persisted. The node and the world share it, so it
-/// outlives a crash. As the P2 world's, kept apart from it.
+/// outlives a crash.
 #[derive(Clone, Debug)]
 pub struct Disk(Rc<RefCell<MemoryStorage>>);
 
@@ -1626,8 +1306,7 @@ enum Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owned {
     Write,
-    /// A call's take record (K-a forms) or end record (K-b forms), and its
-    /// run: the server and term that took it.
+    /// A call's take record, and its run: the server and term that took it.
     Take(u32, u64),
     /// One write of a run's hand-in.
     Hand(u32, u64),
@@ -1904,9 +1583,10 @@ const fn min_row(id: &'static str, config: &'static str, min: u64, under_test: b
     Minimum { id, config, min, under_test, words }
 }
 
-/// The page's coverage minima ("Coverage minima"), fixed before any run.
+/// The page's coverage minima ("Coverage minima"), fixed before any run, but
+/// the free list's two, which come with `row-store.7`.
 /// Counters of asks count asks made, not copies sent.
-pub const MINIMA: [Minimum; 33] = [
+pub const MINIMA: [Minimum; 31] = [
     min_row("gains-folded", "tail", 300, false, "gains whose fold was not empty"),
     min_row("tails-cut", "cut", 100, false, "tails cut by a former leader"),
     min_row("regains", "cut", 30, false, "leaderships won again by a copy that cut its tail"),
@@ -1940,8 +1620,6 @@ pub const MINIMA: [Minimum; 33] = [
         true,
         "calls answered ok, then a later ask of the same writer to their partition committed after a leader change in that group",
     ),
-    min_row("places-given", "free", 100, false, "places given to another key"),
-    min_row("places-held", "free", 10, false, "places held back because a judged record named them"),
     min_row("reads-between", "listen", 10_000, false, "reads between takes"),
     min_row("notices-listened", "listen", 10_000, false, "notices taken with a listener"),
     min_row("windows-two", "listen", 100, false, "windows with two records on one row"),
@@ -1950,8 +1628,8 @@ pub const MINIMA: [Minimum; 33] = [
 
 /// The minima the writes-only reading reads (models/leader-path, "Stage B:
 /// writes-only"), fixed before its run: the 19 of `MINIMA` whose counters
-/// rise with no call in the world. The 14 left out count calls or what a
-/// handler did, the free list, or what only a call drives in `links`.
+/// rise with no call in the world. The 12 left out count calls or what a
+/// handler did, or what only a call drives in `links`.
 pub const MINIMA_WRITES_ONLY: [&str; 19] = [
     "gains-folded",
     "earlier-from-bytes",
@@ -1973,11 +1651,6 @@ pub const MINIMA_WRITES_ONLY: [&str; 19] = [
     "windows-two",
     "proposals-dropped",
 ];
-
-/// The free list's two minima, which the kernel's path does not read
-/// until slice 3 builds the free list (models/leader-path, "Stage D: the
-/// page's record with the kernel", condition 5: 31 of the 33).
-pub const MINIMA_FREE_LIST: [&str; 2] = ["places-given", "places-held"];
 
 /// The value of each minimum's counter in a run's counts and tally, by the
 /// minimum's id; `proposals-dropped` is the scripted scenario's own count.
@@ -2012,8 +1685,6 @@ pub fn cover_value(id: &str, c: &Counters, t: &PathTally) -> Option<u64> {
         "behind-same" => c.made.behind_same,
         "behind-slot" => c.made.behind_slot,
         "ok-then-change" => c.ok_then_change,
-        "places-given" => t.places_given,
-        "places-held" => t.places_held,
         "reads-between" => c.reads_between,
         "notices-listened" => c.notices_listened,
         "windows-two" => c.windows_two,
@@ -2063,10 +1734,8 @@ pub struct LeadWorld<P: Path + Plantable> {
     gone_tally: PathTally,
     pub counters: Counters,
     /// The call asks a leader's copy judged at or below their stream's
-    /// mark in this seed: the verdict `Repeat`, or `Waits` on a path that
-    /// builds the table of running calls. The kernel's record must read 0
-    /// in every seed (models/leader-path, the stage-D reading, point 3).
-    /// Kept apart from `counters`, whose print is one of the model's lines.
+    /// mark in this seed (the verdict `Repeat`). It is printed and judges
+    /// nothing: [`LeadWorld::call_repeats_taken`] is the count that must be 0.
     pub call_repeats: u64,
     /// The call of each of those asks, one entry an ask, in the order
     /// judged: what the second count is read from at the seed's end
@@ -2453,7 +2122,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             retired: Vec::new(),
             lives: Vec::new(),
             relays: Vec::new(),
-            plain: Plain::new(GROUPS, P::BYTES),
+            plain: Plain::new(GROUPS),
             raft,
             watch: Watch::new(GROUPS),
             currents: BTreeMap::new(),
@@ -2483,7 +2152,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             other_asks: BTreeMap::new(),
             took: BTreeMap::new(),
             ok_calls: BTreeMap::new(),
-            order: Order::new(opt != StreamOption::CONTROL),
+            order: Order::new(opt == StreamOption::Pick),
             hands_held: Vec::new(),
             takes_held: Vec::new(),
             commit_ticks: Vec::new(),
@@ -2507,9 +2176,9 @@ impl<P: Path + Plantable> LeadWorld<P> {
     /// (`call_repeats`), those whose call a leader took. "Took" is read at
     /// its widest: some leading copy's judge, on any server, in any term,
     /// before the repeat or after it, gave a copy of the call the verdict
-    /// `Call` and logged its take record, or logged its end record, whether
-    /// or not that record committed. So it is read at the seed's end, when
-    /// every take of the seed is known: `took` holds each until the reset.
+    /// `Call` and logged its take record, whether or not that record
+    /// committed. So it is read at the seed's end, when every take of the
+    /// seed is known: `took` holds each until the reset.
     #[must_use]
     pub fn call_repeats_taken(&self) -> u64 {
         self.repeat_calls.iter().map(|id| u64::from(self.took.contains_key(id))).sum()
@@ -2519,14 +2188,6 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn config(&self) -> &Config {
         &self.cfg
-    }
-
-    /// The table dial as this world runs it: on only if the configuration
-    /// says so and the path builds the table. The plain model and each
-    /// copy's path are given this, at every start and restart.
-    #[must_use]
-    pub fn call_table(&self) -> bool {
-        self.cfg.call_table && P::CALL_TABLE
     }
 
     /// The server that leads a group now, by its copy's own word.
@@ -2614,14 +2275,6 @@ impl<P: Path + Plantable> LeadWorld<P> {
     #[must_use]
     pub fn log_of(&self, server: u32, group: u32) -> Vec<LogEntry> {
         self.copies[ix(at(server, group))].disk.entries_from(1)
-    }
-
-    /// Scripts: a copy's log-end view, as its path gives it.
-    #[must_use]
-    pub fn log_end_of(&self, server: u32, group: u32) -> Vec<EndItem> {
-        let mut v = Vec::new();
-        self.copies[ix(at(server, group))].path.log_end(&mut |i| v.push(i));
-        v
     }
 
     /// Scripts: a copy's commit index, if it is up.
@@ -3010,7 +2663,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
         mark_ask(ask_marks, (ask.session, ask.link_ask), &t0, &c.path.tally());
         let (want_j, want) = plain.judge(group, server, ask, &tail, commit);
         counters.judged += 1;
-        if ask.body.is_call() && matches!(j.verdict, Verdict::Repeat | Verdict::Waits) {
+        if ask.body.is_call() && matches!(j.verdict, Verdict::Repeat) {
             *call_repeats += 1;
             repeat_calls.push((ask.session, ask.link_ask));
         }
@@ -3085,7 +2738,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
     /// E3 at a copy: a handler's hand-in comes down. The path judges each
     /// write (or drops them all), and the plain model does too, in lockstep.
     fn hand_one(&mut self, server: u32, group: u32, t: &Transit, out: &mut Out<'_, Msg>) {
-        let LeadWorld { copies, plain, watch, counters, answers, run_facts, notes, record, took, ask_marks, .. } = self;
+        let LeadWorld { copies, plain, watch, counters, answers, run_facts, notes, record, ask_marks, .. } = self;
         let c = &mut copies[ix(at(server, group))];
         let h = &t.hand;
         let commit = c.node.as_ref().expect("the copy is up").basic_status().hard_state.get_commit();
@@ -3142,21 +2795,6 @@ impl<P: Path + Plantable> LeadWorld<P> {
                     index: None,
                 });
             }
-        }
-        // K-b: the run's end put its call's end record in the open batch,
-        // after its writes.
-        let n = h.changes.len();
-        let (end, want_end) = (js.get(n).copied(), want_js.get(n).copied());
-        watch.judge_end(server, group, h.call, end, want_end);
-        if let Some(j) = end.filter(Judged::logged) {
-            hash_verdict(out.trace, j.verdict);
-            let rec = c.step_recs;
-            c.step_recs += 1;
-            facts.pending += 1;
-            took.insert(h.call, t.term);
-            let part = part_digest(&Key { group, partition: t.part.clone(), row: None });
-            let o = Owner { ask: h.call, what: Owned::Take(server, t.term), counts: false, writer: t.writer, part };
-            c.step_owners.push((rec, o));
         }
         assert_eq!(js.len(), want_js.len(), "the path and the plain model judged a hand-in's writes alike in number");
         watch.answers(server, group, "a hand-in", &got, &want);
@@ -3622,10 +3260,10 @@ impl<P: Path + Plantable> LeadWorld<P> {
             let s = &mut self.sessions[ix(server)].session;
             return (s.id, s.make_as(body, now, writer, Some(r.call)));
         }
-        let (cfg, seed, opt, plant) = (self.cfg, self.seed, self.opt, self.plant);
+        let (cfg, seed, plant) = (self.cfg, self.seed, self.plant);
         let s = self.run_sessions.entry(r.session).or_insert_with(|| {
             let mut s = Session::new(r.session, server, &cfg, seed);
-            s.rules(opt.client, plant);
+            s.plant(plant);
             s
         });
         (s.id, s.make_as(body, now, writer, Some(r.call)))
@@ -3652,10 +3290,10 @@ impl<P: Path + Plantable> LeadWorld<P> {
         self.next_run += 1;
         let id = self.next_run;
         let call = (ask.session, ask.link_ask);
-        // @rule stream-numbers.15: under every option but K-a with C0, a
-        // run's asks go in a run stream of their own. (Planted mistakes s09
-        // and s13: in the server's own session's stream.)
-        let streams = self.opt != StreamOption::CONTROL && !matches!(self.plant, Plant::S09 | Plant::S13);
+        // @rule stream-numbers.15: under the pick a run's asks go in a run
+        // stream of their own. (Planted mistake s13: in the server's own
+        // session's stream.)
+        let streams = self.opt == StreamOption::Pick && self.plant != Plant::S13;
         let session = if streams { run_stream(id) } else { self.sessions[ix(server)].session.id };
         if let Some(g) = group {
             self.run_facts.entry((call, server, term)).or_default();
@@ -4147,8 +3785,6 @@ fn hash_verdict(t: &mut Trace, v: Verdict) {
         }
         Verdict::Call => t.u8(9),
         Verdict::Dropped => t.u8(10),
-        Verdict::Ended => t.u8(11),
-        Verdict::Waits => t.u8(12),
     }
 }
 
@@ -4187,11 +3823,8 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.retired.clear();
         self.relays.clear();
         self.lives.clear();
-        self.plain = Plain::new(GROUPS, P::BYTES);
-        self.plain.retry_behind_calls(self.opt.kernel == Kernel::Kag);
-        self.plain.count_at_end(self.opt.kernel == Kernel::Kbg);
-        self.plain.first_form(self.plant == Plant::S09);
-        self.plain.call_table(self.call_table());
+        self.plain = Plain::new(GROUPS);
+        self.plain.retry_behind_calls(self.opt == StreamOption::Pick);
         for m in &mut self.raft {
             *m = RaftMonitor::default();
         }
@@ -4218,7 +3851,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.other_asks.clear();
         self.took.clear();
         self.ok_calls.clear();
-        self.order = Order::new(self.opt != StreamOption::CONTROL);
+        self.order = Order::new(self.opt == StreamOption::Pick);
         self.hands_held = vec![false; ix(SERVERS)];
         self.takes_held = vec![false; ix(SERVERS)];
         self.commit_ticks = vec![Vec::new(); ix(GROUPS)];
@@ -4231,8 +3864,6 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
                 let node = new_node(server, &disk, &jitter);
                 let mut path = P::new_copy(server, group, self.opt);
                 path.set_plant(self.plant);
-                path.set_free_list(self.cfg.free_list);
-                path.set_call_table(self.cfg.call_table && P::CALL_TABLE);
                 if self.cfg.listen {
                     path.listen(true);
                 }
@@ -4258,14 +3889,14 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
             self.lives.push(1);
             self.relays.push(Vec::new());
             let mut s = Session::new(server_session(server, 1), server, &self.cfg, seed);
-            s.rules(self.opt.client, self.plant);
+            s.plant(self.plant);
             self.sessions.push(ServerSession::new(server, s, rng.next_u64()));
             self.stand_ins.push(StandIn::new(server, hand_session(server, 1), rng.next_u64(), 0));
         }
         for c in 0..CLIENTS {
             let endpoint = SERVERS + c;
             let mut s = Session::new(client_session(c), endpoint, &self.cfg, seed);
-            s.rules(self.opt.client, self.plant);
+            s.plant(self.plant);
             self.clients.push(Client::new(c, s, rng.next_u64()));
         }
         for _ in 0..SERVERS {
@@ -4402,7 +4033,7 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         self.lives[ix(server)] += 1;
         let life = self.lives[ix(server)];
         let mut s = Session::new(server_session(server, life), server, &self.cfg, self.seed);
-        s.rules(self.opt.client, self.plant);
+        s.plant(self.plant);
         let r = self.rng.next_u64();
         let old = core::mem::replace(&mut self.sessions[ix(server)], ServerSession::new(server, s, r));
         self.retired.push(old.session);
@@ -4413,9 +4044,6 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
             let old = core::mem::replace(&mut c.path, P::new_copy(server, group, self.opt));
             self.gone_tally.add(&old.tally());
             c.path.set_plant(self.plant);
-            c.path.carry_from(&old);
-            c.path.set_free_list(self.cfg.free_list);
-            c.path.set_call_table(self.cfg.call_table && P::CALL_TABLE);
             if self.cfg.listen {
                 c.path.listen(true);
             }
@@ -4554,10 +4182,10 @@ pub fn run_lead_seed<P: Path + Plantable>(exec: &mut Exec<LeadWorld<P>>, seed: u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lead_path::ModelPath;
+    use crate::lead_kernel::KernelPath;
 
-    fn exec() -> Exec<LeadWorld<ModelPath>> {
-        Exec::new(LeadWorld::new(Config::BASE, StreamOption::CONTROL))
+    fn exec() -> Exec<LeadWorld<KernelPath>> {
+        Exec::new(LeadWorld::new(Config::BASE, StreamOption::Pick))
     }
 
     #[test]
@@ -4601,7 +4229,7 @@ mod tests {
         let mut fresh = exec();
         let _ = run_lead_seed(&mut fresh, 2);
         let _ = run_lead_seed(&mut e, 2);
-        let counts = |w: &LeadWorld<ModelPath>| (w.call_repeats, w.repeat_calls.clone(), w.call_repeats_taken());
+        let counts = |w: &LeadWorld<KernelPath>| (w.call_repeats, w.repeat_calls.clone(), w.call_repeats_taken());
         assert_eq!(counts(e.world()), counts(fresh.world()));
         assert_eq!(len64(&e.world().repeat_calls), e.world().call_repeats, "one entry an ask judged a repeat");
     }
@@ -4632,8 +4260,8 @@ mod tests {
 
     /// A calm world, ticked until both groups lead and every copy knows
     /// its leader.
-    fn calm(cfg: Config) -> Exec<LeadWorld<ModelPath>> {
-        let mut e = Exec::new(LeadWorld::new(cfg, StreamOption::CONTROL));
+    fn calm(cfg: Config) -> Exec<LeadWorld<KernelPath>> {
+        let mut e = Exec::new(LeadWorld::new(cfg, StreamOption::Pick));
         e.begin(1, Chaos::CALM);
         for _ in 0..60 {
             e.tick();
@@ -4677,7 +4305,7 @@ mod tests {
         AskBody::Call(Call { method: Method::Sell, path: Some(key), other: None, pick: 1 })
     }
 
-    fn status_of(w: &LeadWorld<ModelPath>, server: u32, link: u32) -> Status {
+    fn status_of(w: &LeadWorld<KernelPath>, server: u32, link: u32) -> Status {
         w.sessions[ix(server)].session.asks[ix(link)].status
     }
 
@@ -4725,40 +4353,6 @@ mod tests {
     }
 
     #[test]
-    fn under_c1_a_server_sessions_ask_behind_its_own_call_waits_with_no_deadline() {
-        // Decision E5: no client-wait deadline for a server session's ask.
-        let cfg = Config { burst_per_1000: 0, ..Config::BASE };
-        let opt = StreamOption::parse("ka-c1").expect("a candidate");
-        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
-        e.begin(1, Chaos::CALM);
-        for _ in 0..60 {
-            e.tick();
-        }
-        let l = e.world().leader_of(0).expect("a leader");
-        e.world_mut().hold_hands(l, true);
-        let now = e.now();
-        let s = e.world_mut().server_session(l);
-        let call = s.make(sell_on(0, "a"), now);
-        let write = s.make(one_write(0), now);
-        let late = cfg.call_timeout_min + cfg.call_timeout_span + 5;
-        for _ in 0..late {
-            e.tick();
-        }
-        assert!(matches!(status_of(e.world(), l, call), Status::Sent { .. }), "the call still runs");
-        assert!(
-            matches!(status_of(e.world(), l, write), Status::New),
-            "the write still waits behind it: {:?}",
-            status_of(e.world(), l, write)
-        );
-        e.world_mut().hold_hands(l, false);
-        for _ in 0..30 {
-            e.tick();
-        }
-        assert!(matches!(status_of(e.world(), l, call), Status::Done { code: DONE, .. }));
-        assert!(matches!(status_of(e.world(), l, write), Status::Done { code: DONE, .. }));
-    }
-
-    #[test]
     fn a_relayed_call_waits_as_long_as_a_call_may_and_can_end_ok() {
         // Decision E9: a relay waits for a call copy's answer as long as a
         // client waits for a call, not a write's 10 ticks.
@@ -4785,20 +4379,14 @@ mod tests {
     }
 
     #[test]
-    fn under_kag_c0_a_call_refused_retry_ends_at_the_deadline_it_had_when_made() {
+    fn a_call_refused_retry_ends_at_the_deadline_it_had_when_made() {
         // Decision E15 (`error-shape.3`): a call with no definite answer
-        // within its timeout ends, counted from when it was made. Under
-        // K-a-gap a client's second call to a partition is refused `retry`
+        // within its timeout ends, counted from when it was made. A client's second call to a partition is refused `retry`
         // while its first call there runs (`stream-numbers.16`); the
         // hand-ins are held, so that run never ends. With a deadline started
         // again at each copy, the second call is sent again for ever.
         let cfg = Config { burst_per_1000: 0, ..Config::BASE };
-        let opt = StreamOption::parse("kag-c0").expect("a candidate");
-        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
-        e.begin(1, Chaos::CALM);
-        for _ in 0..60 {
-            e.tick();
-        }
+        let mut e = calm(cfg);
         let l = e.world().leader_of(0).expect("a leader");
         e.world_mut().hold_hands(l, true);
         let made = e.now();
@@ -4837,7 +4425,7 @@ mod tests {
     #[test]
     fn server_code_writes_through_its_own_session() {
         let cfg = Config { server_code_every: 10, ..Config::BASE };
-        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, StreamOption::CONTROL));
+        let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
         let mut direct = 0;
         for seed in 1..=5 {
             let _ = run_lead_seed(&mut e, seed);
@@ -4847,15 +4435,25 @@ mod tests {
     }
 
     #[test]
-    fn calls_run_and_answer_under_both_built_options() {
-        for opt in [StreamOption::CONTROL, StreamOption::parse("ka-c1").expect("a candidate")] {
-            let mut e = Exec::new(LeadWorld::<ModelPath>::new(Config::CALLS, opt));
-            let mut c = Counters::default();
-            for seed in 1..=3 {
-                let _ = run_lead_seed(&mut e, seed);
-                c.add(&e.world().counters);
-            }
-            assert!(c.runs > 100 && c.hands > 100 && c.root_runs > 5 && c.nested_ok > 5, "{opt:?}: {c:?}");
+    fn calls_run_and_answer() {
+        let mut e = Exec::new(LeadWorld::<KernelPath>::new(Config::CALLS, StreamOption::Pick));
+        let mut c = Counters::default();
+        for seed in 1..=3 {
+            let _ = run_lead_seed(&mut e, seed);
+            c.add(&e.world().counters);
+        }
+        assert!(c.runs > 100 && c.hands > 100 && c.root_runs > 5 && c.nested_ok > 5, "{c:?}");
+    }
+
+    /// `Config::ALL` leaves out the two configurations made for one plant
+    /// each. A seed panics at a monitor's word, so one of each with every
+    /// rule on is the lockstep on odd bytes and on lists.
+    #[test]
+    fn the_configurations_of_one_plant_run_clean() {
+        for cfg in [Config::BYTES, Config::SHAPES] {
+            let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
+            let _ = run_lead_seed(&mut e, 1);
+            assert!(e.world().counters.applied > 100, "{}: too little ran", cfg.name);
         }
     }
 
@@ -4885,15 +4483,10 @@ mod tests {
     }
 
     #[test]
-    fn option_names_are_the_eight_candidates() {
-        assert_eq!(StreamOption::parse("ka-c0"), Some(StreamOption::CONTROL));
-        assert!(StreamOption::parse("kbh-c1").is_some());
-        assert!(StreamOption::parse("kag-c1").is_none(), "not a candidate");
-        assert!(StreamOption::parse("ka").is_none());
-    }
-
-    fn pick() -> StreamOption {
-        StreamOption::parse("kag-c0").expect("the pick")
+    fn the_stream_options_are_the_pick_and_its_control() {
+        assert_eq!(StreamOption::parse("kag-c0"), Some(StreamOption::Pick));
+        assert_eq!(StreamOption::parse("ka-c0"), Some(StreamOption::Control));
+        assert_eq!(StreamOption::parse("ka"), None);
     }
 
     /// Writes-only (models/leader-path, "Stage B: writes-only"): a seed
@@ -4901,46 +4494,11 @@ mod tests {
     /// a seed that draws one makes a whole-row set on the call's key in
     /// its place.
     #[test]
-    fn the_table_dial_is_on_in_every_configuration() {
-        for name in Config::ALL {
-            let cfg = Config::named(name).expect("a configuration");
-            assert!(cfg.call_table, "{name}");
-            let w = LeadWorld::<ModelPath>::new(cfg, pick());
-            assert!(w.call_table(), "{name}: the model's path builds the table");
-            let off = LeadWorld::<ModelPath>::new(Config { call_table: false, ..cfg }, pick());
-            assert!(!off.call_table(), "{name}");
-        }
-    }
-
-    #[test]
-    fn the_table_dial_moves_no_seed_of_a_short_block() {
-        // The dial's check in small (the kernel's design, 5.3; `sim-run
-        // lead-dial` runs the page's block): this world sends no copy of a
-        // call a leader took, so the dial off gives each seed the events
-        // and the trace hash it has with the dial on. `calls` draws the
-        // most calls, and `links` resends the most.
-        for opt in [pick(), StreamOption::CONTROL] {
-            for name in ["calls", "links"] {
-                let on = Config::named(name).expect("a configuration");
-                let line = |cfg: Config, seed: u64| {
-                    let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, opt));
-                    let o = run_lead_seed(&mut e, seed);
-                    (o.events, o.hash)
-                };
-                for seed in 1..=2 {
-                    let off = Config { call_table: false, ..on };
-                    assert_eq!(line(on, seed), line(off, seed), "{name} {opt:?} seed {seed}");
-                }
-            }
-        }
-    }
-
-    #[test]
     fn writes_only_changes_a_seed_only_where_it_drew_a_call() {
         let short = Config { chaos: Chaos { ticks: 2, ..Config::BASE.chaos }, ..Config::BASE };
         let wo = Config { writes_only: true, ..short };
-        let mut a = Exec::new(LeadWorld::<ModelPath>::new(short, pick()));
-        let mut b = Exec::new(LeadWorld::<ModelPath>::new(wo, pick()));
+        let mut a = Exec::new(LeadWorld::<KernelPath>::new(short, StreamOption::Pick));
+        let mut b = Exec::new(LeadWorld::<KernelPath>::new(wo, StreamOption::Pick));
         let (mut quiet, mut drew) = (0, 0);
         for seed in 1..=40 {
             let (x, y) = (run_lead_seed(&mut a, seed), run_lead_seed(&mut b, seed));
@@ -4973,31 +4531,6 @@ mod tests {
         assert!(quiet >= 3 && drew >= 3, "seeds with no call {quiet}, with one {drew}");
     }
 
-    /// s10, counted only if reached in the writes-only reading, is reached
-    /// on `tail`'s writes-only seeds on the model's path: its counter
-    /// rises with no plant on, and with the plant on the seed is caught by
-    /// `answers`, a monitor of its row. No other plant has a counter.
-    #[test]
-    fn s10_is_reached_on_tail_writes_only_seeds() {
-        for p in Plant::BUILT {
-            let has = p.reached(&PathTally { repeats_tail: 1, ..PathTally::default() }).is_some();
-            assert_eq!(has, Plant::IF_REACHED.contains(&p), "{}", p.id());
-        }
-        let cfg = Config { writes_only: true, ..Config::TAIL };
-        let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
-        let _ = run_lead_seed(&mut e, 1);
-        assert!(Plant::S10.reached(&e.world().tally()).is_some_and(|n| n > 0), "{:?}", e.world().tally());
-    }
-
-    #[test]
-    #[should_panic(expected = "monitor: answers")]
-    fn s10_reached_on_tail_writes_only_is_caught_by_answers() {
-        let cfg = Config { writes_only: true, ..Config::TAIL };
-        let mut w = LeadWorld::<ModelPath>::new(cfg, pick());
-        w.set_plant(Plant::S10);
-        let _ = run_lead_seed(&mut Exec::new(w), 1);
-    }
-
     /// Writes-only, on whole seeds of every configuration: the trace is the
     /// same, tick by tick, up to the first tick where the world with calls
     /// makes a call, or server code makes an ask. (Every whole seed draws a
@@ -5006,7 +4539,7 @@ mod tests {
     #[test]
     fn writes_only_moves_a_seed_first_where_it_draws_a_call() {
         let ticks = |cfg: Config, seed: u64| -> Vec<(u64, bool)> {
-            let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
+            let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
             e.begin(seed, cfg.chaos);
             let mut out = Vec::new();
             for _ in 0..cfg.chaos.ticks {
@@ -5046,7 +4579,7 @@ mod tests {
     fn writes_only_makes_no_call_run_or_hand_in() {
         for name in Config::ALL {
             let cfg = Config { writes_only: true, ..Config::named(name).expect("a configuration") };
-            let mut e = Exec::new(LeadWorld::<ModelPath>::new(cfg, pick()));
+            let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
             for seed in 1..=2 {
                 let _ = run_lead_seed(&mut e, seed);
                 let (c, t) = (e.world().counters, e.world().tally());
@@ -5060,10 +4593,9 @@ mod tests {
         }
     }
 
-    /// The writes-only reading's lists hold together: 19 distinct minima,
-    /// 21 built plants on rows whose configurations and scripts the
-    /// reading runs, and 10 scenarios. `tests/writes_only_page.rs` checks
-    /// that they are the page's.
+    /// The writes-only reading's lists hold together: 19 distinct minima and
+    /// 10 scenarios. `tests/writes_only_page.rs` checks that they are the
+    /// page's.
     #[test]
     fn the_writes_only_lists_hold_together() {
         use crate::lead_script::{SCENARIOS, SCRIPTS_WRITES_ONLY};
@@ -5073,22 +4605,6 @@ mod tests {
         assert_eq!(ids.len(), 19);
         assert!(ids.iter().all(|i| MINIMA.iter().any(|m| m.id == *i && m.config != "calls" && m.config != "free")));
         assert!(SCRIPTS_WRITES_ONLY.iter().all(|s| SCENARIOS.contains(s)));
-        let mut ps: Vec<&str> = Plant::STAGE_B.iter().map(|p| p.id()).collect();
-        ps.sort_unstable();
-        ps.dedup();
-        assert_eq!(ps.len(), 21);
-        for p in Plant::STAGE_B {
-            let r = p.row().expect("a row on the page");
-            assert!(Plant::BUILT.contains(&p) && p.applies(pick()), "{}", r.id);
-            assert!(
-                r.config.is_empty() || (Config::ALL.contains(&r.config) && r.config != "calls" && r.config != "free")
-            );
-            let runs = r.scenarios.iter().filter(|s| SCRIPTS_WRITES_ONLY.contains(s)).count();
-            // Each runs somewhere: on its configuration, or in a script.
-            assert!(!r.config.is_empty() || runs > 0, "{}", r.id);
-            assert!(Plant::IF_REACHED.contains(&p) || runs == r.scenarios.len(), "{}", r.id);
-        }
-        assert!(Plant::IF_REACHED.iter().all(|p| Plant::STAGE_B.contains(p)));
     }
 
     #[test]

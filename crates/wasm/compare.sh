@@ -1,9 +1,9 @@
 #!/bin/sh
 # The native and WASM compare with the kernel inside (the kernel's design,
 # 5.4 gate 4 and 7.1 risk 10). A writes-only shard of each of the 8
-# configurations of the leader-path world, on the kernel's path, run by the
-# native runner and by the WASM build under Node; every seed line must be
-# the same, and no seed red on either side.
+# configurations of the leader-path world, run by the native runner and by
+# the WASM build under Node; every seed line must be the same, and no seed
+# red on either side.
 #
 #   sh crates/wasm/compare.sh          builds both, compares; ends "ok wasm compare"
 #   sh crates/wasm/compare.sh trap     builds both with a planted trap (a
@@ -15,7 +15,8 @@
 #
 #   SHARD  the shard of each configuration's seeds 1 to 1,000, as
 #          lead-sweep's --shard takes it. Default 0/10: 100 seeds a
-#          configuration, 800 in all.
+#          configuration, 800 in all. The trap shows in every seed, so its
+#          default is 0/100, 80 in all.
 #   WORK   where the seed lines go. Default a fresh temporary folder,
 #          removed at the end; a folder given is kept.
 #
@@ -25,7 +26,8 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-SHARD=${SHARD:-0/10}
+case "${1:-check}" in trap) few=0/100 ;; *) few=0/10 ;; esac
+SHARD=${SHARD:-$few}
 case "$SHARD" in *[!0-9/]*|/*|*/|*/*/*|'') echo "FAILED wasm compare: SHARD is i/n"; exit 1 ;; esac
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 if [ -z "${WORK:-}" ]; then
@@ -47,7 +49,7 @@ lines() {
   shift 2
   cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$t" -p sim-run "$@" || return 2
   cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$t" -p wasm --target $W32 "$@" || return 2
-  "$t/release/sim-run" lead-sweep --option kag-c0 --path kernel --writes-only --shard "$SHARD" > "$WORK/$p-native-all.txt"
+  "$t/release/sim-run" lead-sweep --option kag-c0 --writes-only --shard "$SHARD" > "$WORK/$p-native-all.txt"
   NATIVE_EXIT=$?
   grep -E '^(base|lag|tail|cut|links|calls|free|listen) [0-9]+ ' "$WORK/$p-native-all.txt" > "$WORK/$p-native.txt"
   grep -h '^FAIL lead sweep .* seed ' "$WORK/$p-native-all.txt" > "$WORK/$p-native-red.txt"
@@ -83,7 +85,7 @@ judge() {
   fi
   [ "$n" -gt 0 ] || { echo "FAILED wasm compare: no seed ran"; return 1; }
   echo "sha256 of the lines: $(sha256sum < "$WORK/$p-native.txt" | cut -d' ' -f1)"
-  echo "ok wasm compare: $n seeds, shard $SHARD of each of 8 configurations, native and WASM lines equal, writes-only, kernel path"
+  echo "ok wasm compare: $n seeds, shard $SHARD of each of 8 configurations, native and WASM lines equal, writes-only"
 }
 
 # case <name> <native exit> <WASM exit> <native lines> <WASM lines> <native

@@ -385,12 +385,6 @@ impl Files {
         &*self.disk
     }
 
-    /// The disk, shared.
-    #[must_use]
-    pub fn shared_disk(&self) -> Arc<dyn Disk> {
-        Arc::clone(&self.disk)
-    }
-
     /// Whether a name is one this life may make: it carries the epoch.
     fn own(&self, name: &str) -> io::Result<()> {
         if !rule!("dir-lease.14", carries(name, self.epoch), off = true) {

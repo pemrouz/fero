@@ -1,66 +1,42 @@
 # Probe P3: the time to change
 
-**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p3).
+How it came to be: [the page before 2026-12-23](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/README.md).
 
-How long does it take from a one-line edit of a Raft rule to 200 seeds run again? This page says how the harness works. The result and how it was checked are in [the probe sheet](../README.md), section P3. The reading was fixed before the run, in the sheet's section "P3 and P4: readings fixed before the run" (V5-41).
+## The question and the verdict
 
-**All times here are provisional.** They were taken on a shared cloud box with 4 cores, not on the quiet machine.
+You change one line of a Raft rule. How long until 200 seeds of the simulator have run again on the new code? The kill line was 30 s, projected to a kernel of 10,000 lines. The fallback was to split the kernel into several crates, one for each mechanism, so that an edit rebuilds less.
 
-## One run
+**Passed.** The laptop judges, and it read **16.49 s**. The cloud box read 9.95 s. The kernel was not split. The way to read the number was fixed before the run, as [V5-41](../../docs/DECISIONS.md) asks.
 
-1. **The edit.** One line of [crates/raft](../../crates/raft) changes, the same line each time.
-2. **The native build.** `cargo build --release -p sim-run`: the simulator's runner with no Node.
-3. **The WASM build.** `cargo build --release -p wasm --target wasm32-unknown-unknown`: the module P2 runs under Node.
-4. **200 seeds.** A new Node process loads `data`, compiles the module and runs seeds 1 to 200 with `data` folding each committed batch, as P2's byte check ran them ([lines.mjs](../p2/lines.mjs)).
-5. **The undo.** The line goes back.
+The projection is not the time you wait. As run on the laptop, the whole loop took 41 s, because each build already compiled more than 25,000 lines.
 
-Steps 2, 3 and 4 are timed one by one. After the undo the clean code is built again, not timed by the reading, so that the next run starts from a clean build, as a real edit does.
+## What was timed
 
-A **series** is one warm-up run, not counted, then five counted runs. If any timed step spreads by more than 20 % of its median (largest less smallest), five more run.
+One run is one edit, the native build of the simulator, its WASM build, and 200 seeds in a new Node process. Then the edit is undone. The edit was one character in `raft-term-vote.2` (in `crates/raft/src/raft.rs`): an election timer runs out one tick later. Raft stays safe with it, so every seed runs to its end, but the seeds' hashes change, which shows that the edit was in the build.
 
-## The edit
+One warm-up run was not counted. The number is the median of five runs, or of ten if five spread by more than 20 %, as they did on the laptop. Each build's time was divided by the lines it compiled and scaled to 10,000 lines. The seeds' time was added as it was.
 
-Rule `raft-term-vote.2` says a follower or a candidate stands for election when its election timer runs out. The edit makes the timer run out one tick later:
+| Step, on the laptop | As run | At 10,000 lines |
+|---|---:|---:|
+| The native build | 23.24 s | 8.94 s |
+| The WASM build | 17.66 s | 7.07 s |
+| 200 seeds | 0.48 s | 0.48 s |
+| In all | 41.36 s | 16.49 s |
 
-    -        self.election_elapsed >= self.randomized_election_timeout
-    +        self.election_elapsed > self.randomized_election_timeout
+## What it found that still binds
 
-It is in `crates/raft/src/raft.rs`, the largest file of the port. Raft stays safe with it *(reasoned)*, so every seed runs to its end. The seeds' hashes change: 413,043 events in 200 seeds, against 412,276 without it *(counted)*. That is how the harness knows the edit was in the build that ran.
+- **The builds are the cost, not the seeds.** Cargo compiles again only the crates an edit reaches, but the release profile compiles each of those whole. Raft sits under everything, so an edit there rebuilds it all.
+- **No fix was needed.** The builds used the plain release profile, which tests and tools keep; only what ships is built with the slower link-time optimisation (V5-73). If the loop gets too slow, a lighter profile for the simulator is the first thing to try, and the crate split the second.
+- **Keep crates that generate code out.** The kernel and the simulator have no build script, no procedural macro and no outside crate, and `node tools/crates-gate.mjs` holds the last of these.
 
-## Where the edit is made
+## What it does not cover
 
-In a copy of the workspace under `WORK`, never in this tree. Other work in the tree never sees the edit. The edit is undone at the end of each run, when a step fails, and on Ctrl-C. `prepare` makes the copy again from the tree each time.
+- **The kernel's own path.** The probe edited Raft, and its seeds were P2's stand-in world, with no kernel in them. The real check is still owed: one kernel rule edited, both builds, then gate 8's 104 seeds, in 30 s. On the cloud box the seeds took 17 s and the builds 46 s. It closes with one laptop reading ([kernel DESIGN](../../crates/kernel/DESIGN.md) 7.2, "The 30-second loop"). If it does not fit, the shard gets smaller or runs nightly.
+- **The kernel's size today.** It is far past 10,000 lines, so a pass at 10,000 says less than it did.
+- **The kernel's lines were not counted.** `sim` depends on `kernel`, so on the laptop each build compiled it too, but the harness divided by the lines of the other crates only. That makes a line look dearer than it is, so the true projection is lower than 16.49 s.
+- **Other edits.** Only one place was edited. The straight line from today's size to 10,000 is an assumption.
+- **The tests.** `cargo test`, etcd's files and the marker runs are not in the loop.
 
-## The checks the harness makes
+## The code
 
-- **Before:** the clean build's 200 seed lines equal the first 200 lines of P2's kept list ([seeds-1-1000.txt](../p2/results/seeds-1-1000.txt)).
-- **In each run:** the edited seeds give the same list in every run, and it differs from the kept list.
-- **After:** the edited file is byte for byte what it was before the series, and the clean seeds equal the kept list again.
-
-If one fails, the series is not kept.
-
-## The files
-
-| File | What |
-|---|---|
-| [run.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/run.mjs) | The harness: `prepare` (the copy, both builds, the seed check) and `series` (the runs) |
-| [judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/judge.mjs) | Reads the series and prints the verdict by the fixed reading |
-| [run.sh](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/run.sh) | Runs it all, with the lock wrappers of a shared machine |
-| [results/release.jsonl](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/results/release.jsonl) | The series: one line for the series, one per run, one for the end checks |
-| [results/verdict.md](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/results/verdict.md) | What `judge.mjs` printed |
-
-The lines of the crates each build compiles again are counted by [count-lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/count-lines.mjs), in its `crates` mode: the crate's `src/` tree, without unit tests.
-
-## How to run it again
-
-From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later, and a checkout of `data` at commit `63fea66`: set `DATA_DIR`, or put it in `data` next to this repo.
-
-    DATA_DIR=<data checkout> sh probes/p3/run.sh        # prepare, the timed series, the verdict; ends `ok p3`
-    sh probes/p3/run.sh judge                          # the verdict again, from results/
-    node probes/count-lines.mjs crates raft sim sim-run wasm
-
-`WORK=<scratch dir>` puts the copy and the builds elsewhere (default `target/p3`). `PROFILE=<name>` builds with another cargo profile, for a light profile if one is ever needed; a series on it is the one judged. On a shared machine `HEAVY=<a lock wrapper>` wraps the preparing builds and `TIMING=<a lock wrapper>` the whole timed series. `QUICK=1 node probes/p3/run.mjs series release`, after `prepare`, makes one counted run and keeps nothing: a try, not a reading.
-
-## The clock
-
-On 2026-11-29, in the cloud *(measured by time stamps)*: the run kept here took 83 seconds, from 01:26:09 to 01:27:32 UTC. The timed series held the box alone for about 75 of them; the rest was the preparing builds.
+It left the tree. The harness is in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p3), with [the line counter](https://github.com/pemrouz/fero/blob/06104b4d/probes/count-lines.mjs) it used. The laptop's reading is kept in [its sheet](../../perf/laptop/results/2026-12-20/sheet.md), under "The time to change".

@@ -21,7 +21,7 @@ use ::io::link::{self, Came, Got, Inbound, Why};
 use ::io::links::{Arrived, Close, Dials, Links, Opts, Out, Outgoing, Returned, Shared, ToLinks, Ups};
 use ::io::names::Cluster;
 use ::io::port::Bell;
-use kernel::{Consensus, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::crc::crc32;
@@ -857,7 +857,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
         fresh_ms: 20,
         session_ms: 1_500,
         election_ms: 10,
-        consensus: Consensus::Inside(kernel::Dials::default()),
+        consensus: kernel::Dials::default(),
         threads: kernel::Threads::One,
     });
     let mut tape = Tape::new(&Header { epoch: 1, member: cluster.mine().name }, 1);

@@ -108,7 +108,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `alloc.rs` | no heap call a record in steady state (CP1) |
 | `rules.rs` | the walls, below |
 
-Each file of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural). `<name>_plants.rs` switches each of its ids off in turn. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
+Each file of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural), then switches each of its ids off in turn ([rule](../rule/src/plants.rs)); `PLANTS_SHOW=<id>` prints every row one id turns red. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
 
 The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each one's head has its command.
 

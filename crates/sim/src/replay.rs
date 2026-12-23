@@ -59,7 +59,7 @@ use alloc::vec::Vec;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use kernel::flow::Dials;
-use kernel::{Consensus, Entry, HandTo, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{Entry, HandTo, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
@@ -502,7 +502,7 @@ pub(crate) fn replay_life(
     let (_, seed) = life_seed_of(o.seed, o.server, life);
     let cluster = members(o.servers);
     // Under `Inside`, the life's first chain number is its segment's.
-    let consensus = Consensus::Inside(inside_dials(first, o.setting));
+    let raft = inside_dials(first, o.setting);
     let opts = NodeOpts {
         project: PROJECT,
         member: member_id(o.server),
@@ -513,7 +513,7 @@ pub(crate) fn replay_life(
         fresh_ms: FRESH_MS,
         session_ms: SESSION_MS,
         election_ms: ELECTION_MS,
-        consensus,
+        consensus: raft,
         threads: o.setting.of(thread),
     };
     let groups = groups_of(PROJECT, t);

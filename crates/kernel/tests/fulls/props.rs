@@ -595,3 +595,41 @@ pub fn healing(seed: u64, runs: u32, inputs: u32) -> Result<Healed, String> {
     }
     Ok(seen)
 }
+
+/// Property 1 over three seeds of 200 drawn runs of 60 inputs, each case
+/// reached.
+fn no_data_write_is_taken_while_short() -> Result<(), String> {
+    for seed in [11, 12, 13] {
+        let seen = refusal(seed, 200, 60)?;
+        let reached = seen.refused > 0
+            && seen.kept > 0
+            && seen.retaken > 0
+            && seen.hands_refused > 0
+            && seen.wholes_refused > 0
+            && seen.batches_refused > 0
+            && seen.banded > 0
+            && seen.by_rows > 0;
+        if !reached {
+            return Err(format!("seed {seed}: a case not reached: {seen:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// Property 2 over three seeds of 300 drawn worlds of 60 inputs, each case
+/// reached.
+fn healing_never_promotes_a_full_follower() -> Result<(), String> {
+    for seed in [21, 22, 23] {
+        let seen = healing(seed, 300, 60)?;
+        if !(seen.full_learner > 0 && seen.full_gone > 0 && seen.removed_full > 0 && seen.promoted > 0) {
+            return Err(format!("seed {seed}: a case not reached: {seen:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// The two checks, as rows.
+pub const ROWS: &[(&str, Row)] = &[
+    ("no_data_write_is_taken_while_short", no_data_write_is_taken_while_short),
+    ("healing_never_promotes_a_full_follower", healing_never_promotes_a_full_follower),
+];

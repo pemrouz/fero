@@ -66,12 +66,12 @@ none, or not known, is listed with none.
 
 `cargo test --release -p directory` runs:
 
-- `tests/table.rs`, the crate's table (`tests/common/rows.rs`, 33 rows,
+- `tests/plants.rs`, the crate's table (`tests/common/rows.rs`, 33 rows,
   written before the code): every input and record, the golden files of
   `wire` byte for byte, each of the 10 bad link files, the three rules'
-  cases, and that any seed gives the same effects;
-- `tests/plants.rs`, each rule switched off in turn, with the rows it must
-  turn red, and a check that every marker has a plant;
+  cases, and that any seed gives the same effects; then each rule switched
+  off in turn, with the rows it must turn red, and a check that every
+  marker has a plant ([rule](../rule/src/plants.rs));
 - `tests/model.rs`, 700,000 seeded steps held to a plain model of lists
   and maps, in three shapes: small, wide (300 links, 3,000 names) and deep
   (a listing past 64 addresses and 64 machines);

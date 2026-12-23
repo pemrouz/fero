@@ -230,18 +230,8 @@ thread_local! {
 /// placed as `threads` says, and gives the red ones, each with why.
 pub fn red_rows(threads: Threads, only: Option<&str>) -> Vec<String> {
     SETTING.set(threads);
-    let mut red = Vec::new();
-    for (name, row) in GROUP_ROWS.iter().chain(super::calls::CALL_ROWS) {
-        if only.is_some_and(|o| o != *name) {
-            continue;
-        }
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(row)) {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => red.push(format!("{name}: {why}")),
-            Err(_) => red.push(format!("{name}: panicked")),
-        }
-    }
-    red
+    let rows = GROUP_ROWS.iter().chain(super::calls::CALL_ROWS).copied();
+    rule::plants::red(rows.filter(|(name, _)| only.is_none_or(|o| o == *name)))
 }
 
 /// The resources a row opens after its own when groups share the threads

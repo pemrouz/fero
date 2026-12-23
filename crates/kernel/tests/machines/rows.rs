@@ -1,6 +1,6 @@
 //! The rows of the table of machines, each named for what it holds. The
 //! ids that turn a row red when switched off are named in
-//! `tests/members_plants.rs`.
+//! `tests/members.rs`.
 
 use kernel::members::{Change, Refused, Roll, DRAINED, DRAINING, FULL, RETIRING};
 

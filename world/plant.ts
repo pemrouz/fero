@@ -27,7 +27,7 @@
 //
 // RP10 (spec/RECORDER.md 2.10), the viewer's:
 //   RP10: this tree's runner keeps the traces of `base` seeds 1 to 3 (`--keep`), with their
-//        histories; then a copy of the tree in which world/view.ts joins an answer to its ask by
+//        histories; then a copy of the tree in which world/trace.ts joins an answer to its ask by
 //        the ask number alone, leaving out the link and the life. The copy's `world/view.ts
 //        --check` on those traces must be red by `its answer`, and this tree's green.
 //
@@ -129,7 +129,7 @@ const rp11 = (wasm: string): number => {
   return 0
 }
 
-/** RP10's site: the key by which the viewer joins an answer to an ask, as world/view.ts has it. */
+/** RP10's site: the key by which the viewer joins an answer to an ask, as world/trace.ts has it. */
 const RP10_KEY = 'const joinKey = (x: { readonly s: number, readonly l: number, readonly link: number, readonly ask: number }): string => '
 const RP10_SITE = RP10_KEY + '`${x.s}/${x.l}/${x.link}/${x.ask}`\n'
 const RP10 = { set: '// RP10, planted: an answer joined to its ask by the ask number alone.\n' + RP10_KEY + '`${x.s}/${x.ask}`\n', top: '' }
@@ -143,7 +143,7 @@ const rp10 = (wasm: string): number => {
     return 1
   }
   const folders = [1, 2, 3].map((n) => path.join(traces, `base-${n}`))
-  const at = copy('RP10', RP10, path.join('world', 'view.ts'), RP10_SITE)
+  const at = copy('RP10', RP10, path.join('world', 'trace.ts'), RP10_SITE)
   const check = (root: string): { code: number | null, out: string } => {
     const r = spawnSync(process.execPath, [path.join(root, 'world', 'view.ts'), '--check', ...folders], { encoding: 'utf8', env: { ...process.env, FERO_WASM: wasm, RULE_OFF: '' } })
     return { code: r.status, out: (r.stdout + r.stderr).split(traces + path.sep).join('') }

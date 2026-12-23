@@ -3,8 +3,8 @@
 
 Stage 3: the named stream plants and the need probes, on the candidates
 that survive stage 1.  Stage 4: the one-line mistakes, on the pick and the
-runner-up only.  README.md beside this file fixes both ("Planted mistakes",
-"Reading, fixed before the run").
+runner-up only.  README.md beside this file says what each is for
+("Planted mistakes", "The owed run").
 
 The catch rule, the same for every kind: a mistake is caught by a property
 of its row, on a run where that property holds on the unplanted model for
@@ -17,7 +17,7 @@ results/base.json.
 
 Properties a row may name:
   Once InOrder SlotSeq OneRun OkTrue NoFalseSkip NoStuck   the safety runs
-      (OneRun reads OneRunPerNumber in the worlds with Retry, as the page says)
+      (OneRun reads OneRunPerNumber in the worlds with Retry)
   DoorTrue NoFalseSkipOwn OkOwnNumber NoLostOk DoorRests   the five the owed
       run adds, in the safety runs of kag-c0b and kag-c0r only
   OneRunPerNumber   the worlds with Retry
@@ -28,7 +28,7 @@ Properties a row may name:
   safety            any of the safety properties, CanFinish included
 
 The places a row runs on (mutants.txt, column "where"):
-  worlds   the worlds (the page's twelve and revive), with rechain (the pick's way after unknown);
+  worlds   the first 13 worlds, with rechain (the pick's way after unknown);
            for kag-c0b and kag-c0r also the owed run's eight new worlds
   resend   the resend runs rs-crash, rs-loss, rs-other
   live     the live runs live, nest-live, chain-live, retry-live
@@ -59,7 +59,7 @@ Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), HEAVY (an optional wrapper command), LIMIT (seconds one run
 may take, default 900), WORKERS (TLC workers, default 2), JOBS (runs side
 by side, default 1), HEAP (default 3g), BUDGET (stage 4: seconds of runs in
-all, default 14400, the page's 4 hours), PICK (stage 4: the pick and the
+all, default 14400, 4 hours), PICK (stage 4: the pick and the
 runner-up, for example PICK="kbg-c0 kag-c0"), RESUME (the WORK folder of a
 stage that stopped: a run it already made is read back from there, not made
 again, when its planted model and its cfg are the same as now; a live run is
@@ -863,8 +863,8 @@ def line_part(f, title, text, part, tag="", na=()):
                 f"{more}*bound* (a world has "
                 "the ingredients, but a constant is too small), *the property does not look* "
                 "(the harm is real, but no required property reads it), *model gap* (fixed, or "
-                "open), *covered by a rule not written* (only a rule that counts.md leaves "
-                f"unwritten hides it; with that rule off, {written}, a required "
+                "open), *covered by a rule not written* (only a rule that is not "
+                f"written, README \"The candidates\", hides it; with that rule off, {written}, a required "
                 f"property catches it). {resend}\n\n")
         f.write("| id | candidate | the mistake | caught on a resend run | class | why |\n"
                 "|---|---|---|---|---|---|\n")

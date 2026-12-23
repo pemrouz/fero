@@ -23,7 +23,7 @@ wire = { path = "../wire" }
 # The tests switch markers off one at a time (tests/plants.rs). A
 # dev-dependency's features reach only the test build, never the graph of a
 # crate that depends on the directory.
-rule = { path = "../rule", features = ["switch"] }
+rule = { path = "../rule", features = ["plants", "switch"] }
 
 [lints]
 workspace = true

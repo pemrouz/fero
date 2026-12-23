@@ -54,12 +54,9 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("failed_flush_condemns_across_a_power_cut", failed_flush_condemns_across_a_power_cut),
     ("two_threads_rows_take_chain_numbers_as_they_come", two_threads_rows_take_chain_numbers_as_they_come),
     ("two_threads_marks_cover_only_what_was_flushed", two_threads_marks_cover_only_what_was_flushed),
+    // The power-cut sweep (SHELL 2.5), the slowest row here.
+    ("power_cut_at_every_call", power_cut_at_every_call),
 ];
-
-/// The heavy rows: the power-cut sweep (SHELL 2.5). `tests/journal.rs`
-/// runs them beside the journal table, and the bite runs them once with
-/// every rule on and then only for the ids that name them.
-pub const HEAVY_ROWS: &[(&str, super::Row)] = &[("power_cut_at_every_call", power_cut_at_every_call)];
 
 /// The boot table: torn ends, ends from names, cut rows, taint, the
 /// refusals, crashes between the rename and the first segment, and 7.2's

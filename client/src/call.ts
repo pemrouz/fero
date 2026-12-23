@@ -21,7 +21,7 @@ import { FeroError, NEVER_LEFT, codeName, refused } from './error.ts'
 import { pastCap } from './size.ts'
 import { type Tally } from './write.ts'
 
-/** A call's deadline, from when it was made (E15). */
+/** A call's deadline, from when it was made (`error-shape.3`): client/DESIGN.md has no E15; it is models/leader-path's decision E15 */
 export const CALL_MS = 10_000
 
 /** Where a call's copy goes: a path call to its slot's leader, a root call to any linked server. */

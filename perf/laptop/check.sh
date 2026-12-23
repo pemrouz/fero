@@ -166,7 +166,7 @@ for want in '| 2 (middle) | 1100 ms | 5.2 ms | 4.2 ms | 9.2 ms |' \
   '| 2 (middle) | 5540 | 0.592 ms | 2.128 ms | 12.092 ms | 6252 |' \
   'The middle is 193312 a second against 500000: misses. **Judged**.' \
   'The middle is 142862 a second against 2000000: misses. A session was held below its window' \
-  '36 lines, blocks 12 in all. Pauses (journal/links/reader, and the tape writer since H7) recorded: 0/0/0/0, 0/1/0/0, 0/2/0/0, 0/3/0/0. Tape lost: 0 bytes in all. **Judged**.' \
+  '36 lines, blocks 12 in all. Pauses (journal/links/reader, and the tape writer) recorded: 0/0/0/0, 0/1/0/0, 0/2/0/0, 0/3/0/0. Tape lost: 0 bytes in all. **Judged**.' \
   '200 seeds in 1100 ms against 1,000 ms, misses; p99 4.2 ms against 5 ms, holds' \
   '| PK1 at 1 writer | 2.361 (over), 2.253 (over), 2.252 (over) | 2.253 over |' '| PK8 words minus bytes | 25.5, 21.8, 22.8 | 22.8 holds |' \
   "Part 2's rows that wait"; do

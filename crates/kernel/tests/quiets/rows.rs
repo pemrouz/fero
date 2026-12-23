@@ -1,5 +1,5 @@
 //! The rows of quiet groups, each named for what it holds. The ids that
-//! turn a row red when switched off are named in `tests/quiet_plants.rs`.
+//! turn a row red when switched off are named in `tests/quiet.rs`.
 
 use kernel::quiet::{Facts, Fx, State, NEVER};
 use wire::num::ix64;

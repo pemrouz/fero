@@ -3,7 +3,7 @@
 //! or to a leader's heal told it, and what must come out. A row returns
 //! `Err` naming what it found when something else comes out, so a planted
 //! mistake can be told by the rows it turns red
-//! (`tests/watch_plants.rs`).
+//! (`tests/watch.rs`).
 //!
 //! The hand-away's rows run on healing's worlds (`heals`, HEAL 2.5 and
 //! 2.6): a group, its record, its machines and its followers' answers,

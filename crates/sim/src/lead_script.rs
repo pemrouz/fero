@@ -2,8 +2,7 @@
 //! "Schedules and chaos", "Scripted scenarios").
 //!
 //! Each is a calm, deterministic run built with the executive's
-//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`, in the
-//! style of P2's `fresh`. Clients make no asks of their own: the script
+//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`. Clients make no asks of their own: the script
 //! makes each one. A script may hold a copy's applies past an index, so the
 //! commit runs ahead of the apply, and may start a leader transfer.
 //!
@@ -11,10 +10,8 @@
 //! that shows it reached the point it is for. With a planted mistake that
 //! names it, a monitor panics on the way.
 //!
-//! Each runs on the path `P` (the kernel's design, 5.3): the model's, or
-//! the kernel's driven through its door. A plant is the path's own: the
-//! page's on the model's path, a rule id switched off on the kernel's
-//! (`Plant::RuleOff`).
+//! Each runs on the path `P`. A plant switches one of the kernel's rules
+//! off (`Plant::RuleOff`), or is a client's or the world's.
 //!
 //! It also holds the **stand-in main thread** (the page's E13): what
 //! JavaScript does on a server. It takes, reads rows as of the last take,
@@ -219,13 +216,12 @@ impl StandIn {
 }
 
 /// The scenarios, in the page's order.
-pub const SCENARIOS: [&str; 21] = [
+pub const SCENARIOS: [&str; 20] = [
     "lag-two-writes",
     "new-key-tail",
     "remove-tail",
     "gain-fold",
     "cut-and-replace",
-    "remove-add-write",
     "sell-race",
     "read-between",
     "listen-window",
@@ -524,7 +520,6 @@ pub fn scenario<P: Path + Plantable>(name: &str, plant: Plant, opt: StreamOption
         "answer-timing" => answer_timing::<P>(plant, opt),
         "field-97" => field_97::<P>(plant, opt),
         "transfer-drop" => transfer_drop::<P>(plant, opt),
-        "remove-add-write" => remove_add_write::<P>(plant, opt),
         "sell-race" => sell_race::<P>(plant, opt),
         "read-between" => read_between::<P>(plant, opt),
         "listen-window" => listen_window::<P>(plant, opt),
@@ -540,51 +535,6 @@ pub fn scenario<P: Path + Plantable>(name: &str, plant: Plant, opt: StreamOption
 
 fn sell(k: &Key, pick: u32) -> Call {
     Call { method: Method::Sell, path: Some(k.clone()), other: None, pick }
-}
-
-/// `remove-add-write` (M4, the free list on): remove x, add y, write x, all
-/// judged before the remove applies; the stand-ins take between the
-/// remove's apply and the add's.
-fn remove_add_write<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
-    let cfg = Config { free_list: true, ..script_config("remove-add-write") };
-    let mut r = Run::<P>::with("remove-add-write", plant, opt, cfg)?;
-    for s in 0..SERVERS {
-        r.e.world_mut().hold_takes(s, true);
-    }
-    let l = r.w().leader_of(0).expect("a leader");
-    let (x, y) = (key(0, "a"), key(0, "n0"));
-    r.seed_row(0, l, &x, obj())?;
-    r.hold(0);
-    let w1 = r.ask(0, l, remove(&x));
-    r.judge(0, w1)?;
-    r.ticks(1);
-    let w2 = r.ask(0, l, set(&y, obj(), Guard::None));
-    r.judge(0, w2)?;
-    r.ticks(1);
-    let w3 = r.ask(0, l, set(&x, Val::Int(3), Guard::None));
-    r.judge(0, w3)?;
-    let s = r.session(0);
-    let i1 = r.appended(s, w1)?;
-    let i2 = r.appended(s, w2)?;
-    let i3 = r.appended(s, w3)?;
-    r.expect(i1 < i2 && i2 < i3, "the three are in three entries")?;
-    r.release(0, i1);
-    r.until(30, "every copy applied the remove", |w| (0..SERVERS).all(|s| w.applied_of(s, 0) >= i1))?;
-    for s in 0..SERVERS {
-        r.take(s);
-    }
-    r.release(0, i2);
-    r.until(30, "every copy applied the add", |w| (0..SERVERS).all(|s| w.applied_of(s, 0) >= i2))?;
-    r.release(0, u64::MAX);
-    r.done(0, w3, 40)?;
-    let t = r.w().tally();
-    r.expect(t.places_held >= 1, "the leader held the removed place back")?;
-    r.expect(t.places_given >= 1, "a follower gave the place to the new key")?;
-    r.finish()?;
-    Ok(ScenarioReport {
-        name: r.name,
-        what: format!("places held back {}, given to another key {}", t.places_held, t.places_given),
-    })
 }
 
 /// `sell-race` (M5): `sell` reads a hot row as of the last take; a plain
@@ -681,8 +631,7 @@ fn late_hand_in<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<
     r.until(20, "the late hand-in dropped", |w| w.tally().hands_dropped >= 1)?;
     let (code, _) = r.done(0, c, 60)?;
     r.expect(code == crate::lead::UNKNOWN, "the call is told unknown")?;
-    // The writer's next call runs to its end at the leader: under K-b its
-    // number counts only there, in its end record (s03's K-b form).
+    // The writer's next call runs to its end at the leader.
     let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(key(0, "c")), pick: 1 };
     let c2 = r.call(0, l, two);
     let (code, _) = r.done(0, c2, 80)?;
@@ -1185,198 +1134,28 @@ fn transfer_drop<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lead_path::ModelPath;
-
-    fn c1() -> StreamOption {
-        StreamOption::parse("ka-c1").expect("a candidate")
-    }
-
-    #[test]
-    fn each_plant_fails_its_scenarios_with_a_monitor_of_its_row() {
-        extern crate std;
-        use crate::lead::PLANTS;
-        use alloc::string::ToString;
-        let mut runs = 0;
-        let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        for opt in [StreamOption::CONTROL, c1(), kag, kbg] {
-            for row in PLANTS.iter().filter(|r| Plant::BUILT.contains(&r.plant) && r.plant.applies(opt)) {
-                for name in row.scenarios {
-                    let got = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-                        scenario::<ModelPath>(name, row.plant, opt)
-                    }));
-                    let Err(p) = got else { panic!("{} on {name}: not caught", row.id) };
-                    let msg = p.downcast_ref::<String>().cloned().unwrap_or_else(|| "?".to_string());
-                    let m = msg.strip_prefix("monitor: ").and_then(|r| r.split(':').next()).unwrap_or("");
-                    assert!(row.monitors.contains(&m), "{} on {name}: caught by {msg}, outside its row", row.id);
-                    runs += 1;
-                }
-            }
-        }
-        assert_eq!(
-            runs,
-            28 + 33 + 33 + 29,
-            "the built plants name 28 scenario runs for K-a with C0, 33 with C1, 33 for K-a-gap, 29 for K-b-gap"
-        );
-    }
+    use crate::lead_kernel::KernelPath;
 
     #[test]
     fn every_scenario_passes_with_no_plant() {
-        let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        for opt in [StreamOption::CONTROL, c1(), kag, kbg] {
-            for name in SCENARIOS {
-                let r = scenario::<ModelPath>(name, Plant::None, opt);
-                assert!(r.is_ok(), "{name}: {r:?}");
-            }
+        for name in SCENARIOS {
+            let r = scenario::<KernelPath>(name, Plant::None, StreamOption::Pick);
+            assert!(r.is_ok(), "{name}: {r:?}");
         }
     }
 
     #[test]
-    fn the_call_behind_path_costs_nothing_under_the_control_and_waits_under_c1() {
-        let a = call_behind::<ModelPath>(StreamOption::CONTROL).expect("the path runs");
-        assert_eq!(a.cost(), 0, "{a:?}");
-        let b = call_behind::<ModelPath>(c1()).expect("the path runs");
-        assert!(b.p.commits > 1 && b.q.commits == 1, "the write to p waits for the call; q does not: {b:?}");
-    }
-
-    #[test]
-    fn under_kbg_c0_the_call_counts_at_its_end_and_later_asks_wait_for_it() {
-        // K-b-gap with C0: the take logs no record and moves no mark; the
-        // asks behind the call name its number as their number before and
-        // are refused `gap` until its end record is in the log end.
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        assert!(kbg.built());
-        let mut r = Run::<ModelPath>::new("kbg", Plant::None, kbg).expect("a run");
-        let l = r.w().leader_of(0).expect("a leader");
-        let p = key(0, "a");
-        let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
-        let c = r.call(0, l, two);
-        let w = r.ask(0, l, set(&p, Val::Int(1), Guard::None));
-        assert_eq!(r.done(0, c, 80).expect("the call answers").0, 0, "the call answers ok");
-        assert_eq!(r.done(0, w, 80).expect("the write answers").0, 0, "the write answers ok");
-        let s = r.session(0);
-        let verdicts: Vec<Verdict> =
-            r.w().notes().iter().filter(|n| n.session == s && n.link_ask == w).map(|n| n.verdict).collect();
-        assert!(verdicts.len() >= 2 && verdicts[0] == Verdict::Gap, "{verdicts:?}");
-        assert!(matches!(verdicts.last(), Some(Verdict::Taken(_))), "{verdicts:?}");
-        let ended = r.w().tally().calls_taken;
-        assert_eq!(ended, 1, "one call taken");
-        r.finish().expect("the run settles");
-        // The order holds: the write's change comes after both of the call's.
-        assert_eq!(r.w().order.after_definite, 0, "{:?}", r.w().order);
-    }
-
-    #[test]
-    fn under_kbg_c0_s04_takes_a_hand_in_under_its_calls_number() {
-        // Planted mistake s04's K-b form (models/call-stream's s04): the
-        // hand-in carries its call's stream and number and meets the take
-        // rule. Under K-b the call's number is not in the log until its end
-        // record, so the first hand-in is taken under it and moves the mark.
-        // The plain model puts it in the slot leader's stream, so `judge` or
-        // `append` sees it at once (here `append`: the record's stream; on
-        // seeded `calls`, `judge`). With only K-a's form (a repeat, dropped)
-        // s04 changed nothing under K-b, and no seed of `calls` caught it.
-        extern crate std;
-        use alloc::string::ToString;
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        let got = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {
-            scenario::<ModelPath>("call-behind", Plant::S04, kbg)
-        }));
-        let Err(p) = got else { panic!("s04 changed nothing under kbg-c0") };
-        let msg = p.downcast_ref::<String>().cloned().unwrap_or_else(|| "?".to_string());
-        assert!(msg.starts_with("monitor: judge:") || msg.starts_with("monitor: append:"), "{msg}");
-    }
-
-    #[test]
-    fn a_copy_of_a_call_that_ended_is_a_repeat_answered_from_its_kept_record() {
-        // The schedule planted mistake s17 made on `links` (seed 4), by hand:
-        // a copy of a call that ran to its end comes to the leader again
-        // (there, a relay had answered `retry`), judged in a step whose batch
-        // already holds a record. The call's end record has committed, so its
-        // kept answer (`skipped`) goes at once: the `answers` monitor once
-        // read every `skipped` as resting on the judged log end.
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        let mut r = Run::<ModelPath>::new("late-copy", Plant::None, kbg).expect("a run");
-        let l = r.w().leader_of(0).expect("a leader");
-        let (p, q) = (key(0, "a"), key(0, "b"));
-        let empty = Call { method: Method::Empty, path: Some(p.clone()), other: None, pick: 0 };
-        let c = r.call(1, l, empty);
-        assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "the call answers ok");
-        r.ticks(5);
-        let w = r.ask(0, l, set(&q, Val::Int(1), Guard::None));
-        let now = r.e.now();
-        r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
-        let s1 = r.session(1);
-        let second = |w: &World<ModelPath>| {
-            w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
-        };
-        r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
-        let n = second(r.w()).expect("judged");
-        assert_eq!(n.verdict, Verdict::Repeat, "{n:?}");
-        let s0 = r.session(0);
-        let first = r.w().notes().iter().position(|n| n.session == s0 && n.link_ask == w).expect("the write judged");
-        let copy = r.w().notes().iter().position(|n| n.session == s1 && n.link_ask == c && n.copy == 1).expect("found");
-        assert!(first < copy, "the write is judged first in that step");
-        assert_eq!(r.done(0, w, 40).expect("the write answers").0, 0);
-        r.finish().expect("the run settles");
-        // The world counted that copy: a call ask judged a repeat, and a
-        // copy of a call a leader took.
-        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1));
-    }
-
-    #[test]
-    fn a_copy_of_a_running_call_waits_and_the_run_keeps_what_it_was_taken_with() {
-        // The schedule planted mistake s17 made on `links` (seed 3), by hand:
-        // a second copy of a call comes while its run is live; it waits for
-        // the run's answer (`new:call.table`, read under `stream-numbers.8`).
-        // It names a later floor than the copy taken, since the write before
-        // the call has answered since; the end record holds the floor of the
-        // copy taken. The path once took the whole later copy, and the
-        // `append` monitor fired.
-        let kbg = StreamOption::parse("kbg-c0").expect("a candidate");
-        let mut r = Run::<ModelPath>::new("copy-waits", Plant::None, kbg).expect("a run");
-        let l = r.w().leader_of(0).expect("a leader");
-        let p = key(0, "a");
-        let w = r.ask(1, l, set(&p, Val::Int(1), Guard::None));
-        let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
-        let c = r.call(1, l, two);
-        r.e.world_mut().hold_hands(l, true);
-        assert_eq!(r.done(1, w, 40).expect("the write answers").0, 0);
-        r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
-        let now = r.e.now();
-        r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
-        let s1 = r.session(1);
-        let second = |w: &World<ModelPath>| {
-            w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
-        };
-        r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
-        assert_eq!(second(r.w()).expect("judged").verdict, Verdict::Waits);
-        // A copy that waits is counted with those judged a repeat: it is
-        // at or below its stream's mark. Under `kbg-c0` a call's record is
-        // logged at its end, so the world knows the take only then: the
-        // second count is read at the run's end.
-        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 0));
-        r.e.world_mut().hold_hands(l, false);
-        assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "the call answers ok, to its latest copy");
-        r.finish().expect("the run settles");
-        assert_eq!((r.w().call_repeats, r.w().call_repeats_taken()), (1, 1), "a copy of a call a leader took");
-    }
-
-    #[test]
-    fn on_the_kernels_path_a_copy_of_a_call_a_leader_took_is_in_both_counts() {
+    fn a_copy_of_a_call_a_leader_took_is_in_both_counts() {
         // The second count of the kernel's record (models/leader-path, the
         // frame's (m)) must be able to count. No seed of this world sends a
         // copy of a call a leader took, so the copy is sent by hand, as the
-        // relay of planted mistake s17 would make a client send it. On the
-        // kernel's path, under the pick: the leader takes a call, and a
+        // relay of planted mistake s17 would make a client send it. The
+        // leader takes a call, and a
         // second copy comes while its run is live. The kernel builds no
         // table of running calls, so the copy is a repeat. It is a call ask
         // judged a repeat, the first count, and a copy of a call a leader
         // took, the second.
-        use crate::lead_kernel::KernelPath;
-        let kag = StreamOption::parse("kag-c0").expect("the pick");
-        let mut r = Run::<KernelPath>::new("copy-taken", Plant::None, kag).expect("a run");
+        let mut r = Run::<KernelPath>::new("copy-taken", Plant::None, StreamOption::Pick).expect("a run");
         let l = r.w().leader_of(0).expect("a leader");
         let p = key(0, "a");
         let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
@@ -1400,59 +1179,25 @@ mod tests {
     }
 
     #[test]
-    fn with_the_table_dial_off_a_copy_of_a_running_call_is_a_repeat_in_the_path_and_the_plain_model_alike() {
-        // The table dial (`Config::call_table`; the kernel's design, 5.3),
-        // under the two options that log a take record, the pick and the
-        // control. A second copy of a call comes while its run is live. With
-        // the dial on, as every configuration has it, the copy waits for the
-        // run's answer, which goes to it. With the dial off the path and the
-        // plain model both skip that one check: the copy is a repeat, told
-        // the take record's `skipped`. The world holds the two in lockstep
-        // at each judgement and each answer, so a run that settles shows
-        // them alike.
-        let kag = StreamOption::parse("kag-c0").expect("the pick");
-        for opt in [kag, StreamOption::CONTROL] {
-            for table in [true, false] {
-                let cfg = Config { call_table: table, ..script_config("copy-dial") };
-                let mut r = Run::<ModelPath>::with("copy-dial", Plant::None, opt, cfg).expect("a run");
-                assert_eq!(r.w().call_table(), table, "the world runs the dial its configuration gives");
-                let l = r.w().leader_of(0).expect("a leader");
-                let p = key(0, "a");
-                let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(p.clone()), pick: 1 };
-                let c = r.call(1, l, two);
-                r.e.world_mut().hold_hands(l, true);
-                r.until(40, "the call runs", |w| w.runs_at(l) >= 1).expect("runs");
-                let now = r.e.now();
-                r.e.world_mut().client_session(1).again(u32::try_from(c).expect("a link ask"), now);
-                let s1 = r.session(1);
-                let second = |w: &World<ModelPath>| {
-                    w.notes().iter().find(|n| n.session == s1 && n.link_ask == c && n.copy == 1).cloned()
-                };
-                r.until(20, "the second copy judged", |w| second(w).is_some()).expect("judged");
-                let verdict = second(r.w()).expect("judged").verdict;
-                if table {
-                    assert_eq!(verdict, Verdict::Waits, "{opt:?}");
-                    r.e.world_mut().hold_hands(l, false);
-                    assert_eq!(r.done(1, c, 80).expect("the call answers").0, 0, "{opt:?}: ok, to its latest copy");
-                } else {
-                    assert_eq!(verdict, Verdict::Repeat, "{opt:?}");
-                    let _ = r.done(1, c, 40).expect("the copy is answered");
-                    let st = r.w().clients()[ix(1)].session.asks[ix64(c)].status;
-                    assert!(matches!(st, Status::Done { code: 0, skipped: true, .. }), "{opt:?}: {st:?}");
-                    r.e.world_mut().hold_hands(l, false);
-                }
-                r.finish().expect("the run settles");
-            }
-        }
-    }
-
-    #[test]
     fn the_order_monitor_sees_a_break_that_applies_after_its_answer() {
+        // The control switches a rule off for its whole process, so the run
+        // has a process of its own.
+        extern crate std;
+        const ALONE: &str = "LEAD_ORDER_ALONE";
+        if std::env::var_os(ALONE).is_none() {
+            let me = std::env::current_exe().expect("this test's binary");
+            let name = "lead_script::tests::the_order_monitor_sees_a_break_that_applies_after_its_answer";
+            let out = std::process::Command::new(me).args(["--exact", name]).env(ALONE, "1").output();
+            let out = out.expect("the test runs again");
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            return;
+        }
         // Under the control a write made behind a call to its partition is
         // taken between the call's take record and its hand-ins. Every copy
         // holds its applies, so the call's `ok` reaches the client before
         // the plain fold has applied any of it: the break must still count.
-        let mut r = Run::<ModelPath>::new("order-late", Plant::None, StreamOption::CONTROL).expect("a run");
+        let mut r = Run::<KernelPath>::new("order-late", Plant::None, StreamOption::Control).expect("a run");
         let l = r.w().leader_of(0).expect("a leader");
         let p = key(0, "a");
         r.hold(0);
@@ -1464,43 +1209,6 @@ mod tests {
         assert_eq!(r.w().order.after_definite, 0, "nothing applied yet, so nothing seen yet");
         r.finish().expect("the run settles");
         assert!(r.w().order.after_definite >= 1, "the break counts once applied: {:?}", r.w().order);
-    }
-
-    fn caught_by(name: &str, plant: Plant, opt: StreamOption) -> String {
-        extern crate std;
-        use alloc::string::ToString;
-        let got = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| scenario::<ModelPath>(name, plant, opt)));
-        let Err(p) = got else { panic!("{plant:?} on {name}: not caught: {got:?}") };
-        let msg = p.downcast_ref::<String>().cloned().unwrap_or_else(|| "?".to_string());
-        msg.strip_prefix("monitor: ").and_then(|r| r.split(':').next()).unwrap_or("").to_string()
-    }
-
-    #[test]
-    fn s19_is_built_and_first_caught_by_a_monitor_of_its_row() {
-        // Decision E8: the plain model holds `stream-numbers.16` (the page's
-        // `call.busy`), so the s19 row is read with `judge`, by the page's
-        // own rule for rows.
-        let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        assert!(Plant::BUILT.contains(&Plant::S19), "s19 is built");
-        let row = Plant::S19.row().expect("a row");
-        let m = caught_by("call-behind", Plant::S19, kag);
-        assert!(row.monitors.contains(&m.as_str()), "s19 on call-behind: caught by {m}, outside its row");
-    }
-
-    #[test]
-    fn s09_under_kag_lets_an_ask_made_inside_the_running_call_pass_the_retry() {
-        // Decision E10: the first form's exemption reads a field naming the
-        // ask's call, in the path's retry check (`stream-numbers.16`) and the
-        // plain model's alike. `nested`: a call on p whose handler calls
-        // `sell` on p from inside it. The exemption lets that ask pass; with
-        // no exemption (s13) it is refused `retry` for good.
-        let kag = StreamOption::parse("kag-c0").expect("a candidate");
-        let r = scenario::<ModelPath>("nested", Plant::S09, kag);
-        assert!(r.is_ok(), "s09 on nested: {r:?}");
-        assert_eq!(caught_by("nested", Plant::S13, kag), "finish");
-        for name in ["chain", "nest-pipe", "nest-cross"] {
-            assert_eq!(caught_by(name, Plant::S09, kag), "finish", "s09 on {name}");
-        }
     }
 
     #[test]

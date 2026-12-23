@@ -5,30 +5,30 @@
 //! and what must catch it. The leader-path page (models/leader-path,
 //! "Stage B: writes-only") fixes, before any run of them, where each runs:
 //! its configurations and its scripts. `sim` holds the same table
-//! (`KERNEL_PLANTS`), and `sim-run lead-plants --path kernel` runs by it. If
+//! (`KERNEL_PLANTS`), and `sim-run lead-plants` runs by it. If
 //! the table and the pages drift apart, a run reads something other than
 //! what the pages fixed and can still end `ok`, so this test reads both
 //! pages and compares, row by row:
 //!
 //! - the ids, in 4.1's order, and the page's plants each carries;
 //! - the monitors, the kernel faults and the minimum that catch it;
-//! - its configurations and scripts, and whether it counts only if reached;
-//! - each of its page plants' own rows (`PLANTS`), whose union it is.
+//! - its configurations and scripts, and whether it counts only if reached.
 //!
 //! A second table, `KERNEL_PLANTS_CALLS`, holds the 34 rows of the record
 //! with calls. The design's 4.2 ("At D4") and the page's frame ("The frame
 //! of the kernel's record with calls", (b)) fix the seven rows that change
-//! or are new, before any run of them; the other 26 are stage B's. This
-//! test holds that table to both pages the same way, and holds each of its
-//! rows to the union of its stage-B row and the rows of the page's plants
-//! it carries.
+//! or are new, before any run of them; the other 27 are stage B's. This
+//! test holds that table to both pages the same way.
+//!
+//! The client's and the world's plants (`PLANTS`) switch nothing in the
+//! kernel. Each is held to its row in the leader-path page's plant tables,
+//! and to the ledger id it breaks.
 
 use std::fs;
 use std::path::Path;
 
-use sim::lead::{Config, KernelPlantRow, Plant, StreamOption, KERNEL_PLANTS, KERNEL_PLANTS_CALLS};
-use sim::lead::{KERNEL_WORLD_PLANTS, MINIMA, MINIMA_WRITES_ONLY, PLANTS};
-use sim::lead_kernel::BUILT;
+use sim::lead::{Config, KernelPlantRow, Plant, KERNEL_PLANTS, KERNEL_PLANTS_CALLS};
+use sim::lead::{PlantRow, KERNEL_WORLD_PLANTS, MINIMA, MINIMA_WRITES_ONLY, PLANTS};
 use sim::lead_script::{SCENARIOS, SCRIPTS_WRITES_ONLY};
 
 fn read(path: &str) -> String {
@@ -232,56 +232,6 @@ fn place_calls(design: &str, page: &str, rows: &mut Vec<Paged>, out: &mut Vec<St
     }
 }
 
-/// A row with calls against the rule that makes it: the union of its
-/// stage-B row, if it has one, and the rows of the page's plants it
-/// carries, their scripts with calls among them. It keeps its stage-B
-/// row's faults and minimum, and it is counted only if reached when its
-/// stage-B row is and it carries no page plant, since each of the page's
-/// plants must be caught (the stage-D reading, condition 4).
-fn union_calls(r: &KernelPlantRow, rows: &[KernelPlantRow], out: &mut Vec<String>) {
-    let id = r.id;
-    let base = KernelPlantRow::named(id);
-    let own: Vec<_> = r.plants.iter().filter_map(|p| Plant::parse(p).and_then(Plant::row)).collect();
-    if own.len() != r.plants.len() {
-        out.push(format!("{id}: a page plant of {:?} is not built", r.plants));
-        return;
-    }
-    for o in &own {
-        let on: Vec<&str> = rows.iter().filter(|x| x.plants.contains(&o.id)).map(|x| x.id).collect();
-        if o.breaks != id && !(on.len() > 1 && on.contains(&o.breaks)) {
-            out.push(format!("{id}: its plant {} breaks {}", o.id, o.breaks));
-        }
-    }
-    let join = |b: &[&'static str], f: &dyn Fn(&sim::lead::PlantRow) -> Vec<&'static str>| -> Vec<String> {
-        let mut all: Vec<&str> = b.iter().copied().chain(own.iter().flat_map(|o| f(o))).collect();
-        all.sort_unstable();
-        all.dedup();
-        all.into_iter().map(String::from).collect()
-    };
-    let of = |f: &dyn Fn(&KernelPlantRow) -> &'static [&'static str]| base.map_or(&[][..], f);
-    let mut want = |what: &str, ours: Vec<String>, theirs: Vec<String>| {
-        if ours != theirs {
-            out.push(format!("{id}: sim's {what} with calls {ours:?}, its stage-B row's and its plants' {theirs:?}"));
-        }
-    };
-    let config = |o: &sim::lead::PlantRow| if o.config.is_empty() { Vec::new() } else { vec![o.config] };
-    want("configurations", sorted(r.configs), join(of(&|b| b.configs), &config));
-    want("scripts", sorted(r.scripts), join(of(&|b| b.scripts), &|o| o.scenarios.to_vec()));
-    want("monitors", sorted(r.monitors), join(of(&|b| b.monitors), &|o| o.monitors.to_vec()));
-    want("faults", sorted(r.faults), sorted(of(&|b| b.faults)));
-    want(
-        "minimum",
-        r.minimum.iter().map(|m| (*m).to_string()).collect(),
-        base.and_then(|b| b.minimum).iter().map(|m| (*m).to_string()).collect(),
-    );
-    if let Some(gone) = of(&|b| b.plants).iter().find(|p| !r.plants.contains(p)) {
-        out.push(format!("{id}: its stage-B plant {gone} is gone with calls"));
-    }
-    if r.if_reached != (base.is_some_and(|b| b.if_reached) && r.plants.is_empty()) {
-        out.push(format!("{id}: counted only if reached with calls, but not as the rule gives it"));
-    }
-}
-
 /// Where `rows` and the pages differ, one line each: stage B's rows, or
 /// with `calls` the rows of the record with calls.
 fn gaps(design: &str, page: &str, rows: &[KernelPlantRow], calls: bool) -> Vec<String> {
@@ -317,43 +267,6 @@ fn gaps(design: &str, page: &str, rows: &[KernelPlantRow], calls: bool) -> Vec<S
         want("scripts", sorted(r.scripts), sorted_owned(p.scripts.clone()), &mut out);
         if r.if_reached != p.if_reached {
             out.push(format!("{id}: counted only if reached on one side only"));
-        }
-        if calls {
-            union_calls(r, rows, &mut out);
-            continue;
-        }
-        // The row is the union of its page plants' own rows, writes-only.
-        if r.plants.is_empty() {
-            continue;
-        }
-        let own: Vec<_> = r.plants.iter().filter_map(|p| Plant::parse(p).and_then(Plant::row)).collect();
-        if own.len() != r.plants.len() {
-            out.push(format!("{id}: a page plant of {:?} is not built", r.plants));
-            continue;
-        }
-        // A plant breaks its row's id, or, sitting on several rows (X5, on
-        // `writer-judging.2` and `.10`), the id of one of them.
-        for o in own.iter() {
-            let on: Vec<&str> = rows.iter().filter(|x| x.plants.contains(&o.id)).map(|x| x.id).collect();
-            if o.breaks != id && !(on.len() > 1 && on.contains(&o.breaks)) {
-                out.push(format!("{id}: its plant {} breaks {}", o.id, o.breaks));
-            }
-        }
-        let union = |f: &dyn Fn(&sim::lead::PlantRow) -> Vec<&'static str>| -> Vec<String> {
-            let mut all: Vec<&str> = own.iter().flat_map(|o| f(o)).collect();
-            all.sort_unstable();
-            all.dedup();
-            all.into_iter().map(String::from).collect()
-        };
-        let configs = union(&|o| if o.config.is_empty() { Vec::new() } else { vec![o.config] });
-        let scripts = union(&|o| o.scenarios.iter().copied().filter(|s| SCRIPTS_WRITES_ONLY.contains(s)).collect());
-        let monitors = union(&|o| o.monitors.to_vec());
-        want("configurations, against its plants'", sorted(r.configs), configs, &mut out);
-        want("scripts, against its plants'", sorted(r.scripts), scripts, &mut out);
-        want("monitors, against its plants'", sorted(r.monitors), monitors, &mut out);
-        let reached = r.plants.iter().filter_map(|p| Plant::parse(p)).any(|p| Plant::IF_REACHED.contains(&p));
-        if reached != r.if_reached {
-            out.push(format!("{id}: counted only if reached, but not as its plants are"));
         }
     }
     out
@@ -394,7 +307,7 @@ fn the_kernels_plants_with_calls_are_the_pages() {
 }
 
 #[test]
-fn each_row_with_calls_runs_what_is_built_and_the_rows_carry_the_27_plants() {
+fn each_row_with_calls_runs_what_is_built() {
     for r in &KERNEL_PLANTS_CALLS {
         for c in r.configs {
             assert!(Config::named(c).is_some(), "{}: no configuration {c}", r.id);
@@ -412,35 +325,18 @@ fn each_row_with_calls_runs_what_is_built_and_the_rows_carry_the_27_plants() {
     assert!(KernelPlantRow::named_in(true, "stream-numbers.16").is_none(), "no row of stage D writes-only");
     assert_eq!(KernelPlantRow::table(true).len(), 30);
     assert_eq!(KernelPlantRow::table(false).len(), 34);
-    // The page's plants that apply to the pick and run on the kernel are
-    // 30 (the kernel's design, 4.4): the 35 the model ran, less the five
-    // that are not plantable. 27 ride the rows, and three are the client's
-    // or the world's.
-    let not_plantable = [Plant::M4, Plant::M2c, Plant::M2t, Plant::S14, Plant::S09];
-    let runs = |p: Plant, opt: StreamOption| Plant::BUILT.contains(&p) && p.applies(opt);
-    let model: Vec<Plant> = PLANTS.iter().map(|r| r.plant).filter(|p| runs(*p, BUILT)).collect();
-    assert_eq!(model.len(), 35, "the model's record ran 35 for the pick");
-    let mut want: Vec<&str> = model.iter().filter(|p| !not_plantable.contains(p)).map(|p| p.id()).collect();
+    // 27 of the page's plants ride the rows; the client's and the world's
+    // ride none.
     let mut on_rows: Vec<&str> = KERNEL_PLANTS_CALLS.iter().flat_map(|r| r.plants.iter().copied()).collect();
     on_rows.sort_unstable();
     on_rows.dedup();
     assert_eq!(on_rows.len(), 27, "{on_rows:?}");
-    let mut have = on_rows.clone();
-    have.extend(KERNEL_WORLD_PLANTS.iter().map(|p| p.id()));
-    have.sort_unstable();
-    want.sort_unstable();
-    assert_eq!(have, want, "the 30 runnable plants");
-    assert!(KERNEL_WORLD_PLANTS.iter().all(|p| !on_rows.contains(&p.id())), "the three ride no row");
-    // Under the control only the client's two apply.
-    let control: Vec<&str> =
-        KERNEL_WORLD_PLANTS.iter().filter(|p| runs(**p, StreamOption::CONTROL)).map(|p| p.id()).collect();
-    assert_eq!(control, ["s01", "s02"]);
+    assert!(PLANTS.iter().all(|r| !on_rows.contains(&r.id)), "{on_rows:?}");
 }
 
 #[test]
 fn each_kernel_row_runs_what_the_writes_only_reading_holds() {
-    // Every part a row names exists in the writes-only reading, and the
-    // stage-B plants are each carried by some row.
+    // Every part a row names exists in the writes-only reading.
     for r in &KERNEL_PLANTS {
         for c in r.configs {
             assert!(Config::named(c).is_some(), "{}: no configuration {c}", r.id);
@@ -456,11 +352,77 @@ fn each_kernel_row_runs_what_the_writes_only_reading_holds() {
         assert_eq!(r.plant().id(), r.id, "a kernel plant is named by its id");
         assert!(KernelPlantRow::named(r.id).is_some_and(|n| n.id == r.id));
     }
-    for p in Plant::STAGE_B {
-        assert!(KERNEL_PLANTS.iter().any(|r| r.plants.contains(&p.id())), "{} is on no kernel row", p.id());
-    }
     assert!(KERNEL_PLANTS.iter().all(|r| Plant::parse(r.id).is_none()), "a rule id is not a page plant");
-    assert_eq!(PLANTS.iter().filter(|p| Plant::STAGE_B.contains(&p.plant)).count(), 21);
+}
+
+/// Where a client's or the world's plant row differs from its row in the
+/// page's plant tables (its first cell the id, its last "Must be caught
+/// by"), or breaks an id the ledger does not hold.
+fn world_gaps(page: &str, ledger: &str, rows: &[PlantRow]) -> Vec<String> {
+    let lines = part(page, "## The planted mistakes", "## ");
+    let mut out = Vec::new();
+    for r in rows {
+        let cell = |l: &&&str| l.trim_matches('|').split('|').next().map(str::trim) == Some(r.id);
+        let caught = lines.iter().find(cell).and_then(|l| l.trim_matches('|').rsplit('|').next());
+        let theirs = caught.map(|c| sorted(&ticked(c)));
+        if theirs != Some(sorted(r.monitors)) {
+            out.push(format!("{}: sim's monitors {:?}, the page's {theirs:?}", r.id, r.monitors));
+        }
+        if !ledger.contains(&format!("\"id\":\"{}\"", r.breaks)) {
+            out.push(format!("{}: it breaks {}, which the ledger does not hold", r.id, r.breaks));
+        }
+    }
+    out
+}
+
+#[test]
+fn the_clients_and_the_worlds_plants_are_the_pages() {
+    let (_, page) = pages();
+    let ledger = read("../../spec/ledger.json");
+    assert_eq!(world_gaps(&page, &ledger, &PLANTS), Vec::<String>::new());
+    assert!(KERNEL_WORLD_PLANTS.iter().all(|p| PLANTS.iter().any(|r| r.plant == *p)));
+    let wrong = [
+        PlantRow { monitors: &["finish", "calls"], ..PLANTS[0] },
+        PlantRow { breaks: "stream-numbers.99", ..PLANTS[0] },
+    ];
+    assert_eq!(world_gaps(&page, &ledger, &wrong).len(), 2, "each is seen");
+}
+
+/// Each plant that the ledger's evidence names under models/leader-path, and
+/// that no row here shows for a rule the ledger names it for. A row is a
+/// plant's id and the rule it shows; one record is one line of the ledger.
+fn unshown(ledger: &str, rows: &[(&str, &str)]) -> Vec<String> {
+    let names = |line: &str, plant: &str| {
+        let parts = line.split("models/").skip(1).filter(|p| p.starts_with("leader-path"));
+        parts.flat_map(|p| p.split(|c: char| !c.is_ascii_alphanumeric())).any(|w| w == plant)
+    };
+    let mut plants: Vec<&str> = rows.iter().map(|r| r.0).collect();
+    plants.sort_unstable();
+    plants.dedup();
+    let mut out = Vec::new();
+    for plant in plants {
+        let shown: Vec<&str> = ledger
+            .lines()
+            .filter(|l| names(l, plant))
+            .filter_map(|l| l.split("\"id\":\"").nth(1)?.split('"').next())
+            .collect();
+        if !shown.is_empty() && !rows.iter().any(|r| r.0 == plant && shown.contains(&r.1)) {
+            out.push(format!("{plant}: the ledger shows {} by it, and no row does", shown.join(", ")));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_plant_in_the_ledgers_evidence_rides_a_row_of_that_rule() {
+    let ledger = read("../../spec/ledger.json");
+    let kernel = KERNEL_PLANTS_CALLS.iter().flat_map(|r| r.plants.iter().map(|p| (*p, r.id)));
+    let rows: Vec<(&str, &str)> = kernel.chain(PLANTS.iter().map(|r| (r.id, r.breaks))).collect();
+    assert_eq!(unshown(&ledger, &rows), Vec::<String>::new());
+    // G3 on a rule the ledger does not name it for, and s01 on another's.
+    let moved: Vec<(&str, &str)> =
+        rows.iter().map(|r| if ["G3", "s01"].contains(&r.0) { (r.0, "row-version.1") } else { *r }).collect();
+    assert_eq!(unshown(&ledger, &moved).len(), 2, "each is seen");
 }
 
 #[test]
@@ -484,11 +446,10 @@ fn the_kernel_plants_page_check_can_fail() {
         gaps(&design, &page, &rows, false),
         ["stream-numbers.6: sim's configurations [\"base\"], the pages' [\"links\"]"]
     );
-    // `writer-judging.5` without `cut-and-replace`: the pages and its
-    // plants M2r and X3 both tell.
+    // `writer-judging.5` without `cut-and-replace`.
     let rows = with("writer-judging.5", &|r| KernelPlantRow { scripts: &["gain-fold"], ..r });
     let found = gaps(&design, &page, &rows, false);
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("writer-judging.5: sim's scripts [\"gain-fold\"]"), "{found:?}");
     // `stream-numbers.8` counted whether reached or not.
     let rows = with("stream-numbers.8", &|r| KernelPlantRow { if_reached: false, ..r });
@@ -508,12 +469,11 @@ fn the_page_check_of_the_rows_with_calls_can_fail() {
     let with = |id: &str, f: &dyn Fn(KernelPlantRow) -> KernelPlantRow| -> Vec<KernelPlantRow> {
         KERNEL_PLANTS_CALLS.iter().map(|&r| if r.id == id { f(r) } else { r }).collect()
     };
-    // s19's row widened by a monitor: the pages and its plant both tell.
+    // s19's row widened by a monitor.
     let rows = with("stream-numbers.16", &|r| KernelPlantRow { monitors: &["order", "judge", "calls"], ..r });
     let found = gaps(&design, &page, &rows, true);
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].starts_with("stream-numbers.16: sim's monitors [\"calls\", \"judge\", \"order\"]"), "{found:?}");
-    assert!(found[1].starts_with("stream-numbers.16: sim's monitors with calls"), "{found:?}");
     // `stream-numbers.5` left as stage B has it: no s03, no `tail`.
     let rows = with("stream-numbers.5", &|_| *KernelPlantRow::named("stream-numbers.5").expect("a stage-B row"));
     let found = gaps(&design, &page, &rows, true);
@@ -527,7 +487,6 @@ fn the_page_check_of_the_rows_with_calls_can_fail() {
     let rows = with("stream-numbers.8", &|r| KernelPlantRow { if_reached: true, ..r });
     let found = gaps(&design, &page, &rows, true);
     assert!(found.iter().any(|f| f == "stream-numbers.8: counted only if reached on one side only"), "{found:?}");
-    assert!(found.iter().any(|f| f.ends_with("but not as the rule gives it")), "{found:?}");
     // A row of stage D left out.
     let rows: Vec<KernelPlantRow> =
         KERNEL_PLANTS_CALLS.iter().copied().filter(|r| r.id != "writer-judging.9").collect();

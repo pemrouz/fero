@@ -1,7 +1,7 @@
 //! A full disk's rows (spec/HEAL.md 2.11, "As built in the kernel"). A
 //! row returns `Err` naming what it found when the kernel gives something
 //! else, so a planted mistake can be told by the rows it turns red
-//! (`tests/full_plants.rs`).
+//! (`tests/full.rs`).
 //!
 //! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed and
 //!   band, and one group that leads, judging each kind of write while its
@@ -238,21 +238,9 @@ pub type Call = (u32, u64);
 /// One change of a hand-in: its number in the run and its write.
 pub type Change = (u64, It);
 
-/// The rule `tests/full_plants.rs` switches off, if any, switched off
-/// again after each group is made, since `common::group` switches every
-/// rule on first.
-#[cfg(feature = "switch")]
-pub static OFF: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
-
-/// A group of [`OPTS`], made through `common`, with the plant's rule off
-/// again.
+/// A group of [`OPTS`], made through `common`.
 fn group() -> Group {
-    let g = crate::common::group(&OPTS);
-    #[cfg(feature = "switch")]
-    if let Some(id) = *OFF.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
-        rule::switch_off(id);
-    }
-    g
+    crate::common::group(&OPTS)
 }
 
 /// One group that leads in term 1, with its log.

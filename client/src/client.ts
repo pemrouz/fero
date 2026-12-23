@@ -47,7 +47,7 @@ import { getArgs } from './get.ts'
 import { runSetFn, setFnOpts } from './setfn.ts'
 import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
 
-/** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
+/** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
 /**
  * After `gap`, the writes go again this long after: at the client's next tick, never in the

@@ -18,7 +18,7 @@ use ::io::dir::{Life, Opened};
 use ::io::journal::{Buffer, Dials as JDials, Journal};
 use ::io::reader::JournalReader;
 use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC};
-use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
+use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::link::{put_hello, Hello, Role};
@@ -119,7 +119,7 @@ impl Run {
             fresh_ms: 20,
             session_ms: 1_500,
             election_ms: 10,
-            consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() }),
+            consensus: Dials { tick_ms: 1, first_chain, held: first_chain > 1, ..Dials::default() },
             threads: kernel::Threads::One,
         };
         let mut r = Run {
@@ -750,7 +750,7 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
         fresh_ms: 20,
         session_ms: 1_500,
         election_ms: 10,
-        consensus: Consensus::Inside(Dials { tick_ms: 1, first_chain: 1, held: true, ..Dials::default() }),
+        consensus: Dials { tick_ms: 1, first_chain: 1, held: true, ..Dials::default() },
         threads: kernel::Threads::Group { thread },
     }
 }

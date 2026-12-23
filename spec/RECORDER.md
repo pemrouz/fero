@@ -35,7 +35,7 @@ What sits beside it has its own page:
 | Replay of one method call | `world/calls.ts` |
 | A real dir as a trace | `io::tape::Trace`, and `io`'s example `trace` |
 | The clock lint, and the check that a seed runs the same twice | `tools/clock-lint.mjs`, `world/again.ts` |
-| The viewer, the dashboard, the planted mistakes, the counted pins | `world/view.ts`, `dash.ts`, `plant.ts`, `pins.ts` |
+| The viewer, the dashboard, the planted mistakes, the counted pins | `world/view.ts` over `trace.ts` and `follow.ts`, `dash.ts`, `plant.ts`, `pins.ts` |
 
 Its walls:
 

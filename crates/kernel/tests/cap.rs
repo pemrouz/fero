@@ -7,7 +7,7 @@
 //!   from it on go into the next batch, and no sealed batch passes 2^20
 //!   bytes;
 //! - while the batch before waits for its place (a caller that steps its
-//!   `Appended` later, as the leader-path world's kernel path does), an
+//!   `Appended` later, as the leader-path world does), an
 //!   ask, a bare mark or a call that does not fit is refused `retry` at
 //!   once, with no record and nothing of the door's state changed;
 //! - the largest change a batch takes, 2^20 - 55 - 52 bytes, is taken;

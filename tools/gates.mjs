@@ -12,8 +12,7 @@
 // `ends` (or matches it). Rows that need cargo's target folder run one after another (cargo locks it
 // and uses every core); the rest run beside them, one for each processor but one. Timed gates (`timed`)
 // run alone, only by name: they need a quiet box. The full set needs DATA_DIR (or ../data) at
-// tools/data.mjs's pin, linked by that tool; `p2` alone wants `data` at the commit probes/p2/README.md
-// names, in P2_DATA_DIR.
+// tools/data.mjs's pin, linked by that tool.
 //
 // It ends `ok gates: <n> green` or `FAILED gates: <names>`.
 import fs from 'node:fs'
@@ -49,10 +48,10 @@ const GATES = [
   { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc' },
   { id: 'raft', set: 'full', cargo: true, run: 'cargo run -q --release -p raft-harness --bin raft-datadriven', ends: 'ok raft: 41 of 41 etcd files' },
   // The simulator, native and as WASM.
-  { id: 'lead-sweep', set: 'full', cargo: true, run: 'cargo run -q --release -p sim-run -- lead-sweep --option kag-c0 --path kernel --writes-only --shard 0/80', ends: 'ok lead sweep kag-c0: 104 seeds, 0 red' },
+  { id: 'lead-sweep', set: 'full', cargo: true, run: 'cargo run -q --release -p sim-run -- lead-sweep --option kag-c0 --writes-only --shard 0/80', ends: 'ok lead sweep kag-c0: 104 seeds, 0 red' },
   { id: 'wasm', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh', ends: 'ok wasm compare' },
+  { id: 'wasm-trap', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh trap', ends: 'ok wasm compare trap' },
   { id: 'wasm-full', set: 'full', cargo: true, run: 'sh crates/wasm/full-compare.sh', ends: 'ok wasm full compare' },
-  { id: 'p2', set: 'full', cargo: true, run: 'DATA_DIR="${P2_DATA_DIR:-$DATA_DIR}" sh probes/p2/run.sh', ends: 'ok p2' },
   // TypeScript, and the test world. The world's and the server's tests build their Rust halves by cargo.
   { id: 'ts-client', set: 'quick', run: tsTests('client/test/*.test.ts') },
   { id: 'ts-derive', set: 'quick', run: tsTests('server/derive/test/*.test.ts') },

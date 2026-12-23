@@ -4,7 +4,7 @@
 //! beside it, as Node will wrap them (`three.rs`). A row returns `Err`
 //! naming what it found when the copy gives something else, so a planted
 //! mistake can be told by the rows it turns red
-//! (`tests/quiet_plants.rs`).
+//! (`tests/quiet.rs`).
 //!
 //! A `QUIET` a row hands in is a `wire::raft_heal::Message` as `wire`'s
 //! reader gives it; the three voters' frames are written by `wire`'s

@@ -102,8 +102,8 @@ use std::path::Path;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
-    resource_id, Consensus, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody,
-    Tape, BAD_SHAPE, ENDED, WRONG_PROJECT,
+    resource_id, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody, Tape,
+    BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
 use wire::answer::Member;
 use wire::ask::{
@@ -147,7 +147,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: FRESH_MS,
     session_ms: SESSION_MS,
     election_ms: ELECTION_MS,
-    consensus: Consensus::Inside(inside::DIALS),
+    consensus: inside::DIALS,
     threads: kernel::Threads::One,
 };
 
@@ -1718,8 +1718,7 @@ fn n_refuse_a_loss_answers_unknown_and_a_drop_no_leader() {
     assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
     assert_eq!(t.lose(0), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
     t.done();
-    let mut t =
-        T::made(&NodeOpts { consensus: Consensus::Inside(kernel::Dials { uncommitted: 1, ..inside::DIALS }), ..OPTS });
+    let mut t = T::made(&NodeOpts { consensus: kernel::Dials { uncommitted: 1, ..inside::DIALS }, ..OPTS });
     assert_eq!(t.open(NAME), 1);
     t.gain(0, 1);
     t.client(1);

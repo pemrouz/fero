@@ -107,9 +107,6 @@ export const entries = (b: Uint8Array): { own: Own[], hands: Hand[] } => {
   return { own, hands }
 }
 
-/** A hand-in's own asks, read strictly as Node reads them. */
-export const ownAsks = (b: Uint8Array): Own[] => entries(b).own
-
 export class Script implements Line {
   readonly calls: Call[] = []
   readonly takes: Uint8Array[] = []

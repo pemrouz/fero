@@ -75,8 +75,8 @@ pub(crate) enum Fit {
     Full,
     /// It does not, the open batch holds records, and the batch before
     /// waits for its place, which only a caller that steps the group's
-    /// `Appended` later gives (the leader-path world's kernel path; Node's
-    /// own copies place a batch in the step that seals it): an ask or a
+    /// `Appended` later gives (the leader-path world; Node's own
+    /// copies place a batch in the step that seals it): an ask or a
     /// call is refused `retry`; a hand-in is judged past the cap.
     Wait,
     /// It could never fit: the open batch is empty, and the item is more

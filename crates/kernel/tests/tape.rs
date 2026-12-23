@@ -37,7 +37,7 @@ use std::fs;
 use std::panic::catch_unwind;
 use std::path::Path;
 
-use kernel::{resource_id, Consensus, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
+use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
@@ -69,7 +69,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: 20,
     session_ms: 1_500,
     election_ms: 10,
-    consensus: Consensus::Inside(inside::DIALS),
+    consensus: inside::DIALS,
     threads: kernel::Threads::One,
 };
 
@@ -532,12 +532,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         Row { chain: 2, group, body: RowBody::Hard { term: 1, vote: 1, commit: 1 } },
     ];
     let restored = NodeOpts {
-        consensus: Consensus::Inside(kernel::Dials {
-            restore_at_open: true,
-            first_chain: 3,
-            held: true,
-            ..inside::DIALS
-        }),
+        consensus: kernel::Dials { restore_at_open: true, first_chain: 3, held: true, ..inside::DIALS },
         threads: kernel::Threads::One,
         ..OPTS
     };

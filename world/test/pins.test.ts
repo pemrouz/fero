@@ -4,7 +4,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ServerCount, bars, countServer, holdsAsk, isPointed, lost, phase, readArgv, restBytes } from '../pins.ts'
-import { Runner, readArgs } from '../run.ts'
+import { readArgs } from '../options.ts'
+import { Runner } from '../runner.ts'
 import { type ServerTrace } from '../tape.ts'
 import { loadModule, modulePath } from '../wasm.ts'
 

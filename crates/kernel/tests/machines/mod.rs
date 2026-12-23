@@ -2,7 +2,7 @@
 //! inputs to `kernel::members::Machines` and what the table must give. A
 //! row returns `Err` naming what it found when the table gives something
 //! else, so a planted mistake can be told by the rows it turns red
-//! (`tests/members_plants.rs`).
+//! (`tests/members.rs`).
 //!
 //! A members record goes in as bytes, written by `wire`'s own writer and
 //! read back by `wire`'s reader of a system record, and a directory's

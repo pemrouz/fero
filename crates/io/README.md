@@ -98,13 +98,12 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 | `tests/` | What it holds |
 |---|---|
 | `rules.rs` | the walls below |
-| `plants.rs` | each rule marker, switched off, turns its named rows red (`IO_PLANTS_SHOW=1` prints them) |
-| `lease.rs`, `procs.rs` | the lock table; the lock between real processes |
-| `journal.rs`, `boot.rs`, `restore.rs` | their tables, with a power cut at every disk call; restores and read-backs |
+| `plants.rs` | the tables: the lock, the journal with a power cut at every disk call, the boot, the links on bytes and on real sockets, one server's threads, a kernel thread a group. Each row is green, and each rule marker, switched off, turns its named rows red ([rule](../rule/src/plants.rs); `PLANTS_SHOW=<id>` prints every row one id turns red) |
+| `procs.rs`, `restore.rs` | the lock between real processes; restores and read-backs |
 | `crash.rs` | a journal writer killed at drawn moments loses no row a mark covered |
-| `links.rs` | the links table, on bytes and on real sockets |
+| `links.rs` | the links' rows under TLS, and out of handles |
 | `server.rs`, `line.rs` | one server's threads in this process; the same driven as the addon drives it |
-| `groups.rs`, `shared.rs` | the rows of several kernel threads: one a group, and shared (`IO_GROUP_ROW=<name>` runs one) |
+| `shared.rs` | the rows of several kernel threads again, on shared ones (`IO_GROUP_ROW=<name>` runs one) |
 | `three.rs`, `watch.rs` | three `bare` processes: leaders killed (`IO_THREE_SEED` is the seed); subscribers served by a follower |
 | `tape.rs`, `recorder.rs`, `lines.rs` | the tape writer; real tapes replay the same, after a fault too; a life's line view is what its main thread got |
 | `flush_time.rs`, `opens.rs` | timed readings, ignored: run each alone, with `-- --ignored --nocapture` |
