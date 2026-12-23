@@ -21,9 +21,7 @@ use alloc::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::path::Path;
 
-use kernel::{
-    resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE,
-};
+use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
@@ -73,7 +71,7 @@ fn dials() -> Dials {
     Dials { tick_ms: 1, ..Dials::default() }
 }
 
-fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], consensus: Consensus) -> NodeOpts<'a> {
+fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpts<'a> {
     NodeOpts {
         project: "shop",
         member,
@@ -84,7 +82,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], consensus: Consensus) -
         fresh_ms: 20,
         session_ms: 1_500,
         election_ms: 10,
-        consensus,
+        consensus: raft,
         threads: kernel::Threads::One,
     }
 }
@@ -253,12 +251,12 @@ struct T {
 }
 
 impl T {
-    /// This server under `consensus`, `NAME` open, its two peers' member
+    /// This server with the dials `raft`, `NAME` open, its two peers' member
     /// links up.
-    fn new(consensus: Consensus) -> T {
+    fn new(raft: Dials) -> T {
         start();
         let mut t = T {
-            node: Node::new(&opts(ME, &MEMBERS, consensus)),
+            node: Node::new(&opts(ME, &MEMBERS, raft)),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
             out: NodeOut::default(),
             journal: BTreeMap::new(),
@@ -271,7 +269,7 @@ impl T {
     }
 
     fn inside() -> T {
-        T::new(Consensus::Inside(dials()))
+        T::new(dials())
     }
 
     /// Under `Inside` with `dials`, this server elected leader of group 0
@@ -279,7 +277,7 @@ impl T {
     /// handed out as row 2 and its flush not landed; the last tick at the
     /// steady time it gives.
     fn leader(dials: Dials) -> (T, u64) {
-        let mut t = T::new(Consensus::Inside(dials));
+        let mut t = T::new(dials);
         let mut ms = 0;
         while t.tick(ms).is_empty() {
             ms += dials.tick_ms;
@@ -663,7 +661,7 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
         assert!(meaning.contains("RaftTooBig"), "{name}: {meaning}");
         assert_eq!(rv::read(bytes[0], bytes[1], &bytes[6..], rv::MOST).err(), Some(Refused::RaftTooBig), "{name}");
         let mut t = T {
-            node: Node::new(&opts(ME, &members, Consensus::Inside(dials()))),
+            node: Node::new(&opts(ME, &members, dials())),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
             out: NodeOut::default(),
             journal: BTreeMap::new(),
@@ -713,7 +711,7 @@ impl Three {
         let mut nodes = Vec::new();
         for (n, me) in IDS.iter().enumerate() {
             let seed = [u8::try_from(n).unwrap() + 1; 16];
-            let o = NodeOpts { seed, ..opts(*me, &THREE, Consensus::Inside(dials())) };
+            let o = NodeOpts { seed, ..opts(*me, &THREE, dials()) };
             nodes.push(T {
                 node: Node::new(&o),
                 tape: Tape::new(&Header { epoch: 1, member: *me }, 1),
@@ -1007,7 +1005,7 @@ fn pings_of(s: &[(u32, V)], at: u64, pinged: &mut BTreeMap<u32, Vec<u64>>) {
 /// went. Raft's tick is set long, so only the peer's heartbeats move.
 #[test]
 fn d13_link_pings_1_members_ping_when_quiet_and_at_least_once_a_second() {
-    let mut t = T::new(Consensus::Inside(Dials { tick_ms: 1 << 40, ..dials() }));
+    let mut t = T::new(Dials { tick_ms: 1 << 40, ..dials() });
     let mut pinged = BTreeMap::new();
     for ms in (0..=1_300).step_by(50) {
         let s = t.tick(ms);
@@ -1036,7 +1034,7 @@ fn d13_link_pings_1_off_bites() {
 /// (the election timeout's draw), so between 500 and 1,000 ms.
 #[test]
 fn d14_a_raft_tick_is_the_dial_s_length() {
-    let mut t = T::new(Consensus::Inside(Dials { tick_ms: 50, ..dials() }));
+    let mut t = T::new(Dials { tick_ms: 50, ..dials() });
     let mut first = None;
     for ms in (0..1_200).step_by(10) {
         let s = t.tick(ms);
@@ -1228,7 +1226,7 @@ fn d16_a_voter_that_is_down_holds_nothing_and_one_holding_nothing_is_asked_from_
 /// replaced.
 #[test]
 fn d17_a_voter_whose_next_falls_at_a_conflict_is_asked_again() {
-    let mut t = T::new(Consensus::Inside(Dials { memory_cap: 0, ..dials() }));
+    let mut t = T::new(Dials { memory_cap: 0, ..dials() });
     // PEER leads term 2: this server takes [1 (t1), 2 (t2), 3 (t2)],
     // committed.
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 2, (0, 0), false));
@@ -1576,7 +1574,7 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
 fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
     start();
     let mut t = T {
-        node: Node::new(&opts(ME, &MEMBERS, Consensus::Inside(dials()))),
+        node: Node::new(&opts(ME, &MEMBERS, dials())),
         tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
         out: NodeOut::default(),
         journal: BTreeMap::new(),
@@ -2026,7 +2024,7 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     let first_chain = rows.last().unwrap().chain + 1;
     let d = Dials { first_chain, held: first_chain > 1, restore_at_open: restore, ..dials() };
     let mut t = T {
-        node: Node::new(&opts(ME, &MEMBERS, Consensus::Inside(d))),
+        node: Node::new(&opts(ME, &MEMBERS, d)),
         tape: Tape::new(&Header { epoch: 2, member: ME }, 1),
         out: NodeOut::default(),
         journal: rows.iter().map(|r| (r.chain, r.clone())).collect(),
@@ -2075,7 +2073,7 @@ fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
     let want = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
     assert_eq!(t.node.copy(1, 0), Some(want));
     start();
-    let mut t = T::new(Consensus::Inside(Dials { restore_at_open: true, ..dials() }));
+    let mut t = T::new(Dials { restore_at_open: true, ..dials() });
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
     assert_eq!(t.out.restores, []);
@@ -2198,9 +2196,9 @@ fn d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open() {
     for (idle, want) in
         [(true, vec![(TO_PEER, V::Other(frame::PING)), (TO_OTHER, V::Other(frame::PING))]), (false, vec![])]
     {
-        let consensus = Consensus::Inside(Dials { ping_idle: idle, ..dials() });
+        let raft = Dials { ping_idle: idle, ..dials() };
         let mut t = T {
-            node: Node::new(&opts(ME, &MEMBERS, consensus)),
+            node: Node::new(&opts(ME, &MEMBERS, raft)),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
             out: NodeOut::default(),
             journal: BTreeMap::new(),

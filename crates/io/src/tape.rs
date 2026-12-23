@@ -32,7 +32,7 @@ use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 
-use kernel::{Consensus, NodeOpts};
+use kernel::NodeOpts;
 use wire::num::len64;
 use wire::tape::Header;
 
@@ -860,7 +860,7 @@ impl Made {
             fresh_ms: self.fresh_ms,
             session_ms: self.session_ms,
             election_ms: self.election_ms,
-            consensus: Consensus::Inside(self.raft),
+            consensus: self.raft,
             threads: match self.threads {
                 Threads::One => kernel::Threads::One,
                 Threads::Group | Threads::Shared(_) => kernel::Threads::Group { thread: self.thread },

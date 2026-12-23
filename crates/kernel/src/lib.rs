@@ -101,7 +101,7 @@ pub use big::Big;
 pub use chunks::{Chunks, Share};
 #[cfg(feature = "tally")]
 pub use consensus::Done;
-pub use consensus::{Back, Consensus, CopyView, Dials, Restore, Row, RowBody};
+pub use consensus::{Back, CopyView, Dials, Restore, Row, RowBody};
 #[cfg(feature = "tally")]
 pub use effect::Judged;
 pub use effect::{Again, Answer, CallEnd, CallUp, Effects, HandAnswer, Notice, Reply, Span, Verdict};

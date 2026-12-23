@@ -982,7 +982,7 @@ mod room {
     mod through_raft {
         use alloc::collections::VecDeque;
 
-        use kernel::{resource_id, Consensus, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
+        use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
         use wire::answer::{Member, DONE};
         use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
         use wire::frame::{self, end_message, ANSWER};
@@ -1040,7 +1040,7 @@ mod room {
                         fresh_ms: 20,
                         session_ms: 1_500,
                         election_ms: 10,
-                        consensus: Consensus::Inside(Dials { tick_ms: 1, ..Dials::default() }),
+                        consensus: Dials { tick_ms: 1, ..Dials::default() },
                         threads: kernel::Threads::One,
                     };
                     nodes.push((Node::new(&o), Tape::off(), NodeOut::default()));

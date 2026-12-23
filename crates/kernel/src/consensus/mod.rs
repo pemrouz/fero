@@ -1,7 +1,7 @@
 //! Node's Raft drive (spec/SHELL.md 2.6): the only files of the kernel
 //! that name the `raft` crate (1.2).
 //!
-//! Node keeps one copy a group ([`Consensus::Inside`]): a `RawNode` in
+//! Node keeps one copy a group, by its [`Dials`]: a `RawNode` in
 //! etcd's async storage writes, over Node's storage type (`log.rs`). Node
 //! never calls `advance`. After each step that touched a copy it drains
 //! the copy's `Ready`s and hands Node what a copy says as the door's
@@ -31,13 +31,6 @@ use wire::tape::Group;
 
 use self::log::Log;
 use crate::input::Entry;
-
-/// Who drives the groups' Raft (spec/SHELL.md 2.6): Node itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Consensus {
-    /// Node's own copies, with their dials.
-    Inside(Dials),
-}
 
 /// The dials of Node's own Raft (spec/SHELL.md 2.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,7 +419,7 @@ struct Held {
 /// A copy's name: its resource id and its group.
 pub(crate) type Key = ([u8; 16], u16);
 
-/// Node's copies and what they owe, under [`Consensus::Inside`].
+/// Node's copies and what they owe.
 #[derive(Debug)]
 pub(crate) struct Drive {
     dials: Dials,

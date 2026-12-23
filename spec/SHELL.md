@@ -1079,7 +1079,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 
 ### 5.1 The simulator, rebuilt on Node with Raft
 
-The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIGN.md) 2.1) runs the kernel's Node as the shell does. Each server life's Node drives its own Raft (`Consensus::Inside`, its one form) with a Raft tick of 1 ms. The world stands in for the journal, the reader and the links. `--threads` says how a server's groups sit on kernel threads (2.15).
+The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIGN.md) 2.1) runs the kernel's Node as the shell does. Each server life's Node drives its own Raft with a Raft tick of 1 ms. The world stands in for the journal, the reader and the links. `--threads` says how a server's groups sit on kernel threads (2.15).
 
 `sim` takes no `io`, so the world's disk is its own code. It proves the kernel over a disk that keeps the shell's contract; `io`'s tables (5.3) prove that the real journal keeps it.
 
