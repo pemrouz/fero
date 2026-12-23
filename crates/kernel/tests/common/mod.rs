@@ -20,6 +20,8 @@ use std::panic::catch_unwind;
 use kernel::{Group, GroupOpts};
 pub use rule::copy::arm;
 
+pub mod ask;
+pub mod bench;
 pub mod draw;
 pub mod fold;
 pub mod golden;
