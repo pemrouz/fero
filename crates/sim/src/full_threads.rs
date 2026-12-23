@@ -2007,7 +2007,7 @@ mod tests {
         s.e.world_mut().servers[0].hub.taken = false;
         let (mut m, mut end, id) = (Vec::new(), Vec::new(), resource_id(PROJECT, "orders"));
         wire::flow::put_sub(&mut m, 1, &id, wire::flow::WHOLE, wire::flow::LOG, 1, &[], None).expect("a SUB writes");
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let _ = s.line(0, &Event::Sub { link: 0, message: &m });
         s.send(link, &[write(3, "orders", &[&part(1)], 6, 2)]);
         s.run(30);
@@ -2093,7 +2093,7 @@ mod tests {
     #[test]
     fn row_18_what_comes_behind_a_sub_that_waits_goes_after_it() {
         let mut end = Vec::new();
-        wire::flow::put_end(&mut end, 1, wire::flow::ENDED, None, None).expect("an END writes");
+        wire::flow::put_end(&mut end, 1, wire::code::END, None, None).expect("an END writes");
         let (mut s, link, other) = used_again(&[hint(9, "orders"), end]);
         s.late_hands(0, 60);
         s.run(30);

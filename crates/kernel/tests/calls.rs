@@ -30,6 +30,7 @@ use kernel::{Answer, CallAsk, CallUp, Chunks, Effects, EndItem, Entry, Group, Gr
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
+use wire::code::{GAP, MOVED, UNKNOWN};
 use wire::record::{put_outcome_record, Body, Numbers, Outcome};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
@@ -40,11 +41,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a loss, a drop and the stream check give.
-const UNKNOWN: u8 = 91;
-const MOVED: u8 = 141;
-const GAP: u8 = 144;
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()

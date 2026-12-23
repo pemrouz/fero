@@ -86,6 +86,7 @@ use rule::rule;
 use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Steps, Type};
+use wire::code::DONE;
 use wire::edit::{leaf_at, names_inherited_but_proto, names_proto, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
 use wire::num::{ix, ix64, len64, Reader};
@@ -114,57 +115,16 @@ use crate::tail::{Kind, Made, Row, Spot, Tail, BATCH};
 use crate::tally::size;
 use crate::whole::{Fact, Fail, Taken, Undo};
 
+pub use wire::code::{
+    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FIELD_TTL, FORBIDDEN, GAP, ROOM_TOO_LARGE, SPARSE_HOLE,
+    TOO_LARGE, UNENCODABLE,
+};
+
 /// The code the judge refuses what slice 1 leaves out with. It is no code
 /// of SHAPES 11.7 and never ships: their names are owed to the slice's
 /// page, and a name users read is the owner's (the kernel's design, 7.3
 /// item 6).
 pub const LEFT_OUT: u8 = 255;
-
-/// SHAPES 11.7's `forbidden` (21): an ask from outside that names a slot
-/// leader's own stream, a write or a call, as the link refuses it
-/// (spec/SHELL.md 2.2).
-pub const FORBIDDEN: u8 = 21;
-
-/// Done (SHAPES 11.7: 0).
-const DONE: u8 = 0;
-/// `bad-key` (3): since V5-59, a path that names `__proto__`
-/// (`shape-rule.2`).
-pub const BAD_KEY: u8 = 3;
-/// `bad-shape`: since V5-50, a field write below bytes by a name
-/// (`shape-rule.3`); since V5-59, one below a text, a number or null, or an
-/// array stepped by a name, `length` or an index past its end
-/// (`shape-rule.2`).
-pub const BAD_SHAPE: u8 = 5;
-/// `sparse-hole` (17): since V5-59, a remove of an array's own item or its
-/// `length` (`shape-rule.2`).
-pub const SPARSE_HOLE: u8 = 17;
-/// `absent-row`.
-pub const ABSENT_ROW: u8 = 15;
-/// `conflict`.
-pub const CONFLICT: u8 = 50;
-/// `gap`.
-pub const GAP: u8 = 144;
-/// `too-large`: since the leader's seal at 1 MiB, a write more than any
-/// batch takes in (`links.4`; SHAPES 11.7 and question 27).
-pub const TOO_LARGE: u8 = 11;
-
-/// `cross-partition`: a batch whose writes are in two partitions or more
-/// (SHAPES 7.5 field 13; spec/SURFACE.md 5.8 pick 3).
-pub const CROSS_PARTITION: u8 = 13;
-
-/// `unencodable` (2): a room write's row that is `undefined`, which the
-/// leader refuses as API.md 3.4 says (spec/SURFACE.md 5.9).
-pub const UNENCODABLE: u8 = 2;
-
-/// `room-too-large` (12): a room write whose records could never fit one
-/// empty batch (`room-write.2`; spec/SURFACE.md 5.9).
-pub const ROOM_TOO_LARGE: u8 = 12;
-
-/// The refusal of a ttl on a field write, a field batch item, a handler's
-/// field change, or an op or a merge on a field (`field-records.2`; SHAPES
-/// 11.7; spec/SURFACE.md 5.13 pick 9): a final refusal, logged on a
-/// resend.
-pub const FIELD_TTL: u8 = 8;
 
 /// Counts one event in the group's tally, when it is built.
 macro_rules! count {

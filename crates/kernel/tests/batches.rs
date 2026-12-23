@@ -29,6 +29,7 @@ use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use rule::copy::bites;
 use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
+use wire::code::NO_LEADER;
 use wire::num::put_varint;
 use wire::op::{put_number, Op};
 use wire::slot::slot_of;
@@ -41,9 +42,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [7; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's `no-leader`.
-const NO_LEADER: u8 = 140;
 
 /// The partition every row is in, unless a test names another.
 const P: &str = "p";

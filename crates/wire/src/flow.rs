@@ -79,6 +79,7 @@
 use alloc::vec::Vec;
 
 use crate::change::{put_steps, Step, Steps};
+use crate::code;
 use crate::cursor::{put_slots, Empty, Slots};
 use crate::frame::{begin_message, end_message, DELTA, END, SNAP, SUB};
 use crate::num::{ix64, len64, put_u16, put_u32, put_varint, Reader};
@@ -115,22 +116,8 @@ pub const PIECE: u8 = 1 << 3;
 /// past it does not decode.
 pub const ROW_CAP: u64 = 1 << 26;
 
-/// `END`'s code `backpressure` (72).
-pub const BACKPRESSURE: u8 = 72;
-/// `END`'s code `expired` (104): the place asked for is no longer kept.
-pub const EXPIRED: u8 = 104;
-/// `END`'s code `bad-cursor` (105).
-pub const BAD_CURSOR: u8 = 105;
-/// `END`'s code `redeployed` (106).
-pub const REDEPLOYED: u8 = 106;
-/// `END`'s code `view-too-big` (107).
-pub const VIEW_TOO_BIG: u8 = 107;
-/// `END`'s code `moved` (141).
-pub const MOVED: u8 = 141;
-/// `END`'s code `retry` (142).
-pub const RETRY: u8 = 142;
-/// `END`'s code `end` (143).
-pub const ENDED: u8 = 143;
+/// The codes an `END` brings, beside [`code::END`] (SHAPES 7.6).
+pub use crate::code::{BACKPRESSURE, BAD_CURSOR, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG};
 
 /// A `SUB`, read strictly, or to write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -704,7 +691,7 @@ pub fn end(body: &[u8]) -> Result<End<'_>, Refused> {
     let mut r = Reader::new(body);
     let sub = r.varint()?;
     let code = r.u8()?;
-    if !matches!(code, MOVED | EXPIRED | RETRY | ENDED | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG) {
+    if !matches!(code, MOVED | EXPIRED | RETRY | code::END | BACKPRESSURE | BAD_CURSOR | REDEPLOYED | VIEW_TOO_BIG) {
         return Err(Refused::BadCode);
     }
     let moved_to = if code == MOVED { Some(r.text()?) } else { None };

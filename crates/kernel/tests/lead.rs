@@ -36,6 +36,7 @@ use rule::copy::bites;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{Step, Type};
+use wire::code::{MOVED, NO_LEADER, UNKNOWN};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
@@ -45,11 +46,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes a gain, a loss and a drop give.
-const UNKNOWN: u8 = 91;
-const NO_LEADER: u8 = 140;
-const MOVED: u8 = 141;
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()

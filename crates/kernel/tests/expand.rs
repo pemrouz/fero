@@ -34,6 +34,7 @@ use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
+use wire::code::{NO_LEADER, RETRY};
 use wire::op::Op;
 use wire::record::Body;
 use wire::value::{put_value, Value};
@@ -49,11 +50,6 @@ const OPTS: GroupOpts =
 const P: &str = "p";
 /// Another room, whose rows a write to `P`'s room never touches.
 const Q: &str = "q";
-/// `no-leader` (SHAPES 11.7): a dropped batch's answer.
-const NO_LEADER: u8 = 140;
-/// `retry` (SHAPES 11.7).
-const RETRY: u8 = 142;
-
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
 }

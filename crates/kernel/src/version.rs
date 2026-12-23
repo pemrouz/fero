@@ -29,15 +29,11 @@ use crate::heal::Codes;
 use crate::home::{Home, Own, Settings};
 use crate::members::Machines;
 
+pub use wire::code::{READ_ONLY, RETRY};
+
 /// A fold version: `data`'s schedule version and fero's fold version
 /// (SHAPES 8, code 4).
 pub type Pair = (u64, u64);
-
-/// SHAPES 11.7's `read-only` (70): the write gate is read-only.
-pub const READ_ONLY: u8 = 70;
-/// SHAPES 11.7's `retry` (142), inside fero only: this copy cannot judge
-/// the write now.
-pub const RETRY: u8 = 142;
 
 /// What this server's build runs.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

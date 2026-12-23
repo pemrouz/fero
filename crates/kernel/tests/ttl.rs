@@ -34,6 +34,7 @@ use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, R
 use rule::copy::bites;
 use wire::ask::{put_ask_more_write, put_ask_touch, AskParts, Guard, Item, Write};
 use wire::change::{put_steps, Step, Type};
+use wire::code::RETRY;
 use wire::edit::{set_at, Edit};
 use wire::hand::{put_hand_in, put_number, put_whole_hand_in, Head, Outcome};
 use wire::op::Op;
@@ -54,9 +55,6 @@ const CAP: u64 = 1 << 20;
 const ROOM_MOST: u64 = CAP - wire::batch::EMPTY as u64;
 /// A record's most past its body (`batch.rs`).
 const RECORD_MOST: u64 = HEAD_MOST + 3;
-/// `retry` (SHAPES 11.7).
-const RETRY: u8 = 142;
-
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
 }

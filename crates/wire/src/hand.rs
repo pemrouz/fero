@@ -63,7 +63,7 @@
 //! code goes out in an `ANSWER`, whose reader refuses a code 11.7 does not
 //! name ([`crate::answer::is_named`]), so a hand-in's must be one it names;
 //! and never 0, which means done, so no refusal has it. After a code other
-//! than `threw` ([`crate::answer::THREW`]) no change follows: the count is
+//! than `threw` ([`THREW`]) no change follows: the count is
 //! there and is 0. The read goes by 11.7's draft numbers as `answer.rs`
 //! holds them, and if SHAPES question 19 moves one, it moves there. A
 //! reason follows every code, also one whose `ANSWER` has no reason field
@@ -93,8 +93,8 @@
 
 use alloc::vec::Vec;
 
-use crate::answer::{is_named, DONE, THREW};
 use crate::ask::Write;
+use crate::code::{is_named, DONE, THREW};
 use crate::num::{put_u16, put_u32, put_varint, Reader};
 use crate::value::Keys;
 use crate::Refused;

@@ -19,7 +19,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use wire::flow::{put_end, ENDED};
+use wire::code;
+use wire::flow::put_end;
 use wire::num::{ix, ix64, len64, put_varint};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
@@ -352,7 +353,7 @@ impl Line {
             Routed::Again { held, to } => {
                 let sub = Reader::new(body).varint().expect(bad);
                 let mut end = Vec::new();
-                put_end(&mut end, sub, ENDED, None, None).expect(bad);
+                put_end(&mut end, sub, code::END, None, None).expect(bad);
                 door.step(vec![Part { thread: held, ask: Ask::Sub(end) }]);
                 to
             }

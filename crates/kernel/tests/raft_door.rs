@@ -27,6 +27,7 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::{put_hello, Hello, Role};
 use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
@@ -845,9 +846,6 @@ fn d10_three_nodes_elect_a_leader_and_commit_a_write() {
 
 // D11-D13: the transfer, writer time and pings.
 
-/// SHAPES 11.7's `moved`.
-const MOVED: u8 = 141;
-
 /// A client's write on client link `link`, as one frame: the answers it
 /// got in the same step, each its ask, its code and the server it names.
 fn client_write(t: &mut T, link: u32) -> Vec<(u64, u8, Option<String>)> {
@@ -1590,7 +1588,7 @@ fn d21_the_pings_keep_member_links_alone_and_forget_one_that_goes_down() {
 /// target; without the dial the same write is refused `conflict` at once.
 #[test]
 fn d22_raft_leader_transfer_2_a_write_with_no_batch_is_refused_naming_the_target() {
-    const CONFLICT: u8 = 50;
+    use wire::code::CONFLICT;
     let guarded = write_guarded(1, wire::ask::Guard::Version(wire::Version::new(0, 9).unwrap()));
     let (mut t, _) = T::leader(Dials { transfer: Some((0, 1)), ..dials() });
     t.durable(2);
@@ -1727,8 +1725,6 @@ fn d26_journal_7_off_bites() {
 
 /// 400 KiB.
 const KIB_400: usize = 400 << 10;
-/// `too-large` (SHAPES 11.7).
-const TOO_LARGE: u8 = 11;
 
 /// A client's write of bytes of `len` bytes to `[part0, row]`, ask `n`,
 /// number `n` of stream 5.

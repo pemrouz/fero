@@ -262,7 +262,7 @@ fn corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
 
     // Ends: a plain end, moved, expired.
-    put_end(&mut m, 1, flow::ENDED, None, None).unwrap();
+    put_end(&mut m, 1, wire::code::END, None, None).unwrap();
     all.push(core::mem::take(&mut m));
     put_end(&mut m, 1, flow::MOVED, Some("10.0.0.3:7000"), None).unwrap();
     all.push(core::mem::take(&mut m));
@@ -514,7 +514,7 @@ fn an_answer_takes_each_code_eleven_seven_names_and_no_other() {
     assert_eq!(names.iter().map(|b| b.len()).sum::<usize>(), 77);
     for code in 0..=u8::MAX {
         let named = code == 0 || names.iter().any(|b| b.contains(&code));
-        assert_eq!(answer::is_named(code), named, "code {code}");
+        assert_eq!(wire::code::is_named(code), named, "code {code}");
         let mut m = Vec::new();
         let a = Answer {
             ask: 3,

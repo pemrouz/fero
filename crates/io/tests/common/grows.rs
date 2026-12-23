@@ -980,7 +980,7 @@ fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), Stri
     }
     check!(gap.load(Ordering::Acquire) == 2, "group 0's thread never held");
     let mut m = Vec::new();
-    wire::flow::put_end(&mut m, 5, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_end(&mut m, 5, wire::code::END, None, None).unwrap();
     wire::flow::put_sub(&mut m, 5, &id, wire::flow::WHOLE, wire::flow::STATE, 1, &[], None).unwrap();
     c.send(&sealed(&m));
     let early = turn_all(&[&s], &mut room, 300, || pictured(&c, 1));

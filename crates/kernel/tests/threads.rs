@@ -53,6 +53,7 @@ use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
+use wire::code::NO_LEADER;
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
 use wire::link::{put_hello, Hello, Role};
 use wire::raft::Kind;
@@ -82,9 +83,6 @@ const ITEMS_NO: u64 = 3;
 
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
-
-/// `no-leader`'s code (`kernel/src/lead.rs`).
-const NO_LEADER: u8 = 140;
 
 /// Field 12's hints: this server is third by peer id; 255, none known.
 const ME: u8 = 2;
@@ -2855,7 +2853,7 @@ fn the_hub_s_other_calls_reach_their_threads() {
     assert_eq!(door.parts, [(1, hub::Ask::Sub(m0))]);
     line.call(3, &i1, &mut [], &mut door);
     let mut end = Vec::new();
-    wire::flow::put_end(&mut end, 9, wire::flow::ENDED, None, None).unwrap();
+    wire::flow::put_end(&mut end, 9, wire::code::END, None, None).unwrap();
     assert_eq!(door.parts, [(1, hub::Ask::Sub(end)), (2, hub::Ask::Sub(m1))]);
     line.call(8, &[2, 1], &mut [], &mut door);
     assert_eq!(line.router.threads(1), None);

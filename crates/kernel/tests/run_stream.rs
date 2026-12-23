@@ -34,6 +34,7 @@ use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, R
 use rule::copy::bites_saying;
 use wire::ask::{put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type, STEP_MAX};
+use wire::code::{GAP, RETRY, UNKNOWN};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
@@ -44,11 +45,6 @@ use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
-
-/// SHAPES 11.7's codes these tests meet.
-const UNKNOWN: u8 = 91;
-const RETRY: u8 = 142;
-const GAP: u8 = 144;
 
 /// The partition most asks here are on.
 const P: Step<'static> = Step::Text("p");

@@ -21,7 +21,7 @@
 //! 0, an op's done answer, its version and its result; bit 1 never with
 //! `wrong-cluster` (124), since a failed check is answered with it clear.
 //! Flags that do not fit are refused ([`Refused::BadFlags`]). The code is
-//! 0 or one of the 77 11.7 names ([`is_named`]), else
+//! 0 or one of the 77 11.7 names ([`crate::code::is_named`]), else
 //! [`Refused::BadCode`]: the code says which of fields 6 to 9 follow, so
 //! it is must-understand (SHAPES 7.5 field 3, 11.11), and a new code comes
 //! with a new protocol version.
@@ -52,6 +52,7 @@
 
 use alloc::vec::Vec;
 
+use crate::code::{is_named, CONFLICT, FENCED, MOVED, NO_LEADER, RETRY};
 use crate::frame::{begin_message, end_message, ANSWER};
 use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
 use crate::slot::SLOTS;
@@ -69,44 +70,27 @@ pub const HAS_RESULT: u8 = 1 << 2;
 /// Flag bit 3: a version follows (field 4).
 pub const HAS_VERSION: u8 = 1 << 3;
 
-/// Code 0: done.
-pub const DONE: u8 = 0;
-/// `threw` (11.7): app code threw. In a hand-in it is the one refusal code
-/// that comes with changes (SHAPES 10.2 field 4).
-pub const THREW: u8 = 56;
-/// `lapsed` (11.7, since V5-54): the attempt's session lapsed before its
-/// group took it. A group's first such refusal of a session is that
-/// session's end in its log (SHAPES 5.2).
-pub const LAPSED: u8 = 60;
-/// `wrong-cluster` (11.7): a failed resource check.
-pub const WRONG_CLUSTER: u8 = 124;
+pub use crate::code::{DONE, LAPSED, THREW, WRONG_CLUSTER};
 /// A leader hint that names no member.
 pub const NO_LEADER_HINT: u8 = 255;
-
-/// Whether a code is 0, done, or one of the 77 refusal codes SHAPES 11.7
-/// names (129 to 132, the disk stops, since V5-59).
-#[must_use]
-pub const fn is_named(code: u8) -> bool {
-    matches!(code, 0..=26 | 50..=60 | 70..=75 | 90..=93 | 100..=109 | 120..=132 | 140..=146)
-}
 
 /// Whether a code carries field 6, retry after: `no-leader`, `moved`,
 /// `retry` and the "not now" codes, 70 to 89.
 #[must_use]
 pub const fn has_retry(code: u8) -> bool {
-    matches!(code, 140..=142 | 70..=89)
+    matches!(code, NO_LEADER..=RETRY | 70..=89)
 }
 
 /// Whether a code carries field 7, where: `moved`.
 #[must_use]
 pub const fn has_where(code: u8) -> bool {
-    code == 141
+    code == MOVED
 }
 
 /// Whether a code carries field 8, current: `conflict` and `fenced`.
 #[must_use]
 pub const fn has_current(code: u8) -> bool {
-    matches!(code, 50 | 51)
+    matches!(code, CONFLICT | FENCED)
 }
 
 /// Whether a code carries field 9, reason: `rule`, `invalid`, `schema` and

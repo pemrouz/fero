@@ -9,6 +9,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | In `src/` | Holds | SHAPES |
 |---|---|---|
 | `lib.rs` | `Refused`, the reasons bytes are refused | |
+| `code.rs` | the refusal codes fero's own code writes or acts on, each number once | 11.7 |
 | `num.rs` | whole numbers, the strict `Reader`, the one bridge to `usize` | 1 |
 | `text.rs` | runs of bytes, and text | 1 |
 | `crc.rs` | the checksum, and that of two runs from each one's own | 1 |

@@ -28,6 +28,7 @@
 use kernel::{Answer, CallAsk, Chunks, Effects, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type};
+use wire::code::{RETRY, TOO_LARGE};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::op::Op;
 use wire::value::{put_value, Value};
@@ -39,10 +40,6 @@ use common::group;
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 0, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
-/// `too-large` (SHAPES 11.7).
-const TOO_LARGE: u8 = 11;
-/// `retry`.
-const RETRY: u8 = 142;
 /// A sealed batch's cap.
 const CAP: usize = 1 << 20;
 /// The largest change a batch takes: the cap, less an empty batch's 55
