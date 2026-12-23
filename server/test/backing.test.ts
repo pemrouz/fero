@@ -8,7 +8,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { node, value, type RowNumber, type Teller } from 'data'
-import { Backing, lifeData, type Data, type ResLine, type Told } from '../backing.ts'
+import { Backing, lifeData, type Data, type ResLine, type ToldItem } from '../backing.ts'
 import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 import { fero, type ServerOpened } from '../open.ts'
@@ -569,9 +569,9 @@ const withTeller = (over: Parameters<typeof fakeTeller>[0] = {}, broken: boolean
 }
 
 /** The kind 7 and kind 8 items of a take, as the backing is told them. */
-const told = (bytes: Uint8Array): { bytes: Uint8Array, items: Told[] } => ({
+const told = (bytes: Uint8Array): { bytes: Uint8Array, items: ToldItem[] } => ({
   bytes,
-  items: readItems(bytes, bytes.length).flatMap((it): Told[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
+  items: readItems(bytes, bytes.length).flatMap((it): ToldItem[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
 })
 
 test('a call after the notices in one take sees data told first (the flush at the first item that is not a notice)', async () => {

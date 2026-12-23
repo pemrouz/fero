@@ -36,7 +36,7 @@
 // read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, readItems } from './items.ts'
-import type { Backed, Data, MakeData, Told } from './backing.ts'
+import type { Backed, Data, MakeData, ToldItem } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'
 import { mono } from '../client/src/world.ts'
@@ -161,7 +161,7 @@ export class Main {
   /** The shell's maker of backed sources, or null (2.8). */
   readonly #dataMaker: MakeData | null
   /** One resource's kind 7 and kind 8 items not yet told, in take order; copied once their call 2 has ended. */
-  #pending: { res: Res, items: Told[], copied: boolean } | null = null
+  #pending: { res: Res, items: ToldItem[], copied: boolean } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
   /**
@@ -463,7 +463,7 @@ export class Main {
    * A kind 7 or kind 8 item: held for its resource's backing until the take is told. One of a
    * resource with no backing (never read, or not opened yet, or closed) is passed over unread.
    */
-  #notices(group: Group, told: Told): void {
+  #notices(group: Group, told: ToldItem): void {
     const res = this.#withId(group.id)
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
@@ -484,7 +484,7 @@ export class Main {
     const b = p.res.backed
     if (b === null) return
     let bytes: Uint8Array = this.#room
-    let items: readonly Told[] = p.items
+    let items: readonly ToldItem[] = p.items
     if (p.copied) {
       const w = new Writer(p.items.reduce((n, i) => n + i.body.length, 0))
       for (const i of p.items) w.raw(i.body)
