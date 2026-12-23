@@ -80,8 +80,8 @@ struct Flush {
 /// (`consensus::Drive::boot`): for each of the resource's two groups, in
 /// chain order, its commit the highest a hard state gave, a cut drops the
 /// entries from its index, and an entry at or below the commit is applied.
-/// Its chain number; none when the restore applies no such batch. The
-/// fault seed's rot under `Inside` (spec/SHELL.md 5.1).
+/// Its chain number; none when the restore applies no such batch. The fault
+/// seed's rot (spec/SHELL.md 5.1).
 #[must_use]
 pub fn first_applied(rows: &[Row], resource: [u8; 16], fresh: impl Fn(u64) -> bool) -> Option<u64> {
     // Each group's commit, and its entries above the last applied: index,

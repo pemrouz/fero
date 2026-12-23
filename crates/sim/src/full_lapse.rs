@@ -264,7 +264,7 @@ mod tests {
     /// the apply's own step, may hold the session's write; the next holds
     /// only its end.
     #[test]
-    fn inside_a_batch_judged_from_before_the_apply_in_its_step_may_write() {
+    fn a_batch_judged_from_before_the_apply_in_its_step_may_write() {
         run_done(&["gain", "|", "seal", "apply", "seal", "seal"], &[&[R::Write], &[R::Write], &[R::End]]);
     }
 
@@ -273,14 +273,14 @@ mod tests {
     /// form left it out.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn inside_a_write_judged_after_the_apply_in_its_step_is_red() {
+    fn a_write_judged_after_the_apply_in_its_step_is_red() {
         run_done(&["gain", "|", "apply", "seal", "seal"], &[&[R::Write], &[R::Write]]);
     }
 
     /// a write judged a step after the apply is red.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn inside_a_write_judged_a_step_after_the_apply_is_red() {
+    fn a_write_judged_a_step_after_the_apply_is_red() {
         run_done(&["gain", "|", "apply", "seal", "|", "seal"], &[&[R::Write], &[R::Write]]);
     }
 
@@ -288,7 +288,7 @@ mod tests {
     /// judging the lapse binds.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
-    fn inside_a_write_after_a_later_gain_is_red() {
+    fn a_write_after_a_later_gain_is_red() {
         run_done(&["apply", "gain", "seal"], &[&[R::Write]]);
     }
 
@@ -304,7 +304,7 @@ mod tests {
     #[should_panic(
         expected = "monitor: after-lapse: server 0 applied index 1 of `#sessions` group 0, which its log does not hold"
     )]
-    fn inside_an_apply_not_in_the_log_is_red() {
+    fn an_apply_not_in_the_log_is_red() {
         let mut l = Lapses::default();
         let done = [kernel::Done::Applied { group: (sessions(), 0), index: 1 }];
         l.done(0, sessions(), &done, &|_, _| None, &|_| u64::MAX, &mut Keys::new());

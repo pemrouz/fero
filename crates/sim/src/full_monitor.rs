@@ -38,7 +38,7 @@
 //!   until its end's answer leaves on its link or comes up as its kind 9.
 //! - `raft`: the model's [`RaftMonitor`], on each index a copy applied and
 //!   each copy that leads, read after each step from Node's view of its
-//!   copies and the server's log as written ([`Monitor::inside`]).
+//!   copies and the server's log as written ([`Monitor::copies`]).
 //! - `journal`: each journal pointer a log read or a member frame's
 //!   pointer form (R12) hands Node names the rows of its batches, read on
 //!   the input Node takes. The
@@ -46,17 +46,17 @@
 //! - `after-lapse`, Node's half (`full_lapse.rs`): no batch a server
 //!   proposes holds a record of a session judged after its life applied the
 //!   session's lapse, but the session's end, and every end names a session
-//!   whose lapse the life applied. Under `Inside` it reads the same
-//!   after each step ([`Monitor::inside`]), in the order Node did them
+//!   whose lapse the life applied. It is read after each step
+//!   ([`Monitor::copies`]), in the order Node did them
 //!   (`kernel::Node::take_done`): each apply, each gain, and each batch
 //!   Node sealed.
-//! - `one-leader` (spec/SHELL.md 5.1), under `Inside`: no two servers'
-//!   copies of one group lead in one term, read from each copy's role after
-//!   every step; and no two rows of one group, index and term, on any
-//!   server, hold different batches ([`Monitor::one_leader`]).
-//! - `durable`, under `Inside`, is the world's (`full.rs`), since it reads
-//!   every server's disk: each entry a copy applied is, from then on, in
-//!   the flushed log of a majority of the servers.
+//! - `one-leader` (spec/SHELL.md 5.1): no two servers' copies of one group
+//!   lead in one term, read from each copy's role after every step; and no
+//!   two rows of one group, index and term, on any server, hold different
+//!   batches ([`Monitor::one_leader`]).
+//! - `durable` is the world's (`full.rs`), since it reads every server's
+//!   disk: each entry a copy applied is, from then on, in the flushed log
+//!   of a majority of the servers.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
 //!
@@ -160,8 +160,7 @@ struct Life {
     /// The lapses this life applied, for `after-lapse`'s Node half
     /// (`full_lapse.rs`).
     lapses: Lapses,
-    /// Under `Inside`, the last index each copy was seen to apply
-    /// (`raft`).
+    /// The last index each copy was seen to apply (`raft`).
     applied: BTreeMap<([u8; 16], u16), u64>,
 }
 
@@ -202,15 +201,14 @@ pub enum Seen<'a> {
     Other,
 }
 
-/// Under `Inside`, a server's log as written, as the monitors read it: a
-/// group's entry at an index, its term and its batch (empty for Raft's
-/// own).
+/// A server's log as written, as the monitors read it: a group's entry at
+/// an index, its term and its batch (empty for Raft's own).
 pub type LogEntry<'a> = dyn Fn(([u8; 16], u16), u64) -> Option<(u64, &'a [u8])> + 'a;
 
 /// A row as `one-leader` keys it: its group, index and term.
 type RowKey = (([u8; 16], u16), u64, u64);
 
-/// Under `Inside`, the last index a group's copy on a server really applied
+/// The last index a group's copy on a server really applied
 /// (`after-lapse`): a `#sessions` thread under `group` keeps an entry that
 /// lapses sessions unapplied until every other thread holds them.
 pub type Applied<'a> = dyn Fn(([u8; 16], u16)) -> u64 + 'a;
@@ -227,9 +225,9 @@ pub enum Role {
 pub struct Monitor {
     lives: BTreeMap<u32, Life>,
     raft: BTreeMap<([u8; 16], u16), RaftMonitor>,
-    /// Under `Inside` (`one-leader`): the server whose copy led each group
-    /// in each term, and the digest of each row of a group, index and term
-    /// any server wrote.
+    /// For `one-leader`: the server whose copy led each group in each term,
+    /// and the digest of each row of a group, index and term any server
+    /// wrote.
     led: BTreeMap<(([u8; 16], u16), u64), u32>,
     rows: BTreeMap<RowKey, u64>,
     keys: Keys,
@@ -379,10 +377,9 @@ impl Monitor {
         }
     }
 
-    /// Under `Inside`, after a server's tick with its queue empty
-    /// (`leader`): the leader known that Node's Raft drive last told Node
-    /// of a copy, `told`, is what its Raft knows, `raft` (spec/SHELL.md
-    /// 5.1).
+    /// After a server's tick with its queue empty (`leader`): the leader
+    /// known that Node's Raft drive last told Node of a copy, `told`, is
+    /// what its Raft knows, `raft` (spec/SHELL.md 5.1).
     ///
     /// # Panics
     /// `monitor: leader: ...` when it is not.
@@ -400,11 +397,11 @@ impl Monitor {
         self.counts.leaders += 1;
     }
 
-    /// Under `Inside`, after a step of `server` and the world's write of
-    /// its rows (spec/SHELL.md 5.1): each copy's view after the step,
-    /// `copies`, and the step's rows. `raft`: each index a copy applied
-    /// since the last step, read from `entry` (the server's log as written:
-    /// an index's term and batch), and each copy that leads, in its term.
+    /// After a step of `server` and the world's write of its rows
+    /// (spec/SHELL.md 5.1): each copy's view after the step, `copies`, and
+    /// the step's rows. `raft`: each index a copy applied since the last
+    /// step, read from `entry` (the server's log as written: an index's
+    /// term and batch), and each copy that leads, in its term.
     /// `after-lapse`: what the step did in Node's order, `done` (each
     /// apply, gain and seal; [`Lapses::done`]), an entry applied once
     /// `real` says its copy did.
@@ -413,7 +410,7 @@ impl Monitor {
     /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
     /// monitors fail, and `monitor: raft: ...` for an index applied that
     /// the server's log does not hold.
-    pub fn inside<'a>(
+    pub fn copies<'a>(
         &mut self,
         server: u32,
         copies: &[(([u8; 16], u16), kernel::CopyView)],
@@ -459,10 +456,10 @@ impl Monitor {
         self.led.keys().map(|_| 1u64).sum()
     }
 
-    /// `one-leader` (spec/SHELL.md 5.1), after a step of `server` under
-    /// `Inside`: no two servers' copies of one group lead in one term, read
-    /// from each copy's role; and no two rows of one group, index and term,
-    /// on any server, hold different batches.
+    /// `one-leader` (spec/SHELL.md 5.1), after a step of `server`: no two
+    /// servers' copies of one group lead in one term, read from each copy's
+    /// role; and no two rows of one group, index and term, on any server,
+    /// hold different batches.
     ///
     /// # Panics
     /// `monitor: one-leader: ...` when either breaks.
@@ -894,9 +891,9 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent a PING that does not read: {e:?}")
                         });
                     }
-                    // Under `Inside`, Node's own Raft talks on member links
-                    // alone, each verb read strictly, each batch too
-                    // (spec/SHELL.md 5.1).
+                    // Node's own Raft talks on member links alone, each
+                    // verb read strictly, each batch too (spec/SHELL.md
+                    // 5.1).
                     v if wire::raft::is_raft(v) => {
                         assert!(
                             r != Some(Role::Client),
@@ -922,7 +919,7 @@ impl Monitor {
                 panic!("monitor: frames: server {server} proposed a batch that does not read: {e:?}")
             });
         }
-        // Under `Inside`, each batch Node writes into its journal.
+        // Each batch Node writes into its journal.
         for row in &out.rows {
             if let kernel::RowBody::Entry { batch, .. } = &row.body {
                 if !batch.is_empty() {
@@ -983,7 +980,7 @@ mod tests {
     fn seen(m: &mut Monitor, server: u32, g: u16, (applied, term, leads): (u64, u64, bool), data: &[u8]) {
         let v = kernel::CopyView { term, leader: None, leads, commit: applied, applied, told: (term, None) };
         let entry = |_: ([u8; 16], u16), _: u64| Some((1, data));
-        let _ = m.inside(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
+        let _ = m.copies(server, &[(([7; 16], g), v)], &entry, &[], &[], &|_| u64::MAX);
     }
 
     /// `raft`: copies of a group that apply other entries at one index fail

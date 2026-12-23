@@ -108,11 +108,11 @@ const T_CALL: u8 = 0x63;
 const T_CLIENT_IN: u8 = 0x64;
 /// A client's dial, send or close: client, kind, link, digest.
 const T_CLIENT_OUT: u8 = 0x65;
-/// Under `Inside`, the world's disk (spec/SHELL.md 5.1): a flush starts
-/// (server, the last chain number it covers, its ticks), a flush lands
-/// (server, that chain number), a restore is answered (server, its last
-/// chain number, its pieces), a read-back is answered (server, group, its
-/// first index, its entries).
+/// The world's disk (spec/SHELL.md 5.1): a flush starts (server, the last
+/// chain number it covers, its ticks), a flush lands (server, that chain
+/// number), a restore is answered (server, its last chain number, its
+/// pieces), a read-back is answered (server, group, its first index, its
+/// entries).
 const T_FLUSH: u8 = 0x68;
 const T_LANDED: u8 = 0x69;
 const T_RESTORE: u8 = 0x6a;
@@ -472,9 +472,9 @@ pub(crate) enum In {
         batch: Vec<u8>,
         chain: u64,
     },
-    /// Under `Inside`: the durable mark, by the thread's own number, a
-    /// read-back's answer (each entry its index, term, batch and chain
-    /// number) and a restore's piece.
+    /// The durable mark, by the thread's own number, a read-back's answer
+    /// (each entry its index, term, batch and chain number) and a restore's
+    /// piece.
     Durable {
         own: u64,
     },
@@ -641,8 +641,8 @@ pub struct Counters {
     /// `flow`, over the lives that ended (the client's page 2.10, "A
     /// picture across steps").
     pub flow_waited: u64,
-    /// Under `Inside`, the disk's work (spec/SHELL.md 5.1): flushes
-    /// started, rows a crash lost, restores and read-backs answered.
+    /// The disk's work (spec/SHELL.md 5.1): flushes started, rows a crash
+    /// lost, restores and read-backs answered.
     pub flushes: u64,
     pub rows_lost: u64,
     pub restores: u64,
@@ -681,16 +681,16 @@ pub struct FullWorld {
     now: u32,
     pub(crate) servers: Vec<Srv>,
     journals: Vec<Journal>,
-    /// Under `Inside`, each server's disk: its flushes and its log views.
+    /// Each server's disk: its flushes and its log views.
     pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
     /// rows, before the flush lands (spec/SHELL.md 5.1).
     early_mark: bool,
-    /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
-    /// shell's: a small one makes the leaders ask read-backs.
+    /// A test's memory cap for Node's Raft, in place of the shell's: a
+    /// small one makes the leaders ask read-backs.
     memory_cap: Option<u64>,
-    /// Under `Inside` (`durable`), each entry any copy applied this seed,
-    /// by group and index: its term.
+    /// For `durable`, each entry any copy applied this seed, by group and
+    /// index: its term.
     applied: BTreeMap<(([u8; 16], u16), u64), u64>,
     /// The world's cuts of logs, by resource and group.
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
@@ -824,20 +824,19 @@ impl FullWorld {
         self.cfg.heal_ticks = n;
     }
 
-    /// `durable`'s plant, for the seeds to come: under `Inside`, the disk
-    /// posts the durable mark as it writes the rows, before the flush
-    /// lands.
+    /// `durable`'s plant, for the seeds to come: the disk posts the durable
+    /// mark as it writes the rows, before the flush lands.
     pub fn set_early_mark(&mut self, on: bool) {
         self.early_mark = on;
     }
 
-    /// Under `Inside`, a test's memory cap for Node's Raft, for the lives to
-    /// come: a small one makes the leaders ask read-backs.
+    /// A test's memory cap for Node's Raft, for the lives to come: a small
+    /// one makes the leaders ask read-backs.
     pub fn set_memory_cap(&mut self, cap: Option<u64>) {
         self.memory_cap = cap;
     }
 
-    /// Under `Inside`, a server's disk. A view, for tests.
+    /// A server's disk. A view, for tests.
     #[must_use]
     pub fn disk(&self, server: u32) -> &Store {
         &self.store[ix(server)]
@@ -1012,8 +1011,8 @@ impl FullWorld {
         let s = &mut self.servers[ix(server)];
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
-        // Under `Inside` a life starts one past the last row a flush
-        // covered: a crash lost the rest (spec/SHELL.md 5.1).
+        // A life starts one past the last row a flush covered: a crash lost
+        // the rest (spec/SHELL.md 5.1).
         let first = self.store[ix(server)].durable() + 1;
         s.first = first;
         s.lives.push(Vec::new());
@@ -1039,7 +1038,7 @@ impl FullWorld {
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
         let members = members(self.cfg.servers);
-        let d = inside_dials(s.first, self.setting);
+        let d = raft_dials(s.first, self.setting);
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
@@ -1107,8 +1106,8 @@ impl FullWorld {
                 })
                 .collect()
         };
-        // Under `Inside`, a member frame's bytes, for the `journal`
-        // monitor's check of its pointer form after the step (R12).
+        // A member frame's bytes, for the `journal` monitor's check of its
+        // pointer form after the step (R12).
         let member_frame = match &input {
             NodeIn::Frame { link, bytes } | NodeIn::Part { link, bytes, .. }
                 if roles.get(link) == Some(&Role::Member) =>
@@ -1171,10 +1170,9 @@ impl FullWorld {
     /// of the group, index and term of the type 1 entry it stands for, and
     /// the frame put back from them is the frame Node took. Each row it
     /// names was handed to Node by an input, so the fault seed's rot never
-    /// takes it (5.1, "The fault seed under `Inside`", as narrowed at step
-    /// 2's check). The rows are the thread's own, and of a frame taken in
-    /// part it names only the rows of the messages on its list
-    /// (spec/SHELL.md 2.15).
+    /// takes it (5.1, "The fault seed"). The rows are the thread's own, and
+    /// of a frame taken in part it names only the rows of the messages on
+    /// its list (spec/SHELL.md 2.15).
     fn pointed(&mut self, server: u32, thread: u32, at: u64, frame: &[u8]) {
         let track = &self.servers[ix(server)].lives.last().expect("a server up has a life")[ix(thread)];
         let mut r = wire::num::Reader::new(&track.tape.buf[ix64(at)..]);
@@ -1272,8 +1270,8 @@ impl FullWorld {
         self.link_gone(server, nl, by);
     }
 
-    /// Under `Inside`, the monitors that read a thread's copies after its
-    /// step and the world's write of its rows (`raft`, `after-lapse`).
+    /// The monitors that read a thread's copies after its step and the
+    /// world's write of its rows (`raft`, `after-lapse`).
     fn watch_copies(&mut self, server: u32, thread: u32, o: &NodeOut) {
         let views = self.views(server, Some(thread));
         let done = self.servers[ix(server)].threads[ix(thread)].node.take_done();
@@ -1291,7 +1289,7 @@ impl FullWorld {
             let held = number.and_then(|n| s.holder(n, group)?.group(n, group));
             held.map_or(0, |(g, _)| g.applied())
         };
-        for (key, index, term) in self.monitor.inside(server, &views, &entry, &o.rows, &done, &real) {
+        for (key, index, term) in self.monitor.copies(server, &views, &entry, &o.rows, &done, &real) {
             if self.applied.insert((key, index), term).is_none() {
                 self.durable(key, index, term);
             }
@@ -1299,10 +1297,10 @@ impl FullWorld {
         self.counters.gains = self.monitor.leads_seen();
     }
 
-    /// `durable` (spec/SHELL.md 5.1), under `Inside`: an entry a copy
-    /// applied, of group `key` at `index` in `term`, is in the flushed log
-    /// of a majority of the servers. Checked at each apply, after each
-    /// crash, and at the seed's end.
+    /// `durable` (spec/SHELL.md 5.1): an entry a copy applied, of group
+    /// `key` at `index` in `term`, is in the flushed log of a majority of
+    /// the servers. Checked at each apply, after each crash, and at the
+    /// seed's end.
     ///
     /// # Panics
     /// `monitor: durable: ...` when it is not.
@@ -1317,8 +1315,8 @@ impl FullWorld {
         );
     }
 
-    /// Under `Inside`, the view of each copy up on `server`, on `thread`
-    /// alone when it names one, by resource number and group.
+    /// The view of each copy up on `server`, on `thread` alone when it
+    /// names one, by resource number and group.
     fn views(&self, server: u32, thread: Option<u32>) -> Vec<(([u8; 16], u16), kernel::CopyView)> {
         let s = &self.servers[ix(server)];
         let mut views = Vec::new();
@@ -1335,7 +1333,7 @@ impl FullWorld {
         views
     }
 
-    // ---- the world's disk, under `Inside` ----
+    // ---- the world's disk ----
 
     /// What a step handed the disk (spec/SHELL.md 5.1): its rows written
     /// into the life's segment, a flush asked, its read-backs answered from
@@ -1468,8 +1466,8 @@ impl FullWorld {
                 let rows = j.rows_to(upto).expect("full: a restore's rows are all in the journal");
                 rows.into_iter().filter(mine).collect()
             };
-            // The fault seed's rot under `Inside`: the first batch a
-            // restore applies goes bad as the disk reads it.
+            // The fault seed's rot: the first batch a restore applies goes
+            // bad as the disk reads it.
             if self.rot.armed(server) {
                 let rows = read(&self.journals[k]);
                 let chain = first_applied(&rows, r.resource, |c| self.rot.unread(c));
@@ -2856,15 +2854,15 @@ pub(crate) fn room_for(len: u64) -> u64 {
     len + 128
 }
 
-/// Node's own Raft under `Inside`, as the world makes each life's: a Raft
-/// tick of 1 ms, the world's tick, the shell's other first values, its
-/// first chain number one past the last row a flush covered, and its
-/// copies restored at their open when the journal holds rows
-/// (spec/SHELL.md 5.1). Under `group` a thread's own rows count from 1 each
-/// life, `first_chain` telling only whether the journal held rows
-/// (spec/SHELL.md 2.15). A replay makes each life's so.
+/// Node's own Raft, as the world makes each life's: a Raft tick of 1 ms,
+/// the world's tick, the shell's other first values, its first chain number
+/// one past the last row a flush covered, and its copies restored at their
+/// open when the journal holds rows (spec/SHELL.md 5.1). Under `group` a
+/// thread's own rows count from 1 each life, `first_chain` telling only
+/// whether the journal held rows (spec/SHELL.md 2.15). A replay makes each
+/// life's so.
 #[must_use]
-pub fn inside_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
+pub fn raft_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };
     let held = first_chain > 1;
     kernel::Dials { tick_ms: 1, first_chain: own, held, restore_at_open: true, ..kernel::Dials::default() }
@@ -3102,8 +3100,7 @@ impl World for FullWorld {
                 _ => self.break_link(wl),
             }
         }
-        // Under `Inside`, the flush under way and what no flush covered are
-        // lost.
+        // The flush under way and what no flush covered are lost.
         let d = &mut self.store[ix(server)];
         self.counters.rows_lost += d.last() - d.durable();
         d.crash();

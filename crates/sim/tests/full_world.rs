@@ -109,18 +109,10 @@ fn a_life_the_heal_starts_gets_its_turn() {
 }
 
 /// Seed 1 of `base`, of `solo` and of `base` with readers keep their
-/// recorded lines, `sim-run full`'s form: `full-compare.sh` holds the WASM build to the native one,
-/// both built from the same code, so only a pin sees a change in Rust that
-/// moves the world's trace. Made again at H4c's switch to `Inside`, where
-/// each life's Node drives its own Raft over the world's disk and a turn
-/// takes until a take ends without kind 13; gains are the terms a copy was
-/// seen leading in. Made again when a member link's lost message began to
-/// go again (spec/SHELL.md 5.1), and when a relay began to end at its
-/// leader's link down (server/DESIGN.md 2.5); `solo`, with no member link,
-/// kept its line both times. Made again when a take began to hold one
-/// notice a row (spec/SURFACE.md 5.15): Node's tape folds each take's
-/// items, so every hash moved, with each seed's events and counters as
-/// they were.
+/// recorded lines, `sim-run full`'s form: `full-compare.sh` holds the WASM
+/// build to the native one, both built from the same code, so only a pin
+/// sees a change in Rust that moves the world's trace. Gains are the terms
+/// a copy was seen leading in.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
@@ -205,7 +197,7 @@ struct Disk {
 
 /// Seeds `from..=to` of `cfg`, each green, with Node's Raft's memory cap
 /// at `cap` when one is given.
-fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
+fn run_disk(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
     let (mut e, mut d) = world(cfg);
     e.world_mut().set_memory_cap(cap);
     let mut sum = Disk::default();
@@ -229,9 +221,9 @@ fn run_inside(cfg: FullConfig, from: u64, to: u64, cap: Option<u64>) -> Disk {
 /// lose rows no flush covered, and later lives that restore their copies
 /// from the journal.
 #[test]
-fn inside_seeds_run_green() {
+fn crashes_lose_rows_and_later_lives_restore_theirs() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
-        let sum = run_inside(cfg, 1, 10, None);
+        let sum = run_disk(cfg, 1, 10, None);
         let name = cfg.name;
         assert!(sum.done > 0 && sum.flushes > 0, "{name}: {sum:?}");
         assert!(sum.crashes > 0 && sum.rows_lost > 0, "{name}: crashes that lose rows: {sum:?}");
@@ -242,9 +234,9 @@ fn inside_seeds_run_green() {
 /// The monitors read Node's copies and the logs as written: `raft` each index applied,
 /// `leader` each copy's leader known after a tick.
 #[test]
-fn inside_monitors_read_node_s_copies() {
+fn monitors_read_node_s_copies() {
     for cfg in [FullConfig::BASE, FullConfig::SOLO] {
-        let sum = run_inside(cfg, 1, 10, None);
+        let sum = run_disk(cfg, 1, 10, None);
         assert!(sum.applies > 0 && sum.leaders > 0, "{}: {sum:?}", cfg.name);
     }
 }
@@ -275,23 +267,23 @@ fn durable_turns_red_on_an_early_mark_within_20_seeds_of_disk() {
     assert!(text.starts_with("monitor: durable: "), "seed {seed}: {text}");
 }
 
-/// Under `Inside`, the heal waits for each group to have a copy that leads
-/// and has applied every entry its log holds (spec/SHELL.md 5.1): on `solo`
-/// seeds 167 and 339 the heal ended before a restarted copy led again, and
-/// `finish` read a row one version below a write told `done`.
+/// The heal waits for each group to have a copy that leads and has applied
+/// every entry its log holds (spec/SHELL.md 5.1): on `solo` seeds 167 and
+/// 339 the heal ended before a restarted copy led again, and `finish` read
+/// a row one version below a write told `done`.
 #[test]
-fn inside_the_heal_waits_for_a_leader_that_applied_its_log() {
+fn the_heal_waits_for_a_leader_that_applied_its_log() {
     for seed in [167, 339] {
-        let _ = run_inside(FullConfig::SOLO, seed, seed, None);
+        let _ = run_disk(FullConfig::SOLO, seed, seed, None);
     }
 }
 
-/// Under `Inside` with Node's memory cap at 1 byte, a leader keeps no batch
-/// above its applied index past a voter's need, so a voter that falls
-/// behind is caught up by read-backs, which the world's disk answers from
-/// the rows written: every seed green.
+/// With Node's memory cap at 1 byte, a leader keeps no batch above its
+/// applied index past a voter's need, so a voter that falls behind is
+/// caught up by read-backs, which the world's disk answers from the rows
+/// written: every seed green.
 #[test]
-fn inside_read_backs_are_answered_from_the_rows_written() {
-    let sum = run_inside(FullConfig::BASE, 1, 10, Some(1));
+fn read_backs_are_answered_from_the_rows_written() {
+    let sum = run_disk(FullConfig::BASE, 1, 10, Some(1));
     assert!(sum.backs > 0 && sum.done > 0, "{sum:?}");
 }

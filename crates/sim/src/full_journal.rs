@@ -72,7 +72,7 @@ pub struct Journal {
     bytes: Vec<u8>,
     /// The segments, one a life, in order.
     segs: Vec<Seg>,
-    /// Each group's record offsets, for a cut row's field 1 (`Inside`).
+    /// Each group's record offsets, for a cut row's field 1.
     offsets: Offsets,
     /// The buffer's address and length, kept up to date at each write: the
     /// trap table names this cell, which does not move while the journal
@@ -90,8 +90,8 @@ impl Journal {
     }
 
     /// Begins a life's segment whose first chain number is `first`, at most
-    /// one past the last row: under `Inside`, one past the last row a
-    /// flush covered (spec/SHELL.md 5.1). The rows from `first` on in the
+    /// one past the last row: the world gives one past the last row a flush
+    /// covered (spec/SHELL.md 5.1). The rows from `first` on in the
     /// segments before are a crash's loss: no reader takes them from here
     /// on, and the cut rows' offsets are worked out again from the rows
     /// that stay.
@@ -402,10 +402,9 @@ impl Offsets {
     }
 }
 
-/// The fault seed's dial (spec/RECORDER.md 2.7; under `Inside`,
-/// spec/SHELL.md 5.1): on one server, the first batch a restore hands its
-/// Node to apply that no Node of the server was handed before goes bad on
-/// the disk.
+/// The fault seed's dial (spec/RECORDER.md 2.7; spec/SHELL.md 5.1): on one
+/// server, the first batch a restore hands its Node to apply that no Node
+/// of the server was handed before goes bad on the disk.
 #[derive(Debug, Default)]
 pub struct Rot {
     /// The server whose disk goes bad, if any; kept across seeds.
@@ -580,8 +579,8 @@ mod tests {
         b
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1): Node's rows of three kinds read
-    /// back as Node's, a cut row's field 1 worked out from the batches; a
+    /// The rows of spec/SHELL.md 5.1: Node's rows of three kinds read back
+    /// as Node's, a cut row's field 1 worked out from the batches; a
     /// crash's loss: the next segment starts one past the durable mark, a
     /// reader takes each segment only up to the next one's first chain
     /// number less one, the lost rows' bytes stay, and the offsets are

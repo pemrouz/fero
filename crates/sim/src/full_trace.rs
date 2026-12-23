@@ -534,11 +534,11 @@ mod tests {
         assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1): every tape and journal of `base`,
-    /// `solo` and `crash` reads by `Inside`'s points, boot pieces and
-    /// crashes' losses among them.
+    /// Every tape and journal of `base`, `solo` and `crash` reads by the
+    /// points of spec/SHELL.md 5.1, boot pieces and crashes' losses among
+    /// them.
     #[test]
-    fn inside_every_tape_and_journal_reads_whole_and_strictly() {
+    fn every_tape_and_journal_reads_whole_and_strictly() {
         let (mut lives, mut rows, mut pointers) = (0, 0, 0);
         for cfg in [FullConfig::BASE, FullConfig::SOLO, FullConfig::CRASH] {
             for seed in 1..=8 {
@@ -552,10 +552,10 @@ mod tests {
         assert!(lives > 24 * 3 && rows > 1000 && pointers > 10, "{lives} lives, {rows} rows, {pointers} pointers");
     }
 
-    /// Under `Inside`, the check is red on a boot piece out of its run and a
-    /// durable mark that falls.
+    /// The check is red on a boot piece out of its run and a durable mark
+    /// that falls.
     #[test]
-    fn inside_tape_read_is_red_on_each_kind_of_damage() {
+    fn tape_read_is_red_on_a_boot_piece_out_of_its_run_and_a_mark_that_falls() {
         let cfg = FullConfig::CRASH;
         let (trace, s, l) = (1..=16)
             .find_map(|seed| {
@@ -564,7 +564,7 @@ mod tests {
                     .find_map(|s| trace[s].0.iter().position(|t| find(t, tape::kind::BOOT).is_some()).map(|l| (s, l)));
                 at.map(|(s, l)| (trace, s, l))
             })
-            .expect("a boot piece in the first 16 seeds of `crash` under Inside");
+            .expect("a boot piece in the first 16 seeds of `crash`");
         let first = |t: &Trace| check(t, 1).expect_err("the damage is red");
         let swap = |t: &mut Trace, kind: u8, to: &Event<'_>| {
             let tp = &mut t[s].0[l];
