@@ -29,7 +29,7 @@ mod common;
 use common::ask::{enc, key, v, P, S};
 use common::bench::OPTS;
 use common::draw::Seeded;
-use common::notices::{entry, Copy, Model, Rec, Took};
+use common::notices::{changes, entry, Copy, Model, Rec, Took};
 
 /// The key of row `k`.
 fn key_bytes(k: u32) -> Vec<u8> {
@@ -388,32 +388,32 @@ fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     assert_eq!(r.read(1).map(|(_, b)| b), Some(enc(&zero)));
 }
 
-/// A random record on one of six keys: whole sets, some long, field writes
-/// of `a` (some writing what is there; ints, floats, bytes and arrays),
-/// field removes of `b`, and whole
-/// removes. Records on a row not there change nothing.
+/// A random value that is no object: an int, bytes, an array, the one NaN
+/// or -0, so a write of what is there compares as `Object.is` does.
+fn seeded_plain(r: &mut Seeded, n: i32) -> Value {
+    match r.below(6) {
+        0 | 1 => Value::Int(n),
+        2 => Value::Float(NAN),
+        3 => Value::Float(1 << 63),
+        4 => Value::Bytes(vec![u8::try_from(n).unwrap()]),
+        _ => Value::Array(vec![Value::Int(n), Value::Bytes(vec![])]),
+    }
+}
+
+/// A random record on one of six keys: whole sets of an object, some long,
+/// or of a plain value, field writes of `a`, field removes of `b`, and
+/// whole removes. Records on a row not there change nothing.
 fn seeded_rec(r: &mut Seeded) -> Rec {
     let k = u32::try_from(r.below(6)).unwrap();
     let n = i32::try_from(r.below(4)).unwrap();
     match r.below(10) {
-        0..=3 => {
+        0 | 1 => set(k, &[], &seeded_plain(r, n)),
+        2..=4 => {
             let b = if r.below(3) == 0 { "l".repeat(100) } else { "s".into() };
             set(k, &[], &row(n, &b))
         }
-        4..=6 => {
-            // A field may hold a float, an array or bytes: the one NaN and
-            // -0 among them, so a write of what is there compares as
-            // `Object.is` does.
-            let a = match r.below(6) {
-                0 | 1 => Value::Int(n),
-                2 => Value::Float(NAN),
-                3 => Value::Float(1 << 63),
-                4 => Value::Bytes(vec![u8::try_from(n).unwrap()]),
-                _ => Value::Array(vec![Value::Int(n), Value::Bytes(vec![])]),
-            };
-            set(k, &["a"], &a)
-        }
-        7 => remove(k, &["b"]),
+        5..=7 => set(k, &["a"], &seeded_plain(r, n)),
+        8 => remove(k, &["b"]),
         _ => remove(k, &[]),
     }
 }
@@ -422,9 +422,11 @@ fn seeded_rec(r: &mut Seeded) -> Rec {
 /// step the reads by key, by row number and the full pass, and the count,
 /// show the rows as the model kept them at the last take, and every take
 /// hands on the notices the model worked out, with the bytes and the bytes
-/// before it worked out, or the rows to read again it worked out.
+/// before it worked out, or the rows to read again it worked out. Some
+/// whole sets write the very value that is there.
 #[test]
 fn seeded_reads_and_takes_agree_with_a_plain_model() {
+    let mut same = 0;
     for seed in 1..=60 {
         let mut s = Seeded(seed);
         let mut r = Run::new();
@@ -445,7 +447,12 @@ fn seeded_reads_and_takes_agree_with_a_plain_model() {
                 _ => {
                     let recs: Vec<Rec> = (0..1 + s.below(4)).map(|_| seeded_rec(&mut s)).collect();
                     let before = m.window.len();
-                    m.entry(&entry(r.next, &recs));
+                    for (rec, v, holds) in changes(&entry(r.next, &recs)) {
+                        let n = m.window.len();
+                        m.apply(&rec, v, holds);
+                        same +=
+                            usize::from(rec.path.is_empty() && m.window[n..].iter().any(|n| n.0 & Notice::SAME != 0));
+                    }
                     let made = r.apply(&recs);
                     assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the notices made");
                 }
@@ -467,4 +474,5 @@ fn seeded_reads_and_takes_agree_with_a_plain_model() {
             assert_eq!(r.g.count(), u64::try_from(want.len()).unwrap(), "{at}: the count");
         }
     }
+    assert!(same > 0, "no whole set wrote the value that is there");
 }
