@@ -14,8 +14,9 @@
 // | 12 to 15 | the tail | the rest, up to the length, kept as bytes and stepped over |
 //
 // **The kinds** (SHAPES 11.3): 0 a data change; 1 an outcome with no change, then 1 a resent
-// attempt's refusal and its code, 2 a remove of nothing, or 3 a call taken; 2 a bare mark, with
-// no change, only its output slot; 3 an expiry (since slice 4's A3), read as a change, the
+// attempt's refusal and its code, 2 a remove of nothing, 3 a call taken, or 4 a room write that
+// made no record, whose key is its room's one step (BadOutcome else); 2 a bare mark, with no
+// change, only its output slot; 3 an expiry (since slice 4's A3), read as a change, the
 // remove of a whole row, with its reason. 5 and 6 may be skipped: only fields 1 to 4 are read,
 // and the rest is the tail; the skipped record keeps its kind byte's other bits, so it is
 // written back as it came. 4 and 7 must be understood, as must change type 3 in a record of any
@@ -132,6 +133,9 @@ const OUTCOME_NOTHING = 2
 const OUTCOME_CALL_TAKEN = 3
 const OUTCOME_ROOM_NOTHING = 4
 
+/** Outcome 4's key is a room, one step (SHAPES 5.2 field 11): a key of more steps names a row. */
+const NOT_A_ROOM = 'a room write\'s outcome whose key is not one step'
+
 const NONE = new Uint8Array(0)
 
 /** The bits of a skipped record's kind byte kept with it: the change's type, `at` and the mark. */
@@ -150,7 +154,10 @@ export const putOutcome = (w: Writer, rows: readonly Step[], o: Outcome): void =
         w.u8(OUTCOME_REFUSAL)
         w.u8(o.code)
         return
-      case 'nothing': w.u8(o.room === true ? OUTCOME_ROOM_NOTHING : OUTCOME_NOTHING); return
+      case 'nothing':
+        if (o.room === true && rows.length !== 1) throw new Refused('BadOutcome', NOT_A_ROOM)
+        w.u8(o.room === true ? OUTCOME_ROOM_NOTHING : OUTCOME_NOTHING)
+        return
       case 'call-taken': w.u8(OUTCOME_CALL_TAKEN); return
       default: throw new Refused('BadOutcome')
     }
@@ -177,7 +184,10 @@ export const readOutcome = (r: Reader): { rows: Step[], outcome: Outcome } => {
       }
       case OUTCOME_NOTHING: outcome = { kind: 'nothing' }; break
       case OUTCOME_CALL_TAKEN: outcome = { kind: 'call-taken' }; break
-      case OUTCOME_ROOM_NOTHING: outcome = { kind: 'nothing', room: true }; break
+      case OUTCOME_ROOM_NOTHING:
+        if (key.rows.length !== 1) throw new Refused('BadOutcome', NOT_A_ROOM)
+        outcome = { kind: 'nothing', room: true }
+        break
       default: throw new Refused('BadOutcome')
     }
     return { rows: key.rows, outcome }

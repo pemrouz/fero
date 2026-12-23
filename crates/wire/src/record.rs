@@ -34,8 +34,9 @@
 //! change, which is its key, then 1 a resent attempt's refusal and its code
 //! (since V5-54 a session's end in a group among them, its first `lapsed`),
 //! 2 a remove of nothing, 3 a call taken, or 4 a room write that made no
-//! record (since slice 4's room writes; spec/SURFACE.md 5.9); 2 a bare mark, which has a mark
-//! and no change, only its output slot. 5 and 6 may be skipped: the read gives
+//! record, whose key is its room's one step (since slice 4's room writes;
+//! spec/SURFACE.md 5.9); 2 a bare mark, which has a mark and no change,
+//! only its output slot. 5 and 6 may be skipped: the read gives
 //! [`Body::Skipped`]. 3, an expiry (since slice 4's A3; spec/SURFACE.md
 //! 5.13 pick 3), is a remove the writer makes when writer time passes a
 //! row's end: read as [`Body::Change`], a remove of the whole row, with its
@@ -418,7 +419,9 @@ pub fn key_bytes<'a>(change: &Change<'a>) -> &'a [u8] {
 }
 
 /// Appends an outcome's field 11 (SHAPES 5.2): the row's steps, as a list
-/// read strictly gave them, a field path of no steps, then the outcome.
+/// read strictly gave them, a field path of no steps, then the outcome. The
+/// row of [`Outcome::RoomNothing`] is a room's one step: given more it
+/// writes what it is given, and the read refuses it.
 pub fn put_outcome(out: &mut Vec<u8>, row: &Steps<'_>, outcome: Outcome) {
     out.extend_from_slice(row.bytes());
     put_varint(out, 0);
@@ -480,7 +483,8 @@ impl<'a> Reader<'a> {
     ///
     /// # Errors
     /// [`Refused::BadOutcome`] for a field-path step, an outcome other than
-    /// 1 to 4 or a refusal code of 0, and as [`Reader::key`].
+    /// 1 to 4, a refusal code of 0, or an outcome 4 whose key has more steps
+    /// than the room's one; and as [`Reader::key`].
     pub fn outcome(&mut self) -> Result<(Steps<'a>, Outcome), Refused> {
         let mut r = *self;
         let (row, path) = r.key()?;
@@ -494,7 +498,8 @@ impl<'a> Reader<'a> {
             },
             OUTCOME_NOTHING => Outcome::Nothing,
             OUTCOME_CALL_TAKEN => Outcome::CallTaken,
-            OUTCOME_ROOM_NOTHING => Outcome::RoomNothing,
+            // Its key is a room, one step: a key of more steps names a row.
+            OUTCOME_ROOM_NOTHING if row.left() == 1 => Outcome::RoomNothing,
             _ => return Err(Refused::BadOutcome),
         };
         *self = r;

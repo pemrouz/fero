@@ -233,7 +233,9 @@ pub enum Refused {
     /// 11, 7.5 field 14).
     BadSlot,
     /// An outcome other than 1 to 4, a refusal code of 0, which means done,
-    /// or an outcome's key with a field-path step (SHAPES 5.2 field 11).
+    /// an outcome's key with a field-path step, or an outcome 4 whose key
+    /// has more steps than its room's one; or an expiry's key with a
+    /// field-path step, or a reason other than 1 to 4 (SHAPES 5.2 field 11).
     BadOutcome,
     /// A batch whose length is not its entry's, or is shorter than an empty
     /// batch; or, when sealing, a buffer with no batch begun in it, or a

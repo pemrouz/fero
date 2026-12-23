@@ -704,10 +704,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    // A floor, at what the codec read when the files of a write's more
-    // flags were added: 115 good cases and 135 bad. A file that leaves, or a
-    // form the codec stops reading, falls under it.
-    assert!(good + bad >= 250, "only {} of the files are the plain codec's", good + bad);
+    // A floor, at what the codec read when the file of a room write's
+    // outcome with a row's key was added: 115 good cases and 136 bad. A file
+    // that leaves, or a form the codec stops reading, falls under it.
+    assert!(good + bad >= 251, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
@@ -763,7 +763,8 @@ fn an_expiry_has_one_kind_byte() {
 /// with a tail, which a reader keeps (SHAPES 5.2 field 15), and for an
 /// outcome on a deriver's stream too, whose bit 6 says nothing of the
 /// outcome. An expiry takes the whole row, so a field path of any length is
-/// refused.
+/// refused. A room write's outcome names its room, one step, so a key of more
+/// is refused too, where every other outcome names a row.
 #[test]
 fn an_expiry_and_an_outcome_come_back_whole() {
     let rows = || vec![Step::Text(b"eu".to_vec()), Step::Text(b"u1".to_vec())];
@@ -774,14 +775,19 @@ fn an_expiry_and_an_outcome_come_back_whole() {
     };
     let expiries = [Reason::Ttl, Reason::Max, Reason::Where, Reason::Session].map(|why| Body::Expiry(rows(), why));
     let outcomes = [Outcome::Refusal(1), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing]
-        .map(|o| Body::Outcome(rows(), o));
-    for body in expiries.into_iter().chain(outcomes) {
+        .map(|o| (1..=3).map(move |steps| Body::Outcome([rows(), rows()].concat()[..steps].to_vec(), o)));
+    for body in expiries.into_iter().chain(outcomes.into_iter().flatten()) {
         let expiry = matches!(body, Body::Expiry(..));
+        let row_as_room = matches!(&body, Body::Outcome(key, Outcome::RoomNothing) if key.len() > 1);
         for mark in [false, true] {
             for tail in [vec![], vec![0], vec![7, 8, 9]] {
                 let numbers = Some(Numbers { stream: u64::from(mark) << 63, number: 300, floor: 300 });
                 let r = Record { seq: 300, more: vec![], numbers, mark, body: body.clone(), tail };
-                let wanted = if expiry && mark { Err(Refused::BadKind) } else { Ok(r.clone()) };
+                let wanted = match () {
+                    () if expiry && mark => Err(Refused::BadKind),
+                    () if row_as_room => Err(Refused::BadOutcome),
+                    () => Ok(r.clone()),
+                };
                 assert_eq!(Reader::new(&written(&r)).record(), wanted, "{r:?}");
             }
         }
