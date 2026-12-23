@@ -1117,16 +1117,27 @@ impl Heal {
         f.learners.iter().copied().find(|&x| !self.retiring(f, x) && self.ready(f, x)).map(Out::Promote)
     }
 
-    /// The leader's side of a leave (HEAL 2.7), after items 1 to 7: a
+    /// The leader's side of a leave (HEAL 2.7), after items 1 to 7: the
+    /// kept ask dropped once its leaver is not heard saying retiring, a
     /// retiring leaver removed from two voters, a dead voter removed for a
     /// leave that waits past `leave.ms`, or the yes, kept for Node.
     fn leave_step(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
         let ask = self.leave?;
         let me = f.machines.get(0).map_or(0, |m| m.peer);
         let (lv, v) = (ask.peer, f.voters);
+        // The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver
+        // not heard saying retiring, as a new life that came back says
+        // nothing, has no leave running here, so its ask is dropped and
+        // nothing is removed or given for it. It asks again, if it still
+        // leaves, once its pings say so. This server's own row never says
+        // it here, so an ask of its own is dropped too.
+        if !self.retiring(f, lv) {
+            self.leave = None;
+            return None;
+        }
         let n = len64(v);
         let leaver_votes = voter(f, lv);
-        if leaver_votes && lv != me && self.retiring(f, lv) && sites::removes_from_two(n) {
+        if leaver_votes && sites::removes_from_two(n) {
             return Some(Out::Remove(lv));
         }
         if ask.answered {

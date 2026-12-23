@@ -88,6 +88,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
     ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
     ("no_voter_is_removed_for_a_leaver_that_does_not_answer", no_voter_is_removed_for_a_leaver_that_does_not_answer),
+    (
+        "a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring",
+        a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring,
+    ),
     ("no_dead_voter_is_removed_once_the_leave_has_its_yes", no_dead_voter_is_removed_once_the_leave_has_its_yes),
     ("a_gain_forgets_the_last_terms_ask", a_gain_forgets_the_last_terms_ask),
     ("drawn_runs_keep_the_pages_stop_properties", super::world::drawn_runs_keep_the_pages_stop_properties),
@@ -641,6 +645,20 @@ fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String>
     let w = three_one_dead().answer(B, 12, Some(5_000));
     let mut b = asked(&w, B, LEAVE, dials(false));
     same("the step", b.step(NOW), Got::Wait)
+}
+
+/// The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver that came
+/// back as a new life says nothing, its leave no longer runs, and the ask
+/// it left is dropped, so no voter is removed and no yes is given for it
+/// (G10's review: as first built, `C` was removed for it).
+fn a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring() -> Result<(), String> {
+    let mut b = asked(&healthy().answer(C, 12, Some(5_000)), B, LEAVE, dials(false));
+    let got = b.step(NOW);
+    hold(got != Got::Remove(C), "a dead voter removed for a leave that no longer runs")?;
+    same("the ask kept", b.heal.leaver().map(crate::heals::letter), None)?;
+    let mut b = asked(&healthy(), B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes", yes, None)
 }
 
 /// The clean-stop model's `deadask`: once the ask has its yes, a voter

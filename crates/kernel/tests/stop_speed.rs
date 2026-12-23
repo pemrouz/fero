@@ -647,15 +647,15 @@ fn speed() {
     b.heal.leave(peer(B), NOW);
     assert_eq!(step(&mut b, NOW), None, "the yes");
     assert_eq!(b.heal.yes(), Some((peer(B), 12)), "the yes names the commit");
-    let asks = [peer(B), peer(C)];
     read(
         "yes",
         1,
         steps,
         || {
-            timed(steps, |k| {
-                // A new ask each time: a peer that has not asked yet.
-                b.heal.leave(asks[usize::try_from(k & 1).unwrap()], NOW);
+            timed(steps, |_| {
+                // The leaver's ask again each time, which wants a new yes
+                // (another peer's would be dropped: only `B` retires).
+                b.heal.leave(peer(B), NOW);
                 black_box(step(black_box(&mut b), black_box(NOW)));
                 black_box(b.heal.yes());
             })
