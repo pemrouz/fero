@@ -69,7 +69,7 @@ export const slotsOf = (g: number, n: number): readonly [number, number] => {
 }
 
 /** One life's SUBs and their queue. */
-export class Reader {
+export class SourceReader {
   readonly #feed: Feed
   /** Per source slot, the last sequence read; a slot with none reads 0. */
   readonly #read = new Map<number, number>()

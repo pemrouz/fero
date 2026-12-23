@@ -621,7 +621,7 @@ test('stop() settles while a start waits on a take or a life on a join, and writ
 })
 
 test('a SUB that throws closes the life\'s SUBs already open before the throw goes on', async () => {
-  const { Reader } = await import('../reader.ts')
+  const { SourceReader } = await import('../reader.ts')
   const closed: number[] = []
   let n = 0
   const feed: Feed = {
@@ -629,7 +629,7 @@ test('a SUB that throws closes the life\'s SUBs already open before the throw go
     sub: () => { if (n === 2) throw new Error('no room') },
     close: (sub) => { closed.push(sub) },
   }
-  assert.throws(() => new Reader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
+  assert.throws(() => new SourceReader({ feed, source: { name: SOURCE, id: SRC, groups: 2 }, cursors: new Map(), queued: () => undefined }), /no room/)
   assert.deepEqual(closed, [1], 'the first SUB is closed, the one that threw is not')
 })
 

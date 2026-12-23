@@ -30,7 +30,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
 import { Issuer, Streams, namePart } from './issue.ts'
 import { type Local, type Restart, restart } from './marks.ts'
-import { type Feed, type Rec, Reader, type Source } from './reader.ts'
+import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
 
 /** The pause between a life's end and the next life's start (a guess). */
 export const PAUSE_MS = 100
@@ -111,7 +111,7 @@ export class Loop implements Runner {
   readonly #say: (line: string) => void
   readonly #h: bigint
   readonly #streams: Streams
-  #reader: Reader | null = null
+  #reader: SourceReader | null = null
   #stopping = false
   /** Ends the running life. */
   #over: ((o: Over) => void) | null = null
@@ -305,11 +305,11 @@ export class Loop implements Runner {
       client: o.client, target: o.target, groups: o.groups, name: o.name, streams: this.#streams,
       joined: r.joined, home: r.home, end: (e) => { finish({ kind: 'fail', error: e }) }, say: this.#say,
     })
-    let reader: Reader | null = null
+    let reader: SourceReader | null = null
     try {
       // The reader's first end ends the life at once, even while fn runs.
       if (ended === null) {
-        reader = new Reader({
+        reader = new SourceReader({
           feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
           stopped: (x) => {
             if (x.kind === 'end') {
