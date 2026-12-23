@@ -13,6 +13,9 @@ extern crate alloc;
 
 mod common;
 mod fulls;
+// `heals` loads the draws file itself, for the files that take no
+// `common`; this one takes both.
+#[allow(clippy::duplicate_mod)]
 mod heals;
 
 use rule::plants::Plants;

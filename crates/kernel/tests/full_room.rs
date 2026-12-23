@@ -26,6 +26,9 @@ extern crate alloc;
 
 mod common;
 mod fulls;
+// `heals` loads the draws file itself, for the files that take no
+// `common`; this one takes both.
+#[allow(clippy::duplicate_mod)]
 mod heals;
 
 /// Words that make a heap block of their own, or give one back; as
