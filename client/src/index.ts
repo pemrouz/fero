@@ -11,7 +11,7 @@
 // none (API 3.6; batch.ts). Each open gives a handle of its own, and `destroy()`
 // closes that one alone: it answers that handle's writes and calls in flight `destroyed`, and
 // the resource ends at its last handle (`open.6`'s client half). `f.data.get()` and
-// `f.data.connect()` read through the lens (select.ts).
+// `f.data.connect()` read through the lens (reads.ts).
 //
 // The open runs on a client: the one `useClient` names for the process, or the one its third
 // argument names. A live process makes its client in live.ts; the test world makes its own.

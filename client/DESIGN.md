@@ -35,13 +35,13 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               data.ts (the one seam onto data 5)
               link opens route session attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
-              select fold connect get positions (the reads)
+              select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 

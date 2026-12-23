@@ -19,6 +19,7 @@ import { type Hello, putHello } from './codec/link.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
 import { type Attempt } from './session.ts'
+import { type Sub } from './subs.ts'
 
 /** What one ask on a link is: a copy of an attempt, or an open's hint. */
 export type Sent = { attempt: Attempt, copy: number, left: boolean, hint: null } | { attempt: null, copy: number, left: boolean, hint: Hint }
@@ -47,10 +48,10 @@ export class Link {
   nextSub = 0
   /**
    * The subscriptions this link names now, by number, and a subscription's number before its
-   * present one while a late frame for it may still come (select.ts). An ended subscription's
+   * present one while a late frame for it may still come (subs.ts). An ended subscription's
    * number is forgotten; `nextSub` tells a number it forgot from one it never named.
    */
-  readonly subs = new Map<number, object>()
+  readonly subs = new Map<number, Sub>()
   /** The messages not sealed yet, one after another, and where each ends. */
   readonly #out = new Writer(256)
   readonly #ends: number[] = []
@@ -84,7 +85,7 @@ export class Link {
   }
 
   /**
-   * Puts one message of the live link, a `SUB` or an `END`, written whole by `put` (select.ts).
+   * Puts one message of the live link, a `SUB` or an `END`, written whole by `put` (subs.ts).
    * Only on a link that is up: the drain that puts it seals it.
    */
   message(put: (w: Writer) => void): void {

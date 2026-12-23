@@ -5,7 +5,7 @@
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
 // The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
-// value kept) write; `get()` reads once and `connect()` keeps a value live (client.ts, select.ts);
+// value kept) write; `get()` reads once and `connect()` keeps a value live (client.ts, reads.ts);
 // `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and `scan`
 // (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
 // handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call

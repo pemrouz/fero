@@ -21,7 +21,7 @@ Two resources on one link is SHAPES question 26: where the resource check and th
 
 ## The rules, as built
 
-**The client** (client/src/opens.ts, attempts.ts, link.ts and select.ts; client/DESIGN.md 2.2):
+**The client** (client/src/opens.ts, attempts.ts, link.ts and subs.ts; client/DESIGN.md 2.2):
 
 1. An open sends one hint with the resource's check. Its `done` brings field 12: the client takes the resource's id from it and marks the resource answered on that link. A refused check fails that open alone.
 2. A write waits until its resource is open. Its copy carries the check if no check of its resource has ridden an `ASK` on this link yet (`link.checked`, per resource), else field 3, the id. Its answer may bring field 12, which the client takes as at the open.

@@ -6,7 +6,7 @@
 // each sealed batch from its tail rows and a follower apply the same batch from its bytes, and
 // prints each batch's bytes and every row the leader holds after it, with its own reds of checks 1
 // and 2. This half reads each batch strictly with the client's codec, takes its change records
-// with their versions as `select.ts` takes a run's, folds them through `fold.ts` onto one store a
+// with their versions as `reads.ts` takes a run's, folds them through `fold.ts` onto one store a
 // seed, one `lane()` call a batch, and holds each row to the kernel's: check 3 (every batch and
 // every row's value reads strictly), check 4 (the same keys, and each row the same value: kind,
 // own keys in order, lengths, scalars by `Object.is`, bytes item by item) and check 5 (the same

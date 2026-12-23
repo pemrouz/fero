@@ -23,7 +23,7 @@
 // or a last part that ends inside a row, is BadFlags, before the body. A part that is not the
 // last holds a row or a piece (BadCount); the last may hold none, since its place still says
 // where the picture stands. The checks across parts, that pieces follow a cut and come to its
-// whole length exactly, are the joining reader's (select.ts; SHAPES question 27).
+// whole length exactly, are the joining reader's (picture.ts; SHAPES question 27).
 //
 // **DELTA**: the sub number, the slots touched (at least one), the count of runs (varint, at
 // least one), then each run: a time step (varint, milliseconds), a count of records (varint)

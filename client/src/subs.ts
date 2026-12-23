@@ -1,0 +1,296 @@
+// The subscriptions on their links (client DESIGN 2.8): which server each goes to, its `SUB`
+// with its cursor, its number there, the `END` that lets it go, and when it goes again. What a
+// subscription is for, and what its frames do, is its selection's (reads.ts).
+//
+// A subscription keeps one place in a selection for as long as that needs it: sent elsewhere, it
+// is the same object under a new number. `END retry`, `backpressure` and `moved`, a lost link and
+// a gap send it elsewhere with its cursor (`subscribe.18`, `.20`); any other end stops it.
+import { rule } from './rule.ts'
+import { Reader } from './codec/num.ts'
+import { type Message, SNAP } from './codec/frame.ts'
+import { ENDED, END_CODE } from './codec/code.ts'
+import { ONE_READ, PARTITION, STATE, WHOLE, putEnd, putSub } from './codec/flow.ts'
+import { type SlotAt } from './codec/cursor.ts'
+import { type Link, LinkFault } from './link.ts'
+import { AGAIN_MS, type Net } from './net.ts'
+import { type Resource } from './opens.ts'
+import { type Picture } from './picture.ts'
+import { type Selection } from './reads.ts'
+
+/**
+ * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
+ * the 11.7 code a one-time read rejects with (`error-shape.1`): `ended` when it has no wire code
+ * of its own. For a must-understand item, what the app is told is the owner's to say (7.3 item 5);
+ * until then this named refusal keeps the case out.
+ */
+export class Stopped extends Error {
+  readonly code: number
+  constructor(what: string, code = ENDED) {
+    super(`fero: a live link stopped: ${what}`)
+    this.name = 'Stopped'
+    this.code = code
+  }
+}
+
+/** `out`: its `SUB` went, and no picture or `DELTA` came. `wait`: for its link's dial or check. */
+type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
+
+/** One subscription of a selection to one group. */
+export class Sub {
+  readonly sel: Selection
+  readonly group: number
+  state: State = 'new'
+  link: Link | null = null
+  /** Its number on its link, or -1. */
+  no = -1
+  /** It asked for a hint on the link it waits on. */
+  asked = false
+  /** When it goes again. */
+  at = 0
+  /** The link it waits on: dialing, or for its check. */
+  waitOn: Link | null = null
+  /** The servers it left (`subscribe.18`). */
+  readonly left = new Set<string>()
+  /** Where `END moved` sent it. */
+  next: string | null = null
+  /** Its picture must come before any `DELTA`: it went with an empty cursor. */
+  awaiting = false
+  /** Its picture on its way in, from the first part to the last. */
+  picture: Picture | null = null
+  /**
+   * It goes with an empty cursor, for one fresh picture: again for a must-understand item, a
+   * later connect's restart, or a partition not ready yet that the whole left. A must-understand
+   * item in that picture stops it.
+   */
+  fresh: boolean
+  /** Its last run's writer time. */
+  lastTime: number | null = null
+  /**
+   * The number it held before its present one, on a link still up: its link keeps that entry
+   * too, so a late frame for it finds this subscription (`subscribe.10`'s off form takes it so).
+   * A link keeps no other number of it, and none once it ends.
+   */
+  prev: { link: Link, no: number } | null = null
+
+  constructor(sel: Selection, group: number, fresh: boolean) {
+    this.sel = sel
+    this.group = group
+    this.fresh = fresh
+  }
+
+  /** Whether its `SUB` is out on a link, or served there. */
+  get on(): boolean { return this.state === 'out' || this.state === 'live' }
+
+  /** Whether it ended, or stopped, for good. */
+  get over(): boolean { return this.state === 'ended' || this.state === 'stopped' }
+
+  /** Whether `slot` is its own: its group's by the layout, or its partition's. */
+  covers(slot: number): boolean {
+    const { sel } = this
+    return sel.kind === 'whole' ? sel.reads.res.routes?.groupOf(slot) === this.group : slot === sel.slot
+  }
+}
+
+/** A frame's sub number: its body's first varint. */
+const subNumber = (body: Uint8Array): number => new Reader(body).varintOrBig()
+
+/** Every subscription of a client not ended. */
+export class Subs {
+  readonly #net: Net
+  readonly #all = new Set<Sub>()
+  /** `END`s to send at the next drain. */
+  #ends: { link: Link, no: number }[] = []
+
+  constructor(net: Net) { this.#net = net }
+
+  get size(): number { return this.#all.size }
+
+  /** A new subscription, which goes at the next drain. `fresh`: for one fresh picture. */
+  open(sel: Selection, group: number, fresh = false): Sub {
+    const s = new Sub(sel, group, fresh)
+    this.#all.add(s)
+    return s
+  }
+
+  // ---- Sending ----
+
+  /** Whether one is due to go, or an `END` waits. */
+  due(): boolean {
+    if (this.#ends.length > 0) return true
+    for (const s of this.#all) if (this.#isDue(s)) return true
+    return false
+  }
+
+  #isDue(s: Sub): boolean {
+    switch (s.state) {
+      case 'new': return true
+      case 'again': return s.at <= this.#net.now
+      // Its link is up, and the check was answered there or no hint was asked for yet.
+      case 'wait': return s.waitOn !== null && s.waitOn.state === 'up' && (!s.asked || s.waitOn.known.has(s.sel.reads.name))
+      default: return false
+    }
+  }
+
+  /** The drain's part: each `END` waiting, then each subscription due, put on its link. */
+  send(): void {
+    for (const { link, no } of this.#ends) {
+      if (link.state === 'up') link.message((w) => { putEnd(w, { sub: no, code: END_CODE, where: null, earliest: null }) })
+    }
+    this.#ends = []
+    for (const s of [...this.#all]) if (this.#isDue(s)) this.#go(s)
+  }
+
+  /** The copy a subscription goes to: its group's members turned by the session id, a linked one first, none it left. */
+  #target(s: Sub): string {
+    const members = s.sel.reads.res.routes?.members(s.group) ?? []
+    if (members.length === 0) throw new LinkFault(`the layout names group ${s.group} with no member`)
+    const start = Number(this.#net.session % BigInt(members.length))
+    const order = [...members.slice(start), ...members.slice(0, start)]
+    let free = order.filter((a) => !s.left.has(a))
+    if (free.length === 0) {
+      s.left.clear()
+      free = order
+    }
+    return free.find((a) => this.#net.isUp(a)) ?? (free[0] as string)
+  }
+
+  /** Puts a subscription's `SUB` on its link, or leaves it waiting on the link's dial or check. */
+  #go(s: Sub): void {
+    const { sel } = s
+    const { res } = sel.reads
+    if (res.routes === null) return
+    const link = this.#net.linkTo(s.next ?? this.#target(s))
+    if (link.state !== 'up' || !link.known.has(res.name)) {
+      // A SUB goes only where the resource's check was answered: a hint first (2.2).
+      if (s.waitOn !== link) s.asked = false
+      if (link.state === 'up' && !s.asked) {
+        this.#net.hint(res, link)
+        s.asked = true
+      }
+      s.state = 'wait'
+      s.waitOn = link
+      return
+    }
+    const cursor = this.#cursor(s)
+    const no = link.nextSub++
+    link.subs.set(no, s)
+    const selector = sel.kind === 'whole' ? WHOLE : sel.kind === 'part' ? PARTITION : ONE_READ
+    link.message((w) => { putSub(w, { sub: no, resource: res.id, selector, mode: STATE, group: s.group, cursor, key: sel.kind === 'whole' ? null : [sel.key] }) })
+    s.link = link
+    s.no = no
+    s.state = 'out'
+    s.waitOn = null
+    s.asked = false
+    s.next = null
+    s.awaiting = cursor.length === 0 || sel.kind === 'read'
+    s.lastTime = null
+  }
+
+  /** A `SUB`'s cursor: the selection's places in its group, the server's positions (`selection.2`); a read's floor. */
+  #cursor(s: Sub): SlotAt[] {
+    const { sel } = s
+    if (sel.kind === 'read') return sel.reads.positions.floor(sel.slot)
+    if (s.fresh) return []
+    const slots = sel.kind === 'whole' ? sel.places.slots().filter((x) => s.covers(x.slot)) : sel.places.slots()
+    // Off, each slot's sequence is the client's own count of commits.
+    const resume = rule('selection.2', () => slots, slots.map((x) => ({ slot: x.slot, at: { epoch: x.at.epoch, seq: sel.commits } })))
+    // Off, it subscribes again with no cursor.
+    return rule('subscribe.20', () => resume, [])
+  }
+
+  // ---- Its frames, and its end ----
+
+  /**
+   * The subscription a message on `link` is for, or null for a late one, dropped: of a
+   * subscription this client ended, or sent elsewhere. A number the link never named is a fault.
+   */
+  find(link: Link, m: Message): Sub | null {
+    const no = subNumber(m.body)
+    const s = link.subs.get(no)
+    if (s === undefined) {
+      if (no < link.nextSub) return null
+      throw new LinkFault(`a frame for subscription ${no}, which this link never named`)
+    }
+    if (s.on && s.link === link && s.no === no) return s
+    // Off, a picture is taken by the subscription that took its place (`subscribe.10`).
+    return m.verb === SNAP && s.on && !rule('subscribe.10', () => true, false) ? s : null
+  }
+
+  /**
+   * It ends, or stops, for good. `tell`: with an `END` to its server, if its `SUB` is out there;
+   * false where the server ended it. Its links forget its numbers, so a link keeps no
+   * subscription it no longer serves, nor the selection and store behind it: a late frame for a
+   * number it forgot is told from one it never named by the link's count. A handle the app keeps
+   * after its disconnect reaches the subscription, so its picture so far goes now.
+   */
+  close(s: Sub, state: 'ended' | 'stopped', tell: boolean): void {
+    if (tell) this.#tell(s)
+    s.state = state
+    this.#all.delete(s)
+    if (s.link !== null && s.no >= 0 && s.link.subs.get(s.no) === s) s.link.subs.delete(s.no)
+    this.#forget(s)
+    s.picture = null
+  }
+
+  /** Puts `END` for its number, if it is out on a link that is up. */
+  #tell(s: Sub): void {
+    if (s.link !== null && s.link.state === 'up' && s.on) this.#ends.push({ link: s.link, no: s.no })
+  }
+
+  /** Its link forgets the number before its present one. */
+  #forget(s: Sub): void {
+    if (s.prev !== null && s.prev.link.subs.get(s.prev.no) === s) s.prev.link.subs.delete(s.prev.no)
+    s.prev = null
+  }
+
+  /**
+   * It leaves its number, to go on under another: its link keeps that number for a late frame,
+   * and forgets the one before it; on a link that is down, it keeps none.
+   */
+  #leave(s: Sub): void {
+    if (s.link !== null && s.no >= 0) {
+      this.#forget(s)
+      if (s.link.state === 'up') s.prev = { link: s.link, no: s.no }
+      else if (s.link.subs.get(s.no) === s) s.link.subs.delete(s.no)
+    }
+    s.link = null
+    s.no = -1
+    s.picture = null
+  }
+
+  /**
+   * Sends it elsewhere with its cursor (`subscribe.18`, `.20`): `where` if `END moved` named
+   * one, else a member it did not leave, after `AGAIN_MS`. `tell` as [`close`] has it.
+   */
+  again(s: Sub, where: string | null, tell: boolean): void {
+    if (tell) this.#tell(s)
+    const from = s.link?.address ?? s.waitOn?.address
+    // Leave that server. Off, it may go back there.
+    if (from !== undefined) rule('subscribe.18', () => { s.left.add(from) })
+    s.next = where
+    this.#leave(s)
+    s.waitOn = null
+    s.state = 'again'
+    s.at = this.#net.now + AGAIN_MS
+  }
+
+  /** Subscribes it again at once, at the same server, with an empty cursor, for a fresh picture. */
+  refresh(s: Sub): void {
+    this.#tell(s)
+    s.next = s.link?.address ?? null
+    s.fresh = true
+    this.#leave(s)
+    s.state = 'new'
+  }
+
+  /** A link is lost, and the `END`s for it with it. Gives each subscription on it, or waiting on it. */
+  lost(link: Link): Sub[] {
+    this.#ends = this.#ends.filter((x) => x.link !== link)
+    return [...this.#all].filter((s) => s.waitOn === link || (s.link === link && s.on))
+  }
+
+  /** Each subscription of `res` that waits for its check on `link`. */
+  waitingFor(res: Resource, link: Link): Sub[] {
+    return [...this.#all].filter((s) => s.state === 'wait' && s.waitOn === link && s.sel.reads.res === res)
+  }
+}

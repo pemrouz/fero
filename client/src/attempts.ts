@@ -20,7 +20,8 @@ import { type Link, LinkFault, type Links } from './link.ts'
 import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
 import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
-import { AGAIN_MS, type Net, type Selections } from './select.ts'
+import { AGAIN_MS, type Net } from './net.ts'
+import { type Selections } from './select.ts'
 import { type Attempt, type Stream, type Streams, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
 import { bodyOf, carriesOp } from './write.ts'
 
@@ -307,7 +308,7 @@ export class Attempts {
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
     // A position seen: a write's version, a refusal's current version (`positions.2`).
     const seen = ans.code === DONE ? ans.version : ans.current
-    if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(this.#net, res).see(a.slot, seen)
+    if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
     if (a.state === 'done' || !isLatest(copy, a)) return
     a.last = ans.code
     const routes = res?.routes ?? null

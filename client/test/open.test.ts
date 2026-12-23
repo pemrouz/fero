@@ -4,7 +4,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { SESSIONS } from '../src/opens.ts'
-import { AGAIN_MS } from '../src/select.ts'
+import { AGAIN_MS } from '../src/net.ts'
 import { GAP, MOVED } from '../src/codec/code.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'

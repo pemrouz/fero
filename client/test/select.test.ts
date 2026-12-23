@@ -4,7 +4,7 @@
 // under a selection; with CL3's count of SUBs and CL6. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { AGAIN_MS } from '../src/select.ts'
+import { AGAIN_MS } from '../src/net.ts'
 import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
