@@ -279,11 +279,12 @@ random bytes, good bytes with one byte changed, cut or added, and good
 hand-ins whose code is drawn from the whole byte: each is refused by name
 or is the one legal form. `tests/alloc.rs` scans `hand.rs` and checks that the writers
 keep the buffer's block and the read a warm room's. The golden files of
-the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 39
+the form `hand-in` (`golden/hand-*.txt` and `golden/bad-hand-*.txt`, 47
 files) are read by `tests/golden.rs` and by the simulator's plain codec,
 whose reader is written from the page alone. The simulator also holds the
 two readers to each other over 1.2 million seeded hand-ins, legal and
-bent: they must take the same bytes and refuse the same bytes
+bent, with ttls and ops and taken whole: they must take the same bytes,
+refuse the same bytes, and give one bent law the same name
 (`crates/sim/tests/hand_readers.rs`).
 
 ## The edits and `data` 5
@@ -391,9 +392,9 @@ refused by name. Each `bad-` file holds one fault, so every reader must
 name it as the file does. SHAPES fixes no order in which a reader checks,
 so two readers may name bytes with more than one fault differently, as
 `wire` and the plain codec do (a record's kind against its flags, an
-outcome key's step against the outcome, and a hand-in, which `wire`
-checks as it reads and the plain codec reads whole and then judges); they
-must still refuse the same bytes. Every file has a case there, and every
+outcome key's step against the outcome, and an ask's write and a hand-in,
+which `wire` checks as it reads and the plain codec reads whole and then
+judges); they must still refuse the same bytes. Every file has a case there, and every
 case a file. The
 simulator's plain codec reads the same files with a reader of its own
 (`crates/sim/tests/plain_shapes.rs`, since step A5), and the
@@ -418,7 +419,11 @@ body is the remove it reads as, and its `reason` (`ttl`, `max`, `where` or
 `ask`, then `"whole":true` when it is taken whole and only then, its outcome as
 `["goes"]`, `["ended", value]` or `["refused", code, value]`, and each
 change as its `number`, `change` and `guard`, with no `mark`: a hand-in
-holds none. The lines were first printed from the
+holds none. A write's more flags follow, each only when it is there, in an
+ask write's file and in a hand-in's change: `ttl` (milliseconds), `op`
+(`["add"]`, `["max"]`, `["min"]`, `["bounded",{"min","max"}]`, each bound a
+value or `null`, `["merge"]` or `["touch"]`), and `room`, always `true`,
+for a room write, which a hand-in never holds. The lines were first printed from the
 test's table of meanings, which is written by hand, and the test checks
 each file's line against that table (`tests/golden.rs`, module `json`).
 
@@ -481,12 +486,8 @@ list is `[{"slot":"3","at":{"epoch":"0","seq":"7"}},...]`):
   (`name`, `version`, `incarnation`), `stream`, `number`, `floor`,
   `copy`, `call_id`, `time_left`, `before`, `stage`, `rows` and `path`
   (field 12's two lists), `count`, `items` (each
-  `["write",{change, guard, mark}]` as an `ask-write` file's, then `op`
-  only when the write holds one: `["add"]`, `["max"]`, `["min"]` or
-  `["bounded",{"min","max"}]`, each bound a value or `null`; or
-  `["mark","9"]`), `call` (`method`, `arg`). An op lives only in these
-  files, not in `ask-write` ones, since the plain codec reads those and
-  has no op yet (slice 4's A2).
+  `["write",{change, guard, mark}]` with its more flags after, as an
+  `ask-write` file's, or `["mark","9"]`), `call` (`method`, `arg`).
 - `answer`: `ask`, `stage`, `code`, `version`, `skipped`, `retry_after`,
   `where`, `current`, `reason`, `result`, `methods`, `check`
   (`resource`, `version`, `incarnation`, `layout` of `first`, `len` and

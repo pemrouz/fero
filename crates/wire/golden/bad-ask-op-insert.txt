@@ -1,0 +1,8 @@
+= {"form":"ask-write","refused":"BadOp"}
+81              # SHAPES 7.5 field 14 kind byte: type 1 insert, record kind 0, no at, no mark, bit 7 more flags
+20              # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 5, an op, on an insert, which has no value there to go by; refused
+01 01 02 75 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00              # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+05 02           # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, the operand, int 1
+00              # SHAPES 7.5 field 15 guard kind 0: none
+01              # SHAPES 7.5 field 16 op kind 1: add

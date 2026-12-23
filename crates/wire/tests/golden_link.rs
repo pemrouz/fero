@@ -19,7 +19,7 @@ mod link_common;
 
 use std::fs;
 
-use golden_common::json::{guard, hex, num, outcome, reason, step, steps, text, value, version};
+use golden_common::json::{guard, hex, num, op, outcome, reason, step, steps, text, value, version};
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use link_common::again;
 use wire::answer::{self, CheckAnswer};
@@ -29,7 +29,6 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
-use wire::op::Op;
 use wire::raft::{self, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
 use wire::{Keys, Reader, Refused};
@@ -376,22 +375,6 @@ fn change(c: &Change<'_>) -> String {
         opt(c.at(), step),
         opt(c.value(), value_of),
     )
-}
-
-/// An op (SHAPES 7.5 field 16, since slice 4's step A2): its kind, and for
-/// the bounded add its bounds. A write with no op prints no `op` key, so a
-/// file of before ops reads as it did.
-fn op(o: Op<'_>) -> String {
-    match o {
-        Op::Add => "[\"add\"]".into(),
-        Op::Max => "[\"max\"]".into(),
-        Op::Min => "[\"min\"]".into(),
-        Op::Merge => "[\"merge\"]".into(),
-        Op::Touch => "[\"touch\"]".into(),
-        Op::Bounded { min, max } => {
-            format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", opt(min, value_of), opt(max, value_of))
-        }
-    }
 }
 
 /// A record, as golden.rs prints one: bit 6 from its kind byte.

@@ -1,0 +1,8 @@
+= {"form":"ask-write","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["object",[["a",["int","1"]]]]},"guard":["present"],"mark":false,"op":["merge"]}
+80                 # SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+20                 # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 5, an op follows the guard
+01 01 02 75 31     # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00                 # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+08 01 01 61 05 02  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, the operand, an object of 1 key, "a", int 1
+04                 # SHAPES 7.5 field 15 guard kind 4: present
+05                 # SHAPES 7.5 field 16 op kind 5: merge

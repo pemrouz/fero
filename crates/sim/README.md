@@ -292,7 +292,10 @@ the other)*. For a hand-in the two are held to it on every run:
 bent past one or more of the page's laws on purpose, writes each with the
 plain writer, changes, cuts or adds a byte in one of four, and reads the
 bytes with both readers. They must take the same bytes and refuse the
-same bytes, and a hand-in bent past no law must be taken. A refusal's
+same bytes, and a hand-in bent past no law must be taken. One bent past a
+single law must be refused by both by that law's own name. The changes
+carry ttls and ops, one hand-in in six is taken whole, and a touch and a
+room write, which no hand-in holds, are two of the laws bent. A refusal's
 code is drawn from the whole byte. `tests/shapes_world.rs` runs the world
 with `Bytes::Shapes` before the kernel's path exists, on a test-only path
 that runs the model's path and speaks SHAPES at its edge: it turns each

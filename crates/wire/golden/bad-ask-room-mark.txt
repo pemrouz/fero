@@ -1,0 +1,7 @@
+= {"form":"ask-write","refused":"BadMark"}
+c0                    # SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, bit 7 more flags, bit 6 a mark, which a room write never has; refused
+40                    # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 6, a room write (spec/SURFACE.md 5.9)
+01 01 02 67 31        # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "g1", the room
+00                    # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+08 01 02 75 31 05 02  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, the room's rows, an object of 1 key, "u1", its row int 1
+00                    # SHAPES 7.5 field 15 guard kind 0: none

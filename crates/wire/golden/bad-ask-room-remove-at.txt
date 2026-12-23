@@ -1,0 +1,7 @@
+= {"form":"ask-write","refused":"BadRoom"}
+a2              # SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0, bit 5 at follows, no mark, bit 7 more flags
+40              # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 6, a room write, which takes no at; refused
+01 01 02 67 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "g1", the room
+00              # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+02 00           # SHAPES 7.5 field 14 the change, as SHAPES 5.1: at, number step 0
+00              # SHAPES 7.5 field 15 guard kind 0: none

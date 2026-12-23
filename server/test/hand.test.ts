@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { type Guard, encodeAskItem } from '../../client/src/codec/ask.ts'
+import { type AskWrite, type Guard, type Op, encodeAskItem } from '../../client/src/codec/ask.ts'
 import type { Change, Step } from '../../client/src/codec/change.ts'
 import { type HandOutcome, putChange, putHandIn } from '../hand.ts'
 import { readHand } from './stub.ts'
@@ -56,6 +56,14 @@ const guardOf = (j: J): Guard => {
     default: return { kind: j[0] } as Guard
   }
 }
+const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
+const opOf = (j: J): Op =>
+  j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
+/** A change's write: its change and guard, and its ttl and op, each only when the file has it. */
+const writeOf = (c: J): AskWrite => ({
+  change: changeOf(c.change), guard: guardOf(c.guard), marked: false,
+  ...(c.ttl === undefined ? {} : { ttl: Number(c.ttl) }), ...(c.op === undefined ? {} : { op: opOf(c.op) }),
+})
 const outcomeOf = (j: J): HandOutcome =>
   j[0] === 'goes' ? { kind: 'goes' }
     : j[0] === 'ended' ? { kind: 'ended', value: valueBytes(j[1]) }
@@ -64,7 +72,7 @@ const outcomeOf = (j: J): HandOutcome =>
 const files = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('hand-') && f.endsWith('.txt')).sort()
 
 test('each legal golden hand-in file: its meaning writes its bytes, and its bytes read back to its meaning', () => {
-  assert.ok(files.length >= 15, `${files.length} hand-in files`)
+  assert.ok(files.length >= 17, `${files.length} hand-in files`)
   for (const f of files) {
     const { meaning: m, bytes } = parse(fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
     assert.equal(m.form, 'hand-in', f)
@@ -72,16 +80,18 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
     const head = { resource: unhex(m.resource), group: Number(m.group), link: Number(m.link), ask: Number(m.ask) }
     putHandIn(w, head, outcomeOf(m.outcome), m.changes.length, m.whole === true)
     for (const c of m.changes as J[]) {
-      putChange(w, Number(c.number), encodeAskItem({ kind: 'write', write: { change: changeOf(c.change), guard: guardOf(c.guard), marked: false } }).bytes)
+      putChange(w, Number(c.number), encodeAskItem({ kind: 'write', write: writeOf(c) }).bytes)
     }
     assert.deepEqual(w.copy(), bytes, `${f}: the bytes written`)
     const back = readHand(bytes)
     assert.deepEqual([back.resource, back.group, back.link, back.ask], [head.resource, head.group, head.link, head.ask], `${f}: the head read`)
     assert.deepEqual(back.changes.map((c) => c.number), (m.changes as J[]).map((c) => Number(c.number)), `${f}: the numbers read`)
+    assert.deepEqual(back.changes.map((c) => [c.write.ttl, c.write.op]), (m.changes as J[]).map((c) => [writeOf(c).ttl, writeOf(c).op]), `${f}: the ttls and ops read`)
     assert.equal(back.outcome.kind, m.outcome[0] === 'refused' ? 'refused' : m.outcome[0], `${f}: the outcome read`)
     assert.equal(back.whole, m.whole === true, `${f}: taken whole or not`)
   }
   assert.ok(files.includes('hand-whole-goes.txt'), 'a hand-in taken whole is among them')
+  assert.ok(files.includes('hand-ttl-op.txt'), 'a write with a ttl and one with an op are among them')
 })
 
 test('the stub refuses what wire refuses of a hand-in taken whole: a check, group "none", bit 6 (spec/SURFACE.md 5.8 pick 7)', () => {

@@ -9,9 +9,9 @@
 //! that own their bytes. A record's body is written into a buffer of its own
 //! and its length put in front; a batch is written whole and then its length
 //! and checksum are added. The CRC goes one bit at a time with no table. An
-//! object's keys are checked for a repeat with a sorted set. A hand-in is
-//! read whole into a tree first, and the tree is judged against the page's
-//! laws after. The refusal codes are a list of names with their numbers,
+//! object's keys are checked for a repeat with a sorted set. An ask's write
+//! and a hand-in are each read whole into a tree first, and the tree is
+//! judged against the page's laws after. The refusal codes are a list of names with their numbers,
 //! typed from SHAPES 11.7's table ([`CODES`]), and `threw` is found in it
 //! by its name.
 //!
@@ -70,7 +70,8 @@ pub enum Refused {
     /// A bare mark's output slot past 4,095.
     BadSlot,
     /// A kind byte's bit 6 that does not match the stream's bit 63. In a
-    /// hand-in, a change with bit 6 set: a hand-in holds no mark.
+    /// hand-in, a change with bit 6 set, and in an ask, a room write with
+    /// it: neither holds a mark.
     BadMark,
     /// A batch whose length is not the bytes it came in.
     BadLength,
@@ -83,6 +84,17 @@ pub enum Refused {
     Trailing,
     /// A guard kind that no guard has.
     BadGuard,
+    /// A write's ttl of 0 or past 2^53 - 1, or on a change that is not an
+    /// update with no `at` (SHAPES 7.5 field 20).
+    BadTtl,
+    /// An op kind that no op has, a bounds byte that names no bound or one
+    /// past `max`, an op on a change that is not an update with no `at`, or
+    /// a touch not in its form (SHAPES 7.5 field 16). In a hand-in, a touch:
+    /// a hand-in holds none.
+    BadOp,
+    /// A room write not in its form (spec/SURFACE.md 5.9). In a hand-in, a
+    /// room write: a hand-in holds none.
+    BadRoom,
     /// A position's epoch past the version's split (SHAPES 3.1, 3.2).
     EpochTooBig,
     /// A position's sequence past the version's split (SHAPES 3.1, 3.2).
@@ -231,13 +243,40 @@ pub enum Guard {
     Expired,
 }
 
-/// One write of an ask (SHAPES 7.5 fields 14 and 15): its change, its
-/// guard, and bit 6 of its kind byte, a deriver's mark.
+/// A write's op (SHAPES 7.5 field 16, since slice 4's step A2): what the
+/// leader does with the change's value and the value there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Op {
+    Add,
+    Max,
+    Min,
+    /// An add held between a lowest and a highest value, either left out,
+    /// never both.
+    Bounded(Option<Value>, Option<Value>),
+    Merge,
+    /// No operand: the row stays as it is and gets a new end.
+    Touch,
+}
+
+/// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20): its change, its
+/// guard, bit 6 of its kind byte, a deriver's mark, and what its more flags
+/// say: its ttl in milliseconds, its op, and whether it is a room write.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AskWrite {
     pub change: Change,
     pub guard: Guard,
     pub mark: bool,
+    pub ttl: Option<u64>,
+    pub op: Option<Op>,
+    pub room: bool,
+}
+
+impl AskWrite {
+    /// A write with no more flags: no ttl, no op, no room, no mark.
+    #[must_use]
+    pub fn plain(change: Change, guard: Guard) -> AskWrite {
+        AskWrite { change, guard, mark: false, ttl: None, op: None, room: false }
+    }
 }
 
 /// How one turn of an ask's app code ended (SHAPES 10.2 fields 3 to 5).
@@ -384,6 +423,16 @@ const WHOLE: u8 = 0x80;
 const HAS_AT: u8 = 0x20;
 const HAS_MARK: u8 = 0x40;
 const HAS_MORE: u8 = 0x80;
+
+// An ask's write's more-flags byte (SHAPES 5.2 field 3, 7.5 field 14).
+const MORE_TTL: u8 = 0x01;
+const MORE_OP: u8 = 0x20;
+const MORE_ROOM: u8 = 0x40;
+/// The more-flags bytes a write may have: a ttl, an op, both, or a room
+/// write alone.
+const MORE_OF_A_WRITE: [u8; 4] = [MORE_TTL, MORE_OP, MORE_TTL | MORE_OP, MORE_ROOM];
+/// SHAPES 7.5 field 20: a ttl is 1 to this, in milliseconds.
+const LONGEST_TTL: u64 = (1 << 53) - 1;
 
 /// The kind byte's parts.
 #[derive(Clone, Copy, Debug)]
@@ -751,16 +800,23 @@ impl<'a> Reader<'a> {
         Ok(Record { seq, more, numbers: Some(numbers), mark: k.mark, body, tail })
     }
 
-    /// One write of an ask (SHAPES 7.5 fields 14 and 15): the kind byte,
-    /// with bit 6 for a deriver's write, the change, then the guard.
+    /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20): the kind
+    /// byte, with bit 6 for a deriver's write; one more-flags byte when bit
+    /// 7 is set; the change; the guard; the ttl, then the op, each when its
+    /// flag is set. As a hand-in is, it is read whole first and judged
+    /// after ([`ask_write_fault`]).
     pub fn ask_write(&mut self) -> Result<AskWrite, Refused> {
         let k = kind_of(self.byte()?);
         type_of(k.ty)?;
-        // An ask's write is a data change, and its more flags have no
-        // fields drawn yet (slice 4).
-        if k.record != 0 || k.more {
+        // An ask's write is a data change.
+        if k.record != 0 {
             return Err(Refused::BadKind);
         }
+        let more = if k.more { Some(self.byte()?) } else { None };
+        if more.is_some_and(|m| !MORE_OF_A_WRITE.contains(&m)) {
+            return Err(Refused::BadKind);
+        }
+        let has = |flag: u8| more.is_some_and(|m| m & flag != 0);
         let change = self.change_after(k)?;
         let guard = match self.byte()? {
             0 => Guard::None,
@@ -775,7 +831,36 @@ impl<'a> Reader<'a> {
             6 => Guard::Expired,
             _ => return Err(Refused::BadGuard),
         };
-        Ok(AskWrite { change, guard, mark: k.mark })
+        let ttl = if has(MORE_TTL) { Some(self.varint()?) } else { None };
+        let op = if has(MORE_OP) { Some(self.op()?) } else { None };
+        let write = AskWrite { change, guard, mark: k.mark, ttl, op, room: has(MORE_ROOM) };
+        match ask_write_fault(&write) {
+            Some(why) => Err(why),
+            None => Ok(write),
+        }
+    }
+
+    /// A write's op (SHAPES 7.5 field 16): its kind, and for an add with
+    /// bounds a byte that says which follow, then each as a value, the
+    /// lowest first.
+    fn op(&mut self) -> Result<Op, Refused> {
+        match self.byte()? {
+            1 => Ok(Op::Add),
+            2 => Ok(Op::Max),
+            3 => Ok(Op::Min),
+            4 => match self.byte()? {
+                1 => Ok(Op::Bounded(Some(self.value()?), None)),
+                2 => Ok(Op::Bounded(None, Some(self.value()?))),
+                3 => {
+                    let lowest = self.value()?;
+                    Ok(Op::Bounded(Some(lowest), Some(self.value()?)))
+                }
+                _ => Err(Refused::BadOp),
+            },
+            5 => Ok(Op::Merge),
+            6 => Ok(Op::Touch),
+            _ => Err(Refused::BadOp),
+        }
     }
 
     /// A bare mark as an ask's item (SHAPES 7.5 field 14): its kind byte,
@@ -852,6 +937,40 @@ pub fn read_batch(entry: &[u8]) -> Result<(Head, Vec<Record>), Refused> {
     Ok((Head { resource, group, term, base, time }, records))
 }
 
+/// What the page's laws find wrong in a write read whole, if anything. A
+/// room write (spec/SURFACE.md 5.9) takes no mark; it is an update or a
+/// remove of the room's one step, with no field path, no `at` and no guard,
+/// and an update's value is an object of the rows. A ttl (SHAPES 7.5 field
+/// 20) is on an update with no `at`, and is 1 to 2^53 - 1. An op (field 16)
+/// is on an update with no `at`, and a touch's change is the whole row and
+/// the value `undefined`.
+#[must_use]
+pub fn ask_write_fault(w: &AskWrite) -> Option<Refused> {
+    let c = &w.change;
+    if w.room {
+        if w.mark {
+            return Some(Refused::BadMark);
+        }
+        let rows_or_none = match c.ty {
+            Type::Update => matches!(c.value, Some(Value::Object(_))),
+            Type::Insert => false,
+            Type::Remove => true,
+        };
+        let whole = matches!(c.rows[..], [_]) && c.path.is_empty() && c.at.is_none();
+        return (!(rows_or_none && whole && w.guard == Guard::None)).then_some(Refused::BadRoom);
+    }
+    let sets = c.ty == Type::Update && c.at.is_none();
+    if w.ttl.is_some_and(|ms| !sets || !(1..=LONGEST_TTL).contains(&ms)) {
+        return Some(Refused::BadTtl);
+    }
+    let fits = match &w.op {
+        None => true,
+        Some(Op::Touch) => sets && c.path.is_empty() && c.value == Some(Value::Undefined),
+        Some(_) => sets,
+    };
+    (!fits).then_some(Refused::BadOp)
+}
+
 /// One hand-in (SHAPES 10.2), from bytes that hold one and nothing else.
 /// It goes in two steps. First the bytes are read whole into a tree, field
 /// by field in the table's order; only what stops that read is refused
@@ -906,8 +1025,9 @@ pub fn read_hand_in(bytes: &[u8]) -> Result<HandIn, Refused> {
 /// anything. The laws: a refusal's code is one SHAPES 11.7 names, so never
 /// 0, which means done; only `threw` comes with changes, so after any other
 /// code there is none; the numbers in the run start at 1 and rise; a
-/// hand-in holds no mark; and group "none", all 18 bytes zero, hands down
-/// only an end, with no change, and is never taken whole.
+/// hand-in holds no mark, no room write (spec/SURFACE.md 5.9) and no touch
+/// (spec/SURFACE.md 5.13 pick 7); and group "none", all 18 bytes zero,
+/// hands down only an end, with no change, and is never taken whole.
 #[must_use]
 pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
     if let Turn::Refused(code, _) = &h.turn {
@@ -928,6 +1048,12 @@ pub fn hand_in_fault(h: &HandIn) -> Option<Refused> {
     }
     if h.changes.iter().any(|(_, write)| write.mark) {
         return Some(Refused::BadMark);
+    }
+    if h.changes.iter().any(|(_, write)| write.room) {
+        return Some(Refused::BadRoom);
+    }
+    if h.changes.iter().any(|(_, write)| write.op == Some(Op::Touch)) {
+        return Some(Refused::BadOp);
     }
     let none = h.group.iter().all(|b| *b == 0);
     if none && (h.turn == Turn::Goes || !h.changes.is_empty() || h.whole) {
@@ -1161,9 +1287,19 @@ pub fn put_record(out: &mut Vec<u8>, r: &Record) {
     put_bytes(out, &body);
 }
 
-/// One write of an ask: the kind byte, the change, the guard.
+/// One write of an ask: the kind byte, the more-flags byte when there is a
+/// flag to set, the change, the guard, the ttl, the op. It writes what it
+/// is given, legal or not.
 pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
-    out.push(change_kind(&w.change) | if w.mark { HAS_MARK } else { 0 });
+    let flags = [(w.ttl.is_some(), MORE_TTL), (w.op.is_some(), MORE_OP), (w.room, MORE_ROOM)];
+    let more = flags.iter().filter(|(set, _)| *set).fold(0, |byte, (_, flag)| byte | flag);
+    let kind = change_kind(&w.change) | if w.mark { HAS_MARK } else { 0 };
+    if more == 0 {
+        out.push(kind);
+    } else {
+        out.push(kind | HAS_MORE);
+        out.push(more);
+    }
     put_change_after(out, &w.change);
     match &w.guard {
         Guard::None => out.push(0),
@@ -1183,6 +1319,24 @@ pub fn put_ask_write(out: &mut Vec<u8>, w: &AskWrite) {
             put_position(out, *p);
         }
         Guard::Expired => out.push(6),
+    }
+    if let Some(ms) = w.ttl {
+        put_varint(out, ms);
+    }
+    match &w.op {
+        None => {}
+        Some(Op::Add) => out.push(1),
+        Some(Op::Max) => out.push(2),
+        Some(Op::Min) => out.push(3),
+        Some(Op::Bounded(lowest, highest)) => {
+            out.push(4);
+            out.push(if lowest.is_some() { 1 } else { 0 } | if highest.is_some() { 2 } else { 0 });
+            for bound in [lowest, highest].into_iter().flatten() {
+                put_value(out, bound);
+            }
+        }
+        Some(Op::Merge) => out.push(5),
+        Some(Op::Touch) => out.push(6),
     }
 }
 
@@ -1332,7 +1486,7 @@ mod tests {
         let change = Change { ty: Type::Remove, rows: vec![Step::Number(1)], path: Vec::new(), at: None, value: None };
         let past = Position { epoch: 0, seq: SEQS };
         let mut b = Vec::new();
-        put_ask_write(&mut b, &AskWrite { change, guard: Guard::Version(past), mark: false });
+        put_ask_write(&mut b, &AskWrite::plain(change, Guard::Version(past)));
         assert_eq!(Reader::new(&b).ask_write(), Err(Refused::SeqTooBig));
     }
 

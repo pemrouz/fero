@@ -21,10 +21,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use sim::lead_plain_shapes::{
-    code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
-    put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
-    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Reason,
-    Record, Refused, Step, Turn, Type, Value, CODES,
+    ask_write_fault, code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change,
+    put_hand_in, put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint,
+    read_batch, read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position,
+    Reader, Reason, Record, Refused, Step, Turn, Type, Value, CODES,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -344,6 +344,52 @@ fn guard(j: &J) -> Guard {
     }
 }
 
+/// A write's op from its JSON (SHAPES 7.5 field 16): its name, and for an
+/// add with bounds both, each a value or `null`.
+fn op(j: &J) -> Op {
+    match tagged(j) {
+        ("add", []) => Op::Add,
+        ("max", []) => Op::Max,
+        ("min", []) => Op::Min,
+        ("bounded", [b]) => {
+            let b = fields(b, &["min", "max"]);
+            Op::Bounded(opt(b[0], value), opt(b[1], value))
+        }
+        ("merge", []) => Op::Merge,
+        ("touch", []) => Op::Touch,
+        other => panic!("an op: {other:?}"),
+    }
+}
+
+/// One write of an ask from its JSON: `first`, its change, its guard and,
+/// with `marks`, its `mark`; then what its more flags say, in this order and
+/// each only when it is there: `ttl`, `op`, and `room`, always `true`. Gives
+/// the fields of `first` too.
+fn ask_write_of<'j>(j: &'j J, first: &[&str], marks: bool) -> (Vec<&'j J>, AskWrite) {
+    let J::Obj(top) = j else { panic!("an object wanted: {j:?}") };
+    let field = |name: &str| top.iter().find(|(k, _)| k == name).map(|(_, v)| v);
+    let mut names = first.to_vec();
+    names.extend(["change", "guard"]);
+    if marks {
+        names.push("mark");
+    }
+    names.extend(["ttl", "op", "room"].into_iter().filter(|name| field(name).is_some()));
+    // Exactly these fields, in this order.
+    let mut own = fields(j, &names);
+    own.truncate(first.len());
+    let room = field("room");
+    assert!(matches!(room, None | Some(J::Bool(true))), "a write's `room` is true: {room:?}");
+    let write = AskWrite {
+        change: change(field("change").unwrap()),
+        guard: guard(field("guard").unwrap()),
+        mark: marks && mark(field("mark").unwrap()),
+        ttl: field("ttl").map(num),
+        op: field("op").map(op),
+        room: room.is_some(),
+    };
+    (own, write)
+}
+
 /// What a case means, in the plain codec's types.
 #[derive(Clone, Debug, PartialEq)]
 enum Meaning {
@@ -398,8 +444,8 @@ fn hand_in(j: &J) -> HandIn {
     let changes = arr(f[6])
         .iter()
         .map(|c| {
-            let c = fields(c, &["number", "change", "guard"]);
-            (num(c[0]), AskWrite { change: change(c[1]), guard: guard(c[2]), mark: false })
+            let (number, write) = ask_write_of(c, &["number"], false);
+            (num(number[0]), write)
         })
         .collect();
     let (link, ask) = (u32::try_from(num(f[3])).unwrap(), num(f[4]));
@@ -449,10 +495,7 @@ fn meaning(form: &str, j: &J) -> Meaning {
             let f = fields(j, &["form", "head", "records"]);
             Meaning::Batch(head(f[1]), arr(f[2]).iter().map(record).collect())
         }
-        "ask-write" => {
-            let f = fields(j, &["form", "change", "guard", "mark"]);
-            Meaning::AskWrite(AskWrite { change: change(f[1]), guard: guard(f[2]), mark: mark(f[3]) })
-        }
+        "ask-write" => Meaning::AskWrite(ask_write_of(j, &["form"], true).1),
         "ask-mark" => Meaning::AskMark(u16::try_from(num(one("slot"))).unwrap()),
         "hand-in" => Meaning::HandIn(hand_in(j)),
         other => panic!("the form `{other}`"),
@@ -661,10 +704,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    // A floor, at what the codec read when an expiry's files were added:
-    // 102 good cases and 106 bad. A file that leaves, or a form the codec
-    // stops reading, falls under it.
-    assert!(good + bad >= 208, "only {} of the files are the plain codec's", good + bad);
+    // A floor, at what the codec read when the files of a write's more
+    // flags were added: 115 good cases and 135 bad. A file that leaves, or a
+    // form the codec stops reading, falls under it.
+    assert!(good + bad >= 250, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
@@ -713,6 +756,174 @@ fn an_expiry_has_one_kind_byte() {
         if kind & 3 == 3 || matches!((kind >> 2) & 7, 4 | 7) {
             assert_eq!(got, Err(Refused::MustUnderstand), "kind byte {kind:#04x}");
         }
+    }
+}
+
+/// A value of every tag (SHAPES 4).
+fn a_value_of_each_kind() -> Vec<Value> {
+    let one = || Value::Int(1);
+    vec![
+        Value::Null,
+        Value::Undefined,
+        Value::Bool(true),
+        one(),
+        Value::Float(1.5f64.to_bits()),
+        Value::Text(b"a".to_vec()),
+        Value::Object(vec![(b"u1".to_vec(), one())]),
+        Value::Array(vec![one()]),
+        Value::Bytes(vec![7]),
+    ]
+}
+
+/// A guard of every kind (SHAPES 7.5 field 15).
+fn a_guard_of_each_kind() -> Vec<Guard> {
+    let at = Position { epoch: 1, seq: 300 };
+    vec![
+        Guard::None,
+        Guard::Version(at),
+        Guard::Equals(Value::Null),
+        Guard::Absent,
+        Guard::Present,
+        Guard::Lock(b"l".to_vec(), at),
+        Guard::Expired,
+    ]
+}
+
+/// Holds `w`, written by the plain writer, to what the page says of it:
+/// `why` it is refused, or `None`, read back whole as itself.
+fn hold(w: &AskWrite, why: Option<Refused>) {
+    let mut bytes = Vec::new();
+    put_ask_write(&mut bytes, w);
+    let mut r = Reader::new(&bytes);
+    let got = r.ask_write();
+    match why {
+        Some(why) => assert_eq!(got, Err(why), "{w:?}"),
+        None => assert_eq!((got.as_ref(), r.left()), (Ok(w), 0), "{w:?}"),
+    }
+    assert_eq!(ask_write_fault(w), why, "{w:?}: the law says another thing than the read");
+}
+
+/// The laws of a write's ttl and op (SHAPES 7.5 fields 16 and 20), each
+/// over what it says nothing of too: every guard, every value, a mark. The
+/// golden files hold one case of each law, and a hand-in's fuzz never sees a
+/// touch read.
+#[test]
+fn a_ttl_and_an_op_are_on_an_update_with_no_at() {
+    let changes = |value: &Value| {
+        let mut all = Vec::new();
+        for ty in [Type::Update, Type::Insert, Type::Remove] {
+            for at in [None, Some(Step::Number(2))] {
+                for path in [vec![], vec![Step::Text(b"n".to_vec())]] {
+                    let value = (ty != Type::Remove).then(|| value.clone());
+                    all.push(Change { ty, rows: vec![Step::Number(7)], path, at: at.clone(), value });
+                }
+            }
+        }
+        all
+    };
+    let bounds = |lowest: bool, highest: bool| {
+        Op::Bounded(lowest.then_some(Value::Int(0)), highest.then_some(Value::Bool(true)))
+    };
+    let ops = [Op::Add, Op::Max, Op::Min, Op::Merge, bounds(true, false), bounds(false, true), bounds(true, true)];
+    let most = (1 << 53) - 1;
+    for (value, guard) in
+        a_value_of_each_kind().iter().flat_map(|v| a_guard_of_each_kind().into_iter().map(move |g| (v, g)))
+    {
+        for change in changes(value) {
+            let sets = change.ty == Type::Update && change.at.is_none();
+            let whole = change.path.is_empty();
+            for mark in [false, true] {
+                let plain = AskWrite { mark, ..AskWrite::plain(change.clone(), guard.clone()) };
+                hold(&plain, None);
+                for ms in [1, 1000, most] {
+                    hold(&AskWrite { ttl: Some(ms), ..plain.clone() }, (!sets).then_some(Refused::BadTtl));
+                }
+                for ms in [0, most + 1, u64::MAX] {
+                    hold(&AskWrite { ttl: Some(ms), ..plain.clone() }, Some(Refused::BadTtl));
+                }
+                for op in &ops {
+                    let alone = AskWrite { op: Some(op.clone()), ..plain.clone() };
+                    hold(&alone, (!sets).then_some(Refused::BadOp));
+                    if sets {
+                        hold(&AskWrite { ttl: Some(1000), ..alone }, None);
+                    }
+                }
+                // A touch: a whole row, the value `undefined`.
+                let touch = AskWrite { op: Some(Op::Touch), ..plain };
+                let touches = sets && whole && *value == Value::Undefined;
+                hold(&touch, (!touches).then_some(Refused::BadOp));
+                if sets {
+                    hold(&AskWrite { ttl: Some(1000), ..touch }, (!touches).then_some(Refused::BadOp));
+                }
+            }
+        }
+    }
+}
+
+/// A room write has one form (spec/SURFACE.md 5.9): a set of the room's one
+/// step to an object of its rows, or a remove of it, with no mark and
+/// nothing else. Each is bent one way at a time.
+#[test]
+fn a_room_write_has_one_form() {
+    let step = |s: &str| Step::Text(s.as_bytes().to_vec());
+    let rows = a_value_of_each_kind().into_iter().find(|v| matches!(v, Value::Object(_)));
+    for (ty, value) in [(Type::Update, rows.clone()), (Type::Update, Some(Value::Object(vec![]))), (Type::Remove, None)]
+    {
+        let change = Change { ty, rows: vec![step("g1")], path: vec![], at: None, value };
+        let good = AskWrite { room: true, ..AskWrite::plain(change.clone(), Guard::None) };
+        hold(&good, None);
+        hold(&AskWrite { mark: true, ..good.clone() }, Some(Refused::BadMark));
+        for guard in a_guard_of_each_kind().into_iter().filter(|g| *g != Guard::None) {
+            hold(&AskWrite { guard, ..good.clone() }, Some(Refused::BadRoom));
+        }
+        let mut bent = vec![
+            Change { rows: vec![step("g1"), step("u1")], ..change.clone() },
+            Change { rows: vec![step("g1"), step("u1"), step("a")], ..change.clone() },
+            Change { path: vec![step("n")], ..change.clone() },
+            Change { at: Some(Step::Number(0)), ..change.clone() },
+        ];
+        if ty == Type::Update {
+            bent.push(Change { ty: Type::Insert, ..change.clone() });
+            let others = a_value_of_each_kind().into_iter().filter(|v| !matches!(v, Value::Object(_)));
+            bent.extend(others.map(|v| Change { value: Some(v), ..change.clone() }));
+        }
+        for change in bent {
+            hold(&AskWrite { change, ..good.clone() }, Some(Refused::BadRoom));
+        }
+    }
+}
+
+/// Each byte of a write's own with few legal values, over all 256: its kind
+/// byte's record kind, its more flags, its op's kind and its op's bounds.
+#[test]
+fn a_write_s_bytes_have_no_other_values() {
+    let read = |bytes: &[u8]| Reader::new(bytes).ask_write();
+    for b in 0..=u8::MAX {
+        // The kind byte, over an update of row 7 to null: an ask's write is
+        // record kind 0.
+        let got = read(&[b, 1, 2, 7, 0, 1, 0]);
+        if b & 3 == 3 {
+            assert_eq!(got, Err(Refused::MustUnderstand), "kind byte {b:#04x}");
+        } else if (b >> 2) & 7 != 0 {
+            assert_eq!(got, Err(Refused::BadKind), "kind byte {b:#04x}");
+        } else {
+            assert_ne!(got, Err(Refused::BadKind), "kind byte {b:#04x}");
+        }
+        // The more flags, over a touch of row 7 with a ttl: a ttl, an op,
+        // both, or a room write.
+        let got = read(&[0x80, b, 1, 2, 7, 0, 2, 0, 9, 6]);
+        assert_eq!(
+            got == Err(Refused::BadKind),
+            ![0x01, 0x20, 0x21, 0x40].contains(&b),
+            "more flags {b:#04x}: {got:?}"
+        );
+        // The op, over a change every op takes, a bound after it.
+        let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, b, 1, 1]);
+        assert_eq!(got == Err(Refused::BadOp), !(1..=6).contains(&b), "op kind {b}: {got:?}");
+        // The bounds of an add with bounds, two values after them.
+        let got = read(&[0x80, 0x20, 1, 2, 7, 0, 2, 0, 4, b, 1, 1]);
+        assert_eq!(got == Err(Refused::BadOp), !(1..=3).contains(&b), "bounds {b:#04x}: {got:?}");
+        assert_eq!(got.is_ok(), (1..=3).contains(&b), "bounds {b:#04x}: {got:?}");
     }
 }
 
@@ -784,13 +995,26 @@ fn a_hand_in_bent_past_one_law_is_refused_by_name() {
         let mut b = h.clone();
         b.changes.last_mut().unwrap().1.mark = true;
         refused(&b, Refused::BadMark, &name);
+        // A touch, and a room write, each legal in an ask of its own: a
+        // hand-in holds neither.
+        let row =
+            |ty: Type, value: Option<Value>| Change { ty, rows: vec![Step::Number(7)], path: vec![], at: None, value };
+        let touch =
+            AskWrite { op: Some(Op::Touch), ..AskWrite::plain(row(Type::Update, Some(Value::Undefined)), Guard::None) };
+        let room = AskWrite { room: true, ..AskWrite::plain(row(Type::Remove, None), Guard::None) };
+        for (own, why) in [(touch, Refused::BadOp), (room, Refused::BadRoom)] {
+            assert_eq!(ask_write_fault(&own), None);
+            let mut b = h.clone();
+            b.changes.last_mut().unwrap().1 = own;
+            refused(&b, why, &name);
+        }
         // The file's changes after a named code that is not `threw`.
         for code in [1, 19, 52, 146] {
             refused(&HandIn { turn: Turn::Refused(code, Value::Null), ..h.clone() }, Refused::BadHand, &name);
         }
-        bent += 9;
+        bent += 11;
     }
-    assert!(files >= 14 && bent > 150, "{files} good hand-in files, bent {bent} ways");
+    assert!(files >= 16 && bent > 200, "{files} good hand-in files, bent {bent} ways");
 }
 
 /// The plain codec's list of refusal codes is SHAPES 11.7's table, name by
