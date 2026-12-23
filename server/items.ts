@@ -4,20 +4,20 @@
 //
 //   1  a local reader's batch: its sub number, the group, then one batch, handed on as bytes
 //      for its reader, who reads it
-//   2  a call up: the link as Node names it, then one whole ASK message to the
-//      item's end, read strictly: a call, on a path or a root call with no row step
+//   2  a call up: the link as Node names it, then one whole ASK message to the item's end, read
+//      strictly: a call, on a path or a root call with no row step
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then the notices, handed on as bytes and not read while nothing
-//      listens, so a plain write costs the main thread no read of its own (since S6 the
-//      backing reads them while `data` listens: server/backing.ts)
-//   8  read again: the group, then the rows, handed on as bytes for the backing 9  an answer: the
-//   link, the ask number, the number in a run (0 for
-//      an own ask, else a run's write), then one whole ANSWER message to the item's end, read
-//      strictly, whose ask number is the item's
+//      listens, so a plain write costs the main thread no read of its own (the backing reads
+//      them while `data` listens: server/backing.ts)
+//   8  read again: the group, then the rows, handed on as bytes for the backing
+//   9  an answer: the link, the ask number, the number in a run (0 for an own ask, else a run's
+//      write), then one whole ANSWER message to the item's end, read strictly, whose ask number
+//      is the item's
 //   10 opened: the resource number, its id, its layout as slot runs, its row count
 //   11 a local reader's end: its sub number, then an END body
-//   12 a fresh point ended: its number, then 0 reached or 1 not, and nothing after 13 more: no
-//   body, and only as the last item of a take that holds another, which
+//   12 a fresh point ended: its number, then 0 reached or 1 not, and nothing after
+//   13 more: no body, and only as the last item of a take that holds another, which
 //      left items behind; the turn takes again (10.7). Alone, it is refused: a turn that took
 //      until a take ends without it would take for ever
 //

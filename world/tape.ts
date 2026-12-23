@@ -10,13 +10,13 @@
 //     named before the strict read finds the digest wrong;
 //   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
 //     (crates/sim/src/full_trace.rs) through `full_trace`.
-// Since R5 (spec/RECORDER.md 2.7) a third check runs on every seed, last:
+// A third check runs on every seed, last (spec/RECORDER.md 2.7):
 //   - `replay`: each server's tapes, fed to a fresh Node through `full_replay`, must replay the
 //     same, life by life; a fault where the run had none is red too, and the instance is made
 //     fresh.
 // After a trap the trace is read as it stood through the trap table, with no call. A seed's trace
 // is written to a folder (`<config>-<seed>/s<k>/tape-<life>-<thread>` and `journal-<life>-<first
-// chain>`, `seed.txt`, since R5 `run.txt`, what its Node was made with, and since R7
+// chain>`, `seed.txt`, `run.txt`, what its Node was made with, and
 // `history.jsonl`, the seed's history) and read back from one, and `firstDifference` names where
 // two traces part. With `--every off` the tapes record
 // nothing, and none of this runs.
@@ -53,8 +53,8 @@ const TRAP_ROW = 4
 export interface ServerTrace { tapes: Uint8Array[][], journal: Uint8Array }
 
 /**
- * A seed's trace: one entry a server, in server order, since R5 what its Node was made with, and
- * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10).
+ * A seed's trace: one entry a server, in server order, what its Node was made with, and
+ * the seed's history as `--history` writes it (spec/RECORDER.md 2.10).
  */
 export type SeedTrace = ServerTrace[] & { run?: RunInfo, history?: string }
 
@@ -168,7 +168,7 @@ export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTr
 export const runText = (r: RunInfo): string =>
   `config ${r.config} seed ${r.seed} every ${r.every ?? 'off'} ring-cap ${r.ringCap ?? 'none'} rule-off ${r.ruleOff ?? 'none'} rot ${r.rot ?? 'none'} threads ${r.threads}`
 
-/** `run.txt` read back; a line not of that form throws, naming it. One kept before step HT3 names no `threads`: it ran as `one`. */
+/** `run.txt` read back; a line not of that form throws, naming it. One that names no `threads` ran as `one`. */
 export const readRun = (text: string): RunInfo => {
   const m = /^config (\S+) seed (\d+) every (\d+|off) ring-cap (\d+|none) rule-off (\S+) rot (\d+|none)(?: threads (\S+))?$/.exec(text.trim())
   const threads = m?.[7] ?? 'one'

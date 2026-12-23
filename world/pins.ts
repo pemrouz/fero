@@ -135,9 +135,8 @@ export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
  * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1): member frames in
- * their pointer form (R12), boot pieces (6) and log reads (21), read-backs among them, and since
- * HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's step 4 took
- * `Outside` out.
+ * their pointer form (R12), boot pieces (6) and log reads (21), read-backs among them, and
+ * a frame in part in its pointer form.
  */
 export const REF_KINDS = ['1 pointed', '25 pointed', '6', '21'] as const
 

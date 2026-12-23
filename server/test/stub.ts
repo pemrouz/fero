@@ -1,8 +1,8 @@
 // A scripted line for the main thread's tables (server/DESIGN.md 5.3, J-turn and J-open): it
 // keeps every call, gives each open the next resource number, and gives the takes queued for
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
-// it, own asks each a local link and a whole ASK, and gives their count; since S7a also a run's
-// hand-ins, each verb 0 and SHAPES 10.2's bytes, read strictly here.
+// it, own asks each a local link and a whole ASK, and gives their count. So is a run's
+// hand-in, verb 0 and SHAPES 10.2's bytes, read strictly here.
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -63,7 +63,7 @@ export const readHand = (b: Uint8Array): Hand => {
     : (() => { throw new Error(`a hand-in of outcome ${o}`) })()
   if (outcome.kind === 'refused' && codeName(outcome.code) === null) throw new Error(`a hand-in refused with code ${outcome.code}, which SHAPES 11.7 does not name`)
   if (none && outcome.kind === 'goes') throw new Error('group "none" with outcome 0')
-  // Field 7: a whole hand-in's checks, 0 until A9 draws their kinds.
+  // Field 7: a whole hand-in's checks, 0 while no kind of them is drawn.
   if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
   const count = r.varint()
   if (count !== 0 && none) throw new Error('group "none" with a change')

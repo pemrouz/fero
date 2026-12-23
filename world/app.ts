@@ -156,7 +156,7 @@ interface Commit {
   readonly diff: readonly { type: string, key: string, row: unknown, prev: unknown, version: string | undefined }[]
 }
 
-/** The methods a client calls on `methods` (S7a; since S7b, six), and the resource. */
+/** The methods a client calls on `methods`, and the resource. */
 const METHODS = ['stamp', 'twice', 'boom', 'spread', 'chain', 'fan'] as const
 const CALLED = 'totals'
 

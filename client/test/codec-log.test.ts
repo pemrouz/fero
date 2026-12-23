@@ -417,7 +417,7 @@ test('records: the tail and the more flags are copies, never views of the frame'
   assert.equal(hex(got.more), '01')
 })
 
-test('records: an expiry (kind 3, since A3) reads as the remove of a whole row with its reason, and each other form is refused by wire\'s name', () => {
+test('records: an expiry (kind 3) reads as the remove of a whole row with its reason, and each other form is refused by wire\'s name', () => {
   // spec/SURFACE.md 5.13 pick 3; wire's tests/ttl.rs T3. The slot leader's own stream, its number
   // and floor the slot sequence.
   const numbers = { stream: 0n, number: 8, floor: 8 }
@@ -455,7 +455,7 @@ test('records: an expiry (kind 3, since A3) reads as the remove of a whole row w
   refuses(() => putRecord(new Writer(), { ...upd, body: { kind: 'change', numbers, change: { type: 'remove', rows: ['l'], path: ['a'], at: null, value: undefined } } }), 'BadOutcome')
 })
 
-test('records: a whole-row set\'s row end (field 12, since A3) rides in the tail, behind more-flags bit 0', () => {
+test('records: a whole-row set\'s row end (field 12) rides in the tail, behind more-flags bit 0', () => {
   for (const end of [0, 1, 6_001, 2 ** 40, 2 ** 53 - 1]) {
     const tail = write((w) => w.varint(end))
     const r = rec({ more: bytes('01'), tail }, { path: [], value: { a: 1 } })

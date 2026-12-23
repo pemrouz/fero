@@ -28,7 +28,7 @@ test('D-done: a done mark raises a slot\'s restart point past an output whose ba
   assert.deepEqual(p, { s: S, r: 3n, last: 2, o: O, m: 256n, d: 2n })
 })
 
-test('D-done: with no done mark the restart point is the lowest mark\'s record, as before R5', () => {
+test('D-done: with no done mark the restart point is the lowest mark\'s record', () => {
   const d = new Derivation(() => 0)
   const { source, target } = folds([[O, sid(d.h, S), 256n], [HOME, sid(d.h, S), 2n * 256n + 255n]])
   const [p] = d.points(source, target, new Map([[S, new Set([O])]]))

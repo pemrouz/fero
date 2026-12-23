@@ -501,7 +501,7 @@ test('a version guard that is not one version\'s one text is refused bad-positio
   assert.equal(s.kind('write').length, n)
 })
 
-test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and, since A2, a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)

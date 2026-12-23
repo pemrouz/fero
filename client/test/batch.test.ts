@@ -236,7 +236,7 @@ test('C2: a field write and a field item given ttl or while are field-ttl, befor
     assert.match(e.hint, /a row's: a field takes none/)
     assert.equal((await fails(data[k].a.b.set(1, opts))).code, 'field-ttl')
     assert.equal((await fails(f.remove([k, 'a'], opts))).code, 'field-ttl')
-    // A row's ttl is taken since A3's ttl step (C3 of 5.13); its while is not built yet.
+    // A row's ttl is taken (C3 of 5.13); its while is not built yet.
     if (!('ttl' in opts)) assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s while is not built yet')
   }
   for (const tie of [{ ttl: 5 }, { while: 'session' }]) {

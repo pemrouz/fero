@@ -280,7 +280,7 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and, since A2, on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
+test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {

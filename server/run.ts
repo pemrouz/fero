@@ -47,7 +47,7 @@ import type { Client, Resource } from '../client/src/client.ts'
 import type { Stream } from '../client/src/session.ts'
 
 /**
- * The hint of a handler's room write on a room of its own group, refused until A9's step orders a
+ * The hint of a handler's room write on a room of its own group, refused while nothing orders a
  * handler's writes (spec/SURFACE.md 5.9, item 4; 7.3 item 21, the owner's to reword).
  */
 export const ROOM_OWN = 'Write this room from a client, or from a handler of another group: in a handler of its own group a room write is not built yet (A9 orders a handler\'s writes).'
@@ -207,7 +207,7 @@ export class Run {
       name,
       write: (steps, verb, value, opts, assign) => {
         // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused
-        // on a room of the run's own group until A9 (`#room`; spec/SURFACE.md 5.9, the client's room
+        // on a room of the run's own group (`#room`; spec/SURFACE.md 5.9, the client's room
         // forms, item 4). An assignment is `bad-path`.
         if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
@@ -279,7 +279,7 @@ export class Run {
    * (client/src/room.ts), an own ask on the run's stream. A hand-in carries no room write, since
    * its removes are known only once the judge reads the room; so a room of the run's own group,
    * whose rows' writes go down in the run's hand-in, could take it in another order than made,
-   * and is refused `bad-arg` until A9's step orders a handler's writes. A room of the other group,
+   * and is refused `bad-arg` while nothing orders a handler's writes. A room of the other group,
    * or any room in a root call's run, goes: the run's writes to its rows are own asks in the same
    * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
    * item 4).

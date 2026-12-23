@@ -121,7 +121,7 @@ const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
 
 // ---- R-issue ----
 
-test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the partition its lowercase hex', () => {
+test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits; the partition its lowercase hex', () => {
   // FNV-1a 64 of "a" is af63dc4c8601ec8c; of "" its offset basis, cbf29ce484222325.
   assert.equal(namePart('a'), 0xaf63dc4c8601ec8cn & ((1n << 50n) - 1n))
   assert.equal(namePart(''), 0xcbf29ce484222325n & ((1n << 50n) - 1n))
