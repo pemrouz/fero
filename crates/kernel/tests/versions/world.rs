@@ -160,7 +160,9 @@ fn run(seed: u64) -> Result<(), String> {
                 let c = &copies[leader];
                 let held = held_of(&log, c.held);
                 let v = peers(&COPIES);
-                let entry = if let Some(t) = version::take(&home, &c.own, &c.build) {
+                let entry = if let Some(t) =
+                    version::take(&home, &c.own, &c.build, &v, &[], &tables.machines, &tables.codes)
+                {
                     match t {
                         Take::Settings(s) => Some(Entry::Record(settings_taken(s), None)),
                         Take::Version(x) => Some(Entry::Record(version_taken(x), None)),

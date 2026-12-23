@@ -34,6 +34,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_log_that_names_a_fold_gets_none", a_log_that_names_a_fold_gets_none),
     ("a_group_takes_up_the_settings_the_home_table_holds", a_group_takes_up_the_settings_the_home_table_holds),
     ("a_group_takes_up_nothing_it_has", a_group_takes_up_nothing_it_has),
+    ("a_take_up_waits_for_every_copy_of_the_groups_config", a_take_up_waits_for_every_copy_of_the_groups_config),
+    ("the_home_group_takes_nothing_up", the_home_group_takes_nothing_up),
     (
         "a_raised_version_is_taken_up_only_under_a_leader_that_speaks_it",
         a_raised_version_is_taken_up_only_under_a_leader_that_speaks_it,
@@ -59,6 +61,7 @@ pub const ROWS: &[(&str, Row)] = &[
         "a_machine_that_has_not_said_it_speaks_the_version_is_not_made_a_copy",
         a_machine_that_has_not_said_it_speaks_the_version_is_not_made_a_copy,
     ),
+    ("a_join_reads_the_groups_take_up_where_the_table_lags", a_join_reads_the_groups_take_up_where_the_table_lags),
     (
         "the_resource_check_refuses_a_build_that_cannot_speak_the_version",
         the_resource_check_refuses_a_build_that_cannot_speak_the_version,
@@ -215,19 +218,27 @@ fn home_with(extra: &[Vec<u8>]) -> Home {
     home
 }
 
+/// The take-up of group 1, whose copies `A`, `B` and `C` each said they
+/// speak versions 1 to 3.
+fn take_of(home: &Home, own: &Own, me: &Build) -> Option<Take> {
+    let mut b = healthy().build();
+    all_say(&mut b, &[A, B, C], 3, &[(1, 1)]);
+    take(home, own, me, &peers(&[A, B, C]), &[], &b.machines, &b.codes)
+}
+
 /// `meta-catalog.5`.
 fn a_group_takes_up_the_settings_the_home_table_holds() -> Result<(), String> {
     let home = home_with(&[]);
-    same("the take-up", take(&home, &Own::new(1), &build(1, 1)), Some(Take::Settings(1)))
+    same("the take-up", take_of(&home, &Own::new(1), &build(1, 1)), Some(Take::Settings(1)))
 }
 
 fn a_group_takes_up_nothing_it_has() -> Result<(), String> {
     let home = home_with(&[version(1)]);
     let mut own = Own::new(1);
     own.apply(3, &settings_taken(1)).expect("a take-up");
-    same("a version to take", take(&home, &own, &build(1, 1)), Some(Take::Version(1)))?;
+    same("a version to take", take_of(&home, &own, &build(1, 1)), Some(Take::Version(1)))?;
     own.apply(4, &version_taken(1)).expect("a take-up");
-    same("nothing left", take(&home, &own, &build(1, 1)), None)
+    same("nothing left", take_of(&home, &own, &build(1, 1)), None)
 }
 
 /// The format model's `rtake`: a leader on a build that cannot speak 2
@@ -236,8 +247,43 @@ fn a_raised_version_is_taken_up_only_under_a_leader_that_speaks_it() -> Result<(
     let home = home_with(&[version(2)]);
     let mut own = Own::new(1);
     own.apply(3, &settings_taken(1)).expect("a take-up");
-    same("an old leader", take(&home, &own, &build(1, 1)), None)?;
-    same("a new leader", take(&home, &own, &build(1, 2)), Some(Take::Version(2)))
+    same("an old leader", take_of(&home, &own, &build(1, 1)), None)?;
+    same("a new leader", take_of(&home, &own, &build(1, 2)), Some(Take::Version(2)))
+}
+
+/// The format model's `rtake` over the group's own config: the home
+/// table holds 2 and the leader speaks it, but `C`, a voter, speaks 1, and
+/// then `D`, a learner, has said nothing: no take-up, so no copy of the
+/// group runs under a version it cannot speak (G10's review: as first
+/// built, only the leader's build was read).
+fn a_take_up_waits_for_every_copy_of_the_groups_config() -> Result<(), String> {
+    let home = home_with(&[version(2)]);
+    let own = took(1);
+    let w = W {
+        learners: vec![D],
+        placement: vec![A, B, C, D],
+        record: Some(updated(&[A, B, C], &[D], &[A, B, C, D], 10)),
+        ..healthy()
+    };
+    let mut b = w.build();
+    let (v, l) = (peers(&[A, B, C]), peers(&[D]));
+    all_say(&mut b, &[A, B], 2, &[(1, 1)]);
+    all_say(&mut b, &[C], 1, &[(1, 1)]);
+    let me = build(1, 2);
+    same("a voter that speaks 1", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), None)?;
+    all_say(&mut b, &[C], 2, &[(1, 1)]);
+    same("a learner that said nothing", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), None)?;
+    all_say(&mut b, &[D], 2, &[(1, 1)]);
+    same("every copy speaks 2", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), Some(Take::Version(2)))
+}
+
+/// The home group takes nothing up: its own settings and version records
+/// are in force once applied, as the format model's alter has only the
+/// other groups take up (G10's review: as first built, it took its own
+/// settings up).
+fn the_home_group_takes_nothing_up() -> Result<(), String> {
+    let home = home_with(&[version(2)]);
+    same("the home group's take-up", take_of(&home, &Own::new(0), &build(1, 2)), None)
 }
 
 /// A gate read on `home`, the group's own records `own`, `build` and
@@ -372,7 +418,24 @@ fn a_machine_that_has_not_said_it_speaks_the_version_is_not_made_a_copy() -> Res
     b.codes.spoke(n, 1, 2, &[(1, 1)]);
     let got = b.step(NOW);
     hold(matches!(&got, Got::Place(p) if p.contains(&D)), &format!("a machine that speaks 2 not placed: {got:?}"))?;
-    hold(version::joins(&b.codes, n, 2) && !version::joins(&b.codes, n, 3), "the join's check")
+    hold(version::joins(&b.codes, n, &b.home, &b.own), "the join's check at 2")?;
+    b.home.apply(21, &version(3)).expect("a version record");
+    hold(!version::joins(&b.codes, n, &b.home, &b.own), "the join's check at 3")
+}
+
+/// `cluster-version.3` over the group's own take-up: group 1 took 2 up
+/// while this thread's table still holds 1, and `D` speaks 1 alone, so it
+/// is no copy for the group (G10's review: as first built, the home
+/// table's version alone was read).
+fn a_join_reads_the_groups_take_up_where_the_table_lags() -> Result<(), String> {
+    let mut b = healthy().with(D, UP).build();
+    b.home.apply(20, &version(1)).expect("a version record");
+    let n = row_of(&b, D);
+    b.codes.spoke(n, 1, 1, &[(1, 1)]);
+    let mut own = took(1);
+    own.apply(4, &version_taken(2)).expect("a take-up");
+    hold(version::joins(&b.codes, n, &b.home, &took(1)), "refused at the table's version")?;
+    hold(!version::joins(&b.codes, n, &b.home, &own), "a machine that speaks 1 joins a group that took 2 up")
 }
 
 fn the_resource_check_refuses_a_build_that_cannot_speak_the_version() -> Result<(), String> {

@@ -251,17 +251,29 @@ pub fn fold_due(
     rule!("fold-version.1", pick, off = None)
 }
 
-/// The take-up a group's leader appends next, if any (`meta-catalog.5`).
+/// The take-up a group's leader appends next, if any (`meta-catalog.5`),
+/// for a group whose own config is `voters` and `learners`.
 #[must_use]
 ///
 /// The home table holds only what the home log committed, so a take-up is
 /// of a committed record; the settings go first, then the version, which
 /// is taken up only under a leader whose build speaks it (the format
-/// model's `rtake`).
-pub fn take(home: &Home, own: &Own, build: &Build) -> Option<Take> {
+/// model's `rtake`) and once every copy of the group's own config said by
+/// a `HELLO` of its life now that it speaks it, as a raise counts them: a
+/// copy the home table's record did not name yet holds it. The home group
+/// takes nothing up: its own records are in force once applied.
+pub fn take(
+    home: &Home,
+    own: &Own,
+    build: &Build,
+    voters: &[u64],
+    learners: &[u64],
+    machines: &Machines,
+    codes: &Codes,
+) -> Option<Take> {
     // `meta-catalog.5`: each group takes up a settings version, and a
     // raised version, by an entry in its own log. Off, it takes none up.
-    if !rule!("meta-catalog.5", true, off = false) {
+    if own.group() == 0 || !rule!("meta-catalog.5", true, off = false) {
         return None;
     }
     let set = home.settings().map_or(0, |s| s.version);
@@ -269,13 +281,19 @@ pub fn take(home: &Home, own: &Own, build: &Build) -> Option<Take> {
         return Some(Take::Settings(set));
     }
     let v = home.version();
-    (own.group() != 0 && v > own.version().map_or(0, |(x, _)| x) && build.speaks(v)).then_some(Take::Version(v))
+    (v > own.version().map_or(0, |(x, _)| x)
+        && build.speaks(v)
+        && voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| codes.speaks(n, v))))
+    .then_some(Take::Version(v))
 }
 
-/// Whether machine `n` may become a copy of a resource at version `v`
-/// (`cluster-version.3`, the join's half).
+/// Whether machine `n` may become a copy of a group whose own records are
+/// `own` (`cluster-version.3`, the join's half): it must speak the
+/// group's version, the higher of the home table's and the group's own
+/// take-up, since the table can lag the group.
 #[must_use]
-pub fn joins(codes: &Codes, n: u32, v: u8) -> bool {
+pub fn joins(codes: &Codes, n: u32, home: &Home, own: &Own) -> bool {
+    let v = home.version().max(own.version().map_or(0, |(x, _)| x));
     // `cluster-version.3`: a server that cannot speak the resource's
     // version is refused as a copy. Off, any is taken. Row 0 is this
     // server, whose own build the resource check holds.

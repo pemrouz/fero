@@ -937,8 +937,8 @@ impl Heal {
                 continue;
             }
             // `cluster-version.3` (`version::joins`): never a machine that
-            // has not said it speaks the resource's version.
-            if !version::joins(f.codes, n, f.home.version()) {
+            // has not said it speaks the group's version.
+            if !version::joins(f.codes, n, f.home, f.own) {
                 continue;
             }
             // `healing-self.16`: only a machine the leader's own link
@@ -1375,7 +1375,7 @@ impl Heal {
             if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
                 continue;
             }
-            if !version::joins(f.codes, n, f.home.version()) {
+            if !version::joins(f.codes, n, f.home, f.own) {
                 continue;
             }
             best = Some((key, m.peer));
