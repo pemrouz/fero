@@ -102,10 +102,9 @@ const realRun = async (at: string, threads: Setting, kill = false): Promise<{ tr
     await watch.line('pictured', 30_000)
     // Each row in a partition of its own (the last 1), so both groups take writes.
     const writers = [0, 2].map((k) => load('load', [to(k), String(SECONDS), '16', '64', '0', String(RATE), '1']))
-    if (kill) {
-      await new Promise((ok) => setTimeout(ok, SECONDS * 500))
-      servers[1]?.p.kill('SIGKILL')
-    }
+    // By a process of its own: a timer here waits for the other run's check, which may hold this
+    // process past the writers' end.
+    if (kill) rest.push(new Proc('sh', ['-c', `sleep ${SECONDS / 2}; kill -9 ${servers[1]?.p.pid}`]))
     let answered = 0
     for (const w of writers) {
       assert.equal(await w.ended, 0, w.out)
