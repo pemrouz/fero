@@ -82,7 +82,7 @@ No test switches a rule off on a thread that other tests share: the switch is on
 
 ## Why it is so
 
-- The full-stack world, its outside steps, monitors and plants: [server/DESIGN.md](../../server/DESIGN.md) 2.1, 4.2, 5.2. Its disk and Raft: [spec/SHELL.md](../../spec/SHELL.md) 5.1. Its threads: SHELL 2.15 and [spec/SHARED.md](../../spec/SHARED.md).
+- The full-stack world, its outside steps, monitors and plants: [server/DESIGN.md](../../server/DESIGN.md) 2.1, 4.2, 5.2. Its disk and Raft: [spec/SHELL.md](../../spec/SHELL.md) 5.1. Its threads: SHELL 2.15.
 - The tape, its strict read and the replays: [spec/RECORDER.md](../../spec/RECORDER.md) 2.7 to 2.10 and 5.1.
 - The model, its configurations, monitors, planted mistakes and readings: [models/leader-path](../../models/leader-path/README.md).
 - The kernel's path, its plants and gates, the event tables, and why the kernel builds no table of running calls: [crates/kernel/DESIGN.md](../kernel/DESIGN.md) 2.5, 2.9, 3.4, 4 and 5.

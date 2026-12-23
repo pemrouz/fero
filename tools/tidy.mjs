@@ -22,7 +22,7 @@ const here = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** The pages code cites by a word and a section number, and where a bare "DESIGN" points from. */
 const PAGES = {
   SHELL: 'spec/SHELL.md', SURFACE: 'spec/SURFACE.md', HEAL: 'spec/HEAL.md', SHAPES: 'spec/SHAPES.md',
-  RECORDER: 'spec/RECORDER.md', ROWSTORE: 'spec/ROWSTORE.md', SHARED: 'spec/SHARED.md',
+  RECORDER: 'spec/RECORDER.md', ROWSTORE: 'spec/ROWSTORE.md',
 }
 const DESIGNS = ['crates/kernel/DESIGN.md', 'server/DESIGN.md', 'client/DESIGN.md', 'server/derive/DESIGN.md']
 const designOf = (file) =>
@@ -92,7 +92,7 @@ const check = (root, files, conf) => {
     const starts = []
     let text = ''
     for (const line of lines) { starts.push(text.length); text += line.replace(/^\s*(?:\/\/[/!]?|\*|#)?\s*/, '') + ' ' }
-    for (const m of text.matchAll(/\b(SHELL|SURFACE|HEAL|SHAPES|RECORDER|ROWSTORE|SHARED|DESIGN)(?:\.md)?(?:\]\(([^)]*)\))? (\d+(?:\.\d+)*)/g)) {
+    for (const m of text.matchAll(/\b(SHELL|SURFACE|HEAL|SHAPES|RECORDER|ROWSTORE|DESIGN)(?:\.md)?(?:\]\(([^)]*)\))? (\d+(?:\.\d+)*)/g)) {
       const [, word, link, section] = m
       const linked = link && path.posix.normalize(path.posix.join(path.posix.dirname(f), link.replace(/#.*/, '')))
       // A bare "DESIGN 2.5" is read from where it stands; "the client's DESIGN 2.5" in another folder is right too.
