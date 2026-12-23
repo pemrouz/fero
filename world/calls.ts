@@ -35,9 +35,10 @@ import { type Answer, putAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, encodeAskCall, encodeAskItem, putAsk, readAsk, readAskWrite } from '../client/src/codec/ask.ts'
 import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
+import { install, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
 import { CALLED, type SeedTrace, type ServerTrace, calledOf, events, layout } from './tape.ts'
-import type { RunInfo, Sim, Threads } from './wasm.ts'
+import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { OWN, methodTable } from './server-app.ts'
 
 /** The tape's kinds the walk reads (SHAPES 11.10). */
@@ -83,15 +84,11 @@ export interface Feed {
   readonly tables: Tables
 }
 
-/** What a seed's calls came to. */
-export interface CallsResult {
-  /** The first difference, named, or null when every call replays the same. */
-  readonly red: string | null
-  readonly calls: number
-  /** The recorded hand-in entries and own asks the replays were held to. */
-  readonly entries: number
-  readonly asks: number
-}
+/** One call's replay: where it ran, what it was, its first difference or null, and the recorded hand-in entries and own asks it was held to. */
+export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+
+/** What a seed's calls came to: the first difference the walk met, named, or null when every call replays the same; and each call, life by life. */
+export interface CallsResult { readonly red: string | null, readonly calls: readonly CallOne[] }
 
 /** One macrotask: every microtask queued before it runs first, as the runner waits before `finish()`. */
 const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
@@ -278,10 +275,10 @@ const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number,
 
 /**
  * Replays each call of one server life. `tapes` are the life's, `journal` the server's. Gives the
- * calls' count and the first difference, named, or null; throws when the walk itself cannot go
+ * calls and the first difference, named, or null; throws when the walk itself cannot go
  * on (a line view that is not the tape's, an entry of a call it never saw).
  */
-const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array, counts: { calls: number, entries: number, asks: number }, out?: CallOne[]): Promise<string | null> => {
+const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array): Promise<CallsResult> => {
   const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], journal }))
   if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
   const recs = readView(views.lines)
@@ -419,7 +416,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
         if (byCall.has(key)) throw new Error(`call ${ask.ask} on link ${it.link} came up twice`)
         byCall.set(key, c)
         calls.push(c)
-        counts.calls++
         const place: Place = { link: it.link, ask: ask.ask, name: r.name, id, group, term, groupOf, own: () => own(c) }
         const handler = feed.tables(r.name)?.[call.method]
         if (handler === undefined) {
@@ -482,7 +478,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       const got = c.run.entries()
       if (c.differs !== null) continue
       const want = entries.filter((x) => x.verb === HAND && handCall(x.body).link === c.link && handCall(x.body).ask === c.ask)
-      counts.entries += want.length
       c.heldEntries += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
@@ -524,7 +519,6 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       }
       if (c.stream === null) continue
       const want = recAsks.filter((x) => x.ask.numbers.stream === c.stream)
-      counts.asks += want.length
       c.heldAsks += want.length
       for (let k = 0; k < Math.max(got.length, want.length); k++) {
         const g = got[k], w = want[k]
@@ -619,41 +613,58 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     finish(null)
   }
   await macrotask()
-  if (out !== undefined) for (const c of calls) out.push({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })
-  return red
+  return { red, calls: calls.map((c) => ({ server, life, link: c.link, ask: c.ask, what: c.what, differs: c.differs, entries: c.heldEntries, asks: c.heldAsks })) }
 }
 
 /** Replays every call of every server life of a seed's trace. */
 export const replayCalls = async (feed: Feed, trace: SeedTrace): Promise<CallsResult> => {
   const run = trace.run
   if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
-  const counts = { calls: 0, entries: 0, asks: 0 }
   let red: string | null = null
+  const calls: CallOne[] = []
   for (const [s, t] of (trace as ServerTrace[]).entries()) {
     for (const [l, tapes] of t.tapes.entries()) {
-      const r = await replayLife(feed, run, s, l + 1, tapes, t.journal, counts)
-      red ??= r
+      const r = await replayLife(feed, run, s, l + 1, tapes, t.journal)
+      red ??= r.red
+      calls.push(...r.calls)
     }
   }
-  return { red, ...counts }
+  return { red, calls }
 }
 
-/** One call's replay as the debugger shows it (spec/DEBUGGER.md 6): where it ran, what it was, its first difference or null, and what it was held to. */
-export interface CallOne { readonly server: number, readonly life: number, readonly link: number, readonly ask: number, readonly what: string, readonly differs: string | null, readonly entries: number, readonly asks: number }
+/** The recorded hand-in entries and own asks some calls were held to, together. */
+export const heldOf = (calls: readonly CallOne[]): { entries: number, asks: number } =>
+  calls.reduce((n, c) => ({ entries: n.entries + c.entries, asks: n.asks + c.asks }), { entries: 0, asks: 0 })
 
 /**
- * Every call of a seed's trace replayed as `replayCalls` replays them, each life's calls side by
- * side, with each call's own result.
+ * As `replayCalls`, with no run around it, for a kept trace: in a world of its own, which gives a call's
+ * client the replay's bytes, taken away again at the end. The client is loaded here, since a run
+ * with the Rust clients loads none.
  */
-export const replayEachCall = async (feed: Feed, trace: SeedTrace): Promise<CallOne[]> => {
-  const run = trace.run
-  if (run === undefined) throw new Error('the trace has no run.txt: a replay cannot make its Node')
-  const counts = { calls: 0, entries: 0, asks: 0 }
-  const out: CallOne[] = []
-  for (const [s, t] of (trace as ServerTrace[]).entries()) {
-    for (const [l, tapes] of t.tapes.entries()) await replayLife(feed, run, s, l + 1, tapes, t.journal, counts, out)
+export const replayAlone = async (sim: Sim, trace: SeedTrace): Promise<CallsResult> => {
+  let bytes: ((into: Uint8Array) => void) | null = null
+  install({
+    now: () => 0,
+    fill: (into) => {
+      if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
+      bytes(into)
+    },
+    binds: () => true,
+  })
+  const draws: Draws = (fill, make) => {
+    bytes = fill
+    try {
+      return make()
+    } finally {
+      bytes = null
+    }
   }
-  return out
+  try {
+    const { Client } = await import('../client/src/client.ts')
+    return await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+  } finally {
+    uninstall()
+  }
 }
 
 /** The call replay's counts over a run's seeds, for its line on the error stream. */
@@ -675,11 +686,11 @@ export class CallReplay {
       // A walk that cannot go on is red too: the tape and the line view do not tell one story.
       return e instanceof Error ? e.message : String(e)
     }
-    const c = this.counts
+    const c = this.counts, held = heldOf(r.calls)
     c.seeds++
-    c.calls += r.calls
-    c.entries += r.entries
-    c.asks += r.asks
+    c.calls += r.calls.length
+    c.entries += held.entries
+    c.asks += held.asks
     c.ms += performance.now() - t0
     return r.red
   }

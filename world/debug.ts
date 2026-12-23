@@ -33,7 +33,7 @@ import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos
 import { sealLost } from './view.ts'
 import { type SeedTrace, events, layout, readTrace, replayed } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
-import { type CallOne, type Draws, replayEachCall, worldTables } from './calls.ts'
+import { type CallOne, replayAlone } from './calls.ts'
 
 /** A digest's tape kind (SHAPES 11.10): not an input. */
 const DIGEST = 17
@@ -488,38 +488,10 @@ export const noCalls = (o: Opened): string | null => {
 }
 
 /** Every call of a world's `methods` trace replayed alone, each with its own result (RECORDER 2.8). */
-export const replayCallsOf = async (o: Opened): Promise<CallOne[]> => {
+export const replayCallsOf = async (o: Opened): Promise<readonly CallOne[]> => {
   const why = noCalls(o)
   if (why !== null || o.world === null) throw new Error(`debug: ${why}`)
-  const { install, uninstall, worldOn } = await import('../client/src/world.ts')
-  let bytes: ((into: Uint8Array) => void) | null = null
-  // A world of its own for the replay's clients, taken away again at the end.
-  const mine = !worldOn()
-  if (mine) {
-    install({
-      now: () => 0,
-      fill: (into) => {
-        if (bytes === null) throw new Error('debug: seeded bytes drawn outside a call\'s client')
-        bytes(into)
-      },
-      binds: () => true,
-    })
-  }
-  const draws: Draws = (fill, make) => {
-    bytes = fill
-    try {
-      return make()
-    } finally {
-      bytes = null
-    }
-  }
-  const { Client } = await import('../client/src/client.ts')
-  const { PROJECT } = await import('./wasm.ts')
-  try {
-    return await replayEachCall({ sim: o.world.sim, draws, tables: worldTables, makeClient: (opts) => new Client({ ...opts, project: PROJECT }) }, o.world.trace)
-  } finally {
-    if (mine) uninstall()
-  }
+  return (await replayAlone(o.world.sim, o.world.trace)).calls
 }
 
 /** One call's line. */

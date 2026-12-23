@@ -28,9 +28,8 @@ import path from 'node:path'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
 import { type SeedTrace, type ServerTrace, events, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
-import { type ConfigName, PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
-import { type Draws, replayCalls, worldTables } from './calls.ts'
-import { install, worldOn } from '../client/src/world.ts'
+import { type ConfigName, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
+import { type CallsResult, heldOf, replayAlone } from './calls.ts'
 
 /** Where the kept traces live. */
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
@@ -210,39 +209,16 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
   return { tapes, differ, faults, effects, seeds: seed }
 }
 
-/**
- * The calls of each kept trace, replayed in this process: a world put in place for the calls'
- * clients, whose bytes the replay gives.
- */
+/** Replays the calls of each kept trace; gives the exit code. */
 const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Promise<number> => {
-  let bytes: ((into: Uint8Array) => void) | null = null
-  if (!worldOn()) {
-    install({
-      now: () => 0,
-      fill: (into) => {
-        if (bytes === null) throw new Error('replay: seeded bytes drawn outside a call\'s client')
-        bytes(into)
-      },
-      binds: () => true,
-    })
-  }
-  const draws: Draws = (fill, make) => {
-    bytes = fill
-    try {
-      return make()
-    } finally {
-      bytes = null
-    }
-  }
-  const { Client } = await import('../client/src/client.ts')
   const sim = new Sim(module)
   let calls = 0
   for (const at of folders) {
     const trace = readTrace(at).trace
     sim.ruleOff(trace.run?.ruleOff ?? null)
-    let r
+    let r: CallsResult
     try {
-      r = await replayCalls({ sim, draws, tables: worldTables, makeClient: (o) => new Client({ ...o, project: PROJECT }) }, trace)
+      r = await replayAlone(sim, trace)
     } catch (e) {
       console.log(`FAIL calls ${at}: ${e instanceof Error ? e.message : String(e)}`)
       return 1
@@ -251,8 +227,9 @@ const replayCallsOf = async (module: WasmModule, folders: readonly string[]): Pr
       console.log(`FAIL calls ${at}: ${r.red}`)
       return 1
     }
-    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls} calls same (${r.entries} hand-ins, ${r.asks} own asks)`)
-    calls += r.calls
+    const held = heldOf(r.calls)
+    console.log(`calls ${path.relative(ROOT, at).startsWith('..') ? at : path.relative(ROOT, at)}: ${r.calls.length} calls same (${held.entries} hand-ins, ${held.asks} own asks)`)
+    calls += r.calls.length
   }
   if (calls === 0) {
     console.log(`FAIL calls: ${folders.length} traces, no call in them`)
