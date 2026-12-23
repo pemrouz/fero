@@ -97,3 +97,6 @@ export const ended = <T>(resource: string, ok: boolean, value: unknown): Handle<
   h.end(ok, value)
   return h
 }
+
+/** What an issue gave as its caller's handle: an error becomes a handle that has ended with it. */
+export const asHandle = <T>(resource: string, r: Handle<T> | Error): Handle<T> => r instanceof Error ? ended(resource, false, r) : r

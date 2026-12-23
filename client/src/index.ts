@@ -20,7 +20,7 @@ import { type Client } from './client.ts'
 import { type OpenEvent, type Resource } from './opens.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
-import { type Ack, type Handle, ended } from './handle.ts'
+import { type Ack, type Handle, asHandle, ended } from './handle.ts'
 import { depthOf, pathOf } from './key.ts'
 import { SERVER_KEYS, badName } from './opening.ts'
 import { pastCap } from './size.ts'
@@ -113,24 +113,17 @@ const handleOf = (c: Client, res: Resource): Opened => {
     if (assign) throw r
     return ended(name, false, r)
   }
-  const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => {
-    const r = c.touch(holder, steps, opts)
-    return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
-  }
+  const touch = (steps: readonly unknown[], opts: unknown): Handle<Ack> => asHandle(name, c.touch(holder, steps, opts))
   const host: LensHost = {
     name,
     write: (steps, verb, value, opts, assign) => {
       // A room's verbs, on a lens of one step of a resource held at depth 2 (room.ts). Any other
       // way to write a whole room, an assignment or `delete` among them, is `bad-path` at its key.
       if (assign || steps.length !== 1 || depthOf(name) !== 2) return plain(steps, verb, value, opts, assign)
-      const r = c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts)
-      return r instanceof FeroError ? ended(name, false, r) : r
+      return asHandle(name, c.room(holder, steps, verb === 'set' ? 'update' : 'remove', value, opts))
     },
-    touch: (steps, opts) => touch(steps, opts),
-    call: (steps, method, arg, opts) => {
-      const r = c.call(holder, steps, method, arg, opts)
-      return r instanceof FeroError ? ended(name, false, r) : r
-    },
+    touch,
+    call: (steps, method, arg, opts) => asHandle(name, c.call(holder, steps, method, arg, opts)),
     get: (steps, args) => c.get(holder, steps, args),
     connect: (steps, args) => c.connect(holder, steps, args),
   }
@@ -148,10 +141,7 @@ const handleOf = (c: Client, res: Resource): Opened => {
       const steps = pathOf(name, path)
       return steps instanceof FeroError ? ended(name, false, steps) : touch(steps, opts)
     },
-    batch: (writes, opts) => {
-      const r = c.batch(holder, writes, opts)
-      return r instanceof FeroError ? ended(name, false, r) : r
-    },
+    batch: (writes, opts) => asHandle(name, c.batch(holder, writes, opts)),
     destroy: () => {
       // Off, the writes and calls in flight are left waiting.
       rule('open.6', () => c.answerDestroyed(holder))

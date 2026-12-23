@@ -37,7 +37,7 @@ import type { Opened, OpenOptions } from '../client/src/index.ts'
 import type { Holder } from '../client/src/opens.ts'
 import { SERVER_KEYS, badName } from '../client/src/opening.ts'
 import { pathOf } from '../client/src/key.ts'
-import { type Ack, type Handle, ended } from '../client/src/handle.ts'
+import { type Ack, type Handle, asHandle, ended } from '../client/src/handle.ts'
 import { type Founding, type Main, currentMain } from './main.ts'
 import type { Handler } from './run.ts'
 import type { Data } from './backing.ts'
@@ -194,8 +194,7 @@ const handleOf = (m: Main, name: string): ServerOpened => {
     if (c === null) return ended(name, false, new Error('fero: this server life has no client for its own writes: its shell gave none'))
     // The line client routes every address to the line: the seed names no server.
     holder ??= c.hold(c.resource(name, ['line']))
-    const r = c.write(holder, steps, type, value, opts)
-    return (r instanceof FeroError ? ended(name, false, r) : r) as Handle<Ack>
+    return asHandle(name, c.write(holder, steps, type, value, opts) as Handle<Ack> | FeroError)
   }
   const h: ServerOpened = {
     name,
