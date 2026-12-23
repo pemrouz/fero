@@ -1,6 +1,6 @@
 //! The rows of the home records, each named for what it holds. The ids
 //! that turn a row red when switched off are named in
-//! `tests/home_plants.rs`.
+//! `tests/home.rs`.
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The stream behind a call: rerun the model, staged as README.md says.
+# The stream behind a call: rerun the model (README.md, "How to run it again").
 #
 #   TLA_JAR  the TLA+ tools jar (tla2tools.jar)             required
 #   WORK     a scratch folder for TLC's files               default ./target/work

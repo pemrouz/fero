@@ -1,6 +1,6 @@
 //! The rows: each a name and a check (spec/HEAL.md 2.3, "As built in the
 //! kernel"). `tests/found.rs` runs them all with every rule on;
-//! `tests/found_plants.rs` runs them with one rule off at a time.
+//! `tests/found.rs` runs them with one rule off at a time.
 
 use kernel::found::{
     born, check, first_voter, makes, one_box, runs, votes, Bad, Dir, Frame, Held, In, Out, Seed, Step,

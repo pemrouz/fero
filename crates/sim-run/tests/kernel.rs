@@ -581,9 +581,9 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // Slice 2's kernel files, built beside step HT and not yet called by
     // Node (spec/HEAL.md 6): no world of the simulator reaches them, so
     // each id is pinned as turning no table red, and bites in a switched
-    // copy of its own plants test instead (`tests/members_plants.rs`,
-    // `tests/snap_plants.rs`, `tests/home_plants.rs`, `tests/heal_plants.rs`,
-    // `tests/quiet_plants.rs`, `tests/found_plants.rs`).
+    // copy of its own plants test instead (`tests/members.rs`,
+    // `tests/snap.rs`, `tests/home.rs`, `tests/heal.rs`,
+    // `tests/quiet.rs`, `tests/found.rs`).
     let healing: [&str; 96] = [
         "clean-stop.1",
         "clean-stop.2",
@@ -1120,7 +1120,7 @@ fn a_kernel_plant_reached_and_not_caught_is_missed() {
     // `writer-time.3` off is first caught at seed 34 of `base`, so with at
     // most 10 seeds tried its part reaches the marker and catches nothing:
     // a miss, and the run fails. A catch outside the row is read by
-    // `catch_of` (its unit test in main.rs): since the owner's answer on
+    // `catch_of` (its unit test in src/kernel_plants.rs): since the owner's answer on
     // T4 no row of the kernel's is first caught outside it.
     let (code, out) =
         run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--only", "writer-time.3", "--max", "10"]);
@@ -1186,7 +1186,7 @@ fn each_row_the_record_with_calls_changes_or_adds_bites_in_every_part() {
 
 #[test]
 fn a_row_of_stage_d_is_no_row_writes_only_and_a_writes_only_world_never_reaches_it() {
-    // The writes-only reading keeps stage B's 29 rows: the four ids of
+    // The writes-only reading keeps stage B's 30 rows: the four ids of
     // stage D are no rows there, and `tail` is no part of
     // `stream-numbers.5`'s row.
     for (id, part) in [("stream-numbers.16", "calls"), ("stream-numbers.12", "calls"), ("stream-numbers.5", "tail")] {
@@ -1649,9 +1649,8 @@ fn the_two_counts_of_a_seed_of_the_record_are_pinned_and_start_again_with_each_s
     assert_eq!(counts(&replayed("lag", "4", "1")), none);
     assert_eq!(counts(&replayed("lag", "3", "2")), one);
     assert_eq!(counts(&replayed("lag", "2", "3")), one);
-    // The sweep's line of those seeds, and the cover's reading of it: it
-    // fails on the first count as the reading's point 3 is written, and
-    // not on the second.
+    // The sweep's line of those seeds, and the cover's reading of it: only
+    // the second count fails it, and the first may be above 0.
     let (code, out) = run(&["lead-sweep", "--option", "kag-c0", "--configs", "lag", "--from", "2", "--count", "3"]);
     assert_eq!(code, Some(0), "{out}");
     let line = out.lines().find(|l| l.starts_with("repeats ")).expect("the counts' line");

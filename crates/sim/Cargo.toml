@@ -11,7 +11,7 @@ publish.workspace = true
 doctest = false
 
 [features]
-# Used only by probe P2's byte check, never in a normal build. It hashes a
+# Used only by `crates/wasm/compare.sh trap`, never in a normal build. It hashes a
 # machine-sized number into the trace, so the native and the WASM build must
 # differ. It proves the byte check can fail.
 trap-width = []

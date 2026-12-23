@@ -4,7 +4,7 @@
 //! beside it, as Node will wire them (`world.rs`). A row returns `Err`
 //! naming what it found when the copy gives something else, so a planted
 //! mistake can be told by the rows it turns red
-//! (`tests/repair_plants.rs`).
+//! (`tests/repair.rs`).
 //!
 //! Every `REPAIR` and `REPAIRED` a row hands in is written by `wire`'s
 //! writer and read back by its reader, and every batch is a real one,

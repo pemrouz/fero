@@ -39,16 +39,14 @@ CANDIDATES = {
 }
 OWED = {"kag-c0b", "kag-c0r"}
 
-# The worlds, as the page's table: Script, C, MaxCrash, MaxDup, MaxLoss, Retry, Door, Timeout.
+# The first 13 worlds: Script, C, MaxCrash, MaxDup, MaxLoss, Retry, Door, Timeout.
 WORLDS = {
     "core":       ("CP",        1, 0, 0, 0, False, False, False),
     "crash":      ("CP",        1, 2, 0, 0, False, False, False),
     "dup":        ("CP",        2, 1, 1, 0, False, False, False),
     "loss":       ("PCP",       1, 1, 0, 1, False, True,  False),
-    # Not a world of the page's table; added after the run.  It is the same
-    # for every candidate and runs like every other world.  The page fixes
-    # r-revive ("a run made stale by a Revive") on crash, which cannot reach
-    # it: in CP nothing can enter the log before the call is taken, and under
+    # Here so that r-revive ("a run made stale by a Revive") can be reached.
+    # crash cannot reach it: in CP nothing can enter the log before the call is taken, and under
     # rechain the call is taken once, so every run is in term 0 and the first
     # leader change already made it stale.  Here, loss's constants with a second
     # leader change: PCP's first write can enter the log before the call, so
@@ -80,7 +78,7 @@ NEW_WORLDS = {
     "wnx-crash":   ("WNestCross", 1, 1, 0, 0, False, False, False),
 }
 
-# The other runs' constants, as the page says.
+# The other runs' constants.
 RESEND = {
     "rs-crash": ("CP", 2, 1, 0, 1, False, False, False),
     "rs-loss":  WORLDS["loss"],
@@ -90,8 +88,8 @@ LIVE = {
     "live":       ("CP", 1, 1, 0, 1, False, False, False),
     "nest-live":  WORLDS["nest"],
     "chain-live": WORLDS["chain"],
-    # The world retry, not cut.  A live run is cut only over 300,000 states
-    # (the page).  With a retry read as a new ask, made when its call is told
+    # The world retry, not cut.  A live run is cut only over 300,000 states.
+    # With a retry read as a new ask, made when its call is told
     # unknown and numbered at its first send, the uncut graph has at most
     # 91,709 states (ka-c0; ka-c1 67,791; kag-c0 18,458; kah-c0 18,659;
     # kbg-c0 23,718; kbh-c0 23,738; kbg-c1 and kbh-c1 17,419).  An earlier
@@ -114,8 +112,8 @@ REACH = [
     ("r-o1",         "NotO1",        "core",       ALL),
     ("r-o1-fault",   "NotO1Fault",   "crash",      ALL),
     ("r-unknown",    "NotUnknown",   "loss",       ALL),
-    # The page fixes r-revive on crash, where it cannot be reached (see the
-    # world revive above); it runs on revive.
+    # r-revive cannot be reached on crash (see the world revive above), so it
+    # runs on revive.
     ("r-revive",     "NotRevive",    "revive",     ALL),
     ("r-back",       "NotBack",      "crash",      ALL),
     ("r-stale",      "NotStale",     "crash",      ALL),
@@ -140,16 +138,16 @@ REACH = [
     ("r-gap",        "NotGap",       "core",       {c for c in KB - C1 if c.startswith("kbg")}),
     ("r-busy",       "NotBusy",      "core",       {"kag-c0"} | OWED),
     ("r-hold",       "NotHold",      "core",       {"kah-c0"} | {c for c in KB - C1 if c.startswith("kbh")}),
-    # A trace test of the call copy rule (not a row of the page's table): a
+    # A trace test of the call copy rule Drop the words.: a
     # call's copy sent again before any take still reaches an ok.
     ("t-again",      "NotAgain",     "dup",        ALL),
-    # Run only if the need probe s11 is caught (the page); listed so it can be.
+    # Run only if the need probe s11 is caught Drop the words.; listed so it can be.
     ("r-cancel",     "NotCancel",    "loss",       KB),
-    # Not a row of the page's table, kept as a recorded extra: r-revive's
+    # A recorded extra: r-revive's
     # premise on crash's constants with resend.  There the resent call is
     # taken in term 1, and a Revive makes that run stale.
     ("x-revive",     "NotRevive",    "crash-resend", ALL),
-    # Not rows of the page's table either: they stand in for r-gap and r-hold
+    # These stand in for r-gap and r-hold
     # on core for the C1 forms (see above).  An ask passes the client wait
     # only to another partition, which the world part has (the write to q).
     ("x-gap-c1",     "NotGap",       "part",       {c for c in KB & C1 if c.startswith("kbg")}),

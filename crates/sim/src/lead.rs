@@ -10,17 +10,17 @@
 //! - a **copy** is one server's replica of one group;
 //! - an **ask** is a plain write or a call; a **writer** owns a stream of
 //!   asks, numbered per slot;
-//! - a **path** is what a copy runs to judge, append, apply and answer. It
-//!   plugs in through the [`Path`] trait, so the kernel's own store can take
-//!   the model's place later;
+//! - a **path** is what a copy runs to judge, append, apply and answer: the
+//!   kernel's group, behind the [`Path`] trait, so neither the world nor the
+//!   plain model names the kernel;
 //! - a **relay** is a server that does not lead and passes an ask on, once,
 //!   to the leader it knows.
 //!
-//! The world runs the plain model beside the paths, in lockstep: each
+//! The world runs the plain model beside the path, in lockstep: each
 //! judgement, append, gain, answer and apply is compared at once (see
-//! `lead_monitor`). A **planted mistake** ([`Plant`]) is one value of a
-//! runtime switch, named by the page's id; the path tests it at the one
-//! point the page names.
+//! `lead_monitor`). A **planted mistake** ([`Plant`]) is a rule id the
+//! kernel's switch turns off, or one of the page's that the client or the
+//! world makes.
 //!
 //! The model's lines that hold a rule carry `@rule <id>` comments, never
 //! the rule marker, so the rule scan does not list a model as where a rule
@@ -518,7 +518,7 @@ pub struct Notice {
     pub bytes: Option<Vec<u8>>,
     /// The row's bytes as the last take left them, empty when it was not
     /// there, on its first notice in a take while something listens
-    /// (SHAPES 10.6 field 5). The kernel's path alone gives them.
+    /// (SHAPES 10.6 field 5).
     pub before: Option<Vec<u8>>,
 }
 
@@ -540,8 +540,7 @@ pub struct Taken {
     /// Whether these notices carry bytes: a listener was on in the window.
     pub listened: bool,
     /// The rows to read again, in place of the notices, at a take something
-    /// listens to whose window had nothing listening at some moment. The
-    /// kernel's path alone gives them.
+    /// listens to whose window had nothing listening at some moment.
     pub again: Vec<Again>,
     pub calls: Vec<CallUp>,
 }
@@ -1743,9 +1742,8 @@ pub struct LeadWorld<P: Path + Plantable> {
     gone_tally: PathTally,
     pub counters: Counters,
     /// The call asks a leader's copy judged at or below their stream's
-    /// mark in this seed (the verdict `Repeat`). The kernel's record must read 0
-    /// in every seed (models/leader-path, the stage-D reading, point 3).
-    /// Kept apart from `counters`, whose print is one of the model's lines.
+    /// mark in this seed (the verdict `Repeat`). It is printed and judges
+    /// nothing: [`LeadWorld::call_repeats_taken`] is the count that must be 0.
     pub call_repeats: u64,
     /// The call of each of those asks, one entry an ask, in the order
     /// judged: what the second count is read from at the seed's end
@@ -2186,9 +2184,9 @@ impl<P: Path + Plantable> LeadWorld<P> {
     /// (`call_repeats`), those whose call a leader took. "Took" is read at
     /// its widest: some leading copy's judge, on any server, in any term,
     /// before the repeat or after it, gave a copy of the call the verdict
-    /// `Call` and logged its take record, or logged its end record, whether
-    /// or not that record committed. So it is read at the seed's end, when
-    /// every take of the seed is known: `took` holds each until the reset.
+    /// `Call` and logged its take record, whether or not that record
+    /// committed. So it is read at the seed's end, when every take of the
+    /// seed is known: `took` holds each until the reset.
     #[must_use]
     pub fn call_repeats_taken(&self) -> u64 {
         self.repeat_calls.iter().map(|id| u64::from(self.took.contains_key(id))).sum()
@@ -4455,6 +4453,18 @@ mod tests {
             c.add(&e.world().counters);
         }
         assert!(c.runs > 100 && c.hands > 100 && c.root_runs > 5 && c.nested_ok > 5, "{c:?}");
+    }
+
+    /// `Config::ALL` leaves out the two configurations made for one plant
+    /// each. A seed panics at a monitor's word, so one of each with every
+    /// rule on is the lockstep on odd bytes and on lists.
+    #[test]
+    fn the_configurations_of_one_plant_run_clean() {
+        for cfg in [Config::BYTES, Config::SHAPES] {
+            let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
+            let _ = run_lead_seed(&mut e, 1);
+            assert!(e.world().counters.applied > 100, "{}: too little ran", cfg.name);
+        }
     }
 
     #[test]

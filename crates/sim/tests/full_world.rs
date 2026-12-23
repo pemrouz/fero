@@ -111,8 +111,7 @@ fn a_life_the_heal_starts_gets_its_turn() {
 }
 
 /// Seed 1 of `base`, of `solo` and of `base` with readers keep their
-/// recorded lines, `sim-run full`'s form, as P2's first seeds keep theirs
-/// (`p2.rs`): `full-compare.sh` holds the WASM build to the native one,
+/// recorded lines, `sim-run full`'s form: `full-compare.sh` holds the WASM build to the native one,
 /// both built from the same code, so only a pin sees a change in Rust that
 /// moves the world's trace. Made again at H4c's switch to `Inside`, where
 /// each life's Node drives its own Raft over the world's disk and a turn

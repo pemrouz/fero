@@ -11,13 +11,13 @@
 #   property does not look  the harm is real, but no required property reads it
 #   model gap, open         the model cannot show the harm, and the page does not let it
 #   covered by a rule not written
-#                           only a rule that the count test leaves unwritten (counts.md)
+#                           only a rule that is not written (README, "The candidates")
 #                           hides the mistake; with that rule off, as the pick is written,
 #                           a required property catches it
 #   caught on a resend run  it counts as caught on any run; the why says why the pick's way misses it
 #
-# "The pick as written" means the model with the rules that counts.md leaves
-# unwritten switched off: the table of running calls (s06) and the reading of
+# "The pick as written" means the model with the rules that are not written
+# (README, "The candidates") switched off: the table of running calls (s06) and the reading of
 # skipped (s18), and for the K-b forms the cancel rule (s11) too.  With them
 # off, the unplanted model still passes every safety property on all 13
 # worlds, for ka-c1 and for kbg-c0.
@@ -34,8 +34,8 @@
 # their 13 O1Def runs, the 4 live runs and the 3 resend runs), the planted
 # model has exactly the unplanted model's number of distinct states.
 #
-# Four properties were written for scratch runs only, to show where a harm
-# is; none is in the model, and none is required by the page.  Each holds on
+# Four properties were first written for scratch runs, to show where a harm is;
+# the owed run added them to the model (README, "The owed run", 2).  Each holds on
 # the unplanted model for ka-c1, kbg-c0 and kag-c0 wherever it was run.
 #   DoorTrue        a write told door (refused outside the log) has no committed entry
 #   NoFalseSkipOwn  an ask told skipped has a committed record of its own, not only its number
@@ -68,7 +68,7 @@ m32 ; ka-c1 ; dead on these worlds ; A repeat with no record at all is answered 
 m32 ; kbg-c0 ; dead on these worlds ; As for ka-c1. Same counts on all 33 runs.
 m34 ; ka-c1 ; caught on a resend run ; Caught by NoStuck on rs-crash. The table of running calls is reached only by a second copy of a running call, which only a resend makes (r-wait is found only on rs-crash). Same counts on the 30 runs of the pick's way.
 m34 ; kbg-c0 ; caught on a resend run ; Caught by NoStuck on rs-crash. As for ka-c1.
-m38 ; ka-c1 ; covered by a rule not written ; A call's earlier copy stays in flight when it is sent again. In the model the take record and the table of running calls cover for it: the other copy is a repeat or waits in the table, the call runs once, and nothing fails (dup 1,570 to 5,035 states; it also acts on the big bounds and on dup with 2 leader changes and a link loss, and nothing fails there). But counts.md leaves the table and the reading of skipped unwritten (D12: the relay's unknown is written in their place). With both off, as the pick is written, OkTrue fails on dup (6 states): the older copy is taken, its take record commits, and the newer copy then meets that record while the run is still live; it is told skipped, read as ok, so the call is told ok before its run made any step. (With the table off alone, NoFalseSkip fails the same way.) So this is a real mistake in the pick as written, which the model as run hides. For kbg-c0 it is caught (OneRun on dup).
+m38 ; ka-c1 ; covered by a rule not written ; A call's earlier copy stays in flight when it is sent again. In the model the take record and the table of running calls cover for it: the other copy is a repeat or waits in the table, the call runs once, and nothing fails (dup 1,570 to 5,035 states; it also acts on the big bounds and on dup with 2 leader changes and a link loss, and nothing fails there). But the table and the reading of skipped are not written (D12: the relay's unknown is written in their place). With both off, as the pick is written, OkTrue fails on dup (6 states): the older copy is taken, its take record commits, and the newer copy then meets that record while the run is still live; it is told skipped, read as ok, so the call is told ok before its run made any step. (With the table off alone, NoFalseSkip fails the same way.) So this is a real mistake in the pick as written, which the model as run hides. For kbg-c0 it is caught (OneRun on dup).
 m39 ; ka-c1 ; covered by a rule not written ; A call is sent again after a leader took it: the one-line form of the need probe s17, on the relay's unknown, the rule written in place of the table and the reading of skipped (D12). As for m38, in the model the take record and the table cover for it (dup 1,570 to 5,211 states, nothing fails). With the table and the reading of skipped off, as the pick is written, OkTrue fails on dup (6 states).
 m42 ; ka-c1 ; covered by a rule not written ; A relay forwards a call's copy twice. As for m38: in the model nothing fails (dup 1,570 to 6,328 states); with the table and the reading of skipped off, as the pick is written, OkTrue fails on dup (5 states).
 m43 ; ka-c1 ; property does not look ; A relay forwards a write's copy twice where the door may refuse it. Only loss and revive have the door, and both have MaxDup 0, so the line never acts: same counts on all 33 runs (a bound). With MaxDup 1 beside the door (loss and revive, scratch), every required property still holds (19,534 and 74,918 states), while DoorTrue fails (traces of 13 and 8 states): the kept copy is refused at the door after the first was taken, and the write is told door though it is written. No required property says a write told door is not written.

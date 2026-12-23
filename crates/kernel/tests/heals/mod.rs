@@ -2,7 +2,7 @@
 //! 2.6): each row a world, a step of `kernel::heal::Heal` on it, and the
 //! one change the step must give. A row returns `Err` naming what it found
 //! when the step gives something else, so a planted mistake can be told by
-//! the rows it turns red (`tests/heal_plants.rs`).
+//! the rows it turns red (`tests/heal.rs`).
 //!
 //! A world ([`W`]) is written in words: this server, the group's config,
 //! its stored placement, its group's record in the home table, and each

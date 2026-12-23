@@ -50,6 +50,7 @@ const GATES = [
   // The simulator, native and as WASM.
   { id: 'lead-sweep', set: 'full', cargo: true, run: 'cargo run -q --release -p sim-run -- lead-sweep --option kag-c0 --writes-only --shard 0/80', ends: 'ok lead sweep kag-c0: 104 seeds, 0 red' },
   { id: 'wasm', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh', ends: 'ok wasm compare' },
+  { id: 'wasm-trap', set: 'full', cargo: true, run: 'sh crates/wasm/compare.sh trap', ends: 'ok wasm compare trap' },
   { id: 'wasm-full', set: 'full', cargo: true, run: 'sh crates/wasm/full-compare.sh', ends: 'ok wasm full compare' },
   // TypeScript, and the test world. The world's and the server's tests build their Rust halves by cargo.
   { id: 'ts-client', set: 'quick', run: tsTests('client/test/*.test.ts') },

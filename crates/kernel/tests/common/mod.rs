@@ -8,8 +8,8 @@
 //! So every test makes its group through `group`, which first switches every
 //! rule on, and `tests/rules.rs` fails a test file that calls `Group::new`
 //! itself. A test that reaches a marker with no group calls `arm` first.
-//! Tests run on threads that share the one switch, so no test here switches
-//! a rule off.
+//! Tests run on threads that share the one switch, so no test switches a rule
+//! off itself: `rule::plants` does, each rule in a process of its own.
 
 use kernel::{Group, GroupOpts};
 

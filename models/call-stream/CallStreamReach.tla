@@ -130,14 +130,13 @@ NotTimeout == ~\E a1, a2 \in Roots : a1 < a2 /\ status[a1] = "timeout" /\ Commit
 NotGap  == "gaptaken" \notin Kinds
 NotBusy == "busytaken" \notin Kinds
 NotHold == "heldtaken" \notin Kinds
-\* t-again (a trace test of the call copy rule, not a row of the page's
-\* table): a call's copy was sent again before any take, and the run of
+\* t-again (a trace test of the call copy rule): a call's copy was sent again before any take, and the run of
 \* that later copy gave the call its ok (world dup).
 NotAgain == ~\E a \in Asks : /\ IsCall(a) /\ status[a] = "ok" /\ answeredBy[a] # 0
                              /\ RunById(answeredBy[a]).c > 1
 \* r-cancel: the cancel rule ended a run.
 NotCancel == ~\E r \in runs : r.cancelled
-\* x-await (not a row of the page's table): O1Await judges a pair.  A run
+\* x-await: O1Await judges a pair.  A run
 \* made a committed change after its nested call answered ok, and a run that
 \* answered that call, or a call it awaited in turn, made a committed change
 \* in the same partition.

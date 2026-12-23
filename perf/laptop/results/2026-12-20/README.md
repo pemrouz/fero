@@ -28,7 +28,7 @@ Judged rows, the middle run against its bar:
 | PERF-11 | 746,288 deliveries a core-second | 3,000,000 | misses |
 | P4's batch line in the real server, p99 with the wake: plain, calls, sum | 0.3285, 1.3945, 1.3250 ms | 0.3 ms | misses |
 
-P4 again, on its own (no server): the stacked form passes both of P4's lines (3,646,310 records a second; a batch's p99 0.034 ms, 0.167 ms with the wake). PK1 and PK2 stay over 1.8, as accepted for slice 1a (V5-47, V5-48). The time to change passes (16.49 s projected against 30 s).
+P4 again, on its own (no server): the stacked form passes both of P4's lines for plain writes and with calls; with a running sum listening it misses the batch line (0.677 ms against 0.3) (3,646,310 records a second; a batch's p99 0.034 ms, 0.167 ms with the wake). PK1 and PK2 stay over 1.8, as accepted for slice 1a (V5-47, V5-48). The time to change passes (16.49 s projected against 30 s).
 
 ## Findings
 

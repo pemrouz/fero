@@ -632,8 +632,7 @@ fn late_hand_in<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<
     r.until(20, "the late hand-in dropped", |w| w.tally().hands_dropped >= 1)?;
     let (code, _) = r.done(0, c, 60)?;
     r.expect(code == crate::lead::UNKNOWN, "the call is told unknown")?;
-    // The writer's next call runs to its end at the leader: under K-b its
-    // number counts only there, in its end record (s03's K-b form).
+    // The writer's next call runs to its end at the leader.
     let two = Call { method: Method::Two, path: Some(p.clone()), other: Some(key(0, "c")), pick: 1 };
     let c2 = r.call(0, l, two);
     let (code, _) = r.done(0, c2, 80)?;
