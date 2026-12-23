@@ -1207,6 +1207,12 @@ test('a call\'s options are not built yet: { once }, { retry } and any other are
     assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'])
     assert.match(e.hint, /^Leave (once|retry|timeout) out of the call: it is not built yet\.$/)
   }
+  // A root call names no row: its error's key is empty, and its own, whatever app code did to another's.
+  for (let i = 0; i < 2; i++) {
+    const e = await rejection((f.data as Any).ping(1, { once: 'order-981' }) as Handle<unknown>) as FeroError
+    assert.deepEqual(e.key, [])
+    ;(e.key as string[]).push('mine')
+  }
   for (const odd of [null, 'order-981', 7]) {
     const e = await rejection((f.data as Any)[k].pay(1, odd) as Handle<unknown>)
     assert.ok(e instanceof FeroError, String(e))

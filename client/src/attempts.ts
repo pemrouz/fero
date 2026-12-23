@@ -15,13 +15,13 @@ import { type Behind } from './behind.ts'
 import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
 import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
-import { type Key, NO_KEY } from './key.ts'
+import { type Key } from './key.ts'
 import { type Link, LinkFault, type Links } from './link.ts'
 import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
 import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net, type Selections } from './select.ts'
-import { type Attempt, type Stream, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
+import { type Attempt, type Stream, type Streams, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
 import { bodyOf, carriesOp } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
@@ -35,11 +35,11 @@ export const GAP_MS = 1
 /** Told when an attempt ends, after its handle: the lease's way to hear its own writes (2.7). */
 export type Told = (ok: boolean, value: unknown) => void
 
+/** The resource an ask names, and the handle that issued it, if one did. */
+export interface To { readonly res: Resource, readonly holder: Holder | null }
+
 /** What a verb asks to go, its checks made. */
 export interface Ask {
-  readonly res: Resource
-  /** The handle that issued it, if one did. */
-  readonly holder: Holder | null
   readonly kind: Attempt['kind']
   readonly stream: Stream
   /** The caller's number, else the stream's next. */
@@ -57,6 +57,9 @@ export interface Ask {
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
 }
+
+/** No steps: a write's head carries none, since its key rides its body. */
+const NONE: readonly never[] = []
 
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
@@ -77,18 +80,20 @@ export class Attempts {
   readonly #opens: Opens
   readonly #reads: Selections
   readonly #behind: Behind
+  readonly #streams: Streams
   /** The app's writes among them: each holds its bytes in `queued` until its end. */
-  readonly queue = new Queue()
+  readonly #queue = new Queue()
   /** On the line, how long a copy refused not now waits (2.4, "The wait after not now"). */
   readonly #lineWait: number
   #open: Attempt[] = []
   /** The copies waiting out a not-now wait. */
   readonly #notNow = new Set<Attempt>()
 
-  constructor(net: Net, links: Links, opens: Opens, reads: Selections, behind: Behind, lineWait: number) {
+  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, lineWait: number) {
     this.#net = net
     this.#links = links
     this.#opens = opens
+    this.#streams = streams
     this.#reads = reads
     this.#behind = behind
     this.#lineWait = lineWait
@@ -103,12 +108,28 @@ export class Attempts {
   /** Whether one of them rides stream `s`. */
   rides(s: Stream): boolean { return this.#open.some((a) => a.state !== 'done' && a.stream === s) }
 
+  /** Whether an app's write to `res` waits in the queue (`write-surface.12`): not on the line, and not fero's own. */
+  #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
+
+  /** Why an app's write of `bytes` to `key` finds no room in the queue, or null. */
+  full(res: Resource, key: readonly string[] | undefined, bytes: number): FeroError | null {
+    return this.#counts(res) ? this.#queue.full(res.name, key, bytes) : null
+  }
+
   /**
-   * Takes an ask's number, none on a root call, and makes its attempt with its `body`. `counted`:
-   * it waits in the queue of app writes. Gives its handle.
+   * An ask whose checks are made goes: its one encode; the queue's limit, for an app's write (a
+   * marked one is a deriver's); its number, none on a root call; and its attempt. Gives its handle.
    */
-  add(ask: Ask, body: AskBody, counted: boolean): Handle<unknown> {
-    const { res, stream, given, told, key, items } = ask
+  issue({ res, holder }: To, ask: Ask): Handle<unknown> | FeroError {
+    const { kind, stream, given, told, key, items } = ask
+    const body = ask.body ?? ask.encode()
+    if (body instanceof FeroError) return body
+    const queued = kind === 'write' && !ask.marked && this.#counts(res) ? body.bytes.length : -1
+    const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued)
+    if (full !== null) return full
+    // Another client's stream keeps its ids apart from that client's alone, and its new life
+    // would end none of this client's attempts: refused here, before any state changes.
+    if (!this.#streams.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
     const first = key.rows[0]
     const slot = ask.slot ?? (first === undefined ? null : slotOfStep(first))
     // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
@@ -124,20 +145,17 @@ export class Attempts {
     const { now } = this.#net
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
-    const queued = counted ? body.bytes.length : -1
-    // A call's path rides its head; a write's its body.
-    const path = ask.kind === 'call' ? key : NO_KEY
     this.#open.push({
-      kind: ask.kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
-      rows: path.rows, path: path.path, key: key.text, items,
+      kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
+      rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder: ask.holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
       },
     })
-    if (queued >= 0) this.queue.add(queued)
+    if (queued >= 0) this.#queue.add(queued)
     this.#net.poke()
     return handle
   }
@@ -307,7 +325,8 @@ export class Attempts {
           const ack = acks ?? (a.items === undefined ? one : [one])
           // Under a selection here, its handle waits until the selection has its version. Off, it
           // ends at the answer. A write's key rides in its body; its text names the row.
-          const wait = at === null || a.slot === null ? null : { res: a.resource, slot: a.slot, row: a.key[0] ?? null, at, go: () => { a.end(true, ack) } }
+          const [row] = a.key
+          const wait = at === null || a.slot === null || row === undefined ? null : { res: a.resource, slot: a.slot, row, at, go: () => { a.end(true, ack) } }
           const waits = wait !== null && rule('subscribe.25', () => this.#behind.add(wait), false)
           this.#end(a, true, ack, false, waits)
         }
@@ -380,7 +399,7 @@ export class Attempts {
     if (a.state === 'done') return
     a.state = 'done'
     if (a.queued >= 0) {
-      this.queue.drop(a.queued)
+      this.#queue.drop(a.queued)
       a.queued = -1
     }
     // An old life's number is forgotten with its life: it settles nothing in the new one.

@@ -19,7 +19,7 @@ import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './session.ts'
 import { codeName } from './codec/code.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
-import { type Key, NO_KEY, keyAtIssue } from './key.ts'
+import { type Key, keyAtIssue, noKey } from './key.ts'
 import { pastCap, stepBytes } from './size.ts'
 import { type Tally } from './write.ts'
 
@@ -69,7 +69,7 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
  * the codec can put its steps. Gives its key, and what encodes its method and argument.
  */
 export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, encode: () => AskBody | FeroError } | FeroError => {
-  const key = steps.length === 0 ? NO_KEY : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
+  const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
   if (key instanceof FeroError) return key
   const bad = callOpts(resource, key.text, opts)
   if (bad !== null) return bad

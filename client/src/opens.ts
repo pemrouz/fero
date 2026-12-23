@@ -7,14 +7,13 @@ import { type Answer, type CheckAnswer, hasRetry } from './codec/answer.ts'
 import { type AskHead } from './codec/ask.ts'
 import { VERSION } from './codec/frame.ts'
 import { fromWire, refused } from './error.ts'
-import { type Link, LinkFault, type Links } from './link.ts'
+import { type Link, LinkFault, type Links, ZERO16 } from './link.ts'
 import { Routes } from './route.ts'
 import { AGAIN_MS, type Net, type Selections } from './select.ts'
 
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
 
-const ZERO16 = new Uint8Array(16)
 
 /** What happens to an open as its hints are answered. */
 export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }

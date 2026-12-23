@@ -40,7 +40,7 @@ client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the bounds of 2.3, `behind.ts` the answers that wait for a selection. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 

@@ -55,7 +55,7 @@ export interface Net {
   readonly now: number
   /** The resend span: how long an ask waits for its answer before it goes again (2.4). */
   readonly span: number
-  /** The session's id: it turns the order of a group's members (2.8). */
+  /** The session's id: a hint's stream, and what turns the order of a group's members (2.8). */
   readonly session: bigint
   readonly rt: Rt
   readonly tally: FoldTally
@@ -425,9 +425,9 @@ export class Selections {
    * subscription, else the whole's for the group, if it has not stopped. `at` is its place there,
    * or null while its picture is pending; null when none holds it.
    */
-  #holding(reads: Reads, key: string | null, slot: number): { at: Parts | null } | null {
+  #holding(reads: Reads, key: string, slot: number): { at: Parts | null } | null {
     // A number step's text names no partition: its slot is not the text's.
-    const p = key === null ? undefined : reads.parts.get(key)
+    const p = reads.parts.get(key)
     if (p !== undefined && p.slot === slot && !p.done && p.sub !== null && p.sub.state !== 'stopped') return { at: p.ready ? p.places.get(slot) : null }
     const w = reads.whole
     const g = reads.res.routes?.groupOf(slot)
@@ -1266,7 +1266,7 @@ export class Selections {
    * reached there, `at` null while its picture is pending, which holds a write too; null when
    * none holds it.
    */
-  heldAt(res: string, slot: number, key: string | null): { at: Parts | null } | null {
+  heldAt(res: string, slot: number, key: string): { at: Parts | null } | null {
     const reads = this.#reads.get(res)
     return reads === undefined ? null : this.#holding(reads, key, slot)
   }

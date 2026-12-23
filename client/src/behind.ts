@@ -12,8 +12,8 @@ import { type Selections } from './select.ts'
 export interface Wait {
   readonly res: string
   readonly slot: number
-  /** The row's key as text; null for a write that names none. */
-  readonly row: string | null
+  /** The row's key as text. */
+  readonly row: string
   readonly at: Parts
   /** Called once no selection here is behind `at`. */
   readonly go: () => void
@@ -56,14 +56,15 @@ export class Behind {
   stop(h: Holder, last: boolean): void {
     for (const w of this.#take((x) => x.fn !== undefined && (x.fn.holder === h || (last && x.res === h.res.name)))) {
       // None of its writes is out, so it ends refused.
-      w.fn?.stop(refused('destroyed', w.res, { key: [w.row as string], detail: 'destroy() while set(fn) waited to read again' }))
+      w.fn?.stop(refused('destroyed', w.res, { key: [w.row], detail: 'destroy() while set(fn) waited to read again' }))
     }
   }
 
   /** Takes out the waits `which` names. */
   #take(which: (w: Wait) => boolean): Wait[] {
-    const out = this.#waits.filter(which)
-    if (out.length > 0) this.#waits = this.#waits.filter((w) => !out.includes(w))
+    const out: Wait[] = [], kept: Wait[] = []
+    for (const w of this.#waits) (which(w) ? out : kept).push(w)
+    if (out.length > 0) this.#waits = kept
     return out
   }
 }

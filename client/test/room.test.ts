@@ -3,7 +3,7 @@
 // bytes and answer an Ack of key `[room]`, and each refusal at issue sends nothing; R5, every other
 // way to write a whole room is `bad-path`, its hint naming the way, while a row's write in the
 // room goes as before. No user resource is held at depth 2 yet, so these tests put the scripted
-// resource in write.ts's `DEEP`, the list only tests fill.
+// resource in key.ts's `DEEP`, the list only tests fill.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'

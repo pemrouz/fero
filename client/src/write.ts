@@ -37,7 +37,7 @@ export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefi
 export interface Issued extends Item { resource: string, body: AskBody }
 
 /**
- * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
+ * A guard from `opts.if` (2.23; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
  * a FeroError. `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds
  * 3 and 4, on any lens too: the leader judges them on the row's presence at the log end on a row's
  * lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`). `{ expired: true
@@ -253,7 +253,7 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   if (guard instanceof FeroError) return guard
   if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
   const w = changeAtIssue(resource, steps, type, value, o.ttl)
-  return w instanceof FeroError ? w : { ...w, guard, ttl: o.ttl }
+  return w instanceof FeroError ? w : { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl }
 }
 
 /**

@@ -13,7 +13,7 @@
 // before (field 10) and the floor (field 7), since a number can become a hole between copies.
 //
 // Numbers are bigints here, so one code holds a session's (made here, from 1) and a caller's,
-// which may be marks past 2^53 (client DESIGN 3.3, C2m's picks). A plain stream's go out as
+// which may be marks past 2^53 (client DESIGN 3.3). A plain stream's go out as
 // JavaScript numbers (`numbersOf`).
 //
 // This file knows no link: it gives each copy's numbers and reads the rows of 2.4's table that
@@ -23,7 +23,7 @@ import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
-import { MARK_STREAM } from './codec/record.ts'
+import { isMarkStream } from './codec/record.ts'
 import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
 import { type AttemptName, type FeroError, streamHex } from './error.ts'
 
@@ -61,6 +61,8 @@ const checkId = (id: bigint): void => {
 export class Stream {
   /** The stream's 8 bytes (SHAPES 7.5 field 5). */
   id: bigint
+  /** Whether its numbers are a deriver's marks: bit 63 of its id. Read at every write, so kept. */
+  mark: boolean
   /** Whether its caller gives its numbers (2.4, "A stream the caller gives"); else this stream makes them, from 1. */
   readonly given: boolean
   /** Its count of its attempts in this life: each attempt's call id (SHAPES 2, 7.5 field 19). */
@@ -79,11 +81,9 @@ export class Stream {
   constructor(id: bigint, given: boolean) {
     checkId(id)
     this.id = id
+    this.mark = isMarkStream(id)
     this.given = given
   }
-
-  /** Whether its numbers are a deriver's marks: bit 63 of its id. */
-  get mark(): boolean { return (this.id & MARK_STREAM) !== 0n }
 
   #slot(res: string, slot: number): Slot {
     let slots = this.#slots.get(res)
@@ -168,7 +168,7 @@ export class Stream {
 
   /**
    * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
-   * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
+   * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.4): none goes
    * out under the new id, where its number could be one the new life gives again. A caller's
    * stream may keep its id, as a deriver's does in every life (2.15): its count of
    * attempts then goes on, so no two attempts of the id share a text (SHAPES 2).
@@ -182,6 +182,7 @@ export class Stream {
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
+    this.mark = isMarkStream(id)
     if (!same) this.calls = 0
     this.life++
     this.onLife?.()

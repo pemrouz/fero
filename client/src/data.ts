@@ -5,7 +5,7 @@
 // built into its `dist/`, so the import below resolves as a published package's does, and a
 // published pre-release takes the link's place with no change here.
 //
-// A client makes one `data` Runtime (the server page's pick 4), and each resource it reads one
+// A client makes one `data` Runtime (2.9), and each resource it reads one
 // store on it: a keyed source fed by every group and every selection of the resource
 // (`whole-hold.1`'s client half). Its rows are written only through `lane()`, one call a run,
 // with one version a record (`data-lane.2`); fold.ts is the one writer. A row is read by key,

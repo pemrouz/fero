@@ -51,8 +51,8 @@ export interface WriteAsk { type: ChangeType, value: unknown }
 /** A write's key: its row key and field path. */
 export interface Key { rows: Step[], path: Step[], text: string[] }
 
-/** The key of an ask that names no row: a root call's, or a bare mark's. */
-export const NO_KEY: Key = { rows: [], path: [], text: [] }
+/** The key of an ask that names no row, a root call's or a bare mark's: a new one each time, since its text reaches app code. */
+export const noKey = (): Key => ({ rows: [], path: [], text: [] })
 
 /** A step as text, as String gives it; one String cannot read (an object with no prototype) by its type. */
 export const textOf = (s: unknown): string => {

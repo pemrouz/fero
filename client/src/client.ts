@@ -1,20 +1,20 @@
-// The step object (client DESIGN 2.1): the client with no
-// I/O. It reads no clock, sets no timer and opens no socket. Its inputs are `up(link)` and
-// `down(link)` from whoever holds the sockets, `deliver(link, bytes)`, and `tick(now)`, the
-// world's monotonic milliseconds; its time is its last tick's. Its one output is `drain()`:
-// the links to dial, each link's frame for the turn, and the links to close. A write or a call
-// asks for a drain once through `wake`, which the driver gives (`queueMicrotask` live, the
-// step's end in the world, the scripted server in tests). Every copy is put on its link inside
-// `drain()`, and only on a link that is up, so one frame a link a turn is made in one place
-// (`write-surface.13`, link.ts) and no copy waits on a link for its attempt to end before it.
+// The step object (client DESIGN 2.1): the client with no I/O. It reads no clock, sets no timer
+// and opens no socket. Its inputs are `up(link)` and `down(link)` from whoever holds the sockets,
+// `deliver(link, bytes)`, and `tick(now)`, the world's monotonic milliseconds; its time is its
+// last tick's. Its one output is `drain()`: the links to dial, each link's frame for the turn,
+// and the links to close. A write or a call asks for a drain once through `wake`, which the
+// driver gives (`queueMicrotask` live, the step's end in the world, the scripted server in
+// tests). Every copy is put on its link inside `drain()`, and only on a link that is up, so one
+// frame a link a turn is made in one place (`write-surface.13`, link.ts) and no copy waits on a
+// link for its attempt to end before it.
 //
 // It joins the parts, and each keeps its own state: the links (link.ts), the opens with their
 // hints and routes (opens.ts, route.ts), the session and the other streams (session.ts), the
 // attempts not ended (attempts.ts), what waits for a selection to catch up (behind.ts), the
-// selections (select.ts) and the lease (lease.ts). A verb's checks at issue are its own file's
-// (write.ts, batch.ts, room.ts, setfn.ts, call.ts, get.ts, connect.ts); what comes before and
-// after them is here (`#to`, `#put`). A process has one client and one session, shared by every
-// resource it opens (API 7).
+// selections (select.ts) and the lease (lease.ts). A verb's checks at issue are in a file of
+// their own (write.ts, batch.ts, room.ts, setfn.ts, call.ts, get.ts, connect.ts), between the
+// two that every verb shares: `#to` here, and `Attempts.issue`, which numbers and queues the ask.
+// A process has one client and one session, shared by every resource it opens (API 7).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
@@ -26,11 +26,11 @@ import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
-import { type Ask, Attempts, type Told } from './attempts.ts'
+import { Attempts, type To, type Told } from './attempts.ts'
 import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './opens.ts'
 import { type Attempt, Stream, Streams } from './session.ts'
 import { Ack, Handle, ended } from './handle.ts'
-import { NO_KEY, depthOf, textKey } from './key.ts'
+import { depthOf, noKey, textKey } from './key.ts'
 import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
@@ -44,9 +44,6 @@ import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { runSetFn, setFnAtIssue } from './setfn.ts'
 import { FeroError, refused } from './error.ts'
-
-/** The resource an issue names, and the handle that issued it, if one did. */
-interface To { readonly res: Resource, readonly holder: Holder | null }
 
 /** A read's key: none on the root; else a row and a path, checked as a write's key is. */
 const readKey = (resource: string, steps: readonly unknown[]): { rows: string[], path: string[] } | FeroError =>
@@ -151,7 +148,7 @@ export class Client {
     const lineWait = opts.lineWait ?? 0
     if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     this.#opens = new Opens(net, this.#links, this.reads, (res, fresh) => { this.#attempts.learned(res, fresh) })
-    this.#attempts = new Attempts(net, this.#links, this.#opens, this.reads, this.#behind, lineWait)
+    this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
   }
@@ -184,7 +181,7 @@ export class Client {
 
   /**
    * Opens `name` on `seeds`, or gives it if it is open already. At the client's first open,
-   * `#sessions`' hint goes beside its own, to the same seed (2.2 step 4).
+   * `#sessions`' hint goes beside its own, to the same seed (2.2 step 2).
    */
   resource(name: string, seeds: readonly string[]): Resource {
     const had = this.#opens.get(name)
@@ -230,25 +227,6 @@ export class Client {
     })
   }
 
-  /** Whether an app's write to `res` waits in the queue (`write-surface.12`): not on the line, and not fero's own. */
-  #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
-
-  /**
-   * An ask whose checks are made goes: its one encode, the queue's limit for an app's write, then
-   * its number and its attempt. Gives its handle.
-   */
-  #put(ask: Ask): Handle<unknown> | FeroError {
-    const body = ask.body ?? ask.encode()
-    if (body instanceof FeroError) return body
-    const counted = ask.kind === 'write' && !ask.marked && this.#counts(ask.res)
-    const full = counted ? this.#attempts.queue.full(ask.res.name, ask.items === undefined ? ask.key.text : undefined, body.bytes.length) : null
-    if (full !== null) return full
-    // Another client's stream keeps its ids apart from that client's alone, and its new life
-    // would end none of this client's attempts: refused here, before any state changes.
-    if (!this.#streams.has(ask.stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
-    return this.#attempts.add(ask, body, counted)
-  }
-
   /**
    * A set, a remove, an assignment or an op. Gives its handle; a FeroError when a check at issue
    * refuses it, so a verb's handle rejects and an assignment throws; or, for a deriver's `from`,
@@ -280,7 +258,8 @@ export class Client {
       return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
     }
     const stream = given?.stream ?? this.session
-    return this.#put({ ...to, kind: 'write', stream, given: given?.number, marked: stream.mark, key: item.key, told, encode: () => encodeWrite(name, item, stream.mark, this.tally) })
+    const marked = stream.mark
+    return this.#attempts.issue(to, { kind: 'write', stream, given: given?.number, marked, key: item.key, told, encode: () => encodeWrite(name, item, marked, this.tally) })
   }
 
   /**
@@ -297,7 +276,7 @@ export class Client {
     // A full queue refuses it here, before its first read, with nothing sent and `fn` not called:
     // its first write's bytes are not known yet, so they count as none. Each of its writes is
     // checked again as it is issued.
-    const full = this.#counts(res) ? this.#attempts.queue.full(name, text, 0) : null
+    const full = this.#attempts.full(res, text, 0)
     if (full !== null) return full
     const row = rows[0] as string
     const handle = new Handle<unknown>(name)
@@ -331,7 +310,7 @@ export class Client {
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
     if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
     if (w.body.kind !== 'item' || !w.body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
-    return this.#put({ ...to, kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, encode: () => encodeWrite(name, w, true, this.tally) }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, encode: () => encodeWrite(name, w, true, this.tally) }) as Handle<Ack>
   }
 
   /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
@@ -341,7 +320,7 @@ export class Client {
     const name = to.res.name
     const item = touchAtIssue(name, steps, opts)
     if (item instanceof FeroError) return item
-    return this.#put({ ...to, kind: 'write', stream: this.session, marked: false, key: item.key, encode: () => encodeWrite(name, item, false, this.tally) }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream: this.session, marked: false, key: item.key, encode: () => encodeWrite(name, item, false, this.tally) }) as Handle<Ack>
   }
 
   /**
@@ -366,7 +345,7 @@ export class Client {
       const again = batchAtIssue(name, writes, undefined, this.tally)
       return again instanceof FeroError ? again : again.body as AskBody
     }
-    return this.#put({ ...to, kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body: b.body, encode }) as Handle<Ack[]>
+    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body: b.body, encode }) as Handle<Ack[]>
   }
 
   /**
@@ -387,7 +366,7 @@ export class Client {
       const again = roomAtIssue(name, steps, type, rows, undefined, this.tally)
       return again instanceof FeroError ? again : again.body
     }
-    return this.#put({ ...to, kind: 'write', stream, marked: false, key: r.key, body: r.body, encode }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: r.key, body: r.body, encode }) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -396,7 +375,7 @@ export class Client {
     if (to instanceof FeroError) return to
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
-    return this.#put({ ...to, kind: 'mark', stream, given: number, marked: true, key: NO_KEY, slot, encode: () => encodeMark(to.res.name, slot, this.tally) }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'mark', stream, given: number, marked: true, key: noKey(), slot, encode: () => encodeMark(to.res.name, slot, this.tally) }) as Handle<Ack>
   }
 
   /**
@@ -407,7 +386,7 @@ export class Client {
     const to = this.#to(at, 'a call', null)
     if (to instanceof FeroError) return to
     const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
-    return c instanceof FeroError ? c : this.#put({ ...to, kind: 'call', stream, marked: false, ...c })
+    return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, key: c.key, encode: c.encode })
   }
 
   /**
@@ -537,7 +516,7 @@ export class Client {
   /**
    * Ends a resource: a later write on it is refused `destroyed` at issue. A link is shared
    * (`links.1`), so the links close only when the last resource ends; then `#sessions` is
-   * forgotten too, and the next open starts again as the first did (2.2 step 4). Gives whether
+   * forgotten too, and the next open starts again as the first did (2.2, "The handle"). Gives whether
    * it was open.
    */
   destroy(res: Resource): boolean {
@@ -691,7 +670,7 @@ export class Client {
   #answer(link: Link, ans: Answer): void {
     const sent = link.asks.get(ans.ask)
     if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
-    // An answer an ask cannot get closes the link (2.1, "Links").
+    // An answer an ask cannot get closes the link (2.4, "What each answer does").
     if (ans.code === END_CODE || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
     // A group with no member could take no ask: a layout that names one is a fault, never learned.
     const empty = ans.check?.groups.find((g) => g.members.length === 0)
