@@ -60,6 +60,12 @@
 # if set, goes to each server as FERO_BARE_DIALS (spec/SHELL.md 5.5), so
 # `perf/dials/run.sh` can read a dial's values in turn.
 #
+# PINS_OWN=1 gives the measured server (perf11's server 2, the other pins'
+# server 1) the first half of the box's processors alone, and every other
+# process the runner starts the rest (`taskset`), for the laptop's
+# question of free processors (spec/SHELL.md 5.5, "The laptop's next
+# sitting"); each server says the processors it may use.
+#
 # PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5), on `perf09` and
 # `perf09-writer`: each server runs with its meter on
 # (`FERO_BARE_METER=1`); at the moments session 1 prints its seconds 3 and
@@ -158,6 +164,23 @@ echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d
 echo "servers: three bare on $hosts, dirs under $base, leaders on server 1"
 dials=${PINS_DIALS:-}
 [ -n "$dials" ] && echo "dials: $dials"
+# The measured server alone on the first half of the processors, all else
+# on the rest: this shell first, so whatever it starts takes the rest.
+own=${PINS_OWN:-}
+measured=1
+[ "$pin" = perf11 ] && measured=2
+alone=
+if [ -n "$own" ]; then
+  case $pin in
+  rt1 | tls) echo "FAIL pins: PINS_OWN reads perf08, perf08-load, perf09, perf09-writer and perf11" && exit 2 ;;
+  esac
+  n=$(nproc)
+  half=$((n / 2))
+  [ "$half" -ge 1 ] || { echo "FAIL pins: PINS_OWN needs two processors" && exit 2; }
+  alone=0-$((half - 1))
+  taskset -pc "$half-$((n - 1))" $$ >/dev/null
+  echo "processors: server $measured alone on $alone, every other process on $half-$((n - 1))"
+fi
 meter=${PINS_METER:-}
 if [ -n "$meter" ]; then
   case $pin in
@@ -206,12 +229,20 @@ start() {
     rm -rf "$work/s$i" "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
-    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$sbin" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
+    set -- "$sbin"
+    if [ -n "$alone" ] && [ $i = $measured ]; then set -- taskset -c "$alone" "$sbin"; fi
+    FERO_BARE_METER=$meter FERO_BARE_DIALS=$dials FERO_BARE_TLS=$tlsdir FERO_BARE_TAPE=$tape FERO_BARE_LEAD=1 FERO_BARE_ASKS=1 "$@" "$work/s$i" "$hosts" $i <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "bare$i=\$!"
     pids="$pids $!"
   done
   exec 3>"$work/in0" 4>"$work/in1" 5>"$work/in2"
   for i in 0 1 2; do wait_for "$work/out$i" "up " 60 "server $i"; done
+  if [ -n "$alone" ]; then
+    for i in 0 1 2; do
+      eval "p=\$bare$i"
+      echo "server $i: processors $(sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "/proc/$p/status")"
+    done
+  fi
   wait_for "$work/out1" "lead 0 " 60 "server 1"
   wait_for "$work/out1" "lead 1 " 60 "server 1"
 }
@@ -447,6 +478,15 @@ perf11_run() {
   [ -s "$work/watch-err" ] && sed 's/^/watcher: /' "$work/watch-err" | head -5
   stop
   flow=$(grep '^flow ' "$work/out2" || true)
+  # Recorded beside the ratio, which rises with the writes a batch
+  # (spec/SHELL.md 5.5, "The dials").
+  answered=$(sed -n 's/^answered \([0-9]*\) .*/\1/p' "$work/l1" | tail -1)
+  batches=$(echo "$flow" | awk '{ print $2 }')
+  if [ -n "$answered" ] && [ -n "$batches" ] && [ "$batches" -gt 0 ]; then
+    echo "$name batches: server 2 built $batches batches for $answered writes answered, $(awk -v w="$answered" -v b="$batches" 'BEGIN { printf "%.2f", w / b }') writes a batch (recorded)"
+  else
+    echo "$name batches: not read (recorded)"
+  fi
   delivered=$(awk -v from=$from11 -v to=$to11 -v hz="$hz" '
     $1 == "at" && $2 == from { d0 = $4; c0 = $8 }
     $1 == "at" && $2 == to { d1 = $4; c1 = $8 }
