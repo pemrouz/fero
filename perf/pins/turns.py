@@ -1,13 +1,16 @@
-"""Reads the runs perf/pins/turns.sh made (spec/SHELL.md 2.15, and 5.5, "The look at a thread
-a group: what `perf/` reads, the picks").
+"""Reads the runs perf/pins/turns.sh made (spec/SHELL.md 5.5, "Turns of builds and thread
+settings" and "The laptop's next sitting").
 
   python3 -I perf/pins/turns.py <out> <pin> <rounds> <form>...
 
-Each form's readings, round by round, with what voids a run beside it; each form against `base`,
-when it ran, by item 8's reading: the form's middle not worse than the worst of the base's runs
-(PERF-08's p99 and P4's p99 with the wake, lower is better; PERF-09's writes a second and PERF-11's
-deliveries a core-second, higher is better). A void run in either form leaves that comparison not
-judged. With `one+meter` and `group+meter`, (a) to (c) by `look.py split`.
+Each form's readings, round by round, with what voids a run beside it; each form against the base
+of its own kind (`base` for a plain form, `base+meter` for a metered one, `base+own` for one whose
+measured server had half the processors alone), when it ran: the form's middle not worse than the
+worst of the base's runs (PERF-08's p99, P4's p99 with the wake, the kernel step's p99 and the
+time inside takes, lower is better; PERF-09's writes a second and PERF-11's deliveries a
+core-second, higher is better). A void run in either form leaves that comparison not judged. For
+P4's batch line, each form's runs of a case pooled, as one runner pools its three, against its bar
+of 0.3 ms. With `one+meter` and `group+meter` or `shared+meter`, (a) to (c) by `look.py split`.
 """
 import os
 import re
@@ -18,7 +21,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, HERE)
 import look  # noqa: E402
 
-# A pin's reading: (pattern, the group that holds it, its unit, whether lower is better).
+# A pin's reading: (pattern, its unit, whether lower is better). A pattern with two groups reads a
+# case and its value.
 READ = {
     'perf08': (r'^perf08: \d+ writes timed at server 1; p50 \d+ us, p99 (\d+) us', 'us, p99', True),
     'perf08-load': (r'^perf08-load: \d+ writes timed at server 1; p50 \d+ us, p99 (\d+) us', 'us, p99', True),
@@ -27,7 +31,15 @@ READ = {
     'perf11': (r'^perf11: delivered \d+ .*; (\d+) a core-second against', 'a core-second', False),
     'addon:p4-real': (r'^p4-real (\w+) run \d+: with the wake counted p50 [\d.]+ p99 ([\d.]+) max', 'ms, p99 with the wake', True),
     'addon:kernel-step': (r'^kernel-step (\w+) run \d+: kernel step \(server 1, its life\) \d+ steps, p50 [\d.]+ p99 ([\d.]+) max', 'ms, the kernel step\'s p99', True),
+    'addon:line': (r'^line (\w+) run \d+: takes \d+, [\d.]+ ms inside them, ([\d.]+) % of the windows', '% of the windows inside takes', True),
 }
+# Recorded beside a run's reading.
+BESIDE = {
+    'perf11': r'^perf11 batches: .* ([\d.]+) writes a batch',
+    'addon:line': r'^line \w+ run \d+: takes .*; a take (p50 [\d.]+ us p99 [\d.]+ us)',
+}
+P4_BAR = 0.3
+BUCKETS = re.compile(r'^p4-real (\w+) run \d+: wake-buckets((?: \d+:\d+)*)$', re.M)
 
 
 def voids(text):
@@ -57,6 +69,33 @@ def middle(xs):
     return look.middle(xs)
 
 
+def num(v):
+    """A reading as it was printed, without an exponent: 1100000, 0.0505."""
+    return '%.10g' % v
+
+
+def parts(form):
+    """A form's setting and its kind: ('one', '+meter')."""
+    for kind in ('+meter', '+own'):
+        if form.endswith(kind):
+            return form[:-len(kind)], kind
+    return form, ''
+
+
+def pooled_p99(counts):
+    """The p99 (ms) of 0.5 us buckets pooled, as perf/addon/run.sh's `pooled` reads them."""
+    n = sum(counts.values())
+    if n == 0:
+        return None
+    want = max(1, -(-n * 990000 // 1000000))
+    seen = 0
+    for i in sorted(counts):
+        seen += counts[i]
+        if seen >= want:
+            return (i + 1) * 0.0005
+    return None
+
+
 def main(argv):
     if len(argv) < 4:
         sys.stderr.write(__doc__)
@@ -66,9 +105,10 @@ def main(argv):
     rule = READ.get(pin)
     got = {}
     void = {}
+    pools = {}
     for form in forms:
-        f = form.replace('+meter', '')
-        name = f + ('-meter' if '+meter' in form else '')
+        f, kind = parts(form)
+        name = f + kind.replace('+', '-')
         for r in range(1, rounds + 1):
             path = os.path.join(out, '%s-%d.txt' % (name, r))
             try:
@@ -82,6 +122,7 @@ def main(argv):
                 void.setdefault(form, []).append('round %d: %s' % (r, ', '.join(why)))
             built = re.search(r'^build: (.*)$', text, re.M)
             ran = sorted(set(re.findall(r'^server \d: kernel threads: (.*)$', text, re.M)))
+            cpus = sorted(set(re.findall(r'^server (\d): processors (\S+)$', text, re.M) or re.findall(r'^\S+ \w+ run \d+: server (1)\'s processors (\S+)$', text, re.M)))
             values = []
             if rule:
                 for m in re.finditer(rule[0], text, re.M):
@@ -89,37 +130,57 @@ def main(argv):
                     v = float(m.group(m.re.groups))
                     values.append((case, v))
                     got.setdefault((form, case), []).append(v)
-            print('turns %s round %d: %s; build: %s; kernel threads %s%s' % (
-                form, r, ', '.join('%s%g' % (c + ' ' if c else '', v) for c, v in values) or 'no reading',
+            beside = re.findall(BESIDE[pin], text, re.M) if pin in BESIDE else []
+            for case, b in BUCKETS.findall(text):
+                c = pools.setdefault((form, case), [{}, 0])
+                c[1] += 1
+                for kv in b.split():
+                    i, n = kv.split(':')
+                    c[0][int(i)] = c[0].get(int(i), 0) + int(n)
+            print('turns %s round %d: %s%s; build: %s; kernel threads %s%s%s' % (
+                form, r, ', '.join('%s%s' % (c + ' ' if c else '', num(v)) for c, v in values) or 'no reading',
+                ' (beside: %s)' % ', '.join(beside) if beside else '',
                 built.group(1) if built else 'unsaid', ' and '.join(ran) or 'unsaid',
+                '; processors ' + ', '.join('server %s %s' % c for c in cpus) if cpus else '',
                 '; void: ' + ', '.join(why) if why else ''))
     if rule:
         unit, lower = rule[1], rule[2]
         for (form, case), vs in sorted(got.items()):
-            print('turns %s%s: middle %g %s, of %s' % (form, ' ' + case if case else '', middle(vs), unit, ', '.join('%g' % v for v in vs)))
-        if 'base' in forms:
-            for form in forms:
-                if form == 'base':
+            print('turns %s%s: middle %s %s, of %s' % (form, ' ' + case if case else '', num(middle(vs)), unit, ', '.join(num(v) for v in vs)))
+        for form in forms:
+            f, kind = parts(form)
+            base = 'base' + kind
+            if f == 'base' or base not in forms:
+                continue
+            for (f2, case), vs in sorted(got.items()):
+                if f2 != form:
                     continue
-                for (f2, case), vs in sorted(got.items()):
-                    if f2 != form:
-                        continue
-                    bs = got.get(('base', case))
-                    label = 'turns %s%s against base' % (form, ' ' + case if case else '')
-                    if not bs:
-                        print('%s: not judged, no base reading' % label)
-                        continue
-                    if void.get(form) or void.get('base'):
-                        print('%s: not judged, a void run (%s)' % (label, '; '.join(void.get(form, []) + void.get('base', []))))
-                        continue
-                    m, worst = middle(vs), (max(bs) if lower else min(bs))
-                    ok = m <= worst if lower else m >= worst
-                    print('%s: middle %g against the base\'s worst %g %s, %s is better: %s' % (
-                        label, m, worst, unit, 'lower' if lower else 'higher', 'not worse' if ok else 'worse'))
-    if 'one+meter' in forms and 'group+meter' in forms:
-        dirs = lambda f: [os.path.join(out, '%s-meter-%d' % (f, r)) for r in range(1, rounds + 1)]
-        for ln in look.split(dirs('one'), dirs('group')):
-            print(ln)
+                bs = got.get((base, case))
+                label = 'turns %s%s against %s' % (form, ' ' + case if case else '', base)
+                if not bs:
+                    print('%s: not judged, no base reading' % label)
+                    continue
+                if void.get(form) or void.get(base):
+                    print('%s: not judged, a void run (%s)' % (label, '; '.join('%s %s' % (g, w) for g in (form, base) for w in void.get(g, []))))
+                    continue
+                m, worst = middle(vs), (max(bs) if lower else min(bs))
+                ok = m <= worst if lower else m >= worst
+                print('%s: middle %s against the base\'s worst %s %s, %s is better: %s' % (
+                    label, num(m), num(worst), unit, 'lower' if lower else 'higher', 'not worse' if ok else 'worse'))
+    for (form, case), (counts, runs) in sorted(pools.items()):
+        p99 = pooled_p99(counts)
+        label = 'turns %s %s: the wake counted, pooled over %d runs' % (form, case, runs)
+        if p99 is None:
+            print('%s: no window' % label)
+        elif void.get(form):
+            print('%s: p99 %.4f ms; not judged, a void run' % (label, p99))
+        else:
+            print('%s: p99 %.4f ms, %s' % (label, p99, 'within %g ms' % P4_BAR if p99 <= P4_BAR else 'over %g ms, a miss' % P4_BAR))
+    dirs = lambda f: [os.path.join(out, '%s-meter-%d' % (f, r)) for r in range(1, rounds + 1)]
+    for other in ('group', 'shared'):
+        if 'one+meter' in forms and other + '+meter' in forms:
+            for ln in look.split(dirs('one'), dirs(other), other):
+                print(ln)
     for form, why in void.items():
         print('turns %s: void runs: %s' % (form, '; '.join(why)))
     return 0

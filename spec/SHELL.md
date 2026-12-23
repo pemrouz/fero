@@ -1007,7 +1007,7 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 
 The last is the owner's, the rest the builder's.
 
-- **Speed.** On the cloud box (provisional), against the build with one kernel thread, PERF-08 is not worse, PERF-11 is 5 % under it, and P4's plain line reads 2.25 ms against 0.97. Most of its PERF-09 runs there are void, for late wakes. Three servers want more than that box's 4 processors, so the laptop's next sitting judges (5.5, "What is owed"). The link threads may bind next, since they now read every ask's slot, route and join.
+- **Speed.** On the cloud box (provisional), against the build with one kernel thread, PERF-08 is not worse, PERF-11 is 5 % under it, and P4's plain line reads 2.25 ms against 0.97. Most of its PERF-09 runs there are void, for late wakes. Three servers want more than that box's 4 processors, so the laptop's next sitting judges (5.5, "The laptop's next sitting"). The link threads may bind next, since they now read every ask's slot, route and join.
 - **A heavy neighbour.** A light resource's p99 was 45 ms while a resource of a million rows on its threads was restored, against 4.5 ms with a thread a group (cloud, provisional). A snapshot's pieces will take the same turns. Moving a group between threads in a life would mend it, and is not designed.
 - **A held thread.** A thread that stands still stops every resource with a group on it. Held longer, its member inbox fills, its server stops reading its member links, and the whole server drops out of the cluster until the thread goes on. Closes with the watchdog ([HEAL.md](HEAL.md) 2.8), or with frames kept apart for each thread.
 - **A lapse waits for the slowest thread.** `#sessions` applies nothing while one thread is in a long step.
@@ -1197,7 +1197,7 @@ It ends before any part 2 pin starts.
 
 #### Part 2: the pins
 
-What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **Every reading below is of a server with one kernel thread.** `bare` and the addon now run shared kernel threads (V5-71), which the laptop has not read; 2.15, "Open points and risks", says what the cloud box read of them.
+What the server pins share: three `bare` servers on loopback, both groups' leaders on server 1, the recorder on, whole-row sets of 100-byte values, each row in a partition of its own over both groups. Three runs; the middle one is the reading. A command with no path is a pin of `sh perf/pins/run.sh`, or for the addon's rows a row of `sh perf/addon/run.sh`. **Every reading below is of a server with one kernel thread.** The laptop has not read shared threads (V5-71) yet; 2.15, "Open points and risks", says what the cloud box read.
 
 | Pin | Frame | Bar | Command | Laptop |
 |---|---|---|---|---|
@@ -1248,22 +1248,31 @@ On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, 
 
 #### Turns of builds and thread settings
 
-`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, named by `TURNS_BASE`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted. Only the server differs, never `load` or the TypeScript. A form holds against the base when its middle is no worse than the base's worst. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
+`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load`, the TypeScript or the cargo profile (release). A form holds against the base of its kind when its middle is no worse than the base's worst. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
 
-With `one+meter` and `group+meter` it also says whether the work split, on each server: (a) each group's thread applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
+With `one+meter` and `group+meter` or `shared+meter` it also says whether the work split, on each server: (a) each of the pin's two group threads (under `shared`, those `bare`'s `seats` line names) applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work, empty ones too, is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
 
 #### The dials
 
 The dials' values stand where they act (2.1 to 2.9). Each keeps its first value, provisional. No row has reached a cap, so the caps cost no time and only bound memory or disk. The ticks, pings, redial and lease set how fast a failure is found, not speed; a shorter lease would make a paused holder's takeover likelier.
 
-Two dials can move a row that misses, and `sh perf/dials/run.sh threads|ready` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11, and `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09. Three rounds, every value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other row its middle is no lower than the code's lowest. Of two that pass, the higher PERF-09 wins. One run that is no pass voids the dial's reading, and the code's value stands. Neither dial has moved. For `threads` the laptop decides, since the cloud box has too few processors. There one link thread read above two on both rows, but two PERF-11 runs were void, so it is read again; if it passes, one becomes the code's value. PERF-11's ratio rises with the writes a batch, so a gain there may be larger batches and not cheaper delivery.
+Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|spin` reads them: the link threads (2 in the code, then 1 and 4) on PERF-09 and PERF-11; `committed_per_ready` (64 KiB, then 16 KiB and 1 MiB) on PERF-09; the kernel thread's spin and the wake's window, `spin=` and `wake=` in µs (`FERO_BARE_DIALS`, the addon's `FERO_PINS_DIALS`; 50 and 500, then 0 and 0, then 500 and 500) on P4's plain case, PERF-08 and PERF-11. Three rounds, every value once a round. **The rule:** a value replaces the code's only if, on one row, each of its runs beats each of the code's, and on the other rows its middle is no worse than the code's worst. On P4 and PERF-08 lower is better, and a value's middle p50 must be no higher than the code's highest. Of two that pass, the higher PERF-09 wins, for the spin the lower P4. One run that is no pass voids the dial's reading, and the code's value stands. Neither threads nor ready has moved. For `threads` the laptop decides: the cloud box has too few processors. There one link thread read above two on both rows, but two PERF-11 runs were void. PERF-11's ratio rises with the writes a batch, so a gain there may be larger batches, not cheaper delivery; the judge shows them beside it.
+
+#### The laptop's next sitting
+
+It judges on shared threads what the cloud box could not. The base is `8c257c76`, the commit before the kernel threads, built by `keep.sh`. Each timed run follows the full check; a stopped series goes on where it stopped. Three steps, about 10 hours:
+
+1. **The pins against the base**, by `turns.sh`: three rounds of `base`, `one` and `shared` on PERF-08, PERF-09 plain and metered, its per-writer half, PERF-11, P4's batch line (each case once a round) and the kernel step. Each pin's own bar is read too, P4's on a form's three rounds pooled.
+2. **The dials**, by the rule above: the link threads, then the spin.
+3. **Two questions, recorded.** Free processors: a PERF-11 or P4 row where `shared` reads worse than the base in step 1 runs again as `base+own` and `shared+own`. A gather made ahead of the take: the `line` row times each take in server 1's main thread, three rounds of the three forms; such a gather saves at most that time, less its copy.
+
+A void run, as `turns.py` and the dials' judge call one, leaves its form unjudged on that row (in step 2 the dials' rule applies), and no run replaces it.
 
 #### What is owed
 
-- **The laptop's next sitting**, on shared threads: PERF-09 plain and metered, its per-writer half, PERF-08, PERF-11, P4's batch line and the kernel step, each with the base and `one` in turn, and the `threads` dial again (V5-67, V5-71). Not built yet: a laptop step that runs `turns.sh`'s forms after the idle check, and the writes a batch shown beside each PERF-11 run.
 - **The other misses, in order** (V5-63): PERF-11, then P4's batch line, a cut round each; PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 - **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads each of a follower's threads sends at its own pace, so links carry more and smaller frames, which costs more. Holding a link's next frame while the last is on its way was tried and gathered nothing.
-- **P4's batch line** on shared threads: whether the cloud's miss stands where processors are free. If it does, two things are tried next: the spin's rule (on the cloud box no spin at all lowered the p99 and tripled the p50, provisional), then a gather made ahead of the take.
+- **P4's batch line** on shared threads, if the next sitting's reading misses: the spin's rule first, as its dial reads, then a gather made ahead of the take.
 
 ### 5.6 The codec guard
 
@@ -1297,7 +1306,7 @@ A row is split from the batch where 4 or 5 first fails until both hold again. It
 What this page designs is built, but for:
 
 - **The last check of the shared kernel threads** (2.15): the 1,000-seed sweep under `one` and `group` against the kept lines, and `kernel-vs-best` on the wire and the kernel as they stand.
-- **The laptop's next sitting, then the cut rounds owed**, in the order of 5.5, "What is owed". Each miss closes with its cut round and a laptop reading that holds. PERF-09, read there on shared threads, still judges slice 1, and a miss goes to the owner again (V5-68).
+- **The laptop's next sitting, then the cut rounds owed**, as 5.5's "The laptop's next sitting" and "What is owed" say. Each miss closes with its cut round and a laptop reading that holds. PERF-09, read there on shared threads, still judges slice 1, and a miss goes to the owner again (V5-68).
 - **RT2**, the 24-hour run (5.5). It also reads what a long life holds of lapses ([server/DESIGN.md](../server/DESIGN.md) 7.2).
 - **A nightly job** (BUILD 4.2): ASan and TSan over `io` and `node` (5.2), and a look for known faults in the versions [crates.json](crates.json) lists (V5-58).
 - **P7**, the floors on three separate disks, before the first release (V5-47). It sets how PERF-08's 0.5 ms splits between Rust and the main thread ([NOTES](NOTES.md) 48).
