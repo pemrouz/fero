@@ -127,7 +127,11 @@ export interface Ticker {
 /** A group's key in the leadership table. */
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
 
-const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
+const sameId = (a: Uint8Array, b: Uint8Array): boolean => {
+  if (a.length !== b.length) return false
+  for (let k = 0; k < a.length; k++) if (a[k] !== b[k]) return false
+  return true
+}
 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
@@ -467,13 +471,7 @@ export class Main {
    * resource with no backing (never read, or not opened yet, or closed) is passed over unread.
    */
   #notices(group: Group, told: Told): void {
-    let res: Res | undefined
-    for (const r of this.#byNumber.values()) {
-      if (r.id !== null && sameId(r.id, group.id)) {
-        res = r
-        break
-      }
-    }
+    const res = this.#withId(group.id)
     const p = this.#pending
     if (p !== null && p.res !== res) this.#tell()
     if (res === undefined || res.backed === null) return
@@ -527,7 +525,7 @@ export class Main {
     if (call === null) throw new Error(`fero: call ${ask.ask} on link ${link} carries no method`)
     const r = ask.check !== null
       ? this.#byName.get(ask.check.name)
-      : [...this.#byNumber.values()].find((x) => x.id !== null && sameId(x.id, ask.resource))
+      : this.#withId(ask.resource)
     // A call gathered in the take before a close of its resource comes after the close: its run
     // has no resource, and none starts (2.9, "In Node", item 10).
     const gone = ask.check !== null
@@ -636,11 +634,11 @@ export class Main {
   idOf(name: string): Uint8Array | undefined { return this.#byName.get(name)?.id ?? undefined }
 
   /** The name of the open resource whose id is `id`, or undefined (call 4's rows name ids; spec/SHELL.md 2.12). */
-  nameOf(id: Uint8Array): string | undefined {
-    for (const [name, r] of this.#byName) {
-      const mine = r.id ?? null
-      if (mine !== null && mine.length === id.length && mine.every((b, i) => b === id[i])) return name
-    }
+  nameOf(id: Uint8Array): string | undefined { return this.#withId(id)?.name }
+
+  /** The open resource whose id is `id`: a look through all of them, since a life opens few. */
+  #withId(id: Uint8Array): Res | undefined {
+    for (const r of this.#byNumber.values()) if (r.id !== null && sameId(r.id, id)) return r
     return undefined
   }
 
