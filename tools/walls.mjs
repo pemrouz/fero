@@ -7,7 +7,7 @@
 //                                        break its walls and no other, every allowed form
 //                                        must pass, and the clean tree must pass
 //
-// The six walls, the server page's four as its gate 14 reads them, the first example's, and the browser's:
+// The seven walls: the server page's four, the examples', the browser's and the client's own:
 //   1. server/ and client/ never import world/, the test world; client/ never imports server/,
 //      since a browser loads client/ alone; and no file but a test imports a test/ folder, since
 //      tests are the world's own.
@@ -36,11 +36,15 @@
 //      (outside every brace, and not in an `async` arrow on its own line): a browser's bundler
 //      takes such a module whole, or fails at it. Node's half, `client/src/node.ts`, is reached
 //      from live.ts and server/ only (spec/SHELL.md 2.12).
+//   7. In client/src only data.ts imports `data`; a Node built-in is imported by node.ts alone
+//      (`net`, `child_process`) and by rule-env.ts (`fs`), which a runner loads and no module
+//      imports; only world.ts names a socket or `fetch`; and no file names `WeakRef` or
+//      `FinalizationRegistry`, since the collector never ends a link (`link-ends.1`).
 //
 // What it reads ("read" below; in server/ but its tests, the loaders are wall 2's): every file of
 // server/ and client/. Each is .ts, .json or .md; none is a link, hidden, or in node_modules (in
-// world/ too). Each import names one plain string: a relative path with no `\`, `%`, `?` or `#`
-// that lands in server/ or client/ (world/ is wall 1's; crates/ and outside the repo are wall
+// world/ too). Each import names one plain string: a relative path of letters, digits and
+// `. _ / @ : -` (Node reads a tab, a `%` or a `\` as another path) that lands in server/ or client/ (world/ is wall 1's; crates/ and outside the repo are wall
 // 2's), a Node built-in, or `data`. No import() or require() takes a path made at run time. No
 // file but line.ts names a loader (Worker, SharedWorker, importScripts, createRequire,
 // getBuiltinModule, dlopen, or process's binding, _linkedBinding and mainModule); globalThis,
@@ -69,6 +73,11 @@ const ENTRY = 'server/index.ts'
 const BROWSER_ENTRY = 'client/src/index.ts'
 const ASKS = new Set([WORLD_FILE, LINE_FILE, OPEN_FILE])
 const BINDS = new Set([WORLD_FILE, OPEN_FILE])
+const CLIENT_SRC = 'client/src'
+/** The built-ins a file of client/src may import; every other file there takes none. */
+const CLIENT_BUILTINS = { 'client/src/node.ts': ['net', 'child_process'], 'client/src/rule-env.ts': ['fs'] }
+const SOCKETS = ['WebSocket', 'WebSocketStream', 'XMLHttpRequest', 'EventSource', 'RTCPeerConnection', 'WebTransport', 'fetch']
+const COLLECTOR = ['WeakRef', 'FinalizationRegistry']
 const TEST = /^(?:server|client)\/(?:.*\/)?test\//
 const BUILTIN = new Set(builtinModules)
 const LOADERS = ['Worker', 'SharedWorker', 'importScripts', 'createRequire', 'getBuiltinModule', 'dlopen']
@@ -171,9 +180,9 @@ const names = (code, strings, word) => [...code.matchAll(new RegExp(`(?<![\\w$])
 // where it lands from the root, through links, or null when it leaves the repo.
 function resolve(root, file, spec) {
   if (spec === null) return { kind: 'bad', why: 'a path made at run time' }
-  if (spec.includes('\\')) return { kind: 'bad', why: `${spec}, with an escape or a \`\\\`` }
+  if (/[^\w./@:#-]/.test(spec)) return { kind: 'bad', why: `${JSON.stringify(spec)}, with a character no plain path has` }
   if (spec === '.' || spec === '..' || spec.startsWith('./') || spec.startsWith('../')) {
-    if (/[%?#]/.test(spec)) return { kind: 'bad', why: `${spec}, with a \`%\`, \`?\` or \`#\`` }
+    if (spec.includes('#')) return { kind: 'bad', why: `${spec}, with a \`#\`` }
     const realRoot = fs.realpathSync(root)
     let at = path.resolve(realRoot, path.dirname(file), spec)
     try { at = fs.realpathSync(at) } catch { /* not there: where it would land */ }
@@ -272,7 +281,13 @@ export function walls(root) {
       } else if (to !== null && !under(to, 'server') && !under(to, 'client') && !under(to, 'world') && !(under(to, 'crates') && inServer)) {
         say('read', f, line, `imports ${spec}, outside server/ and client/: the walls follow no file there`)
       }
+      // Wall 7, what a file of client/src imports.
+      if (under(f, CLIENT_SRC)) {
+        if ((r.kind === 'data' || (r.kind === 'path' && to === null)) && f !== `${CLIENT_SRC}/data.ts`) say(7, f, line, `imports ${spec}, \`data\`, outside ${CLIENT_SRC}/data.ts`)
+        if (r.kind === 'builtin' && !(CLIENT_BUILTINS[f] ?? []).includes(spec.replace(/^node:/, ''))) say(7, f, line, `imports ${spec}, a Node built-in`)
+      }
       // Wall 2.
+      if (inClient && /\.(?:node|wasm)$/.test(spec)) say(2, f, line, `loads native code, ${spec}, outside ${LINE_FILE}`)
       if (product && f !== LINE_FILE) {
         if (/\.(?:node|wasm)$/.test(spec) || under(to, 'crates')) say(2, f, line, `loads native code, ${spec}, outside ${LINE_FILE}`)
         if (to === LINE_FILE && how !== 'static') say(2, f, line, `takes ${LINE_FILE} whole, which reaches its install`)
@@ -311,6 +326,11 @@ export function walls(root) {
           if (!/^\s*(?:\?\.|\.)\s*[A-Za-z_$]/.test(code.slice(at + g.length))) say(loader, f, lineOf(code, at), `uses \`${g}\` as anything but \`${g}.<name>\`, which reaches a loader by any name`)
         }
       }
+    }
+    // Wall 7, what a file of client/src names.
+    if (under(f, CLIENT_SRC)) {
+      if (f !== WORLD_FILE) for (const w of SOCKETS) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`, a socket, outside ${WORLD_FILE}`)
+      for (const w of COLLECTOR) for (const u of uses(w)) say(7, f, u.line, `names \`${w}\`: the collector never ends a link`)
     }
     if (product && f !== LINE_FILE) {
       for (const w of ['installLine', 'uninstallLine']) for (const u of uses(w)) if (u.at >= 0) say(2, f, u.line, `names \`${w}\` outside ${LINE_FILE}`)
@@ -398,7 +418,7 @@ function report(root, label) {
     for (const p of problems.slice(0, 60)) console.log('  - ' + p)
     return 1
   }
-  console.log(`\nok walls: ${files.length + examples.length} file${files.length + examples.length === 1 ? '' : 's'}, walls 1 to 6 hold`)
+  console.log(`\nok walls: ${files.length + examples.length} file${files.length + examples.length === 1 ? '' : 's'}, walls 1 to 7 hold`)
   return 0
 }
 
@@ -470,7 +490,7 @@ const PLANTS = [
   [[2], 'server/items.ts', { 'server/items.ts': "export { mount } from 'data/seam'" }],
   [[2], 'server/run.ts', { 'server/run.ts': "import * as data from '../../data/api/index.ts'" }],
   [[2], 'server/main.ts', { 'client/src/data.ts': "export { $ } from 'data'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
-  [[2], 'server/main.ts', { 'client/src/data.ts': "export * from './more.ts'", 'client/src/more.ts': "export * from 'data'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
+  [[2], 'server/main.ts', { 'client/src/data.ts': "export * from 'data'", 'client/src/more.ts': "export * from './data.ts'", 'server/main.ts': "import { $ } from '../client/src/more.ts'" }],
   [[2], 'server/main.ts', { 'client/src/data.ts': "export * from '../../../data/api/index.ts'", 'server/main.ts': "import { $ } from '../client/src/data.ts'" }],
   [['read'], 'server/main.ts', { 'tools/a.mjs': "export * from 'data'", 'server/main.ts': "import '../tools/a.mjs'" }],
   [['read'], 'server/main.ts', { 'tools/b.mjs': 'export const b = 1', 'server/main.ts': "import { b } from '../tools/b.mjs'" }],
@@ -506,6 +526,8 @@ const PLANTS = [
   [[4], 'server/open.ts', { 'server/open.ts': `import * as w from '../${W}'` }],
   [[4], 'server/open.ts', { 'server/open.ts': `import { install, uninstall } from '../${W}'` }],
   [[4], 'server/line.ts', { 'server/line.ts': `import { install } from '../${W}'` }],
+  [[2, 3], 'client/src/lens.ts', { 'client/src/lens.ts': "import x from './addon.node'" }],
+  [[2], 'client/test/x.test.ts', { 'client/test/x.test.ts': "import x from './addon.wasm'" }],
   // What the walls read.
   [['read'], 'server/w.ts', { 'server/w.ts': { link: '../world/run.ts' } }],
   [['read'], 'server/.x', { 'server/.x/a.ts': "import '../../world/run.ts'" }],
@@ -515,7 +537,7 @@ const PLANTS = [
   [['read'], 'server/test/x.ts', { 'server/test/x.ts': "import { 'Worker' as W } from 'node:worker_threads'" }],
   [['read'], 'client/test/x.ts', { 'client/test/x.ts': "import { createRequire } from 'node:module'" }],
   [['read'], 'server/test/x.ts', { 'server/test/x.ts': "export const m = process.getBuiltinModule('node:module')" }],
-  [['read'], 'client/src/other.ts', { 'client/src/other.ts': "import P from 'node:process'\nexport const d = P['dl' + 'open']" }],
+  [['read', 7], 'client/src/other.ts', { 'client/src/other.ts': "import P from 'node:process'\nexport const d = P['dl' + 'open']" }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const w = SharedWorker' }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = (self as any).importScripts" }],
   [['read'], 'client/test/x.test.ts', { 'client/test/x.test.ts': 'export const w = Worker' }],
@@ -544,6 +566,10 @@ const PLANTS = [
   [['read'], 'server/main.ts', { 'server/main.ts': "import 'file:///srv/world/run.ts'" }],
   [['read'], 'server/main.ts', { 'server/main.ts': "import { $ } from '#d'" }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "import 'left-pad'" }],
+  [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "import './.\t./.\t./server/line.ts'" }],
+  [['read'], 'client/test/x.test.ts', { 'client/test/x.test.ts': "import './ ../../../server/line.ts'" }],
+  [['read'], 'client/test/x.test.ts', { 'client/test/x.test.ts': "import '../../crates/wasm/pkg/sim.js'" }],
+  [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const f = (globalThis as any)['fetch']" }],
   [['read'], 'client/src/lens.ts', { 'client/src/lens.ts': "export const w = new Worker(new URL('../../world/run.ts', import.meta.url))" }],
   [['read'], 'server/test/x.test.ts', { 'server/test/x.test.ts': "export const g = globalThis['x']" }],
   [['read'], 'client/test/x.test.ts', { 'tools/a.mjs': 'export const f = (p) => import(p)', 'client/test/x.test.ts': "import '../../tools/a.mjs'" }],
@@ -560,12 +586,12 @@ const PLANTS = [
   [[5], 'examples/01/lib', { 'examples/01/lib': { link: '../../world' } }],
   [[5], 'examples/a.ts', { 'examples/a.ts': "import { b } from './b.ts'" }],
   // Wall 6, the browser's cone from client/src/index.ts.
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import path from 'node:path'\nexport const n = path.join" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import { readFileSync } from 'fs'\nexport const n = readFileSync" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = import('node:path')" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export { join } from 'node:path'" }],
-  [[6], 'client/src/deep/b.ts', { 'client/src/lens.ts': "import { a } from './deep/a.ts'\nexport const n = a", 'client/src/deep/a.ts': "import { b } from './b.ts'\nexport const a = b", 'client/src/deep/b.ts': "import os from 'node:os'\nexport const b = os.platform" }],
-  [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "import { type X } from 'node:path'\nexport type { X }" }],
+  [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import path from 'node:path'\nexport const n = path.join" }],
+  [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import { readFileSync } from 'fs'\nexport const n = readFileSync" }],
+  [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = import('node:path')" }],
+  [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "export { join } from 'node:path'" }],
+  [[6, 7], 'client/src/deep/b.ts', { 'client/src/lens.ts': "import { a } from './deep/a.ts'\nexport const n = a", 'client/src/deep/a.ts': "import { b } from './b.ts'\nexport const a = b", 'client/src/deep/b.ts': "import os from 'node:os'\nexport const b = os.platform" }],
+  [[6, 7], 'client/src/lens.ts', { 'client/src/lens.ts': "import { type X } from 'node:path'\nexport type { X }" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = await Promise.resolve(1)" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "const onNode = true\nexport const n = onNode ? await import('./deep.ts') : null", 'client/src/deep.ts': 'export const d = 1' }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "await Promise.resolve(1)" }],
@@ -573,11 +599,29 @@ const PLANTS = [
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "if (now() > 0) {\n}\nexport const n = (\n  await Promise.resolve(1)\n)" }],
   [[6], 'client/src/lens.ts', { 'client/src/lens.ts': "export const n = `${1}` + await Promise.resolve('x')" }],
   [[6], 'client/src/deep/x.ts', { 'client/src/lens.ts': "export * from './deep/x.ts'", 'client/src/deep/x.ts': "import { t } from '../lens.ts'\nexport const x = [t, await 1]" }],
+  // Wall 7, client/src's own: what it imports, and what it names, after a dot and in a template too.
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': "import { lane } from 'data'" }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': "import type { Lane } from '../../../data/api/index.ts'" }],
+  [[3, 7], 'client/src/other.ts', { 'client/src/other.ts': "import { connect } from 'net'" }],
+  [[3, 7], 'client/src/other.ts', { 'client/src/other.ts': 'export const t = `${(await import("node:net")).connect}`' }],
+  [[7], 'client/src/world.ts', { 'client/src/world.ts': "import type { Socket } from 'node:net'" }],
+  [[7], 'client/src/node.ts', { 'client/src/node.ts': "import fs from 'node:fs'" }],
+  [[3, 7], 'client/src/rule-env.ts', { 'client/src/rule-env.ts': "import net from 'node:net'" }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const s = (url: string) => new WebSocket(url)' }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const s = (url: string) => `${new WebSocket(url)}`' }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = fetch' }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => fetch?.(url)' }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => globalThis?.fetch(url)' }],
+  [[7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const f = (url: string) => self.fetch(url)' }],
+  [[3, 7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = (x: object) => new WeakRef(x)' }],
+  [[3, 7], 'client/src/lens.ts', { 'client/src/lens.ts': 'export const r = (x: object) => `${new WeakRef(x)}`' }],
+  [[7], 'client/src/world.ts', { 'client/src/world.ts': 'export const r = new FinalizationRegistry(() => {})' }],
 ]
 const LET_IN = [
   ['a test in a deeper test folder', { 'server/derive/test/x.test.ts': CLEAN['server/test/line.test.ts'].replaceAll("'../", "'../../") }],
   ['a whole import of world.ts in a test', { 'server/test/x.test.ts': `import * as w from '../../${W}'` }],
-  ['the client importing data', { 'client/src/lens.ts': "import { $ } from 'data'" }],
+  ['the names of wall 7 in a comment, in a string and in a test', { 'client/src/lens.ts': "// WeakRef, fetch\nexport const s = 'WebSocket'", 'client/test/x.test.ts': "import net from 'node:net'\nexport const t = [fetch, net.connect]" }],
+  ['the client importing data', { 'client/src/data.ts': "import { $ } from 'data'" }],
   ['the backing re-exporting data', { 'server/backing.ts': "export * from 'data'" }],
   ['a client file that imports data without re-exporting it', { 'client/src/data.ts': "import { $ } from 'data'\nexport const d = $", 'server/main.ts': "import { d } from '../client/src/data.ts'" }],
   ['the line asking for native code', { 'server/line.ts': "import { createRequire } from 'node:module'" }],
@@ -591,7 +635,7 @@ const LET_IN = [
   ['an import attribute', { 'server/main.ts': "export const j = import('./x.json', { with: { type: 'json' } })", 'server/x.json': '{}' }],
   ['the world reaching anything', { 'world/x.ts': "import { r } from './run.ts'\nexport const n = import(String(r))" }],
   ['Node\'s half outside the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport const n = await Promise.resolve(net.connect)", 'client/src/live.ts': "import { n } from './node.ts'\nexport const l = n" }],
-  ['a type of a built-in, an async function and an async arrow in the browser\'s cone', { 'client/src/lens.ts': "import type { UserInfo } from 'node:os'\nexport const s: UserInfo<string> | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
+  ['a type of Node\'s half, an async function and an async arrow in the browser\'s cone', { 'client/src/node.ts': "import net from 'node:net'\nexport type Half = typeof net.connect", 'client/src/lens.ts': "import type { Half } from './node.ts'\nexport const s: Half | null = null\nexport async function f() { await 1 }\nexport const g = async () => await 2\nexport const h = { await: 1, s: 'await 3' }\nexport const i = `await ${1}`\n// await 4" }],
   ['an example\'s own imports, and its servers\' dirs', { 'examples/01/a.ts': "import fs from 'node:fs'\nimport { fero } from '../../server/index.ts'\nimport { b } from './b.ts'\nexport const a = [fs, fero, b, process.argv]", 'examples/01/b.ts': 'export const b = 1', 'examples/01/README.md': '# 01', 'examples/package.json': '{}', 'examples/01/data/1/journal.bin': 'x' }],
 ]
 

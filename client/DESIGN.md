@@ -35,13 +35,13 @@ client/src/   index.ts (the open)  client.ts (the step object)  live.ts (drives 
               lens key size write op batch room setfn handle session route lease call
               link select fold connect get positions error
               codec/ num text crc version slot value change record batch frame cursor link ask answer flow
-client/test/  node --test; golden.test.ts reads crates/wire/golden; walls.ts checks the walls below
+client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
 `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
-**Walls**, each a test:
+**Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
 - `client/` imports nothing from `server/`, `world/`, `crates/` or a native module.
 - Only `world.ts` names `Date`, `performance`, `Math.random`, `crypto` or a timer. Only `node.ts` names `net` or `child_process`.
@@ -574,7 +574,7 @@ These ids have no switch. A test holds each:
 | `connect.1` | `fold.test.ts` |
 | `connect.5` | the handle's class has no `then`; no test names it |
 | `links.2` (the client's half) | `open.test.ts` |
-| `link-ends.1` | `test/walls.ts` |
+| `link-ends.1` | wall 7 of `tools/walls.mjs` |
 
 Rules with a half elsewhere:
 
@@ -707,9 +707,9 @@ Two cuts, a text built flat and a text read unrolled, were not kept: readings on
 
 ### 5.6 Gates on every change
 
-The gates are rows of [tools/gates.mjs](../tools/gates.mjs): the quick set before each commit, `--full` before a tip is named for merging. Code cites this page's by number: 18 is `ts-client` and `typecheck`; 19 the golden files (3.3), inside `ts-client`; 20 `bite`; and 21 `flow`'s, inside `test`, `fmt`, `clippy`, `rule-scan` and `kernel-switch`. What the rows cannot say:
+The gates are rows of [tools/gates.mjs](../tools/gates.mjs): the quick set before each commit, `--full` before a tip is named for merging. Code cites this page's by number: 18 is `ts-client`, `typecheck` and `walls`; 19 the golden files (3.3), inside `ts-client`; 20 `bite`; and 21 `flow`'s, inside `test`, `fmt`, `clippy`, `rule-scan` and `kernel-switch`. What the rows cannot say:
 
-- `ts-client` runs the client's walls (section 1) too. Its glob stays quoted: Node 22's test runner takes no folder there.
+- `ts-client`'s glob stays quoted: Node 22's test runner takes no folder there.
 - `typecheck` allows only syntax that Node's type stripping can erase.
 - The client's tests need `data` linked ([tools/data.mjs](../tools/data.mjs)). The world's need Go too.
 - A change that moves a seed's line shows in `world-group` and `world-one`. Say which lines move and why. `churn` is not among the configurations they run, so after a change to the live link run `node world/sweep.ts --kept --configs churn` too.

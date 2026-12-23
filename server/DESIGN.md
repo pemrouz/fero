@@ -47,6 +47,7 @@ The same server code runs in two places. **In the test world** one Node process 
 4. Only `client/src/world.ts`, `server/line.ts` and `server/open.ts` ask whether a world is on.
 5. An example imports only `node:` built-ins, `server/index.ts` and its own folder.
 6. What `client/src/index.ts` reaches names no `node:` module and has no top-level `await`: a browser loads it.
+7. In `client/src/`, only `data.ts` imports `data`, only `node.ts` imports a built-in (and `rule-env.ts`, for a runner), only `world.ts` names a socket, and nothing is weak ([client DESIGN](../client/DESIGN.md) 1).
 
 In Rust, each crate's `tests/rules.rs` does. The kernel has no `std`, `unsafe`, clock or `usize`. It depends on `wire`, `rule`, `flow` and `raft` only, and only `src/consensus/` names `raft`. In `sim` only the files listed in `DRIVES_THE_KERNEL` may name `kernel` or `wire`. `crates/wasm` keeps its `unsafe` at its exports, each with its reason.
 
