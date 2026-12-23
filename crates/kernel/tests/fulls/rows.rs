@@ -78,7 +78,7 @@ fn space_with_nothing_posted_is_not_short() -> Result<(), String> {
 /// post says it changed.
 fn space_below_the_threshold_is_short() -> Result<(), String> {
     let mut s = space();
-    same("told", s.post(THRESHOLD - 1), true)?;
+    same("told", s.post(THRESHOLD - 1, 0), true)?;
     same("short", s.short(), true)?;
     same("free", s.free(), Some(THRESHOLD - 1))
 }
@@ -86,37 +86,106 @@ fn space_below_the_threshold_is_short() -> Result<(), String> {
 /// Exactly at the threshold is not short; one byte under is.
 fn space_exactly_at_the_threshold_is_not_short() -> Result<(), String> {
     let mut s = space();
-    same("told at it", s.post(THRESHOLD), false)?;
+    same("told at it", s.post(THRESHOLD, 0), false)?;
     same("short at it", s.short(), false)?;
-    same("told past it", s.post(THRESHOLD + 1), false)?;
-    same("told under it", s.post(THRESHOLD - 1), true)?;
-    same("short under it", s.short(), true)?;
-    same("told at it again", s.post(THRESHOLD), true)?;
-    same("short at it again", s.short(), false)
+    same("told past it", s.post(THRESHOLD + 1, 0), false)?;
+    same("told under it", s.post(THRESHOLD - 1, 0), true)?;
+    same("short under it", s.short(), true)
+}
+
+/// Short goes only at the threshold plus the band, 1 MiB: at the
+/// threshold, and one byte under the band, it stays.
+fn space_short_goes_only_past_the_band() -> Result<(), String> {
+    let mut s = space();
+    same("told under it", s.post(THRESHOLD - 1, 0), true)?;
+    same("told at it", s.post(THRESHOLD, 0), false)?;
+    same("short at it", s.short(), true)?;
+    same("told a byte under the band", s.post(THRESHOLD + BAND - 1, 0), false)?;
+    same("short a byte under the band", s.short(), true)?;
+    same("told at the band", s.post(THRESHOLD + BAND, 0), true)?;
+    same("short at the band", s.short(), false)?;
+    same("told at the threshold, not short", s.post(THRESHOLD, 0), false)?;
+    same("not short at the threshold", s.short(), false)
+}
+
+/// Free space that moves about the threshold by less than the band flips
+/// short once, not at each post, so a follower's full flag holds still.
+fn space_moving_about_the_threshold_flips_short_once() -> Result<(), String> {
+    let mut s = space();
+    let posts = [THRESHOLD + 10, THRESHOLD - 10, THRESHOLD + 10, THRESHOLD - 10, THRESHOLD + BAND / 2, THRESHOLD];
+    let told: Vec<bool> = posts.iter().map(|&f| s.post(f, 0)).collect();
+    same("told", told, vec![false, true, false, false, false, false])?;
+    same("short at the end", s.short(), true)
 }
 
 /// Space short, then freed, then short again: each change told once, a
 /// post that changes nothing told as none.
 fn space_freed_and_short_again_tells_each_change() -> Result<(), String> {
     let mut s = space();
-    let posts = [THRESHOLD / 2, THRESHOLD / 3, THRESHOLD * 2, THRESHOLD * 3, 0, 0, THRESHOLD];
-    let told: Vec<bool> = posts.iter().map(|&f| s.post(f)).collect();
-    same("told", told, vec![true, false, true, false, true, false, true])?;
+    let posts = [THRESHOLD / 2, THRESHOLD / 3, THRESHOLD * 2, THRESHOLD * 3, 0, 0, THRESHOLD, THRESHOLD + BAND];
+    let told: Vec<bool> = posts.iter().map(|&f| s.post(f, 0)).collect();
+    same("told", told, vec![true, false, true, false, true, false, false, true])?;
     same("short at the end", s.short(), false)
 }
 
 /// A new reserve or snapshot room judges the last post again, and says
-/// whether short changed.
+/// whether short changed; short goes past the band of the new threshold.
 fn space_follows_a_new_reserve_or_room() -> Result<(), String> {
     let mut s = space();
-    s.post(THRESHOLD + 10);
+    s.post(THRESHOLD + 10, 0);
     same("a room 10 bytes larger", s.room(ROOM + 10), false)?;
     same("not short at it", s.short(), false)?;
     same("a room 11 bytes larger", s.room(ROOM + 11), true)?;
     same("short", s.short(), true)?;
-    same("a smaller reserve", s.reserve(RESERVE - 1), true)?;
+    same("a smaller reserve", s.reserve(RESERVE - 1), false)?;
+    same("short within the band", s.short(), true)?;
+    same("a smaller room", s.room(ROOM + 10 - BAND), true)?;
     same("not short again", s.short(), false)?;
-    same("the threshold", s.threshold(), THRESHOLD + 10)
+    same("the threshold", s.threshold(), THRESHOLD + 10 - BAND - 1)
+}
+
+/// Each row handed `io` counts against the free space at once, between
+/// two posts: the rows taken past the last post make space short with no
+/// post at all.
+fn space_counts_each_row_handed_between_two_posts() -> Result<(), String> {
+    let mut s = space();
+    s.post(THRESHOLD + 3 * BAND, 0);
+    same("a row of 1 MiB", s.spent(BAND), false)?;
+    same("free less it", s.free(), Some(THRESHOLD + 2 * BAND))?;
+    same("a row of 2 MiB, to the threshold", s.spent(2 * BAND), false)?;
+    same("not short at it", s.short(), false)?;
+    same("one byte more", s.spent(1), true)?;
+    same("short", s.short(), true)?;
+    same("free", s.free(), Some(THRESHOLD - 1))
+}
+
+/// A post holds only the rows `io` wrote before it read the free space:
+/// the rows handed since, still queued, count on. Freed space comes back
+/// past the band only once the rows left are written.
+fn space_a_post_holds_only_the_rows_written_before_it() -> Result<(), String> {
+    let mut s = space();
+    s.post(THRESHOLD + 2 * BAND, 0);
+    same("3 MiB handed", s.spent(3 * BAND), true)?;
+    // io wrote 1 MiB of them before its read: the disk lost that MiB.
+    same("1 MiB written", s.post(THRESHOLD + BAND, BAND), false)?;
+    same("free less the 2 MiB queued", s.free(), Some(THRESHOLD - BAND))?;
+    // A trim freed 4 MiB as io wrote the rest.
+    same("freed, the rest written", s.post(THRESHOLD + 3 * BAND, 2 * BAND), true)?;
+    same("free", s.free(), Some(THRESHOLD + 3 * BAND))?;
+    same("written more than was handed", s.post(THRESHOLD, 7 * BAND), false)?;
+    same("free at the threshold", s.free(), Some(THRESHOLD))
+}
+
+/// Rows handed before the first post count once it comes; with nothing
+/// posted the space is never short, whatever is handed.
+fn space_rows_before_the_first_post_count_from_it() -> Result<(), String> {
+    let mut s = space();
+    same("handed with nothing posted", s.spent(u64::MAX), false)?;
+    same("free", s.free(), None)?;
+    let mut s = space();
+    s.spent(BAND);
+    same("posted past the threshold by less", s.post(THRESHOLD + BAND - 1, 0), true)?;
+    same("free", s.free(), Some(THRESHOLD - 1))
 }
 
 /// A reserve and room that pass `u64` make the threshold `u64::MAX`, never
@@ -126,10 +195,10 @@ fn space_threshold_saturates() -> Result<(), String> {
     s.reserve(u64::MAX - 5);
     s.room(10);
     same("threshold", s.threshold(), u64::MAX)?;
-    s.post(u64::MAX - 1);
+    s.post(u64::MAX - 1, 0);
     same("short under it", s.short(), true)?;
-    s.post(u64::MAX);
-    same("short at it", s.short(), false)
+    s.post(u64::MAX, 0);
+    same("short at it, the band saturated too", s.short(), false)
 }
 
 // --- One group --------------------------------------------------------
@@ -199,14 +268,15 @@ fn a_refused_write_changes_nothing() -> Result<(), String> {
     same("its answer at the commit", codes(&sent), vec![0])
 }
 
-/// Freed, the next data write is taken at once, with no other step.
+/// Freed past the band, the next data write is taken at once, with no
+/// other step.
 fn a_write_is_taken_again_once_freed() -> Result<(), String> {
     let mut j = ready();
     let mut s = space();
-    j.short(s.post(THRESHOLD - 1) && s.short());
+    j.short(s.post(THRESHOLD - 1, 0) && s.short());
     let (n, now) = j.ask(&It::Set("s", 1));
     refused("while short", &now, 1, n)?;
-    if s.post(THRESHOLD) {
+    if s.post(THRESHOLD + BAND, 0) {
         j.short(s.short());
     }
     let (_, now) = j.ask(&It::Set("s", 1));
@@ -219,14 +289,48 @@ fn a_write_is_taken_again_once_freed() -> Result<(), String> {
 fn a_write_at_exactly_the_threshold_is_taken() -> Result<(), String> {
     let mut j = ready();
     let mut s = space();
-    s.post(THRESHOLD);
+    s.post(THRESHOLD, 0);
     j.short(s.short());
     let (_, now) = j.ask(&It::Set("s", 1));
     same("at the threshold", now, Vec::new())?;
-    s.post(THRESHOLD - 1);
+    s.post(THRESHOLD - 1, 0);
     j.short(s.short());
     let (n, now) = j.ask(&It::Set("s", 2));
     refused("one byte under", &now, 1, n)
+}
+
+/// The rows a group takes between two posts stop once they reach the
+/// threshold, with the snapshot room of an empty resource (64 KiB): each
+/// batch sealed is handed `io` and counted, and past the threshold the
+/// group takes only the one batch that crossed it.
+fn the_rows_taken_between_two_posts_stop_at_the_threshold() -> Result<(), String> {
+    const MARGIN: u64 = 16 << 10;
+    const NAMES: [&str; 16] =
+        ["l0", "l1", "l2", "l3", "l4", "l5", "l6", "l7", "l8", "l9", "la", "lb", "lc", "ld", "le", "lf"];
+    let mut j = ready();
+    let mut s = Space::new();
+    s.reserve(RESERVE);
+    s.room(64 << 10);
+    s.post(RESERVE + (64 << 10) + MARGIN, 0);
+    j.short(s.short());
+    let (mut taken, mut last) = (0u64, 0u64);
+    for k in 0..200 {
+        let answers: Vec<Said> = NAMES.iter().flat_map(|r| j.ask(&It::Set(r, k)).1).collect();
+        if !answers.is_empty() {
+            same("refused, each", codes(&answers), vec![DISK_FULL; NAMES.len()])?;
+            return hold(
+                taken > MARGIN && taken - last <= MARGIN,
+                &format!("{taken} bytes taken past a margin of {MARGIN}, the last batch {last}"),
+            );
+        }
+        let (data, _) = j.through();
+        last = u64::try_from(data.len()).unwrap();
+        taken += last;
+        if s.spent(last) {
+            j.short(s.short());
+        }
+    }
+    Err(format!("never refused: {taken} bytes taken with no post, past a margin of {MARGIN}"))
 }
 
 /// Short and freed within one open batch: a set taken, then while short a
@@ -440,15 +544,21 @@ pub const ROWS: &[(&str, Row)] = &[
     ("space_with_nothing_posted_is_not_short", space_with_nothing_posted_is_not_short),
     ("space_below_the_threshold_is_short", space_below_the_threshold_is_short),
     ("space_exactly_at_the_threshold_is_not_short", space_exactly_at_the_threshold_is_not_short),
+    ("space_short_goes_only_past_the_band", space_short_goes_only_past_the_band),
+    ("space_moving_about_the_threshold_flips_short_once", space_moving_about_the_threshold_flips_short_once),
     ("space_freed_and_short_again_tells_each_change", space_freed_and_short_again_tells_each_change),
     ("space_follows_a_new_reserve_or_room", space_follows_a_new_reserve_or_room),
     ("space_threshold_saturates", space_threshold_saturates),
+    ("space_counts_each_row_handed_between_two_posts", space_counts_each_row_handed_between_two_posts),
+    ("space_a_post_holds_only_the_rows_written_before_it", space_a_post_holds_only_the_rows_written_before_it),
+    ("space_rows_before_the_first_post_count_from_it", space_rows_before_the_first_post_count_from_it),
     ("a_group_never_told_short_takes_every_kind", a_group_never_told_short_takes_every_kind),
     ("each_data_write_is_refused_while_short", each_data_write_is_refused_while_short),
     ("each_remove_and_bare_mark_is_taken_while_short", each_remove_and_bare_mark_is_taken_while_short),
     ("a_refused_write_changes_nothing", a_refused_write_changes_nothing),
     ("a_write_is_taken_again_once_freed", a_write_is_taken_again_once_freed),
     ("a_write_at_exactly_the_threshold_is_taken", a_write_at_exactly_the_threshold_is_taken),
+    ("the_rows_taken_between_two_posts_stop_at_the_threshold", the_rows_taken_between_two_posts_stop_at_the_threshold),
     ("short_and_freed_within_one_batch", short_and_freed_within_one_batch),
     ("short_and_freed_across_batches", short_and_freed_across_batches),
     ("a_batch_of_removes_is_taken_while_short", a_batch_of_removes_is_taken_while_short),

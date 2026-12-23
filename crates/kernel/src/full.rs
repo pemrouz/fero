@@ -1,10 +1,12 @@
 //! A full disk, the kernel's half (spec/HEAL.md 2.11, "As built in the
-//! kernel"; step G3's kernel half and G13's full follower).
+//! kernel").
 //!
 //! - [`Space`]: one a kernel thread. The free space `io` last posted with
-//!   a durable mark, the reserve's size and the snapshot room, and whether
-//!   space is short: free space below the reserve plus the snapshot room.
-//!   None posted is never short, so slice 1, which posts none, never is.
+//!   a durable mark, less the rows handed `io` since that no post holds;
+//!   the reserve's size and the snapshot room; and whether space is short:
+//!   free space below the reserve plus the snapshot room, until it is past
+//!   them by [`BAND`]. None posted is never short, so slice 1, which posts
+//!   none, never is.
 //! - Each group's flag, set by [`Group::short`] from its thread's
 //!   [`Space`]: while it is set, a data write is refused [`DISK_FULL`] at
 //!   once at the door (`judge.rs`), and a hand-in taken whole beside its
@@ -15,8 +17,8 @@
 //!   is read in `heal.rs`, so every marker sits here.
 //!
 //! It is pure state: free space and the time come in as numbers, so a life
-//! replays from its inputs. Node does not call it yet: step HT owns Node's
-//! files until it ends, so the wiring waits for it (HEAL 6).
+//! replays from its inputs. Node does not call it yet (HEAL 2.11, "What
+//! Node and `io` do").
 
 use rule::rule;
 use wire::ask::Write;
@@ -33,10 +35,17 @@ use crate::members::{Machine, FULL};
 /// with no record.
 pub const DISK_FULL: u8 = 71;
 
+/// How far past the threshold free space must come before short goes
+/// (HEAL 2.11): one batch's cap (`links.4`), the most one seal hands `io`,
+/// so free space that moves by less does not flip short.
+pub const BAND: u64 = 1 << 20;
+
 /// A kernel thread's view of its disk's free space (HEAL 2.11).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Space {
     free: Option<u64>,
+    /// The bytes of the rows handed `io` that no post holds yet.
+    pending: u64,
     reserve: u64,
     room: u64,
     short: bool,
@@ -46,13 +55,23 @@ impl Space {
     /// Nothing posted: not short.
     #[must_use]
     pub const fn new() -> Space {
-        Space { free: None, reserve: 0, room: 0, short: false }
+        Space { free: None, pending: 0, reserve: 0, room: 0, short: false }
     }
 
-    /// The free space `io` read for a durable mark, in bytes. Gives
-    /// whether short changed, so Node sets its groups' flags then.
-    pub fn post(&mut self, free: u64) -> bool {
+    /// The free space `io` read for a durable mark, in bytes, and the
+    /// bytes of this thread's rows it wrote since its last read, all before
+    /// this one. Gives whether short changed, so Node sets its groups'
+    /// flags then.
+    pub fn post(&mut self, free: u64, written: u64) -> bool {
         self.free = Some(free);
+        self.pending = self.pending.saturating_sub(written);
+        self.reckon()
+    }
+
+    /// A row of `bytes` handed `io` to write: it counts against the free
+    /// space at once, until a post holds it. Gives whether short changed.
+    pub fn spent(&mut self, bytes: u64) -> bool {
+        self.pending = self.pending.saturating_add(bytes);
         self.reckon()
     }
 
@@ -76,10 +95,11 @@ impl Space {
         self.short
     }
 
-    /// The free space last posted; none before the first post.
+    /// The free space short is judged on: the last posted, less the rows
+    /// handed since that it does not hold; none before the first post.
     #[must_use]
-    pub const fn free(&self) -> Option<u64> {
-        self.free
+    pub fn free(&self) -> Option<u64> {
+        self.free.map(|free| free.saturating_sub(self.pending))
     }
 
     /// The reserve plus the snapshot room: free space below it is short.
@@ -88,12 +108,12 @@ impl Space {
         self.reserve.saturating_add(self.room)
     }
 
-    /// Short again from what is posted: free space below the threshold,
-    /// and exactly at it not short (`journal.15`). Gives whether it
-    /// changed.
+    /// Short again from what is posted and handed: it comes below the
+    /// threshold, exactly at it not short, and goes at the threshold plus
+    /// [`BAND`] (`journal.15`). Gives whether it changed.
     fn reckon(&mut self) -> bool {
-        let threshold = self.threshold();
-        let short = rule!("journal.15", self.free.is_some_and(|free| free < threshold), off = false);
+        let line = if self.short { self.threshold().saturating_add(BAND) } else { self.threshold() };
+        let short = rule!("journal.15", self.free().is_some_and(|free| free < line), off = false);
         let changed = short != self.short;
         self.short = short;
         changed

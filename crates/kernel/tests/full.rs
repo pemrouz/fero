@@ -1,7 +1,6 @@
-//! A full disk (spec/HEAL.md 2.11, step G3's kernel half and G13's full
-//! follower), every row with every rule on. Its rows are in `fulls/`, so
-//! that `full_plants.rs` can run them with one rule switched off; the full
-//! follower's run on healing's worlds (`heals/`).
+//! A full disk (spec/HEAL.md 2.11), every row with every rule on. Its rows
+//! are in `fulls/`, so that `full_plants.rs` can run them with one rule
+//! switched off; the full follower's run on healing's worlds (`heals/`).
 
 extern crate alloc;
 
@@ -38,7 +37,9 @@ fn no_data_write_is_taken_while_short() {
                 && seen.retaken > 0
                 && seen.hands_refused > 0
                 && seen.wholes_refused > 0
-                && seen.batches_refused > 0,
+                && seen.batches_refused > 0
+                && seen.banded > 0
+                && seen.by_rows > 0,
             "seed {seed}: every case reached: {seen:?}"
         );
     }

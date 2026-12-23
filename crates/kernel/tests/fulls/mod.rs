@@ -1,11 +1,12 @@
-//! A full disk's rows (spec/HEAL.md 2.11, "As built in the kernel"; step
-//! G3's kernel half and G13's full follower). A row returns `Err` naming
-//! what it found when the kernel gives something else, so a planted
-//! mistake can be told by the rows it turns red (`tests/full_plants.rs`).
+//! A full disk's rows (spec/HEAL.md 2.11, "As built in the kernel"). A
+//! row returns `Err` naming what it found when the kernel gives something
+//! else, so a planted mistake can be told by the rows it turns red
+//! (`tests/full_plants.rs`).
 //!
-//! - [`rows`]: a thread's [`Space`] alone, and one group that leads,
-//!   judging each kind of write while its flag says space is short and
-//!   once it is freed, within one batch and across batches.
+//! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed and
+//!   band, and one group that leads, judging each kind of write while its
+//!   flag says space is short and once it is freed, within one batch and
+//!   across batches.
 //! - [`follow`]: a full follower on healing's worlds (`heals`): kept out
 //!   of "answers now", gone past `evict.after`, and a full leader.
 //! - [`props`]: plain property checks over drawn runs. A group told short
@@ -59,6 +60,10 @@ pub const CALLS: u64 = 2;
 pub const RESERVE: u64 = 1 << 20;
 pub const ROOM: u64 = 9 << 20;
 pub const THRESHOLD: u64 = RESERVE + ROOM;
+
+/// How far past the threshold free space comes before short goes (HEAL
+/// 2.11: one batch's cap, 1 MiB), written out as [`DISK_FULL`] is.
+pub const BAND: u64 = 1 << 20;
 
 /// A thread's space with the reserve and the room above, nothing posted.
 #[must_use]

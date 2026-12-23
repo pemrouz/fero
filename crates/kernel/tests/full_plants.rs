@@ -72,6 +72,9 @@ use std::panic::catch_unwind;
 /// `evict.after` gone to healing, told once by the table.
 const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "space_below_the_threshold_is_short"),
+    ("journal.15", "space_short_goes_only_past_the_band"),
+    ("journal.15", "space_counts_each_row_handed_between_two_posts"),
+    ("journal.15", "the_rows_taken_between_two_posts_stop_at_the_threshold"),
     ("journal.15", "each_data_write_is_refused_while_short"),
     ("journal.15", "a_write_is_taken_again_once_freed"),
     ("journal.15", "short_and_freed_within_one_batch"),

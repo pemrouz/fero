@@ -325,9 +325,17 @@ fn the_refusal_times() {
     let t = Instant::now();
     let mut changed = 0u64;
     for i in 0..n {
-        changed += u64::from(space.post(black_box(if i % 2 == 0 { 0 } else { 1 << 30 })));
+        changed += u64::from(space.post(black_box(if i % 2 == 0 { 0 } else { 1 << 30 }), 0));
     }
     let took = t.elapsed().as_nanos();
     assert_eq!(changed, n, "each post moves short");
     println!("post             {:>7} ns a post", shown(took * 10 / u128::from(n)));
+    space.post(1 << 40, 0);
+    let t = Instant::now();
+    for _ in 0..n {
+        changed += u64::from(space.spent(black_box(100)));
+    }
+    let took = t.elapsed().as_nanos();
+    assert_eq!(changed, n, "no row handed moves short");
+    println!("spent            {:>7} ns a row", shown(took * 10 / u128::from(n)));
 }

@@ -77,6 +77,11 @@ pub struct Seen {
     pub hands_refused: u64,
     pub wholes_refused: u64,
     pub batches_refused: u64,
+    /// Short held by the band: free space at the threshold or past it,
+    /// by less than the band.
+    pub banded: u64,
+    /// Short come by a batch handed `io`, with no post.
+    pub by_rows: u64,
 }
 
 /// One drawn run of the refusal: the short group, its twin, and the space
@@ -86,8 +91,13 @@ struct Run {
     twin: J,
     space: Space,
     free: Option<u64>,
+    /// The bytes sealed and handed since a post, not yet written.
+    pending: u64,
     reserve: u64,
     room: u64,
+    /// Whether space is short, by the page's words: it comes below the
+    /// threshold and goes at the threshold plus the band.
+    is_short: bool,
     /// Whether a post with room came since the last data write while short.
     freed: bool,
     call: Call,
@@ -114,8 +124,10 @@ impl Run {
             twin,
             space,
             free: None,
+            pending: 0,
             reserve: RESERVE,
             room: ROOM,
+            is_short: false,
             freed: false,
             call,
             next: 100,
@@ -128,12 +140,36 @@ impl Run {
 
     /// Whether space is short, by the page's words.
     fn is_short(&self) -> bool {
-        self.free.is_some_and(|f| f < self.reserve.saturating_add(self.room))
+        self.is_short
+    }
+
+    /// Short judged again: free space as posted less the bytes handed
+    /// since, below the threshold while not short, below the threshold
+    /// plus the band while short.
+    fn judge(&mut self) {
+        let threshold = self.reserve.saturating_add(self.room);
+        let line = if self.is_short { threshold.saturating_add(BAND) } else { threshold };
+        self.is_short = self.free.is_some_and(|f| f.saturating_sub(self.pending) < line);
+    }
+
+    /// The space told of `changed`, read against the page: told if and
+    /// only if short changed, and the group's flag set then.
+    fn told(&mut self, was: bool, changed: bool) -> Result<(), String> {
+        let now = self.is_short();
+        same("the space's short", self.space.short(), now)?;
+        same("told changed", changed, was != now)?;
+        if changed {
+            self.short.short(self.space.short());
+        }
+        if was && !now {
+            self.freed = true;
+        }
+        Ok(())
     }
 
     /// A post, a new reserve or a new room: the group's flag set from the
     /// space when it says short changed.
-    fn space_input(&mut self, d: &mut Draw) -> Result<(), String> {
+    fn space_input(&mut self, d: &mut Draw, seen: &mut Seen) -> Result<(), String> {
         let was = self.is_short();
         let threshold = self.reserve.saturating_add(self.room);
         let changed = match d.below(5) {
@@ -146,23 +182,36 @@ impl Run {
                 self.space.room(self.room)
             }
             _ => {
-                let f = [0, threshold / 2, threshold.saturating_sub(1), threshold, threshold + 1, threshold * 2]
-                    [usize::try_from(d.below(6)).unwrap()];
+                let f = [
+                    0,
+                    threshold / 2,
+                    threshold.saturating_sub(1),
+                    threshold,
+                    threshold + 1,
+                    threshold + BAND - 1,
+                    threshold + BAND,
+                    threshold * 2,
+                ][usize::try_from(d.below(8)).unwrap()];
+                // io wrote none, some or all of the rows handed since.
+                let written = [0, self.pending / 2, self.pending][usize::try_from(d.below(3)).unwrap()];
                 self.free = Some(f);
-                self.space.post(f)
+                self.pending -= written;
+                self.space.post(f, written)
             }
         };
-        let now = self.is_short();
-        self.trail.push(format!("space: free {:?}, threshold {}, short {now}", self.free, self.reserve + self.room));
-        same("the space's short", self.space.short(), now)?;
-        same("told changed", changed, was != now)?;
-        if changed {
-            self.short.short(self.space.short());
+        self.judge();
+        let threshold = self.reserve.saturating_add(self.room);
+        if self.is_short && self.free.is_some_and(|f| f.saturating_sub(self.pending) >= threshold) {
+            seen.banded += 1;
         }
-        if was && !now {
-            self.freed = true;
-        }
-        Ok(())
+        self.trail.push(format!(
+            "space: free {:?}, pending {}, threshold {}, short {}",
+            self.free,
+            self.pending,
+            self.reserve + self.room,
+            self.is_short
+        ));
+        self.told(was, changed)
     }
 
     /// One data write's or one non-data write's verdict, read against the
@@ -278,10 +327,20 @@ impl Run {
         same("the twins' hand-in answers", others, b.into_iter().zip(numbers_b).collect())
     }
 
-    fn through(&mut self) -> Result<(), String> {
+    fn through(&mut self, seen: &mut Seen) -> Result<(), String> {
         let (a, sent_a) = self.short.through();
         let (b, sent_b) = self.twin.through();
         self.trail.push(format!("through: {} and {} bytes", a.len(), b.len()));
+        // The short group's batch is handed `io`: it counts at once.
+        let was = self.is_short();
+        let bytes = u64::try_from(a.len()).unwrap();
+        let changed = self.space.spent(bytes);
+        self.pending += bytes;
+        self.judge();
+        if self.is_short && !was {
+            seen.by_rows += 1;
+        }
+        self.told(was, changed)?;
         same("the twins' sealed batches", a, b)?;
         let (full, others): (Vec<Said>, Vec<Said>) = sent_a.into_iter().partition(|s| s.3 == DISK_FULL);
         same("the twins' answers at the commit", others, sent_b)?;
@@ -303,18 +362,18 @@ pub fn refusal(seed: u64, runs: u32, inputs: u32) -> Result<Seen, String> {
         let mut r = Run::new();
         for _ in 0..inputs {
             let step = match d.below(16) {
-                0..=2 => r.space_input(&mut d),
+                0..=2 => r.space_input(&mut d, &mut seen),
                 3..=8 => r.ask(&mut d, &mut seen),
                 9 => r.batch(&mut d, &mut seen),
                 10 | 11 => r.hand(&mut d, false, &mut seen),
                 12 => r.hand(&mut d, true, &mut seen),
-                _ => r.through(),
+                _ => r.through(&mut seen),
             };
             if let Err(why) = step {
                 return Err(format!("seed {seed} run {k}: {why}\n  {}", r.trail.join("\n  ")));
             }
         }
-        if let Err(why) = r.through() {
+        if let Err(why) = r.through(&mut seen) {
             return Err(format!("seed {seed} run {k}, the last batch: {why}\n  {}", r.trail.join("\n  ")));
         }
         if r.short.end() != r.twin.end() {
