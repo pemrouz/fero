@@ -10,7 +10,7 @@
 #            run where it holds unplanted (CanFinish: the live runs; NestDone:
 #            NoStuck on the nested worlds and the live runs nest-live and
 #            chain-live; safety: any safety property, CanFinish included)
-#   where    the runs it is tried on, in order: worlds (the page's twelve and revive, rechain;
+#   where    the runs it is tried on, in order: worlds (the first 13, rechain;
 #            for kag-c0b and kag-c0r also the owed run's eight new worlds),
 #            resend (rs-crash rs-loss rs-other), live (the four live runs),
 #            nested (the four nested worlds), or run names.  For a need probe,
@@ -39,7 +39,7 @@
 # page names them as a place of a catch (s07), and a call's copy reaches a
 # leader a second time only there.
 #
-# Two readings taken after the run (the page's rows are read so, not edited):
+# Two readings taken after the run Drop the words.:
 # - s07's row is read with O1Def as well as OneRun, for every candidate.
 #   Under rechain a call runs once, so OneRun can never see a stale run's
 #   hand-in, and on the resend runs the K-b forms fail OneRun without the

@@ -20,7 +20,7 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 
 Three names used throughout:
 
-- **The page** is the leader-path model's, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E15, its plants and its record.
+- **The page** is the leader-path model's, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E13, its plants and how its record is judged.
 - **The plain model** is `crates/sim/src/lead_plain.rs`, the simple form the world's monitors compare the kernel with.
 - **Best** is the fastest form probe P4 found, kept in `perf/kernel-vs-best/best`, which the timed pins read against (5.6).
 
@@ -475,7 +475,7 @@ The kernel's batches equal the plain model's byte for byte. Both write a resourc
 
 - Every `Path` call first arms the switch, with the planted rule off or every rule on, since planted and clean worlds run in turn on one thread.
 - A copy under `ka-c0` runs with `stream-numbers.16` off (`CONTROL_OFF`). The switch holds one id, so it refuses a kernel plant by name.
-- It takes the page's s01, s02 and s13 with no switch, since the client and the world carry them, and refuses every other plant by name. So no run passes with a plant it never planted.
+- It takes the page's s01, s02, s13 and s17 with no switch, since the client and the world carry them.
 - After each step it stops the run if the kernel filled a part of `Effects` that this call does not hand on (`reads`, one mask an input).
 - It counts the steps it puts through the door (`door_steps`), which the runner reads (5.3).
 
@@ -633,12 +633,12 @@ Their configurations and scripts are on the leader-path page (its frame of the k
 
 ### 4.4 The page's plants on `kag-c0`
 
-35 of the page's 37 built plants apply to `kag-c0`. 27 sit on a kernel switch (4.1, 4.2), and s01, s02 (`stream-numbers.14`) and s13 (`stream-numbers.15`) are the client's or the world's. Five cannot be planted on the kernel:
+35 of the study's 37 plants apply to `kag-c0`. 27 sit on a kernel switch (4.1, 4.2), and s01, s02 (`stream-numbers.14`) and s13 (`stream-numbers.15`) are the client's or the world's. Five cannot be planted on the kernel:
 
 - M4: the free list, `row-store.7`, is slice 3's. That step brings back the script `remove-add-write` and the two minima that count reuse (`git show 06104b4d:crates/sim/src/lead_script.rs`).
 - M2c and M2t: partial forms of `writer-judging.5`, which need code of their own.
 - s14: the slot leader's counter is the slot sequence, so there is no separate counter to forget.
-- s09: it needs the run stream off, and then the kernel cannot tell an ask made inside a run's own handler, so `judge` would fire for the wrong reason. The plain model's `first_form` stays off for kernel runs.
+- s09: it needs the run stream off, and then the kernel cannot tell an ask made inside a run's own handler, so `judge` would fire for the wrong reason.
 
 So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants that share an id cannot be shown apart.
 
@@ -652,7 +652,7 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 
 ### 4.6 Model names to ledger ids
 
-`PLANTS` names each plant by the ledger id it breaks. The model's `new:call.table` is read under `stream-numbers.8`. s08, s11, s12 and s20 keep `new:` names, since the ledger has no id for them.
+`PLANTS` names each plant by the ledger id it breaks. They are those of the client and the world: s01, s02, s13 and s17.
 
 ## 5. Tests and gates
 
@@ -684,13 +684,13 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 
 **The runner.** `models/leader-path/run.sh` runs the whole record and gives each reading its own folder under `results/`; `lead-cover` refuses shards of another reading or option. The control runs only with `--control`, and `--control` only with it. The world was first a study of its own, with a path that was a model; the kernel has taken that path's place, and it is in git (`git show 06104b4d:crates/sim/src/lead_path.rs`).
 
-**Writes-only.** `--writes-only` turns each call into a whole-row set and server code off. The draws stay, so a seed changes only where it drew a call. It asks, for `kag-c0`: 1,000 seeds of each of the 8 configurations green, the 19 minima that need no call, the 10 scripts with no call, and 4.1's rows at T4's bar. It never stands for the record with calls. Its last whole run is in `results/writes-only-kernel/`: all green, 19 of 19, from before `shape-rule.2` had its row.
+**Writes-only.** `--writes-only` turns each call into a whole-row set and server code off. The draws stay, so a seed changes only where it drew a call. It asks, for `kag-c0`: 1,000 seeds of each of the 8 configurations green, the 19 minima that need no call, the 10 scripts with no call, and 4.1's rows at T4's bar. It never stands for the record with calls. Its last whole run, from before `shape-rule.2` had its row, was all green, 19 of 19.
 
 **With calls.** `sh models/leader-path/run.sh`, judged by the page's six conditions and its frame: 8,000 seeds of each option and 20,000 deep seeds of `kag-c0` green; the 31 minima; the 30 plants of 4.4; T4's bar; the cost behind a call recorded. `order` never breaks after a definite answer for `kag-c0`, and does for the control, or the monitor saw nothing.
 
 **No copy of a call a leader took may be judged a repeat** (V5-52): above 0, that count alone fails the cover. The count of every call ask judged a repeat judges nothing, since the rules ask for some: a client gives a call up at its deadline, its next write passes the hole, and the late copy is told `skipped`.
 
-Read on the cloud box: every seed green, that count 0, 31 of 31 minima, 30 of 30 plants, a cost of 12 behind a call (`results/kernel/`). T4 reads 34 of 34, 32 by a monitor in every part (`world/sweep/tally.txt`).
+Read on the cloud box: every seed green, that count 0, 31 of 31 minima, 30 of 30 plants, a cost of 12 behind a call (`git show 06104b4d:models/leader-path/results/kernel/README.md`). T4 reads 34 of 34, 32 by a monitor in every part (`world/sweep/tally.txt`).
 
 ### 5.4 Gates on every change
 

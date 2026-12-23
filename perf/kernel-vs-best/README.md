@@ -1,6 +1,6 @@
 # The kernel against best
 
-This bench times the kernel ([crates/kernel](../../crates/kernel/README.md)) against **best**, the fastest Rust core the probes found ([probes/p4-perf](../../probes/p4-perf/README.md)), whose code is in [best/](best). Both sides do the same work, in turn, on one box, so a reading is a ratio, and most of the box's speed cancels out. It holds the kernel's timed relative pins, PK1 to PK6 and PK8 (PK7 is a count, in the kernel's tests), and the bar on `wire`'s `equals`. It is a tool, never shipped, outside the workspace. What the kernel pays over best, the rule that keeps a cut and the cuts tried are in [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 5.6.
+This bench times the kernel ([crates/kernel](../../crates/kernel/README.md)) against **best**, the fastest Rust core the probes found ([probe P4](../../probes/p4/README.md), the stacked form), whose code is in [best/](best). Both sides do the same work, in turn, on one box, so a reading is a ratio, and most of the box's speed cancels out. It holds the kernel's timed relative pins, PK1 to PK6 and PK8 (PK7 is a count, in the kernel's tests), and the bar on `wire`'s `equals`. It is a tool, never shipped, outside the workspace. What the kernel pays over best, the rule that keeps a cut and the cuts tried are in [crates/kernel/DESIGN.md](../../crates/kernel/DESIGN.md) 5.6.
 
 | File | What it holds |
 |---|---|

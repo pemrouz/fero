@@ -26,7 +26,7 @@ The line is V5-23 item 1, moved on servers by V5-42. A layer names a job, not a 
 - **On a server, JavaScript holds** app code (methods; validation, schema and write rules) on the main thread, the rest of L2 to L5, and `data`, which reads the rows through one backing and runs the views.
 - **Clients are unchanged:** TypeScript, the browser included, with rows as `data`'s objects.
 
-One rule still guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never makes a JavaScript row, runs a view or runs app code. It judges every write app code made again at the log end, so two writes never both pass one version *(checked only for the version guard, with the commit at once)*. In this form, at a million rows with nothing listening, a leader judged and applied 3.5 million records a second in memory, with 0.02 ms of main-thread time a batch at the 99th percentile, 0.06 with the wake counted *(measured, provisional: probe P4-perf)*. That run had no journal, no Raft and no socket, the commit at once, the checksum off, the asks read ahead on a second core and rows of 38 bytes, so it is no reading of PERF-09, which counts persisted appends. <sub>V5-23.1, V5-42</sub>
+One rule still guards the line: **JavaScript runs once per decision, never once per delivery, and bytes cross in batches.** A crossing with 256 records costs 52 ns a record; one per record costs 3.8 µs *(measured, E-03)*. Rust never makes a JavaScript row, runs a view or runs app code. It judges every write app code made again at the log end, so two writes never both pass one version *(checked only for the version guard, with the commit at once)*. In this form, at a million rows with nothing listening, a leader judged and applied 3.5 million records a second in memory, with 0.02 ms of main-thread time a batch at the 99th percentile, 0.06 with the wake counted *(measured, provisional: probe P4, the stacked form)*. That run had no journal, no Raft and no socket, the commit at once, the checksum off, the asks read ahead on a second core and rows of 38 bytes, so it is no reading of PERF-09, which counts persisted appends. <sub>V5-23.1, V5-42</sub>
 
 ## Server platforms
 
@@ -57,7 +57,7 @@ Slice 0 builds no rule. It proves the Raft port, which carries 71 of the ledger'
 9. **L3.** Rust sends the committed bytes to every link that reads the row.
 10. **Client.** `data` folds it; the write resolves with the row's version.
 
-*(Reasoned from LAYERS 8.1 and V5-42; steps 4, 5 and 8 on the leader were timed in probe P4-perf, with an instant commit.)*
+*(Reasoned from LAYERS 8.1 and V5-42; steps 4, 5 and 8 on the leader were timed in probe P4, with an instant commit.)*
 
 ## Not in the first build
 
