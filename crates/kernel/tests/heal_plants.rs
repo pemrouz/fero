@@ -97,6 +97,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.19", "a_pick_takes_a_listed_machine_before_one_never_listed"),
     ("healing-self.19", "the_step_follows_the_pages_model"),
     ("healing-self.20", "two_groups_keep_no_standby"),
+    ("healing-self.20", "one_group_keeps_no_standby"),
     ("healing-self.20", "the_step_follows_the_pages_model"),
     ("meta-members.2", "a_pick_passes_over_a_retiring_machine"),
     ("meta-members.2", "a_retiring_learner_is_not_promoted"),

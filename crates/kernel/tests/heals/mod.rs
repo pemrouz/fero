@@ -912,10 +912,8 @@ pub fn model(w: &W) -> Got {
         if let Some(&x) = l.iter().find(|&&x| gone(x)) {
             return Got::Remove(x);
         }
-        if w.groups >= 2 {
-            if let Some(&x) = l.iter().find(|&&x| !p.contains(&x)) {
-                return Got::Remove(x);
-            }
+        if let Some(&x) = l.iter().find(|&&x| !p.contains(&x)) {
+            return Got::Remove(x);
         }
         // Three live machines settle both rules, whatever time does.
         if v.len() <= 2 && timed && live < 3 {

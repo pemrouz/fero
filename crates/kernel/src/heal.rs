@@ -825,18 +825,17 @@ impl Heal {
                 *wait = true;
             }
         }
-        // 6. A gone learner goes; then, with two or more groups, one the
-        // placement leaves out. `growth.4`: off, a gone learner stays.
+        // 6. A gone learner goes; then one the placement leaves out.
+        // `growth.4`: off, a gone learner stays.
         if let Some(&x) = l.iter().find(|&&x| self.gone(f, x)) {
             if rule!("growth.4", true, off = false) {
                 return Some(Out::Remove(x));
             }
         }
         if let Some(&x) = l.iter().find(|&&x| !p.contains(&x)) {
-            // `healing-self.20`: a resource of two or more groups keeps no
-            // standby. Off, it keeps one. With one group, `standbys` is
-            // the owner's (HEAL 7.3 item 9): the learner stays.
-            if f.home.groups().nth(1).is_some() && rule!("healing-self.20", true, off = false) {
+            // `healing-self.20`: no resource keeps a standby, of one group
+            // or more (HEAL 2.5 item 6). Off, it keeps one.
+            if rule!("healing-self.20", true, off = false) {
                 return Some(Out::Remove(x));
             }
         }

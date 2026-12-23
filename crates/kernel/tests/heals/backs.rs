@@ -152,15 +152,23 @@ fn an_ask_from_a_machine_not_preferred_is_dropped() -> Result<(), String> {
     same("a step once the table names C", b.step(NOW + 1), Got::Rest)
 }
 
-fn an_ask_from_a_learner_is_dropped() -> Result<(), String> {
-    let w = W {
+/// Four voters and `D` a learner the placement names, which healing
+/// keeps a learner: no standby, and no promotion from four (HEAL 2.5
+/// items 6 and 7).
+fn a_placed_learner() -> W {
+    let (v, p) = ([A, B, C, E], [A, B, C, E, D]);
+    W {
+        voters: v.to_vec(),
         learners: vec![D],
-        record: Some(updated(&[A, B, C], &[D], &[A, B, C], 10)),
-        preferred: Some(D),
-        ask: Some((D, 0)),
+        placement: p.to_vec(),
+        record: Some(updated(&v, &[D], &p, 10)),
         ..healthy()
-    };
-    expect(&w, Got::Rest)
+    }
+}
+
+fn an_ask_from_a_learner_is_dropped() -> Result<(), String> {
+    expect(&a_placed_learner(), Got::Rest)?;
+    expect(&W { preferred: Some(D), ask: Some((D, 0)), ..a_placed_learner() }, Got::Rest)
 }
 
 fn an_ask_from_a_draining_machine_is_dropped() -> Result<(), String> {
@@ -387,14 +395,7 @@ fn a_lead_hint_to_a_stalled_machine_waits() -> Result<(), String> {
 }
 
 fn a_lead_hint_to_a_learner_waits() -> Result<(), String> {
-    let w = W {
-        learners: vec![D],
-        record: Some(updated(&[A, B, C], &[D], &[A, B, C], 10)),
-        preferred: Some(D),
-        lead_hint: Some(D),
-        ..healthy()
-    };
-    expect(&w, Got::Wait)
+    expect(&W { preferred: Some(D), lead_hint: Some(D), ..a_placed_learner() }, Got::Wait)
 }
 
 fn a_later_lead_hint_replaces_the_first() -> Result<(), String> {
