@@ -31,7 +31,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `lapse.rs` | a session's lapse, carried across the threads |
 | `wake.rs` | the main thread's one wake until a take |
 | **A server** | |
-| `server.rs` | one server's threads, started and stopped; the stand-in main thread's turn |
+| `server.rs`, `server/standin.rs` | one server's threads, started and stopped; the stand-in main thread |
 | `line.rs`, `room.rs` | the addon's safe half: the settings, each line call read; the buffer a call fills |
 | **Tests' tools** | |
 | `load.rs`, `load/watch.rs` | a client of one session; subscribers that count deliveries |
