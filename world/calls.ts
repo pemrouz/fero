@@ -37,14 +37,10 @@ import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { install, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
-import { CALLED, type SeedTrace, type ServerTrace, calledOf, events, layout } from './tape.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { OWN, methodTable } from './server-app.ts'
 
-/** The tape's kinds the walk reads (SHAPES 11.10). */
-const TICK = 3, HAND_IN = 8, TAKE = 11, OPEN = 14, DIGEST = 17
-/** The line calls' kinds: one record each in the line view. */
-const LINE_KINDS: ReadonlySet<number> = new Set([HAND_IN, TAKE, 12, 13, OPEN, 15, 19, 22])
 /** Call 1's verb for a run's hand-in. */
 const HAND = 0
 /** A run stream's id in a call's own client: the recorded one is set in its place before a compare. */
@@ -96,44 +92,6 @@ const macrotask = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
 const same = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length && a.every((x, k) => x === b[k])
 const sameId = (a: Uint8Array, b: Uint8Array): boolean => same(a, b)
 const groupKey = (g: Group): string => `${Array.from(g.id, (b) => b.toString(16).padStart(2, '0')).join('')}:${g.group}`
-
-/** One record of the line view: the call's kind, its input's number, what it gave, and a take's bytes. */
-interface LineRec { kind: number, input: number, line: number, bytes: Uint8Array | null }
-
-const readView = (view: Uint8Array): LineRec[] => {
-  const out: LineRec[] = []
-  const dv = new DataView(view.buffer, view.byteOffset, view.byteLength)
-  for (let at = 0; at < view.length;) {
-    const kind = view[at] as number
-    const input = dv.getUint32(at + 1, true)
-    const line = Number(dv.getBigUint64(at + 5, true))
-    at += 13
-    let bytes: Uint8Array | null = null
-    if (kind === TAKE || kind === 13) {
-      bytes = view.subarray(at, at + line)
-      at += line
-    }
-    out.push({ kind, input, line, bytes })
-  }
-  return out
-}
-
-/** One call 1 entry: its verb, flags and body, and its message's bytes (an own ask's, as the tape holds it). */
-interface Entry { link: number, verb: number, flags: number, body: Uint8Array, message: Uint8Array }
-
-const readEntries = (buf: Uint8Array): Entry[] => {
-  const r = new Reader(buf)
-  const out: Entry[] = []
-  while (!r.done()) {
-    const link = r.u32()
-    const at = r.at
-    const verb = r.u8()
-    const flags = r.u8()
-    const body = r.take(r.u32())
-    out.push({ link, verb, flags, body, message: buf.subarray(at, r.at) })
-  }
-  return out
-}
 
 /** A hand-in's call: its link and ask number (SHAPES 10.2 field 2, after the group's 18 bytes). */
 const handCall = (body: Uint8Array): { link: number, ask: number } => {
@@ -266,11 +224,11 @@ type Phase = 'idle' | 'start' | 'turn' | 'after'
  */
 const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number, body: Uint8Array, call: boolean }[] =>
   events(tapes[0] ?? new Uint8Array(0)).map(({ kind, body }) => {
-    if (threads === 'one') return { kind, body, call: LINE_KINDS.has(kind) }
-    if (kind !== CALLED) return { kind, body, call: false }
+    if (threads === 'one') return { kind, body, call: CALL_KINDS.has(kind) }
+    if (kind !== TAPE.called) return { kind, body, call: false }
     const c = calledOf(body)
     if (c === null) throw new Error(`a record of ${body.length} bytes that holds no line call`)
-    return { ...c, call: LINE_KINDS.has(c.kind) }
+    return { ...c, call: CALL_KINDS.has(c.kind) }
   })
 
 /**
@@ -281,13 +239,13 @@ const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number,
 const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array): Promise<CallsResult> => {
   const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], journal }))
   if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
-  const recs = readView(views.lines)
+  const recs = [...lineView(views.lines)]
   const evs = walked(tapes, run.threads)
   // The life's client's resend span: its writes' time left (pick: field 9 holds it).
   let span: number | null = null
   for (const [e, ev] of evs.entries()) {
-    if (!ev.call || ev.kind !== HAND_IN) continue
-    for (const x of readEntries(ev.body)) {
+    if (!ev.call || ev.kind !== TAPE.handIn) continue
+    for (const x of entriesOf(ev.body)) {
       if (x.verb !== ASK) continue
       const a = readAsk(x.flags, x.body)
       if (a.kind !== 'write') continue
@@ -459,7 +417,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
 
   /** A step's end: each run's entries against the recorded ones, then each call's client ticked and drained. */
   const finish = (hand: Uint8Array | null): void => {
-    const entries = hand === null ? [] : readEntries(hand)
+    const entries = hand === null ? [] : [...entriesOf(hand)]
     const recAsks: LifeAsk[] = []
     for (const x of entries) {
       if (x.verb === ASK) {
@@ -544,8 +502,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
 
   let k = 0, input = 0
   for (const [e, ev] of evs.entries()) {
-    if (ev.kind !== DIGEST) input++
-    if (ev.kind === TICK) {
+    if (ev.kind !== TAPE.digest) input++
+    if (ev.kind === TAPE.tick) {
       lastTick = Number(new DataView(ev.body.buffer, ev.body.byteOffset + 8, 8).getBigUint64(0, true))
       continue
     }
@@ -555,8 +513,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     // The step before, when it handed nothing in, ends at its last call: a turn begins, or this
     // call is made at a later tick. A step's calls are all made at one tick, and a step with no
     // take, whose client was due, has a hand-in alone.
-    const turns = ev.kind === TAKE && st.phase !== 'turn'
-    if (st.phase !== 'idle' && (turns || (ev.kind !== TAKE && now !== lastTick))) {
+    const turns = ev.kind === TAPE.take && st.phase !== 'turn'
+    if (st.phase !== 'idle' && (turns || (ev.kind !== TAPE.take && now !== lastTick))) {
       at = last
       await macrotask()
       finish(null)
@@ -564,7 +522,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     }
     if (turns) await begin('turn')
     at = last = { input, event: e }
-    if (ev.kind === TAKE) {
+    if (ev.kind === TAPE.take) {
       // A take that ends without kind 13 left nothing behind (SHAPES 10.3): the turn's takes are
       // over, as at a take that gave nothing.
       let more = false
@@ -582,15 +540,15 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
       continue
     }
     if (st.phase === 'idle') await begin('start')
-    if (ev.kind === HAND_IN) {
+    if (ev.kind === TAPE.handIn) {
       // App code's calls after the takes may have queued reactions: they run before `finish()`.
       await macrotask()
       finish(ev.body)
       st.phase = 'idle'
       continue
     }
-    if (ev.kind === OPEN) {
-      const c = readCall(OPEN, ev.body)
+    if (ev.kind === TAPE.open) {
+      const c = readCall(TAPE.open, ev.body)
       if (c['kind'] === 'open') {
         const name = c['name'] as string
         byNumber.set(rec.line, { name, id: null, layout: [] })

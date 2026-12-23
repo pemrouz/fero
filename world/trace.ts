@@ -27,11 +27,9 @@ import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
-import { type SeedTrace, events, layout, readTrace, replayed } from './tape.ts'
+import { type SeedTrace, TAPE, entriesOf, events, layout, lineView, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
-/** The tape's kinds the viewer reads (SHAPES 11.10). */
-const FRAME = 1, TICK = 3, HAND_IN = 8, LINK_UP = 9, LINK_DOWN = 10, TAKE = 11, DIGEST = 17, HAND = 23, PART = 25
 /** The inputs between two digests of a real tape (`io::server::DIGEST_EVERY`). */
 const DIGEST_EVERY = 1024n
 /** A take's items (SHAPES 10.3): committed batches, answers. */
@@ -346,7 +344,7 @@ export class Trace {
   /** One thread's tape: its links, arrivals, subs, own asks and hand-offs taken. */
   #life(of: LifeOf, k: number, evs: ReturnType<typeof events>, raw: Arrival[]): void {
     const { s, l } = of
-    const first = evs.find((ev) => ev.kind === TICK)
+    const first = evs.find((ev) => ev.kind === TAPE.tick)
     let t = first === undefined ? 0 : this.#tick(first.body)
     const inputs: Input[] = []
     this.#inputs.set(`${s}/${l}/${k}`, inputs)
@@ -354,23 +352,23 @@ export class Trace {
     const ticks: At[] = []
     of.ticks.set(k, ticks)
     for (const [e, ev] of evs.entries()) {
-      if (ev.kind === DIGEST) continue
-      if (ev.kind === TICK) t = this.#tick(ev.body)
-      inputs.push({ e, t, u: ev.kind === TICK || !this.real ? t : Infinity })
-      if (ev.kind === TICK) ticks.push({ s, l, k, n: inputs.length, e, t })
-      if (ev.kind !== LINK_UP && ev.kind !== LINK_DOWN && ev.kind !== FRAME && ev.kind !== PART && ev.kind !== HAND_IN && ev.kind !== HAND) continue
+      if (ev.kind === TAPE.digest) continue
+      if (ev.kind === TAPE.tick) t = this.#tick(ev.body)
+      inputs.push({ e, t, u: ev.kind === TAPE.tick || !this.real ? t : Infinity })
+      if (ev.kind === TAPE.tick) ticks.push({ s, l, k, n: inputs.length, e, t })
+      if (ev.kind !== TAPE.linkUp && ev.kind !== TAPE.linkDown && ev.kind !== TAPE.frame && ev.kind !== TAPE.part && ev.kind !== TAPE.handIn && ev.kind !== TAPE.hand) continue
       const at: At = { s, l, k, n: inputs.length, e, t }
       const r = new Reader(ev.body)
       try {
-        if (ev.kind === LINK_UP) {
+        if (ev.kind === TAPE.linkUp) {
           const link = r.u32()
           const h = readHello(ev.body.subarray(4))
           roles.set(link, h.role)
           this.roles.set(`${s}/${l}/${link}`, h.role)
           if (h.role === 'member') this.members.set(`${s}/${l}/${link}`, hex(h.member))
-        } else if (ev.kind === LINK_DOWN) of.downs.add(`${k}/${r.u32()}`)
-        else if (ev.kind === FRAME || ev.kind === PART) {
-          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === PART)
+        } else if (ev.kind === TAPE.linkDown) of.downs.add(`${k}/${r.u32()}`)
+        else if (ev.kind === TAPE.frame || ev.kind === TAPE.part) {
+          const { link, frame, pointed, list } = frameEvent(ev.body, ev.kind === TAPE.part)
           const via = roles.get(link) === 'client' ? 'client' : 'member'
           const asks: { place: number, a: Ask, mine: boolean }[] = []
           for (const m of messagesOf(frame, pointed, list)) {
@@ -388,14 +386,8 @@ export class Trace {
             }
           }
           if (list !== null && asks.length > 0) partOf(of, k, link, frame, asks, list)
-        } else if (ev.kind === HAND_IN) {
-          while (!r.done()) {
-            const link = r.u32()
-            const verb = r.u8()
-            const flags = r.u8()
-            const body = r.take(r.u32())
-            if (verb === ASK) this.#ask(at, link + LOCAL, 'hand-in', readAsk(flags, body), raw)
-          }
+        } else if (ev.kind === TAPE.handIn) {
+          for (const x of entriesOf(ev.body)) if (x.verb === ASK) this.#ask(at, x.link + LOCAL, 'hand-in', readAsk(x.flags, x.body), raw)
         } else {
           of.took.push({ at, body: ev.body })
           // A group's open (form 10, 1) names the thread its group is on; a close (2) its resource's number.
@@ -611,17 +603,10 @@ export class Trace {
   }
 
   #lines(s: number, l: number, v: Uint8Array): void {
-    const dv = new DataView(v.buffer, v.byteOffset, v.byteLength)
-    for (let i = 0; i < v.length;) {
-      const kind = v[i] as number
-      const at = this.at(s, l, 0, dv.getUint32(i + 1, true))
-      const line = Number(dv.getBigUint64(i + 5, true))
-      i += 13
-      if (kind !== TAKE && kind !== 13) continue
-      const body = v.subarray(i, i + line)
-      i += line
-      if (kind !== TAKE) continue
-      const r = new Reader(body)
+    for (const { kind, input, bytes } of lineView(v)) {
+      if (kind !== TAPE.take || bytes === null) continue
+      const at = this.at(s, l, 0, input)
+      const r = new Reader(bytes)
       while (!r.done()) {
         const item = r.u8()
         const b = new Reader(r.take(r.u32()))
@@ -995,18 +980,18 @@ const senders = (of: LifeOf, body: Uint8Array): readonly number[] => {
  */
 const cutEnds = (threads: readonly { readonly k: number, readonly evs: ReturnType<typeof events> }[]): Set<number> => {
   const steps = (body: Uint8Array): bigint => new DataView(body.buffer, body.byteOffset, 8).getBigUint64(0, true)
-  const cut = threads.filter((t) => t.evs.at(-1)?.kind !== DIGEST)
+  const cut = threads.filter((t) => t.evs.at(-1)?.kind !== TAPE.digest)
   if (cut.length === 0) return new Set()
-  const digests = threads.map((t) => t.evs.filter((ev) => ev.kind === DIGEST).map((ev) => steps(ev.body)))
+  const digests = threads.map((t) => t.evs.filter((ev) => ev.kind === TAPE.digest).map((ev) => steps(ev.body)))
   const every = digests.find((d) => d.length > 1)?.[0] ?? DIGEST_EVERY
-  const spaced = threads.filter((t, i) => t.evs.at(-1)?.kind === DIGEST && (digests[i]?.at(-1) as bigint) % every === 0n)
+  const spaced = threads.filter((t, i) => t.evs.at(-1)?.kind === TAPE.digest && (digests[i]?.at(-1) as bigint) % every === 0n)
   return new Set([...cut, ...spaced].map((t) => t.k))
 }
 /** A Tick's wall clock in milliseconds (SHAPES 10.4: the steady clock's nanoseconds, then this). */
 const tickMs = (body: Uint8Array): number => Number(new DataView(body.buffer, body.byteOffset + 8, 8).getBigUint64(0, true))
 /** A tape's first Tick's wall clock in milliseconds; none, Infinity. */
 const firstTick = (evs: ReturnType<typeof events>): number => {
-  const t = evs.find((ev) => ev.kind === TICK)
+  const t = evs.find((ev) => ev.kind === TAPE.tick)
   return t === undefined ? Infinity : tickMs(t.body)
 }
 const answered = (at: At, link: number, a: Answer): Answered => ({ ...at, link, ask: a.ask, code: a.code, version: a.version })

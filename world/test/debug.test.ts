@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
-import { type SeedTrace, events, writeTrace } from '../tape.ts'
+import { type SeedTrace, TAPE, events, writeTrace } from '../tape.ts'
 import { follow } from '../follow.ts'
 import { type Trace, ZERO, whereOf } from '../trace.ts'
 import { check, checkTrace, isDone, sealLost } from '../view.ts'
@@ -23,8 +23,6 @@ import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../was
 const module = loadModule(modulePath())
 /** TEST-08's seeds, taken before any run (spec/DEBUGGER.md 8). */
 const SEEDS = [1, 2, 3]
-/** A digest's tape kind (SHAPES 11.10). */
-const DIGEST = 17
 
 const scratch = (t: { after: (f: () => void) => void }): string => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-test-'))
@@ -154,7 +152,7 @@ const cutTrace = (trace: SeedTrace, tr: Trace): { cut: SeedTrace, s: number, l: 
   const evs = events(tape)
   let inputs = 0, end = -1
   for (const ev of evs) {
-    if (ev.kind === DIGEST) {
+    if (ev.kind === TAPE.digest) {
       if (inputs < tenth) end = ev.bytes.byteOffset - tape.byteOffset + ev.bytes.length
       continue
     }
@@ -296,7 +294,7 @@ for (const threads of THREADS) test(`replay: each life of seed 1 the same; a dig
   bad.history = trace.history
   const tapes = (trace[0] as SeedTrace[number]).tapes[0] as Uint8Array[]
   const tape = tapes.at(-1) as Uint8Array
-  const last = events(tape).filter((ev) => ev.kind === DIGEST).pop()
+  const last = events(tape).filter((ev) => ev.kind === TAPE.digest).pop()
   assert.ok(last !== undefined)
   const copy = tape.slice()
   const at = last.bytes.byteOffset - tape.byteOffset + last.bytes.length - 1

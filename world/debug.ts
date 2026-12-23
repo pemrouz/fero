@@ -31,12 +31,10 @@ import { codeName } from '../client/src/codec/code.ts'
 import { type Path, follow } from './follow.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
-import { type SeedTrace, events, layout, readTrace, replayed } from './tape.ts'
+import { type SeedTrace, TAPE, events, layout, readTrace, replayed } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
 import { type CallOne, replayAlone } from './calls.ts'
 
-/** A digest's tape kind (SHAPES 11.10): not an input. */
-const DIGEST = 17
 /** A record's epoch: 0 in slice 1 (`row-version.1`), as the viewer sets it. */
 const EPOCH = 0
 
@@ -435,7 +433,7 @@ export const noteOf = (h: Step): string => (h.cause !== undefined && h.t !== nul
 
 /** A life's inputs, and how many kernel threads took them when it is more than one. */
 const inputsOf = (tapes: readonly Uint8Array[]): string => {
-  const n = tapes.reduce((sum, tape) => sum + events(tape).filter((ev) => ev.kind !== DIGEST).length, 0)
+  const n = tapes.reduce((sum, tape) => sum + events(tape).filter((ev) => ev.kind !== TAPE.digest).length, 0)
   return `${n} inputs${tapes.length === 1 ? '' : ` on ${tapes.length} threads`}`
 }
 

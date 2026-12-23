@@ -30,7 +30,7 @@
 //      left items behind (10.3)
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
-// `readEntries` reads call 1's entries the same way: own asks, and runs' hand-ins
+// `readHandIn` reads call 1's entries the same way: own asks, and runs' hand-ins
 // (SHAPES 10.2), so the `turn` monitor knows each write a run handed in.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
@@ -245,7 +245,7 @@ export interface HandEntry { link: number, ask: number, numbers: number[] }
  * SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and value, then
  * the changes, each numbered above the one before, and nothing after.
  */
-export const readEntries = (buf: Uint8Array): { own: number, hands: HandEntry[] } => {
+export const readHandIn = (buf: Uint8Array): { own: number, hands: HandEntry[] } => {
   const r = new Reader(buf)
   let own = 0
   const hands: HandEntry[] = []

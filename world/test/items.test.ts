@@ -12,7 +12,7 @@ import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readEntries, readItems } from '../items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, readHandIn, readItems } from '../items.ts'
 import { putChange, putHandIn } from '../../server/hand.ts'
 
 const ID = Uint8Array.from({ length: 16 }, (_, k) => k + 1)
@@ -166,10 +166,10 @@ test('call 1\'s entries: own asks and runs\' hand-ins, each read strictly (S7a)'
     return w.copy()
   }
   const entry = (verb: number, flags: number, b: Uint8Array): Uint8Array => body((w) => { w.u32(0); w.u8(verb); w.u8(flags); w.u32(b.length); w.raw(b) })
-  assert.deepEqual(readEntries(entry(0, 0, hand([1, 4]))), { own: 0, hands: [{ link: 9, ask: 3, numbers: [1, 4] }] })
-  assert.throws(() => readEntries(entry(0, 0, hand([2, 2]))), /numbered 2/)
-  assert.throws(() => readEntries(entry(0, 0, hand([1], [0]))), /bytes after/)
-  assert.throws(() => readEntries(entry(0, 1, hand([1]))), /verb 0, flags 1/)
+  assert.deepEqual(readHandIn(entry(0, 0, hand([1, 4]))), { own: 0, hands: [{ link: 9, ask: 3, numbers: [1, 4] }] })
+  assert.throws(() => readHandIn(entry(0, 0, hand([2, 2]))), /numbered 2/)
+  assert.throws(() => readHandIn(entry(0, 0, hand([1], [0]))), /bytes after/)
+  assert.throws(() => readHandIn(entry(0, 1, hand([1]))), /verb 0, flags 1/)
 })
 
 test('an empty take reads as no item, and only the first n bytes are read', () => {

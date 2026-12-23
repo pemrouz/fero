@@ -20,7 +20,7 @@ import { ASK } from '../client/src/codec/frame.ts'
 import { frameEvent, messagesOf } from './frames.ts'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { CALLED, CALL_KINDS, type SeedTrace, type ServerTrace, calledOf, events, segments } from './tape.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
 import { DEFAULT_THREADS, ROOT, THREADS, type Threads, loadModule, modulePath } from './wasm.ts'
 
@@ -52,8 +52,6 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** The frame events' kinds (SHAPES 10.4): a frame taken whole, and one taken in part. */
-const FRAME = 1, PART = 25
 /** Which of its kind's three a frame event counts as: it holds an `ASK`, else it is in its pointer form, else the rest. */
 const frameSort = (body: Uint8Array, part: boolean): 'ask' | 'pointed' | 'other' => {
   const { frame, pointed, list } = frameEvent(body, part)
@@ -77,9 +75,9 @@ export const countServer = (t: ServerTrace): ServerCount => {
   for (const tp of t.tapes.flat()) {
     tape += tp.length
     for (const e of events(tp)) {
-      if (e.kind === 17) digests++
+      if (e.kind === TAPE.digest) digests++
       else inputs++
-      add(kinds, e.kind === FRAME || e.kind === PART ? `${e.kind} ${frameSort(e.body, e.kind === PART)}` : String(e.kind), e.bytes.length)
+      add(kinds, e.kind === TAPE.frame || e.kind === TAPE.part ? `${e.kind} ${frameSort(e.body, e.kind === TAPE.part)}` : String(e.kind), e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
@@ -163,17 +161,17 @@ export const phase = (t: ServerTrace, from: number, to: number): Phase => {
   let c = 0
   for (let i = 0; i < evs.length; i++) {
     const e = evs[i] as (typeof evs)[number]
-    if (more.length === 0 ? !CALL_KINDS.has(e.kind) : e.kind !== CALLED) continue
+    if (more.length === 0 ? !CALL_KINDS.has(e.kind) : e.kind !== TAPE.called) continue
     const call = more.length === 0 ? e : calledOf(e.body)
     if (call === null) throw new Error(`pins: event ${i} holds no line call`)
     if (c >= from && c < to) {
       const d = evs[i + 1]
-      if (d === undefined || d.kind !== 17) throw new Error(`pins: call ${c} has no digest after it`)
+      if (d === undefined || d.kind !== TAPE.digest) throw new Error(`pins: call ${c} has no digest after it`)
       p.calls++
       p.events += 2
       p.bytes += e.bytes.length + d.bytes.length
       add(p.byKind, String(call.kind), e.bytes.length)
-      if (call.kind === 13) p.asked += Number(readCall(13, call.body)['room'])
+      if (call.kind === TAPE.read) p.asked += Number(readCall(TAPE.read, call.body)['room'])
     }
     c++
   }

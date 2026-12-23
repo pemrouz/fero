@@ -16,7 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Runner } from '../runner.ts'
-import { HEADER, type SeedTrace, events, writeTrace } from '../tape.ts'
+import { HEADER, type SeedTrace, TAPE, events, writeTrace } from '../tape.ts'
 import { type Hop, type Path, follow, hops, page, text } from '../follow.ts'
 import { messagesOf } from '../frames.ts'
 import { type At, type Source, Trace, readReal, whereOf, worldSource } from '../trace.ts'
@@ -333,7 +333,7 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
     })))),
   })
   const red = (tr: Trace, want: RegExp, name: string): void => assert.match(checkTrace(tr).red ?? 'green', want, name)
-  const PART = 25, HAND = 23
+  const { part: PART, hand: HAND } = TAPE
   // A frame with asks that two threads took in part, and one thread's part of it: the event there.
   let part: { s: number, l: number, k: number, e: number } | null = null
   for (const [s, st] of trace.entries()) for (const [i, tapes] of st.tapes.entries()) for (const [k, tape] of tapes.entries()) {
@@ -388,7 +388,7 @@ for (const threads of ['group', 'shared4'] as const) test(`what a life's threads
 })
 
 test('a lapse\'s hand-offs go to every thread but the sender where groups of several resources share the threads, and to neither of `#sessions`\' two under group', async (t) => {
-  const HAND = 23
+  const HAND = TAPE.hand
   for (const threads of ['shared2', 'group'] as const) {
     const r = runner(t, threads)
     const sim = new Sim(module)
@@ -490,7 +490,9 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
     r.close()
   }
   const src = worldSource(sim, 'base-2', trace)
-  const FRAME = 1, LINK_DOWN = 10, PART = 25, HAND = 23, DIGEST = 17
+  const { frame: FRAME, part: PART, hand: HAND, digest: DIGEST } = TAPE
+  /** A link's down (SHAPES 11.10), its own number here: the viewer reads it by `TAPE`'s. */
+  const LINK_DOWN = 10
   type Events = ReturnType<typeof events>
   const lives = src.servers.map((ls) => ls.map((x) => ({ x, views: x.views(), evs: x.threads.map((th) => events(th.tape)) })))
   const headOf = (tape: Uint8Array, evs: Events): Uint8Array => tape.subarray(0, (evs[0] as Events[number]).bytes.byteOffset - tape.byteOffset)

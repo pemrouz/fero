@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from '../options.ts'
 import { Red, Runner } from '../runner.ts'
-import { type SeedTrace, CALLED, CALL_KINDS, HEADER, calledOf, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
+import { type SeedTrace, CALL_KINDS, HEADER, TAPE, calledOf, events, firstDifference, readTrace, segments, tapeCalls, writeTrace } from '../tape.ts'
 import { ROOT, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 
 const wasm = modulePath()
@@ -98,7 +98,7 @@ test('each setting lays a life\'s groups on as many kernel threads as its name s
       const lives = (r.tapes.trace as SeedTrace).flatMap((s) => s.tapes)
       assert.ok(lives.length >= 3 && lives.every((l) => l.length === want[threads]), `${threads}: ${lives.map((l) => l.length).join(' ')}`)
       // The groups each thread opened (tape kind 23, form 10): a group a thread, or four on as many as share.
-      const opened = (lives[0] as Uint8Array[]).map((t) => events(t).filter((e) => e.kind === 23 && e.body[0] === 10).length)
+      const opened = (lives[0] as Uint8Array[]).map((t) => events(t).filter((e) => e.kind === TAPE.hand && e.body[0] === 10).length)
       const held: Record<Threads, number[]> = { one: [0], group: [0, 1, 1, 1, 1], shared2: [0, 2, 2], shared3: [0, 1, 1, 2], shared4: [0, 1, 1, 1, 1] }
       assert.deepEqual([opened[0], ...opened.slice(1).sort()], held[threads], threads)
     } finally {
@@ -121,7 +121,7 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       // The life's first call: its own event under `one`; under `group` the front's record of it (kind 24, call 8).
       const [life = [], ...later] = tapes
       const [tape = new Uint8Array(0), ...others] = life
-      const first = events(tape).find((e) => (threads === 'one' ? e.kind === 14 : e.kind === CALLED && e.body[0] === 8)) as ReturnType<typeof events>[number]
+      const first = events(tape).find((e) => (threads === 'one' ? e.kind === TAPE.open : e.kind === TAPE.called && e.body[0] === 8)) as ReturnType<typeof events>[number]
       const at = first.bytes.byteOffset - tape.byteOffset
       const put = (front: Uint8Array): Uint8Array[][] => [[front, ...others], ...later]
       const cut = (from: number, to: number, into: Uint8Array = new Uint8Array(0)): Uint8Array[][] =>
@@ -135,7 +135,7 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       // A call the runner never made, at the tape's end; and a call made the tape lacks.
       const more = Uint8Array.from([...tape, ...first.bytes])
       assert.match(check(put(more)), /: event \d+, a call of kind 14, after the \d+ calls made$/)
-      const lacking = calls.map((l, k) => (k === 0 ? [...l, { kind: 11, body: new Uint8Array([1]) }] : l))
+      const lacking = calls.map((l, k) => (k === 0 ? [...l, { kind: TAPE.take, body: new Uint8Array([1]) }] : l))
       assert.match(check(tapes, lacking), /calls made and \d+ on the tape: call \d+, of kind 11, is not there$/)
       if (threads === 'one') continue
       // A record on another thread's tape: the front alone records the line.
@@ -146,7 +146,7 @@ test('tape-calls holds the calls made to the tape: one missing, one other or one
       none[first.bytes.length - first.body.length] = 10
       assert.match(check(cut(at, at + first.bytes.length, none)), /that holds no line call$/)
       // A gather taken off a thread's tape, and one more on it than the takes name.
-      const gather = events(one).find((e) => e.kind === 23 && e.body[0] === 12) as ReturnType<typeof events>[number]
+      const gather = events(one).find((e) => e.kind === TAPE.hand && e.body[0] === 12) as ReturnType<typeof events>[number]
       const from = gather.bytes.byteOffset - one.byteOffset
       const without = Uint8Array.from([...one.subarray(0, from), ...one.subarray(from + gather.bytes.length)])
       assert.match(check([[tape, without, ...rest], ...later]), /life 1: thread 1: 1 takes name a gather it has not$/)

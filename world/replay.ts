@@ -27,7 +27,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { type SeedTrace, type ServerTrace, events, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
+import { type SeedTrace, type ServerTrace, TAPE, events, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
 import { type ConfigName, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
 import { type CallsResult, heldOf, replayAlone } from './calls.ts'
 
@@ -35,8 +35,6 @@ import { type CallsResult, heldOf, replayAlone } from './calls.ts'
 export const SEEDS = path.join(ROOT, 'world', 'seeds')
 /** The fault seed: its configuration, its seed and the server whose disk goes bad. */
 export const FAULT = { config: 'base', seed: 1, server: 1 } as const
-/** A digest's tape kind, and a boot piece's (SHAPES 11.10): a restore's batches come in boot pieces (spec/SHELL.md 5.1). */
-const DIGEST = 17, BOOT = 6
 
 /** One trace's replay line: each server's result, in server order. */
 export const replayTrace = (module: WasmModule, trace: SeedTrace): string => {
@@ -143,12 +141,12 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
   const tapes = (trace[f.s] as ServerTrace).tapes
   // The kernel thread whose step faulted: its tape alone ends in an event with no digest after it.
   const ends = (tapes[tapes.length - 1] as Uint8Array[]).map((tape) => events(tape))
-  const cut = ends.flatMap((e, t) => (e[e.length - 1]?.kind === DIGEST ? [] : [t]))
+  const cut = ends.flatMap((e, t) => (e[e.length - 1]?.kind === TAPE.digest ? [] : [t]))
   const thread = cut[0] ?? 0
   const ev = ends[thread] ?? []
   const kind = ev[ev.length - 1]?.kind ?? 0
-  if (cut.length !== 1 || kind !== BOOT) return out(`server ${f.s}'s last life has not one tape that ends in a boot piece with no digest after it`)
-  const inputs = ev.filter((e) => e.kind !== DIGEST).length
+  if (cut.length !== 1 || kind !== TAPE.boot) return out(`server ${f.s}'s last life has not one tape that ends in a boot piece with no digest after it`)
+  const inputs = ev.filter((e) => e.kind !== TAPE.digest).length
   const want = faultText({ life: tapes.length, thread, input: inputs, event: ev.length - 1, kind }, text)
   if (f.text !== want) return out(`server ${f.s}'s replay is not the fault at its last input: ${f.text} / want ${want}`)
   return out(null)
@@ -157,7 +155,7 @@ export const faultSeed = async (module: WasmModule, off: string | null, at: Faul
 /** RP9's swap: a tape with its inputs `k` and `k + 1` swapped, its digests where they were. */
 export const swapped = (tape: Uint8Array, k: number): Uint8Array => {
   const ev = events(tape)
-  const inputs = ev.filter((e) => e.kind !== DIGEST)
+  const inputs = ev.filter((e) => e.kind !== TAPE.digest)
   const a = inputs[k], b = inputs[k + 1]
   if (a === undefined || b === undefined) throw new Error(`no inputs ${k} and ${k + 1} to swap`)
   const parts = [tape.subarray(0, HEADER), ...ev.map((e) => (e === a ? b.bytes : e === b ? a.bytes : e.bytes))]
@@ -191,7 +189,7 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
       if (trace === null || run === undefined) throw new Error('a green seed left no trace')
       for (const [s, t] of trace.entries()) {
         for (const [l, life, k, tape] of t.tapes.flatMap((life, l) => life.map((tape, k) => [l, life, k, tape] as const))) {
-          const n = events(tape).filter((e) => e.kind !== DIGEST).length
+          const n = events(tape).filter((e) => e.kind !== TAPE.digest).length
           if (tapes === 100 || n < 2) continue
           tapes++
           const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], journal: t.journal }

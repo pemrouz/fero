@@ -22,7 +22,7 @@ import { type Draws, type Feed, type Tables, CallReplay, worldTables } from './c
 import { type Reach, Derivation, DeriveRed, GROUPS, livesOf } from './derive.ts'
 import type { Endpoint } from './endpoint.ts'
 import { History } from './history.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readEntries, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, LEADERSHIP, MORE, NOTICES, OPENED, hex, readHandIn, readItems } from './items.ts'
 import { type LapseCounts, type LeaseCounts, LapseRed, checkLapse, checkLease } from './lapse.ts'
 import { KIND, lineOver } from './line.ts'
 import { Fold, LogFault, readLog } from './log.ts'
@@ -225,9 +225,9 @@ export class Runner {
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
       // Each write a run hands in waits for its kind 9; only `methods` runs a call.
       const s = this.#servers[st.at] as Server
-      let hands: ReturnType<typeof readEntries>['hands']
+      let hands: ReturnType<typeof readHandIn>['hands']
       try {
-        hands = readEntries(input).hands
+        hands = readHandIn(input).hands
       } catch (e) {
         return red(`turn: server ${st.at}'s call 1 does not read: ${textOf(e)}`)
       }

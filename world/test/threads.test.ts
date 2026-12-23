@@ -8,7 +8,7 @@
 // these, and which is its draws', so each is made here and each planted fault is red by its words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { HEADER } from '../tape.ts'
+import { HEADER, TAPE } from '../tape.ts'
 import { follow } from '../follow.ts'
 import { type LifeIn, Trace } from '../trace.ts'
 import { checkTrace } from '../view.ts'
@@ -23,7 +23,7 @@ import { Writer } from '../../client/src/codec/num.ts'
 import { type Body, type LogRecord } from '../../client/src/codec/record.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 
-const FRAME = 1, TICK = 3, LINK_UP = 9, DIGEST = 17, HAND = 23, PART = 25
+const { frame: FRAME, tick: TICK, linkUp: LINK_UP, digest: DIGEST, hand: HAND, part: PART } = TAPE
 /** A batch sealed, and a group's facts of it: on the leader's disk, committed and applied (the sent view's words). */
 const SEALED = 2, APPENDED = 3, COMMITTED = 4, APPLIED = 5
 /** Where a step's hand-off goes: a group's thread, or every one (the sent view's words). */

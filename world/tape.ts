@@ -22,6 +22,8 @@
 // nothing, and none of this runs.
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import { Reader } from '../client/src/codec/num.ts'
+import { KIND } from '../server/calls.ts'
 import { CONFIGS, type ConfigName, ROOT, type ReplayAt, type RunInfo, type Sim, THREADS, TRAP_THREADS, type Threads } from './wasm.ts'
 
 /** SHAPES 6.2's header: the first bytes of a tape and of a journal segment. */
@@ -32,17 +34,18 @@ const SEGMENT_HEAD = HEADER + 9
 const ROW_HEAD = 40
 /** SHAPES 6.2's magic's first byte, which no row's kind is. */
 const MAGIC_0 = 0xf5
-/** The tape kinds of the line's calls (SHAPES 11.10). */
-export const CALL_KINDS: ReadonlySet<number> = new Set([8, 11, 12, 13, 14, 15, 19, 22])
-/** A take's tape kind. */
-const TAKE = 11
-/** The kind of the front's record of a line call, under `group` (SHAPES 10.4). */
-export const CALLED = 24
-/** A hand-off between a life's threads (kind 23), and its form that gathers a thread for a take. */
-const HAND = 23
+/**
+ * The tape's event kinds the world's tools read (SHAPES 11.10): the line's calls, as the line names
+ * them; a frame, taken whole or in part; the effects digest, which is no input; a hand-off between a
+ * life's threads; and the front's record of a line call, where a life has several.
+ */
+export const TAPE = { ...KIND, frame: 1, tick: 3, boot: 6, linkUp: 9, linkDown: 10, digest: 17, hand: 23, called: 24, part: 25 } as const
+/** The kinds of the line's calls but a read of health, which the world's main threads never make and no line view holds. */
+export const CALL_KINDS: ReadonlySet<number> = new Set(Object.values(KIND).filter((k) => k !== KIND.health))
+/** The form of a hand-off that gathers a thread for a take. */
 const GATHER = 12
 /** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
-const CALL_OF: Readonly<Record<number, number>> = { 1: 8, 2: 11, 3: 19, 4: 16, 5: 15, 6: 13, 7: 12, 8: 14, 9: 22 }
+const CALL_OF: Readonly<Record<number, number>> = { 1: KIND.handIn, 2: KIND.take, 3: KIND.sub, 4: KIND.health, 5: KIND.drainTape, 6: KIND.read, 7: KIND.listen, 8: KIND.open, 9: KIND.fresh }
 /** The trap table's row: four u64 a kernel thread (RECORDER 2.5). */
 const TRAP_ROW = 4
 
@@ -112,6 +115,39 @@ export const events = (tape: Uint8Array): Ev[] => {
     at = end
   }
   return out
+}
+
+/** One record of a life's line view (`full_replay_views`): the call's kind, its input's number, what it gave, and the bytes a take or a read gave. */
+export interface LineRecord { readonly kind: number, readonly input: number, readonly line: number, readonly bytes: Uint8Array | null }
+
+/** A line view's records, one by one, each one's bytes a view of it. */
+export function* lineView(view: Uint8Array): Generator<LineRecord> {
+  const dv = new DataView(view.buffer, view.byteOffset, view.byteLength)
+  for (let at = 0; at < view.length;) {
+    const kind = view[at] as number
+    const input = dv.getUint32(at + 1, true)
+    const line = Number(dv.getBigUint64(at + 5, true))
+    at += 13
+    const gave = kind === TAPE.take || kind === TAPE.read ? line : null
+    yield { kind, input, line, bytes: gave === null ? null : view.subarray(at, at + gave) }
+    at += gave ?? 0
+  }
+}
+
+/** One entry of a hand-in (SHAPES 10.2): its local link, its verb, flags and body, and its message's bytes. */
+export interface Entry { readonly link: number, readonly verb: number, readonly flags: number, readonly body: Uint8Array, readonly message: Uint8Array }
+
+/** A hand-in's entries, one by one, as the tape holds them; items.ts reads them strictly. */
+export function* entriesOf(handIn: Uint8Array): Generator<Entry> {
+  const r = new Reader(handIn)
+  while (!r.done()) {
+    const link = r.u32()
+    const at = r.at
+    const verb = r.u8()
+    const flags = r.u8()
+    const body = r.take(r.u32())
+    yield { link, verb, flags, body, message: handIn.subarray(at, r.at) }
+  }
 }
 
 /** A journal's segments, one a life: each with the life its header names, its first chain number and its bytes. */
@@ -373,7 +409,7 @@ export class Recorder {
 const recordOf = (body: Uint8Array): { call: Call, threads: number[] } | null => {
   const kind = CALL_OF[body[0] ?? 0]
   if (kind === undefined) return null
-  if (kind !== TAKE) return { call: { kind, body: body.subarray(1) }, threads: [] }
+  if (kind !== TAPE.take) return { call: { kind, body: body.subarray(1) }, threads: [] }
   const room = varintAt(body, 1)
   const count = room === null ? null : varintAt(body, room.end)
   if (room === null || count === null) return null
@@ -409,15 +445,15 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
       if (t === 0) continue
       for (const [e, ev] of events(tape).entries()) {
         c.events++
-        if (ev.kind === HAND && ev.body[0] === GATHER) (gathers[t] as number)++
-        if (ev.kind === CALLED) return red(`thread ${t}: event ${e}, a line call's record, which is the front's alone`)
+        if (ev.kind === TAPE.hand && ev.body[0] === GATHER) (gathers[t] as number)++
+        if (ev.kind === TAPE.called) return red(`thread ${t}: event ${e}, a line call's record, which is the front's alone`)
       }
     }
     let n = 0
     for (const [e, ev] of events(life[0] ?? new Uint8Array(0)).entries()) {
       c.events++
-      if (threads !== 'one' && ev.kind === HAND && ev.body[0] === GATHER) (gathers[0] as number)++
-      if (threads === 'one' ? !CALL_KINDS.has(ev.kind) : ev.kind !== CALLED) continue
+      if (threads !== 'one' && ev.kind === TAPE.hand && ev.body[0] === GATHER) (gathers[0] as number)++
+      if (threads === 'one' ? !CALL_KINDS.has(ev.kind) : ev.kind !== TAPE.called) continue
       c.callEvents++
       const record = threads === 'one' ? { call: ev, threads: [] } : recordOf(ev.body)
       if (record === null) return red(`event ${e}, a record of ${ev.body.length} bytes that holds no line call`)
