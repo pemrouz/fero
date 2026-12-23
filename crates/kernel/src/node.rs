@@ -412,9 +412,9 @@ pub(crate) struct Held {
     pub(crate) waits: bool,
     /// The last commit index Raft gave.
     pub(crate) commit: Option<u64>,
-    /// Whether the group's window owes the next take a notice, as the last
-    /// apply left it.
-    pub(crate) made: bool,
+    /// Whether the group's window owes the next take a notice or a
+    /// read-again item, as the last apply left it.
+    pub(crate) owes: bool,
     /// The server known to lead the group, by its number.
     pub(crate) leader: Option<u32>,
     /// Who leads next, as said since the gain, by a `Dropped`'s target or
@@ -477,7 +477,7 @@ impl Resource {
     /// Whether a change a group here applied waits for a gather, so a read
     /// (call 6) does not give it yet.
     pub(crate) fn ungathered(&self) -> bool {
-        self.groups.iter().flatten().any(|h| h.made)
+        self.groups.iter().flatten().any(|h| h.owes)
     }
 
     /// Whether this Node holds group `group`.
@@ -1059,7 +1059,7 @@ impl Node {
                         "kernel: resource {n} owes a hand-off, and the step did not note it"
                     );
                 }
-                let owes = h.made || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
+                let owes = h.owes || r.ready() || h.g.fresh_calls() > 0 || h.g.window.asked();
                 assert!(
                     !owes || self.owing.binary_search(n).is_ok(),
                     "kernel: resource {n} owes the main thread an item, and no step since the last take noted it"
@@ -1125,7 +1125,7 @@ impl Node {
                 h.g.step(&mut r.chunks, input, fx);
                 // A window whose rows were all made and removed owes no take
                 // (spec/SURFACE.md 5.15).
-                h.made = h.g.window.owes();
+                h.owes = h.g.window.owes();
             }
             Fact::Gained { term, tail, .. } => {
                 h.g.step(&mut r.chunks, Input::Gained { term, tail }, fx);
@@ -1695,7 +1695,7 @@ pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
         term: None,
         waits: false,
         commit: None,
-        made: false,
+        owes: false,
         leader: None,
         target: None,
         loads: None,
