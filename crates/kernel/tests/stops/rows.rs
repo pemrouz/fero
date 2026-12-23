@@ -101,6 +101,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
     ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
     ("no_voter_is_removed_for_a_leaver_that_does_not_answer", no_voter_is_removed_for_a_leaver_that_does_not_answer),
+    ("a_non_voters_waiting_ask_gives_way_to_the_next", a_non_voters_waiting_ask_gives_way_to_the_next),
     (
         "a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring",
         a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring,
@@ -789,6 +790,28 @@ fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String>
     let w = three_one_dead().answer(B, 12, Some(5_000));
     let mut b = asked(&w, B, LEAVE, dials(false));
     same("the step", b.step(NOW), Got::Wait)
+}
+
+/// HEAL 2.7: `D`, a retiring learner, asks first, and its yes waits (`B`
+/// retires too, `C` is dead: only `A` stays). Kept, its ask would hold
+/// the place for good; it gives way to `B`'s, a voter's, whose leave then
+/// has `C` removed past `leave.ms` (G10's review, found by the drawn world
+/// with two stoppers: as first built, `B`'s ask was passed over).
+fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
+    let w = W {
+        learners: vec![D],
+        placement: vec![A, B, C, D],
+        record: Some(updated(&[A, B, C], &[D], &[A, B, C, D], 10)),
+        ..three_one_dead()
+    }
+    .says(D, RETIRING);
+    let mut b = w.build();
+    b.heal.stop_dials(dials(false));
+    b.heal.leave(peer(D), NOW - LEAVE);
+    same("the learner's ask", b.step(NOW), Got::Wait)?;
+    b.heal.leave(peer(B), NOW - LEAVE);
+    same("the ask kept", b.heal.leaver().map(crate::heals::letter), Some(B))?;
+    same("the voter's leave", b.step(NOW + 1), Got::Remove(C))
 }
 
 /// The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver that came

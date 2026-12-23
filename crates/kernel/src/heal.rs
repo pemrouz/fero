@@ -382,6 +382,9 @@ struct Leave {
     first: u64,
     /// Whether this ask has its yes.
     answered: bool,
+    /// Whether another leaver's ask takes its place: its leaver is none of
+    /// the voters and its yes waits.
+    yields: bool,
 }
 
 impl Heal {
@@ -571,12 +574,14 @@ impl Heal {
 
     /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7).
     /// One ask is kept at a time: another leaver's, while one waits
-    /// unanswered, is passed over, and its leaver asks again.
+    /// unanswered, is passed over, and its leaver asks again; but not
+    /// while the one kept is a non-voter's whose yes waits, since only a
+    /// voter's kept ask can bring a dead voter's removal.
     pub fn leave(&mut self, peer: u64, now: u64) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
-            Some(l) if !l.answered => {}
-            _ => self.leave = Some(Leave { peer, first: now, answered: false }),
+            Some(l) if !l.answered && !l.yields => {}
+            _ => self.leave = Some(Leave { peer, first: now, answered: false, yields: false }),
         }
         self.rest = false;
     }
@@ -1142,6 +1147,11 @@ impl Heal {
         }
         if ask.answered {
             return None;
+        }
+        // A non-voter's ask whose yes waits gives way to the next ask: it
+        // never needs a dead voter removed, and a voter's may.
+        if let Some(l) = &mut self.leave {
+            l.yields = !leaver_votes;
         }
         // The voters but the leaver that answer now, this server counted;
         // and of those, the ones that do not say retiring, since a voter
