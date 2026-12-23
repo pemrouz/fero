@@ -74,7 +74,8 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
   // spec/HEAL.md 5.1: `base`'s world with no scripted frames, on machines that change. `servers` counts
-  // machines; `names`, when fewer, the members they run under (crates/sim/src/full_machines.rs).
+  // machines; `names`, when fewer, the members they run under: `FullConfig::names()` in
+  // crates/sim/src/full_machines.rs, which test/dash.test.ts holds it to.
   grow: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   heal: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   wipe: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], names: 3 },
