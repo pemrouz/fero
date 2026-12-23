@@ -438,7 +438,7 @@ An ask frame is a frame that holds an `ASK`; its bytes are the value's own and m
 
 **RC2** counts reads. If a bar met with no listener is lost with one, the cost of recording reads goes to the owner ([NOTES](NOTES.md) 52). **RC3** needs no run of its own: on every seed, the line calls made are as many as the tape's call events (`tape-calls`).
 
-A missed bar is a reading, not a failure of the tool. `--write` keeps the reading in `world/pins/`: `ht3.txt` for `group`, `r6.txt` for `one`.
+A missed bar is a reading, not a failure of the tool.
 
 #### What they read
 
@@ -464,7 +464,7 @@ Both are in SHELL 5.5, with their readings, and neither has a bar of its own.
 
 - Every seed of the world gates runs 5.1's monitors, so a kernel that no longer replays turns them red, and not only a line that moved.
 - The kept fault seed is replayed, and made again, by `world/test/replay.test.ts`. If a change moves Node's inputs or effects, make the seed again (2.7) in the same commit.
-- **No gate runs `world/plant.ts` or `world/pins.ts`.** Run a check's plant (5.3) when you change the check. Run the pins, with `--write`, when you change what a tape holds.
+- **No gate runs `world/plant.ts` or `world/pins.ts`.** Run a check's plant (5.3) when you change the check. Run the pins when you change what a tape holds, and mend the table in 5.4.
 - A new input, or a new field of one, needs its kind in SHAPES, its golden file, a row in `crates/kernel/tests/tape.rs`, and its place in the strict read (5.1).
 
 ## 6. Order of work

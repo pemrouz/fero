@@ -1,20 +1,17 @@
 // The recorder's counted pins on `still` (spec/RECORDER.md 5.4): RC1, bytes a record; RC2, events a
 // record; and NOTES 52's count, what recording reads costs.
 //
-//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
+//   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
 //       closing rule). `--threads` is how a server's groups sit on its kernel threads (`group`
 //       unless given; spec/SHELL.md 2.15): a server's tapes are then its threads' together, and a
-//       frame in part (kind 25) counts as a frame. With `--write` the text goes to
-//       world/pins/r6.txt under `one` and to world/pins/ht3.txt under `group`, with the commit it
-//       ran on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
-//       reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
+//       frame in part (kind 25) counts as a frame. Ends `ok pins: ...`, a line that says how many bars
+//       were met; a missed bar is a reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
 //       Counts are exact; a time is provisional, on this box.
 // Exit 0 or 1; 2 for a command it cannot run.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ASK } from '../client/src/codec/frame.ts'
 import { frameEvent, messagesOf } from './frames.ts'
@@ -207,10 +204,10 @@ const table = (r: Run, sets: number): string[] => {
 const phaseText = (what: string, p: Phase): string =>
   `    ${what}: ${p.calls} calls, ${p.events} events with their digests, ${p.bytes} bytes; by kind ${[...p.byKind].map(([k, t]) => `${KINDS[k] ?? k} ${t.n}`).join(', ')}; buffers asked for ${p.asked} bytes`
 
-export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads, write: boolean }
+export interface Args { from: number, to: number, sizes: number[], sets: number, rows: number, threads: Threads }
 
-export const readArgv = (argv: readonly string[]): Args => {
-  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS, write: false }
+const readArgv = (argv: readonly string[]): Args => {
+  const a: Args = { from: 1, to: 3, sizes: [100, 10240], sets: 10_000, rows: 100, threads: DEFAULT_THREADS }
   for (let k = 0; k < argv.length; k++) {
     const x = argv[k], v = argv[k + 1]
     if (x === '--seeds') {
@@ -230,15 +227,12 @@ export const readArgv = (argv: readonly string[]): Args => {
       if (!(THREADS as readonly string[]).includes(v ?? '')) throw new Error(`--threads is ${THREADS.join(' or ')}`)
       a.threads = v as Threads
       k++
-    } else if (x === '--write') a.write = true
-    else throw new Error(`no option ${x ?? ''}`)
+    } else throw new Error(`no option ${x ?? ''}`)
   }
-  // The kept readings are two: `one`'s and `group`'s.
-  if (a.write && a.threads !== 'one' && a.threads !== 'group') throw new Error(`--write keeps a reading under one or group, not ${a.threads}`)
   return a
 }
 
-/** The commit the tool ran on, and whether the tree had changes: the kept reading says which. */
+/** The commit the tool ran on, and whether the tree had changes, for the reading's head. */
 const commit = (): string => {
   const git = (...a: string[]): string => execFileSync('git', ['-C', ROOT, ...a], { encoding: 'utf8' }).trim()
   return `${git('rev-parse', 'HEAD')}${git('status', '--porcelain', '--', 'crates', 'server', 'client', 'world', 'spec') === '' ? '' : ' (with changes in the tree)'}`
@@ -249,7 +243,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   try {
     a = readArgv(argv)
   } catch (e) {
-    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]\n`)
+    process.stderr.write(`world/pins.ts: ${e instanceof Error ? e.message : String(e)}\nusage: node world/pins.ts [--seeds a..b] [--sizes small,big] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4]\n`)
     return 2
   }
   const module = loadModule(modulePath())
@@ -324,13 +318,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   }
   text.push(lostAny.length === 0 ? 'NOTES 52: no bar met with no listener is lost with one, so by the page\'s rule it closes with input-recorder.6 as written.' : `NOTES 52: bars lost with a listener: ${[...new Set(lostAny)].join(', ')}; the count goes to the owner.`)
   text.push(`ok pins: ${met} of ${total} bar readings met`)
-  const out = text.join('\n') + '\n'
-  process.stdout.write(out)
-  if (a.write) {
-    const file = path.join(ROOT, 'world', 'pins', a.threads === 'one' ? 'r6.txt' : 'ht3.txt')
-    mkdirSync(path.dirname(file), { recursive: true })
-    writeFileSync(file, out)
-  }
+  process.stdout.write(text.join('\n') + '\n')
   return 0
 }
 
