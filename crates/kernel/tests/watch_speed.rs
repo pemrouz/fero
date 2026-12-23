@@ -97,12 +97,15 @@ extern crate alloc;
 mod heals;
 
 use core::hint::black_box;
-use std::time::Instant;
 
 use heals::{healthy, peer, Built, B, C, NOW, W};
 use kernel::heal::{Facts, Heal, Opts, Out};
 use kernel::watch::{Told, Verdict, Watch, NEVER};
 use wire::line::call::TAKE;
+
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, time_alone, timed, Read, Warm};
 
 /// W, in milliseconds.
 const WAIT: u64 = 2_000;
@@ -203,103 +206,30 @@ impl Judge for Plain {
     }
 }
 
-/// One timed run of `inputs` inputs of `f`, in tenths of a ns an input.
-fn timed(inputs: u32, mut f: impl FnMut(u32)) -> u128 {
-    let start = Instant::now();
-    for k in 0..inputs {
-        f(k);
-    }
-    start.elapsed().as_nanos() * 10 / u128::from(inputs)
-}
-
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
 /// The fewest warming runs, and the most.
-const WARM: (u32, u32) = (10, 60);
-
-/// Warms each case with its yardstick before it, in turn, until each
-/// case's time holds within 5 % from one run to the next, at least
-/// [`WARM`]'s first and at most its second; gives the runs made.
-fn warm(cases: &mut [&mut dyn FnMut() -> u128], yard: &mut dyn FnMut() -> u128) -> u32 {
-    let mut last = vec![u128::MAX; cases.len()];
-    let mut warmed = 0;
-    while warmed < WARM.1 {
-        let mut held = true;
-        for (case, last) in cases.iter_mut().zip(&mut last) {
-            black_box(yard());
-            let took = case();
-            held &= took.abs_diff(*last).saturating_mul(20) <= *last;
-            *last = took;
-        }
-        warmed += 1;
-        if warmed >= WARM.0 && held {
-            break;
-        }
-    }
-    warmed
-}
+const WARM: Warm = (10, 60);
 
 /// One line: a case's median time, its yardstick's, and the median ratio.
-fn line(name: &str, times: Vec<u128>, yards: Vec<u128>, ratios: Vec<u128>, warmed: u32, inputs: u32) {
-    let ratio = median(ratios);
+fn line(name: &str, inputs: u32, r: &Read) {
     println!(
-        "{name:<20} {:>6} ns, a list's index {:>6} ns, {}.{:02} times; warmed {warmed}, {inputs} inputs",
-        shown(median(times)),
-        shown(median(yards)),
-        ratio / 100,
-        ratio % 100,
+        "{name:<20} {:>6} ns, a list's index {:>6} ns, {} times; warmed {}, {inputs} inputs",
+        shown(r.case),
+        shown(r.yard),
+        places(r.ratio),
+        r.warmed,
     );
 }
 
-/// A case, warmed, then 5 rounds of its yardstick and it: the medians and
-/// the median ratio.
-fn read(name: &str, inputs: u32, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) {
-    let warmed = warm(&mut [&mut case], &mut yard);
-    let (mut times, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = yard().max(1);
-        let took = case();
-        times.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    line(name, times, yards, ratios, warmed, inputs);
+/// A case beside its yardstick: its line.
+fn read(name: &str, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    line(name, inputs, &time_alone(WARM, case, yard));
 }
 
-/// The kept form and the first, warmed together, then 5 rounds, each
-/// form's run right after a run of its yardstick, the order changed every
-/// round (kept first in rounds 1, 3 and 5, the first form first in 2 and
-/// 4), so neither form is always the one that runs on a warmer cache.
-fn pair(
-    name: &str,
-    inputs: u32,
-    mut kept: impl FnMut() -> u128,
-    mut first: impl FnMut() -> u128,
-    mut yard: impl FnMut() -> u128,
-) {
-    let warmed = warm(&mut [&mut kept, &mut first], &mut yard);
-    let mut runs = [(Vec::new(), Vec::new(), Vec::new()), (Vec::new(), Vec::new(), Vec::new())];
-    for round in 0..5 {
-        for turn in 0..2 {
-            let which = (round + turn) % 2;
-            let y = yard().max(1);
-            let took = if which == 0 { kept() } else { first() };
-            let (times, yards, ratios) = &mut runs[which];
-            times.push(took);
-            yards.push(y);
-            ratios.push(took * 100 / y);
-        }
-    }
-    let [(kt, ky, kr), (ft, fy, fr)] = runs;
-    line(&format!("{name}, kept"), kt, ky, kr, warmed, inputs);
-    line(&format!("{name}, first"), ft, fy, fr, warmed, inputs);
+/// The kept form and the first, in turn: a line each.
+fn pair(name: &str, inputs: u32, kept: impl FnMut() -> u128, first: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    let [k, f] = timing::pair(WARM, kept, first, yard);
+    line(&format!("{name}, kept"), inputs, &k);
+    line(&format!("{name}, first"), inputs, &f);
 }
 
 /// A heal's tick on a built world at `now`, its facts built as Node

@@ -56,63 +56,22 @@ use founds::{founding, home_of, numbers_by_slot, row_of, OPTS};
 use kernel::found::{born, check, first_entry, opening, Dir, Frame, Held, In, Opener, Seed};
 use wire::{Keys, Reader, Refused};
 
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{places, shown, tenths, Read, WARM};
+
 /// About how many records a run of an entry case makes, and how many calls
 /// a run of a check case makes.
 const RECORDS: u64 = 1_000_000;
 
-/// Tenths of a nanosecond a call.
-fn tenths(start: Instant, calls: u64) -> u128 {
-    start.elapsed().as_nanos() * 10 / u128::from(calls.max(1))
-}
-
-/// Tenths as a number with one place.
-fn shown(tenths: u128) -> String {
-    format!("{}.{}", tenths / 10, tenths % 10)
-}
-
-/// The median of a list.
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
-}
-
-/// What one case read: its median time a call, the yardstick's, the
-/// median of the runs' ratios in hundredths, and the warm runs it took.
-struct Read {
-    case: u128,
-    yard: u128,
-    ratio: u128,
-    warmed: u32,
-}
-
-/// `case` and `yard`, each giving its calls: runs of each in turn until
-/// the case holds within 5 %, then 5 timed pairs.
+/// `case` beside `yard`, each giving its calls.
 fn time(case: &mut dyn FnMut() -> u64, yard: &mut dyn FnMut() -> u64) -> Read {
     let run = |f: &mut dyn FnMut() -> u64| {
         let start = Instant::now();
         let calls = f();
-        tenths(start, calls)
+        tenths(start.elapsed().as_nanos(), calls.max(1))
     };
-    let mut last = u128::MAX;
-    let mut warmed = 0;
-    while warmed < 30 {
-        black_box(run(yard));
-        let took = run(case);
-        warmed += 1;
-        if warmed >= 3 && took.abs_diff(last) * 20 <= last {
-            break;
-        }
-        last = took;
-    }
-    let (mut cases, mut yards, mut ratios) = (Vec::new(), Vec::new(), Vec::new());
-    for _ in 0..5 {
-        let y = run(yard).max(1);
-        let took = run(case);
-        cases.push(took);
-        yards.push(y);
-        ratios.push(took * 100 / y);
-    }
-    Read { case: median(cases), yard: median(yards), ratio: median(ratios), warmed }
+    timing::time_alone(WARM, || run(case), || run(yard))
 }
 
 /// `wire`'s read of an entry's records, one at a time: each a system
@@ -185,11 +144,10 @@ fn seed_bytes() -> Vec<u8> {
 
 fn line(name: &str, what: &str, r: &Read, yard: &str, tail: &str) {
     println!(
-        "{name:<8} {what:<22} {:>9} ns a call  {yard} {:>8} ns  {}.{:02} of it  warm runs {:>2}{tail}",
+        "{name:<8} {what:<22} {:>9} ns a call  {yard} {:>8} ns  {} of it  warm runs {:>2}{tail}",
         shown(r.case),
         shown(r.yard),
-        r.ratio / 100,
-        r.ratio % 100,
+        places(r.ratio),
         r.warmed
     );
 }

@@ -51,6 +51,9 @@
 extern crate alloc;
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::{median, places};
 
 use core::hint::black_box;
 use std::time::Instant;
@@ -214,11 +217,6 @@ fn hundredths(a: u128, b: u128) -> u128 {
     a * 100 / b.max(1)
 }
 
-/// Hundredths as a number with two places.
-fn places(h: u128) -> String {
-    format!("{}.{:02}", h / 100, h % 100)
-}
-
 /// Rows a second.
 fn rate(rows: u64, ns: u128) -> String {
     places(u128::from(rows) * 100_000 / ns.max(1))
@@ -227,12 +225,6 @@ fn rate(rows: u64, ns: u128) -> String {
 /// Bytes, as MB with one place.
 fn mb(bytes: u64) -> String {
     format!("{}.{} MB", bytes / 1_000_000, bytes % 1_000_000 / 100_000)
-}
-
-/// The median.
-fn median(mut v: Vec<u128>) -> u128 {
-    v.sort_unstable();
-    v[v.len() / 2]
 }
 
 /// Rounds of each reading.

@@ -50,6 +50,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::median_float;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [9; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -273,11 +276,6 @@ fn write(row: &[&str], path: &[&str], value: &[u8], op: bool) -> Vec<u8> {
     out
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 2]
-}
-
 /// One frame: its forms in turn, round by round. Gives each form's
 /// median, in the order of [`FORMS`].
 fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
@@ -315,7 +313,7 @@ fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
             t.push(s.round(k));
         }
     }
-    times.into_iter().map(median).collect()
+    times.into_iter().map(median_float).collect()
 }
 
 /// A frame's line: the walk's op and plain, then the overlay's when built.

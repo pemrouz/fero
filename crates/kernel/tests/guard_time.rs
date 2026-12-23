@@ -46,6 +46,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::median_float;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [11; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -236,11 +239,6 @@ fn write(row: &str, path: &[&str], value: &[u8], operand: Option<&[u8]>) -> Vec<
     out
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 2]
-}
-
 /// The steps of one round, every ask made before: what callgrind counts.
 #[inline(never)]
 fn measured(side: &mut Side, steps: &[Vec<Vec<u8>>]) {
@@ -277,7 +275,7 @@ fn the_equals_guard_times() {
                 t.push(s.round());
             }
         }
-        let [guarded, plain] = times.map(median);
+        let [guarded, plain] = times.map(median_float);
         lines.push(format!(
             "{}: guarded {guarded:.0} ns, plain {plain:.0} ns, added {:.0} ns an ask",
             frame.name(),

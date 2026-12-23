@@ -59,6 +59,9 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+#[path = "common/timing.rs"]
+mod timing;
+use timing::median_float;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -314,11 +317,6 @@ impl Side {
     }
 }
 
-fn median(mut v: Vec<f64>) -> f64 {
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 2]
-}
-
 /// What callgrind counts: `k` asks of a write form in steps of 64, every
 /// ask made before; or, for an expiry, the seals and applies until its
 /// rows are gone.
@@ -463,13 +461,13 @@ fn a_ttl_costs() {
             }
         }
         for (f, t) in FORMS.iter().zip(times) {
-            lines.push(format!("{} with {others} other ends: {:.0} ns an ask", f.name(), median(t)));
+            lines.push(format!("{} with {others} other ends: {:.0} ns an ask", f.name(), median_float(t)));
         }
         for n in [1, 1_000, 100_000] {
             side.expiry_round(n);
             let rounds = if n == 100_000 { BIG_ROUNDS } else { ROUNDS };
             let t: Vec<f64> = (0..rounds).map(|_| side.expiry_round(n)).collect();
-            lines.push(format!("expiry of {n} with {others} other ends: {:.0} ns a row", median(t)));
+            lines.push(format!("expiry of {n} with {others} other ends: {:.0} ns a row", median_float(t)));
         }
     }
     for l in &lines {
