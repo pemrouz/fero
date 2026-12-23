@@ -20,6 +20,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod heap;
 pub mod small;
 
 /// A letter, a digit or `_`: a part of a name.
@@ -280,6 +281,32 @@ fn close_of(lines: &[&str], from: usize) -> Option<usize> {
     None
 }
 
+/// The index of the line after the item that starts on line `at`: past the
+/// first line that leaves the brackets as the item found them and closes a
+/// body or a statement. A field that is one line ends there; a `where`
+/// under a head is still the item's.
+///
+/// # Panics
+/// Where the item never closes.
+#[must_use]
+pub fn item(lines: &[Line], at: usize) -> usize {
+    let mut depth = 0i64;
+    for (k, line) in lines.iter().enumerate().skip(at) {
+        for c in line.bare.chars() {
+            match c {
+                '{' | '[' | '(' => depth += 1,
+                '}' | ']' | ')' => depth -= 1,
+                _ => {}
+            }
+        }
+        let code = line.bare.trim_end();
+        if depth <= 0 && (code.ends_with(['}', ';']) || (k == at && code.ends_with(','))) {
+            return k + 1;
+        }
+    }
+    panic!("line {}: an item that never closes", lines[at].n)
+}
+
 /// Every `.rs` file under `dir`, in a fixed order, as (its path from there
 /// after `from`, its path).
 pub fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
@@ -529,5 +556,15 @@ mod tests {
         let Line { code, .. } = read("mod r#helpers; let s = r#\"r#a\"#;");
         assert_eq!(code, "mod helpers; let s = r#\"a\"#;");
         assert_eq!(lex("a\n/* b").unwrap_err(), 2);
+    }
+
+    #[test]
+    fn an_item_ends_where_its_body_or_its_statement_does() {
+        let ends = |text: &str| item(&lex(text).unwrap(), 0);
+        assert_eq!(ends("use a::b;\nuse c;\n"), 1);
+        assert_eq!(ends("fn a() -> u8 { 1 }\nfn b() {}\n"), 1);
+        assert_eq!(ends("a: Vec<u8>,\nb: u8,\n}\n"), 1);
+        assert_eq!(ends("const A: &[u8] = &[\n    1, // }\n];\nfn b() {}\n"), 3);
+        assert_eq!(ends("fn a<T>(\n    t: T,\n) -> char\nwhere\n    T: Copy,\n{\n    '}'\n}\nfn b() {}\n"), 8);
     }
 }
