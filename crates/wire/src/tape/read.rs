@@ -38,8 +38,9 @@ use super::event::{call_kind, form, log, Event, Group, Pointer};
 use super::hands::hand_body;
 use super::lists::{chain_list, cut_list, rising, rising_list};
 use super::pointed::{messages, pointed, pointed_messages, pointed_parts};
-use super::{kind, FILE_KIND, FRAME_HEAD, MESSAGE_HEAD, POINTED, VERB_END, VERB_SUB, VERSION};
+use super::{kind, FILE_KIND, POINTED, VERSION};
 use crate::file::Header;
+use crate::frame::{loose_message, whole_len, END, SUB};
 use crate::num::len64;
 use crate::value::Keys;
 use crate::{Reader, Refused};
@@ -293,12 +294,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
                 return pointed(link & !POINTED, b);
             }
             let frame = b.take(b.left())?;
-            // SHAPES 7.1 field 4, the body length, sits at bytes 4 to 8.
-            let whole = match frame.get(4..8) {
-                Some(&[a, c, d, e]) => u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(FRAME_HEAD),
-                _ => return Err(Bad::NotOneFrame),
-            };
-            if len64(frame) != whole {
+            if whole_len(frame) != Some(len64(frame)) {
                 return Err(Bad::NotOneFrame);
             }
             Event::Frame { link, frame }
@@ -341,14 +337,8 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
         kind::SUB => {
             let link = b.u32()?;
             let message = b.take(b.left())?;
-            // SHAPES 7.2: verb, flags, then the body's length, a `u32`.
-            let whole = match message {
-                &[verb, _, a, c, d, e, ..] if verb == VERB_SUB || verb == VERB_END => {
-                    u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(MESSAGE_HEAD)
-                }
-                _ => return Err(Bad::NotOneMessage),
-            };
-            if len64(message) != whole {
+            let mut m = Reader::new(message);
+            if !matches!(loose_message(&mut m), Ok((SUB | END, _))) || !m.is_done() {
                 return Err(Bad::NotOneMessage);
             }
             Event::Sub { link, message }
@@ -422,11 +412,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             let mut ahead = *b;
             rising_list(&mut ahead, 1, None, Bad::Part)?;
             let frame = ahead.take(ahead.left())?;
-            let whole = match frame.get(4..8) {
-                Some(&[a, c, d, e]) => u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(FRAME_HEAD),
-                _ => return Err(Bad::NotOneFrame),
-            };
-            if len64(frame) != whole {
+            if whole_len(frame) != Some(len64(frame)) {
                 return Err(Bad::NotOneFrame);
             }
             let n = messages(frame);

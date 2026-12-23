@@ -42,12 +42,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use wire::file::MAGIC;
-use wire::tape::{self, Event, Fnv, Group, VERB_END, VERB_SUB};
+use wire::frame::{END, MESSAGE_HEAD, SUB};
+use wire::tape::{self, Event, Fnv, Group};
 use wire::{Keys, Reader};
 
 use crate::full::{member_id, Setting, PROJECT};
 use crate::full_threads::groups_of;
-use crate::num::{ix64, len64};
+use crate::num::{ix, ix64, len64};
 
 /// What a green read counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -344,13 +345,13 @@ fn pointed(list: Option<&[u8]>, rows: &[u8], frame: &[u8], view: &View<'_, '_>) 
 /// A local subscription on a tape: a `SUB` makes a reader of its group, an
 /// `END` ends it.
 fn sub_or_end(n: u64, link: u32, message: &[u8], readers: &mut BTreeMap<(u32, u64), Group>) -> Result<(), String> {
-    let body = message.get(ix64(u64::from(tape::MESSAGE_HEAD))..).unwrap_or_default();
+    let body = message.get(ix(MESSAGE_HEAD)..).unwrap_or_default();
     match message.first() {
-        Some(&VERB_SUB) => {
+        Some(&SUB) => {
             let s = wire::flow::sub(body).map_err(|e| format!("event {n}: a SUB that does not read: {e:?}"))?;
             readers.insert((link, s.sub), Group { resource: s.resource, group: s.group });
         }
-        Some(&VERB_END) => {
+        Some(&END) => {
             let end = wire::flow::end(body).map_err(|e| format!("event {n}: an END that does not read: {e:?}"))?;
             readers.remove(&(link, end.sub));
         }

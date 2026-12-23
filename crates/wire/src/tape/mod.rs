@@ -45,23 +45,10 @@ pub const FILE_KIND: u8 = 3;
 /// SHAPES 6.2 field 3: the tape's format version.
 pub const VERSION: u16 = 1;
 
-/// A frame's header (SHAPES 7.1): magic 1, version 1, reserved 2, body
-/// length 4, checksum 4.
-pub const FRAME_HEAD: u32 = 12;
-
-/// A message's head (SHAPES 7.2): verb 1, flags 1, length 4.
-pub const MESSAGE_HEAD: u32 = 6;
-
 /// Bit 31 of a frame event's link: the event is in its pointer form
 /// ([`Event::Pointed`]). A frame received never has it: only Node's local
 /// links do, and they take no frames.
 pub const POINTED: u32 = 1 << 31;
-
-/// SHAPES 11.1: the verb of a `SUB`.
-pub const VERB_SUB: u8 = 0x30;
-
-/// SHAPES 11.1: the verb of an `END`.
-pub const VERB_END: u8 = 0x33;
 
 /// The event kinds of SHAPES 11.10, by name.
 pub mod kind {

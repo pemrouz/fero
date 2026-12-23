@@ -19,8 +19,8 @@ use alloc::vec::Vec;
 use super::event::Event;
 use super::lists::{chains, rising, Rising};
 use super::read::Bad;
-use super::FRAME_HEAD;
-use crate::num::len64;
+use crate::frame::{loose_message, whole_len, APPEND, HEAD};
+use crate::num::{ix, ix64, len64};
 use crate::Reader;
 
 /// An `APPEND`'s bytes before its entries' count (SHAPES 7.4): the group
@@ -56,10 +56,7 @@ pub(super) fn pointed_parts<'a>(b: &mut Reader<'a>) -> Result<(u64, &'a [u8], &'
     }
     let rows = b.since(start);
     let frame = b.take(b.left())?;
-    let whole = match frame.get(4..8) {
-        Some(&[a, c, d, e]) => u64::from(u32::from_le_bytes([a, c, d, e])) + u64::from(FRAME_HEAD),
-        _ => return Err(Bad::NotOneFrame),
-    };
+    let whole = whole_len(frame).ok_or(Bad::NotOneFrame)?;
     let least = count.checked_mul(u64::from(crate::batch::EMPTY)).and_then(|n| n.checked_add(len64(frame)));
     if least.is_none_or(|n| n > whole) {
         return Err(Bad::NotOneFrame);
@@ -73,13 +70,13 @@ pub(super) fn pointed_parts<'a>(b: &mut Reader<'a>) -> Result<(u64, &'a [u8], &'
 /// where the walk cannot go on.
 pub(super) fn pointed_messages(frame: &[u8], list: &[u8]) -> Option<u64> {
     let mut named = Named::Listed(rising(list).peekable());
-    let mut r = Reader::new(frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..)?);
+    let mut r = Reader::new(frame.get(ix(HEAD)..)?);
     let mut place = 0;
     while !r.is_done() {
         let verb = r.u8().ok()?;
         let flags = r.u8().ok()?;
         let len = u64::from(r.u32().ok()?);
-        if named.names(place) && verb == crate::frame::APPEND {
+        if named.names(place) && verb == APPEND {
             r.take(APPEND_FIELDS).ok()?;
             for _ in 0..r.varint().ok()? {
                 r.take(8).ok()?;
@@ -101,14 +98,9 @@ pub(super) fn pointed_messages(frame: &[u8], list: &[u8]) -> Option<u64> {
 /// its header; where the walk cannot go on, it stops.
 #[must_use]
 pub fn messages(frame: &[u8]) -> u64 {
-    let Some(body) = frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..) else { return 0 };
-    let mut r = Reader::new(body);
+    let mut r = Reader::new(frame.get(ix(HEAD)..).unwrap_or(&[]));
     let mut n = 0;
-    while !r.is_done() {
-        let (Ok(_), Ok(_), Ok(len)) = (r.u8(), r.u8(), r.u32()) else { return n };
-        if r.take(u64::from(len)).is_err() {
-            return n;
-        }
+    while loose_message(&mut r).is_ok() {
         n += 1;
     }
     n
@@ -141,19 +133,14 @@ impl Named<'_> {
 /// lengths, as the frame's checksum's ([`crate::frame::body_crc`]). Where
 /// the walk cannot go on, it stops.
 fn batch_spans(frame: &[u8], mut named: Named<'_>, mut on: impl FnMut(u64, u64)) {
-    let Some(body) = frame.get(crate::num::ix64(u64::from(FRAME_HEAD))..) else { return };
-    let mut r = Reader::new(body);
+    let mut r = Reader::new(frame.get(ix(HEAD)..).unwrap_or(&[]));
     let mut place = 0;
-    while !r.is_done() {
-        let mut w = r;
-        let (Ok(verb), Ok(_), Ok(len)) = (w.u8(), w.u8(), w.u32()) else { return };
-        let Ok(b) = w.take(u64::from(len)) else { return };
-        if named.names(place) && verb == crate::frame::APPEND {
-            let at = u64::from(FRAME_HEAD) + len64(body) - w.left() - len64(b);
+    while let Ok((verb, b)) = loose_message(&mut r) {
+        if named.names(place) && verb == APPEND {
+            let at = len64(frame) - r.left() - len64(b);
             crate::raft::batches(b, |start, end| on(at + start, at + end));
         }
         place += 1;
-        r = w;
     }
 }
 
@@ -176,11 +163,11 @@ fn leave_out_named(frame: &[u8], named: Named<'_>, out: &mut Vec<u8>) -> u64 {
     let mut done = 0;
     let mut count = 0;
     batch_spans(frame, named, |start, end| {
-        out.extend_from_slice(frame.get(crate::num::ix64(done)..crate::num::ix64(start)).unwrap_or(&[]));
+        out.extend_from_slice(frame.get(ix64(done)..ix64(start)).unwrap_or(&[]));
         done = end;
         count += 1;
     });
-    out.extend_from_slice(frame.get(crate::num::ix64(done)..).unwrap_or(&[]));
+    out.extend_from_slice(frame.get(ix64(done)..).unwrap_or(&[]));
     count
 }
 
@@ -230,7 +217,7 @@ fn put_back_named<'b>(
     let bad = |_| Bad::NotOneFrame;
     let mut list = chains(rows);
     let mut r = Reader::new(frame);
-    out.extend_from_slice(r.take(u64::from(FRAME_HEAD)).map_err(bad)?);
+    out.extend_from_slice(r.take(u64::from(HEAD)).map_err(bad)?);
     let mut place = 0;
     while !r.is_done() {
         let head = r;
@@ -240,7 +227,7 @@ fn put_back_named<'b>(
         out.extend_from_slice(r.since(head));
         let this = place;
         place += 1;
-        if !named.names(this) || verb != crate::frame::APPEND {
+        if !named.names(this) || verb != APPEND {
             out.extend_from_slice(r.take(len).map_err(bad)?);
             continue;
         }
