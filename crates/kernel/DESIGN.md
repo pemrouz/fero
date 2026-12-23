@@ -43,7 +43,7 @@ Of these only `wasm` has `unsafe`, where an export needs it. The shell's crates,
 
 ### 1.2 The walls, as tests
 
-Each crate reads its own source in `tests/rules.rs`. The head of each file lists every ban and why.
+Each crate reads its own source in `tests/rules.rs`. The head of each file lists every ban and why; the kernel's has a file a wall, in `tests/walls/`.
 
 | Test | Holds |
 |---|---|

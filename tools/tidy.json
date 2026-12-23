@@ -26,7 +26,6 @@
     "crates/kernel/tests/hand.rs": 1750,
     "crates/kernel/tests/judge.rs": 2650,
     "crates/kernel/tests/raft_door.rs": 2550,
-    "crates/kernel/tests/rules.rs": 2200,
     "crates/kernel/tests/threads.rs": 3050,
     "crates/raft/src/raft.rs": 2650,
     "crates/sim-run/tests/kernel.rs": 1700,

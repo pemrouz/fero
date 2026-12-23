@@ -107,7 +107,7 @@ An id that is switched off must turn a named row red. The switch is one for the 
 | `tape.rs` | each input on the tape as `wire`'s golden bytes, and the digest |
 | `threads.rs`, `hub.rs` | Nodes of several threads, hand-offs carried by hand; the hub's merge, router and splits |
 | `alloc.rs` | no heap call a record in steady state (CP1) |
-| `rules.rs` | the walls, below |
+| `rules.rs` | the walls, below, a file each in `walls/` |
 
 Each file of healing has a set named after it. `<name>.rs` runs its rows, kept in a folder beside it (`machines/` for `members.rs`, else the plural), then switches each of its ids off in turn ([rule](../rule/src/plants.rs)); `PLANTS_SHOW=<id>` prints every row one id turns red. `<name>_room.rs` holds its hot path to no heap call. `<name>_speed.rs` is a timed reading. `version.rs` shares the last two with `stop.rs`.
 
@@ -119,7 +119,7 @@ From outside, `sim` runs the kernel beside a plain model and in the full-stack w
 
 ## The walls
 
-`tests/rules.rs` reads the source and the manifest, and plants bad lines to show that it sees them. Its head lists every ban with its reason (DESIGN 1.2).
+`tests/rules.rs` reads the source and the manifest, and plants bad lines to show that it sees them. Each wall is a file of `tests/walls/`, whose head lists every ban with its reason (DESIGN 1.2).
 
 - **Dependencies**: [wire](../wire/README.md), [rule](../rule/src/lib.rs), [flow](../flow/README.md) and [raft](../raft/README.md), no other, and no build script. Only `src/consensus/` names `raft`.
 - **`no_std`** with `alloc`, and no `unsafe`.
