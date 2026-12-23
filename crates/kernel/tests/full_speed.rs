@@ -1,9 +1,8 @@
-//! A full disk's timed reading (spec/HEAL.md 2.11; step G3's kernel half
-//! and G13's full follower). The refusal sits on every group's write path
-//! (the kernel's DESIGN 5.6, PK1), so while space is not short it must
-//! cost one read of a field the door already has at hand and no heap. A
-//! reading, never a bar: every number it prints is provisional until the
-//! quiet machine reads it.
+//! A full disk's timed reading (spec/HEAL.md 2.11). The refusal sits on
+//! every group's write path (the kernel's DESIGN 5.6, PK1), so while space
+//! is not short it must cost one read of a field the door already has at
+//! hand and no heap. A reading, never a bar: every number it prints is
+//! provisional until the quiet machine reads it.
 //!
 //! The cases, printed in nanoseconds an ask. One group leads, its 4,096
 //! rows made off the clock; each run is 256 steps of 64 asks, each a
@@ -11,50 +10,29 @@
 //! - `judge`: the asks' step alone (`Input::Asks`), where the door sits;
 //! - `step`: the whole leader step, as `guard_time.rs` runs it: each ask
 //!   read by `wire`, judged, the batch sealed, appended, committed,
-//!   applied and taken.
-//!
-//! Those two run on the kernel as it is, and, for the reading before and
-//! after, on the kernel before this step's code (the commit that holds
-//! only its door types, `115cd1ca`), each built apart from this file down
-//! to the line that starts this step's own cases, the same bytes. A round
-//! runs each build's process once, the order changed every round, and
-//! inside each process each run of a case is timed right after a run of
-//! its yardstick, `wire`'s CRC-32 over the run's ask bytes, so a swing of
-//! the shared box moves both. A process warms each case 3 runs, then
-//! times 9, and prints the median of each and the median ratio.
-//!
-//! This step's own cases, on this tree alone:
+//!   applied and taken;
 //! - `refused`: the same sets while the group is short, each refused
 //!   `disk-full` at the door;
 //! - `removes, short`: whole-row removes of rows not there while short,
 //!   each read by `full::data` and taken (answered, no record);
-//! - `post`: `Space::post` of free space that moves short each time.
+//! - `post`: `Space::post` of free space that moves short each time, in
+//!   nanoseconds a post;
+//! - `spent`: `Space::spent` of one row's bytes far from short, in
+//!   nanoseconds a row.
 //!
-//! Healing's step and the table's tick are read by `heal_speed.rs` and
-//! `members_speed.rs`, which both trees hold the same, run in the same
-//! rounds.
+//! Each run of a case is timed right after a run of its yardstick,
+//! `wire`'s CRC-32 over the run's ask bytes, so a swing of the shared box
+//! moves both. A process warms each case 3 runs, then times 9, and prints
+//! the median of each and the median ratio. `the_write_path_times` names
+//! nothing of `full.rs`, so this file cut at `the_refusal_times` builds on
+//! a kernel without it too, for a reading beside one. The table's ping
+//! and tick, which read each machine's full time, are read by
+//! `members_speed.rs`.
 //!
-//! The faster form tried, the door's flag read once a step before the
-//! asks' loop and not once an ask, was read the same way as a third build.
-//!
-//! The reading on this box, five rounds (provisional; median ns an ask,
-//! the median ratio to the yardstick beside it):
-//! - `judge`: before 144.0 (12.77), after 146.0 (12.82), hoisted 146.9
-//!   (12.95);
-//! - `step`: before 354.6 (31.77), after 353.4 (31.78), hoisted 358.5
-//!   (32.07);
-//! - this tree alone: `refused` 36.5 (3.34), `removes, short` 163.7,
-//!   `post` 0.6.
-//!
-//! So the door costs nothing the box can see, and the hoisted form loses
-//! (it is not kept). In `heal_speed.rs`, three rounds, the step and the
-//! pick read the same before and after (3 machines' step 36.2 and 37.8,
-//! 1,000's 54.2 and 51.7). In `members_speed.rs`, four rounds, a ping and
-//! a tick at rest read a quarter of a nanosecond more (3 machines' ping
-//! 1.5 to 1.8, tick 1.4 to 1.5): the says-change branch and the full
-//! time's check in the walk. A faster form, the says-change branch moved
-//! out to a cold function, read ping 1.7 but tick 1.8, so it loses and is
-//! not kept.
+//! The reading on this box, twelve rounds (provisional; median ns, the
+//! median ratio to the yardstick beside it): `judge` 229.2 (12.73),
+//! `step` 483.8 (31.26), `refused` 57.0 (2.96), `removes, short` 261.6
+//! (20.55), `post` 3.5, `spent` 3.0.
 
 extern crate alloc;
 
@@ -297,7 +275,7 @@ fn read(
     );
 }
 
-/// The write path, as both trees build it.
+/// The write path: nothing here names `full.rs`.
 #[test]
 #[ignore = "a timed reading: run alone, under the timing lock"]
 fn the_write_path_times() {
@@ -305,9 +283,6 @@ fn the_write_path_times() {
     read("judge", &mut s, Side::sets, |s, b| s.judge(b, 0));
     read("step", &mut s, Side::sets, Side::whole);
 }
-
-// This step's own cases, past here, name its code: the tree before it
-// builds this file down to the line above.
 
 /// The refusal's own cases.
 #[test]
