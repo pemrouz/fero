@@ -11,7 +11,8 @@
 // specifier written as `.js`, as data's own build does. `data` is the checkout tools/data.mjs
 // pins (DATA_DIR, or `data` next to this repo; clean and at the pin), a copy built by its own build.mjs,
 // packed by `npm pack` and unpacked into the package's node_modules/data, a bundled dependency,
-// so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node.
+// so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node;
+// what ships is built `cargo build --profile ship -p node` (target/ship/libfero_node.so, V5-73).
 // Gates after the build: every module passes `node --check`, no `.ts` specifier survives,
 // every bare specifier is `data` or a `node:` built-in, every relative one a file inside the
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
