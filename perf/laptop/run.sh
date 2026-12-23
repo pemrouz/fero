@@ -132,11 +132,12 @@ setup() {
 # data at tools/data.mjs's pin, linked for the world and the addon rows (part 2).
 data_pin() {
   [ -n "$DATA_PIN" ] || die "no pin in tools/data.mjs"
-  d=$SP/data-pin
-  [ -d "$d" ] || git clone -q https://github.com/pemrouz/data "$d"
-  if [ "$(git -C "$d" rev-parse HEAD)" != "$DATA_PIN" ]; then
-    git -C "$d" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$d" fetch -q origin
-    git -C "$d" checkout -q --detach "$DATA_PIN"
+  # Its own name: a step's folder is in `d`, which this must not move.
+  dp=$SP/data-pin
+  [ -d "$dp" ] || git clone -q https://github.com/pemrouz/data "$dp"
+  if [ "$(git -C "$dp" rev-parse HEAD)" != "$DATA_PIN" ]; then
+    git -C "$dp" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$dp" fetch -q origin
+    git -C "$dp" checkout -q --detach "$DATA_PIN"
   fi
   DATA_DIR=$SP/data-pin node "$ROOT/tools/data.mjs" >&2
 }

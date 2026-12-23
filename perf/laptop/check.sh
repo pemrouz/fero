@@ -297,6 +297,9 @@ done
 sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "$fake/dials/ready-1048576-perf09-2.txt"
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
   { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
+# data_pin runs inside steps that keep their folder in `d`; it must not set it.
+sed -n '/^data_pin() {/,/^}/p' "$LAP/run.sh" | grep -qE '^[[:space:]]*d=' &&
+  { echo "FAIL laptop-check: data_pin sets d, a step's folder"; exit 1; }
 # PERF-09's look: look.py reads two `meter` lines and two thread readings as shares of their
 # window, and the sheet shows each run's reading and its split.
 mkdir -p "$fake/meter"
