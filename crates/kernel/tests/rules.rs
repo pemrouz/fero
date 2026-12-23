@@ -1046,9 +1046,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 67] = [
     (
         "hand.rs",
         "push",
-        2,
-        "the `unknown` of a late hand-in's change, and the refusal of an outside ask that names the slot leader's \
-         own stream: a token and a code each",
+        3,
+        "the `unknown` of a late hand-in's change, the refusal of an outside ask that names the slot leader's \
+         own stream, and a whole hand-in's `disk-full`: a token and a code each",
     ),
     (
         "judge.rs",
