@@ -24,8 +24,6 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `lead_plain.rs`, `lead_plain_shapes.rs` | the plain model, and its own codec for SHAPES's bytes, a second reader that takes nothing from `wire` |
 | `lead_monitor.rs` | the monitors |
 | `lead_client.rs`, `lead_script.rs` | the clients and each server's own session; the scripted scenarios and the stand-in main thread |
-| **Probe P2's world** | |
-| `p2.rs`, `payload.rs` | three servers, two bare Raft groups and the probe's payload, for the byte check of [probes/p2](../../probes/p2/README.md) |
 | **The kernel's side** | |
 | `lead_kernel.rs` | `KernelPath`: the kernel's group in the model's place, driven through its door |
 | `kernel_events.rs` | the event tables |

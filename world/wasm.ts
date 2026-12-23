@@ -137,7 +137,7 @@ export interface WasmModule { readonly compiled: unique symbol }
  */
 interface Wasm {
   Module: new (bytes: Uint8Array) => WasmModule
-  Instance: new (module: WasmModule, imports: object) => { exports: unknown }
+  Instance: new (module: WasmModule) => { exports: unknown }
 }
 const WA = (globalThis as unknown as { WebAssembly: Wasm }).WebAssembly
 
@@ -194,8 +194,8 @@ interface Exports {
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
-  p2_panic_ptr(): number
-  p2_panic_len(): number
+  panic_ptr(): number
+  panic_len(): number
 }
 
 /**
@@ -252,8 +252,7 @@ export class Sim {
   static #defaults(): RunInfo { return { config: 'base', seed: 0n, every: 1, ringCap: null, ruleOff: null, rot: null, threads: DEFAULT_THREADS } }
 
   static #instance(module: WasmModule): Exports {
-    // The module imports `fero.batch` for probe P2's world; this world never calls it.
-    return new WA.Instance(module, { fero: { batch() {} } }).exports as unknown as Exports
+    return new WA.Instance(module).exports as unknown as Exports
   }
 
   /** A new instance, after a trap: its dials are the module's own again. */
@@ -279,8 +278,8 @@ export class Sim {
 
   /** The text of the panic that trapped the module, or '' when none did. */
   panicText(): string {
-    const len = this.x.p2_panic_len()
-    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.p2_panic_ptr(), len))
+    const len = this.x.panic_len()
+    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), len))
   }
 
   begin(config: ConfigName, seed: bigint): void {
