@@ -177,6 +177,7 @@ mod room {
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
 
+    use super::common::draw::Seeded;
     use super::common::group;
 
     const OPTS: GroupOpts =
@@ -209,16 +210,6 @@ mod room {
     /// steady writers' (1 to `STREAMS`), and the first such key.
     const GONE: u64 = 9;
     const NEVER: u64 = 1_000;
-
-    /// A small seeded source of numbers.
-    struct Seeded(u64);
-
-    impl Seeded {
-        fn below(&mut self, n: u64) -> u64 {
-            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            (self.0 >> 33) % n
-        }
-    }
 
     /// The row key of known key `k`.
     fn rows(k: u64) -> [String; 2] {

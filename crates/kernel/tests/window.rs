@@ -31,6 +31,7 @@ use wire::value::{put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const RES: [u8; 16] = [5; 16];
@@ -458,16 +459,6 @@ fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     assert_eq!(flags, [u, u | same, u, u | same, u, u, u, u | same, u, u, u | same]);
     assert_eq!(r.read(0).map(|(_, b)| b), Some(enc(&x(&minus_zero))));
     assert_eq!(r.read(1).map(|(_, b)| b), Some(enc(&zero)));
-}
-
-/// A small seeded source of numbers.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
 }
 
 /// A plain model of one group's rows: each key's row number, version and

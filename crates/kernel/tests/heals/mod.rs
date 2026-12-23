@@ -29,11 +29,14 @@
 #![allow(dead_code)]
 
 pub mod backs;
+#[path = "../common/draw.rs"]
+mod draw;
 pub mod props;
 pub mod pulls;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
+pub use draw::Seeded as Draw;
 
 use kernel::heal::{Codes, Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
@@ -1014,20 +1017,7 @@ pub fn model(w: &W) -> Got {
     }
 }
 
-/// A seeded draw: a linear congruential generator.
-pub struct Draw(pub u64);
-
 impl Draw {
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    /// True one time in `n`.
-    pub fn one_in(&mut self, n: u64) -> bool {
-        self.below(n) == 0
-    }
-
     /// Some of `pool`, `at_least` or more and at most `most`, in a drawn
     /// order, none twice.
     pub fn some(&mut self, pool: &[u8], at_least: u64, most: u64) -> Vec<u8> {

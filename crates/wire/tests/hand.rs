@@ -8,6 +8,9 @@
 //! mutated from them and random bytes are read strictly: refused by name,
 //! or read in their one legal form.
 
+mod draw;
+
+use draw::Rng;
 use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, Guard, Write, MORE_OP, MORE_TTL};
 use wire::change::{put_change, Step, Type};
 use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandIn, HandWrite, Head, Outcome};
@@ -714,35 +717,17 @@ fn the_walk_gives_what_the_strict_read_gave() {
     assert_eq!(again(&h), bytes);
 }
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
 impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
-        from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
-    }
-
     fn step(&mut self) -> Step<'static> {
         if self.below(2) == 0 {
             Step::Text(self.pick(&["", "a", "u1", "caf\u{e9}"]))
         } else {
-            Step::Number(self.pick(&[0, 1, 127, 128, 300, (1 << 53) - 1]))
+            Step::Number(*self.pick(&[0, 1, 127, 128, 300, (1 << 53) - 1]))
         }
     }
 
     fn guard(&mut self) -> Guard<'static> {
-        let token = v(self.pick(&[0, 1, 65_535]), self.pick(&[0, 300, (1 << 47) - 1]));
+        let token = v(*self.pick(&[0, 1, 65_535]), *self.pick(&[0, 300, (1 << 47) - 1]));
         match self.below(7) {
             0 => Guard::None,
             1 => Guard::Version(token),
@@ -768,7 +753,7 @@ impl Rng {
 
     /// One write of an ask, never marked.
     fn write(&mut self) -> Vec<u8> {
-        let ty = self.pick(&[Type::Update, Type::Insert, Type::Remove]);
+        let ty = *self.pick(&[Type::Update, Type::Insert, Type::Remove]);
         let at = (ty == Type::Insert && self.below(2) == 0).then(|| self.step());
         let value = (ty != Type::Remove).then(|| self.value());
         let rows: Vec<Step<'_>> = (0..1 + self.below(2)).map(|_| self.step()).collect();
@@ -790,25 +775,25 @@ impl Rng {
         }
         let head = Head {
             resource,
-            group: self.pick(&[0, 1, 300, u16::MAX]),
-            link: self.pick(&[0, 7, u32::MAX]),
-            ask: self.pick(&[0, 1, 127, 128, 300, 1 << 32, u64::MAX]),
+            group: *self.pick(&[0, 1, 300, u16::MAX]),
+            link: *self.pick(&[0, 7, u32::MAX]),
+            ask: *self.pick(&[0, 1, 127, 128, 300, 1 << 32, u64::MAX]),
         };
         let none = head.no_group();
         // A refusal's code is one SHAPES 11.7 names, `threw` half the time.
-        let code = if self.below(2) == 0 { THREW } else { self.pick(&NAMED) };
+        let code = if self.below(2) == 0 { THREW } else { *self.pick(&NAMED) };
         let outcome = match self.below(3) {
             0 if !none => Outcome::Goes,
             1 => Outcome::Ended(self.value()),
             _ => Outcome::Refused { code, reason: self.value() },
         };
-        let mut number = self.pick(&[0, 0, 1, 126, 299, (1 << 32) - 1]);
+        let mut number = *self.pick(&[0, 0, 1, 126, 299, (1 << 32) - 1]);
         // Of the refusals, only `threw` comes with changes.
         let bare = none || matches!(outcome, Outcome::Refused { code, .. } if code != THREW);
         let count = if bare { 0 } else { self.below(4) };
         let changes: Vec<(u64, Vec<u8>)> = (0..count)
             .map(|_| {
-                number += self.pick(&[1, 1, 2, 128, 1 << 40]);
+                number += *self.pick(&[1, 1, 2, 128, 1 << 40]);
                 (number, self.write())
             })
             .collect();
@@ -871,7 +856,7 @@ fn random_hand_ins_round_trip_and_mutated_bytes_are_read_strictly() {
         match rng.below(3) {
             0 => bad[i] = u8::try_from(rng.below(256)).unwrap(),
             1 => bad.truncate(i),
-            _ => bad.insert(i, rng.pick(&[0x00, 0x01, 0x02, 0x05, 0x07, 0x20, 0x40, 0x80, 0xff])),
+            _ => bad.insert(i, *rng.pick(&[0x00, 0x01, 0x02, 0x05, 0x07, 0x20, 0x40, 0x80, 0xff])),
         }
         if read_strictly(&bad) {
             accepted += 1;
@@ -992,18 +977,18 @@ fn a_code_drawn_from_the_whole_byte_reads_only_as_the_page_says() {
     let (mut bare, mut threw, mut unnamed, mut with_changes) = (0u32, 0u32, 0u32, 0u32);
     for _ in 0..200_000 {
         let head = Head {
-            resource: [rng.pick(&[0, 0xa5]); 16],
-            group: rng.pick(&[0, 1, 300, u16::MAX]),
-            link: rng.pick(&[0, 7, u32::MAX]),
-            ask: rng.pick(&[0, 1, 300, u64::MAX]),
+            resource: [*rng.pick(&[0, 0xa5]); 16],
+            group: *rng.pick(&[0, 1, 300, u16::MAX]),
+            link: *rng.pick(&[0, 7, u32::MAX]),
+            ask: *rng.pick(&[0, 1, 300, u64::MAX]),
         };
         let none = head.no_group();
         let code = u8::try_from(rng.below(256)).unwrap();
         let count = if none { 0 } else { rng.below(3) };
-        let mut number = rng.pick(&[0, 5, 1 << 40]);
+        let mut number = *rng.pick(&[0, 5, 1 << 40]);
         let changes: Vec<(u64, Vec<u8>)> = (0..count)
             .map(|_| {
-                number += rng.pick(&[1, 2, 300]);
+                number += *rng.pick(&[1, 2, 300]);
                 (number, rng.write())
             })
             .collect();

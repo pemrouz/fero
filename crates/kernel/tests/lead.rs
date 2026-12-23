@@ -38,6 +38,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const OPTS: GroupOpts =
@@ -372,21 +373,6 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
         return Some(s.clone());
     }
     Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
-}
-
-/// A small seeded source of numbers: a linear congruential step, so a
-/// seed replays the same steps.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
-        of[usize::try_from(self.below(u64::try_from(of.len()).unwrap())).unwrap()]
-    }
 }
 
 /// One step's seeded asks, numbered on from `number`: whole sets, some

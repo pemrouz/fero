@@ -4,8 +4,11 @@
 
 extern crate alloc;
 
+#[path = "common/draw.rs"]
+mod draw;
 use alloc::collections::BTreeMap;
 use core::panic::AssertUnwindSafe;
+use draw::Seeded;
 use std::panic::catch_unwind;
 
 use kernel::index::{self, sip13, Id, Index, Key, ID_MAX, START, TABLES, TABLE_BITS};
@@ -673,23 +676,6 @@ fn a_remove_that_shifts_nothing_makes_an_older_hole_stale_too() {
     assert_eq!(ix.len(), 2);
 }
 
-/// A small seeded sequence of numbers (xorshift64), for the run against
-/// the model.
-struct Draws(u64);
-
-impl Draws {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// A weak hash for the even keys, so that many share a table, a start and
 /// a whole hash: 2 tables, 64 starts, and about 6 keys to each whole hash.
 fn weak(key: u64) -> u32 {
@@ -710,7 +696,7 @@ fn hash_of(key: u64) -> u32 {
 #[test]
 fn many_steps_agree_with_a_plain_model() {
     for seed in 1..=8u64 {
-        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut d = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut ix = Index::new(Key::FIXED);
         // The model: key to id. `keys` is the other way, for the index's
         // questions.
@@ -779,7 +765,7 @@ fn a_step_that_goes_on_from_its_warming_finds_what_finds_from_the_start_find() {
     let mut met = (0u32, 0u32);
     let mut order = Vec::new();
     for seed in 1..=8u64 {
-        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut d = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut ix = Index::new(Key::FIXED);
         let mut model: BTreeMap<u64, Id> = BTreeMap::new();
         let mut keys: BTreeMap<Id, u64> = BTreeMap::new();

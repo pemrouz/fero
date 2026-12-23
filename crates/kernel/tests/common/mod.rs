@@ -13,6 +13,7 @@
 
 use kernel::{Group, GroupOpts};
 
+pub mod draw;
 #[allow(dead_code)]
 pub mod inside;
 

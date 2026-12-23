@@ -32,12 +32,15 @@
 //! and the step's commit keeps the run. Any input it finds that fails is a bug, fixed
 //! with a test of its own that holds that input.
 
+mod draw;
+
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
+use draw::Rng;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::{begin, read, seal, Head};
 use wire::change::{put_change, Type};
@@ -45,26 +48,6 @@ use wire::edit::Step;
 use wire::record::{put_change_record, Numbers};
 use wire::value::{by_value, equals, put_value, Value, NAN};
 use wire::{Keys, Reader, Refused};
-
-/// A fixed xorshift, so a seed always draws the same rounds.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn ix(&mut self, n: usize) -> usize {
-        usize::try_from(self.below(u64::try_from(n).unwrap())).unwrap()
-    }
-}
 
 /// The float's edges, each in its one form: NaN, -0, both infinities, the
 /// largest number, the smallest, a fraction, 2^31 and -2^31 - 1 just past
@@ -89,7 +72,7 @@ const FLOATS: [u64; 12] = [
 /// so those are read as numbers here and drawn again.
 fn float(rng: &mut Rng) -> u64 {
     if rng.below(2) == 0 {
-        return FLOATS[rng.ix(FLOATS.len())];
+        return FLOATS[rng.index(FLOATS.len())];
     }
     loop {
         let bits = rng.next();
@@ -108,7 +91,7 @@ fn float(rng: &mut Rng) -> u64 {
 fn illegal_float(rng: &mut Rng) -> u64 {
     if rng.below(2) == 0 {
         let edges = [0, 1, -1, 2, 1 << 30, (1 << 30) + 1, i32::MAX, i32::MAX - 1, i32::MIN, i32::MIN + 1];
-        let pick = rng.ix(edges.len() + 1);
+        let pick = rng.index(edges.len() + 1);
         let n = edges
             .get(pick)
             .copied()
@@ -131,7 +114,7 @@ fn illegal_float(rng: &mut Rng) -> u64 {
 /// A text of a few units, some past ASCII.
 fn text(rng: &mut Rng) -> String {
     let parts = ["a", "b", "length", "0", "12", "é", "ж", "語", "😀", "toString", ""];
-    (0..rng.below(4)).map(|_| parts[rng.ix(parts.len())]).collect()
+    (0..rng.below(4)).map(|_| parts[rng.index(parts.len())]).collect()
 }
 
 /// A value of every tag, nested at most `deep` more levels.
@@ -142,7 +125,7 @@ fn value(rng: &mut Rng, deep: u32) -> Value {
         2 => Value::Bool(rng.below(2) == 0),
         3 => {
             let edges = [0, 1, -1, i32::MAX, i32::MIN, 63, 64, -64, -65];
-            let pick = rng.ix(edges.len() + 1);
+            let pick = rng.index(edges.len() + 1);
             Value::Int(edges.get(pick).copied().unwrap_or_else(|| i32::try_from(rng.below(1 << 20)).unwrap()))
         }
         4 | 5 => Value::Float(float(rng)),
@@ -239,15 +222,15 @@ fn enc(v: &Value) -> Vec<u8> {
 /// in or taken out, or a run copied from `other`.
 fn mutate(rng: &mut Rng, b: &[u8], other: &[u8]) -> Vec<u8> {
     let mut m = b.to_vec();
-    let at = rng.ix(m.len() + 1);
+    let at = rng.index(m.len() + 1);
     match rng.below(6) {
         0 if !m.is_empty() => {
-            let k = rng.ix(m.len());
+            let k = rng.index(m.len());
             m[k] ^= 1 << rng.below(8);
         }
         1 if !m.is_empty() => {
-            let k = rng.ix(m.len());
-            m[k] = [0x00, 0x06, 0x0a, 0x7f, 0x80, 0xf8, 0xff][rng.ix(7)];
+            let k = rng.index(m.len());
+            m[k] = [0x00, 0x06, 0x0a, 0x7f, 0x80, 0xf8, 0xff][rng.index(7)];
         }
         2 => m.truncate(at),
         3 => m.insert(at, u8::try_from(rng.below(256)).unwrap()),
@@ -255,8 +238,8 @@ fn mutate(rng: &mut Rng, b: &[u8], other: &[u8]) -> Vec<u8> {
             m.remove(at);
         }
         _ => {
-            let from = rng.ix(other.len() + 1);
-            let to = (from + rng.ix(9)).min(other.len());
+            let from = rng.index(other.len() + 1);
+            let to = (from + rng.index(9)).min(other.len());
             m.splice(at..at, other[from..to].iter().copied());
         }
     }
@@ -394,7 +377,7 @@ fn the_fuzz_loop() {
         // written, then mutated.
         let path = [Step::Text("x")];
         let mut ch = Vec::new();
-        put_change(&mut ch, &rows, &path[..rng.ix(2)], None, Some(&b));
+        put_change(&mut ch, &rows, &path[..rng.index(2)], None, Some(&b));
         let c = Reader::new(&ch).change(Type::Update, false, &mut keys).expect("a change as written reads");
         assert!((0..16).all(|t| c.holds(t) == (tags_of(&v) & (1 << t) != 0)), "round {round}");
         let mut rec = Vec::new();

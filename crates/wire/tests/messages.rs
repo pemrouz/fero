@@ -6,8 +6,10 @@
 //! the corpus reads back each message; `tests/frame.rs` checks the frame
 //! itself.
 
+mod draw;
 mod link_common;
 
+use draw::Rng;
 use link_common::again;
 use wire::answer::{self, put_answer, put_check_answer, Answer, Group, Member, Run as LayoutRun};
 use wire::ask::{
@@ -394,37 +396,21 @@ fn every_message_of_the_corpus_refuses_or_reads_each_byte_changed() {
     assert!(read > 500 && refused > 2_000, "{read} read, {refused} refused");
 }
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
-    }
-}
-
 #[test]
 fn seeded_cuts_and_insertions_are_read_strictly() {
     let corpus = corpus();
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let (mut read, mut refused) = (0u32, 0u32);
     for _ in 0..40_000 {
-        let mut bad = corpus[rng.below(corpus.len())].clone();
-        let i = 6 + rng.below(bad.len() - 6);
-        match rng.below(3) {
+        let mut bad = corpus[rng.index(corpus.len())].clone();
+        let i = 6 + rng.index(bad.len() - 6);
+        match rng.index(3) {
             0 => bad.truncate(i),
-            1 => bad.insert(i, [0x00, 0x01, 0x05, 0x80, 0xff][rng.below(5)]),
+            1 => bad.insert(i, [0x00, 0x01, 0x05, 0x80, 0xff][rng.index(5)]),
             _ => {
-                let n = rng.below(4) + 1;
+                let n = rng.index(4) + 1;
                 for _ in 0..n {
-                    let j = 6 + rng.below(bad.len() - 6);
+                    let j = 6 + rng.index(bad.len() - 6);
                     bad[j] = u8::try_from(rng.next() & 0xff).unwrap();
                 }
             }

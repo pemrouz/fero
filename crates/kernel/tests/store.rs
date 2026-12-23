@@ -22,6 +22,7 @@ use wire::Version;
 
 #[allow(dead_code, reason = "this file makes no group: it takes common's arm only")]
 mod common;
+use common::draw::Seeded;
 
 /// The message a closure panicked with, or none if it returned.
 fn panic_text(f: impl FnOnce()) -> Option<String> {
@@ -573,17 +574,7 @@ impl Region {
     }
 }
 
-/// A small seeded sequence of numbers (xorshift64).
-struct Draws(u64);
-
-impl Draws {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-
+impl Seeded {
     fn small(&mut self, n: u64) -> u32 {
         u32::try_from(self.below(n)).unwrap()
     }
@@ -609,7 +600,7 @@ type Fact = (Vec<u8>, Version, bool);
 fn many_steps_on_two_regions_agree_with_a_plain_model() {
     common::arm();
     for seed in 1..=4u64 {
-        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut d = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut c = Chunks::new();
         let mut regions: Vec<Region> = (0..2)
             .map(|_| Region { share: Share::new(), index: Index::new(kernel::index::Key::FIXED), big: Big::new() })

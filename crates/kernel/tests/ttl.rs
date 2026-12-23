@@ -40,6 +40,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const OPTS: GroupOpts =
@@ -1062,21 +1063,6 @@ fn l12_the_heap_holds_its_bound() {
     }
 }
 
-/// A small seeded source of numbers (xorshift).
-struct Rand(u64);
-
-impl Rand {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-}
-
 /// L13's plain model of the log end: each row there, with its end.
 #[derive(Default)]
 struct Model {
@@ -1124,7 +1110,7 @@ fn l13_seeded_runs_read_as_a_plain_model() {
 }
 
 fn run(seed: u64) {
-    let mut r = Rand(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+    let mut r = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
     let mut t = T::new();
     let mut m = Model::default();
     let mut log: BTreeMap<Vec<u8>, (Vec<u8>, u64)> = BTreeMap::new();

@@ -10,6 +10,9 @@
 //! checksum are refused. A batch checked as it comes has its length and
 //! checksum checked alone.
 
+mod draw;
+
+use draw::Rng;
 use wire::batch::{self, Head, EMPTY, HEAD};
 use wire::change::{put_change, put_steps, Step, Type};
 use wire::crc::crc32;
@@ -285,26 +288,6 @@ fn the_walk_reads_by_structure_and_stops_at_the_count() {
     let mut short = good.clone();
     short[47] = 3;
     assert_eq!(batch::open(&short, mark(&good)).unwrap().records().count(), 1);
-}
-
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn index(&mut self, len: usize) -> usize {
-        usize::try_from(self.below(u64::try_from(len).unwrap())).unwrap()
-    }
 }
 
 /// The bytes a read batch gives back, sealed again from its parts: its
