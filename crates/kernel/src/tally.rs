@@ -108,10 +108,10 @@ pub struct Tally {
     /// row once in each, whatever the lag. And the runs of field sets one
     /// step deep folded in one pass, one copy of the row each
     /// (spec/SURFACE.md 5.12).
-    pub ends_indexed: u64,
-    pub ends_dropped: u64,
-    pub ends_folded: u64,
-    pub ends_runs: u64,
+    pub walk_indexed: u64,
+    pub walk_dropped: u64,
+    pub walk_folded: u64,
+    pub walk_runs: u64,
     /// The tables records and batches touched, and the bytes they wrote
     /// outside the batch (CP9).
     pub touched: Touched,
@@ -260,7 +260,7 @@ pub struct Room {
     pub calls: u64,
     /// The walk of the log end: its index of the tail, its kept folds and
     /// its buffers (`shape.rs`; DESIGN 2.5).
-    pub ends: u64,
+    pub walk: u64,
 }
 
 impl Room {
@@ -279,7 +279,7 @@ impl Room {
             + self.share
             + self.window
             + self.calls
-            + self.ends
+            + self.walk
     }
 }
 

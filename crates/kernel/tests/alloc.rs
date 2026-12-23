@@ -1249,7 +1249,7 @@ mod expand {
                 assert_eq!(room.made, want.made, "ask {number}: each buffer put back, none grown");
                 assert_eq!(room.whole, want.whole, "ask {number}: the batch's room as the warm-up left it");
                 assert_eq!(room.warm, want.warm, "ask {number}: the warm room as the warm-up left it");
-                assert_eq!(room.ends, want.ends, "ask {number}: the walk's room as the warm-up left it");
+                assert_eq!(room.walk, want.walk, "ask {number}: the walk's room as the warm-up left it");
                 assert_eq!(room.apply, want.apply, "ask {number}: the apply's room as the warm-up left it");
             }
         }
@@ -1275,10 +1275,10 @@ mod expand {
             let value = enc(&Value::Int(i32::try_from(round).unwrap()));
             let path = [Step::Text("k00"), Step::Text("b")];
             put_ask_write(&mut field, Type::Update, &rows, &path, None, Some(&value), Guard::None);
-            let runs = self.g.tally().ends_runs;
+            let runs = self.g.tally().walk_runs;
             self.asks(&[&w, &field]);
             let run = u64::from(keys > 1);
-            assert_eq!(self.g.tally().ends_runs - runs, run, "the field write's read folds the merge's sets as a run");
+            assert_eq!(self.g.tally().walk_runs - runs, run, "the field write's read folds the merge's sets as a run");
         }
 
         /// A plain set of `[part, row-00]` to an object, so a merge finds one.

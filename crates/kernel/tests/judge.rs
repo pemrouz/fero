@@ -1424,7 +1424,7 @@ mod counted {
                 j.apply(index - 1);
             }
             if i % 1000 == 999 {
-                rooms.push(j.g.room().ends);
+                rooms.push(j.g.room().walk);
             }
         }
         // The fold buffers, as many as the walk's table of 64 holds keys
@@ -1455,7 +1455,7 @@ mod counted {
             j.asks(&[set(row, &["c"], Value::Int(i32::try_from(i).unwrap()), 1).stream(100 + i)]);
         }
         assert_eq!(u64::from(j.count()), n, "every write beside the bytes taken");
-        let (walked, folded) = (j.g.tally().ends_indexed - t.ends_indexed, j.g.tally().ends_folded - t.ends_folded);
+        let (walked, folded) = (j.g.tally().walk_indexed - t.walk_indexed, j.g.tally().walk_folded - t.walk_folded);
         assert!(folded < n, "{folded} folds for {n} writes: a record folded more than once");
         assert!(walked < 2 * n, "{walked} tail rows indexed for {n} writes");
         // Sealed and applied in part: what stays is folded in full once,
@@ -1466,7 +1466,7 @@ mod counted {
         for i in 0..n {
             j.asks(&[set("x", &["d"], Value::Int(1), 1).stream(1000 + i)]);
         }
-        let folded = j.g.tally().ends_folded - t.ends_folded;
+        let folded = j.g.tally().walk_folded - t.walk_folded;
         assert!(folded < 3 * n, "{folded} folds in all: the kept value is folded once a record");
         j.asks(&[set("x", &["b", "c"], Value::Int(1), 1).stream(5000)]);
         rests(&j, refused(1, BAD_SHAPE));
@@ -1517,7 +1517,7 @@ mod counted {
             }
             let u = j.g.tally();
             let (indexed, dropped, folded) =
-                (u.ends_indexed - t.ends_indexed, u.ends_dropped - t.ends_dropped, u.ends_folded - t.ends_folded);
+                (u.walk_indexed - t.walk_indexed, u.walk_dropped - t.walk_dropped, u.walk_folded - t.walk_folded);
             let said = format!(
                 "lag {lag}: {pushed} rows, {sealed} batches, {popped} let go; indexed {indexed}, dropped {dropped}, \
                  folded {folded}"

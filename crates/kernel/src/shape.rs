@@ -16,7 +16,7 @@
 //! on, an `equals` guard's compare, or a whole row's value (the judge's
 //! `read_end`, SURFACE 5.6 and 5.11). A key at its applied version has no change past it, so
 //! the judge reads its applied value in place and never comes here; only
-//! a key past it does ([`Ends::fold`]).
+//! a key past it does ([`Walk::fold`]).
 //!
 //! **How a key's records are found.** An index of the tail rows chains
 //! each key's rows with a change, newest first: each row read once, the
@@ -72,7 +72,7 @@ const NO_FOLD: u32 = u32::MAX;
 /// row.
 const EMPTY: [u8; 2] = [OBJECT, 0];
 
-/// The most room the fold buffers are given together (`Ends::room`): a
+/// The most room the fold buffers are given together (`Walk::room`): a
 /// value longer than this grows its own buffer, as a long row's does, so
 /// one long row does not give its room to every buffer.
 const ROOM_MOST: u64 = 4096;
@@ -122,7 +122,7 @@ struct Fold {
 
 /// The judge's index of the tail and its kept folds.
 #[derive(Debug, Default)]
-pub(crate) struct Ends {
+pub(crate) struct Walk {
     /// The tail's rows let go, and its cuts, as the index last read them.
     popped: u64,
     cuts: u64,
@@ -178,7 +178,7 @@ macro_rules! step {
     };
 }
 
-impl Ends {
+impl Walk {
     /// Its buffers' room in bytes, when the tally is built (CP1).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
@@ -251,7 +251,7 @@ impl Ends {
         };
         #[cfg(feature = "tally")]
         let (mut folded, mut runs) = (0, 0);
-        let Ends { chain, folds, next, links, popped, each, .. } = &mut *self;
+        let Walk { chain, folds, next, links, popped, each, .. } = &mut *self;
         let popped = *popped;
         let fold = &mut folds[ix(f)];
         // The name and value of the `k`th row of the chain, if it is a field

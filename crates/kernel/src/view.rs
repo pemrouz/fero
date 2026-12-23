@@ -446,7 +446,7 @@ impl Group {
             share: self.share.room(),
             window: self.window.room(),
             calls: self.calls.room(),
-            ends: self.ends.room(),
+            walk: self.walk.room(),
         }
     }
 
@@ -473,10 +473,10 @@ impl Group {
             apply_reads: self.room.reads,
             streams_reached: self.streams.handed(),
             slots_reached: self.seq.reached(),
-            ends_indexed: self.ends.indexed,
-            ends_dropped: self.ends.dropped,
-            ends_folded: self.ends.folded,
-            ends_runs: self.ends.runs,
+            walk_indexed: self.walk.indexed,
+            walk_dropped: self.walk.dropped,
+            walk_folded: self.walk.folded,
+            walk_runs: self.walk.runs,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             call_list: self.calls.counted(),
             let_go: self.window.let_go,

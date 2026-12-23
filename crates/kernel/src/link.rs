@@ -61,7 +61,7 @@ pub(crate) struct Links {
     asks: Vec<u8>,
     /// Each of them: its link, its verb, its flags, and where its body
     /// starts and ends in `asks`.
-    spans: Vec<Kept>,
+    spans: Vec<KeptMessage>,
     /// The ask number of the last call each client link sent: the next one
     /// must be above it (SHAPES 7.5 field 1).
     last_call: BTreeMap<u32, u64>,
@@ -317,7 +317,7 @@ impl Links {
     fn keep(&mut self, link: u32, verb: u8, flags: u8, body: &[u8]) -> bool {
         let from = len64(&self.asks);
         self.asks.extend_from_slice(body);
-        self.spans.push(Kept { link, verb, flags, from, to: len64(&self.asks) });
+        self.spans.push(KeptMessage { link, verb, flags, from, to: len64(&self.asks) });
         true
     }
 
@@ -329,12 +329,12 @@ impl Links {
     /// Lends out the last step's asks and answers, with where each sits,
     /// so the routing can read them while it changes Node; [`Links::lend_back`]
     /// gives them back.
-    pub(crate) fn lend(&mut self) -> (Vec<u8>, Vec<Kept>) {
+    pub(crate) fn lend(&mut self) -> (Vec<u8>, Vec<KeptMessage>) {
         (core::mem::take(&mut self.asks), core::mem::take(&mut self.spans))
     }
 
     /// Takes back what [`Links::lend`] lent.
-    pub(crate) fn lend_back(&mut self, asks: Vec<u8>, spans: Vec<Kept>) {
+    pub(crate) fn lend_back(&mut self, asks: Vec<u8>, spans: Vec<KeptMessage>) {
         self.asks = asks;
         self.spans = spans;
     }
@@ -369,7 +369,7 @@ impl Links {
 /// One message kept from the last step's frame: its link, its verb, its
 /// flags, and where its body starts and ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Kept {
+pub(crate) struct KeptMessage {
     pub(crate) link: u32,
     pub(crate) verb: u8,
     pub(crate) flags: u8,

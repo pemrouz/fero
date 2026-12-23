@@ -700,11 +700,11 @@ fn s1_a_merge_folds_none_of_its_sets_and_the_next_read_folds_them_as_one_run() {
     let n = j.ask(merge("o", row(1)));
     assert_eq!(j.waiting(), vec![done(n, 65)], "taken, its sets one record a key");
     let u = j.g.tally();
-    assert_eq!(u.ends_folded - t.ends_folded, 0, "the merge's step folds none of its own sets");
+    assert_eq!(u.walk_folded - t.walk_folded, 0, "the merge's step folds none of its own sets");
     let n = j.ask(set("o", &["k00", "a"], int(9)));
     assert_eq!(j.waiting().last(), Some(&done(n, 66)));
     let w = j.g.tally();
-    assert_eq!((w.ends_folded - u.ends_folded, w.ends_runs - u.ends_runs), (64, 1), "one run of 64 sets");
+    assert_eq!((w.walk_folded - u.walk_folded, w.walk_runs - u.walk_runs), (64, 1), "one run of 64 sets");
     j.through();
     let mut want = row(1);
     if let Value::Object(fields) = &mut want {
@@ -819,7 +819,7 @@ fn last(j: &Bench) -> Option<(Vec<String>, Option<Vec<u8>>)> {
 /// between (the write before the merge keeps a fold, so the next read
 /// folds the run and the set from it). Fixed at the speed items' review:
 /// planted, the walk skipping the record after a run
-/// (`i = i.saturating_sub(m)` in `Ends::fold`) turns it red, where the
+/// (`i = i.saturating_sub(m)` in `Walk::fold`) turns it red, where the
 /// suite was green on it.
 #[test]
 fn s2_a_whole_row_set_right_after_a_run_is_folded() {

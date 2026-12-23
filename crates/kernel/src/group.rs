@@ -16,7 +16,7 @@ use crate::judge::Warm;
 use crate::lapse::Lapses;
 use crate::overlay::Overlay;
 use crate::seq::Seq;
-use crate::shape::Ends;
+use crate::shape::Walk;
 use crate::streams::Streams;
 use crate::tail::Tail;
 #[cfg(feature = "tally")]
@@ -78,7 +78,7 @@ pub struct Group {
     pub(crate) calls: Calls,
     /// The judge's index of the tail and its kept folds, for
     /// `shape-rule.2` (`shape.rs`).
-    pub(crate) ends: Ends,
+    pub(crate) walk: Walk,
     pub(crate) lapses: Lapses,
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
@@ -137,7 +137,7 @@ impl Group {
             tail: Tail::default(),
             warm: Warm::default(),
             calls: Calls::default(),
-            ends: Ends::default(),
+            walk: Walk::default(),
             lapses: Lapses::default(),
             whole: Whole::default(),
             expiry: Expiry::default(),

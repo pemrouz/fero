@@ -26,7 +26,7 @@ use crate::overlay::Overlay;
 use crate::place::INLINE;
 use crate::reckon::TTL_MORE;
 use crate::run_stream::RETRY;
-use crate::shape::Ends;
+use crate::shape::Walk;
 use crate::tail::{Spot, Tail};
 
 /// What a write's path holds at the log end, as an op reads it.
@@ -98,7 +98,7 @@ fn end_value<'a>(
     c: &'a Chunks,
     at: At,
     need: bool,
-    ends: &'a mut Ends,
+    walk: &'a mut Walk,
     big: &'a Big,
     overlay: &'a Overlay,
     tail: &'a Tail,
@@ -113,7 +113,7 @@ fn end_value<'a>(
             if p.end() == p.applied() {
                 (applied, p.bytes_applied())
             } else if need || p.bytes_pending() {
-                (ends.fold(Spot::Row(r), applied, tail, overlay, open, held), p.bytes_pending())
+                (walk.fold(Spot::Row(r), applied, tail, overlay, open, held), p.bytes_pending())
             } else {
                 (None, false)
             }
@@ -121,7 +121,7 @@ fn end_value<'a>(
         At::Overlay(o) => {
             let bytes = overlay.bytes(o);
             if need || bytes {
-                (ends.fold(Spot::Overlay(o), None, tail, overlay, open, held), bytes)
+                (walk.fold(Spot::Overlay(o), None, tail, overlay, open, held), bytes)
             } else {
                 (None, false)
             }
@@ -156,10 +156,10 @@ impl Group {
         want: Want<'_>,
         held: &dyn Held,
     ) -> EndRead {
-        let Group { ends, big, overlay, tail, open, room: apply, .. } = self;
+        let Group { walk, big, overlay, tail, open, room: apply, .. } = self;
         let mut room = [0; ix(INLINE)];
         let need = want.shape || want.field || want.op || want.equals.is_some();
-        let (value, bytes) = end_value(c, at, need, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let (value, bytes) = end_value(c, at, need, walk, big, overlay, tail, &open.bytes, &mut room, held);
         let Some(value) = value else { return EndRead::NOTHING };
         let mut read = EndRead { row: len64(value), ..EndRead::NOTHING };
         if path.step_count() == 0 {
@@ -243,9 +243,9 @@ impl Group {
     /// `self.warm.made` is set at `path`, as the apply's fold makes it.
     #[cold]
     fn row_after<'s>(&mut self, c: &Chunks, path: impl FieldPath<'s>, at: At, held: &dyn Held) -> u64 {
-        let Group { ends, big, overlay, tail, open, warm, .. } = self;
+        let Group { walk, big, overlay, tail, open, warm, .. } = self;
         let mut room = [0; ix(INLINE)];
-        let (value, _) = end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let (value, _) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
         let Some(value) = value else { return len64(&warm.made) };
         warm.edit.clear();
         match set_at(value, path, &warm.made, &mut warm.edit) {
@@ -263,9 +263,9 @@ impl Group {
     /// `retry` when it does not fit what is left.
     #[cold]
     pub(crate) fn touch_value(&mut self, c: &Chunks, ch: &Change<'_>, at: At, held: &dyn Held) -> Result<bool, u8> {
-        let Group { ends, big, overlay, tail, open, warm, room: apply, .. } = self;
+        let Group { walk, big, overlay, tail, open, warm, room: apply, .. } = self;
         let mut room = [0; ix(INLINE)];
-        let (value, may) = end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let (value, may) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
         let Some(value) = value else { return Err(ABSENT_ROW) };
         // The one copy of the value, from the log end: the record writer
         // copies it into the batch from here.
@@ -293,9 +293,9 @@ impl Group {
             Spot::Overlay(o) => At::Overlay(o),
             Spot::None => return,
         };
-        let Group { ends, big, overlay, tail, open, .. } = self;
+        let Group { walk, big, overlay, tail, open, .. } = self;
         let mut room = [0; ix(INLINE)];
-        end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
     }
 }
 
