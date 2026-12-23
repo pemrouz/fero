@@ -99,7 +99,7 @@ impl S {
     }
 }
 
-fn steps(steps: &[S]) -> Vec<Step<'_>> {
+pub fn steps(steps: &[S]) -> Vec<Step<'_>> {
     steps.iter().map(S::step).collect()
 }
 

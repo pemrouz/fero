@@ -16,168 +16,88 @@
 //!   (`row-store.3`), long rows and rows made or removed since included;
 //! - a seeded run against a plain model of rows, which keeps a copy of its
 //!   rows at each take and works out each notice, folded one a row
-//!   (`common::fold`);
+//!   (`common::notices`);
 //! - with the `tally` feature, a copy is saved once a row a window.
 
-extern crate alloc;
-
-use alloc::collections::{BTreeMap, BTreeSet};
-
-use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
-use wire::batch::{begin, seal, Head};
-use wire::change::{put_change, put_steps, Type};
-use wire::edit::{remove_at, set_at, Edit, Step};
-use wire::record::{put_change_record, Numbers};
-use wire::value::{put_value, Value, NAN};
-use wire::{Keys, Reader, Version};
+use kernel::{GroupOpts, Notice};
+use wire::change::Type;
+use wire::edit::{set_at, Edit, Step};
+use wire::value::{Value, NAN};
+use wire::Version;
 
 mod common;
+use common::ask::{enc, key, v, P, S};
+use common::bench::OPTS;
 use common::draw::Seeded;
-use common::fold::one_a_row;
-use common::group;
+use common::notices::{entry, Copy, Model, Rec, Took};
 
-const RES: [u8; 16] = [5; 16];
-const OPTS: GroupOpts = GroupOpts { resource: RES, group: 1, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
-
-fn enc(v: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, v);
-    out
-}
-
-fn v(seq: u64) -> Version {
-    Version::new(0, seq).unwrap()
-}
-
-/// The row key of key `k`: two steps, a partition and the key's name.
-fn rows(k: u32) -> [Step<'static>; 2] {
-    let names = ["k0", "k1", "k2", "k3", "k4", "k5"];
-    [Step::Text("p"), Step::Text(names[usize::try_from(k).unwrap()])]
-}
-
-/// A row key's bytes as the index and a place hold them (SHAPES 5.1).
+/// The key of row `k`.
 fn key_bytes(k: u32) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_steps(&mut out, &rows(k));
-    out
+    key(P, &format!("k{k}"))
 }
 
-/// A notice as a test reads it: its flags, row, version and bytes, and
-/// with bit 2 its row's bytes before, empty for no row.
-type Noted = (u8, u32, Version, Option<Vec<u8>>, Option<Vec<u8>>);
-
-/// A row a take gives to read again: its number, and its version and
-/// bytes as the take before left it, or none.
-type Reread = (u32, Option<Row>);
-
-/// A row as a read gives it: its version and bytes.
-type Row = (Version, Vec<u8>);
-
-/// What a take gave: its notices, whether something listened in its
-/// window, and its rows to read again.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Took {
-    notices: Vec<Noted>,
-    listened: bool,
-    again: Vec<Reread>,
+fn set(k: u32, path: &[&str], value: &Value) -> Rec {
+    Rec { value: Some(enc(value)), ..remove(k, path) }
 }
 
-/// One record: an update (a whole-row set when its path is empty) or a
-/// remove (a whole row's when its path is empty), on key `k`.
-#[derive(Clone, Debug)]
-struct Rec {
-    k: u32,
-    path: Vec<&'static str>,
-    value: Option<Vec<u8>>,
-}
-
-fn set(k: u32, path: &[&'static str], value: &Value) -> Rec {
-    Rec { k, path: path.to_vec(), value: Some(enc(value)) }
-}
-
-fn remove(k: u32, path: &[&'static str]) -> Rec {
-    Rec { k, path: path.to_vec(), value: None }
+fn remove(k: u32, path: &[&str]) -> Rec {
+    Rec { key: key_bytes(k), path: path.iter().map(|&s| S::from(s)).collect(), value: None }
 }
 
 fn row(a: i32, b: &str) -> Value {
     Value::Object(vec![("a".into(), Value::Int(a)), ("b".into(), Value::Text(b.into()))])
 }
 
-/// One group on one copy, fed committed entries in order as a follower.
+/// A row as a read gives it: its version and bytes.
+type Row = (Version, Vec<u8>);
+
+/// One copy, fed entries of records with the sequences in order, as a
+/// follower.
 struct Run {
-    g: Group,
-    c: Chunks,
-    fx: Effects,
+    copy: Copy,
+    /// The next entry's index, and its first record's sequence.
     index: u64,
     next: u64,
-    seq: u64,
+}
+
+impl core::ops::Deref for Run {
+    type Target = Copy;
+    fn deref(&self) -> &Copy {
+        &self.copy
+    }
+}
+
+impl core::ops::DerefMut for Run {
+    fn deref_mut(&mut self) -> &mut Copy {
+        &mut self.copy
+    }
 }
 
 impl Run {
     fn new() -> Run {
-        Run { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), index: 0, next: 1, seq: 0 }
+        Run { copy: Copy::new(&GroupOpts { slots: 16, held: (0, 16), ..OPTS }), index: 1, next: 1 }
     }
 
     /// Applies one entry of `recs`, each stamped with the next sequence,
     /// and gives the notices it made.
     fn apply(&mut self, recs: &[Rec]) -> u32 {
-        let mut out = Vec::new();
-        begin(&mut out);
-        for r in recs {
-            self.seq += 1;
-            let mut bytes = Vec::new();
-            let mut keys = Keys::new();
-            let path: Vec<Step<'_>> = r.path.iter().map(|s| Step::Text(s)).collect();
-            let ty = if r.value.is_some() { Type::Update } else { Type::Remove };
-            put_change(&mut bytes, &rows(r.k), &path, None, r.value.as_deref());
-            let change = Reader::new(&bytes).change(ty, false, &mut keys).unwrap();
-            let numbers = Numbers { stream: 1, number: self.seq, floor: self.seq.saturating_sub(4) };
-            put_change_record(&mut out, self.seq, &numbers, &change);
-        }
-        let head = Head { resource: RES, group: OPTS.group, term: 1, base: self.next, time: 0 };
-        seal(&mut out, &head, u32::try_from(recs.len()).unwrap()).unwrap();
+        let made = self.copy.apply(self.index, &entry(self.next, recs));
         self.index += 1;
         self.next += u64::try_from(recs.len()).unwrap();
-        self.g.step(&mut self.c, Input::Apply(Entry { index: self.index, term: 1, data: &out }), &mut self.fx);
-        self.fx.made
-    }
-
-    /// A take: each notice's flags, row, version, bytes and bytes
-    /// before, whether something listened, and the rows to read again.
-    /// Each notice with bit 2 takes the next span of bytes before, and
-    /// there is one such span a notice with bit 2.
-    fn take(&mut self) -> Took {
-        self.g.step(&mut self.c, Input::Take, &mut self.fx);
-        let fx = &self.fx;
-        let cut =
-            |s: kernel::Span| fx.arena[usize::try_from(s.at).unwrap()..][..usize::try_from(s.len).unwrap()].to_vec();
-        let mut before = fx.before.iter();
-        let notices = fx
-            .notices
-            .iter()
-            .map(|n| (n.flags, n.row, n.version, n.bytes.map(cut), n.before().then(|| cut(*before.next().unwrap()))))
-            .collect();
-        assert!(before.next().is_none(), "one span before a notice with bit 2");
-        let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v, cut(s))))).collect();
-        Took { notices, listened: fx.listened, again }
+        made
     }
 
     /// Row `row`'s key and its row as of the last take, as call 6's form 2
     /// reads them.
     fn by_number(&self, row: u32) -> Option<(Vec<u8>, Option<Row>)> {
         let key = self.key_at(row)?;
-        let mut out = Vec::new();
-        Some((key.clone(), self.g.read(&self.c, &key, &mut out).map(|(v, b)| (v, b.to_vec()))))
-    }
-
-    fn listen(&mut self, on: bool) {
-        self.g.step(&mut self.c, Input::Listen(on), &mut self.fx);
+        let read = self.copy.read(&key);
+        Some((key, read))
     }
 
     /// Key `k`'s row as of the last take.
-    fn read(&self, k: u32) -> Option<(Version, Vec<u8>)> {
-        let mut out = Vec::new();
-        self.g.read(&self.c, &key_bytes(k), &mut out).map(|(v, b)| (v, b.to_vec()))
+    fn read(&self, k: u32) -> Option<Row> {
+        self.copy.read(&key_bytes(k))
     }
 
     /// Row `row`'s key as of the last take.
@@ -468,125 +388,6 @@ fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     assert_eq!(r.read(1).map(|(_, b)| b), Some(enc(&zero)));
 }
 
-/// A row the open window saved for a record that moved nothing (a refused
-/// field edit) notes where its notice would go, and another row's notice
-/// takes that place; the row's later record checks the place names it,
-/// so gets its own notice, not the other row's (spec/SURFACE.md 5.15:
-/// the index is taken only when it names the row).
-#[test]
-fn a_row_saved_by_a_refused_edit_gets_its_own_notice() {
-    let mut r = Run::new();
-    r.apply(&[set(0, &[], &row(1, "a")), set(1, &[], &row(1, "b"))]);
-    r.take();
-    let made = r.apply(&[remove(0, &["toString"]), set(1, &["a"], &Value::Int(2)), set(0, &["a"], &Value::Int(3))]);
-    assert_eq!(made, 2, "the refused edit moves nothing");
-    let u = Type::Update.code();
-    let notices = vec![(u, 1, v(4), None, None), (u, 0, v(5), None, None)];
-    assert_eq!(r.take(), Took { notices, ..Took::default() });
-}
-
-/// A plain model of one group's rows: each key's row number, version and
-/// bytes (none once removed), the rows as of the last take, the notices of
-/// the open window and the rows they named, and the listener, with
-/// whether it was switched off since the last take.
-#[derive(Default)]
-struct Model {
-    rows: BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>,
-    made: u32,
-    taken: BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>,
-    window: Vec<Noted>,
-    noticed: BTreeSet<u32>,
-    listening: bool,
-    next: Option<bool>,
-    off: bool,
-    seq: u64,
-}
-
-impl Model {
-    /// Applies one record at version `v`, and works out its notice.
-    fn apply(&mut self, rec: &Rec, v: Version) {
-        let ty = if rec.value.is_some() { Type::Update } else { Type::Remove };
-        let whole = rec.path.is_empty();
-        let (row, old) = match self.rows.get(&rec.k) {
-            Some(&(row, _, ref b)) => (row, b.clone()),
-            None if whole && rec.value.is_some() => {
-                self.made += 1;
-                (self.made - 1, None)
-            }
-            None => return,
-        };
-        let (new, same) = match (&old, &rec.value) {
-            (_, Some(value)) if whole => (Some(value.clone()), false),
-            (Some(_), None) if whole => (None, false),
-            (None, _) => return,
-            (Some(b), value) => {
-                let path: Vec<Step<'_>> = rec.path.iter().map(|s| Step::Text(s)).collect();
-                let mut out = Vec::new();
-                let edit = match value {
-                    Some(value) => set_at(b, &path[..], value, &mut out),
-                    None => remove_at(b, &path[..], &mut out),
-                };
-                match edit.unwrap() {
-                    Edit::Same => (Some(b.clone()), true),
-                    Edit::Changed => (Some(out), false),
-                }
-            }
-        };
-        let gone = new.is_none();
-        // A row's first notice in the window, while something listens,
-        // carries the row as the last take left it: empty for no row.
-        let first = self.noticed.insert(row);
-        let before =
-            (self.listening && first).then(|| self.taken.get(&rec.k).and_then(|t| t.2.clone()).unwrap_or_default());
-        let flags = ty.code()
-            | if same { Notice::SAME } else { 0 }
-            | if gone { Notice::GONE } else { 0 }
-            | if before.is_some() { Notice::BEFORE } else { 0 };
-        let bytes = (self.listening && !same && !gone).then(|| new.clone().unwrap());
-        self.window.push((flags, row, v, bytes, before));
-        self.rows.insert(rec.k, (row, v, new));
-    }
-
-    fn listen(&mut self, on: bool) {
-        self.next = Some(on);
-        self.off |= !on;
-    }
-
-    /// A take: the window's notices, folded one a row; or, when something
-    /// listens at it and nothing listened at some moment since the take
-    /// before, each row they named, once, in row number order, as the last
-    /// take left it.
-    fn take(&mut self) -> Took {
-        let listened = self.listening;
-        let window = core::mem::take(&mut self.window);
-        let t = if self.next.unwrap_or(self.listening) && (self.off || !self.listening) {
-            let named: BTreeSet<u32> = window.iter().map(|n| n.1).collect();
-            let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
-            Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
-        } else {
-            // One notice a row (spec/SURFACE.md 5.15).
-            let made: Vec<_> = window.iter().map(|n| (n.0, n.1, n.2)).collect();
-            let by_row = |rows: &BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>| {
-                rows.values().filter_map(|(row, _, b)| b.clone().map(|b| (*row, b))).collect()
-            };
-            let notices = one_a_row(&made, &by_row(&self.taken), &by_row(&self.rows), listened);
-            Took { notices, listened, again: vec![] }
-        };
-        if let Some(on) = self.next.take() {
-            self.listening = on;
-        }
-        self.off = false;
-        self.noticed.clear();
-        self.taken = self.rows.clone();
-        t
-    }
-
-    /// The rows there as of the last take.
-    fn count(&self) -> u64 {
-        u64::try_from(self.taken.values().filter(|t| t.2.is_some()).count()).unwrap()
-    }
-}
-
 /// A random record on one of six keys: whole sets, some long, field writes
 /// of `a` (some writing what is there; ints, floats, bytes and arrays),
 /// field removes of `b`, and whole
@@ -644,29 +445,26 @@ fn seeded_reads_and_takes_agree_with_a_plain_model() {
                 _ => {
                     let recs: Vec<Rec> = (0..1 + s.below(4)).map(|_| seeded_rec(&mut s)).collect();
                     let before = m.window.len();
-                    for rec in &recs {
-                        m.seq += 1;
-                        m.apply(rec, v(m.seq));
-                    }
+                    m.entry(&entry(r.next, &recs));
                     let made = r.apply(&recs);
                     assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the notices made");
                 }
             }
             for k in 0..6 {
-                let want = m.taken.get(&k).and_then(|(_, v, b)| b.clone().map(|b| (*v, b)));
+                let want = m.taken.get(&key_bytes(k)).and_then(|(_, v, b)| b.clone().map(|b| (*v, b)));
                 assert_eq!(r.read(k), want, "{at}: key {k}");
             }
             for row in 0..8 {
-                let want = m.taken.iter().find(|(_, t)| t.0 == row).map(|(&k, _)| key_bytes(k));
+                let want = m.taken.iter().find(|(_, t)| t.0 == row).map(|(k, _)| k.clone());
                 assert_eq!(r.key_at(row), want, "{at}: row {row}");
             }
             let mut want: Vec<_> =
-                m.taken.iter().filter_map(|(&k, (row, v, b))| b.clone().map(|b| (*row, key_bytes(k), *v, b))).collect();
+                m.taken.iter().filter_map(|(k, (row, v, b))| b.clone().map(|b| (*row, k.clone(), *v, b))).collect();
             want.sort();
             let mut got = r.pass();
             got.sort();
             assert_eq!(got, want, "{at}: the full pass");
-            assert_eq!(r.g.count(), m.count(), "{at}: the count");
+            assert_eq!(r.g.count(), u64::try_from(want.len()).unwrap(), "{at}: the count");
         }
     }
 }
