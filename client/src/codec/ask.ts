@@ -481,7 +481,7 @@ export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
 export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
-export const HAS_CHECK = 1
+const HAS_CHECK = 1
 /** The highest answer stage SHAPES 11.6 names: 2, `replicated`. */
 export const STAGE_MAX = 2
 
