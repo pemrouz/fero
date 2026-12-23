@@ -41,7 +41,7 @@ export class Link {
   readonly asks = new Map<number, Sent>()
   /** The resources whose check rode an ASK here (2.2: "a check on another link"). */
   readonly checked = new Set<string>()
-  /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2; 2.14 pick 6). */
+  /** The resources whose check was answered here: a `SUB` goes only on such a link (2.2, 2.8). */
   readonly known = new Set<string>()
   /** The next subscription number (SHAPES 7.6 field 1): from 0, and none is named twice. */
   nextSub = 0

@@ -61,7 +61,7 @@ const checkId = (id: bigint): void => {
 export class Stream {
   /** The stream's 8 bytes (SHAPES 7.5 field 5). */
   id: bigint
-  /** Whether its caller gives its numbers (pick 19); else this stream makes them, from 1. */
+  /** Whether its caller gives its numbers (2.4, "A stream the caller gives"); else this stream makes them, from 1. */
   readonly given: boolean
   /** Its count of its attempts in this life: each attempt's call id (SHAPES 2, 7.5 field 19). */
   calls = 0
@@ -170,7 +170,7 @@ export class Stream {
    * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
    * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
    * out under the new id, where its number could be one the new life gives again. A caller's
-   * stream may keep its id, as a deriver's does in every life (2.15 pick 4): its count of
+   * stream may keep its id, as a deriver's does in every life (2.15): its count of
    * attempts then goes on, so no two attempts of the id share a text (SHAPES 2).
    */
   newLife(id: bigint): void {
@@ -219,9 +219,9 @@ export class Streams {
   /** Its own streams, whose ids `#ids` keeps apart: an attempt rides only one of them. */
   readonly #mine = new WeakSet<Stream>()
   readonly #onLife: () => void
-  /** Past sessions, each let go once no attempt of it is open (2.19 pick 5). */
+  /** Past sessions, each let go once no attempt of it is open (2.7). */
   #past: Stream[] = []
-  /** The session now: a lapse gives a new one (2.19 pick 5). */
+  /** The session now: a lapse gives a new one (2.7). */
   session: Stream
 
   /** `onLife` is told at each new life of a stream: the old life's open attempts end. */
@@ -253,7 +253,7 @@ export class Streams {
 
   /**
    * A new session, which every later attempt takes. The old stream stays, with its id, numbers
-   * and holes, while an attempt of it is open, and is let go after (2.19 pick 5). Gives the old.
+   * and holes, while an attempt of it is open, and is let go after (2.7). Gives the old.
    */
   renew(): Stream {
     const old = this.session
@@ -341,7 +341,7 @@ export interface Attempt {
   unsure: boolean
   /** The code of its last answer, for question 1's (B). */
   last: number | null
-  /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (pick 16). */
+  /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (2.4, "Routing"). */
   turn: number
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void

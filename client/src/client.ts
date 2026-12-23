@@ -1,4 +1,4 @@
-// The step object (client DESIGN 2.1; 2.12 picks 2, 5, 8, 9, 16 and 18): the client with no
+// The step object (client DESIGN 2.1): the client with no
 // I/O. It reads no clock, sets no timer and opens no socket. Its inputs are `up(link)` and
 // `down(link)` from whoever holds the sockets, `deliver(link, bytes)`, and `tick(now)`, the
 // world's monotonic milliseconds; its time is its last tick's. Its one output is `drain()`:
@@ -8,11 +8,12 @@
 // `drain()`, and only on a link that is up, so one frame a link a turn is made in one place
 // (`write-surface.13`, link.ts) and no copy waits on a link for its attempt to end before it.
 //
-// It holds the links, one per address (`links.1`); the resources, each with its routes; the
-// hints of the open (2.2); and the attempts not ended, in the order made. An attempt is
-// checked and encoded at issue (write.ts, call.ts), then sent as copies, each with a fresh
-// head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
-// and the routing's in route.ts. A process has one client and one session, shared by every
+// It joins the parts, and each keeps its own state: the links (link.ts), the opens with their
+// hints and routes (opens.ts, route.ts), the session and the other streams (session.ts), the
+// attempts not ended (attempts.ts), what waits for a selection to catch up (behind.ts), the
+// selections (select.ts) and the lease (lease.ts). A verb's checks at issue are its own file's
+// (write.ts, batch.ts, room.ts, setfn.ts, call.ts, get.ts, connect.ts); what comes before and
+// after them is here (`#to`, `#put`). A process has one client and one session, shared by every
 // resource it opens (API 7).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
@@ -61,7 +62,7 @@ export interface ClientOptions {
   fault?: (link: number, e: unknown) => void
   /** The client's time at the start, in the world's monotonic milliseconds. */
   now?: number
-  /** Where a throw from app code's callback goes: the fault printer unless given (2.14 pick 18). */
+  /** Where a throw from app code's callback goes: the fault printer unless given (2.1). */
   print?: Printer
   /**
    * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
@@ -70,7 +71,7 @@ export interface ClientOptions {
    */
   line?: boolean
   /**
-   * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. On the
+   * Whether the session holds a lease in `#sessions` (2.7): on unless false. On the
    * line, off unless true: a server life's client asks for one (the server page's 2.12); a client
    * of its own for a call's replay does not.
    */
@@ -91,9 +92,9 @@ export class Client {
   readonly project: string
   /** Frames sealed and items encoded, for the counted pins. */
   readonly tally: Tally = { encodes: 0, frames: 0 }
-  /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
+  /** `lane()` calls and commit objects made, for the counted pins (2.1, 5.5). */
   readonly folds: FoldTally = { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, versions: 0 }
-  /** The client's one `data` Runtime (2.14 pick 3). */
+  /** The client's one `data` Runtime (2.9). */
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
   readonly reads = new Selections()
@@ -114,7 +115,7 @@ export class Client {
   #setFns = 0
   /** What its parts are given (select.ts). */
   readonly #net: Net
-  /** The session's lease (2.7, 2.19); null on the line unless its maker asked for one. */
+  /** The session's lease (2.7); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0
@@ -157,8 +158,8 @@ export class Client {
 
   /**
    * `session.ms`: a lease lapses this long after its last renew's writer time, and the client
-   * renews every third of it (2.19 pick 4). 10,000 ms (API 9), the span a server ends a lease at.
-   * No option names it (V5-61; 2.19 pick 13): the world's clients and the tests' take a shorter
+   * renews every third of it (2.7). 10,000 ms (API 9), the span a server ends a lease at.
+   * No option names it (V5-61; 2.7): the world's clients and the tests' take a shorter
    * span from a subclass that overrides this, as a seed that runs 2 s of world time needs.
    */
   protected sessionMs(): number { return SESSION_MS }
@@ -442,7 +443,7 @@ export class Client {
    */
   stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
 
-  // ---- The lease (2.7, 2.19) ----
+  // ---- The lease (2.7) ----
 
   /**
    * The lease starts again: its register, of a session never registered before, so a session
@@ -457,9 +458,8 @@ export class Client {
 
   /**
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
-   * renew, guarded by the version of the last `done` (2.19 picks 2 to 4). One is out at a time,
-   * and it ends before the lease writes again: a lapse comes at its own end, and a destroy ends
-   * it.
+   * renew, guarded by the version of the last `done` (2.7). One is out at a time, and it ends
+   * before the lease writes again: a lapse comes at its own end, and a destroy ends it.
    */
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
@@ -473,8 +473,8 @@ export class Client {
         lease.done((value as Ack).version, this.#now)
         return
       }
-      // A renew of the session now answered `conflict`: its lapse has committed (pick 5). Any
-      // other end goes on a span later.
+      // A renew of the session now answered `conflict`: its lapse has committed. Any other end
+      // goes on a span later.
       if (w.count > 0 && value instanceof FeroError && value.code === 'conflict') this.#lapse()
       else lease.failed(this.#now)
     }
@@ -484,16 +484,16 @@ export class Client {
     else this.#leaseWrites++
   }
 
-  /** How many stream ids the client holds apart, past sessions not yet let go among them (2.19 pick 5). */
+  /** How many stream ids the client holds apart, past sessions not yet let go among them (2.7). */
   get streamIds(): number { return this.#streams.size }
 
-  /** The lease's writes issued so far (2.19 pick 10): each an attempt, encoded once as any. */
+  /** The lease's writes issued so far (2.7): each an attempt, encoded once as any. */
   get leaseWrites(): number { return this.#leaseWrites }
 
   /**
-   * The session lapsed (2.19 pick 5): a new session at once, which every later attempt takes,
-   * and its register. The old stream keeps its id and numbers while an attempt of it is open:
-   * each goes on to its group's own answer, `done` or `lapsed` (V5-54).
+   * The session lapsed (2.7): a new session at once, which every later attempt takes, and its
+   * register. The old stream keeps its id and numbers while an attempt of it is open: each goes
+   * on to its group's own answer, `done` or `lapsed` (V5-54).
    */
   #lapse(): void {
     const old = this.#streams.renew()
@@ -511,9 +511,9 @@ export class Client {
   }
 
   /**
-   * Answers the writes and calls in flight of handle `h` `destroyed` (pick 6): outcome `unknown`
-   * once a copy left, `refused` before; each number is a hole. At the resource's last handle,
-   * every attempt of the resource still in flight, any handle's or none's.
+   * Answers the writes and calls in flight of handle `h` `destroyed` (2.2, "The handle"): outcome
+   * `unknown` once a copy left, `refused` before; each number is a hole. At the resource's last
+   * handle, every attempt of the resource still in flight, any handle's or none's.
    */
   answerDestroyed(h: Holder): void {
     if (h.closed) return
@@ -691,7 +691,7 @@ export class Client {
   #answer(link: Link, ans: Answer): void {
     const sent = link.asks.get(ans.ask)
     if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
-    // An answer an ask cannot get closes the link (pick 9).
+    // An answer an ask cannot get closes the link (2.1, "Links").
     if (ans.code === END_CODE || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
     // A group with no member could take no ask: a layout that names one is a fault, never learned.
     const empty = ans.check?.groups.find((g) => g.members.length === 0)

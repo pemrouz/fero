@@ -15,7 +15,7 @@ import { FeroError, refused } from './error.ts'
 export const INHERITED = new Set(['__defineGetter__', 'constructor', '__defineSetter__', 'hasOwnProperty', '__lookupGetter__',
   '__lookupSetter__', 'isPrototypeOf', 'propertyIsEnumerable', 'toString', 'valueOf', '__proto__', 'toLocaleString'])
 
-/** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15 pick 2). */
+/** fero's resource of joined slots, held at depth 2 (`record-key.1`; 2.15). */
 export const GROUPS = '#groups'
 
 /**

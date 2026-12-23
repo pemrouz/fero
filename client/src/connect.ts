@@ -1,4 +1,4 @@
-// The live link's handle (client DESIGN 2.9; 2.14 picks 13 and 14): what `connect()` gives.
+// The live link's handle (client DESIGN 2.9): what `connect()` gives.
 //
 // `connect()` keeps the lens's partition live here, or the whole resource on the root, and gives
 // a handle with `value`, `ready`, `closed`, `cursor` and a bound `disconnect` (`connect.1`), and

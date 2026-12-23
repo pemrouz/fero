@@ -1,4 +1,4 @@
-// The fold (client DESIGN 2.9; 2.14 picks 12 and 13): records and pictures into a resource's
+// The fold (client DESIGN 2.9): records and pictures into a resource's
 // store, and the commit objects its links are handed. The only file that writes the store
 // (`write-surface.10`: no row shows before its commit is folded).
 //
@@ -47,7 +47,7 @@ export interface Commit {
 /** A change a run took, with its version. */
 export interface Taken { readonly change: Change, readonly version: Parts }
 
-/** What cannot fold: its subscription stops with this named fault (2.14 pick 12). */
+/** What cannot fold: its subscription stops with this named fault (2.9). */
 export class Unfoldable extends Error {
   constructor(what: string) {
     super(`fero: ${what}`)

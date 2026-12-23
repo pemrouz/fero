@@ -1,4 +1,4 @@
-// Routing (client DESIGN 2.2, 2.4; 2.12 pick 16): which server an attempt goes to. A slot's
+// Routing (client DESIGN 2.2; 2.4, "Routing"): which server an attempt goes to. A slot's
 // group comes from the layout a check's answer brought (SHAPES 7.5 field 12); the group's
 // leader from that answer's leader hint, then from a later check's answer or `moved`'s `where`
 // (`route-smart.1`), else each member in turn. `no-leader` and a lost link turn to the next.
