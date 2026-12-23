@@ -444,7 +444,7 @@ It ends `ok call-stream` once every run has completed. A safety property that fa
 | [CallStream.tla](CallStream.tla) | the model: every candidate as constants, the marked rule lines (`@rule`, `@keeps`), the plant points and the properties |
 | [CallStreamLive.tla](CallStreamLive.tla) | the tag the "always can finish" walk needs, as models/founding's `SettingsLive.tla` |
 | [CallStreamReach.tla](CallStreamReach.tla) | the reach checks, with a ghost variable that notes events, kept out of `CallStream.tla` so the safety runs are the page's model exactly |
-| [configs.py](configs.py) | writes the 713 `.cfg` files, one per run and kept in git, and [runs.list](runs.list): each run's stage, candidate, module, cfg and wanted end |
+| [configs.py](configs.py) | writes the `.cfg` files, one per run, and `runs.list`, neither kept in git; `run.sh` runs it first: each run's stage, candidate, module, cfg and wanted end |
 | `*.cfg` | one run each, made by `configs.py` |
 | [run.sh](run.sh) | the runner: stages 1 to 3, `big`, one candidate, `only`, `resend`, `trace`, `mutants` (stage 4, with `PICK` and `RESUME`) and `resume` |
 | [agef.py](agef.py) | the "always can finish" walk over TLC's graph, from models/founding unchanged |
@@ -1163,7 +1163,6 @@ AnswerWrite(a) ==
 
 ```sh
 export TLA_JAR=<the tools jar>
-python3 configs.py                                  # every cfg and runs.list
 python3 mutate.py --check                           # 91 lines, each plants and parses
 JOBS=2 WORKERS=2 ./run.sh kag-c0b                   # stages 1 to 3, as built (judged)
 JOBS=2 WORKERS=2 ./run.sh kag-c0r                   # stages 1 to 3, as run (the record frame)

@@ -35,7 +35,8 @@
 #                            failure's trace is a shortest one, and save it as
 #                            results/traces/NAME.txt (not added to runs.txt)
 #
-# runs.list (made by configs.py) names each run, its module and what it must
+# configs.py, run first each time, writes each run's .cfg and runs.list (neither is
+# in git). runs.list names each run, its module and what it must
 # end as:
 #   pass      the safety properties.  A property that fails is a result for
 #             the candidate, not a failure of the runner: the line says which.
@@ -174,7 +175,7 @@ if [ "${1:-}" = "mutants" ]; then
   shift; exec python3 "$HERE/mutate.py" stage4 "$@"
 fi
 
-[ -f "$HERE/runs.list" ] || { echo "no runs.list: run python3 configs.py"; exit 1; }
+python3 "$HERE/configs.py" >/dev/null || { echo "configs.py failed"; exit 1; }
 CANDS="ka-c0 ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1"
 
 # pick STAGE CANDS: the runs.list lines of those stages and candidates
