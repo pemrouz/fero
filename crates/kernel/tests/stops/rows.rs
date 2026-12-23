@@ -53,6 +53,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_yes_below_its_log_end_is_dropped_and_it_asks_again", a_yes_below_its_log_end_is_dropped_and_it_asks_again),
     ("a_done_group_whose_log_grows_past_the_yes_asks_again", a_done_group_whose_log_grows_past_the_yes_asks_again),
     ("a_stopping_leader_hands_the_group_to_a_caught_up_voter", a_stopping_leader_hands_the_group_to_a_caught_up_voter),
+    (
+        "a_stopping_leader_sends_a_kept_hints_record_before_it_hands_over",
+        a_stopping_leader_sends_a_kept_hints_record_before_it_hands_over,
+    ),
     ("a_leaving_leader_hands_the_group_over_too", a_leaving_leader_hands_the_group_over_too),
     ("a_stopping_leader_waits_for_its_calls_to_end", a_stopping_leader_waits_for_its_calls_to_end),
     ("a_stopping_leader_hands_to_no_draining_voter", a_stopping_leader_hands_to_no_draining_voter),
@@ -379,6 +383,16 @@ fn a_stopping_leader_hands_the_group_to_a_caught_up_voter() -> Result<(), String
     same("the step", b.step(NOW), Got::Transfer(B, false))?;
     let mut b = stopping(&W { preferred: Some(C), ..healthy() }, Kind::Drain);
     same("to the preferred member", b.step(NOW), Got::Transfer(C, false))
+}
+
+/// HEAL 2.7 and 2.8: a kept lead hint's record goes before a stopping
+/// leader's hand-over, as before the watchdog's hand-away, else it is lost
+/// with this leadership (G10's review: as first built, the hand-over went
+/// first).
+fn a_stopping_leader_sends_a_kept_hints_record_before_it_hands_over() -> Result<(), String> {
+    let mut b = stopping(&W { lead_hint: Some(C), ..healthy() }, Kind::Drain);
+    same("the first step", b.step(NOW), Got::Hint(C))?;
+    same("the next", b.step(NOW + 1), Got::Transfer(B, false))
 }
 
 fn a_leaving_leader_hands_the_group_over_too() -> Result<(), String> {

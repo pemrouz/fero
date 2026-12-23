@@ -1035,15 +1035,15 @@ impl Heal {
         let preferred = f.home.preferred(f.own.group());
         let out = match self.asked_for(f, preferred, wait) {
             Some(out) => Some(out),
-            // A kept hint whose record has never gone holds the hand-away
-            // until it goes, after item 8's update: once the home table
-            // names the machine, its own hand-back brings the group to it
-            // from whoever leads, so the hint outlives this leadership.
+            // A kept hint whose record has never gone holds a stopping
+            // leader's hand-over and the hand-away until it goes, after
+            // item 8's update: once the home table names the machine, its
+            // own hand-back brings the group to it from whoever leads, so
+            // the hint outlives this leadership.
+            None if (self.stop.is_some() || self.away) && self.hint_first(f) => None,
             // A stopping leader's hand-over (HEAL 2.7), the watchdog's pick.
             None if self.stop.is_some() => self.hand_over(f, preferred, wait),
-            None if self.away && !(self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)) => {
-                self.hand_away(f, preferred, wait)
-            }
+            None if self.away => self.hand_away(f, preferred, wait),
             None => None,
         };
         if out.is_some() && self.away {
@@ -1259,6 +1259,12 @@ impl Heal {
         }
         self.hint_at = Some(f.now);
         Some(Out::Hint(self.hint))
+    }
+
+    /// Whether a kept lead hint's record has never gone and is to go, so
+    /// a hand-over or a hand-away waits for it.
+    fn hint_first(&self, f: &Facts<'_>) -> bool {
+        self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)
     }
 
     /// Whether a lead hint's record is still to go to the home group, its
