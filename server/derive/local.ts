@@ -10,7 +10,7 @@
 //                 the row number varint, the version and the value; then u8 0 and the cursor to
 //                 go on from, 0 once done
 //   taken()       the end of the next turn whose takes gave bytes
-//   fresh()       a fresh point of the target (call 9, `Main.point`)
+//   point()       a fresh point of the target (call 9, `Main.point`)
 //
 // Each read goes into a room of 1 MiB, the main thread's take room (a dial). Node gives 0 for a
 // read past its room. Forms 1 and 3 always give a byte or more, so 0 there is a room too small;
@@ -107,6 +107,6 @@ export const localOf = (m: Main, target: string, groups: string): Local => {
       return out
     },
     taken: () => m.nextTake(),
-    fresh: () => m.point(target),
+    point: () => m.point(target),
   }
 }

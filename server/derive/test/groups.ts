@@ -42,8 +42,8 @@ export class Groups {
       row: (p, row) => this.applied.get(key(p, row)) ?? null,
       rows: (p) => [...this.applied].filter(([k]) => k.startsWith(`${p}\n`)).map(([k, r]) => [k.slice(p.length + 1), r.value] as const),
       taken: () => new Promise<void>((resolve) => { this.#waiters.push(resolve) }),
-      fresh: () => {
-        this.log.push('fresh')
+      point: () => {
+        this.log.push('point')
         const p = this.points.shift() ?? true
         return Promise.resolve(typeof p === 'function' ? p() : p)
       },

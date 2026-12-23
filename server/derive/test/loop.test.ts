@@ -342,7 +342,7 @@ test('expired: the marks are read again; at or past the earliest kept record the
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
   assert.equal(w.g.log.filter((x) => x === 'marks').length, marksRead + 1, 'read again')
-  assert.ok(!w.g.log.includes('fresh'), 'past the cut at the first read: no fresh point (R5)')
+  assert.ok(!w.g.log.includes('point'), 'past the cut at the first read: no fresh point (R5)')
   assert.equal(w.loop.counts.lives, 2, 'a new life at once, with no pause')
   assert.equal(w.loop.counts.expired, 0)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -668,7 +668,7 @@ test('expired: a read below the cut is made again at a fresh point of the target
   })
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 6 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'one fresh point')
+  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'one fresh point')
   assert.equal(w.loop.counts.expired, 0, 'no stop')
   assert.equal(w.loop.counts.jumps, 1)
   const g0 = w.src.live().find((x) => x.sub.group === 0) as { sub: Sub }
@@ -716,7 +716,7 @@ test('expired: stop() while a fresh point is awaited ends the loop at once, with
   w.g.points.push(() => new Promise<boolean>(() => undefined))
   w.src.end(0, { code: EXPIRED, where: null, earliest: [{ slot: SA0, at: { epoch: 0, seq: 5 } }] })
   await go(w, 10)
-  assert.equal(w.g.log.filter((x) => x === 'fresh').length, 1, 'the point is asked')
+  assert.equal(w.g.log.filter((x) => x === 'point').length, 1, 'the point is asked')
   assert.ok(!(await settled(w.loop.done)), 'it waits for the point')
   await w.loop.stop()
   assert.ok(await settled(w.loop.done), 'stopped')

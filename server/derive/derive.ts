@@ -256,7 +256,7 @@ export class Loop implements Runner {
       taken: () => this.#orStop(local.taken()).then((x) => {
         if (x === 'stopped') throw refused('destroyed', this.#o.target.name, { detail: 'the deriver stopped' })
       }),
-      fresh: () => local.fresh(),
+      point: () => local.point(),
     }
   }
 
@@ -390,7 +390,7 @@ export class Loop implements Runner {
     if (!at(got) && rule('derive-loop.6', () => true, false)) {
       let reached: boolean | 'stopped'
       try {
-        reached = await this.#orStop(this.#o.local.fresh())
+        reached = await this.#orStop(this.#o.local.point())
       } catch (e) {
         // A point the main thread refuses to ask (the target closed under the deriver, say) is
         // not reached either: the life fails, and the next starts from its marks.
