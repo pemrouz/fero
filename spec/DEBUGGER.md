@@ -23,7 +23,7 @@ Slice 4 ships it: in the package, with a real dir's lives replayed by the WASM b
 
 - `#<n>` numbers the lines from 1, so a line can be named again.
 - `<version>` is the version a user reads (`versionText` of the record's epoch and sequence; every epoch is 0 in slice 1). It is per partition, so many lines share it.
-- `<what>` is `write` for a change record, `mark` for a deriver's bare mark, `refused <code>` for an outcome record, `skipped` for a record the reader steps over.
+- `<what>` is `write` for a change record, `mark` for a deriver's bare mark, `refused <code>`, `nothing` or `call taken` for an outcome record, `skipped` for a record the reader steps over.
 - `<key>` is the resource's name and the row's key, then its field path, as `orders/o12` or `totals/p4.sum`.
 - `<who>` is who asked: in a world, `client <c>` (the history ties its stream to its endpoint) or `server <k>` for an own write; in a real run, `server <k> life <E> link <n>` (the link its first copy came on) or `server <k>`. A deriver's marked write reads `deriver on server <k>`.
 - `<outcome>` is the answer to the write's latest copy: `done`, another code by name, `no answer`, or `answer lost with a tape's end` (section 4). With no answer on any tape but a history line, the history's end, as `done (its history)`; and a write whose seal a tape's end lost (section 4) but whose answer is found reads `done; its seal lost with a tape's end`, so the log shows where to look.
@@ -37,7 +37,7 @@ After the log, a second part, **not in the log**: each write whose copies arrive
 `show <ref>` prints one write's hops. `<ref>` is a line's `#<n>`, a log place `<resource>/<group>:<index>[.<k>]` (with no `.<k>`, the place's first write), or a position `<slot>:<seq>`, written `<resource>@<slot>:<seq>` when two resources share it.
 
 The hops are the viewer's (RECORDER 2.10), in another order: **by identity and cause, never by time across servers**.
-1. Each direct copy of the ask (on a client's link, or a hand-in), by copy number; after each, its forwards. Within one server life, by input number. A forward's direct copy is the one of its copy number on the server at the other end of its link, named by that link's `HELLO` (its member id: server k's is the id every other server's `HELLO`s name and k's never do), in the life of that server that ran at the forward's time (a server's lives never overlap). Copy number alone is not enough: several writers can share one identity (the first example runs a deriver on each server under one name, and each writes the same records), and a server started again writes some again. A forward whose sender is not found stands alone, after the direct copies, with no cause. Where a server runs several kernel threads, the direct copy is also the one on the thread that a forward's ask number carries (SHELL 2.15, "Routing on the link threads"), which is the thread that sent it.
+1. Each direct copy of the ask (on a client's link, or a hand-in), by copy number; after each, its forwards. Within one server life, thread by thread, by input number. A forward's direct copy is the one of its copy number on the server at the other end of its link, named by that link's `HELLO` (its member id: server k's is the id every other server's `HELLO`s name and k's never do), in the life of that server that ran at the forward's time (a server's lives never overlap). Copy number alone is not enough: several writers can share one identity (the first example runs a deriver on each server under one name, and each writes the same records), and a server started again writes some again. A forward whose sender is not found stands alone, after the direct copies, with no cause. Where a server runs several kernel threads, the direct copy is also the one on the thread that a forward's ask number carries (SHELL 2.15, "Routing on the link threads"), which is the thread that sent it.
 2. The batch sealed, on the sealing life.
 3. The leader's own entry (its disk).
 4. Each copy's commit and fold: the sealing server first, then the others by server number; a later life's apply again is counted, not printed.
@@ -73,9 +73,9 @@ The leader's disk line reads the same, and so does the answer when none is found
 ## 6. Replay
 
 - `replay`: each server's lives replayed, one line a life, `server <k> life <l>: same (<n> inputs)`, or `same (<n> inputs on <t> threads)` where the life ran several (it is the same when every thread's tape is and its line view can be made), or where it differs or faults, in the replay's own words, the first thread that differs named. A world's trace is replayed by the WASM build (RECORDER 2.7). A real run's lives were replayed by `io`'s example when the folder was made; the line reads its result, `same` or the life's gap. It ends `ok debug replay: <l> lives same`, or `FAIL debug replay: <d> of <l> lives differ`.
-- `calls`: each method call on a world's trace, one a line, `<server>/<life>/<link>:<ask>  <method> on <path>`.
+- `calls`: each method call of a world's `methods` trace, replayed alone, one a line: `<server>/<life>/<link>:<ask>  <method> on <path>`, then its result as `call` words it. A last line counts them.
 - `call <server>/<life>/<link>:<ask>`: that call's handler run again alone, fed by the replayed kernel (RECORDER 2.8). The life's calls are replayed side by side, since a call's own asks are told apart from its neighbours'; the line names this one's result: `same (<h> hand-ins, <a> own asks)` or its first difference.
-- On a real run, `calls` and `call` say why not: a real life's main thread steps in turns no tape shows (a deriver's pause, a reader's due), and a call's `ctx` ids are not built (server/DESIGN.md J12, `world.5`). Both come with the shipped form.
+- On any other trace `calls` and `call` say why not. A real run's calls cannot be replayed yet: a real life's main thread steps in turns no tape shows (a deriver's pause, a reader's due), and a call's `ctx` ids are not built (server/DESIGN.md J12, `world.5`). Both come with the shipped form.
 
 ## 7. The page
 
@@ -85,13 +85,13 @@ On the first example's run (about 2,900 writes) the page is 12 MB and opens from
 
 ## 8. Tests
 
-`world/test/debug.test.ts`, in process, on `base` seeds 1, 2 and 3 (TEST-08's seeds), and other seeds where a row names them:
+`world/test/debug.test.ts`, in process, row 1 on `base` seeds 1, 2 and 3 (TEST-08's seeds), the others on `base` seed 1 unless a row names another:
 1. **Every write once.** Each write the viewer counts `done` on a seed is in the log exactly once, with outcome `done`, at the position the viewer found; each other write the trace holds is listed once, in the log or after it. Every log line's batch is one some copy applied.
-2. **The order.** For each write `done`, its hops come in section 3's order: no hop of a later step before one of an earlier step, and within a step on one server life, by input number.
+2. **The order.** For each write `done`, its hops come in section 3's order: no hop of a later step before one of an earlier step, and within a step on one kernel thread, by input number.
 3. **A forward and its sender.** On `two` seeds 1 and 3 each forward stands under the copy it forwards, though several servers hold a copy of the same number.
-4. **A tape's end, planted.** One leader life's tape is cut after a digest, as a hard kill cuts it: the life that sealed the most batches, before its tenth-last seal. That life still replays `same`. The cut trace lists the same log as the whole one but for the outcomes; at least one write reads lost with that life's tape, as its term's leader; none reads `none on any tape`. The whole trace has no `lost` line.
+4. **A tape's end, planted.** One leader life's tape is cut after a digest, as a hard kill cuts it: the life that sealed the most batches, before its tenth-last seal. With one kernel thread that life still replays `same`; with several, the life's line reads the thread that was cut, since a call's part is gone. The cut trace lists the same log as the whole one but for the outcomes and who asked; at least one write reads lost with that life's tape, as its term's leader; none reads `none on any tape`. The whole trace has no `lost` line.
 5. **Search, refs and stepping.** A key, a version, a position, an attempt and a log place each find only the lines they name, and a word that matches nothing finds none. `n`, `n`, `p`, `/<key>` and `q` on a pipe print the lines they should.
-6. **Replay and calls.** Every life is `same`, on the cut trace too, and a changed digest makes one differ. On `methods` seed 1 each call replays `same`. On a real run's folder `calls` says why not.
+6. **Replay and calls.** Every life is `same`, and a changed digest makes one differ. On `methods` seed 1 each call replays `same`. On a real run's folder `calls` says why not.
 7. **The page** loads nothing from outside, escapes a name with markup, and the same trace gives the same bytes twice.
 8. **The clock note** says a hop whose clock reads before its cause's on another server, and by how much. In a world it never shows.
 

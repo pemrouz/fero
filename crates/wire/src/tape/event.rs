@@ -28,8 +28,8 @@ pub enum Event<'a> {
         link: u32,
         /// How many batches were left out, at least 1.
         count: u64,
-        /// Each left-out batch's row by its chain number, a strictly rising
-        /// list in the frame's order, as [`Event::Back`]'s ([`chains`](super::chains)).
+        /// Each left-out batch's row by the thread's own number, a strictly
+        /// rising list in the frame's order, as [`Event::Back`]'s ([`chains`](super::chains)).
         rows: &'a [u8],
         /// The frame's bytes with each named batch left out
         /// ([`leave_out`](super::leave_out)); [`put_back`](super::put_back) makes it whole again.
@@ -46,8 +46,8 @@ pub enum Event<'a> {
     },
     /// Kind 4: an fsync done.
     Fsync {
-        /// The durable mark: the chain number of the last row the flush
-        /// covers.
+        /// The durable mark: the thread's own number of the last row the
+        /// flush covers.
         durable: u64,
     },
     /// Kind 5: a store call done.
@@ -182,7 +182,7 @@ pub enum Event<'a> {
         sub: u64,
         /// The entry's index.
         index: u64,
-        /// Its batch in the stand-in journal: a count of 1, or of 0 with a
+        /// Its batch in the journal: a count of 1, or of 0 with a
         /// first chain number of 0 for an entry that holds none.
         entry: Pointer,
     },

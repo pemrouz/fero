@@ -287,7 +287,7 @@ impl Line {
                 let point = self.point;
                 assert!(
                     point <= MOST_TARGET,
-                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+                    "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
                 );
                 let ask = Ask::hand(&Hand::Fresh { resource, point });
                 door.step(threads.map(|thread| Part { thread, ask: ask.clone() }).into());

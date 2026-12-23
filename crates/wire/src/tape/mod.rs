@@ -1,6 +1,6 @@
 //! The recorder's tape (SHAPES 10.4, 11.10; `spec/RECORDER.md` 2.2 and 3):
-//! every input the kernel steps on, whole and in order, in one file per
-//! life of a process.
+//! every input the kernel steps on, whole and in order, for each
+//! kernel thread of a life.
 //!
 //! **The file.** A tape file is SHAPES 6.2's header, file kind 3, then
 //! events. Under a test world the header's lease epoch is the life and its
@@ -128,5 +128,5 @@ pub fn put_header(out: &mut Vec<u8>, h: &Header) {
 }
 
 /// The most a fresh point's number can be in a life (server/DESIGN.md
-/// 2.13): 2^32, as SHAPES 10.4 bounds it.
+/// 2.13): 2^32, as SHAPES 10.1 bounds it (call 9).
 pub const MOST_TARGET: u64 = 1 << 32;

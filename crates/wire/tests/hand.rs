@@ -30,7 +30,7 @@ const NULL: [u8; 1] = [0x01];
 
 /// The refusal codes SHAPES 11.7 names, typed from its table number by
 /// number, block by block: 77 of them. This list is the test's own; it
-/// takes nothing from `wire::answer`, so the two are held against each
+/// takes nothing from `wire::code`, so the two are held against each
 /// other below.
 #[rustfmt::skip]
 const NAMED: [u8; 77] = [

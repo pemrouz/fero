@@ -61,13 +61,13 @@
 //! **The refusal code is one SHAPES 11.7 names, and only `threw` comes
 //! with changes.** The read holds both ([`Refused::BadHand`]). A hand-in's
 //! code goes out in an `ANSWER`, whose reader refuses a code 11.7 does not
-//! name ([`crate::answer::is_named`]), so a hand-in's must be one it names;
+//! name ([`crate::code::is_named`]), so a hand-in's must be one it names;
 //! and never 0, which means done, so no refusal has it. After a code other
 //! than `threw` ([`THREW`]) no change follows: the count is
-//! there and is 0. The read goes by 11.7's draft numbers as `answer.rs`
+//! there and is 0. The read goes by 11.7's draft numbers as `code.rs`
 //! holds them, and if SHAPES question 19 moves one, it moves there. A
 //! reason follows every code, also one whose `ANSWER` has no reason field
-//! ([`crate::answer::has_reason`]): what becomes of it is not drawn yet.
+//! ([`crate::answer::has_reason`]): it is dropped (SHAPES 10.2).
 //!
 //! **The writers** append to a buffer the caller gives: [`put_hand_in`]
 //! writes fields 1 to 5 and the count, then each change is its number

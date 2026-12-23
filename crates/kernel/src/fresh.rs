@@ -53,7 +53,7 @@ impl Node {
         let point = self.point_next;
         assert!(
             point <= MOST_TARGET,
-            "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.4; server/DESIGN.md 2.13)"
+            "kernel: a life's fresh points pass 2^32, Raft's target bound (SHAPES 10.1, call 9; server/DESIGN.md 2.13)"
         );
         self.point_next += 1;
         if r.groups.iter().flatten().any(|h| h.leader.is_none()) {
