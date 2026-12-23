@@ -350,7 +350,7 @@ SHAPES holds every byte: a tape file 6.2, a journal row and a segment 6.3 and 6.
 | `input-recorder.1` | kernel `node.rs`, `step` | recorded after the step, so not at all if it panics | `crates/kernel/tests/tape.rs`; `world/replay.ts --fault --plant` |
 | `input-recorder.2` | kernel `tape.rs`, a frame and a part | a frame as two events; a part with no list | the same file, `threads.rs`, `io`'s `recorder.rs`, `tape-read` |
 | `input-recorder.3` | kernel `tape.rs`, a log read's entry; `node.rs`, a member frame | the bytes whole | the same file, `threads.rs`, `raft_door.rs` |
-| `input-recorder.5` | `io`: `kthread.rs`, the faulting thread and each other one; `hub.rs`, the wait for them all | the process stops with no tape write | `crates/io/tests/plants.rs` |
+| `input-recorder.5` | `io`: `kthread/halt.rs`, the faulting thread and each other one; `hub.rs`, the wait for them all | the process stops with no tape write | `crates/io/tests/plants.rs` |
 | `input-recorder.6` | kernel `node.rs`, a line call and the front's record; `io` `hub.rs` | the call is not recorded | `tape.rs`, `threads.rs`, `io`'s `plants.rs`, `tape-calls` |
 
 No seed catches `input-recorder.3` at the member frame: a whole frame replays as well, it is only longer. The named tests and RC1 hold it.

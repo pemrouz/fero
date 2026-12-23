@@ -26,7 +26,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | `links.rs` | the link threads: the port, the dials, routing, writes |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
 | **The kernel threads** | |
-| `kthread.rs` | a thread's loop over its Node |
+| `kthread.rs`, `kthread/` | a thread's loop over its Node; the calls that cross the line to it, how it ends, what it counts |
 | `hub.rs` | a line call over all the threads; how a thread is made; the halt they share |
 | `lapse.rs` | a session's lapse, carried across the threads |
 | `wake.rs` | the main thread's one wake until a take |
@@ -113,7 +113,7 @@ A stopped server's dir, or a copy of a running one's, is a trace: `cargo run --r
 `tests/rules.rs` reads the source and the manifest, and holds that:
 
 - there is no `unsafe`, and only `clock.rs` names a clock or a random source;
-- no thread waits inside a channel's receive, no queue has room for 0, and `kthread.rs` names no lock, sleep, wait or channel;
+- no thread waits inside a channel's receive, no queue has room for 0, and `kthread.rs` and `kthread/` name no lock, sleep, wait or channel;
 - everything but `start` and `refuse` is Linux only, and nothing hides code from the scan;
 - the dependencies are `kernel`, `wire`, `rule`, `mio` and `nix`, and `rustls` for `tls-timing` alone. A new one goes in the test's `DEPS`, an outside crate in [crates.json](../../spec/crates.json) too, which `node tools/crates-gate.mjs` holds.
 

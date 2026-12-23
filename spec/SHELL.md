@@ -1065,7 +1065,7 @@ A take puts in whole items, in order, while kind 13's 5 bytes still fit after th
 | `links.7` at Node's read | `kernel/src/consensus/verbs.rs` | D9, on the golden files at 2^62 |
 | `links.8` | no switch: Node takes a frame already read into parts | the kernel's wall, D33 |
 | `link-pings.1` | `kernel/src/consensus/ping.rs` | D13, D21, D32; in `io`, a quiet cluster that must lose no member link |
-| `input-recorder.5`, `.6`, `main-wake.1`, `io`'s sites | `io/src/hub.rs`, `kthread.rs`, `wake.rs` | a planted fault, whose input must be the last on the tape; the rows of a thread a group |
+| `input-recorder.5`, `.6`, `main-wake.1`, `io`'s sites | `io/src/hub.rs`, `kthread/halt.rs`, `wake.rs` | a planted fault, whose input must be the last on the tape; the rows of a thread a group |
 | `raft-leader-transfer.2` | no switch: Node's route | D11, D22 |
 | `writer-time.1`, `.2` | no switch: `kernel/src/time.rs` | D12 |
 | `spawn.1` | no switch: `server/spawn.ts` | `server/test/spawn.test.ts` |
