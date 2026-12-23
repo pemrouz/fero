@@ -58,11 +58,10 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 |---|---|
 | `full_world.rs`, `full_threads.rs` | `base` and `solo` seeds green on one thread and on a thread a group, a seed the same twice, the chaos and the hand-offs reached, seed 1's lines |
 | `full_plants.rs` | each rule `base` can plant, switched off in turn, is caught by the monitor its row names |
-| `kernel_path.rs`, `kernel_asks.rs` | the kernel's path runs the world's seeds with the model's counts; every write the world makes reaches the kernel's judge |
+| `kernel_path.rs` | the kernel's path runs the world's seeds with the model's counts |
 | `kernel_judge.rs`, `kernel_lead.rs` | seeded steps given to the model's path and the kernel's side by side: judgements, answers, rows and batches alike, through gains, losses, drops and cuts |
 | `kernel_streams.rs` | in a log with calls and no deriver, no stream has bit 63 set, a deriver's mark |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; the world's slot is SHAPES's |
-| `shapes_world.rs` | the plain model writes SHAPES's bytes as a path that keeps the log does |
 | `writes_only_page.rs`, `kernel_plants_page.rs`, `plant_ids.rs` | the lists in `lead.rs` are the ones the pages write out: they read [models/leader-path](../../models/leader-path/README.md), the kernel's DESIGN 4.1 and 4.2, and `spec/ledger.json`, so an edit to those tables can turn them red |
 | `rules.rs` | the walls below |
 
