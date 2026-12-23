@@ -394,20 +394,7 @@ impl Node {
         let number = self.next;
         self.next += 1;
         let groups = [Some(made(id, 0, &self.index_key)), Some(made(id, 1, &self.index_key))];
-        let r = Resource {
-            id,
-            name: String::from(name),
-            chunks: Chunks::new(),
-            groups,
-            opened: false,
-            other: crate::node::Other::default(),
-        };
-        self.resources.insert(number, r);
-        self.touch(number);
-        self.ids.insert(id, number);
-        self.names.insert(String::from(name), number);
-        self.flow_open(number);
-        self.sessions_opened(number, name);
+        self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
         number
@@ -426,6 +413,14 @@ impl Node {
         let id = resource_id(&self.project, name);
         let mut groups = [None, None];
         groups[ix(u32::from(group))] = Some(made(id, group, &self.index_key));
+        self.add_resource(number, id, name, groups);
+        self.next = self.next.max(number + 1);
+        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+    }
+
+    /// Enters an opened resource under its number, its id and its name, with
+    /// the groups this thread holds, over a chunk list of its own.
+    fn add_resource(&mut self, number: u64, id: [u8; 16], name: &str, groups: [Option<crate::node::Held>; 2]) {
         let r = Resource {
             id,
             name: String::from(name),
@@ -438,10 +433,8 @@ impl Node {
         self.touch(number);
         self.ids.insert(id, number);
         self.names.insert(String::from(name), number);
-        self.next = self.next.max(number + 1);
         self.flow_open(number);
         self.sessions_opened(number, name);
-        self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
     }
 
     /// Call 8, a close: the resource and its groups go, with what waits on
@@ -778,7 +771,7 @@ impl Node {
             // form 8 says this kind 10 went.
             let mut rows = r.other.half.map_or(0, |h| h.1);
             for h in r.groups.iter().flatten() {
-                h.g.read_pass(&r.chunks, &mut |_, _, _, _| rows += 1);
+                rows += h.g.count();
             }
             if two {
                 crate::handoff::hand(
