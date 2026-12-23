@@ -24,7 +24,7 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use common::replay::{line, setting, viewed};
-use common::server::{ports, Halts};
+use common::server::{open, ports, Halts};
 use common::srows::member_opts;
 use common::Scratch;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
@@ -190,10 +190,10 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
     let (hosts, halts) = (ports(1), Halts::default());
     let o = member_opts(dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads, ..o }).unwrap();
-    let orders = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] }).line;
+    let orders = open(&s, "orders");
     if threads.most().is_some() {
         // A group of a second resource beside each of its own.
-        let _ = s.call(Call::Open { name: "stock".into(), options: vec![8, 0] });
+        open(&s, "stock");
     }
     let mut t = Turns::new(1 << 16);
     let leads = || s.stats().leads.iter().take(2).all(|l| l.load(Ordering::Acquire));
@@ -411,8 +411,7 @@ fn a_closed_resources_answer_keeps_its_place() {
     let o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
     let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
     let mut t = Turns::new(1 << 16);
-    let open = |name: &str| s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line;
-    let (_, totals) = (open("orders"), open("totals"));
+    let (_, totals) = (open(&s, "orders"), open(&s, "totals"));
     t.gives(&s, LEADS, 4);
     let p = (0..).map(|i| format!("p{i}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
     let mut asks = Vec::new();
@@ -445,7 +444,7 @@ fn a_dir_of_several_journal_segments_replays() {
         let mut o = member_opts(&dir, &hosts, 0, kernel::Dials::default(), links::Dials::default(), &halts);
         o.journal = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4_096, cap: 1 << 20, ..o.journal };
         let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        open(&s, "orders");
         let mut t = Turns::new(1 << 20);
         t.gives(&s, LEADS, 2);
         let o =

@@ -60,7 +60,7 @@ use ::io::tape::Threads;
 use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
-use super::server::{self, leads, ports, turn_all, turn_until, Halts};
+use super::server::{self, leads, open, ports, turn_all, turn_until, Halts};
 use super::{held_off, open_with, shown, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
@@ -120,7 +120,7 @@ fn a_quiet_cluster_loses_no_member_link() -> Result<(), String> {
     }
     let servers: Vec<&Server> = started.iter().collect();
     for s in &servers {
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+        open(s, "orders");
     }
     let mut room = Room::new(1 << 20);
     let linked = || servers.iter().all(|s| s.links().is_some_and(|l| l.held().iter().sum::<usize>() == 2));
@@ -145,7 +145,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let halts: Halts = Arc::default();
     // The first life: the writes, in entries of many writes each.
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     check!(turn_until(&s, 10_000, leads), "the first life leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
@@ -164,7 +164,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let disk: Arc<dyn Disk> = Arc::clone(&mine) as Arc<dyn Disk>;
     let s = Server::start(opts(&dir, &hosts, disk, 1 << 40, &halts)).map_err(|e| e.to_string())?;
     let stats = Arc::clone(s.stats());
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     // The restore's one step runs once the steps stop moving for 30 ms.
     let (mut last, mut since) = (stats.steps.load(Ordering::Acquire), Instant::now());
     let end = Instant::now() + Duration::from_secs(30);
@@ -201,7 +201,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let group = |o: Opts| Opts { threads: Threads::Group, ..o };
     // The first life: the writes, all in one partition, so one group.
     let s = Server::start(group(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts))).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     check!(turn_until(&s, 10_000, leads), "the first life leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
@@ -219,7 +219,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let mine = FaultDisk::new(who(41), &world);
     let disk: Arc<dyn Disk> = Arc::clone(&mine) as Arc<dyn Disk>;
     let s = Server::start(group(opts(&dir, &hosts, disk, 1 << 40, &halts))).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     let views = s.views();
     check!(views.len() == 3, "{} kernel threads, not 3", views.len());
     // The restore's one step: a group's thread that asked a restore and
@@ -281,7 +281,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
         ..opts(&dir, &hosts, disk, journal::Dials::SHELL.piece, &halts)
     };
     let s = Server::start(o).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     let mut room = Room::new(64 << 10);
     check!(turn_until(&s, 10_000, leads), "this server leads both groups");
     check!(s.views().len() == 3, "{} kernel threads, not 3", s.views().len());
@@ -365,7 +365,7 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     check!(turn_until(&s, 10_000, leads), "the server leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0xfa17);
     o.window = 64;

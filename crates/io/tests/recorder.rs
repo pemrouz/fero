@@ -50,7 +50,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, Hooked, Op, RealDisk};
-use ::io::kthread::Call;
 use ::io::load::{self, Load};
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
@@ -59,7 +58,7 @@ use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, P
 use common::client::{answer_to, hello, root_call, sealed, write};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
-use common::server::{self, led, ports, turn_until, Halts};
+use common::server::{self, led, open, ports, turn_until, Halts};
 use common::Scratch;
 use wire::answer::DONE;
 use wire::tape::{kind, Event};
@@ -404,7 +403,7 @@ fn a_root_call_during_a_slow_restore_waits_for_its_open() {
     let s = Server::start(opts(&dir, &hosts, slow.disk(), &halts)).unwrap();
     slow.on.store(true, Ordering::Release);
     let from = Instant::now();
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
     c.write_all(&hello()).unwrap();

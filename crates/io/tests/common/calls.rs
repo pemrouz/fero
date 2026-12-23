@@ -80,7 +80,7 @@ use wire::Reader;
 
 use super::client::{call, head, part, root_call, sealed, write, write_row, Client};
 use super::grows::{beside, holders, one_server, opts, root_end, tape_bytes, threads_events, told, Seen};
-use super::server::{halted, leads, ports, turn_all, Halts};
+use super::server::{halted, leads, open, ports, turn_all, Halts};
 use super::{Row, Scratch};
 use crate::check;
 
@@ -105,13 +105,6 @@ pub const CALL_ROWS: &[(&str, Row)] = &[
     ("a_hand_in_that_waits_on_the_front_wakes_it", a_hand_in_that_waits_on_the_front_wakes_it),
     ("health_lends_sixteen_rooms_and_its_mark_moves", health_lends_sixteen_rooms_and_its_mark_moves),
 ];
-
-/// The empty options, as call 8's value.
-const NONE: [u8; 2] = [8, 0];
-
-fn open(s: &Server, name: &str) -> u64 {
-    s.call(Call::Open { name: name.into(), options: NONE.into() }).line
-}
 
 /// The number of the `k`-th open after `orders` and those beside it.
 fn nth(k: u64) -> u64 {
@@ -936,7 +929,7 @@ fn a_fault_in_the_hub_stops_with_every_tape_written() -> Result<(), String> {
 /// `o`'s server with `orders` open and led, and this thread's room.
 fn started(o: Opts) -> Result<(Server, Room), String> {
     let s = Server::start(o).map_err(|e| e.to_string())?;
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     Ok((s, room))
@@ -1000,7 +993,7 @@ fn health_lends_sixteen_rooms_and_its_mark_moves() -> Result<(), String> {
     let halts: Halts = Arc::default();
     let (s, hosts, mut room) = one_server(&dir, &halts)?;
     for k in 2..=8 {
-        let _ = s.call(Call::Open { name: format!("r{k}"), options: vec![8, 0] });
+        open(&s, &format!("r{k}"));
     }
     let threads = s.views().len();
     // A thread a group, or no more than the most shared ones.

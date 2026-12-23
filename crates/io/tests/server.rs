@@ -31,7 +31,7 @@ use ::io::timing::AskTimes;
 use ::io::{journal, links};
 use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
-use common::server::{self, leads, led, led_within, ports, turn_until, Halts};
+use common::server::{self, leads, led, led_within, open, ports, turn_until, Halts};
 use common::{who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
@@ -119,7 +119,7 @@ fn one_room_goes_through_takes_and_a_read() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let resource = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] }).line;
+    let resource = open(&s, NAME);
     let mut room = Room::new(64 << 10);
     let (at, len) = (room.addr(), room.len());
     let same = |r: &Room| (r.addr(), r.len()) == (at, len);
@@ -164,8 +164,8 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(open.line > 0, "the open's number");
+    let number = open(&s, NAME);
+    assert!(number > 0, "the open's number");
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
 
     // `load`: 200 writes, 8 in flight.
@@ -216,7 +216,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     // A second life: boot reads the dir, the open restores the copies.
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     assert!(s.first_chain() > 1, "boot's next chain number");
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    open(&s, NAME);
     let caught = turn_until(&s, 10_000, |s| leads(s) && s.stats().applied[0].load(Ordering::Acquire) > applied);
     let st = s.stats();
     assert!(caught, "the second life applies past {applied}: {}", st.applied[0].load(Ordering::Acquire));
@@ -321,7 +321,7 @@ fn the_meter_counts_entries_of_every_resource() {
     let mut names = ["orders", "stock"];
     names.sort_by_key(|n| resource_id(PROJECT, n));
     for n in names {
-        let _ = s.call(Call::Open { name: n.into(), options: vec![8, 0] });
+        open(&s, n);
     }
     assert!(turn_until(&s, 10_000, leads), "this server leads");
     // The elections' entries applied before the count starts.
@@ -1045,7 +1045,7 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
     let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let number = open(&s, NAME);
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
     let stop = Arc::new(AtomicBool::new(false));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
@@ -1060,8 +1060,8 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
     assert!(turn_until(&s, 5_000, applied_all), "both groups apply to their commit");
     let st = Arc::clone(s.stats());
     let (term, held) = (st.term[0].load(Ordering::Acquire), st.held.load(Ordering::Acquire));
-    let _ = s.call(Call::Close { resource: open.line });
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+    let _ = s.call(Call::Close { resource: number });
+    open(&s, NAME);
     let again = turn_until(&s, 10_000, |s| leads(s) && s.stats().term[0].load(Ordering::Acquire) > term);
     assert!(st.held.load(Ordering::Acquire) > held, "the reopen's restore was not held: no bite here");
     assert!(again, "the reopen does not lead again in a later term");
@@ -1137,7 +1137,7 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     };
     let start = |me: usize| {
         let s = Server::start(member_opts(&dirs[me], &hosts, me, raft, links::Dials::default(), &halts)).unwrap();
-        let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
+        open(&s, NAME);
         s
     };
     let mut servers: Vec<Server> = (0..3).map(start).collect();

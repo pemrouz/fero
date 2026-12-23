@@ -37,7 +37,7 @@ use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE,
 use common::client::{head, part, sealed, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
-use common::server::{halted, ports, turn_all, Halts};
+use common::server::{halted, open, ports, turn_all, Halts};
 use common::Scratch;
 
 /// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
@@ -66,10 +66,6 @@ fn rows_on(t: u64) {
 /// A server of one that places its groups as `threads` says.
 fn start(dir: &Scratch, hosts: &[String], threads: Threads, halts: &Halts) -> Server {
     Server::start(Opts { threads, ..opts(dir, hosts, 0, halts) }).unwrap()
-}
-
-fn open(s: &Server, name: &str) -> u64 {
-    s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line
 }
 
 fn close(s: &Server, number: u64) {
@@ -269,8 +265,8 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     let mut room = Room::new(1 << 20);
     let first = open(&s, "a");
-    let _ = open(&s, "b");
-    let _ = open(&s, "c");
+    open(&s, "b");
+    open(&s, "c");
     assert_eq!(s.seats(3), Some([1, 2]), "`c`'s home thread holds `a`'s group 0 too");
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
@@ -347,12 +343,12 @@ fn lives_on_shared_threads_replay_the_same() {
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
     for name in ["a", "b", "c"] {
-        let _ = open(&s, name);
+        open(&s, name);
     }
     writes(&s, &mut room, &hosts, &["a", "b", "c"], 400, 0x100);
     close(&s, 2);
     writes(&s, &mut room, &hosts, &["a", "c"], 200, 0x200);
-    let _ = open(&s, "b");
+    open(&s, "b");
     writes(&s, &mut room, &hosts, &["a", "b", "c"], 200, 0x300);
     assert!(s.stop(), "a clean stop");
     // The next life, on another number of threads and in another order.
@@ -418,7 +414,7 @@ fn a_reopen_behind_writes_on_their_way_loses_none() {
     let hosts = ports(1);
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
-    let _ = open(&s, "b");
+    open(&s, "b");
     let mut a = open(&s, "a");
     opened(&s, &mut room, &[a]);
     // Rows of `b` first, so each thread's own numbers run ahead of `a`'s.
@@ -524,7 +520,7 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
     let hosts = ports(1);
     let mut room = Room::new(1 << 20);
     let s = start(&dir, &hosts, Threads::Shared(2), &halts);
-    let _ = open(&s, "big");
+    open(&s, "big");
     let mut o = load::Opts::new("shop", &hosts, "big", 0x5eed);
     (o.bytes, o.window, o.rows, o.spread) = (4_000, 16, 200, true);
     let w = thread::spawn(move || Load::new(o).run(3_000, &AtomicBool::new(false), true));
@@ -597,7 +593,7 @@ fn forty_resources_on_two_threads_replay_the_same() {
         close(&s, n);
     }
     for name in &names[10..15] {
-        let _ = open(&s, name);
+        open(&s, name);
     }
     writes(&s, &mut room, &hosts, &["r0", "r12", "r39"], 200, 0x600);
     assert_eq!(s.views().len(), 3, "a front and two threads");

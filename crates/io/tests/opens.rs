@@ -33,12 +33,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::kthread::{Call, Loop};
+use ::io::kthread::Loop;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Dials, Threads};
 use common::client::{hello, part, sealed, Frames};
-use common::server::{self, ports, Halts};
+use common::server::{self, open, ports, Halts};
 use common::{Scratch, DIALS};
 use kernel::resource_id;
 use wire::answer::DONE;
@@ -172,7 +172,7 @@ fn open_and_answer(s: &Server, hosts: &[String], room: &mut Room, n: u64, until:
             return Err(format!("{line} gave up at open {i}"));
         }
         let before = s.given();
-        let _ = s.call(Call::Open { name: format!("r{i}"), options: vec![8, 0] });
+        open(s, &format!("r{i}"));
         // The hub's line items for the first open and the last.
         if let (true, Some(b), Some(a)) = (i == 1 || i == n, before, s.given()) {
             items.push((i, a - b));
@@ -276,7 +276,7 @@ fn idle_cpu() {
         let mut room = Room::new(1 << 20);
         let until = Instant::now() + Duration::from_secs(120);
         for (other, i) in all.iter().flat_map(|o| (1..=n).map(move |i| (o, i))) {
-            let _ = other.call(Call::Open { name: format!("r{i}"), options: vec![8, 0] });
+            open(other, &format!("r{i}"));
         }
         open_and_answer(&s, &hosts, &mut room, n, until).unwrap();
         for other in &all {

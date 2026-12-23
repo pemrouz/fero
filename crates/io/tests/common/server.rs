@@ -42,9 +42,14 @@ pub fn led(o: Opts) -> Server {
 #[track_caller]
 pub fn led_within(o: Opts, ms: u64) -> Server {
     let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
+    open(&s, "orders");
     assert!(turn_until(&s, ms, leads), "this server leads both groups");
     s
+}
+
+/// Opens resource `name` with no options: its number.
+pub fn open(s: &Server, name: &str) -> u64 {
+    s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line
 }
 
 /// `n` ports free on loopback now.
