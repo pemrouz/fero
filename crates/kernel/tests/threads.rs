@@ -1295,7 +1295,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     b.done();
 }
 
-// Who pings (2.15 item 3, "Pings").
+// Who pings (`link-pings.1`).
 
 /// Under `Threads::Group` each thread's first frame on a member link is a
 /// `PING`, and after it the front alone pings the link, every `ping_ms`,
