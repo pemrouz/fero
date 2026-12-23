@@ -1,6 +1,5 @@
 //! The rows that need one server's threads put together (spec/SHELL.md
-//! 2.2, "As built at H6"): `dir-lease.7`'s bite, and since H7
-//! `input-recorder.5`'s (2.9, "As built at H7").
+//! 2.2): `dir-lease.7`'s bite and `input-recorder.5`'s (2.9).
 //!
 //! `a_long_step_on_the_kernel_thread_keeps_the_lease`: a first life writes
 //! some 600,000 writes through `load`, in a few thousand entries, and
@@ -22,14 +21,14 @@
 //! call, whole, with no digest after it. With `.5` off the halt comes at
 //! once, and the buffer that holds the call is never written.
 //!
-//! `a_quiet_cluster_loses_no_member_link` (2.2, "H6's review fixes";
-//! `link-pings.1`, the kernel's marker): three servers in one process,
-//! Node's and the links' `ping_ms` at 20, both leaders on server 0. Once
-//! it leads, 3 s of quiet, 15 silence periods: no link closes for silence
-//! and none is dialled again, since only Node's pings keep the link
-//! between servers 1 and 2. Off, nothing pings it and it falls silent.
+//! `a_quiet_cluster_loses_no_member_link` (2.2; `link-pings.1`, the
+//! kernel's marker): three servers in one process, Node's and the links'
+//! `ping_ms` at 20, both leaders on server 0. Once it leads, 3 s of
+//! quiet, 15 silence periods: no link closes for silence and none is
+//! dialled again, since only Node's pings keep the link between servers 1
+//! and 2. Off, nothing pings it and it falls silent.
 //!
-//! Two rows under `group` (2.15, HT4's review fixes, pick 7):
+//! Two rows under `group` (2.15):
 //!
 //! `a_long_step_on_a_group_thread_keeps_the_lease`: the lease row with
 //! both lives under `group`. The writes are of one partition, so the
@@ -100,7 +99,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::One,
@@ -111,10 +110,10 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts:
 fn turn_until(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL 2.2,
-        // "H6's review fixes").
+        // A turn only after a wake, as the page's main thread (SHELL
+        // 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
         if what(s) {
             return true;
@@ -155,7 +154,7 @@ pub fn turn_all(servers: &[&Server], room: &mut Room, ms: u64, what: impl Fn() -
     while Instant::now() < end {
         for s in servers {
             if s.woke() {
-                let _ = s.turn(room, None);
+                let _ = s.turn(room);
             }
         }
         if what() {
@@ -363,7 +362,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let end = Instant::now() + Duration::from_secs(60);
     while halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty() && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room)));
         }
     }
     stop.store(true, Ordering::Release);

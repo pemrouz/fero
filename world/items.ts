@@ -1,33 +1,32 @@
 // A strict reader of a take's items (SHAPES 10.3; server/DESIGN.md 2.5, "Call 2, a take", 2.1,
-// as built at S4b, 2.10, as built at S5, and 2.8, as built at S6, pick 21): the world's own,
-// which the `turn` and `open` monitors read every take with, beside the product's
-// server/items.ts, so the draft bytes have two readers. It reads each notice too, which the
-// product passes over while nothing listens. Each item is a `u8` kind, a `u32` length and a body
-// that is exactly that long, and the take ends at its last item. Slice 1a's world gives ten
-// kinds:
+// 2.10, and 2.8): the world's own, which the `turn` and `open` monitors read every take with,
+// beside the product's server/items.ts, so the draft bytes have two readers. It reads each
+// notice too, which the product passes over while nothing listens. Each item is a `u8` kind, a
+// `u32` length and a body that is exactly that long, and the take ends at its last item. Slice
+// 1a's world gives ten kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
-//   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read
+//   2  a call up: the link, then one whole ASK message to the item's end, read
 //      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
 //      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then notices to the item's end, each as 10.6 draws it; flag bits 4,
 //      6 and 7 clear, and bits 3 and 5 never both set. Lean (nothing listened) when the first
-//      notice's bit 2 is clear: then each notice is fields 1 to 3 alone. Listened (since S6) when
-//      it is set: bit 2 on exactly each row's first notice, field 4 (a value) when bits 3 and 5
-//      are clear, and field 5 with bit 2, the byte 0 for no row or a value
-//   8  read again (since S6): the group, then rows to the item's end, at least one, each once,
+//      notice's bit 2 is clear: then each notice is fields 1 to 3 alone. Listened when it is
+//      set: bit 2 on exactly each row's first notice, field 4 (a value) when bits 3 and 5 are
+//      clear, and field 5 with bit 2, the byte 0 for no row or a value
+//   8  read again: the group, then rows to the item's end, at least one, each once,
 //      in rising number order: its number, then `u8` 1 with a version and a value, or `u8` 0
-//   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
+//   9  an answer: the link, the ask number, the number in a run (0 for
 //      an own ask, on local link 0; else a run's write, on its call's link), then one whole
 //      ANSWER message to the item's end, read strictly, whose ask number is the item's; its
 //      code is kept, for the `turn` monitor's check of S7b
 //   10 opened: the resource number, its id, its layout as slot runs (7.5's field 12 form), its
 //      row count
 //   11 a local reader's end: its sub number, then an END body (7.6)
-//   12 a fresh point ended (since S5c): its number, from 1, then 0 reached or 1 not, and
+//   12 a fresh point ended: its number, from 1, then 0 reached or 1 not, and
 //      nothing after
-//   13 more (since H4c): no body, and only last in a take that holds another item: the take
+//   13 more: no body, and only last in a take that holds another item: the take
 //      left items behind (10.3)
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
@@ -56,11 +55,11 @@ export interface Item {
   run?: number
   /** Kind 2: the method called. */
   method?: string
-  /** Kind 9: the ANSWER's code (S7b). */
+  /** Kind 9: the ANSWER's code. */
   code?: number
   /** Kinds 1, 3, 7 and 8: the group's resource id, as hex, and its number. */
   group?: { id: string, group: number }
-  /** Kind 7: whether something listened, so its notices carry bytes (S6). */
+  /** Kind 7: whether something listened, so its notices carry bytes. */
   listened?: boolean
   /** Kinds 7 and 8: the body's length in bytes (S6, for `text-key`'s reach line). */
   size?: number
@@ -242,9 +241,9 @@ export interface HandEntry { link: number, ask: number, numbers: number[] }
 
 /**
  * Call 1's entries, read strictly: each a local link, a verb, flags, a length and that many
- * bytes. An own ask is a whole ASK message's verb and body; a run's hand-in (verb 0, flags 0,
- * since S7a) is SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and
- * value, then the changes, each numbered above the one before, and nothing after.
+ * bytes. An own ask is a whole ASK message's verb and body; a run's hand-in (verb 0, flags 0) is
+ * SHAPES 10.2's bytes: the group, the link and ask, the outcome with its code and value, then
+ * the changes, each numbered above the one before, and nothing after.
  */
 export const readEntries = (buf: Uint8Array): { own: number, hands: HandEntry[] } => {
   const r = new Reader(buf)

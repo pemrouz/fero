@@ -1,7 +1,7 @@
-//! The watchdog's kernel half (spec/HEAL.md 2.8, step G12's kernel half):
-//! the front's judge of the main thread's health ([`Watch`], one a
-//! process), and each kernel thread's verdict as it was last told it
-//! ([`Told`], one a thread), which every record reads.
+//! The watchdog's kernel half (spec/HEAL.md 2.8): the front's judge of the
+//! main thread's health ([`Watch`], one a process), and each kernel
+//! thread's verdict as it was last told it ([`Told`], one a thread), which
+//! every record reads.
 //!
 //! The main thread **answers** by a take, a line call (SHAPES 10.1 call 2);
 //! it is **needed** while something it must answer is there for it: a call

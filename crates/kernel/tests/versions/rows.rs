@@ -302,8 +302,8 @@ fn a_raised_version_is_taken_up_only_under_a_leader_that_speaks_it() -> Result<(
 /// The format model's `rtake` over the group's own config: the home
 /// table holds 2 and the leader speaks it, but `C`, a voter, speaks 1, and
 /// then `D`, a learner, has said nothing: no take-up, so no copy of the
-/// group runs under a version it cannot speak (G10's review: as first
-/// built, only the leader's build was read).
+/// group runs under a version it cannot speak (as first built, only the
+/// leader's build was read).
 fn a_take_up_waits_for_every_copy_of_the_groups_config() -> Result<(), String> {
     let home = home_with(&[version(2)]);
     let own = took(1);
@@ -327,8 +327,7 @@ fn a_take_up_waits_for_every_copy_of_the_groups_config() -> Result<(), String> {
 
 /// The home group takes nothing up: its own settings and version records
 /// are in force once applied, as the format model's alter has only the
-/// other groups take up (G10's review: as first built, it took its own
-/// settings up).
+/// other groups take up (as first built, it took its own settings up).
 fn the_home_group_takes_nothing_up() -> Result<(), String> {
     let home = home_with(&[version(2)]);
     same("the home group's take-up", take_of(&home, &Own::new(0), &build(1, 2)), None)
@@ -376,9 +375,8 @@ fn a_table_behind_the_groups_take_up_waits() -> Result<(), String> {
 
 /// The group took settings 1 up and its held log holds a take-up of 2,
 /// read-only, not yet applied; this thread's table still holds 1, open:
-/// the gate in force is not known, so the write waits (G10's review: as
-/// first built, `Held` named no settings take-up and the write was
-/// judged).
+/// the gate in force is not known, so the write waits (as first built,
+/// `Held` named no settings take-up and the write was judged).
 fn a_settings_take_up_held_and_not_applied_holds_writes() -> Result<(), String> {
     let held = Held { settings: 2, ..Held::default() };
     let g = gate(&home_with(&[]), &took(1), &build(1, 1), held);
@@ -485,8 +483,8 @@ fn a_machine_that_has_not_said_it_speaks_the_version_is_not_made_a_copy() -> Res
 
 /// `cluster-version.3` over the group's own take-up: group 1 took 2 up
 /// while this thread's table still holds 1, and `D` speaks 1 alone, so it
-/// is no copy for the group (G10's review: as first built, the home
-/// table's version alone was read).
+/// is no copy for the group (as first built, the home table's version
+/// alone was read).
 fn a_join_reads_the_groups_take_up_where_the_table_lags() -> Result<(), String> {
     let mut b = healthy().with(D, UP).build();
     b.home.apply(20, &version(1)).expect("a version record");

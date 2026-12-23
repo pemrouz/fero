@@ -1,8 +1,8 @@
-// TEST-02's check, `same-bytes` with `--again` (spec/RECORDER.md 2.9 and 5.1, as built at R4):
-// world/again.ts. The order runs each seed twice with another between; the options it goes not
-// with are refused; a green `--again` run ends `..., again`; and check 1 is red, naming where the
-// traces part, in a copy of the tree whose own writes carry the process's id, which runs A, B, A
-// the same in one process and differs between two.
+// TEST-02's check, `same-bytes` with `--again` (spec/RECORDER.md 2.9 and 5.1): world/again.ts. The
+// order runs each seed twice with another between; the options it goes not with are refused; a
+// green `--again` run ends `..., again`; and check 1 is red, naming where the traces part, in a
+// copy of the tree whose own writes carry the process's id, which runs A, B, A the same in one
+// process and differs between two.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

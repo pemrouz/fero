@@ -6,7 +6,7 @@
 // `refused`, no and never; `unknown`, maybe. It is `refused` but for block 90's codes once a
 // copy left the client (the caller says which). A code of block 140 is fero's own (`no-leader`,
 // `moved`, `retry`, `gap`...): the client acts on it by itself, and it never reaches app code
-// but as a `timeout`'s cause (M-inside; client DESIGN 2.12 pick 17).
+// but as a `timeout`'s cause (M-inside; client DESIGN 2.3).
 //
 // An attempt's text (the `attempt` field of a FeroError and an Ack) is its stream id in 16 hex
 // digits, a dash, then its call id (SHAPES 2; client DESIGN 2.6, V5-49 item 2).

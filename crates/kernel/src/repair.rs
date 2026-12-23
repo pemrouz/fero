@@ -1,7 +1,7 @@
-//! Repair from a peer, the kernel's half (spec/HEAL.md 2.12, step G13's
-//! kernel half): one [`Repair`] a copy of a group, which holds the copy's
-//! bad batches and its unsure mark, says whether the copy may vote or
-//! stand, and gives the repair's steps.
+//! Repair from a peer, the kernel's half (spec/HEAL.md 2.12): one
+//! [`Repair`] a copy of a group, which holds the copy's bad batches and its
+//! unsure mark, says whether the copy may vote or stand, and gives the
+//! repair's steps.
 //!
 //! A copy that reads a batch whose checksum fails **marks** it bad, by the
 //! index and the term its row's head names (`disk-incarnation.1`). A copy

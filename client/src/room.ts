@@ -12,10 +12,10 @@
 // `room-too-large`, since its records could never fit a batch either. Options: a room write
 // takes no guard, no lifetime and no mark (`if`, `ttl`, `while` and `from` are `bad-arg`), and
 // `once` and `timeout` are not built yet, as on any write. Every other way to write a whole room
-// is `bad-path` where its key is checked (write.ts's `keyAtIssue`).
+// is `bad-path` where its key is checked (key.ts's `keyAtIssue`).
 //
 // No user resource is held at depth 2 yet (spec/SURFACE.md 5.9, the client's room forms, item
-// 3): the forms are reached through `depthOf`, which reads write.ts's `DEEP`, a list only tests
+// 3): the forms are reached through `depthOf`, which reads key.ts's `DEEP`, a list only tests
 // fill.
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
@@ -24,25 +24,15 @@ import { type Change, type Step } from './codec/change.ts'
 import { FeroError, refused } from './error.ts'
 import { isLens } from './lens.ts'
 import { holdsOp, isOp } from './op.ts'
-import { INHERITED, type Key, type Tally, pastCap, stepOf } from './write.ts'
-
-/** The hint of every other way to write a whole room (`write-surface.5`; 7.3 item 21, the owner's to reword). */
-export const ROOM_WAY = 'Write a room with room.set(rows) or room.remove(): a room is replaced or emptied whole.'
+import { INHERITED, type Key, stepOf, textOf } from './key.ts'
+import { pastCap } from './size.ts'
+import { type Tally } from './write.ts'
 
 /** The hint of a room write too large for a batch (`room-too-large`; 7.3 item 3, the owner's to reword). */
 export const ROOM_SIZE = 'Write a smaller room: a room write must fit one batch.'
 
 /** A room write at issue: its key, `[room]`, its change, and its item encoded once. */
 export interface RoomAtIssue { key: Key, change: Change, body: AskBody }
-
-/** A step as text, as String gives it; one String cannot read by its type. */
-const textOf = (s: unknown): string => {
-  try {
-    return String(s)
-  } catch {
-    return `(${typeof s})`
-  }
-}
 
 /** Whether `v` is a plain object: its prototype Object's or none, and no lens or op. */
 const isPlain = (v: unknown): v is Record<string, unknown> => {

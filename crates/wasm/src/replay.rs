@@ -1,6 +1,6 @@
-//! R5's exports (spec/RECORDER.md 2.7, as built at R5): the replay of one
-//! server's tapes, and the fault seed's dial. Beside `full.rs`'s exports,
-//! on its buffers.
+//! The replay's exports (spec/RECORDER.md 2.7): the replay of one server's
+//! tapes, and the fault seed's dial. Beside `full.rs`'s exports, on its
+//! buffers.
 //!
 //! - `full_replay(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, first, lives, len) -> len` replays the input buffer's first
@@ -10,10 +10,9 @@
 //!   Node is made as the world makes it for configuration `config` (its
 //!   index in `FullConfig::ALL`: its cluster and its `flow` dials), the run
 //!   seed, `server` and each life, with `flow`'s ring cap `ring_cap` unless
-//!   that is 0 (since the client's C9c; before, the cluster's size and the
-//!   ring cap alone); the rule switched off is the instance's (`rule_off`).
-//!   0 when every life replays the same, the inputs replayed, a `u64`, in
-//!   the output buffer; else the length of the text that names the first
+//!   that is 0; the rule switched off is the instance's (`rule_off`). 0 when
+//!   every life replays the same, the inputs replayed, a `u64`, in the
+//!   output buffer; else the length of the text that names the first
 //!   difference there. A fault in Node traps.
 //! - `full_replay_at() -> ptr`: four `u64`s at one address for the
 //!   instance, written before each step of a replay: the life, with its
@@ -30,7 +29,7 @@ use sim::replay::{replay_server, At, Opts};
 use std::cell::RefCell;
 
 thread_local! {
-    /// Where a replay is. Boxed, so its address stays the instance's. R9's
+    /// Where a replay is. Boxed, so its address stays the instance's. The
     /// line view (`calls.rs`) writes here too.
     pub(crate) static AT: RefCell<Box<At>> = RefCell::new(Box::new([0; 4]));
 }

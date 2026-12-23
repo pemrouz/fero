@@ -24,7 +24,7 @@
 //! the judge until the commit reaches the batch, and by the entry's index
 //! from then on, as the applied layer does. So both layers hold an entry's
 //! index for every committed record, and a loss, which copies the applied
-//! layer into the log end's (step B7), copies one unit.
+//! layer into the log end's, copies one unit.
 //!
 //! **The commit** walks the batch rows past those it walked before whose
 //! index is at or below the commit index, in order: for each of their tail
@@ -75,12 +75,12 @@ pub(crate) enum Kind {
     /// A change of type update: a whole-row set or a field write; true when its value holds bytes.
     Update(bool),
     /// A whole-row set whose record carries the row's end, field 12, right
-    /// after its value (`writer-time.4`; since slice 4's A3): a set with a
-    /// ttl, a touch, or a whole-row op with one. True when its value holds
-    /// bytes, as for [`Kind::Update`].
+    /// after its value (`writer-time.4`): a set with a ttl, a touch, or a
+    /// whole-row op with one. True when its value holds bytes, as for
+    /// [`Kind::Update`].
     Ending(bool),
     /// A change of type remove: a whole remove or a field remove, or an
-    /// expiry (record kind 3, `writer-time.5`; since slice 4's A3).
+    /// expiry (record kind 3, `writer-time.5`).
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
     /// True for a room write that made no record (outcome 4; spec/SURFACE.md
@@ -269,11 +269,10 @@ pub(crate) struct Tail {
     /// Room a drop builds the rests again in, kept from drop to drop.
     spare: Vec<Rest>,
     /// The results ops made whose answers wait on their tail rows, each
-    /// with its row's place in the order judged, in that order (since
-    /// slice 4's A2).
+    /// with its row's place in the order judged, in that order.
     made: VecDeque<(u64, Made)>,
     /// The lists of client batches' answers that wait, each under its key
-    /// (since slice 4's batches; [`Made::list`]), and the next key.
+    /// ([`Made::list`]), and the next key.
     lists: Lists,
     next_list: u64,
     /// The open batch's number: the next batch sealed takes it.
@@ -691,7 +690,7 @@ impl Tail {
     }
 
     /// Every tail row, in the order judged or folded: what a loss or a
-    /// drop puts back (step B7).
+    /// drop puts back.
     pub(crate) fn every_row(&self) -> impl Iterator<Item = &Row> {
         self.rows.iter()
     }
@@ -864,8 +863,7 @@ impl Tail {
 
 /// Gives an answer that waited, with its number in the run when it answers
 /// a handed-in write, else 0, and with the result an op made, if any. A
-/// plain write's answer, with none, is the inline path; the rest is cold
-/// (counted at the batches' review).
+/// plain write's answer, with none, is the inline path; the rest is cold.
 #[inline]
 fn give(fx: &mut Effects, answer: Answer, hand: u64, made: Option<Made>, lists: &mut Lists) {
     match made {
@@ -907,8 +905,7 @@ fn forget(lists: &mut Lists, m: Made) {
 /// holds at most twice the bytes of the lists that wait: emptied once no
 /// list waits, and packed to the front once the bytes let go pass those
 /// still held. So it stays bounded while the commit lags the judging and a
-/// list always waits, as in a pipeline (fixed at the batches' review: it
-/// was emptied only when no list waited, so it grew with every batch).
+/// list always waits, as in a pipeline.
 #[derive(Debug, Default)]
 struct Lists {
     bytes: Vec<u8>,

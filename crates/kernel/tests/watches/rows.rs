@@ -526,12 +526,12 @@ fn a_kept_hint_does_not_hold_the_hand_away() -> Result<(), String> {
 }
 
 /// While stalled, a kept hint's record that has never gone goes before the
-/// hand-away (HEAL 2.8, since G12's review): the record at one step, the
-/// transfer at the next, also when the hint names the hand-away's own
-/// target. Sent after the hand-away, as in the first form, the record was
-/// lost whenever the target won first, and the hint with it. A group the
-/// home table holds no record of has no table to name the hint in: its
-/// hint does not hold the hand-away.
+/// hand-away (HEAL 2.8): the record at one step, the transfer at the next,
+/// also when the hint names the hand-away's own target. Sent after the
+/// hand-away, as in the first form, the record was lost whenever the
+/// target won first, and the hint with it. A group the home table holds no
+/// record of has no table to name the hint in: its hint does not hold the
+/// hand-away.
 fn a_kept_hints_record_goes_before_the_hand_away() -> Result<(), String> {
     for h in [C, B] {
         let mut b = built(&heals::W { lead_hint: Some(h), ..healthy() }, Verdict::Stalled);

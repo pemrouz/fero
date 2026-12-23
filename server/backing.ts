@@ -1,14 +1,14 @@
-// The seam to `data` 5's backing (server/DESIGN.md 2.8, as built at S6): the one file of server/
-// that loads `data` (the server page's wall 2). A server's rows live in the kernel's row store as
-// bytes; `data` reads them through a `RowBacking` and hears of each take through a `Teller`.
+// The seam to `data` 5's backing (server/DESIGN.md 2.8): the one file of server/ that loads `data`
+// (the server page's wall 2). A server's rows live in the kernel's row store as bytes; `data` reads
+// them through a `RowBacking` and hears of each take through a `Teller`.
 //
 //   lifeData()   a maker of backed sources for one server life, all on one `data` Runtime of the
-//                life's (pick 1); the shell gives it to the life's main thread, which makes a
-//                resource's source at the first read of a handle's `data` (pick 2)
+//                life's; the shell gives it to the life's main thread, which makes a resource's
+//                source at the first read of a handle's `data`
 //   Backing      one resource's RowBacking, over both its groups: each call is one call 6 form,
-//                or call 7 (picks 4 to 7)
+//                or call 7
 //   tell()       one take's kind 7 and kind 8 items of the resource, told to `data` as one commit
-//                while `data` listens and the take is a listened one (picks 8 to 11)
+//                while `data` listens and the take is a listened one
 //
 // A key `data` reads is the text of a row key of exactly one text step (`data-backing.5`). A read
 // never takes: the backing makes no call 2 (B1), so every read is as of the last take
@@ -38,20 +38,20 @@ export interface Told { readonly kind: typeof NOTICES | typeof AGAIN, readonly b
 /**
  * What a tell came to: nothing told (`data` does not listen, or the take is lean), told, or told
  * with an `end()` that threw while the source stayed whole: a sink's or a view's throw in a
- * commit that completed, for the fault printer (pick 11).
+ * commit that completed, for the fault printer.
  */
 export type Telling = 'none' | 'told' | { readonly threw: unknown }
 
 /** A resource's backed source, as the main thread holds it. */
 export interface Backed {
-  /** The handle app code reads: a fresh source once user code disposed the last one (pick 23). */
+  /** The handle app code reads: a fresh source once user code disposed the last one. */
   readonly data: Data
   /** Whether `data` listens to the resource, as its last call to `listen` said. */
   listening(): boolean
   /**
-   * Tells one take's items of the resource (pick 8). Each body is a view of `bytes`. Throws when
-   * the take cannot be told: an item that does not read, a refusal of `data`'s, or a source that
-   * broke; each is Node's fault or `data`'s, never the app's.
+   * Tells one take's items of the resource. Each body is a view of `bytes`. Throws when the take
+   * cannot be told: an item that does not read, a refusal of `data`'s, or a source that broke; each
+   * is Node's fault or `data`'s, never the app's.
    */
   tell(bytes: Uint8Array, items: readonly Told[]): Telling
   /** The close: the source disposed, so its last call 7 goes while the resource is open; then every call refused. */
@@ -61,7 +61,7 @@ export interface Backed {
 /** Makes `name`'s backed source over its calls 6 and 7. */
 export type MakeData = (name: string, io: ResLine) => Backed
 
-/** A read's room at first, and the most it grows to (pick 5): a row may reach 64 MB. */
+/** A read's room at first, and the most it grows to: a row may reach 64 MB. */
 const ROOM = 64 << 10
 const ROOM_MAX = 128 << 20
 
@@ -115,10 +115,10 @@ const skipValue = (r: Reader, depth = 0): void => {
   }
 }
 
-/** A version's two parts, read into one object the backing keeps (2.8, pick 25): it makes none a notice. */
+/** A version's two parts, read into one object the backing keeps (2.8): it makes none a notice. */
 const PARTS: Parts = { epoch: 0, seq: 0 }
 
-/** The first epoch whose versions are no exact JavaScript number (`versionNumber`; 2.8, pick 26). */
+/** The first epoch whose versions are no exact JavaScript number (`versionNumber`; 2.8). */
 const EPOCH_UNSAFE = 64
 
 /** A version (SHAPES 3.1) read as `data` takes one: a number. One past epoch 63 is no number (pick 26). */
@@ -130,7 +130,7 @@ const versionOf = (r: Reader): number => {
   return versionNumber(p.epoch, p.seq)
 }
 
-/** One resource's backing (picks 4 to 11). */
+/** One resource's backing. */
 export class Backing implements RowBacking {
   readonly #name: string
   readonly #io: ResLine
@@ -156,7 +156,7 @@ export class Backing implements RowBacking {
     if (this.#closed) throw new Error(`fero: ${this.#name} is closed: its backing reads no more`)
   }
 
-  /** Call 6, into the room, grown while nothing fits (pick 5); gives the bytes filled. */
+  /** Call 6, into the room, grown while nothing fits; gives the bytes filled. */
   #read(q: ReadQuery, pass = false): Uint8Array {
     this.#open()
     for (;;) {

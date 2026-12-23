@@ -1,8 +1,8 @@
 //! A named refusal: one of SHAPES 11.7's names, its code and a plain
-//! sentence that says what happened (spec/SHELL.md 1.1, "As built at H1").
-//! A process that stops on one writes the sentence on its error stream,
-//! which begins with the name and the code, and exits with status 1 (V5-61;
-//! SHELL 7.3 item 19).
+//! sentence that says what happened (spec/SHELL.md 1.1). A process that
+//! stops on one writes the sentence on its error stream, which begins with
+//! the name and the code, and exits with status 1 (V5-61; SHELL 7.3 item
+//! 19).
 
 use std::error::Error;
 use std::fmt;
@@ -72,7 +72,7 @@ impl Refused {
     /// a member list that names one member twice, or an address to listen
     /// on that `links.6` does not allow (SHELL 2.7); and, since V5-61, a
     /// start that fails on the system, such as a dir that does not exist,
-    /// with the system's words in the sentence (SHELL 7.3 item 17).
+    /// with the system's words in the sentence (SHELL 1.1).
     #[must_use]
     pub fn config(why: String) -> Self {
         Refused { name: "config", code: 120, why }

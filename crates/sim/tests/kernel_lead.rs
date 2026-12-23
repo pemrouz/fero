@@ -38,71 +38,69 @@
 //! leader's applies from bytes and from tail rows, and fails if one never
 //! came.
 //!
-//! Since step D1 the same run is made again with calls among the writes
-//! (the kernel's design, 2.5 and 2.7). The model's path then runs with
-//! the table dial off, as every kernel run has it. A loss answers each
-//! running call `unknown` after the answers that waited; a dropped batch
-//! answers `unknown` each call whose take record it or the open batch
-//! held, and a copy of a call that waited on them, while a write's answer
-//! names the target; a follower applies take records from bytes and a
-//! gain folds them. Both paths must give the same answers: those that
-//! waited in the same order, and the running calls' own as a set, since
-//! the kernel gives them in the order taken and the model in the order of
-//! its table. Now and then each copy takes, and both paths must hand up
-//! the same calls, so a call whose take record was dropped before a take
-//! goes up on neither. The test counts each kind and fails if one never
-//! came.
+//! The same run is made again with calls among the writes (the kernel's
+//! design, 2.5 and 2.7). The model's path then runs with the table dial
+//! off, as every kernel run has it. A loss answers each running call
+//! `unknown` after the answers that waited; a dropped batch answers
+//! `unknown` each call whose take record it or the open batch held, and a
+//! copy of a call that waited on them, while a write's answer names the
+//! target; a follower applies take records from bytes and a gain folds
+//! them. Both paths must give the same answers: those that waited in the
+//! same order, and the running calls' own as a set, since the kernel gives
+//! them in the order taken and the model in the order of its table. Now
+//! and then each copy takes, and both paths must hand up the same calls,
+//! so a call whose take record was dropped before a take goes up on
+//! neither. The test counts each kind and fails if one never came.
 //!
-//! Since step D2 the run is made a third time with hand-ins of the calls
-//! handed up (the kernel's design, 2.5 and 2.7). The test stands in for
-//! each server's main thread: it keeps the calls a copy's takes handed up
-//! and, now and then, hands in a turn of one: up to three writes, numbered
-//! by the server's own count, and an outcome: the handler goes on, ends
-//! with a value, or throws. A hand-in goes to the copy that handed the
-//! call up, whether it still leads or not, and now and then names a call
-//! no copy took, or a call that ended before. Both paths must judge each
-//! handed-in write alike and drop the same hand-ins as late; give the same
-//! answers at once, in the same order; let go the same answers at a
-//! commit, those that waited in the same order and the calls' own at
-//! their end as a set, each with its return value; and at a loss and a
-//! drop answer `unknown` the same handed-in writes and calls. A call
-//! whose handler ended and whose newest record is in an entry appended
-//! waits through a drop, and is answered when that entry commits. The
-//! test counts each kind and fails if one never came.
+//! The run is made a third time with hand-ins of the calls handed up (the
+//! kernel's design, 2.5 and 2.7). The test stands in for each server's
+//! main thread: it keeps the calls a copy's takes handed up and, now and
+//! then, hands in a turn of one: up to three writes, numbered by the
+//! server's own count, and an outcome: the handler goes on, ends with a
+//! value, or throws. A hand-in goes to the copy that handed the call up,
+//! whether it still leads or not, and now and then names a call no copy
+//! took, or a call that ended before. Both paths must judge each handed-in
+//! write alike and drop the same hand-ins as late; give the same answers
+//! at once, in the same order; let go the same answers at a commit, those
+//! that waited in the same order and the calls' own at their end as a set,
+//! each with its return value; and at a loss and a drop answer `unknown`
+//! the same handed-in writes and calls. A call whose handler ended and
+//! whose newest record is in an entry appended waits through a drop, and
+//! is answered when that entry commits. The test counts each kind and
+//! fails if one never came.
 //!
 //! The runs with calls and the runs with hand-ins are each made a second
 //! time with the plain model beside both paths (the kernel's design, 2.5,
 //! "The seeded lead test and the plain model"), its table dial off and,
-//! since step D3, its `retry` on, as the model's path has them here. The
-//! test drives it as the
-//! world does: each ask and each hand-in with the judging copy's commit
-//! index and its log past the plain model's base, each seal, append, drop,
-//! commit and loss, and each entry once, the first time a copy applies it.
-//! The kernel must give the plain model's judgement for each ask and each
-//! handed-in write, its batch at each seal, byte for byte, and its answers
-//! at once, at a commit, at a drop and at a loss, as sets, as the world's
-//! `answers` monitor compares them. The plain model builds a copy's log
-//! end from the log the copy holds, so it cannot judge between a seal and
-//! its append or drop, where the sealed batch is in no log; the world
-//! judges nothing there. So these runs judge nothing there, and the runs
-//! without the plain model, which do, stay as they are. Each seed of
-//! every run draws from a stream of its own (since step D3 the first two
-//! runs' seeds too). Every kind a
-//! run without the plain model must see, its run with it must see too,
-//! but for the asks judged between a seal and its append or drop.
+//! its `retry` on, as the model's path has them here. The test drives it
+//! as the world does: each ask and each hand-in with the judging copy's
+//! commit index and its log past the plain model's base, each seal,
+//! append, drop, commit and loss, and each entry once, the first time a
+//! copy applies it. The kernel must give the plain model's judgement for
+//! each ask and each handed-in write, its batch at each seal, byte for
+//! byte, and its answers at once, at a commit, at a drop and at a loss, as
+//! sets, as the world's `answers` monitor compares them. The plain model
+//! builds a copy's log end from the log the copy holds, so it cannot judge
+//! between a seal and its append or drop, where the sealed batch is in no
+//! log; the world judges nothing there. So these runs judge nothing there,
+//! and the runs without the plain model, which do, stay as they are. Each
+//! seed of every run draws from a stream of its own (since step D3 the
+//! first two runs' seeds too). Every kind a run without the plain model
+//! must see, its run with it must see too, but for the asks judged between
+//! a seal and its append or drop.
 //!
-//! Since step D3 both paths run under `kag-c0` in every run (the kernel's
-//! design, 2.5, "`retry` behind a live call"). A later ask of a writer to
-//! a partition where its call still runs on the leader, a write or a
-//! call, is refused `retry` at once and changes nothing. A copy of it is
-//! judged afresh: refused again while the run is live, and judged by the
-//! steps below once the handler ended or the run left, at a loss or at a
-//! drop. Each run with calls counts a write refused so, a call refused
-//! so, a copy refused again and a refused ask that is taken when sent
-//! again, and fails if one never came. The test also reckons the rule
-//! itself, from the calls it reckons as running on the leader and not
-//! ended: an ask past the stream check must be refused `retry` when it is
-//! behind a live call, and never else.
+//! Both paths run under `kag-c0` in every run (the kernel's design, 2.5,
+//! "`retry` behind a live call"). A later ask of a writer to a partition
+//! where its call still runs on the leader, a write or a call, is refused
+//! `retry` at once and changes nothing. A copy of it is judged afresh:
+//! refused again while the run is live, and judged by the steps below once
+//! the handler ended or the run left, at a loss or at a drop. Each run
+//! with calls counts a write refused so, a call refused so, a copy refused
+//! again and a refused ask that is taken when sent again, and fails if one
+//! never came. The test also reckons the rule itself, from the calls it
+//! reckons as running on the leader and not ended: an ask past the stream
+//! check must be refused `retry` when it is behind a live call, and never
+//! else.
 //!
 //! Each run with calls or hand-ins is made again as the control `ka-c0`,
 //! whose judge is `kag-c0`'s without that refusal: both paths run under

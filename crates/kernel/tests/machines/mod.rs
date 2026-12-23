@@ -1,8 +1,8 @@
-//! The table of machines' rows (spec/HEAL.md 2.1 and 2.5, step G4's
-//! kernel half): each row a few inputs to `kernel::members::Machines` and
-//! what the table must give. A row returns `Err` naming what it found when
-//! the table gives something else, so a planted mistake can be told by the
-//! rows it turns red (`tests/members_plants.rs`).
+//! The table of machines' rows (spec/HEAL.md 2.1 and 2.5): each row a few
+//! inputs to `kernel::members::Machines` and what the table must give. A
+//! row returns `Err` naming what it found when the table gives something
+//! else, so a planted mistake can be told by the rows it turns red
+//! (`tests/members_plants.rs`).
 //!
 //! A members record goes in as bytes, written by `wire`'s own writer and
 //! read back by `wire`'s reader of a system record, and a directory's

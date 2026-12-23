@@ -1,5 +1,5 @@
-//! `load --watch`: subscribers over real sockets, for PERF-11 (spec/SHELL.md
-//! 5.5, "PERF-11 on `bare` and `load`").
+//! `load --watch`: subscribers over real sockets, for PERF-11
+//! (spec/SHELL.md 5.5).
 //!
 //! Each of `links` links sends its `HELLO` and, in the same frame, two
 //! `SUB`s, sub 1 of group 0 and sub 2 of group 1, each of the whole

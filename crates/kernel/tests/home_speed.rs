@@ -1,7 +1,7 @@
-//! The home records' timed reading (spec/HEAL.md 2.2; step G5's kernel
-//! half: the apply runs once a home-log record, a lookup may run once a
-//! frame or an ask). A reading, never a bar: every number it prints is
-//! provisional until the quiet machine reads it.
+//! The home records' timed reading (spec/HEAL.md 2.2: the apply runs once
+//! a home-log record, a lookup may run once a frame or an ask). A
+//! reading, never a bar: every number it prints is provisional until the
+//! quiet machine reads it.
 //!
 //! Tables of 2, 16, 1,000 and 100,000 groups: 2 is a resource as slice 1
 //! makes it, 16 the most runs whose slot lookup searches the runs (above

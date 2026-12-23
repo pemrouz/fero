@@ -1,48 +1,45 @@
-// The app code a world client runs (server/DESIGN.md 2.1, as built at S4b, "The app"): the Rust
-// scripted client's writes, made through the product client's API. At its first tick it opens
-// each resource of its configuration, its hosts the servers' addresses from its own index on.
-// Each tick before the heal, with a chance of 300 in 1,000, it makes a write: a resource and one
-// of six partitions drawn, skipped when that row has a write not yet answered; a whole-row set
-// of an integer below 1,000; with a version guard on one in five, the last version known of the
-// row, or the one before on one in ten of those. Client 0 also connects to `orders` whole once
-// its open resolves. Its draws come from a stream of its own, so they never move the client's
-// own seeded bytes.
+// The app code a world client runs (server/DESIGN.md 2.1, "The app"): the Rust scripted client's
+// writes, made through the product client's API. At its first tick it opens each resource of its
+// configuration, its hosts the servers' addresses from its own index on. Each tick before the heal,
+// with a chance of 300 in 1,000, it makes a write: a resource and one of six partitions drawn,
+// skipped when that row has a write not yet answered; a whole-row set of an integer below 1,000;
+// with a version guard on one in five, the last version known of the row, or the one before on one
+// in ten of those. Client 0 also connects to `orders` whole once its open resolves. Its draws come
+// from a stream of its own, so they never move the client's own seeded bytes.
 //
-// For the client's monitors (client DESIGN 2.16 picks 5, 6 and 8) the app also writes the seed's
-// history: each write with its attempt's stream, slot and number, read from the client's open
-// attempts as its handle is made, and its answer; client 0's callbacks, each with its rows,
-// diff, time and place; and a row read now and then, each tick before the heal with a chance of
-// 50 in 1,000 drawn from a stream of its own, one read at a time, each with the highest version
-// of its row the client had seen. M-inside and M-ryw run here, at each reaction.
+// For the client's monitors (client DESIGN 5.1) the app also writes the seed's history: each write
+// with its attempt's stream, slot and number, read from the client's open attempts as its handle is
+// made, and its answer; client 0's callbacks, each with its rows, diff, time and place; and a row
+// read now and then, each tick before the heal with a chance of 50 in 1,000 drawn from a stream of
+// its own, one read at a time, each with the highest version of its row the client had seen.
+// M-inside and M-ryw run here, at each reaction.
 //
-// On `methods` (server/DESIGN.md 2.9, as built at S7, S7a), each tick before the heal, with a
-// chance of 100 in 1,000 drawn from a stream of its own, it calls one of `totals`' three methods
-// on `totals.<p>`, `p` one of the six partitions, with a value below 1,000, skipped while its
-// last call on that row has not ended. `call-ends` reads each: a `stamp` or `twice` told done
-// gives its own path; a `boom` is never told done, and one told `threw` has the reason `boom`;
-// a `stamp` or `twice` is never told `threw` (since V5-55, a `twice` only with an `unknown`
-// error's message as its reason); and the heal waits for every call to end.
-// Since S7b (2.9, as built at S7b) it draws among six: `spread`, `chain` and `fan` too, `fan`
-// on the root with the partition its value names, v mod 6. A `spread` told done gives
-// `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
-// the three is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan` whose
-// nested call's `unknown` it let through, with that error's message as its reason (V5-55), a
-// `chain` also through its `relay`'s `threw`, whose reason it keeps (2.9, "A nested call's
-// reason, kept one level up"). Since the client's C8 (its page's
-// 2.17) each call is in the history too, with its attempt's stream, number and call id, and its end.
-// On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream of its own: at each
-// write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
-// chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
-// And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
-// whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4); since C9c
-// (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1 ends its
-// row link and makes it again now and then. And since slice 1's end (its 2.21, "`subscribe.11`'s case,
-// drawn by design"; V5-61 item 4), row `p3` is taken away once while client 0's hold of it is
-// away (`TakeAway`): from then no app writes it, and client 1 removes it.
+// On `methods` (server/DESIGN.md 2.9), each tick before the heal, with a chance of 100 in 1,000
+// drawn from a stream of its own, it calls one of `totals`' three methods on `totals.<p>`, `p` one
+// of the six partitions, with a value below 1,000, skipped while its last call on that row has not
+// ended. `call-ends` reads each: a `stamp` or `twice` told done gives its own path; a `boom` is
+// never told done, and one told `threw` has the reason `boom`; a `stamp` or `twice` is never told
+// `threw` (since V5-55, a `twice` only with an `unknown` error's message as its reason); and the
+// heal waits for every call to end. It draws among six (2.9): `spread`, `chain` and `fan` too,
+// `fan` on the root with the partition its value names, v mod 6. A `spread` told done gives `{ at:
+// its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of the three
+// is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan` whose nested call's
+// `unknown` it let through, with that error's message as its reason (V5-55), a `chain` also through
+// its `relay`'s `threw`, whose reason it keeps (2.9, "A nested call's reason, kept one level up").
+// Each call is in the history too (the client page's 2.17), with its attempt's stream, number and
+// call id, and its end. On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream
+// of its own: at each write drawn, with a chance of 150 in 1,000, a remove of the row in place of
+// its set; and with a chance of 300 in 1,000, a write to a row whose last write is not answered, in
+// place of skipping it. And client 0 holds row `p3` inside its whole once the whole has called,
+// then, drawn, a second whole link ended at its first call, then, drawn, ends its whole (`#hold`);
+// since C9c (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1
+// ends its row link and makes it again now and then. And since slice 1's end (its 2.21,
+// "`subscribe.11`'s case, drawn by design"; V5-61 item 4), row `p3` is taken away once while client
+// 0's hold of it is away (`TakeAway`): from then no app writes it, and client 1 removes it.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
-import { type Ack } from '../client/src/write.ts'
+import { type Ack } from '../client/src/handle.ts'
 import { type Writer } from '../client/src/codec/num.ts'
 import { putSteps } from '../client/src/codec/change.ts'
 import { putText } from '../client/src/codec/text.ts'
@@ -71,9 +68,9 @@ export class Draw {
 
 /**
  * On `churn`, `orders` row `p3` taken away once a seed while client 0's hold of it is away (the
- * client page's 2.21, "`subscribe.11`'s case, drawn by design"), shared by the seed's two apps.
- * `away` is client 0's endpoint's: its store holds `p3`, and the last `SUB` it sent that covers
- * `p3` ended by a lost link or a server's `retry`, `backpressure` or `moved`.
+ * client page's 5.4), shared by the seed's two apps. `away` is client 0's endpoint's: its store
+ * holds `p3`, and the last `SUB` it sent that covers `p3` ended by a lost link or a server's
+ * `retry`, `backpressure` or `moved`.
  */
 export class TakeAway {
   readonly away: () => boolean
@@ -125,7 +122,7 @@ export const keepOf = (history: History): Keep => {
 interface Write {
   readonly resource: string
   readonly part: number
-  /** The value set, or undefined for a remove: on `churn` a row `{ n }`, or a field write's `n` (C9c's pick 7). */
+  /** The value set, or undefined for a remove: on `churn` a row `{ n }`, or a field write's `n`. */
   readonly value: unknown
   readonly handle: { readonly settled: boolean }
   /** Its answer, once its handle's reaction ran: the version of a `done`, or the error's code. */
@@ -134,7 +131,7 @@ interface Write {
   readonly op: WriteOp
 }
 
-/** The field a row holds on `churn`, which its field writes set (C9c's pick 7). */
+/** The field a row holds on `churn`, which its field writes set. */
 const FIELD = 'n'
 
 /** The row of client 1's partition link on `orders`: `p3`, in group 0. */
@@ -167,8 +164,8 @@ const CALLED = 'totals'
 interface Called { readonly method: string, readonly part: number, readonly handle: { readonly settled: boolean }, read: boolean }
 
 /**
- * What `still` writes (the recorder's page 5.4, as built at R6): `sets` whole-row sets of `orders`,
- * one a tick, in turn over the rows `r0` to `r<rows - 1>`, each a text of exactly `bytes` bytes.
+ * What `still` writes (the recorder's page 5.4): `sets` whole-row sets of `orders`, one a tick, in
+ * turn over the rows `r0` to `r<rows - 1>`, each a text of exactly `bytes` bytes.
  */
 export interface Still { readonly sets: number, readonly rows: number, readonly bytes: number }
 
@@ -221,7 +218,7 @@ export class App {
   readonly #calling: Draw | null
   readonly #calls: Called[] = []
 
-  /** The removes' and second writes' own draws, on `churn`; null elsewhere (C9a's pick 2). */
+  /** The removes' and second writes' own draws, on `churn`; null elsewhere. */
   readonly #churn: Draw | null
 
   /** On `still`, what it writes and how many sets are made; null elsewhere. */
@@ -275,7 +272,7 @@ export class App {
     if (!healing) this.#call()
   }
 
-  /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods` (S7a). */
+  /** A call of one of `totals`' methods, with a chance of 100 in 1,000, on `methods`. */
   #call(): void {
     const d = this.#calling
     if (d === null || !d.chance(100)) return
@@ -283,7 +280,7 @@ export class App {
     const part = d.below(PARTS.length)
     const v = d.below(1000)
     const f = this.#opened.get(CALLED)
-    // A root call's `fan` stamps the partition its value names (S7b): its row is that one.
+    // A root call's `fan` stamps the partition its value names: its row is that one.
     const root = method === 'fan'
     const at = root ? v % PARTS.length : part
     if (f === undefined || this.#calls.some((c) => c.part === at && !c.read)) return
@@ -296,8 +293,8 @@ export class App {
     const what = root ? `fan(${v}) on ${CALLED}` : `${method}(${v}) on ${CALLED}.${key}`
     const where = `monitor: call-ends: client ${this.#process}: ${what}`
     const path = `${CALLED}.${key}`
-    // Its attempt, made as the handle was (C8's pick 2): the last of the client's open attempts,
-    // unless the call was refused at issue and made none.
+    // Its attempt, made as the handle was: the last of the client's open attempts, unless the call
+    // was refused at issue and made none.
     const slot = root ? null : slotOfText(key)
     const a = handle.settled ? undefined : this.#client.open.at(-1)
     // Two root calls may be open at once, so the attempt must be its stream's latest, too.
@@ -324,7 +321,7 @@ export class App {
       const fe = e as FeroError
       this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
       // The scenario calls only methods the table holds, with whole numbers: neither refusal is
-      // ever right here (2.9, as built at S7, "Monitors, S7a").
+      // ever right here (2.9).
       if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
       if (fe.code !== 'threw') return
       // A handler that awaits a nested call or a write and lets its `unknown` through ends its
@@ -382,7 +379,7 @@ export class App {
     }
     const f = this.#opened.get(name)
     if (f === undefined) return
-    // On `churn` a row whose last write is not answered takes another now and then (C9a's pick 2).
+    // On `churn` a row whose last write is not answered takes another now and then.
     if (still === null && this.#writes.some((w) => w.resource === name && w.part === part && !w.handle.settled) && !(this.#churn?.chance(300) ?? false)) return
     const remove = still === null && (this.#churn?.chance(150) ?? false)
     const row = `${name}/${part}`
@@ -393,7 +390,7 @@ export class App {
     }
     const n = still !== null || remove ? undefined : this.#draw.below(1000)
     // On `churn` a row is an object, `{ n }`, and a write drawn from its own draws is a field
-    // write of `n` alone (C9c's pick 7); elsewhere a row is a number, as before. On `still` it is a text.
+    // write of `n` alone; elsewhere a row is a number, as before. On `still` it is a text.
     const path = n !== undefined && (this.#churn?.chance(300) ?? false) ? [FIELD] : []
     const value = still !== null ? stillText(this.#made, still.bytes) : n === undefined || path.length > 0 || this.#churn === null ? n : { [FIELD]: n }
     if (still !== null) {
@@ -551,9 +548,9 @@ export class App {
   #second: { link: Link, called: boolean } | 'done' | null = null
   /** On `churn`, whether client 0 disconnected its whole link, leaving its link on row `p3`. */
   #wholeGone = false
-  /** Told when the app ends its last link on a selection of `orders`, the whole (null) or a row, so its next SUB starts it anew (C9c's pick 6). */
+  /** Told when the app ends its last link on a selection of `orders`, the whole (null) or a row, so its next SUB starts it anew. */
   onEnd: ((part: string | null) => void) | null = null
-  /** On `churn`, client 0's second link on row `p3`, beside its first, so a run calls two links of one selection (C9c's pick 2). */
+  /** On `churn`, client 0's second link on row `p3`, beside its first, so a run calls two links of one selection. */
   #twin: Link | null = null
 
   /**
@@ -566,7 +563,7 @@ export class App {
   #hold(d: Draw): void {
     if (this.#connect !== 'called') return
     const f = this.#opened.get('orders') as Opened
-    // A second link on row `p3` once the first has called: no SUB (`hold.1`), no draw (C9c's pick 2).
+    // A second link on row `p3` once the first has called: no SUB (`hold.1`), no draw.
     if (this.#partConnect === 'called' && this.#twin === null) {
       this.#twin = (f.data as Record<string, { connect(fn: (value: unknown, c: Commit) => void): Link }>)[PART_LINK]?.connect(() => {}) ?? null
     }
@@ -591,8 +588,8 @@ export class App {
 
   /**
    * On `churn`, before the heal, client 1's row link on `p3`, once it has called, ended and made
-   * again with a chance of 20 in 1,000 a tick (C9c's pick 8), so more of its SUBs reach a server
-   * whose group is not loaded yet or that cannot serve them yet.
+   * again with a chance of 20 in 1,000 a tick, so more of its SUBs reach a server whose group is
+   * not loaded yet or that cannot serve them yet.
    */
   #cycle(d: Draw): void {
     if (this.#partConnect !== 'called' || !d.chance(20)) return

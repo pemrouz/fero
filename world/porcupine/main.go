@@ -1,8 +1,8 @@
 package main
 
-// Porcupine's check of one seed's writes (client DESIGN 5.2; 2.18, C9a's pick 5). Each row of a
-// seed's history is a register with versions. The runner writes the seed's writes to stdin, one
-// JSON object a line:
+// Porcupine's check of one seed's writes (client DESIGN 5.2; 2.18). Each row of a seed's
+// history is a register with versions. The runner writes the seed's writes to stdin, one JSON
+// object a line:
 //
 //	{"c": process, "k": row, "f": "write"|"cas"|"remove", "g": guard or null, "call": tick,
 //	 "ret": tick or -1, "out": "ok"|"conflict"|"refused"|"unknown", "v": version or null,

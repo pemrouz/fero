@@ -1,14 +1,14 @@
-//! The tape at Node's door (spec/RECORDER.md 5.2, as built at R3): one
-//! input a row, with no world.
+//! The tape at Node's door (spec/RECORDER.md 5.2): one input a row, with
+//! no world.
 //!
 //! - Each input Node takes goes on the tape as `wire`'s golden file of its
 //!   event says, byte for byte; a call Node does not take yet, and a call
 //!   that names a resource a new Node has not opened, panics after its
-//!   record, and its row checks the same bytes (as built at S3b). A Raft
-//!   fact's rows (kind 18) went with the kind at H4c's step 4. A read, a listen and a close of a resource opened go on the
-//!   tape as their events. A read of a group's log goes on as kind 21, an
-//!   entry by its pointer alone, and a cut the tape could not read panics
-//!   before its record (as built at S3f).
+//!   record, and its row checks the same bytes. A Raft fact's rows (kind
+//!   18) went with the kind at H4c's step 4. A read, a listen and a close
+//!   of a resource opened go on the tape as their events. A read of a
+//!   group's log goes on as kind 21, an entry by its pointer alone, and a
+//!   cut the tape could not read panics before its record.
 //! - The header goes first; a tape of two inputs is `tape-file.txt`.
 //! - The digest folds each step's effects in RECORDER 2.4's order, worked
 //!   out here with a hash of this file's own, and goes on every `every`
@@ -182,10 +182,10 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
     }
 }
 
-/// A read of a group's log (kind 21, as built at S3f): each form goes on
-/// the tape as its golden file; an entry by its pointer alone, none for
-/// Raft's own entry, whatever its chain number. A new Node holds no feed,
-/// so it passes each over.
+/// A read of a group's log (kind 21): each form goes on the tape as its
+/// golden file; an entry by its pointer alone, none for Raft's own entry,
+/// whatever its chain number. A new Node holds no feed, so it passes each
+/// over.
 #[test]
 fn a_log_read_goes_on_the_tape_as_its_golden_file() {
     let log = |link, sub, read| NodeIn::Log { link, sub, read };
@@ -266,7 +266,7 @@ impl Hash {
         self.bytes(&out.line.to_le_bytes());
         self.bytes(&[u8::from(out.wake)]);
         self.bytes(filled);
-        // Since S5c, the read indexes asked, only when there are any.
+        // The read indexes asked, only when there are any.
         if !out.reads.is_empty() {
             self.bytes(&u64::try_from(out.reads.len()).unwrap().to_le_bytes());
             for (resource, group, point) in &out.reads {
@@ -275,9 +275,8 @@ impl Hash {
                 self.bytes(&point.to_le_bytes());
             }
         }
-        // Since H4b, the rows and whether one needs a flush, the
-        // read-backs and, since H4b's review, the restores, each only when
-        // there are any.
+        // The rows and whether one needs a flush, the read-backs and,
+        // since H4b's review, the restores, each only when there are any.
         if !out.rows.is_empty() {
             self.bytes(&u64::try_from(out.rows.len()).unwrap().to_le_bytes());
             for r in &out.rows {
@@ -817,11 +816,11 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
 }
 
 /// A row of S5c's review: the digest of a step that asks a fresh point's
-/// read indexes (server/DESIGN.md 2.13, as built at S5c, pick 3), against
-/// this file's own hash. Under `Inside` each goes into its copy in its
-/// step, so none is left at the step's end: the copy that leads group 0
-/// sends its heartbeat, and group 1's follower its read index to the
-/// leader known, each a frame the digest folds.
+/// read indexes (server/DESIGN.md 2.13), against this file's own hash.
+/// Under `Inside` each goes into its copy in its step, so none is left at
+/// the step's end: the copy that leads group 0 sends its heartbeat, and
+/// group 1's follower its read index to the leader known, each a frame the
+/// digest folds.
 #[test]
 fn the_digest_folds_a_fresh_points_read_indexes() {
     let mut t = T::new(1);

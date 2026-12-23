@@ -10,35 +10,19 @@
 //! turns that table red. A test here never switches a rule off, since the
 //! one switch is shared by every thread of a test run.
 //!
-//! At step B1 the door is built and no input's function is, so the first
-//! table is E12's: a restart's new copy holds nothing, which needs no
-//! input. Each later step adds its events' tables as it builds them. Step
-//! B4 adds E7's apply from the log's bytes and E11's follower, whose
-//! batches are written here by hand with `wire`'s writers. Step B5 adds
-//! E2's asks and E4's judge, whose asks are written here by hand too. Step
-//! B6 adds E5's seal, E6's commit and E7's apply from the judge's tail
-//! rows, and E4 seals, commits and applies its records the leader's way.
-//! Step B7 adds E5's dropped proposal, E8's gain, E9's loss and E10's cut.
-//! Step B8 adds E13's take, with and without a listener, and its reads as
-//! of the last take. Step D1 adds the call: E2's call taken, a copy of it
-//! and a call refused `gap`, E5's call in a dropped batch and E9's call at
-//! a loss. A call's ask is written here by hand, as the parts the kernel's
-//! judge reads of it. Step D2 adds the hand-in: E3's hand-in that goes on
-//! and one that ends, the end alone, a throw and the late hand-ins, E5's
-//! hand-ins at a drop and E9's at a loss. A hand-in is written here by
-//! hand too, as SHAPES 10.2's bytes, with `wire`'s writers. Step D3 adds
-//! `retry` behind a live call: E2's rule with E3's end of the run, which
-//! asks are behind, and the run gone at E5's drop and at E9's loss. The
-//! server's S6, its kernel half, adds to E13's listener table a row's
-//! bytes before and the rows a take gives to read again (SHAPES 10.6 field
-//! 5, 10.3 kind 8), in that table, so the list of tables is as it was.
+//! The tables, by the page's events: E2's asks and calls (a copy of one,
+//! and one refused `gap`); E3's hand-ins, among them an end alone, a throw
+//! and the late ones; E4's judge; E5's seal, dropped proposal, and call and
+//! hand-ins in a dropped batch; E6's commit; E7's apply, from the log's
+//! bytes and from the judge's tail rows; E8's gain; E9's loss; E10's cut;
+//! E11's follower; E12's restart, whose new copy holds nothing; E13's take,
+//! with and without a listener, and its reads as of the last take; and
+//! `retry` behind a live call, over E2, E3, E5 and E9. Batches, asks and
+//! hand-ins are written here by hand, with `wire`'s writers.
 //!
-//! Stage M's M2 and M3 add the deriver's design's kernel rows (its 5.4), a
-//! deriver's marked writes and bare marks through the same door. Their
-//! events are named `KM1` to `KM7`, so they do not clash with the
-//! leader-path page's planted mistakes M1 to M7. `KM3`, a marked write's
-//! refusal on a first send, came once the owner read `client-sessions.7`
-//! as a limit (V5-49 item 5) and `srchi-marks.6` was built.
+//! The deriver's design's kernel rows (its 5.4), a deriver's marked writes
+//! and bare marks through the same door, are named `KM1` to `KM7`, so they
+//! do not clash with the leader-path page's planted mistakes M1 to M7.
 
 use alloc::format;
 use alloc::string::String;
@@ -777,10 +761,10 @@ fn asks(b: &mut Bench) -> Result<(), String> {
 /// a place keeps a log end past its record, and a key leaving the overlay
 /// takes the overlay's facts (2.6 of the kernel's design). Each batch is
 /// sealed, appended, committed and applied the leader's way (E5 to E7),
-/// and a commit sends every answer waiting on its batch. Since V5-50 (step
-/// B11c), a field write below bytes by a name refused `bad-shape` as a
-/// final refusal: a first send's resting with no record, a resend's logged,
-/// and a late first copy given the kept refusal (`shape-rule.3`).
+/// and a commit sends every answer waiting on its batch. Since V5-50, a
+/// field write below bytes by a name refused `bad-shape` as a final
+/// refusal: a first send's resting with no record, a resend's logged, and
+/// a late first copy given the kept refusal (`shape-rule.3`).
 fn judge_table(b: &mut Bench) -> Result<(), String> {
     let v = version;
     gain(b, 1);
@@ -2665,7 +2649,7 @@ fn hand_loss_table(b: &mut Bench) -> Result<(), String> {
     want(got == [(Verdict::Taken(version(4)), Some(version(4)), 4)], &format!("{what}: {got:?}"))
 }
 
-/// The partition step D3's tables write to, as a step.
+/// The partition the `retry` tables write to, as a step.
 const P: Step<'static> = Step::Text("p");
 
 /// A text partition of `p`'s slot that is not `p` (`same`), or one of the
@@ -2676,7 +2660,7 @@ fn part_in(same: bool) -> Step<'static> {
     Step::Text(found.expect("a partition falls in each of the two slots"))
 }
 
-/// One ask from outside in step D3's tables: a whole-row set of 7 on the
+/// One ask from outside in the `retry` tables: a whole-row set of 7 on the
 /// row `x` of the partition `part`, or a call on its row `c`; in the
 /// stream `stream`, with its number, the number before it and its copy.
 /// Its reply token's link is 100 times its stream plus its copy, and its
@@ -2705,7 +2689,7 @@ fn asked(stream: u64, number: u64, part: Step<'_>) -> Out<'_> {
     Out { call: true, ..wrote(stream, number, part) }
 }
 
-/// An answer in step D3's tables: its token's link, which names the
+/// An answer in the `retry` tables: its token's link, which names the
 /// ask's stream and copy, and what it says.
 type From = (u32, Said);
 
@@ -3141,13 +3125,13 @@ fn mark_done(number: u64, copy: u64) -> Said {
 }
 
 /// KM1 (the deriver's design, 5.4): a marked write above the mark is
-/// judged as any write (stage M's M2). Its record carries bit 6 and the
-/// reader's stream; the mark rises at the log end, then at the apply,
-/// and a follower's apply of the same bytes raises its own. A marked
-/// remove of a row not there is logged as any remove of nothing
-/// (`judged-writes.4`), an outcome record with bit 6 that raises the mark,
-/// done at the commit with the row's version as it stands, and a copy
-/// after the commit gets that answer at once.
+/// judged as any write. Its record carries bit 6 and the reader's stream;
+/// the mark rises at the log end, then at the apply, and a follower's
+/// apply of the same bytes raises its own. A marked remove of a row not
+/// there is logged as any remove of nothing (`judged-writes.4`), an
+/// outcome record with bit 6 that raises the mark, done at the commit with
+/// the row's version as it stands, and a copy after the commit gets that
+/// answer at once.
 fn mark_write(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 1);
@@ -3438,10 +3422,10 @@ fn mark_left_out(b: &mut Bench) -> Result<(), String> {
 /// streams of one name part, each with its applied mark, never the log
 /// end's: a stream of another name part and a plain stream are not given,
 /// nor a stream whose records are all in the tail, and a name part with no
-/// stream gives nothing. Since stage M's review a stream is given only at
-/// a mark above 0, so the streams the leader's judge made for a marked
-/// write left out and for a `gap` are not given either: the leader gives
-/// what a follower of the same log gives.
+/// stream gives nothing. A stream is given only at a mark above 0, so the
+/// streams the leader's judge made for a marked write left out and for a
+/// `gap` are not given either: the leader gives what a follower of the
+/// same log gives.
 fn marks_of(b: &mut Bench) -> Result<(), String> {
     let mut f = Bench::new();
     gain(b, 1);

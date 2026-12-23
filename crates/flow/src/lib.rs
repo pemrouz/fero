@@ -226,7 +226,7 @@ pub struct Counts {
     /// partition's part of a batch last walked before the partition's hold
     /// began, and that walk built the part of every partition held then,
     /// so subscribers that join together share one walk (client DESIGN
-    /// 2.10, F2's pick 3).
+    /// 2.10).
     pub walks: u64,
     /// Pictures that waited for their link's room at least once (client
     /// DESIGN 2.10, "A picture across steps").

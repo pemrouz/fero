@@ -7,7 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
-import { DEEP } from '../src/write.ts'
+import { DEEP } from '../src/key.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'

@@ -9,7 +9,7 @@
 //
 // An op does nothing until a write takes it, so `op.*` never throws: what it was given is checked
 // where the write is issued (`opAtIssue`), as every other check at issue is, and a fault is
-// `bad-arg` there, with nothing sent. Not built in A2, each `bad-arg` with a hint that says so:
+// `bad-arg` there, with nothing sent. Not built, each `bad-arg` with a hint that says so:
 // `op.push` and `op.now` (5.6, held back 7), a text for `max` or `min` (held back 6). Also
 // `bad-arg`: a bound that is not a number, a bounds object with another key, more arguments
 // than the op takes, and an op inside a value.
@@ -22,7 +22,7 @@
 import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
-import { INHERITED } from './write.ts'
+import { INHERITED } from './key.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
@@ -77,8 +77,8 @@ const boundOf = (resource: string, bounds: Record<string, unknown>, name: 'min' 
 
 /**
  * What a write takes from `value`, its whole value at issue: null when it is no op, else the op's
- * kind and bounds and its operand, or `bad-arg` for anything A2 does not build or an op does not
- * take (5.6 pick 12).
+ * kind and bounds and its operand, or `bad-arg` for anything not built or an op does not take
+ * (5.6 pick 12).
  */
 export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroError | null => {
   if (!isOp(value)) return null

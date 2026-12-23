@@ -4,7 +4,7 @@
 // 10.1's inputs, 10.4's events: kinds 8, 11 to 16, 19 and 22).
 //
 // The test world's line reads each call through it before the call is an input, so the tape
-// holds only events its own reader reads (spec/RECORDER.md 7.2 item 4). It refuses by the name
+// holds only events its own reader reads (spec/RECORDER.md 2.1). It refuses by the name
 // wire refuses by ("PastEnd"; "Field(EmptyKey)" for a part of an event), and the test holds it
 // to wire's golden files, so the two readers say the same of the same bytes.
 

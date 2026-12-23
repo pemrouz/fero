@@ -1,16 +1,16 @@
-// The scripted server (client DESIGN 2.12 pick 4): test code that drives one Client as its
-// driver would, and plays the servers it links to. It reads the client's frames with C3's
-// codec and writes HELLO and ANSWER with it. Product code never imports it (wall 1).
+// The scripted server (client DESIGN 5.3): test code that drives one Client as its driver would,
+// and plays the servers it links to. It reads the client's frames with C3's codec and writes
+// HELLO and ANSWER with it. Product code never imports it (wall 1).
 //
 // Three members, a, b and c, peer ids 1, 2 and 3, hold two groups: group 0 holds slots 0 to
 // 2,047 and is led by a; group 1 holds the rest and is led by b. By itself the script answers
 // a hint with that layout, a write `done` at its slot's next version, and a call `done` with
 // the method's name; a test turns any of these off and answers as it says, with `reply`.
 //
-// It plays the live link's servers too (client DESIGN 2.14 pick 4). For each resource it keeps
-// the rows, each slot's last sequence and the batches, one per write it answered `done` and
-// one per `commit` a test makes. By itself it answers a `SUB` in state mode: an empty cursor by
-// one `SNAP` part, its place every slot of the group (the partition's slot, for selector 2); a
+// It plays the live link's servers too (client DESIGN 5.3). For each resource it keeps the rows,
+// each slot's last sequence and the batches, one per write it answered `done` and one per
+// `commit` a test makes. By itself it answers a `SUB` in state mode: an empty cursor by one
+// `SNAP` part, its place every slot of the group (the partition's slot, for selector 2); a
 // cursor by the batches past it, with no picture (from the batch at the cursor, with
 // `overlap`); a one-time read by its picture and `END end`; a picture cut by `END backpressure`
 // after its first part, while `cuts` says. Each batch committed after that goes to each live subscription as a `DELTA` of one
@@ -108,8 +108,8 @@ export interface ScriptOptions {
   project?: string
   serverProject?: string
   /**
-   * Whether the client holds its lease (client DESIGN 2.19 pick 13): off unless asked, so the
-   * rows before C7 see the asks they saw; C7's rows ask for it.
+   * Whether the client holds its lease (client DESIGN 2.7): off unless asked, so the rows before
+   * C7 see the asks they saw; C7's rows ask for it.
    */
   lease?: boolean
   /** The client's `session.ms`, given by a subclass of the step object, as no option names it (V5-61). */

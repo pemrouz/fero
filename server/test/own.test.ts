@@ -1,8 +1,8 @@
-// J-own (server/DESIGN.md 5.3; 2.10, as built at S5a): a server's own asks on a scripted line,
-// J-turn's and J-open's rows for S5a. A handle's write goes through the life's client on the
-// line: the open's hints first, as one hand-in, then the write in a later one, each own ask the
-// local link 0 and a whole ASK message (E4); its answer comes up as a kind 9 item and resolves
-// it (E1). A write in flight at destroy() is answered `destroyed`, `refused` before a copy left
+// J-own (server/DESIGN.md 5.3; 2.10): a server's own asks on a scripted line, J-turn's and
+// J-open's rows for S5a. A handle's write goes through the life's client on the line: the
+// open's hints first, as one hand-in, then the write in a later one, each own ask the local
+// link 0 and a whole ASK message (E4); its answer comes up as a kind 9 item and resolves it
+// (E1). A write in flight at destroy() is answered `destroyed`, `refused` before a copy left
 // and `unknown` after (open.6). Kind 9 is read strictly, and a life with no client for its own
 // writes refuses one.
 import { test } from 'node:test'
@@ -22,7 +22,7 @@ const ShortClient = spanned(1_500)
 
 /**
  * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
- * Its client holds no lease unless `lease`: the lease's own row holds it (S5b's pick 11).
+ * Its client holds no lease unless `lease`: the lease's own row holds it.
  */
 const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number, lineWait = 0): Promise<void> => {
   const { line, done } = scripted(undefined, now)
@@ -145,7 +145,7 @@ test('an own write answered unknown goes again in the next step, with no wait', 
   })
 })
 
-test('an own write refused no-leader waits the line wait; a kind 3 item the turn takes ends it (SHELL 2.8, H8 pick 13)', async () => {
+test('an own write refused no-leader waits the line wait; a kind 3 item the turn takes ends it (SHELL 2.8)', async () => {
   let t = 0
   await withMain(async (line, m) => {
     const h = await handle(line, m)
@@ -228,7 +228,7 @@ test('kind 9 is read strictly, and goes only to a life that made its client', as
     const good = answerItem(0, answer(0, DONE, { check: layout() }))
     turn(take([ANSWERS, Uint8Array.from([...good, 0])]), /left in the item/)
     turn(take([ANSWERS, good.subarray(0, 6)]), /no ANSWER message|does not read/)
-    // The message's verb: after the link, the ask number and the number in a run (since S7a).
+    // The message's verb: after the link, the ask number and the number in a run.
     const verb = good.slice()
     verb[6] = ASK
     assert.equal(good[6], ANSWER)

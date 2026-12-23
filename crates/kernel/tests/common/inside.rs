@@ -1,6 +1,5 @@
 //! The harness of the kernel's Node tests under `Inside` (spec/SHELL.md
-//! 5.1, "Step 4, how `Outside` goes", and "Step 4's kernel half, the
-//! picks"): Node drives its own Raft, and a row moves a copy only by its
+//! 5.1): Node drives its own Raft, and a row moves a copy only by its
 //! peers' messages, written by hand as the raft-door table writes them,
 //! and by the durable mark.
 //!

@@ -1,5 +1,5 @@
-//! The table of machines (spec/HEAL.md 2.1, step G4's kernel half): who
-//! this server knows, by peer id, and who is gone.
+//! The table of machines (spec/HEAL.md 2.1): who this server knows, by
+//! peer id, and who is gone.
 //!
 //! A **machine** is one server process with its own dir. Its **peer id**,
 //! the id Raft names it by, is a hash of its member name and its dir's
@@ -106,7 +106,7 @@ pub struct Machine {
     /// When a frame of it last came over a link, in milliseconds of the
     /// steady clock; none until its first frame, a `HELLO` among them. A
     /// pick reads it: only a machine this server's own link has reached
-    /// within `evict.after` (`healing-self.16`, HEAL 2.5, at G8).
+    /// within `evict.after` (`healing-self.16`, HEAL 2.5).
     pub reached: Option<u64>,
     /// What its last `PING` said of it: [`DRAINING`], [`RETIRING`],
     /// [`FULL`] and [`DRAINED`].
@@ -204,7 +204,7 @@ pub struct Member {
 }
 
 /// A resource's members, as its members record last said, rising by peer
-/// id. Its home records keep it (`home.rs`, G5).
+/// id. Its home records keep it (`home.rs`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Roll {
     members: Vec<Member>,

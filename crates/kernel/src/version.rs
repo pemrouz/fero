@@ -1,5 +1,5 @@
 //! Settings, versions and the fold version, the kernel's half
-//! (spec/HEAL.md 2.14, "As built in the kernel"; step G10's kernel half).
+//! (spec/HEAL.md 2.14, "As built in the kernel").
 //!
 //! - [`Build`]: what this server's build runs, one a process: the resource
 //!   versions it speaks and the fold versions it runs.

@@ -2414,26 +2414,22 @@ fn a_marker_may_name_the_ports_word_and_the_port_stays_walled() {
 /// Words that read a frame, an ask or a Raft verb: since slice 1b's H6
 /// the links' file walks the parts a link thread read, or reads parts by
 /// `wire`'s one function, and runs no read of its own (`links.8`;
-/// spec/SHELL.md 2.2, "As built at H6"). Since H6's review the scan reads
-/// every kernel file, the imports that name a read, and a read through a
-/// module imported under another name (2.2, "H6's review fixes").
+/// spec/SHELL.md 2.2). Since H6's review the scan reads every kernel file,
+/// the imports that name a read, and a read through a module imported under
+/// another name (2.2).
 const LINK_READS: [&str; 4] = ["frame::read", "ask::ask", "raft::read", "wire::again"];
 
 /// The kernel files that run a read `LINK_READS` names, each with its
-/// reads and why (spec/SHELL.md 2.2, "H6's review fixes"). The list is
-/// exact: a new site, or one gone, turns the wall red.
+/// reads and why (spec/SHELL.md 2.2). The list is exact: a new site, or one
+/// gone, turns the wall red.
 const NAMED_READS: [(&str, &[&str], &str); 7] = [
-    (
-        "consensus/mod.rs",
-        &["frame::read", "raft::read"],
-        "the tape's pointer form reads a member's APPEND (7.3 item 13)",
-    ),
+    ("consensus/mod.rs", &["frame::read", "raft::read"], "the tape's pointer form reads a member's APPEND (SHELL 2.2)"),
     ("consensus/verbs.rs", &["raft::read"], "a member's Raft verb, read through its check: no ask"),
     ("handoff.rs", &["ask::ask"], "an attempt held through a lapse, read again as it came at form 7 (SHELL 2.15)"),
     ("hub.rs", &["ask::ask"], "the router's read of an ASK's id and slot, before any thread steps it (SHELL 2.15)"),
     ("line.rs", &["ask::ask"], "call 1's own asks, handed in by the main thread, not from a link"),
-    ("relay.rs", &["ask::ask"], "a kept ask's fields, 7.3 item 13's read"),
-    ("route.rs", &["ask::ask"], "a kept ask's fields, 7.3 item 13's read"),
+    ("relay.rs", &["ask::ask"], "a kept ask's fields, SHELL 2.2's read"),
+    ("route.rs", &["ask::ask"], "a kept ask's fields, SHELL 2.2's read"),
 ];
 
 /// Whether `bare` names `word` whole: no name character just before it or

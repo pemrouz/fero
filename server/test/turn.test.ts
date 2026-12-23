@@ -1,9 +1,8 @@
-// J-turn (server/DESIGN.md 5.3; 2.7 and 2.10, as built at S5): the main thread's turn on a
-// scripted line. It takes until a take ends without kind 13 (SHAPES 10.3, since H4c) and hands
-// each item on in the order it came; it reads no notice while nothing listens; finish() makes no crossing a step that left
-// no writes, and never takes (main-wake.1); a local reader's throw is one fault line and the
-// turn goes on (fault.1); a take that does not read, or names what the main thread never made,
-// throws.
+// J-turn (server/DESIGN.md 5.3; 2.7 and 2.10): the main thread's turn on a scripted line. It takes
+// until a take ends without kind 13 (SHAPES 10.3) and hands each item on in the order it came; it
+// reads no notice while nothing listens; finish() makes no crossing a step that left no writes, and
+// never takes (main-wake.1); a local reader's throw is one fault line and the turn goes on
+// (fault.1); a take that does not read, or names what the main thread never made, throws.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Main } from '../main.ts'
@@ -223,9 +222,9 @@ test('a take that does not read, or names what this main thread never made, thro
     turn(take([OPENED, bytes((w) => { w.varint(1); w.raw(ID); w.varint(1); w.u16(0); w.varint(2048); w.u16(0); w.u32(0); w.varint(0) })]), /a layout that ends at slot 2048/)
     turn(take([ENDED, Uint8Array.from([4, ...ended(5, RETRY).subarray(1)])]), /sub 4 with an END body for sub 5/)
     turn(take([2, leadership(0, true, 1)]), /kind 2: .*not an ASK/)
-    // Kind 8 is read since S6, its rows handed on as bytes: one with none does not read.
+    // Kind 8 is read, its rows handed on as bytes: one with none does not read.
     turn(take([8, notices(0, [])]), /kind 8: no row/)
-    // Kind 9 is read since S5a: a leadership body is no answer (J-own holds the rest).
+    // Kind 9 is read: a leadership body is no answer (J-own holds the rest).
     turn(take([9, leadership(0, true, 1)]), /kind 9: .*not an ANSWER/)
     turn(take([4, leadership(0, true, 1)]), /kind 4: a kind slice 1a never gives/)
     turn(take([OPENED, opened(9)]), /resource 9 opened, which this main thread never opened/)

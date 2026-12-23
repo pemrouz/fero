@@ -1,12 +1,14 @@
 # P4-perf: a memo of the rows handed out, for `===` on a server
 
+**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4-perf/memo).
+
 [Card 0005](../../../spec/cards/0005-reads-values.md) question 1 asks whether, on a server, two reads of a row that has not changed give the same object (`===`). Its option B, "keep `===` on servers too", was not measured. This page measures the cheapest form of B: a memo of the rows a read hands out, checked at each take. It is a copy of [the stacked form](../best/README.md) with the memo added and nothing else changed.
 
 Some words used here. A **take** is the main thread's call that collects what the kernel committed since the last take; it brings one **notice** per changed row. A **slot** is a row's number in Rust's store. A **read by key** is `data`'s `get` with a row's text key: in the stacked form it crosses to Rust, which copies the row's bytes, and JavaScript makes a new row from them, so two reads give two objects. A **batch** is the main thread's work for one wake of the kernel; its **window** runs from the wake's first line of JavaScript to its last. **Nothing listening** means no view or sink is attached to the rows, so `data` is told nothing per row.
 
 ## The answer
 
-Read against [the reading fixed before any run](#the-reading-fixed-before-any-run): **pass 1 fails, pass 2 fails, pass 3 passes** *(measured, provisional; [the verdict](results/verdict.txt))*. The reading's checksum before the runs equals its checksum now *(checked)*.
+Read against [the reading fixed before any run](#the-reading-fixed-before-any-run): **pass 1 fails, pass 2 fails, pass 3 passes** *(measured, provisional; [the verdict](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/verdict.txt))*. The reading's checksum before the runs equals its checksum now *(checked)*.
 
 1. **While any row is handed out, the memo adds to a batch with nothing listening** *(measured)*. With 100,000 rows handed out, at a million rows, the mean window goes from 0.0060 to 0.0237 ms; the 99th percentile from 0.0205 to 0.0545 ms, and with the wake counted from 0.0610 to 0.0945 ms. That is about 69 ns a changed row *(arithmetic)*. The take must test the row of every notice while the memo holds anything, and at a million rows most of those tests miss the cache; the drops themselves are a smaller part *(measured in side runs, below)*. The memo held 100,000 rows at the start of each run and 4,896 at the end *(counted)*. With nothing handed out, the memo costs nothing: 0.0060 ms against 0.0060 at the mean, and 0.0215 against 0.0205 at the 99th percentile, within the runs' spread.
 2. **A first read costs a third to three fifths more; a read again costs much less** *(measured)*. First read: 524 ns against 392 at 10,000 rows (+34 %), and 1,583 against 983 at a million (+61 %). Read again: 102 ns against 357, and 542 against 986. Every read again gave the first read's object *(checked)*. Held by weak references, a first read costs 1,108 and 2,156 ns, and a read again 210 and 1,161; that form fails both parts at a million rows.
@@ -33,7 +35,7 @@ Read against [the reading fixed before any run](#the-reading-fixed-before-any-ru
 2. **A filter view's batch**, at 1,000,000 rows, paced the same way. Two forms:
    - `best:B+filterk`: the stacked form's filter that keeps keys.
    - `best:B+filterk+memo`: the same, with 100,000 rows handed out before the run, as above.
-3. **A read by key**, as the stacked form's page read it ([reads.mjs](reads.mjs)): through `data`'s own `get`, in a random order, a first read of each row, then a read again in another order. At 10,000 rows every row, in 20 passes, with the memo emptied between passes; at 1,000,000 rows 200,000 rows in one pass, after 20,000 other rows read to warm the code. Also a key that is not there. Four forms: `data` 4's own object rows (`obj`), the stacked form (`best`), the memo (`memo`), and the memo held by weak references (`memow`). In every form the harness holds each row of a pass until that pass's read again ends, as app code that compares rows must.
+3. **A read by key**, as the stacked form's page read it ([reads.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/reads.mjs)): through `data`'s own `get`, in a random order, a first read of each row, then a read again in another order. At 10,000 rows every row, in 20 passes, with the memo emptied between passes; at 1,000,000 rows 200,000 rows in one pass, after 20,000 other rows read to warm the code. Also a key that is not there. Four forms: `data` 4's own object rows (`obj`), the stacked form (`best`), the memo (`memo`), and the memo held by weak references (`memow`). In every form the harness holds each row of a pass until that pass's read again ends, as app code that compares rows must.
 
 Each batch is read two ways, as the stacked form's page read it: **the window**, and **with the wake counted** (the window plus the event loop's busy time since the window before, less collection pauses that fell there). A collection pause inside a window counts in it.
 
@@ -57,7 +59,7 @@ Every timed batch run must be complete: 60 s, all its steps, and at least 11,000
 
 **Recorded beside the readings, not judged:** the rows in the memo at the start and the end of each run, and the rows it dropped; the mean window's difference per changed row (arithmetic); collection pauses inside windows; the heap at the end of each run; a read of a key that is not there; the memo's read again against twice `data`'s own object read (the pin API 3.9 owes) and against PERF-10's 100 ns; and the heap a kept row costs, strong and weak, after full collections.
 
-**The checks.** A lockstep check of the memo ([bm.mjs](bm.mjs) `mcheck`): each kernel step runs on the main thread, `data` is told every fourth step, and 256 rows are read by key after every step. Each read must equal the row as `data` was last told it. A row whose version, as `data` knows it, has not moved since its last read must give the same object; one whose version moved must give a new object. Plain, and with the filter (whose answer must equal a fresh read at the end), at 10,000, 500 and 1,000,000 rows. Two planted mistakes, each of which must make it fail: the take drops nothing (`nodrop`), and the memo keeps nothing (`nokeep`). The stacked form's own checks also run on the memo's forms: `check` and `audit` on `best:B+memo`, `vcheck` on `best:B+filterk+memo`.
+**The checks.** A lockstep check of the memo ([bm.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/bm.mjs) `mcheck`): each kernel step runs on the main thread, `data` is told every fourth step, and 256 rows are read by key after every step. Each read must equal the row as `data` was last told it. A row whose version, as `data` knows it, has not moved since its last read must give the same object; one whose version moved must give a new object. Plain, and with the filter (whose answer must equal a fresh read at the end), at 10,000, 500 and 1,000,000 rows. Two planted mistakes, each of which must make it fail: the take drops nothing (`nodrop`), and the memo keeps nothing (`nokeep`). The stacked form's own checks also run on the memo's forms: `check` and `audit` on `best:B+memo`, `vcheck` on `best:B+filterk+memo`.
 
 **The times are provisional.** They are taken on the shared cloud box with 4 cores, not on the quiet machine (V5-41).
 
@@ -67,20 +69,20 @@ The code is in this folder, a copy of [the stacked form's](../best/README.md). N
 
 | File | What changed |
 |---|---|
-| [backing.mjs](backing.mjs) | The memo: `getMemo` (a read by key with the memo), the arrays by slot and the bit a slot, `dropLean` (the take's walk while nothing listens), the same drop inside `tell` (with a listener), and two planted mistakes |
-| [src/lib.rs](src/lib.rs) | `get` takes a fifth argument; with 1, it also gives back the row's slot. Without it, the path is the stacked form's |
-| [bm.mjs](bm.mjs) | The forms `+memo` (100,000 rows read by key at setup) and `+memo0` (none); with nothing listening they turn the slot on in lean notices, an option bit the stacked form already has. The mode `mcheck`; the memo's counts in each result; a check of the memo's rows at the end of every check |
-| [reads.mjs](reads.mjs) | The forms `memo` and `memow`. In every form the harness now holds each row of a pass until the pass ends; after the timed passes it counts the reads that gave the first read's object, and measures the heap a kept row and a key cost |
-| [run.sh](run.sh), [judge.mjs](judge.mjs) | Written for this reading |
+| [backing.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/backing.mjs) | The memo: `getMemo` (a read by key with the memo), the arrays by slot and the bit a slot, `dropLean` (the take's walk while nothing listens), the same drop inside `tell` (with a listener), and two planted mistakes |
+| [src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/src/lib.rs) | `get` takes a fifth argument; with 1, it also gives back the row's slot. Without it, the path is the stacked form's |
+| [bm.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/bm.mjs) | The forms `+memo` (100,000 rows read by key at setup) and `+memo0` (none); with nothing listening they turn the slot on in lean notices, an option bit the stacked form already has. The mode `mcheck`; the memo's counts in each result; a check of the memo's rows at the end of every check |
+| [reads.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/reads.mjs) | The forms `memo` and `memow`. In every form the harness now holds each row of a pass until the pass ends; after the timed passes it counts the reads that gave the first read's object, and measures the heap a kept row and a key cost |
+| [run.sh](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/run.sh), [judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/judge.mjs) | Written for this reading |
 
-[codec.mjs](codec.mjs), [make.mjs](make.mjs), the other Rust files and the crate's manifest are the stacked form's, byte for byte.
+[codec.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/codec.mjs), [make.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/make.mjs), the other Rust files and the crate's manifest are the stacked form's, byte for byte.
 
 **The stacked form's batch runs use its own folder**, unchanged: its `bm.mjs`, its backing and its addon, built from [../best](../best). The memo's runs use this folder. The stacked form's reads run in this folder's harness with the memo off, since the harness itself changed (it holds rows): its read path differs from the stacked form's by one test for the memo in JavaScript and one count of arguments in Rust.
 
 Two things learned while building it, before any timed run *(measured in short side runs under the shared lock, not timed; indicative only)*:
 
 - **A take that tests a byte a slot paid a cache miss for most notices.** The kernel's thread sweeps the cache between wakes, so a table of a byte a slot (1 MB at a million rows) missed; a bit a slot (125 KB) misses less. A first form also dropped each row from the `Map` by its key, which cost about 1 µs a drop; dropping it from the array by slot costs one store.
-- **`2 ** s` in a varint loop cost about 60 ns a notice.** The walk reads varints with shifts, as [codec.mjs](codec.mjs) does.
+- **`2 ** s` in a varint loop cost about 60 ns a notice.** The walk reads varints with shifts, as [codec.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/codec.mjs) does.
 
 ## The batches
 
@@ -116,7 +118,7 @@ Through `data`'s own `get`, in a random order, ns a read; the median of five run
 - **A read again of a kept row is one `Map` lookup and two loads by slot.** At a million rows the `Map` misses the cache, so it costs 542 ns; that is within twice `data`'s own read again (733 ns), the pin API 3.9 owes. At 10,000 rows it is 102 ns, just over twice `data`'s own (93 ns). Neither meets PERF-10's 100 ns at a million rows; at 10,000 rows 102 ns is at the line, not judged here.
 - **The weak form pays for each `WeakRef`** *(measured)*: about 580 ns more a first read at both sizes, and at a million rows its read again is slower than no memo.
 - **The heap** *(measured after full collections, the same in every run)*: 136 B a row kept, and 34 B (a million rows) to 52 B (10,000) a key in the index; held weakly, 32 B a row once the rows were let go of.
-- **A first set of read runs is kept apart** ([reads-first.jsonl](results/reads-first.jsonl)). It did not wait for a quiet box before each run, as the reading asks, so the reading uses the second set. Its medians agree: the memo's first read 603 and 1,565 ns against 376 and 1,013, and its read again 118 and 614 ns.
+- **A first set of read runs is kept apart** ([reads-first.jsonl](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/reads-first.jsonl)). It did not wait for a quiet box before each run, as the reading asks, so the reading uses the second set. Its medians agree: the memo's first read 603 and 1,565 ns against 376 and 1,013, and its read again 118 and 614 ns.
 
 ## What this means for card 0005
 
@@ -127,7 +129,7 @@ Through `data`'s own `get`, in a random order, ns a read; the median of five run
 
 ## How it was checked
 
-All *(checked)*, on the final build ([the check](results/check.txt), `run.sh check`: 15 checks pass, 4 of 4 planted mistakes seen).
+All *(checked)*, on the final build ([the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/check.txt), `run.sh check`: 15 checks pass, 4 of 4 planted mistakes seen).
 
 - **The memo in lockstep** (`mcheck`): plain at 10,000 and 500 rows (1,000 steps each) and at a million (200 steps), with nothing handed out at 10,000 and 500, and with the filter at all three sizes. 330,000 reads by key at 10,000 rows, of which 272,218 found a row whose version had not moved, each the same object, and the rest a new object; every read equal to the row `data` was last told (the model's row, or with the filter a fresh read), with the model's version. At the end every row the memo holds equals a fresh read, and the filter equals a fresh read.
 - **The checks can fail**: the take drops nothing (`nodrop`), and the memo keeps nothing (`nokeep`), each plain and with the filter.
@@ -154,4 +156,4 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     DATA_DIR=<data> sh probes/p4-perf/memo/run.sh reads      # the reads, a few minutes
     sh probes/p4-perf/memo/run.sh judge                      # the readings against the reading (results/verdict.txt)
 
-`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. The kept files: [the batch runs](results/timing.jsonl), [the reads](results/reads.jsonl), [the first set of reads](results/reads-first.jsonl), [the check](results/check.txt), [the verdict](results/verdict.txt).
+`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. The kept files: [the batch runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/timing.jsonl), [the reads](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/reads.jsonl), [the first set of reads](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/reads-first.jsonl), [the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/check.txt), [the verdict](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/memo/results/verdict.txt).

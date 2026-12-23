@@ -1,6 +1,6 @@
-//! The table of machines (spec/HEAL.md 2.1, step G4's kernel half), every
-//! row with every rule on. Its rows are in `machines/rows.rs`, so that
-//! `members_plants.rs` can run them with one rule switched off.
+//! The table of machines (spec/HEAL.md 2.1), every row with every rule
+//! on. Its rows are in `machines/rows.rs`, so that `members_plants.rs`
+//! can run them with one rule switched off.
 
 mod machines;
 

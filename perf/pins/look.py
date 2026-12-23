@@ -23,8 +23,7 @@ label (the `load` processes) is given as one sum. The meter's window is
 the time between its two lines; the kernel thread's busy time is its
 steps' time and their effects', its spin and parks left out.
 
-Under a thread a group (spec/SHELL.md 5.5, "The look at a thread a
-group: what `perf/` reads, the picks") each kernel thread prints its own
+Under a thread a group (spec/SHELL.md 5.5) each kernel thread prints its own
 `meter thread=<k> group=<g> ...` line and is named `fero-kernel-<k>`; a
 line with no `thread=` is thread 0 of group `all`, and `fero-kernel` is
 thread 0. A kernel thread's work is its time on a processor between the
@@ -292,7 +291,7 @@ def middle(xs):
 
 
 def split(ones, groups):
-    """(a) to (c) of spec/SHELL.md 2.15 item 8, for each server."""
+    """(a) to (c) of spec/SHELL.md 2.15, for each server."""
     out = ['split: %d runs of one, %d of group' % (len(ones), len(groups))]
     for server in ('0', '1', '2'):
         label = 'split server %s' % server

@@ -1,7 +1,7 @@
-//! A fresh point (server/DESIGN.md 2.13, as built at S5c): the main thread
-//! asks, by call 9, for Raft's read index of each group of a resource, and
-//! hears, by a take's kind 12 item, when this server's copy of every group
-//! has applied it, or that the point ended first.
+//! A fresh point (server/DESIGN.md 2.13): the main thread asks, by call 9,
+//! for Raft's read index of each group of a resource, and hears, by a
+//! take's kind 12 item, when this server's copy of every group has applied
+//! it, or that the point ended first.
 //!
 //! Node numbers points from 1 in a life. At the call, a resource whose
 //! groups do not both have a leader known ends its point not reached at
@@ -128,8 +128,8 @@ impl Node {
         }
     }
 
-    /// Form 11 (spec/SHELL.md 2.15, as built at HT1): point `point` of
-    /// resource `number`, numbered by the hub, on this thread's group.
+    /// Form 11 (spec/SHELL.md 2.15): point `point` of resource `number`,
+    /// numbered by the hub, on this thread's group.
     pub(crate) fn fresh_group(&mut self, number: u64, point: u64, out: &mut NodeOut) {
         let r = &self.resources[&number];
         let held = [r.holds(0), r.holds(1)];
@@ -174,7 +174,7 @@ impl Node {
     /// once no change their group applied waits for a gather. The home
     /// thread may give kind 12 in a take that did not gather this thread,
     /// and a read of these rows then answers as of the last gather
-    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 1).
+    /// (spec/SHELL.md 2.15).
     pub(crate) fn fresh_gathered(&mut self) {
         let kept = core::mem::take(&mut self.reached);
         for (number, point) in kept {

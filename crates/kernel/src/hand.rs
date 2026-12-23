@@ -29,15 +29,14 @@
 //! outside in the own stream"). An ask that comes in by the door's ask
 //! inputs and names [`OWN`] is left out ([`leave_out_own`]): a write
 //! where the judge walks a step's asks (`judge.rs`), a call in `calls.rs`.
-//! It is refused at once `forbidden` (`judge::FORBIDDEN`, since slice 1b's
-//! H6; before, the code that never ships, `judge::LEFT_OUT`), before the
-//! stream check, so it neither reads nor
-//! moves the stream's state. Else an outside ask numbered above a
-//! slot's sequence would make each later handed-in write to that slot a
-//! repeat, never logged, and one at the number of a handler's record would
-//! be told that record's answer. SHAPES 5.2 field 5 says that only a
-//! handler's write goes in that stream; the link's refusal of such an ask
-//! by name is still owed (the design, 7.2).
+//! It is refused at once `forbidden` (`judge::FORBIDDEN`; before, the code
+//! that never ships, `judge::LEFT_OUT`), before the stream check, so it
+//! neither reads nor moves the stream's state. Else an outside ask
+//! numbered above a slot's sequence would make each later handed-in write
+//! to that slot a repeat, never logged, and one at the number of a
+//! handler's record would be told that record's answer. SHAPES 5.2 field 5
+//! says that only a handler's write goes in that stream; the link's
+//! refusal of such an ask by name is still owed (the design, 7.2).
 //!
 //! **Its answer** is an answer like any other, with the call's token and
 //! copy 0, and [`Effects::hands`] names it with the change's number in
@@ -142,15 +141,14 @@ impl Group {
                  {last}, the last number an earlier hand-in of the run gave"
             );
         }
-        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
-        // switch"): the hand-in's writes together, first by its bytes and
-        // each write's most past them, which is never under the sum of
-        // their bounds (an op's 8 counted on every write, since A2, and
-        // since A3 a ttl's end, `TTL_MORE`, on every write too), and
-        // only when that does not fit by the sum. One that does not fit what is left of a batch
-        // that holds records waits for the seal, nothing of it judged; one
-        // that could never fit an empty batch is judged write by write, or,
-        // taken whole, refused.
+        // The cap (`links.4`'s batch half; spec/SHELL.md 2.6): the
+        // hand-in's writes together, first by its bytes and each write's
+        // most past them, which is never under the sum of their bounds (an
+        // op's 8 and a ttl's end, `TTL_MORE`, counted on every write), and
+        // only when that does not fit by the sum. One that does not fit
+        // what is left of a batch that holds records waits for the seal,
+        // nothing of it judged; one that could never fit an empty batch is
+        // judged write by write, or, taken whole, refused.
         let writes = h.writes();
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes
@@ -177,9 +175,9 @@ impl Group {
             // Taken whole: never split (`writer-judging.6`). One that could
             // never fit an empty batch is refused `too-large` whatever the
             // open batch holds: while the batch before waits, the cap's
-            // check says `Wait`, not `Never`, for one past any batch too
-            // (fixed at the batches' review). Read only once that check,
-            // which holds `links.4`, has found it does not fit.
+            // check says `Wait`, not `Never`, for one past any batch too.
+            // Read only once that check, which holds `links.4`, has found
+            // it does not fit.
             let never = split || (fit == Fit::Wait && most > ROOM_MOST);
             last = self.hand_whole(c, reply, run, h.writes(), never, held, fx);
         } else {
@@ -376,10 +374,10 @@ impl Group {
 }
 
 /// Leaves out an ask from outside that names the own stream, a write or a
-/// call: refused at once `forbidden` ([`FORBIDDEN`], since slice 1b's H6;
-/// before, [`crate::judge::LEFT_OUT`]), with no record and no change to the
-/// log end. Nothing of the stream is read, so the judgement's mark is 0.
-/// The world never sends one, so the path that calls this is cold.
+/// call: refused at once `forbidden` ([`FORBIDDEN`]; before,
+/// [`crate::judge::LEFT_OUT`]), with no record and no change to the log
+/// end. Nothing of the stream is read, so the judgement's mark is 0. The
+/// world never sends one, so the path that calls this is cold.
 #[cold]
 pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
     fx.answers.push(Answer {

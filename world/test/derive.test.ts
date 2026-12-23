@@ -1,4 +1,4 @@
-// The deriver's monitors' reads (server/derive/DESIGN.md 6.5, R5's amendment): a slot's restart
+// The deriver's monitors' reads (server/derive/DESIGN.md 2.4, R5's amendment): a slot's restart
 // point, D-done's, by pick 2's rule.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

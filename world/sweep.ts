@@ -1,31 +1,33 @@
-// The sweep (server/DESIGN.md 6, S8's picks 2 to 4): each configuration's seeds in shards
-// through the runner (`world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, V5-32), at
-// most `--jobs` processes at once, configuration after configuration. Each shard's seed lines
-// and its error stream go to files of their own under `<out>/shards/`; with `--resume` a shard
-// whose file already holds its `ok world` or `FAIL world` line is not run again, so a restart
-// loses only the shards under way (never by default, since the code may have moved). Then, a
-// configuration a file, `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL`
-// lines; and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed)
-// and its reach lines summed over its shards, each count still at 0 named.
+// The sweep (server/DESIGN.md 6): each configuration's seeds in shards through the runner
+// (`world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, V5-32), at most `--jobs` processes
+// at once, configuration after configuration. Each shard's seed lines and its error stream go to
+// files of their own under `<out>/shards/`; with `--resume` a shard whose file already holds its
+// `ok world` or `FAIL world` line is not run again, so a restart loses only the shards under way
+// (never by default, since the code may have moved). Then, a configuration a file,
+// `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL` lines;
+// and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed) and its
+// reach lines summed over its shards, each count still at 0 named.
 //
-//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group|shared2|shared3|shared4] [--out <dir>] [--resume]
+//   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group|shared2|shared3|shared4] [--out <dir>] [--resume] [--kept]
 //       ends `ok sweep: <n> configurations, <m> seeds green`, or `FAIL sweep: ...`.
 //       `--out` is `target/world/sweep/` when none is named; `--threads` is the runner's
-//       (a kernel thread a group when none is named), and names each shard's files.
+//       (a kernel thread a group when none is named), and names each shard's files. With `--kept`
+//       each seed's line must also be the one kept in `world/sweep/` (`world/sweep/one/` under
+//       `--threads one`): a change that moves one says so, and makes the kept files again.
 import { spawn } from 'node:child_process'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { CONFIGS, DEFAULT_THREADS, ROOT, SEEDED, THREADS, modulePath } from './wasm.ts'
 import type { Threads } from './wasm.ts'
 
-interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, threads: Threads, out: string, resume: boolean }
+interface Args { configs: string[], from: number, to: number, shards: number, jobs: number, threads: Threads, out: string, resume: boolean, kept: boolean }
 
 const readArgs = (argv: readonly string[]): Args => {
-  const a: Args = { configs: [...SEEDED], from: 1, to: 1000, shards: 10, jobs: 2, threads: DEFAULT_THREADS, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false }
+  const a: Args = { configs: [...SEEDED], from: 1, to: 1000, shards: 10, jobs: 2, threads: DEFAULT_THREADS, out: path.join(ROOT, 'target', 'world', 'sweep'), resume: false, kept: false }
   for (let k = 0; k < argv.length; k += 2) {
     const v = argv[k + 1] ?? ''
-    if (argv[k] === '--resume') {
-      a.resume = true
+    if (argv[k] === '--resume' || argv[k] === '--kept') {
+      a[argv[k] === '--resume' ? 'resume' : 'kept'] = true
       k--
     } else if (argv[k] === '--configs') {
       a.configs = v.split(',')
@@ -45,7 +47,15 @@ const readArgs = (argv: readonly string[]): Args => {
     } else if (argv[k] === '--out' && v !== '') a.out = path.resolve(v)
     else throw new Error(`no option ${argv[k] ?? ''}`)
   }
+  if (a.kept && a.threads !== 'one' && a.threads !== 'group') throw new Error('--kept holds lines under one and group only')
   return a
+}
+
+/** The first of `lines` that is not the kept one of its seed, or null (`--kept`). */
+const moved = (a: Args, config: string, lines: readonly { seed: number, line: string }[]): string | null => {
+  const kept = readFileSync(path.join(ROOT, 'world', 'sweep', a.threads === 'one' ? 'one' : '.', `${config}.txt`), 'utf8').split('\n')
+  const m = lines.find((s) => kept[s.seed - 1] !== s.line)
+  return m === undefined ? null : `FAIL kept: seed ${m.seed} gave "${m.line}", kept "${kept[m.seed - 1] ?? 'no line'}"`
 }
 
 /** A shard's files. */
@@ -113,10 +123,11 @@ const gather = (a: Args, config: string): { green: boolean, lines: string[] } =>
   const want = a.to - a.from + 1
   // Each seed of the range once: a count alone would pass a seed twice and another missing.
   const once = new Set(seeds.map((s) => s.seed))
+  const other = a.kept ? moved(a, config, seeds) : null
   const whole = once.size === seeds.length && seeds.every((s) => s.seed >= a.from && s.seed <= a.to)
-  const green = fails.length === 0 && oks === a.shards && seeds.length === want && whole
+  const green = fails.length === 0 && oks === a.shards && seeds.length === want && whole && other === null
   const range = `${a.from}..${a.to}`
-  const last = green ? `ok world: ${config} seeds ${range}, ${seeds.length} green, typescript clients, ${a.shards} shards` : fails.join('\n')
+  const last = green ? `ok world: ${config} seeds ${range}, ${seeds.length} green, typescript clients, ${a.shards} shards` : [...fails, ...(other === null ? [] : [other])].join('\n')
   writeFileSync(path.join(a.out, `${config}.txt`), [...seeds.map((s) => s.line), last, ''].join('\n'))
   const lines = [`sweep ${config}: seeds ${range}, ${seeds.length} green, ${fails.length} red, ${want - seeds.length - fails.length} not run; ${timed === 0 ? '-' : (ms / timed).toFixed(1)} ms a seed (provisional)`]
   for (const [what, sum] of sums) {
@@ -124,6 +135,7 @@ const gather = (a: Args, config: string): { green: boolean, lines: string[] } =>
     lines.push(`  ${what}: ${[...sum].map(([k, n]) => `${k} ${n}`).join(', ')}${zero.length === 0 ? '' : `; at 0: ${zero.join(', ')}`}`)
   }
   if (!whole) lines.push(`  a seed twice, or outside ${range}: ${seeds.length} lines hold ${once.size} seeds`)
+  if (other !== null) lines.push(`  ${other}`)
   for (const f of fails) lines.push(`  ${f}`)
   return { green, lines }
 }

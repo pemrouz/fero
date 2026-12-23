@@ -1,11 +1,10 @@
 // Node's half of a live client process: a socket, a child process, and a hold on the process
-// (spec/SHELL.md 2.12, "As built at H9", pick 3, "H9's review fixes", pick 2, and "A client
-// started before its servers", pick 2). None of them is a clock, random source or timer, but a
-// test world must not meet them, and a browser must not load them: this is the one file that
-// names `node:net` and `node:child_process`, and it is reached only from `live.ts` (the client's
-// live links) and `server/spawn.ts` (`fero.spawn`), never from `index.ts`'s cone. The walls hold
-// that (wall 6), and the clock lint lets this file name those two modules and no other
-// (tools/clock-lint.mjs). Under a world each call throws, by `onlyLive`.
+// (spec/SHELL.md 2.12). None of them is a clock, random source or timer, but a test world must
+// not meet them, and a browser must not load them: this is the one file that names `node:net`
+// and `node:child_process`, and it is reached only from `live.ts` (the client's live links) and
+// `server/spawn.ts` (`fero.spawn`), never from `index.ts`'s cone. The walls hold that (wall 6),
+// and the clock lint lets this file name those two modules and no other (tools/clock-lint.mjs).
+// Under a world each call throws, by `onlyLive`.
 import net from 'node:net'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { onlyLive } from './world.ts'
@@ -61,8 +60,7 @@ export const child = (file: string, args: readonly string[], stdin: 'pipe' | 'ig
  * Keeps this Node process alive until let go: a message port with a listener and no message, a
  * handle that keeps Node's loop alive and does nothing else (no clock, no timer, no socket). It
  * gives back what lets it go; letting go twice does nothing. The live client holds while app
- * code waits on it (spec/SHELL.md 2.12, "A client started before its servers"). Under a world it
- * throws.
+ * code waits on it (spec/SHELL.md 2.12). Under a world it throws.
  */
 export const hold = (): (() => void) => {
   onlyLive('no process is held under a world')

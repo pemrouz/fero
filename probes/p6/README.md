@@ -1,5 +1,7 @@
 # Probe P6: the markers
 
+**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p6).
+
 A **rule** is one record of the ledger ([spec/ledger.json](../../spec/ledger.json)). A **marker** wraps the code that holds a rule and carries the rule's id. A test build can **switch one rule off**: the marked code is not run. The **switch-off pass** does that for each rule in turn and records which tests go red. A rule that no test catches is **unproven**.
 
 The build plan leans on this (BUILD 2.6 and 3.3) and nobody had timed it. This probe builds the marker for Rust and for TypeScript, the scan and the pass, marks real code, and measures.
@@ -27,14 +29,14 @@ So each line holds on one reading and trips on another. The two choices are the 
 | Piece | Where | What it is |
 |---|---|---|
 | The Rust marker | [crates/rule](../../crates/rule/src/lib.rs) | A macro, `rule!`. No standard library, no outside crate, no `unsafe`. 92 code lines, most of them the test-only switch *(counted)* |
-| The TypeScript marker | [rule.ts](rule.ts), [rule-env.ts](rule-env.ts) | One function, `rule(id, body, off)`. The second file is the test side: it reads which rule to switch off |
+| The TypeScript marker | [rule.ts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/rule.ts), [rule-env.ts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/rule-env.ts) | One function, `rule(id, body, off)`. The second file is the test side: it reads which rule to switch off |
 | The scan | [tools/rule-scan.mjs](../../tools/rule-scan.mjs) | Lists every marker site in `crates/` and in TypeScript sources. Fails on an id the ledger does not hold |
-| The pass | [pass.mjs](pass.mjs) | Runs the tests with each rule off, one at a time. Writes one line per run, and a report |
-| The marked Raft | [raft-markers.patch](raft-markers.patch) | The marking, as a patch on `crates/raft` and `crates/raft-harness`. The real port stays unmarked |
-| The marked TypeScript | [l2-markers.patch](l2-markers.patch) | Ten L2 rules marked in the API prototype of the design record (experiment E-22, `proto/l2.ts`) |
-| The sorting | [rules.json](rules.json) | Each rule's kind and the reason, for the tables below |
-| The runner | [run.sh](run.sh), [raft.suite.json](raft.suite.json), [all-checks.ts](all-checks.ts) | Makes the throwaway copies in a scratch folder and runs each step. The suite file names Raft's tests. The last file runs the prototype's checks in one process |
-| The bench | [bench.ts](bench.ts) | The TypeScript marker's cost |
+| The pass | [pass.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/pass.mjs) | Runs the tests with each rule off, one at a time. Writes one line per run, and a report |
+| The marked Raft | [raft-markers.patch](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/raft-markers.patch) | The marking, as a patch on `crates/raft` and `crates/raft-harness`. The real port stays unmarked |
+| The marked TypeScript | [l2-markers.patch](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/l2-markers.patch) | Ten L2 rules marked in the API prototype of the design record (experiment E-22, `proto/l2.ts`) |
+| The sorting | [rules.json](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/rules.json) | Each rule's kind and the reason, for the tables below |
+| The runner | [run.sh](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/run.sh), [raft.suite.json](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/raft.suite.json), [all-checks.ts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/all-checks.ts) | Makes the throwaway copies in a scratch folder and runs each step. The suite file names Raft's tests. The last file runs the prototype's checks in one process |
+| The bench | [bench.ts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/bench.ts) | The TypeScript marker's cost |
 
 ### What "switched off" means
 
@@ -87,7 +89,7 @@ It is in this folder for now, because the server's TypeScript tree does not exis
 | **Share, a field is an oracle** (BUILD's list) | **77.8 %** | **60 %** | **75.6 %** |
 | **Share, a field is a switch** | **86.1 %** | **90 %** | **86.6 %** |
 
-All *(counted)* from [rules.json](rules.json).
+All *(counted)* from [rules.json](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/rules.json).
 
 - **With the 8 rules that are not in the port** *(reasoned)*: 5 would be guards or blocks when built, 2 would be orders held by an oracle, 1 is not sorted. Raft is then 61 of 79 (77.2 %), or 67 of 79 (84.8 %) with fields.
 - **The ledger says 3 Raft rules sit on top of the port.** This probe found 5 more with no code in the ported core *(checked by reading)*: `raft-readindex.4`, `raft-snapshot.1`, `raft-snapshot.4`, `raft-snapshot.5`, `raft-snapshot.8`. They are the host's duty. The ledger's records did not say so; since slice 1's review (2026-11-29) they do.
@@ -171,7 +173,7 @@ All *(projected from the measured per-rule times)*. Both columns are on a box wi
 - The marked port also builds for WASM, with no standard library *(checked)*.
 - The marked port passes the workspace's strict lints and `cargo fmt --check`, with the switch and without *(checked)*.
 
-**TypeScript: about half a nanosecond per marker in a hot loop** *(measured, provisional)*. [bench.ts](bench.ts) runs a small loop bare and with three markers, 20 million passes, best of 7 rounds, three runs.
+**TypeScript: about half a nanosecond per marker in a hot loop** *(measured, provisional)*. [bench.ts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p6/bench.ts) runs a small loop bare and with three markers, 20 million passes, best of 7 rounds, three runs.
 
 | | ns per pass |
 |---|---:|

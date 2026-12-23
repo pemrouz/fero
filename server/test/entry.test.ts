@@ -1,6 +1,6 @@
-// The package's entry on Node (spec/SHELL.md 2.12, "As built at N1"): `fero` gives `server`,
-// `connect`, `derive` and `spawn`, and the six names a live process used to start by are no
-// longer exports. A live server and link are the next file's (live.test.ts).
+// The package's entry on Node (spec/SHELL.md 2.12): `fero` gives `server`, `connect`,
+// `derive` and `spawn`, and the six names a live process used to start by are no longer
+// exports. A live server and link are the next file's (live.test.ts).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as entry from '../index.ts'

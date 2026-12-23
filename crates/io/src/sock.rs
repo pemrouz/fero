@@ -1,8 +1,8 @@
-//! A link's socket, plain or under TLS (spec/SHELL.md 2.11, "`tls-timing`:
-//! the picks"). TLS is only for the early number, BUILD 3.4's: PERF-08 and
-//! PERF-11 read through it. Without the cargo feature `tls-timing`, or
-//! with no keys given, a [`Sock`] is the socket itself and [`Keys`] cannot
-//! be made; the default build and the packed install never hold TLS.
+//! A link's socket, plain or under TLS (spec/SHELL.md 2.11). TLS is only
+//! for the early number, BUILD 3.4's: PERF-08 and PERF-11 read through it.
+//! Without the cargo feature `tls-timing`, or with no keys given, a
+//! [`Sock`] is the socket itself and [`Keys`] cannot be made; the default
+//! build and the packed install never hold TLS.
 //!
 //! Under the feature a [`Sock`] is the socket under a rustls connection
 //! (TLS 1.3, `TLS13_AES_128_GCM_SHA256` alone, the `ring` provider). A read

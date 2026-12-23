@@ -1,7 +1,6 @@
 #!/bin/sh
-# What kernel threads each server of a run ran (spec/SHELL.md 5.5, "The look
-# at a thread a group: what `perf/` reads, the picks"), from the `threads`
-# field of the `node-<E>-<k>` files in its dir; a file with none is a build
+# What kernel threads each server of a run ran (spec/SHELL.md 5.5), from the
+# `threads` field of the `node-<E>-<k>` files in its dir; a file with none is a build
 # from before the setting, which ran one kernel thread.
 #
 #   sh perf/pins/ran.sh <want> <dir 0> <dir 1> <dir 2>

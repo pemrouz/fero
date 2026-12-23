@@ -5,7 +5,9 @@ H8 of [spec/SHELL.md](../../spec/SHELL.md), 2.8, "As built at H8"). It is
 a `cdylib`, built as `target/release/libfero_node.so`, which a Node
 process loads by `process.dlopen` through `server/line.ts`, the one file
 of the server's TypeScript that loads native code. Packed, it is
-`native/linux-x64/fero.node`. Linux only, as `io` is: off Linux x64 the
+`native/linux-x64/fero.node`, built for that with link-time optimisation:
+`cargo build --profile ship -p node`, `target/ship/libfero_node.so`
+(V5-73). Linux only, as `io` is: off Linux x64 the
 loader refuses `no-server-here` (126) before any load.
 
 ## What it gives
@@ -20,7 +22,7 @@ loader refuses `no-server-here` (126) before any load.
 A refusal throws an `Error` whose `code` is its SHAPES 11.7 name
 (`config`, `dir-held`, and boot's `dir-condemned`, `group-tainted` and
 `dir-version` among them). The disk's or the system's error at the start
-throws one with no `code` (SHELL 7.3 item 17). These are refused with a plain `Error`
+throws one with no `code` (SHELL 1.1). These are refused with a plain `Error`
 before the call is an input: a call from a Node environment other than
 the one that started the server, a buffer that overlaps part of the take
 room, and a `Uint8Array` over a `SharedArrayBuffer` (settings, an input or

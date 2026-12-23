@@ -180,11 +180,10 @@ impl Unstable {
     /// potentially large entries that aren't needed anymore. Simply clearing the
     /// entries wouldn't be safe because clients might still be using them.
     ///
-    /// Not Go's: the list keeps its room (spec/SHELL.md 2.6, "Before H4c's
-    /// switch", CP1's cuts), so the next entries take no heap call. Go
-    /// drops the array because a slice handed out may still hold it; the
-    /// port hands out no slice that outlives a call, and the entries were
-    /// drained, so an empty list holds none of them.
+    /// Not Go's: the list keeps its room (spec/SHELL.md 2.6, CP1's cuts), so the
+    /// next entries take no heap call. Go drops the array because a slice handed
+    /// out may still hold it; the port hands out no slice that outlives a call, and
+    /// the entries were drained, so an empty list holds none of them.
     fn shrink_entries_array(&mut self) {}
 
     pub(crate) fn stable_snap_to(&mut self, i: u64) {

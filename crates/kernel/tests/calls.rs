@@ -1,5 +1,5 @@
-//! Calls (DESIGN 2.5, 2.7; the leader-path page's E2, E5, E9 and E13), as
-//! step D1 builds them, through the door:
+//! Calls (DESIGN 2.5, 2.7; the leader-path page's E2, E5, E9 and E13)
+//! through the door:
 //!
 //! - a call's take: the take record in the open batch, byte for byte what
 //!   `wire` writes for an outcome with no change; the stream's mark raised

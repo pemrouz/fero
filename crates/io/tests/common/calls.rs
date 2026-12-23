@@ -1,11 +1,10 @@
 //! The rows of the line's calls and the lapse's two phases on real
-//! queues (spec/SHELL.md 2.15 item 7; as built at HT5, picks 3 to 11 and
-//! 13): servers in this process with a kernel thread a group, or the
-//! groups placed on a few shared ones beside other resources'
-//! (`tests/shared.rs`), this thread their main, clients on loopback
-//! sockets. A row holds a thread between its line
-//! read and its inbox take by the test's gap (`Stats::gap`), so a word it
-//! owes comes as late as the row wants. Each row's number is the item's.
+//! queues (spec/SHELL.md 2.15): servers in this process with a kernel
+//! thread a group, or the groups placed on a few shared ones beside other
+//! resources' (`tests/shared.rs`), this thread their main, clients on
+//! loopback sockets. A row holds a thread between its line read and its
+//! inbox take by the test's gap (`Stats::gap`), so a word it owes comes as
+//! late as the row wants. Each row's number is the item's.
 //!
 //! - (8) `an_answer_names_both_groups_leaders_after_one_changes`: a
 //!   write to each group of a server, each answer naming both groups'
@@ -19,7 +18,7 @@
 //!   phases: an attempt of the session at `orders`' other thread waits,
 //!   and one at a resource opened meanwhile; the thread let go, both are
 //!   told `lapsed`. Shared, one at the thread that waits to apply it is
-//!   `done` at once (spec/SHARED.md pick 8), here and in the two next.
+//!   `done` at once (spec/SHELL.md 2.15), here and in the two next.
 //! - (9) `a_close_of_the_sessions_lets_the_held_attempts_go`: the same,
 //!   and `#sessions` closed between the phases: the attempt is judged as
 //!   any other.
@@ -41,23 +40,23 @@
 //!   a reopen in the life the same.
 //! - (19) `no_wake_after_a_stop`: a thread held through a stop; the stop
 //!   returns only once it has ended, and no thread holds the wake after.
-//! - `a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape` (pick
-//!   3): a hand-in group 0's thread faults on, the front held meanwhile:
-//!   at the halt the front's tape holds the call's record.
-//! - `a_call_of_no_open_resource_faults_the_front` (pick 5): a read, a
-//!   listen, a close and a fresh point of a resource not open, a server
-//!   each: the front faults, the call last on its tape behind its record.
-//! - `a_fault_in_the_hub_stops_with_every_tape_written` (pick 6): a take
-//!   too small for its item panics on this thread: the halt is a kernel
-//!   fault with the panic's text, and every kernel thread's tape is
-//!   written, the front's to that take's record, before the halt, a thread
-//!   late by half a second among them.
-//! - `a_hand_in_that_waits_on_the_front_wakes_it` (pick 5): root calls
-//!   ended one by one on a server whose tick is 50 ms: a hand-in waits for
-//!   the front's step of its record and not for its tick.
-//! - `health_lends_sixteen_rooms_and_its_mark_moves` (picks 4 and 9):
-//!   health of 17 threads leaves 16 rooms at home (of fewer, shared, a
-//!   room each), and its journal row's mark is higher after a write.
+//! - `a_call_that_faults_a_group_s_thread_is_on_the_front_s_tape`: a
+//!   hand-in group 0's thread faults on, the front held meanwhile: at the
+//!   halt the front's tape holds the call's record.
+//! - `a_call_of_no_open_resource_faults_the_front`: a read, a listen, a
+//!   close and a fresh point of a resource not open, a server each: the
+//!   front faults, the call last on its tape behind its record.
+//! - `a_fault_in_the_hub_stops_with_every_tape_written`: a take too small
+//!   for its item panics on this thread: the halt is a kernel fault with
+//!   the panic's text, and every kernel thread's tape is written, the
+//!   front's to that take's record, before the halt, a thread late by half
+//!   a second among them.
+//! - `a_hand_in_that_waits_on_the_front_wakes_it`: root calls ended one by
+//!   one on a server whose tick is 50 ms: a hand-in waits for the front's
+//!   step of its record and not for its tick.
+//! - `health_lends_sixteen_rooms_and_its_mark_moves`: health of 17 threads
+//!   leaves 16 rooms at home (of fewer, shared, a room each), and its
+//!   journal row's mark is higher after a write.
 
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -129,7 +128,7 @@ fn seats(s: &Server, number: u64) -> Result<[usize; 2], String> {
 
 /// A group of open `number` whose thread is not `held`: a partition of it,
 /// and whether its thread is `waits`, the one with a lapse of its own to
-/// apply, which holds no attempt back until then (spec/SHARED.md pick 8).
+/// apply, which holds no attempt back until then (spec/SHELL.md 2.15).
 fn free(s: &Server, number: u64, held: usize, waits: usize) -> Result<(String, bool), String> {
     let at = seats(s, number)?;
     let g = usize::from(at[0] == held || (at[0] == waits && at[1] != held));

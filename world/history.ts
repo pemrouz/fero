@@ -74,11 +74,11 @@ export interface WriteOp {
   readonly row: string
   readonly slot: number
   /**
-   * The value set, or undefined for a remove (`churn`, C9a's pick 2); on `churn` since C9c a row
-   * is an object, `{ n }`, and a field write's value is its field's (pick 7).
+   * The value set, or undefined for a remove (`churn`); on `churn` since C9c a row is an object,
+   * `{ n }`, and a field write's value is its field's (pick 7).
    */
   readonly value: unknown
-  /** Its field steps, `['n']` for a field write (C9c's pick 7); none, or left out, for a whole row. */
+  /** Its field steps, `['n']` for a field write; none, or left out, for a whole row. */
   readonly path?: readonly string[]
   /** Its guard's version, as text, or null with none. */
   readonly guard: string | null
@@ -93,7 +93,7 @@ export interface WriteOp {
   reactions: number
 }
 
-/** One call the app made (client DESIGN 2.17 pick 2): a method on a row's path, or a root call. */
+/** One call the app made (client DESIGN 5.2): a method on a row's path, or a root call. */
 export interface CallOp {
   readonly process: number
   readonly resource: string

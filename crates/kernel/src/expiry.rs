@@ -1,5 +1,5 @@
-//! A row's end and its expiry (`writer-time.4`, `.5`; since slice 4's A3;
-//! spec/SURFACE.md 5.13 picks 1, 2 and 4 to 6).
+//! A row's end and its expiry (`writer-time.4`, `.5`; spec/SURFACE.md 5.13
+//! picks 1, 2 and 4 to 6).
 //!
 //! **Where an end sits.** A row's end is a time in writer time, past
 //! which the leader removes the row. Each copy keeps it with the row: a
@@ -89,6 +89,12 @@ pub(crate) struct Expiry {
     live: u64,
     /// Whether the heap is kept: from a gain to a loss.
     built: bool,
+    /// Whether Node is owed this group's earliest end as its wake: set when
+    /// an end goes below every end the heap holds, when the heap is built,
+    /// and by Node when the group's wake passes ([`Expiry::take_wake`];
+    /// spec/SURFACE.md 5.13, "Found on v5"). A plain write never sets it,
+    /// and it sits in the struct's spare room, so its size is as before.
+    owes: bool,
     /// W: the largest writer time of the leader's seals in its term, the
     /// seal of an empty batch included; none before the term's first seal.
     pub(crate) now: Option<u64>,
@@ -183,6 +189,8 @@ impl Expiry {
             return;
         }
         self.live += 1;
+        // Below every end the heap holds: Node's wake must come sooner.
+        self.owes |= self.heap.peek().is_none_or(|&Reverse((e, _))| now < e);
         self.heap.push(Reverse((now, who)));
         if len64(self.heap.as_slice()) > 2 * self.live + SLACK {
             self.remake();
@@ -210,6 +218,7 @@ impl Expiry {
     /// log end.
     pub(crate) fn build(&mut self) {
         self.built = true;
+        self.owes = true;
         self.remake();
     }
 
@@ -225,6 +234,32 @@ impl Expiry {
         self.heap = BinaryHeap::new();
         self.live = 0;
         self.now = None;
+    }
+
+    /// The earliest end in the heap, which may be a pair left by an end
+    /// that moved. None on a copy that does not lead, whose heap is not
+    /// kept.
+    #[inline]
+    pub(crate) fn next(&self) -> Option<u64> {
+        self.heap.peek().map(|&Reverse((end, _))| end)
+    }
+
+    /// Whether Node is owed the group's earliest end as its wake.
+    #[inline]
+    pub(crate) fn owes(&self) -> bool {
+        self.owes
+    }
+
+    /// Node takes what it is owed: the earliest end, its new wake, if any.
+    pub(crate) fn take_wake(&mut self) -> Option<u64> {
+        self.owes = false;
+        self.next()
+    }
+
+    /// The group's wake passed (`Node::woken`): its next seal owes Node the
+    /// earliest end it leaves.
+    pub(crate) fn owe_wake(&mut self) {
+        self.owes = true;
     }
 
     /// The earliest end in the heap, its pair, if it is below `now`.

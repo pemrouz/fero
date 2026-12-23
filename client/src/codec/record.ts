@@ -16,20 +16,19 @@
 // **The kinds** (SHAPES 11.3): 0 a data change; 1 an outcome with no change, then 1 a resent
 // attempt's refusal and its code, 2 a remove of nothing, 3 a call taken, or 4 a room write that
 // made no record, whose key is its room's one step (BadOutcome else); 2 a bare mark, with no
-// change, only its output slot; 3 an expiry (since slice 4's A3), read as a change, the
-// remove of a whole row, with its reason. 5 and 6 may be skipped: only fields 1 to 4 are read,
-// and the rest is the tail; the skipped record keeps its kind byte's other bits, so it is
-// written back as it came. 4 and 7 must be understood, as must change type 3 in a record of any
-// kind: each is refused MustUnderstand, never stepped over (`subscribe.42`'s codec half; the
-// selection ends on it, at step C5).
+// change, only its output slot; 3 an expiry, read as a change, the remove of a whole row, with
+// its reason. 5 and 6 may be skipped: only fields 1 to 4 are read, and the rest is the tail;
+// the skipped record keeps its kind byte's other bits, so it is written back as it came. 4 and
+// 7 must be understood, as must change type 3 in a record of any kind: each is refused
+// MustUnderstand, never stepped over (`subscribe.42`'s codec half; the selection ends on it).
 //
-// **An expiry time and an expiry** (since slice 4's A3; spec/SURFACE.md 5.13 picks 3 and 4;
-// wire's record.rs). A whole-row set the leader stamps with a row's end has more-flags bit 0 and
-// field 12 after the change, the end as a varint of milliseconds in writer time: the read keeps
-// it in the tail, as before, and `expiryOf` reads it from there. An expiry (kind 3) has one
-// form: change type 2, no `at`, no mark and no more flags (BadKind else); its key with no
-// field-path step, then its reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A
-// record read from one carries `reason`; a record with `reason` is written as one.
+// **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4; wire's record.rs). A
+// whole-row set the leader stamps with a row's end has more-flags bit 0 and field 12 after the
+// change, the end as a varint of milliseconds in writer time: the read keeps it in the tail, as
+// before, and `expiryOf` reads it from there. An expiry (kind 3) has one form: change type 2,
+// no `at`, no mark and no more flags (BadKind else); its key with no field-path step, then its
+// reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries
+// `reason`; a record with `reason` is written as one.
 //
 // **Marks** (SHAPES 5.2 fields 2, 5 and 6; server/derive/DESIGN.md 3). A deriver reader writes
 // on a stream of its own, bit 63 set, and its numbers are its marks: the source record's
@@ -66,7 +65,7 @@ export const KIND_OUTCOME = 1
 export const KIND_MARK = 2
 export const KIND_EXPIRY = 3
 
-/** A record's more-flags bit 0 (SHAPES 5.2 field 3, since slice 4's A3): field 12, the row's end, follows the change. */
+/** A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's end, follows the change. */
 export const MORE_EXPIRY = 0x01
 
 /** Why fero removed a row: an expiry's reason (SHAPES 5.2 field 11 of kind 3), by its byte from 1. */
@@ -95,8 +94,8 @@ export const isMarkStream = (stream: bigint): boolean => (stream & MARK_STREAM) 
 
 /**
  * What an outcome record says. A refusal's code is never 0, which means done. A remove of nothing
- * is outcome 2; with `room`, outcome 4, a room write that made no record (since slice 4's room
- * writes; spec/SURFACE.md 5.9, "The answers"): one kind, so a reader of outcomes needs no other.
+ * is outcome 2; with `room`, outcome 4, a room write that made no record (spec/SURFACE.md 5.9,
+ * "The answers"): one kind, so a reader of outcomes needs no other.
  */
 export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing', room?: true } | { kind: 'call-taken' }
 
@@ -114,9 +113,9 @@ export type Body =
 export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array, reason?: Reason }
 
 /**
- * Field 12, a row's end in writer time, when more-flags bit 0 says it follows the change (since
- * slice 4's A3): the tail's first varint. Null when the bit is clear, or the tail does not start
- * with a varint, which no writer makes.
+ * Field 12, a row's end in writer time, when more-flags bit 0 says it follows the change: the
+ * tail's first varint. Null when the bit is clear, or the tail does not start with a varint,
+ * which no writer makes.
  */
 export const expiryOf = (rec: LogRecord): number | null => {
   if (rec.more.length === 0 || ((rec.more[0] as number) & MORE_EXPIRY) === 0) return null

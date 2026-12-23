@@ -79,8 +79,8 @@ fn a_listener_takes_notices_and_the_stand_in_reads_between_takes() {
 
 #[test]
 fn the_kernels_path_runs_only_what_is_built() {
-    // Only kag-c0 is built for the kernel, and ka-c0 runs as its control
-    // (since step D3). A world makes its copies when a seed starts.
+    // Only kag-c0 is built for the kernel, and ka-c0 runs as its control.
+    // A world makes its copies when a seed starts.
     let ka = StreamOption::parse("ka-c1").expect("ka-c1 is an option");
     let run = catch_unwind(AssertUnwindSafe(|| {
         let mut exec = Exec::new(LeadWorld::<KernelPath>::new(Config { writes_only: true, ..Config::BASE }, ka));
@@ -93,11 +93,11 @@ fn the_kernels_path_runs_only_what_is_built() {
 
 #[test]
 fn each_path_refuses_the_others_plants_by_name() {
-    // Since step B9 the kernel's path takes the kernel's plants, a rule id
-    // switched off (`Plant::RuleOff`), and the model's path the page's. A
-    // path that ran the other's plant as no plant would pass a run that
-    // planted nothing. Each refuses before any call into the kernel, so no
-    // rule is switched in this test run (the kernel's design, 4.5).
+    // The kernel's path takes the kernel's plants, a rule id switched off
+    // (`Plant::RuleOff`), and the model's path the page's. A path that ran
+    // the other's plant as no plant would pass a run that planted nothing.
+    // Each refuses before any call into the kernel, so no rule is switched
+    // in this test run (the kernel's design, 4.5).
     let base = Config { writes_only: true, ..Config::BASE };
     let refused = |plant: Plant, model: bool| -> String {
         let run = catch_unwind(AssertUnwindSafe(|| {

@@ -1,9 +1,8 @@
 //! The boundary with Node: Node-API, declared by hand, as probes P4 and
-//! P4-perf declare it (spec/SHELL.md 2.8, "As built at H8", pick 8, and
-//! "H8's review fixes"). The one file of the crate that names `unsafe`:
-//! blocks and impls, each a single Node-API call or one raw read, and the
-//! two names Node looks up, each with its reason in a `// SAFETY:` line.
-//! `tests/rules.rs` counts them against the page.
+//! P4-perf declare it (spec/SHELL.md 2.8). The one file of the crate that
+//! names `unsafe`: blocks and impls, each a single Node-API call or one
+//! raw read, and the two names Node looks up, each with its reason in a
+//! `// SAFETY:` line. `tests/rules.rs` counts them against the page.
 //!
 //! A process may run several Node environments, the main thread's and
 //! each worker's, and each that loads the addon has its own `napi_env`.
@@ -184,7 +183,7 @@ fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Optio
     let st = unsafe { napi_is_arraybuffer(env, buffer, &mut plain) };
     if st != OK || !plain {
         // A `SharedArrayBuffer`: another thread may write it during the
-        // call (H8's review fixes, fix 3).
+        // call.
         return Some(Err("a Uint8Array over a SharedArrayBuffer, which another thread may write during the call"));
     }
     match crate::place(data.addr(), len, crate::room_at()) {

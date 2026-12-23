@@ -1,6 +1,6 @@
-// RP7 and RP8 (spec/RECORDER.md 5.1, as built at R4): TEST-02's check against a seed that does
-// not run the same twice. Each makes a copy of the tree in the system's temporary folder, plants
-// one change at one site there, and runs the copy's runner on seeds 1 to 3 of `base`:
+// RP7 and RP8 (spec/RECORDER.md 5.1): TEST-02's check against a seed that does not run the same
+// twice. Each makes a copy of the tree in the system's temporary folder, plants one change at one
+// site there, and runs the copy's runner on seeds 1 to 3 of `base`:
 //   RP8: server/open.ts's handle writes each value its `set` is given as `{ v, id }`, `id` from a
 //        counter at module level that no reset clears. Two processes must give the same lines,
 //        since each runs the seeds in the same order (check 1 is blind to it), and `--again` must
@@ -10,7 +10,7 @@
 //        that differ, and `--again` must be red by `same-bytes`.
 //
 //
-// RP9 and RP5's 1a twin (spec/RECORDER.md 2.7, as built at R5), replay's own:
+// RP9 and RP5's 1a twin (spec/RECORDER.md 2.7), replay's own:
 //   RP9: 100 tapes of `base` seeds from 1 on, each with two neighbouring inputs swapped and its
 //        digests left in place, each replayed (world/replay.ts); at least one must differ, at
 //        least 10 of them by `its effects` with no fault, and the share is printed. No copy of the tree.
@@ -18,14 +18,14 @@
 //        under way's record. The copy's `world/replay.ts --fault` must be red by `the trace
 //        replays with no fault`, and this tree's green.
 //
-// RP11 (spec/RECORDER.md 2.8, as built at R9), the replay of one method call:
+// RP11 (spec/RECORDER.md 2.8), the replay of one method call:
 //   RP11: a copy of the tree in which world/server-app.ts's `stamp` counts its calls in a
 //        variable at module level and writes `(v + count) % 1000`, a whole number below 1,000 as
 //        the value it is given is. The copy's runner on `methods` seeds 1 to 3 must be red by
 //        `call-replay`, naming a `stamp` call and `its write 1` of a hand-in; this tree's runner
 //        on the same seeds must be green.
 //
-// RP10 (spec/RECORDER.md 2.10, as built at R7), the viewer's:
+// RP10 (spec/RECORDER.md 2.10), the viewer's:
 //   RP10: this tree's runner keeps the traces of `base` seeds 1 to 3 (`--keep`), with their
 //        histories; then a copy of the tree in which world/view.ts joins an answer to its ask by
 //        the ask number alone, leaving out the link and the life. The copy's `world/view.ts

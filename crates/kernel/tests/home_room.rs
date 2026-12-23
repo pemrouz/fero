@@ -1,9 +1,8 @@
 //! The home records' lookups take no heap room, and a warm table's apply
 //! of a record the same size as the last makes no heap call (spec/HEAL.md
-//! 2.2; step G5's speed). A lookup may run once a frame or an ask, so each
-//! must be an index into a list with no heap call; the apply runs once a
-//! home-log record, and a record like the last one must fit the room the
-//! last one left.
+//! 2.2). A lookup may run once a frame or an ask, so each must be an index
+//! into a list with no heap call; the apply runs once a home-log record,
+//! and a record like the last one must fit the room the last one left.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

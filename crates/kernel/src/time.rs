@@ -3,11 +3,11 @@
 //!
 //! The apply raises the applied time from each batch's head. The log-end
 //! time moves when a batch is sealed, stamped with the clock but never
-//! below it (`writer-time.3`, step B6), and at a gain's fold (step B7).
-//! Until then it stays where a new copy starts it, at 0.
+//! below it (`writer-time.3`), and at a gain's fold. Until then it stays
+//! where a new copy starts it, at 0.
 //!
-//! Since H4b, under `Inside`, the clock a leader stamps is its writer time
-//! from the members' `PING`s (`writer-time.1`, `.2`): [`Readings`].
+//! Under `Inside`, the clock a leader stamps is its writer time from the
+//! members' `PING`s (`writer-time.1`, `.2`): [`Readings`].
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 use wire::num::{ix, ix64, len64};
 
 /// Under `Inside`, each member's last clock reading, from its `PING`, and
-/// this server's steady time when it came (spec/SHELL.md 2.6, as built at
-/// H4b), by server number; and the room the median sorts in, kept.
+/// this server's steady time when it came (spec/SHELL.md 2.6), by server
+/// number; and the room the median sorts in, kept.
 #[derive(Debug)]
 pub(crate) struct Readings {
     by: Vec<Option<(u64, u64)>>,

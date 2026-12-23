@@ -1,7 +1,6 @@
-//! Settings, versions and the fold version (spec/HEAL.md 2.14, step G10's
-//! kernel half), every row with every rule on. Its rows are in
-//! `versions/rows.rs`, so that `version_plants.rs` can run them with one
-//! rule switched off.
+//! Settings, versions and the fold version (spec/HEAL.md 2.14), every row
+//! with every rule on. Its rows are in `versions/rows.rs`, so that
+//! `version_plants.rs` can run them with one rule switched off.
 
 extern crate alloc;
 

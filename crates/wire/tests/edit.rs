@@ -906,13 +906,13 @@ fn seeded_edits_agree_with_a_model_of_data_5() {
 }
 
 // A field write of the same length, written over the old leaf's bytes in
-// place (the kernel's design 2.3, built at step B4). Where every step of
-// the path walks into an object that holds the field, `copy_set` copies
-// the row around the new leaf, so `set_at`'s row is the old one with the
-// leaf's bytes written over. Through an array's item it is too, since
-// V5-59: `set_at` keeps the array for an index inside it, as data 5 does
-// (3.6), though the kernel's fold still writes in place only through
-// objects (`leaf_span`). And a leaf of the same length can still nest past
+// place (the kernel's design 2.3). Where every step of the path walks into
+// an object that holds the field, `copy_set` copies the row around the new
+// leaf, so `set_at`'s row is the old one with the leaf's bytes written
+// over. Through an array's item it is too, since V5-59: `set_at` keeps the
+// array for an index inside it, as data 5 does (3.6), though the kernel's
+// fold still writes in place only through objects (`leaf_span`). And a
+// leaf of the same length can still nest past
 // 60. These pin what that way of writing may lean on, and where it must
 // not.
 
@@ -1023,11 +1023,11 @@ fn seeded_same_length_writes_through_objects_give_set_ats_row() {
     assert!(over > 2_000 && same > 500 && items > 800, "{over} written over, {same} same, {items} through an item");
 }
 
-// `leaf_span` (built at step B4) says where the old leaf sits only where
-// every step walks into an object that holds the field, after `set_at`'s
-// own checks in its order. The kernel's fold writes a new leaf of the
-// same length there in place, and splices one of another length in, so
-// each answer must be `set_at`'s, and its row the splice, at any length.
+// `leaf_span` says where the old leaf sits only where every step walks
+// into an object that holds the field, after `set_at`'s own checks in its
+// order. The kernel's fold writes a new leaf of the same length there in
+// place, and splices one of another length in, so each answer must be
+// `set_at`'s, and its row the splice, at any length.
 
 /// `row` with its bytes `start..start + len` replaced by `new`.
 fn spliced(row: &[u8], start: u64, len: u64, new: &[u8]) -> Vec<u8> {

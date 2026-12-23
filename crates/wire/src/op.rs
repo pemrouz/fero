@@ -1,5 +1,5 @@
-//! An op (SHAPES 7.5 field 16; spec/SURFACE.md 5.6, slice 4's step A2):
-//! its bytes in an ask's write, and the numbers the leader makes from it.
+//! An op (SHAPES 7.5 field 16; spec/SURFACE.md 5.6): its bytes in an ask's
+//! write, and the numbers the leader makes from it.
 //!
 //! **The bytes.** A write with an op sets bit 7 of its kind byte, and the
 //! more-flags byte that follows has bit 5 set ([`MORE_OP`]). The change is
@@ -9,10 +9,10 @@
 //! that says which bounds follow, bit 0 `min` and bit 1 `max`, then each
 //! bound as a value, `min` first. A merge has no bytes past its kind: its
 //! operand, an object, is the change's value. The bytes say nothing of the
-//! operand's kind: the judge reads it. Since slice 4's A3, kind 6 is
-//! `touch`, with no operand: its change is an update of a whole row with
-//! no `at` and the value `undefined`, in an ask of one write
-//! (spec/SURFACE.md 5.13 pick 8; the read of the write checks it).
+//! operand's kind: the judge reads it. Kind 6 is `touch`, with no operand:
+//! its change is an update of a whole row with no `at` and the value
+//! `undefined`, in an ask of one write (spec/SURFACE.md 5.13 pick 8; the
+//! read of the write checks it).
 //!
 //! **The numbers.** The leader computes with JavaScript's numbers: add is
 //! the sum of two doubles, rounded to nearest with ties to even, as `a + b`
@@ -71,10 +71,10 @@ pub enum Op<'a> {
     /// object, set as a field of its own; on a row not there, the operand
     /// as the whole row (`field-records.1`; spec/SURFACE.md 5.8 pick 13).
     Merge,
-    /// 6: `touch` (`judged-writes.5`, since slice 4's A3; spec/SURFACE.md
-    /// 5.13 picks 7 and 8): no operand. Its change is an update of a whole
-    /// row with no `at`, its value `undefined`, in an ask of one write;
-    /// the leader logs the row's value at the log end with a new end.
+    /// 6: `touch` (`judged-writes.5`; spec/SURFACE.md 5.13 picks 7 and 8):
+    /// no operand. Its change is an update of a whole row with no `at`,
+    /// its value `undefined`, in an ask of one write; the leader logs the
+    /// row's value at the log end with a new end.
     Touch,
 }
 

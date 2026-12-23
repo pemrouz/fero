@@ -1,8 +1,8 @@
-//! The home records' rows (spec/HEAL.md 2.2, step G5's kernel half): each
-//! row a few records applied to `kernel::home::Home` or `Own`, and what the
-//! tables must hold. A row returns `Err` naming what it found when a table
-//! holds something else, so a planted mistake can be told by the rows it
-//! turns red (`tests/home_plants.rs`).
+//! The home records' rows (spec/HEAL.md 2.2): each row a few records
+//! applied to `kernel::home::Home` or `Own`, and what the tables must
+//! hold. A row returns `Err` naming what it found when a table holds
+//! something else, so a planted mistake can be told by the rows it turns
+//! red (`tests/home_plants.rs`).
 //!
 //! Every record goes in as the bytes a log holds, written by `wire`'s own
 //! writers of a system record. Beside the rows, a plain model of HEAL 2.2's

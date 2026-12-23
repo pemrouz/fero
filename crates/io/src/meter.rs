@@ -2,7 +2,7 @@
 //! goes, counted. A test's switch, `bare`'s `FERO_BARE_METER=1`, off in the
 //! product.
 //!
-//! The kernel thread counts, by input (the split's seven), its steps,
+//! The kernel thread counts, by input (`steps::Input`), its steps,
 //! their time inside Node's step and the time of their effects; its passes,
 //! its spin's time, its parks and their time; the client frames and the
 //! asks in them; the rows it hands the journal, their entries and the
@@ -16,7 +16,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::split::{Input, INPUTS, NAMES};
+use crate::steps::{Input, INPUTS, NAMES};
 
 /// The counts. Each is written by one thread: the kernel thread's by it,
 /// the journal's by the journal thread.
@@ -95,10 +95,10 @@ impl Meter {
         self.line_of(None, at_ns)
     }
 
-    /// One kernel thread's line under `group` (spec/SHELL.md 2.15, as
-    /// built at HT4, pick 15), `meter thread=<k> group=<g> at=<ns> ...`:
-    /// the journal's counts only on the front's, thread 0's. With no
-    /// thread, the line of [`Meter::line`].
+    /// One kernel thread's line under `group` (spec/SHELL.md 2.15),
+    /// `meter thread=<k> group=<g> at=<ns> ...`: the journal's counts
+    /// only on the front's, thread 0's. With no thread, the line of
+    /// [`Meter::line`].
     #[must_use]
     pub fn line_of(&self, thread: Option<(u64, &str)>, at_ns: u64) -> String {
         let r = |c: &AtomicU64| c.load(Ordering::Relaxed);
@@ -151,7 +151,7 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::{add, Meter};
-    use crate::split::Input;
+    use crate::steps::Input;
 
     #[test]
     fn a_step_is_counted_by_its_input_and_the_line_names_each_count() {

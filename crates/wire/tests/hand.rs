@@ -51,8 +51,8 @@ fn lay_write(out: &mut Vec<u8>, w: &Write<'_>) {
     let rows: Vec<Step<'_>> = c.rows().collect();
     let path: Vec<Step<'_>> = c.path().collect();
     let mark_bit = if w.marked { HAS_MARK } else { 0 };
-    // Since slice 4's A3 a change may carry a ttl (more-flags bit 0), and
-    // since its A2 an op (bit 5): each after the guard, the ttl first.
+    // A change may carry a ttl (more-flags bit 0), and since its A2 an op
+    // (bit 5): each after the guard, the ttl first.
     let more = if w.ttl != 0 { MORE_TTL } else { 0 } | if w.op.is_some() { MORE_OP } else { 0 };
     let more_bit = if more != 0 { HAS_MORE } else { 0 };
     out.push(c.ty().code() | if c.at().is_some() { HAS_AT } else { 0 } | mark_bit | more_bit);

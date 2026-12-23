@@ -19,15 +19,15 @@
 //! **No count of pending records.** The model moves a key to its place at
 //! its first record applied and the place takes the key's log-end facts
 //! from then on, so the overlay keeps no count of the key's records still
-//! to apply (a builder's line in STATUS).
+//! to apply.
 //!
-//! **Ids a tail row names** (step B6). A leader's tail row names the
-//! overlay id its key had when judged. The key leaves at its first
-//! whole-row set applied, and a later record of it judged before then
-//! still names that id, so a row stays in the ring, with the row number of
-//! the place its key left for, until no tail row names it: the apply from
-//! tail rows finds the place there, with no hash. A follower's apply names
-//! no id, so its rows go as their keys leave.
+//! **Ids a tail row names**. A leader's tail row names the overlay id its
+//! key had when judged. The key leaves at its first whole-row set applied,
+//! and a later record of it judged before then still names that id, so a
+//! row stays in the ring, with the row number of the place its key left
+//! for, until no tail row names it: the apply from tail rows finds the
+//! place there, with no hash. A follower's apply names no id, so its rows
+//! go as their keys leave.
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
 use wire::num::{ix, len32};
@@ -134,10 +134,10 @@ impl Overlay {
         r.here = here;
     }
 
-    /// For an expiry (`expiry.rs`; since slice 4's A3), off the write's
-    /// path: the key of overlay id `id` if it is still in the overlay and
-    /// there at the log end. It reads the row itself, so the write's own
-    /// helpers keep the callers they had.
+    /// For an expiry (`expiry.rs`), off the write's path: the key of
+    /// overlay id `id` if it is still in the overlay and there at the log
+    /// end. It reads the row itself, so the write's own helpers keep the
+    /// callers they had.
     #[cold]
     pub(crate) fn there_key(&self, id: u32) -> Option<&[u8]> {
         let i = u32::try_from((u64::from(id) + IDS - self.first) % IDS).ok()?;
@@ -212,8 +212,7 @@ impl Overlay {
 
     /// Moves the ring's head past the keys that left and that no tail row
     /// names, and drops their bytes once they are half the arena. Kept
-    /// inline, as the window's save is (spec/SURFACE.md 5.13, "Fixed at
-    /// ttl's review").
+    /// inline, as the window's save is (spec/SURFACE.md 5.13).
     #[inline]
     fn trim(&mut self) {
         while self.rows.front().is_some_and(|r| !r.live && r.refs == 0) {
@@ -234,8 +233,8 @@ impl Overlay {
     }
 
     /// E9, E5: every key leaves the overlay, and its entry leaves the key
-    /// index (step B7). Ids count on from the ring's end, so none names a
-    /// key that went.
+    /// index. Ids count on from the ring's end, so none names a key that
+    /// went.
     pub(crate) fn clear(&mut self, index: &mut Index) {
         for (r, k) in self.rows.iter().zip(0u64..) {
             if r.live {

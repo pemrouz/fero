@@ -138,7 +138,7 @@ mod tests {
 
     /// An end leaves the log end's list once applied, so the list holds
     /// only the ends not yet applied and the check's walk of it stays short
-    /// over a term (found at L1's review: it grew by one an end).
+    /// over a term.
     #[test]
     fn an_applied_end_leaves_the_log_end_s_list() {
         let mut l = Lapses::default();

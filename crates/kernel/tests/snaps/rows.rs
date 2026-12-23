@@ -137,7 +137,7 @@ fn a_removed_row_is_cut_as_an_absent_row() -> Said {
     let keys: Vec<Vec<u8>> = rows.iter().map(|r| r.0.clone()).collect();
     check(keys.contains(&key("a", "z")), "a row there is not in the cut")?;
     // The removed row keeps its key and its remove's version, with no
-    // value (SHAPES 9 field 7, since G2's review).
+    // value (SHAPES 9 field 7).
     let x = rows.iter().find(|r| r.0 == key("a", "x")).ok_or("a removed row is not in the cut")?;
     same((x.1, x.2.is_empty()), (Version::new(0, 4).unwrap_or(Version::ZERO), true), "the removed row")?;
     let y = rows.iter().find(|r| r.0 == key("a", "y")).ok_or("a row set again is not in the cut")?;

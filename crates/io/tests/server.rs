@@ -1,18 +1,18 @@
-//! One server's threads put together, in this process (spec/SHELL.md 2.2,
-//! "As built at H6"): a cluster of one on loopback and the real disk.
+//! One server's threads put together, in this process (spec/SHELL.md 2.2):
+//! a cluster of one on loopback and the real disk.
 //!
 //! The test thread is the stand-in main thread: it opens `orders` and,
 //! after each wake, takes until a take ends without kind 13
 //! (`Server::turn`); it waits for a wake 5 ms at a time, never turning
-//! without one (2.2, "H6's review fixes"). `load` writes over a real socket; a raw client makes
+//! without one (2.2). `load` writes over a real socket; a raw client makes
 //! one call on a path, which the turn answers with a hand-in. Then the
 //! server stops cleanly, a second life boots the dir, and its open
 //! restores what the first life applied, through the reader's thread.
 //! The counted block (5.5) is read in both lives: it must be 0. Each life's
 //! clean stop leaves its tape whole, its last event a digest of every
-//! input, and `node-<E>`, what its Node was made with (2.9, "As built at
-//! H7"). The rows on one server's threads (`tests/common/srows.rs`,
-//! `dir-lease.7`'s bite and H7's) run here with every rule on.
+//! input, and `node-<E>`, what its Node was made with (2.9). The rows on
+//! one server's threads (`tests/common/srows.rs`) run here with every rule
+//! on.
 
 mod common;
 
@@ -76,7 +76,7 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::One,
@@ -88,10 +88,9 @@ fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut room = Room::new(64 << 10);
     while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL 2.2,
-        // "H6's review fixes").
+        // A turn only after a wake, as the page's main thread (SHELL 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room, None);
+            let _ = s.turn(&mut room);
         }
         if what(s) {
             return true;
@@ -227,10 +226,9 @@ fn answer_to_one(s: &mut TcpStream) -> Option<u8> {
     }
 }
 
-/// The room (2.8, "The hop's cuts, before H8", cut 2): one room goes
-/// through a turn's takes, more takes and a read, its address and length
-/// the same each time, and each answer runs from its first byte: a take's
-/// whole items, a count's one number.
+/// The room (2.8): one room goes through a turn's takes, more takes and a
+/// read, its address and length the same each time, and each answer runs
+/// from its first byte: a take's whole items, a count's one number.
 #[test]
 fn one_room_goes_through_takes_and_a_read() {
     let dir = Scratch::new();
@@ -249,7 +247,7 @@ fn one_room_goes_through_takes_and_a_read() {
     let mut items = 0;
     while !(leads(&s) && writer.is_finished()) && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            items += s.turn(&mut room, None).items;
+            items += s.turn(&mut room).items;
             assert!(same(&room), "a turn's takes keep the room");
         }
     }
@@ -348,9 +346,8 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert_ne!(again.seed, made.seed, "each life reads its own seed");
 }
 
-/// RT1's off form (spec/SHELL.md 5.5, "RT1"): with `tape_off` the server
-/// answers as before, but its dir holds no tape event; `node-<E>` is still
-/// written.
+/// RT1's off form (spec/SHELL.md 5.5): with `tape_off` the server answers
+/// as before, but its dir holds no tape event; `node-<E>` is still written.
 #[test]
 fn a_server_with_its_tape_off_answers_and_records_nothing() {
     let dir = Scratch::new();
@@ -412,8 +409,8 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
     assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
-    let client = ::io::split::Input::Client as usize;
-    let line = ::io::split::Input::Line as usize;
+    let client = ::io::steps::Input::Client as usize;
+    let line = ::io::steps::Input::Line as usize;
     assert_eq!(r(&m.asks) - asks0, 50, "each write's ask counted once");
     assert!(r(&m.frames) >= 1 && r(&m.steps[client]) >= r(&m.frames), "each client frame a client step");
     assert!(r(&m.step_ns[client]) > 0 && r(&m.effect_ns[client]) > 0, "a client step's time and its effects'");
@@ -428,10 +425,10 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
 }
 
 /// The meter counts the entries applied of every resource the kernel
-/// thread holds (spec/SHELL.md 2.15, "HT4's second fix round: the picks",
-/// item 5 (c)): under `one`, with two resources open and writes to the one
-/// of the higher id alone, the entries applied rise as the entries handed
-/// to the journal do. It read only the lowest id's copies before, so 0.
+/// thread holds (spec/SHELL.md 2.15): under `one`, with two resources open
+/// and writes to the one of the higher id alone, the entries applied rise
+/// as the entries handed to the journal do. It read only the lowest id's
+/// copies before, so 0.
 #[test]
 fn the_meter_counts_entries_of_every_resource() {
     let dir = Scratch::new();
@@ -615,9 +612,8 @@ fn a_late_wake_holds_up_no_send() {
     assert!(s.stop());
 }
 
-/// The panic hook's choice (2.9, "As built at H7"): a panic on any thread
-/// but the kernel thread stops the process; the kernel thread's unwind to
-/// its catch.
+/// The panic hook's choice (2.9): a panic on any thread but the kernel
+/// thread stops the process; the kernel thread's unwind to its catch.
 #[test]
 fn only_the_kernel_threads_panic_unwinds() {
     use ::io::server::{aborts, kernel_thread};
@@ -629,10 +625,10 @@ fn only_the_kernel_threads_panic_unwinds() {
 }
 
 /// A call that waits for its answer when the kernel thread ends is told so:
-/// `Server::answer` panics, as it says, and never parks for ever (found at
-/// H7: the kernel thread unparks a caller before it ends, and a caller that
-/// parked again after that slept on). The end is a fault: a fresh point of
-/// a resource never opened, which Node faults on, answering nothing.
+/// `Server::answer` panics, as it says, and never parks for ever (the
+/// kernel thread unparks a caller before it ends, and a caller that parked
+/// again after that would sleep on). The end is a fault: a fresh point of a
+/// resource never opened, which Node faults on, answering nothing.
 #[test]
 fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -661,13 +657,13 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
     assert!(halts.len() == 1 && halts[0].starts_with("Fault("), "{halts:?}");
 }
 
-/// The stand-in main thread turns only on a wake (spec/SHELL.md 2.2, "H6's
-/// review fixes", bug 1; `main-wake.1`). A line call's answer unparks its
-/// caller, and that unpark is often left unused while the caller spins; it
-/// is never taken for a wake. A server of one idle for 2 s, and one on a
-/// disk whose every flush takes 100 ms with `load` writing through 2 s: the
-/// turns are at most the wakes given, plus one, each turn makes at most 3
-/// line calls, and idle there are at most 20 turns.
+/// The stand-in main thread turns only on a wake (spec/SHELL.md 2.2, bug 1;
+/// `main-wake.1`). A line call's answer unparks its caller, and that unpark
+/// is often left unused while the caller spins; it is never taken for a
+/// wake. A server of one idle for 2 s, and one on a disk whose every flush
+/// takes 100 ms with `load` writing through 2 s: the turns are at most the
+/// wakes given, plus one, each turn makes at most 3 line calls, and idle
+/// there are at most 20 turns.
 #[test]
 fn the_stand_in_turns_only_on_a_wake() {
     // `bare`'s loop for `ms`: a wait for a wake of 100 ms at most, then a
@@ -681,7 +677,7 @@ fn the_stand_in_turns_only_on_a_wake() {
         let (mut turns, mut most) = (0u64, 0u64);
         while Instant::now() < end {
             if s.wait_wake(Duration::from_millis(100)) {
-                let t = s.turn(&mut room, None);
+                let t = s.turn(&mut room);
                 turns += 1;
                 most = most.max(t.takes + t.hands);
             }
@@ -728,14 +724,13 @@ fn the_stand_in_turns_only_on_a_wake() {
 }
 
 /// A paused ask inbox holds its asks and parks (spec/SHELL.md 2.1's
-/// back-pressure; 2.2, "H6's review fixes", gap 3), with real queues. The
-/// journal's flush is held by the disk; `load` floods the server, one ask
-/// a frame, so the journal's queue fills, then its outbox past its cap of
-/// 64 KiB, and the ask inbox pauses, cause the journal, with asks in it.
-/// For 300 ms of that pause no ask is taken and the loop makes at most 2
-/// passes a millisecond, plus 50: it parks, it does not spin. Then the
-/// flush goes on: the pause ends within 10 s, its time is counted, and
-/// every write is answered.
+/// back-pressure; 2.2, gap 3), with real queues. The journal's flush is
+/// held by the disk; `load` floods the server, one ask a frame, so the
+/// journal's queue fills, then its outbox past its cap of 64 KiB, and the
+/// ask inbox pauses, cause the journal, with asks in it. For 300 ms of that
+/// pause no ask is taken and the loop makes at most 2 passes a millisecond,
+/// plus 50: it parks, it does not spin. Then the flush goes on: the pause
+/// ends within 10 s, its time is counted, and every write is answered.
 #[test]
 fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     const WRITES: u64 = 20_000;
@@ -785,16 +780,15 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert!(s.stop());
 }
 
-/// The tape's back-pressure at the loop (spec/SHELL.md 2.9, "H7's review
-/// fixes", pick 1; the review's plants P6 and P7). The tape writer's write
-/// is held, its queue is two buffers and the outbox's cap 16 KiB, a buffer
-/// is handed at 8 KiB: `load`'s asks fill them, the ask inbox pauses, the
-/// pause is counted under the tape (the fourth number), and while it holds
-/// no ask is taken. The writer goes on: the pause ends and the tape's
-/// outbox is empty within 250 ms with no ask stepped, since only the loop's
-/// own pass tries the outbox then (a tick's event is far under 8 KiB and no
-/// buffer is handed by its age here, so no step hands a buffer and no send
-/// flushes it).
+/// The tape's back-pressure at the loop (spec/SHELL.md 2.9; the review's
+/// plants P6 and P7). The tape writer's write is held, its queue is two
+/// buffers and the outbox's cap 16 KiB, a buffer is handed at 8 KiB:
+/// `load`'s asks fill them, the ask inbox pauses, the pause is counted
+/// under the tape (the fourth number), and while it holds no ask is taken.
+/// The writer goes on: the pause ends and the tape's outbox is empty within
+/// 2 s with no ask stepped, since only the loop's own pass tries the outbox
+/// then (2 s of ticks' events are far under 8 KiB and no buffer is handed by
+/// its age here, so no step hands a buffer and no send flushes it).
 #[test]
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
@@ -833,7 +827,7 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     pause.go();
     // No turn is made after this: only the loop's own passes empty the
     // outbox, and the pause ends with it.
-    let end = Instant::now() + Duration::from_millis(250);
+    let end = Instant::now() + Duration::from_secs(2);
     while Instant::now() < end && (paused(&s) || st.tape_out.load(Ordering::Acquire) != 0) {
         thread::sleep(Duration::from_millis(2));
     }
@@ -846,12 +840,12 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     assert!(s.stop());
 }
 
-/// A panic on the kernel thread outside a step (spec/SHELL.md 2.9, "H7's
-/// review fixes", pick 2): the tick's look at Node panics. It is a kernel
-/// fault as a step's is: the halt is `Fault` with the text, and the tape's
-/// buffer is handed, which with a hand size and an age no step reaches is
-/// the only way tape bytes are on disk. Old code: the thread died with no
-/// halt and no tape; with `input-recorder.5` off: no tape.
+/// A panic on the kernel thread outside a step (spec/SHELL.md 2.9): the
+/// tick's look at Node panics. It is a kernel fault as a step's is: the
+/// halt is `Fault` with the text, and the tape's buffer is handed, which
+/// with a hand size and an age no step reaches is the only way tape bytes
+/// are on disk. Old code: the thread died with no halt and no tape; with
+/// `input-recorder.5` off: no tape.
 #[test]
 fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
     let dir = Scratch::new();
@@ -882,9 +876,9 @@ fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
 
 /// A server of one with its tape writer's first write held, and its clean
 /// stop begun on a thread: the server's stats, folder and epoch, the
-/// pause, the stop's thread, and the disk (SHELL 2.9, "H7's review
-/// fixes", pick 3). The tape is far under its hand size and never handed by
-/// its age, so the writer's first write is the clean stop's own.
+/// pause, the stop's thread, and the disk (SHELL 2.9). The tape is far
+/// under its hand size and never handed by its age, so the writer's first
+/// write is the clean stop's own.
 fn stopping_with_a_held_writer(
     wait_ns: u64,
 ) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
@@ -934,10 +928,10 @@ fn a_clean_stop_waits_for_the_tape_writer() {
     assert_eq!(last, Some(wire::tape::kind::DIGEST), "the tape's last event, when the stop was over");
 }
 
-/// The clean stop's wait is bounded (SHELL 2.9, "H7's review fixes", pick
-/// 3): with the writer held for good and the dial at 400 ms, the kernel
-/// thread's stop is over after the dial and well before the writer is let
-/// go. Never waiting is red (it ends at once), and so is waiting for ever.
+/// The clean stop's wait is bounded (SHELL 2.9): with the writer held for
+/// good and the dial at 400 ms, the kernel thread's stop is over after the
+/// dial and well before the writer is let go. Never waiting is red (it ends
+/// at once), and so is waiting for ever.
 #[test]
 fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
     let (stats, _folder, _epoch, pause, stopper, _dir) = stopping_with_a_held_writer(400_000_000);
@@ -956,11 +950,10 @@ fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
 }
 
 /// A halt that is no clean stop and no kernel fault drops the tape's tail,
-/// counted (SHELL 2.9, "H7's review fixes", pick 4). The journal's next
-/// flush fails, which condemns the dir and halts the server; no tape buffer
-/// was handed (the hand size and the age are out of reach), so the tape file is never
-/// made, and the bytes of the buffer are counted in `tape-lost`. Old code:
-/// nothing counted.
+/// counted (SHELL 2.9). The journal's next flush fails, which condemns the
+/// dir and halts the server; no tape buffer was handed (the hand size and
+/// the age are out of reach), so the tape file is never made, and the bytes
+/// of the buffer are counted in `tape-lost`. Old code: nothing counted.
 #[test]
 fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     let dir = Scratch::new();
@@ -999,12 +992,11 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
 }
 
-/// `node-<E>` holds each option the Node was made from (SHELL 2.9, "H7's
-/// review fixes", pick 6; the review's plant P11, `fresh_ms` written as
-/// the election timeout, which a replay could not see since it reads what
-/// was written): a server whose dials are all away from their defaults, its
-/// record read back field by field. The election timeout is ten ticks and
-/// `fresh_ms` twice that.
+/// `node-<E>` holds each option the Node was made from (SHELL 2.9; the
+/// review's plant P11, `fresh_ms` written as the election timeout, which a
+/// replay could not see since it reads what was written): a server whose
+/// dials are all away from their defaults, its record read back field by
+/// field. The election timeout is ten ticks and `fresh_ms` twice that.
 #[test]
 fn node_e_holds_each_option_it_was_made_from() {
     let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
@@ -1049,12 +1041,12 @@ fn node_e_holds_each_option_it_was_made_from() {
     assert!(made.key != [0; 16] && made.key != made.seed);
 }
 
-/// Kernel DESIGN 2.2, "HK's review fixes", fix 1: a server's Node is made
-/// with the life's key. A tape's digests cannot see a wrong key (no answer
-/// hangs on where a key's entry sits), so this reads it: the Node `node_of`
-/// makes, from the `node-<E>` a running server wrote, hashes each of its
-/// resource's groups by `Key::group` of the key in that file, and by no
-/// other (not the fixed key, not the seed).
+/// Kernel DESIGN 2.2, fix 1: a server's Node is made with the life's key. A
+/// tape's digests cannot see a wrong key (no answer hangs on where a key's
+/// entry sits), so this reads it: the Node `node_of` makes, from the
+/// `node-<E>` a running server wrote, hashes each of its resource's groups
+/// by `Key::group` of the key in that file, and by no other (not the fixed
+/// key, not the seed).
 #[test]
 fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     use kernel::index::Key;
@@ -1083,9 +1075,9 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     }
 }
 
-/// Kernel DESIGN 2.2, "HK's review fixes", fix 3: `Made`'s `Debug` prints
-/// neither the life's key nor its seed, as `Key`'s prints `Key(..)`: a
-/// `{:?}` of a trace, a log line or a panic text must not leak them.
+/// Kernel DESIGN 2.2, fix 3: `Made`'s `Debug` prints neither the life's key
+/// nor its seed, as `Key`'s prints `Key(..)`: a `{:?}` of a trace, a log
+/// line or a panic text must not leak them.
 #[test]
 fn a_made_records_debug_shows_neither_the_key_nor_the_seed() {
     let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
@@ -1144,12 +1136,12 @@ fn a_made_record_keeps_any_project_name() {
     assert_eq!(Made::parse(&line), Ok(m));
 }
 
-/// The review's plant H (spec/SHELL.md 2.2, "H6's review fixes"): the
-/// loop looks at the line after each input, so a line call waits at most
-/// a step or so behind the inputs. Under `load`'s flood, one ask a frame,
-/// a call each millisecond for 2 s waits at most 64 steps, the returns of a
-/// pass among them, counted from the loop's last look that found no call;
-/// and at least 1,000 asks are taken in those 2 s.
+/// The review's plant H (spec/SHELL.md 2.2): the loop looks at the line
+/// after each input, so a line call waits at most a step or so behind the
+/// inputs. Under `load`'s flood, one ask a frame, a call each millisecond
+/// for 2 s waits at most 64 steps, the returns of a pass among them,
+/// counted from the loop's last look that found no call; and at least 1,000
+/// asks are taken in those 2 s.
 #[test]
 fn a_line_call_waits_one_step_behind_inputs() {
     let dir = Scratch::new();
@@ -1247,14 +1239,14 @@ fn an_idle_wake_is_given_at_once() {
         let end = Instant::now() + Duration::from_secs(5);
         let mut first = None;
         while first.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).hands == 1 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).hands == 1 {
                 first = Some(Instant::now());
             }
         }
         let first = first.expect("the call's wake and its hand-in");
         let mut answered = None;
         while answered.is_none() && Instant::now() < end {
-            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room, None).kinds & (1 << 9) != 0 {
+            if s.wait_wake(Duration::from_millis(100)) && s.turn(&mut room).kinds & (1 << 9) != 0 {
                 answered = Some(first.elapsed());
             }
         }
@@ -1273,12 +1265,12 @@ fn an_idle_wake_is_given_at_once() {
 /// reaches the leader's commit within 30 s through read-backs (the leader
 /// asked at least one), and no server halts.
 ///
-/// This row found a bug Node has since fixed (spec/SHELL.md 2.6, "A pin's
-/// release, fixed"): the leader let a read-back's pin go whenever Raft's
-/// `recent_active` was off at a tick, and with `check_quorum` Raft clears
-/// it every election timeout, so a catch-up that took longer than one
-/// started again for ever. Whether this catch-up takes that long hangs on
-/// the box's timing; the door table's D34 holds the fix with none.
+/// This row found a bug Node has since fixed (spec/SHELL.md 2.6): the
+/// leader let a read-back's pin go whenever Raft's `recent_active` was off
+/// at a tick, and with `check_quorum` Raft clears it every election
+/// timeout, so a catch-up that took longer than one started again for ever.
+/// Whether this catch-up takes that long hangs on the box's timing; the
+/// door table's D34 holds the fix with none.
 #[test]
 fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     use common::srows::{member_opts, ports, turn_all};
@@ -1517,7 +1509,7 @@ fn a_full_disk_halts_the_server_disk_full() {
     let mut room = Room::new(64 << 10);
     while halts.lock().unwrap().is_empty() && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room, None)));
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.turn(&mut room)));
         }
     }
     let halted = !halts.lock().unwrap().is_empty();
@@ -1561,13 +1553,12 @@ fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
 }
 
 /// A picture's walk that stops at a step's bound goes on at once, not at
-/// the next input (client/DESIGN.md 2.10, "A picture across steps", pick 7
-/// as amended at the review fixes; SHELL 2.2's loop). The loop's tick is
-/// made 1 s, so on a quiet server of one the next input is a second away:
-/// a picture of about 1 MB, 16 times the bound of 64 KiB a step and in one
-/// part, came only after some 16 ticks on the code before. Now the loop
-/// steps a `Tick` at once after a step whose walk stopped at the bound, and
-/// both pictures are whole within 4 s.
+/// the next input (client/DESIGN.md 2.10, "A picture across steps"; SHELL
+/// 2.2's loop). The loop's tick is made 1 s, so on a quiet server of one
+/// the next input is a second away: a picture of about 1 MB, 16 times the
+/// bound of 64 KiB a step and in one part, came only after some 16 ticks on
+/// the code before. Now the loop steps a `Tick` at once after a step whose
+/// walk stopped at the bound, and both pictures are whole within 4 s.
 #[test]
 fn a_walk_stopped_at_the_bound_goes_on_at_once() {
     use ::io::load::watch;

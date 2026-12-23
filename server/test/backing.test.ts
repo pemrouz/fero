@@ -1,10 +1,10 @@
-// J-backing (server/DESIGN.md 5.3; 2.8, as built at S6): the seam to `data` 5's backing on a
-// scripted line. A small row store here answers call 6 and makes each take's kind 7 and kind 8
-// items as SHAPES 10.1, 10.3 and 10.6 draw them, and the rows check what `data` makes of them:
-// each RowBacking call is one call 6 form or call 7, a listened take is one commit over both
-// groups, a lean one is never told, every begin ends in end or abort, and `data`'s keys are text
-// (`data-backing.5`) and its listening reaches call 7 (`data-backing.3`). It also holds that a
-// row read twice is two objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
+// J-backing (server/DESIGN.md 5.3; 2.8): the seam to `data` 5's backing on a scripted line. A
+// small row store here answers call 6 and makes each take's kind 7 and kind 8 items as SHAPES
+// 10.1, 10.3 and 10.6 draw them, and the rows check what `data` makes of them: each RowBacking
+// call is one call 6 form or call 7, a listened take is one commit over both groups, a lean one
+// is never told, every begin ends in end or abort, and `data`'s keys are text (`data-backing.5`)
+// and its listening reaches call 7 (`data-backing.3`). It also holds that a row read twice is two
+// objects (`fold-all.6`) and that a `connect()` makes no call 3 (`hold.1`).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { node, value, type RowNumber, type Teller } from 'data'
@@ -496,7 +496,7 @@ test('the last handle\'s destroy disposes the source, its listen off going befor
   })
 })
 
-test('two takes in one turn are told as one commit (pick 8)', async () => {
+test('two takes in one turn are told as one commit', async () => {
   await withData(({ line, m, rows }) => {
     rows.put('p0', 1)
     rows.put('p3', 1)
@@ -543,7 +543,7 @@ const told = (bytes: Uint8Array): { bytes: Uint8Array, items: Told[] } => ({
   items: readItems(bytes, bytes.length).flatMap((it): Told[] => it.kind === NOTICES ? [{ kind: NOTICES, body: it.notices }] : it.kind === AGAIN ? [{ kind: AGAIN, body: it.rows }] : []),
 })
 
-test('a call after the notices in one take sees data told first (pick 8: the flush at the first item that is not a notice)', async () => {
+test('a call after the notices in one take sees data told first (the flush at the first item that is not a notice)', async () => {
   await withData(({ line, m, rows }) => {
     rows.put('p0', 1)
     rows.put('p3', 1)

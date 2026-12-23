@@ -1,19 +1,19 @@
-// `base`'s scripted frames (server/DESIGN.md 2.1, as built at S4b, "The scripted frames"; 5.1):
-// once a seed, client 1 sends six frames a server must refuse or must take in their legal form,
-// each at a tick drawn from 50 to 299: a byte flipped, another project's HELLO, a long varint, a
-// key named twice, a whole i32 as a float and a NaN in another form. The product client writes
-// none of them, so each goes on a link of its own on the client's endpoint, numbered from 2^31,
-// which the client's own numbers never reach. Each dials a server drawn; at its up it sends its
-// HELLO frame (another project's for that one), then the frame. The ASKs are made by the
-// client's codec, then changed in place. A dial that fails goes again at the next tick, to the
-// next server. What comes back is read as a frame and dropped.
+// `base`'s scripted frames (server/DESIGN.md 2.1, "The scripted frames"; 5.1): once a seed,
+// client 1 sends six frames a server must refuse or must take in their legal form, each at a tick
+// drawn from 50 to 299: a byte flipped, another project's HELLO, a long varint, a key named
+// twice, a whole i32 as a float and a NaN in another form. The product client writes none of
+// them, so each goes on a link of its own on the client's endpoint, numbered from 2^31, which the
+// client's own numbers never reach. Each dials a server drawn; at its up it sends its HELLO frame
+// (another project's for that one), then the frame. The ASKs are made by the client's codec, then
+// changed in place. A dial that fails goes again at the next tick, to the next server. What comes
+// back is read as a frame and dropped.
 //
-// Under `group` one plan more (spec/SHELL.md 2.15, HT3's pick 14), `Reuse`: a client that uses a
-// sub number again on its link, across a resource's two groups and so across two kernel threads. At
-// its tick it dials a server drawn; at its up it sends its HELLO and a `SUB` numbered 1 of
-// `orders`' group 0, state mode, in one frame; 5 to 40 ticks after, a `SUB` numbered 1 of `orders`'
-// group 1; and the link stays open to the seed's end. A link down before the second goes again at
-// the next tick, to the next server.
+// Under `group` one plan more (spec/SHELL.md 2.15), `Reuse`: a client that uses a sub number
+// again on its link, across a resource's two groups and so across two kernel threads. At its tick
+// it dials a server drawn; at its up it sends its HELLO and a `SUB` numbered 1 of `orders`' group
+// 0, state mode, in one frame; 5 to 40 ticks after, a `SUB` numbered 1 of `orders`' group 1; and
+// the link stays open to the seed's end. A link down before the second goes again at the next
+// tick, to the next server.
 import { Writer } from '../client/src/codec/num.ts'
 import { beginFrame, endMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import { putHello } from '../client/src/codec/link.ts'

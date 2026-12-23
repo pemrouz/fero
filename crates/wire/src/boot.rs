@@ -1,6 +1,6 @@
 //! The boot record (SHAPES 6.2, 11.4): the file a new holder of a dir
 //! writes and flushes before it reads the folder it retired
-//! (`dir-lease.16`; spec/SHELL.md 2.4 and 2.5, as built at H2).
+//! (`dir-lease.16`; spec/SHELL.md 2.4 and 2.5).
 //!
 //! SHAPES 6.2's header, file kind 1, then four fields and a checksum over
 //! them: the project (`text`), the retired folder's epoch (`u64`, 0 for

@@ -1,7 +1,7 @@
-//! Repair takes no heap room as it goes (spec/HEAL.md 2.12; step G13's
-//! kernel half). A copy with no bad batch must cost one field read at each
-//! vote asked and each tick, and nothing it runs often may take a heap
-//! call: a look, an ask taken, an answer kept, a flush, an append.
+//! Repair takes no heap room as it goes (spec/HEAL.md 2.12). A copy with
+//! no bad batch must cost one field read at each vote asked and each tick,
+//! and nothing it runs often may take a heap call: a look, an ask taken,
+//! an answer kept, a flush, an append.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

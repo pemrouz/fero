@@ -807,7 +807,7 @@ Consequences:
 
 ## V5-71 — Groups share a fixed number of kernel threads (2026-12-22; the owner's answer on a decision card, after a measured comparison)
 
-Context: V5-67 gave each group its own kernel thread, built as step HT (spec/SHELL.md 2.15) through HT4. A review of the core named a second shape: a fixed number of kernel threads, T, which a process's groups share, each group pinned to one for the life. The owner asked for both to be built and compared. The second was built beside the first on the same code ([spec/SHARED.md](../spec/SHARED.md)), and the two were read side by side on the cloud box by rows and a rule fixed before the first run ([perf/threads/FRAME.md](../perf/threads/FRAME.md), [RESULTS.md](../perf/threads/RESULTS.md); provisional, V5-41). The rule gave no winner: of the rows read, shared won 5 and a thread a group 4, where a lead of 2 was asked. A thread a group could not open SC-10's 2,000 groups in a process in 120 s on any try, since each idle thread's tick costs about 0.33 % of a processor; shared threads read 30 % more writes at 16 busy resources, with a worst p99 of 15 ms against 277 ms. Shared threads lose where one resource is heavy: a light resource's p99 went from 4.5 to 45 ms beside a restore of a million rows, and a thread held still for 2 s stopped 8 resources of 16, against 1.
+Context: V5-67 gave each group its own kernel thread, built as step HT (spec/SHELL.md 2.15) through HT4. A review of the core named a second shape: a fixed number of kernel threads, T, which a process's groups share, each group pinned to one for the life. The owner asked for both to be built and compared. The second was built beside the first on the same code ([spec/SHARED.md](https://github.com/pemrouz/fero/blob/06104b4d/spec/SHARED.md)), and the two were read side by side on the cloud box by rows and a rule fixed before the first run ([perf/threads/FRAME.md](../perf/threads/FRAME.md), [RESULTS.md](../perf/threads/RESULTS.md); provisional, V5-41). The rule gave no winner: of the rows read, shared won 5 and a thread a group 4, where a lead of 2 was asked. A thread a group could not open SC-10's 2,000 groups in a process in 120 s on any try, since each idle thread's tick costs about 0.33 % of a processor; shared threads read 30 % more writes at 16 busy resources, with a worst p99 of 15 ms against 277 ms. Shared threads lose where one resource is heavy: a light resource's p99 went from 4.5 to 45 ms beside a restore of a million rows, and a thread held still for 2 s stopped 8 resources of 16, against 1.
 
 Decision:
 1. **Shared kernel threads are the server's shape.** A server runs T kernel threads that hold groups, T the processors the process may use (at least 2, a dial may set another), and a front thread; a group is pinned to a thread for the life, and a resource's two groups are never on one thread (SHARED.md 2). Everything else of V5-67's design stands: the front thread, the routing table, the hub, the hand-offs (tape kind 23), a tape a thread, the journal thread's chain numbers.
@@ -820,3 +820,34 @@ Consequences:
 - Replaces V5-67 item 1's shape; step HT's remaining sub-steps (the live server and the addon, the recorder's tools, the end) run on shared threads by default. PERF-09 is read again on the laptop after them, as V5-67 asked.
 - HEAL 7.3 item 17 (many groups in one process) closes with this. Shared threads' open points are written in SHARED.md 8 (a light resource beside a heavy restore; one held thread stopping a whole server, which slice 2's watchdog closes) and in RESULTS.md: slots that move, snapshot and repair pieces taking turns, whether a group may ever move between threads, and many projects in one process.
 - No rule, budget, bar or byte shape moves. `bare` runs shared threads when nothing is said; the test world keeps `group` until its kept lines are made again in a step of its own.
+
+## V5-72 — A take hands up one notice a row (2026-12-23; the owner's answer to spec/SURFACE.md 7.3 item 28, the recommended way)
+
+Context: a take hands up one notice for each record applied (SHAPES 10.3 kind 7, 10.6), and while something listens each notice carries the whole row as its record left it. A merge of n keys on a row of n keys so hands up n copies of the row: one merge of 8,192 keys makes a take of 1,744,551,813 bytes on every copy that listens, from a log entry of 401,275 bytes *(counted: spec/SURFACE.md 5.14's readings)*, and past about 12,850 keys of that shape the take passes 4 GiB and the kernel thread panics on every copy that listens (7.2 item 30). `data`'s backed source keeps, for each row of a take, only the row before from its first notice, the bytes of its last and its flags, and reads no notice's version, so the notices inside a take reach no listener. Item 28 offered (a) a notice a record, as built; (b) one notice a row a take, for every row; (c) one notice a run, inside one entry only.
+
+Decision:
+1. **One notice a row a take.** A take hands up one notice for each row its records reached since the last take, in every case and not only a merge's run: the row's version after the last of those records, the flags the row's records leave together, and, while something listens, the row as the take leaves it, beside what `row-store.4` asks of a row's first notice in the window. Every listener of `data` sees the rows and versions it sees today.
+2. **`data`'s contract follows.** "One notice per record applied" becomes one notice per row per take, in `data`'s backing interface and its reference backing, and `data`'s checks run a take told that way.
+3. **The apply folds a run in one pass while something listens too** (5.14 pick 4's second way), since no notice inside the run is kept.
+
+REJECTED: (a), which keeps the take's square in a merge's keys and the crash past 4 GiB; (c), which bounds a merge's take but keeps two forms of notice, one a record outside a run.
+
+Consequences:
+- Closes spec/SURFACE.md 7.3 item 28. One merge's listened take is bounded by its row's bytes, which ends 7.2 item 30's merge case; a take of many big rows stays bounded by nothing until `row-store.8` (slice 2) or a wider item, and item 30 stays open for it.
+- What a take holds moves: SHAPES 10.3 kind 7's count and 10.6, the take's bytes on the tape and in the debugger's line view, the simulator's tables that pin each notice (`take` and `listen`), `world/items.ts`'s reading of kind 7, and the evidence text of `row-store.8`'s ledger record. No rule, budget or bar moves.
+- Built as a step of its own, its frame written on spec/SURFACE.md before its code, its speed read before and after (V5-70 item 3).
+
+## V5-73 — What ships is built with link-time optimisation (2026-12-23; the owner's answer to spec/SURFACE.md 7.3 item 27, the recommended way)
+
+Context: V5-70's line holds a plain write within 5 instructions of its base. Slice 4's ttl step missed it: against the base, `Group::step` reads 171.33 more instructions an ask as built, 23.82 with one codegen unit and 7.51 with link-time optimisation, and a record at one writer 46.03 more, 4.10 more and 9.93 fewer *(counted: spec/SURFACE.md 5.13)*. Most of the as-built gap is how the compiler lays out code the step did not change. Item 27 offered: accept the counts as built; keep cutting by hand; or build with link-time optimisation, which makes builds slower.
+
+Decision:
+1. **What ships is built with fat link-time optimisation**: the addon a package carries. The speed bench (`perf/kernel-vs-best`) reads PK1 and PK2 that way already, beside the build as it was (crates/kernel/DESIGN.md 5.6), and a step's counts against V5-70's line are read that way.
+2. **The ttl step stands at the counts on that build**: 7.51 more an ask on `Group::step`, past the line of 5, and 9.93 fewer a record.
+3. **The line of 5 stays** for every later step, read on that build.
+
+REJECTED: accepting the step at its as-built counts, 171.33 more an ask; more cuts by hand, which the review's five tries showed give little while the layout keeps moving.
+
+Consequences:
+- Closes spec/SURFACE.md 7.3 item 27. Built as a cargo profile of its own, `ship`, the release profile with link-time optimisation; tests and tools keep the release profile as it was (the builder's call: with it, the workspace's test build after a change to the kernel takes 821 s in place of 222 s on the cloud box, and nothing a test checks moves with it; the addon takes 47 s in place of 20 s) *(measured, provisional)*.
+- Gate 9 reads both ways as before. The cloud box's numbers stay provisional (V5-41).

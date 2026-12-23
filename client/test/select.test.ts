@@ -81,7 +81,7 @@ const placeOf = (s: Script, g: number, at: Record<number, number> = {}): { slot:
   return out
 }
 
-// ---- Selections and their SUBs (picks 5 and 6; CL3) ----
+// ---- Selections and their SUBs (CL3) ----
 
 test('a whole resource is one SUB per group, selector 1, state mode, an empty cursor; it is ready only once every group\'s picture is in', async () => {
   const { s, f } = await start()
@@ -158,7 +158,7 @@ test('a SUB goes only where the resource\'s check was answered: on a new link a 
   assert.equal(await settled(h.ready), false)
 })
 
-// ---- Pictures (pick 7) ----
+// ---- Pictures ----
 
 test('a picture: held rows it lacks are removed, rows whose version differs are put, an unchanged row keeps its object (subscribe.11, .12)', async () => {
   const { s, f } = await start()
@@ -2125,7 +2125,7 @@ test('a later connect on a partition whose own SUB stopped, while the whole read
   assert.deepEqual(p.value, { n: 3 }, 'it follows the whole')
 })
 
-// ---- waits(): what holds a live process (SHELL 2.12, "A client started before its servers") ----
+// ---- waits(): what holds a live process (SHELL 2.12) ----
 
 test('waits(): a get() with no answer holds, and lets go once it is answered; a write\'s done parked for a selection holds, and lets go once the selection has its version', async () => {
   {

@@ -1,4 +1,4 @@
-// TEST-02's check, `same-bytes` with `--again` (spec/RECORDER.md 2.9 and 5.1, as built at R4).
+// TEST-02's check, `same-bytes` with `--again` (spec/RECORDER.md 2.9 and 5.1).
 //
 // Check 2, A, B, A in one process: `againOrder` runs each seed twice with another seed between,
 // and `Again` holds each second run to its first, by its line and by its tapes and journals,
