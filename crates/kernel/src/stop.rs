@@ -85,7 +85,8 @@ pub enum Exit {
 /// The answer to a new ask at a stopping server (slice 1's codes).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// `moved`, naming this server.
+    /// `moved`, naming by peer id the server to go to: the hand-over's
+    /// target, or else the group's leader.
     Moved(u64),
     /// `no-leader`.
     NoLeader,
