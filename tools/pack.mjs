@@ -9,7 +9,7 @@
 // file type-stripped file for file by Node's stripTypeScriptTypes (strip mode: types become
 // spaces, nothing else moves, so a stack trace's line and column are the source's), each `.ts`
 // specifier written as `.js`, as data's own build does. `data` is the checkout tools/data.mjs
-// pins (DATA_DIR, or `data` next to this repo; clean and at the pin), built by its own build.mjs,
+// pins (DATA_DIR, or `data` next to this repo; clean and at the pin), a copy built by its own build.mjs,
 // packed by `npm pack` and unpacked into the package's node_modules/data, a bundled dependency,
 // so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node.
 // Gates after the build: every module passes `node --check`, no `.ts` specifier survives,
@@ -208,11 +208,15 @@ for (const name of EXAMPLE_FILES) {
   fs.writeFileSync(path.join(exampleOut, name.replace(/\.ts$/, '.js')), js)
 }
 
-// data's own build, its own pack, unpacked as the bundled copy.
-run(process.execPath, ['build.mjs'], { cwd: dataDir })
-if (git('status', '--porcelain') !== '') fail('data\'s build left changes in its checkout')
+// data's own build and its own pack, unpacked as the bundled copy. They run on a copy of the pin's
+// files: the checkout's dist/ is what the tests that may run beside this one load.
 const scratch = scratchDir('fero-pack-data-')
-const dataTgz = path.join(scratch, run('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: dataDir }).trim().split('\n').pop())
+const dataCopy = path.join(scratch, 'data')
+fs.mkdirSync(dataCopy)
+git('archive', '--output', path.join(scratch, 'data.tar'), 'HEAD')
+run('tar', ['-xf', path.join(scratch, 'data.tar'), '-C', dataCopy])
+run(process.execPath, ['build.mjs'], { cwd: dataCopy })
+const dataTgz = path.join(scratch, run('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: dataCopy }).trim().split('\n').pop())
 const dataOut = path.join(pkgDir, 'node_modules', 'data')
 fs.mkdirSync(dataOut, { recursive: true })
 run('tar', ['-xzf', dataTgz, '-C', dataOut, '--strip-components=1'])

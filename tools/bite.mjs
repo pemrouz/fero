@@ -82,7 +82,11 @@ try {
       const hit = path.join(tmp, `${part}-${id}`)
       for (const t of [...tests].sort((a, b) => names(a) - names(b))) {
         const r = await run(t, id, hit)
-        if (r !== null && fs.existsSync(hit)) return said.set(id, `red: ${r}`)
+        if (r === null) continue
+        if (fs.existsSync(hit)) return said.set(id, `red: ${r}`)
+        // Red with its marker never reached: not the rule's doing, and no reading of it either.
+        bad++
+        return said.set(id, `NO READING: ${r}, its marker not reached`)
       }
       bad++
       said.set(id, fs.existsSync(hit) ? 'GREEN' : 'GREEN: no test reached its marker')
