@@ -40,7 +40,6 @@
     "crates/sim/src/lead_plain.rs": 1750,
     "crates/sim/src/lead_plain_shapes.rs": 1550,
     "crates/wire/tests/edit.rs": 1700,
-    "crates/wire/tests/golden.rs": 1850,
     "perf/laptop/results/2026-12-20/sheet.md": 90,
     "spec/HEAL.md": 375,
     "spec/SHAPES.md": 200,
