@@ -42,11 +42,13 @@ pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
 
 /// SHAPES 11.7's `disk-full`, written out here so a row does not read the
-/// kernel's own constant.
+/// kernel's own constant, and `cross-partition`.
 pub const DISK_FULL: u8 = 71;
+pub const CROSS_PARTITION: u8 = 13;
 
-/// The partition every row is in.
+/// The partition every row is in, but [`It::Elsewhere`]'s, in [`Q`].
 pub const P: &str = "p";
+pub const Q: &str = "q";
 
 /// A deriver reader's stream, whose writes are marked.
 pub const MARKS: u64 = wire::record::MARK_STREAM | (0x2_5d1c_0b77_41aa << 12) | 3;
@@ -110,6 +112,8 @@ pub enum It {
     /// key's one step.
     RoomSet(&'static str, &'static [(&'static str, i32)]),
     RoomRemove(&'static str),
+    /// A whole-row set of an int on the row `[Q, row]`, another partition.
+    Elsewhere(&'static str, i32),
 }
 
 impl It {
@@ -190,6 +194,10 @@ impl It {
             }
             It::RoomRemove(room) => {
                 put_ask_room_write(&mut out, Type::Remove, &[Step::Text(room)], &[], None, None, Guard::None);
+            }
+            It::Elsewhere(r, n) => {
+                let key = [Step::Text(Q), Step::Text(r)];
+                put_ask_write(&mut out, Type::Update, &key, &[], None, Some(&int(n)), Guard::None);
             }
         }
         out
@@ -327,6 +335,12 @@ impl J {
     /// One ask of `it` numbered `number` in its stream, the number before
     /// it 0: the answers at once.
     pub fn ask_as(&mut self, it: &It, number: u64) -> Vec<Said> {
+        self.ask_copy(it, number, 0)
+    }
+
+    /// One ask of `it` as [`J::ask_as`], its copy `copy` (SHAPES 7.5 field
+    /// 9: 0 a first send, above 0 a later copy of the same ask).
+    pub fn ask_copy(&mut self, it: &It, number: u64, copy: u64) -> Vec<Said> {
         let stream = if it.marked() { MARKS } else { 1 };
         let bytes = it.bytes();
         let mut keys = Keys::new();
@@ -334,7 +348,7 @@ impl J {
             It::Bare(slot) => Item::Mark(*slot),
             _ => Item::Write(Reader::new(&bytes).ask_write(&mut keys).expect("a row's write reads strictly")),
         };
-        let parts = AskParts { stream, number, floor: 0, copy: 0, before: 0, count: 1, item };
+        let parts = AskParts { stream, number, floor: 0, copy, before: 0, count: 1, item };
         let ask = kernel::Ask { reply: Reply { link: 1, tag: 4, ask: number, session: 9 }, parts };
         self.step(Input::Asks(&[ask]));
         self.now()

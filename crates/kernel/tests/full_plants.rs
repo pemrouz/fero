@@ -30,8 +30,8 @@
 //! check; `heal.rs` not reading `full_past`, four rows of a full machine
 //! past `evict.after`.
 //!
-//! Two mistakes of the builder's own, each planted in a copy of the code,
-//! the rows run, then taken out:
+//! Four mistakes, each planted in a copy of the code, the rows run, then
+//! taken out:
 //! 1. a batch refused only when its first write is data, so a batch of
 //!    removes with a set after them is taken while short:
 //!    `a_batch_whose_last_write_is_a_set_is_refused`,
@@ -42,12 +42,16 @@
 //!    `a_voter_freed_for_one_ping_starts_its_count_again`,
 //!    `the_table_keeps_when_a_machine_first_said_full`,
 //!    `the_table_tells_full_past_evict_after_once` and
-//!    `a_row_says_full_and_is_gone_past_evict_after`.
+//!    `a_row_says_full_and_is_gone_past_evict_after`;
+//! 3. the door's refusal naming copy 0, not the ask's:
+//!    `a_later_copy_refused_while_short_names_its_copy`;
+//! 4. a whole hand-in's `disk-full` judged before its `cross-partition`:
+//!    `a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short`.
 //!
-//! A first form of the code read full past `evict.after` from the time at
-//! each step of healing, not as the table's fact told at a tick; healing's
-//! own row `a_step_at_rest_stays_at_rest_as_time_passes` (`heals/`) was red
-//! on it, since time alone then moved a step at rest, and
+//! Full past `evict.after` read from the time at each step of healing, not
+//! as the table's fact told at a tick, turns healing's own row
+//! `a_step_at_rest_stays_at_rest_as_time_passes` (`heals/`) red, since time
+//! alone then moves a step at rest;
 //! `a_heal_at_rest_beside_a_full_voter_wakes_at_the_table_s_word` holds the
 //! form built.
 

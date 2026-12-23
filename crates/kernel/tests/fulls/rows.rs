@@ -496,6 +496,34 @@ fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(),
     hold(j.waiting().iter().all(|a| a.3 != DISK_FULL), &format!("a refusal waits: {:?}", j.waiting()))
 }
 
+/// A hand-in taken whole across two partitions is refused
+/// `cross-partition` while short, not `disk-full`: the page refuses it
+/// after its own `cross-partition` and `too-large` (HEAL 2.11).
+fn a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short() -> Result<(), String> {
+    let mut j = ready();
+    let call = j.running("c");
+    j.short(true);
+    let (now, numbers) = j.hand(call, &[(1, It::Set("h", 1)), (2, It::Elsewhere("h", 2))], true);
+    let mut answered = now;
+    answered.extend(j.waiting());
+    same("the refusal", codes(&answered), vec![CROSS_PARTITION])?;
+    same("at its first change", numbers, vec![1])?;
+    same("records", j.records(), 0)
+}
+
+/// A later copy of an ask (SHAPES 7.5 field 9 above 0) sent while short is
+/// refused naming its own copy, which the client reads (client/DESIGN.md
+/// 2.3 pick 17: a not-now refusal of a later copy is `unknown`).
+fn a_later_copy_refused_while_short_names_its_copy() -> Result<(), String> {
+    let mut j = ready();
+    j.short(true);
+    let number = j.next;
+    let now = j.ask_copy(&It::Set("s", 1), number, 2);
+    same("the refusal", now, vec![(1, number, 2, DISK_FULL, None, None)])?;
+    let now = j.ask_copy(&It::Set("s", 1), number, 0);
+    same("a first send's", now, vec![(1, number, 0, DISK_FULL, None, None)])
+}
+
 /// A hand-in taken whole of removes alone is taken while short.
 fn a_whole_hand_in_of_removes_is_taken_while_short() -> Result<(), String> {
     let mut j = ready();
@@ -592,6 +620,11 @@ pub const ROWS: &[(&str, Row)] = &[
         a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting,
     ),
     ("a_whole_hand_in_of_removes_is_taken_while_short", a_whole_hand_in_of_removes_is_taken_while_short),
+    (
+        "a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short",
+        a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short,
+    ),
+    ("a_later_copy_refused_while_short_names_its_copy", a_later_copy_refused_while_short_names_its_copy),
     ("a_call_s_end_is_taken_while_short", a_call_s_end_is_taken_while_short),
     ("an_expiry_is_taken_while_short", an_expiry_is_taken_while_short),
     (
