@@ -442,6 +442,11 @@ impl Home {
                 Applied::Slots
             }
             Body::Version(v) => {
+                // HEAL 2.14: a version below the table's is not taken
+                // (`cluster-version.5`, `version::raised`).
+                if !crate::version::raised(self.version, *v) {
+                    return Applied::Nothing;
+                }
                 self.version = *v;
                 Applied::Version
             }
@@ -764,10 +769,20 @@ impl Own {
                 Applied::Placement
             }
             Body::SettingsTaken(v) => {
+                // HEAL 2.14: a take-up only above the last
+                // (`meta-catalog.5`, `version::taken_up`).
+                if !crate::version::taken_up(self.settings.map_or(0, |(x, _)| x), v) {
+                    return Ok(Applied::Nothing);
+                }
                 self.settings = Some((v, index));
                 Applied::SettingsTaken
             }
             Body::VersionTaken(v) => {
+                // HEAL 2.14: never lowered (`cluster-version.5`,
+                // `version::raised`).
+                if !crate::version::raised(self.version.map_or(0, |(x, _)| x), v) {
+                    return Ok(Applied::Nothing);
+                }
                 self.version = Some((v, index));
                 Applied::VersionTaken
             }

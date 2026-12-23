@@ -37,6 +37,8 @@ use wire::num::{ix, len64};
 
 use crate::home::{Home, Own};
 use crate::members::{Machine, Machines, DRAINING, FULL, RETIRING};
+use crate::stop::{self, sites};
+use crate::version;
 
 /// The index of a change Node has not told the index of yet: in flight
 /// until [`Heal::proposed`] or [`Heal::dropped`].
@@ -77,6 +79,20 @@ pub struct Codes {
     /// When a listing last named each machine, by server number;
     /// [`NEVER`] for one no listing named.
     listed: Vec<u64>,
+    /// What each machine's `HELLO` of the life it runs now said of the
+    /// versions it speaks and the fold versions it runs (HEAL 2.14), by
+    /// server number; forgotten when its link closes.
+    words: Vec<Word>,
+}
+
+/// What one machine said of its versions, from a `HELLO` of its life now.
+#[derive(Clone, Debug, Default)]
+struct Word {
+    /// Whether it said anything since its link last closed.
+    said: bool,
+    lowest: u8,
+    highest: u8,
+    folds: Vec<(u64, u64)>,
 }
 
 /// A machine no directory's listing named.
@@ -128,12 +144,54 @@ impl Codes {
         self.rows.get(ix(n)).is_some_and(|said| said.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
     }
 
+    /// Machine `n`'s `HELLO` of the life it runs now said it speaks
+    /// resource versions `lowest` to `highest` and runs the fold versions
+    /// `folds` (HEAL 2.14): they replace what it said before.
+    pub fn spoke(&mut self, n: u32, lowest: u8, highest: u8, folds: &[(u64, u64)]) {
+        if self.words.get(ix(n)).is_none() {
+            self.words.resize_with(ix(n) + 1, Word::default);
+        }
+        let w = &mut self.words[ix(n)];
+        w.said = true;
+        w.lowest = lowest;
+        w.highest = highest;
+        w.folds.clear();
+        w.folds.extend_from_slice(folds);
+    }
+
+    /// Machine `n`'s link closed: what it said of its versions is
+    /// forgotten, so a copy that is down holds a raise (HEAL 2.14, the
+    /// format model's `now`).
+    pub fn down(&mut self, n: u32) {
+        if let Some(w) = self.words.get_mut(ix(n)) {
+            w.said = false;
+        }
+    }
+
+    /// Whether machine `n` said, since its link last opened, that it
+    /// speaks resource version `v`; version 0 every machine speaks.
+    #[must_use]
+    pub fn speaks(&self, n: u32, v: u8) -> bool {
+        v == 0 || self.words.get(ix(n)).is_some_and(|w| w.said && w.lowest <= v && v <= w.highest)
+    }
+
+    /// Whether machine `n` said, since its link last opened, that it runs
+    /// fold version `pair`.
+    #[must_use]
+    pub fn folds(&self, n: u32, pair: (u64, u64)) -> bool {
+        self.words.get(ix(n)).is_some_and(|w| w.said && w.folds.contains(&pair))
+    }
+
     /// The room its lists hold, in bytes.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.rows) + self.rows.iter().map(cap).sum::<u64>() + cap(&self.listed)
+        cap(&self.rows)
+            + self.rows.iter().map(cap).sum::<u64>()
+            + cap(&self.listed)
+            + cap(&self.words)
+            + self.words.iter().map(|w| cap(&w.folds)).sum::<u64>()
     }
 }
 
@@ -304,6 +362,29 @@ pub struct Heal {
     away: bool,
     /// Whether a transfer was given while `away`, since it was last told.
     handed: bool,
+    /// This server's stop, as its thread was told (HEAL 2.7).
+    stop: Option<stop::Kind>,
+    /// Whether calls at the group still run at this copy.
+    calls: bool,
+    /// A leaver's ask kept.
+    leave: Option<Leave>,
+    /// The yes the last step gave, until Node takes it.
+    yes: Option<(u64, u64)>,
+}
+
+/// A leaver's `LEAVE` ask, kept by its group's leader (HEAL 2.7).
+#[derive(Clone, Copy, Debug)]
+struct Leave {
+    peer: u64,
+    /// When `leave.ms` from its first ask ends.
+    due: u64,
+    /// Whether this ask has its yes.
+    answered: bool,
+    /// Whether another leaver's ask takes its place: its leaver is none of
+    /// the voters and its yes waits.
+    yields: bool,
+    /// The owner's seam, from the dials its first ask came with.
+    by_answer: bool,
 }
 
 impl Heal {
@@ -328,6 +409,10 @@ impl Heal {
             rest: false,
             away: false,
             handed: false,
+            stop: None,
+            calls: false,
+            leave: None,
+            yes: None,
         }
     }
 
@@ -348,6 +433,8 @@ impl Heal {
         self.named = false;
         self.moved = None;
         self.rest = false;
+        self.leave = None;
+        self.yes = None;
     }
 
     /// A follower's accepted answer (an `APPENDED` that took the append):
@@ -463,6 +550,53 @@ impl Heal {
         self.handed
     }
 
+    /// This server stops (HEAL 2.7): `Some` with the stop's kind, from
+    /// the front's form 22; a step that leads hands the group away once
+    /// its calls have ended (`clean-stop.7`). Kept across a gain.
+    pub fn stopping(&mut self, kind: Option<stop::Kind>) {
+        self.stop = kind;
+        self.rest = false;
+    }
+
+    /// Whether calls at the group still run at this copy (HEAL 2.7: a
+    /// stopping leader hands a group away only once they have ended).
+    pub fn calls(&mut self, running: bool) {
+        self.calls = running;
+        self.rest = false;
+    }
+
+    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
+    /// this server's `dials`: `leave.ms` and the owner's seam, one copy a
+    /// thread, which an ask kept takes from its first ask, so no heal
+    /// holds a copy of its own. One ask is kept at a time: another
+    /// leaver's, while one waits unanswered, is passed over, and its
+    /// leaver asks again; but not while the one kept is a non-voter's
+    /// whose yes waits, since only a voter's kept ask can bring a dead
+    /// voter's removal.
+    pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
+        match &mut self.leave {
+            Some(l) if l.peer == peer => l.answered = false,
+            Some(l) if !l.answered && !l.yields => {}
+            _ => {
+                let due = now.saturating_add(dials.leave_ms);
+                self.leave = Some(Leave { peer, due, answered: false, yields: false, by_answer: dials.by_answer });
+            }
+        }
+        self.rest = false;
+    }
+
+    /// The yes a step gave a leaver, taken once: the leaver and the index
+    /// it names, which Node sends as `LEAVE` kind 2.
+    pub fn yes(&mut self) -> Option<(u64, u64)> {
+        self.yes.take()
+    }
+
+    /// The leaver whose ask this leader keeps, if any (health).
+    #[must_use]
+    pub fn leaver(&self) -> Option<u64> {
+        self.leave.map(|l| l.peer)
+    }
+
     /// The step, every item read (HEAL 2.5, "The order of a step"): at
     /// most one change, its placement in `fx`.
     pub fn step(&mut self, f: &Facts<'_>, fx: &mut Fx) -> Option<Out> {
@@ -489,6 +623,12 @@ impl Heal {
         }
         let mut wait = self.busy.is_some();
         if !wait {
+            // HEAL 2.7: a leaving only voter promotes a learner before
+            // anything else, so that it can hand the group over.
+            if let Some(out) = self.promote_first(f) {
+                self.busy = Some(PENDING);
+                return Some(out);
+            }
             if let Some(out) = self.change(f, fx, &mut wait) {
                 if out.logged() {
                     self.busy = Some(PENDING);
@@ -498,7 +638,13 @@ impl Heal {
                 }
                 return Some(out);
             }
-            if self.ask.is_some() || self.hint != 0 || self.away {
+            if self.leave.is_some() {
+                if let Some(out) = self.leave_step(f, &mut wait) {
+                    self.busy = Some(PENDING);
+                    return Some(out);
+                }
+            }
+            if self.ask.is_some() || self.hint != 0 || self.away || self.stop.is_some() {
                 if let Some(out) = self.transfer(f, &mut wait) {
                     return Some(out);
                 }
@@ -794,6 +940,11 @@ impl Heal {
             if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
                 continue;
             }
+            // `cluster-version.3` (`version::joins`): never a machine that
+            // has not said it speaks the group's version.
+            if !version::joins(f.codes, n, f.home, f.own) {
+                continue;
+            }
             // `healing-self.16`: only a machine the leader's own link
             // reached within `evict.after`. Off, any.
             if rule!("healing-self.16", self.reached(f, n, m), off = true) {
@@ -888,13 +1039,15 @@ impl Heal {
         let preferred = f.home.preferred(f.own.group());
         let out = match self.asked_for(f, preferred, wait) {
             Some(out) => Some(out),
-            // A kept hint whose record has never gone holds the hand-away
-            // until it goes, after item 8's update: once the home table
-            // names the machine, its own hand-back brings the group to it
-            // from whoever leads, so the hint outlives this leadership.
-            None if self.away && !(self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)) => {
-                self.hand_away(f, preferred, wait)
-            }
+            // A kept hint whose record has never gone holds a stopping
+            // leader's hand-over and the hand-away until it goes, after
+            // item 8's update: once the home table names the machine, its
+            // own hand-back brings the group to it from whoever leads, so
+            // the hint outlives this leadership.
+            None if (self.stop.is_some() || self.away) && self.hint_first(f) => None,
+            // A stopping leader's hand-over (HEAL 2.7), the watchdog's pick.
+            None if self.stop.is_some() => self.hand_over(f, preferred, wait),
+            None if self.away => self.hand_away(f, preferred, wait),
             None => None,
         };
         if out.is_some() && self.away {
@@ -912,7 +1065,19 @@ impl Heal {
     /// [`Heal::target`] for each seat, the seats one a peer, with no
     /// search of the seats again.
     fn hand_away(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
-        let to = if voter(f, preferred) && self.target(f, preferred) {
+        let Some(to) = self.away_target(f, preferred) else {
+            *wait = true;
+            return None;
+        };
+        self.moved = Some(f.now);
+        Some(Out::Transfer { to, hand_back: false })
+    }
+
+    /// The hand-away's target: the preferred member if it is a voter and a
+    /// target, else the target voter with the highest match, the lower
+    /// peer id first among equals.
+    fn away_target(&self, f: &Facts<'_>, preferred: u64) -> Option<u64> {
+        if voter(f, preferred) && self.target(f, preferred) {
             Some(preferred)
         } else {
             let mut best: Option<(u64, u64)> = None;
@@ -924,13 +1089,150 @@ impl Heal {
                 }
             }
             best.map(|(_, p)| p)
-        };
-        let Some(to) = to else {
+        }
+    }
+
+    /// A stopping leader's hand-over (HEAL 2.7, `clean-stop.7`): once the
+    /// group's calls at this copy have ended, to the hand-away's target.
+    /// With none, it waits only while another voter could become one: one
+    /// that is not gone and says neither draining, retiring nor full; else
+    /// it hands nothing over and does not wait.
+    fn hand_over(&mut self, f: &Facts<'_>, preferred: u64, wait: &mut bool) -> Option<Out> {
+        if !sites::hands_over(self.stop, self.calls) {
             *wait = true;
             return None;
-        };
-        self.moved = Some(f.now);
-        Some(Out::Transfer { to, hand_back: false })
+        }
+        if let Some(to) = self.away_target(f, preferred) {
+            self.moved = Some(f.now);
+            return Some(Out::Transfer { to, hand_back: false });
+        }
+        if f.voters.iter().any(|&v| !self.barred_row(f, v) && !self.gone(f, v)) {
+            *wait = true;
+        }
+        None
+    }
+
+    /// `clean-stop.4`: a leaving only voter promotes a caught-up learner
+    /// that answers now and is not retiring, before any other change.
+    fn promote_first(&self, f: &Facts<'_>) -> Option<Out> {
+        if !sites::promotes_first(self.stop, len64(f.voters)) {
+            return None;
+        }
+        f.learners.iter().copied().find(|&x| !self.retiring(f, x) && self.ready(f, x)).map(Out::Promote)
+    }
+
+    /// The leader's side of a leave (HEAL 2.7), after items 1 to 7: the
+    /// kept ask dropped once its leaver is not heard saying retiring, a
+    /// retiring leaver removed from two voters, a dead voter removed for a
+    /// leave that waits past `leave.ms`, or the yes, kept for Node.
+    fn leave_step(&mut self, f: &Facts<'_>, wait: &mut bool) -> Option<Out> {
+        let ask = self.leave?;
+        let me = f.machines.get(0).map_or(0, |m| m.peer);
+        let (lv, v) = (ask.peer, f.voters);
+        // The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver
+        // not heard saying retiring, as a new life that came back says
+        // nothing, has no leave running here, so its ask is dropped and
+        // nothing is removed or given for it. It asks again, if it still
+        // leaves, once its pings say so. This server's own row never says
+        // it here, so an ask of its own is dropped too.
+        if !self.retiring(f, lv) {
+            self.leave = None;
+            return None;
+        }
+        let n = len64(v);
+        let leaver_votes = voter(f, lv);
+        if leaver_votes && sites::removes_from_two(n) {
+            return Some(Out::Remove(lv));
+        }
+        if ask.answered {
+            return None;
+        }
+        // A non-voter's ask whose yes waits gives way to the next ask: it
+        // never needs a dead voter removed, and a voter's may.
+        if let Some(l) = &mut self.leave {
+            l.yields = !leaver_votes;
+        }
+        // The voters but the leaver that answer now, this server counted;
+        // and of those, the ones that do not say retiring, since a voter
+        // that leaves too is no voter left for the yes.
+        let (mut answering, mut staying) = (0u64, 0u64);
+        for &x in v.iter().filter(|&&x| x != lv) {
+            if x == me {
+                answering += 1;
+                staying += 1;
+            } else if self.answers(f, x) {
+                answering += 1;
+                if !self.retiring(f, x) {
+                    staying += 1;
+                }
+            }
+        }
+        if answering * 2 <= n {
+            // `clean-stop.5`, the clean-stop model's `deadask`: only while
+            // the ask waits unanswered, from `leave.ms` after it first came,
+            // and while the leaver answers, so that it and this server are
+            // a majority of the voters left.
+            let due = f.now >= ask.due;
+            if leaver_votes && self.answers(f, lv) && sites::removes_dead(due) {
+                if let Some(&d) = v.iter().find(|&&x| x != lv && x != me && !self.answers(f, x)) {
+                    return Some(Out::Remove(d));
+                }
+            }
+            *wait = true;
+            return None;
+        }
+        if staying * 2 <= n {
+            *wait = true;
+            return None;
+        }
+        if leaver_votes {
+            let allowed = f.home.settings().map_or(&[][..], |s| s.hashes.as_slice());
+            if self.can_replace(f, lv, allowed) {
+                *wait = true;
+                return None;
+            }
+            if !sites::stays() {
+                return Some(Out::Remove(lv));
+            }
+        }
+        // `clean-stop.2`: every voter left holds the commit index; the yes
+        // names the least index they hold. The owner's seam reads "every
+        // voter left" over those that answer now (HEAL 7.3 item 14).
+        let mut all = true;
+        let mut least = u64::MAX;
+        for &x in v.iter().filter(|&&x| x != lv && x != me) {
+            if ask.by_answer && !self.answers(f, x) {
+                continue;
+            }
+            match self.seats.iter().find(|s| s.peer == x) {
+                Some(s) if s.matched >= f.commit => least = least.min(s.matched),
+                _ => all = false,
+            }
+        }
+        if !sites::holds(all) {
+            *wait = true;
+            return None;
+        }
+        let index = if least == u64::MAX { f.commit } else { least };
+        self.yes = Some((lv, index));
+        if let Some(l) = &mut self.leave {
+            l.answered = true;
+        }
+        None
+    }
+
+    /// Whether a spare can take leaver `lv`'s place (`clean-stop.1`): a
+    /// placed machine outside the voters that is not leaving and can be
+    /// reached, answering now as a learner or its link up (the clean-stop
+    /// model's `Heals` reads `Ans(l, s)`), or a pick.
+    fn can_replace(&self, f: &Facts<'_>, lv: u64, allowed: &[u8]) -> bool {
+        let p = f.own.placement();
+        p.iter().any(|&x| {
+            x != lv
+                && !voter(f, x)
+                && row(f, x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
+                && !self.leaving(f, x, allowed)
+        }) || self.pick(f, p, allowed).is_some()
     }
 
     /// A lead hint's transfer, once the home table names its machine, else
@@ -999,6 +1301,12 @@ impl Heal {
         }
         self.hint_at = Some(f.now);
         Some(Out::Hint(self.hint))
+    }
+
+    /// Whether a kept lead hint's record has never gone and is to go, so
+    /// a hand-over or a hand-away waits for it.
+    fn hint_first(&self, f: &Facts<'_>) -> bool {
+        self.hint != 0 && self.hint_at.is_none() && self.hint_goes(f)
     }
 
     /// Whether a lead hint's record is still to go to the home group, its
@@ -1080,6 +1388,9 @@ impl Heal {
                 continue;
             }
             if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
+                continue;
+            }
+            if !version::joins(f.codes, n, f.home, f.own) {
                 continue;
             }
             best = Some((key, m.peer));
