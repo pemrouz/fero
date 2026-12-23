@@ -3,9 +3,9 @@
 //! `fulls/`: the levels and the refusals (`rows.rs`), the full follower on
 //! healing's worlds (`follow.rs`), the short leader's hand-away
 //! (`away.rs`) and two drawn checks (`props.rs`). `journal.15` is marked
-//! seven times: for the space's level, which writes are data, a call's
-//! take once low, a short leader's hand-away, a ping that says full, and
-//! full past `evict.after`; off, all are, so no level is ever entered.
+//! six times: for the space's level, which writes are data, a call's take
+//! once low, a short leader's hand-away, a ping that says full, and full
+//! past `evict.after`; off, all six are, so no level is ever entered.
 //!
 //! Node does not call `full.rs` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
@@ -14,15 +14,22 @@
 //! Plants made by hand, each in a temporary edit, and the rows they
 //! turned red:
 //! - short at the threshold in place of the threshold plus the small
-//!   room: `space_below_the_small_room_is_short` and the rows of the
-//!   short line;
-//! - a call refused at short too: `a_call_is_taken_while_short`;
-//! - a call never refused: `a_call_is_refused_once_low`;
+//!   room: `space_below_the_small_room_is_short`, every row of the short
+//!   line, `a_sessions_group_is_set_low_alone` and the drawn refusal;
+//! - a call refused at short too: `a_call_is_taken_while_short`,
+//!   `a_call_refused_once_low_is_taken_again_once_freed`, the drawn
+//!   refusal;
+//! - a call never refused: `a_call_is_refused_once_low` and the two other
+//!   call rows of low, the drawn refusal;
 //! - `#sessions` given short while short: `a_sessions_group_is_set_low_alone`;
-//! - a hand-away to a voter whose pings say full:
-//!   `a_short_leader_never_hands_to_a_voter_whose_pings_say_full`;
+//! - a short leader's hand-away to a voter whose pings say full:
+//!   `a_short_leader_never_hands_to_a_voter_whose_pings_say_full`,
+//!   `a_short_leader_with_no_target_leads_on_and_waits`, the drawn
+//!   healing check;
 //! - a short leader's hand-away counted in the watchdog's `handed`:
-//!   `a_short_leader_s_hand_away_is_not_the_watchdog_s`.
+//!   `a_short_leader_s_hand_away_is_not_the_watchdog_s`;
+//! - a short leader's hand-away before a stopping leader's hand-over:
+//!   `a_stopping_short_leader_hands_over_once_its_calls_end`.
 
 extern crate alloc;
 
@@ -82,7 +89,6 @@ const PLANTS: &[(&str, &str)] = &[
 ];
 
 #[test]
-#[ignore = "the levels' rows, red until their code comes"]
 fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/full.rs"),

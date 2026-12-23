@@ -596,7 +596,7 @@ pub(crate) fn said<'a>(ask: u64, code: u8) -> Said<'a> {
         code,
         version: None,
         skipped: false,
-        retry_after: None,
+        retry_after: crate::full::retry_after(code),
         moved_to: None,
         current: None,
         reason: None,

@@ -3,31 +3,39 @@
 //!
 //! - [`Space`]: one a kernel thread. The free space `io` last posted with
 //!   a durable mark, less the rows handed `io` since that no post holds;
-//!   the reserve's size and the snapshot room; and whether space is short:
-//!   free space below the reserve plus the snapshot room, until it is past
-//!   them by [`BAND`]. None posted is never short, so slice 1, which posts
-//!   none, never is.
-//! - Each group's flag, set by [`Group::short`] from its thread's
-//!   [`Space`]: while it is set, a data write is refused [`DISK_FULL`] at
-//!   once at the door (`judge.rs`), and a hand-in taken whole beside its
-//!   `too-large` (`hand.rs`). [`data`] says which writes count.
+//!   the reserve's size and the snapshot room; and its [`Level`]: low
+//!   below the threshold, the reserve plus the snapshot room; short below
+//!   the threshold plus [`SMALL`]; each until free space is past its line
+//!   by [`BAND`]. None posted has room, so slice 1, which posts none, is
+//!   never short.
+//! - Each group's level, one byte of its open batch, set by
+//!   [`Group::short`] from its thread's [`Space`]: short or low, a data
+//!   write is refused [`DISK_FULL`] at once at the door (`judge.rs`), and
+//!   a hand-in taken whole beside its `too-large` (`hand.rs`); [`data`]
+//!   says which writes count. Once low a call's take is refused too
+//!   (`calls.rs`, [`call_refused`]). A group of `#sessions` takes its
+//!   level from [`Level::sessions`]: low alone, never short.
+//! - A short leader: [`hands_away`], read by `Heal::short`, so a step
+//!   that leads hands the group to a voter with room.
 //! - A full follower: [`says`], whether a machine's pings say its disk is
 //!   full, so it does not answer now, and [`gone`], whether they have said
 //!   so for longer than `evict.after`, so healing treats it as gone. Each
 //!   is read in `heal.rs`, so every marker sits here.
+//! - [`retry_after`]: the wait `disk-full`'s answer names, which Node
+//!   writes where an answer becomes a message (`route.rs`).
 //!
 //! It is pure state: free space and the time come in as numbers, so a life
-//! replays from its inputs. Node does not call it yet (HEAL 2.11, "What
-//! Node, `io` and `wire` do").
+//! replays from its inputs. Node does not call `Space` yet (HEAL 2.11,
+//! "What Node, `io` and `wire` do").
 
 use rule::rule;
 use wire::ask::Write;
 use wire::change::Type;
 use wire::hand::Writes;
 
-use crate::effect::{Effects, Verdict};
+use crate::effect::{Answer, Effects, Verdict};
 use crate::group::Group;
-use crate::input::Ask;
+use crate::input::{Ask, CallAsk};
 use crate::judge::{answer, judged};
 use crate::members::{Machine, FULL};
 
@@ -35,14 +43,15 @@ use crate::members::{Machine, FULL};
 /// with no record.
 pub const DISK_FULL: u8 = 71;
 
-/// How far past the threshold free space must come before short goes
-/// (HEAL 2.11): one batch's cap (`links.4`), the most one seal hands `io`,
-/// so free space that moves by less does not flip short.
+/// How far past its line free space must come before a level goes (HEAL
+/// 2.11): one batch's cap (`links.4`), the most one seal hands `io`, so
+/// free space that moves by less does not flip the level.
 pub const BAND: u64 = 1 << 20;
 
-/// The small room kept above the threshold for the small writes short lets
-/// through, calls' takes and the writes of `#sessions` (HEAL 2.11): short
-/// comes below the threshold plus it, low below the threshold.
+/// The small room kept above the threshold, of a thread's share of the
+/// disk, for the small writes short lets through: calls' takes and the
+/// writes of `#sessions` (HEAL 2.11). Short comes below the threshold plus
+/// it, low below the threshold.
 pub const SMALL: u64 = 1 << 20;
 
 /// The wait `disk-full`'s answer names, in milliseconds (SHAPES 7.5 field
@@ -61,18 +70,28 @@ pub enum Level {
 }
 
 impl Level {
-    /// The level Node sets a group of `#sessions` to.
+    /// The level Node gives a group of `#sessions` at its thread's level
+    /// (HEAL 2.11): low alone, room else, so renews, registers and the
+    /// lapse writer's removes go on while data is refused, until low.
     #[must_use]
     pub const fn sessions(self) -> Level {
-        self
+        match self {
+            Level::Low => Level::Low,
+            Level::Room | Level::Short => Level::Room,
+        }
     }
 }
 
-/// The retry-after Node writes in an answer of `code` (SHAPES 7.5 field 6).
+/// The retry-after Node writes in an answer of `code` (SHAPES 7.5 field 6;
+/// `route.rs`): [`AGAIN_MS`] for `disk-full`; none for every other code,
+/// so field 6 holds 0 where it is carried, as for `retry`.
 #[must_use]
 pub const fn retry_after(code: u8) -> Option<u64> {
-    let _ = code;
-    None
+    if code == DISK_FULL {
+        Some(AGAIN_MS)
+    } else {
+        None
+    }
 }
 
 /// A kernel thread's view of its disk's free space (HEAL 2.11).
@@ -83,20 +102,20 @@ pub struct Space {
     pending: u64,
     reserve: u64,
     room: u64,
-    short: bool,
+    level: Level,
 }
 
 impl Space {
-    /// Nothing posted: not short.
+    /// Nothing posted: room.
     #[must_use]
     pub const fn new() -> Space {
-        Space { free: None, pending: 0, reserve: 0, room: 0, short: false }
+        Space { free: None, pending: 0, reserve: 0, room: 0, level: Level::Room }
     }
 
     /// The free space `io` read for a durable mark, in bytes, and the
     /// bytes of this thread's rows it wrote since its last read, all before
-    /// this one. Gives whether short changed, so Node sets its groups'
-    /// flags then.
+    /// this one. Gives whether the level changed, so Node sets its groups'
+    /// levels then.
     pub fn post(&mut self, free: u64, written: u64) -> bool {
         self.free = Some(free);
         self.pending = self.pending.saturating_sub(written);
@@ -104,77 +123,89 @@ impl Space {
     }
 
     /// A row of `bytes` handed `io` to write: it counts against the free
-    /// space at once, until a post holds it. Gives whether short changed.
+    /// space at once, until a post holds it. Gives whether the level
+    /// changed.
     pub fn spent(&mut self, bytes: u64) -> bool {
         self.pending = self.pending.saturating_add(bytes);
         self.reckon()
     }
 
     /// The reserve's size, in bytes (`journal.13`; `io`'s segment
-    /// maker). Gives whether short changed.
+    /// maker). Gives whether the level changed.
     pub fn reserve(&mut self, bytes: u64) -> bool {
         self.reserve = bytes;
         self.reckon()
     }
 
     /// The room one snapshot takes on the disk, in bytes (Node's reckoning).
-    /// Gives whether short changed.
+    /// Gives whether the level changed.
     pub fn room(&mut self, bytes: u64) -> bool {
         self.room = bytes;
         self.reckon()
     }
 
-    /// Its level.
+    /// Its level: room, short (data refused) or low (calls' takes refused
+    /// too).
     #[must_use]
     pub const fn level(&self) -> Level {
-        if self.short {
-            Level::Low
-        } else {
-            Level::Room
-        }
+        self.level
     }
 
-    /// The free space short is judged on: the last posted, less the rows
+    /// The free space the level is judged on: the last posted, less the rows
     /// handed since that it does not hold; none before the first post.
     #[must_use]
     pub fn free(&self) -> Option<u64> {
         self.free.map(|free| free.saturating_sub(self.pending))
     }
 
-    /// The reserve plus the snapshot room: free space below it is short.
+    /// The reserve plus the snapshot room: free space below it is low.
     #[must_use]
     pub const fn threshold(&self) -> u64 {
         self.reserve.saturating_add(self.room)
     }
 
-    /// Short again from what is posted and handed: it comes below the
-    /// threshold, exactly at it not short, and goes at the threshold plus
-    /// [`BAND`] (`journal.15`). Gives whether it changed.
+    /// The level again from what is posted and handed (`journal.15`): low
+    /// comes below the threshold, short below the threshold plus [`SMALL`],
+    /// exactly at a line not under it, and each goes once free space is at
+    /// its line plus [`BAND`]. So a thread is short before it is low, and
+    /// low goes before short. Off, it is always room. Gives whether it
+    /// changed.
     fn reckon(&mut self) -> bool {
-        let line = if self.short { self.threshold().saturating_add(BAND) } else { self.threshold() };
-        let short = rule!("journal.15", self.free().is_some_and(|free| free < line), off = false);
-        let changed = short != self.short;
-        self.short = short;
+        let past = |on: bool, line: u64| if on { line.saturating_add(BAND) } else { line };
+        let low = past(self.level == Level::Low, self.threshold());
+        let short = past(self.level != Level::Room, self.threshold().saturating_add(SMALL));
+        let level = rule!(
+            "journal.15",
+            match self.free() {
+                Some(free) if free < low => Level::Low,
+                Some(free) if free < short => Level::Short,
+                _ => Level::Room,
+            },
+            off = Level::Room
+        );
+        let changed = level != self.level;
+        self.level = level;
         changed
     }
 }
 
 impl Group {
-    /// Its thread's [`Space`]'s level: Node calls it at each change, for
-    /// every group of the thread.
+    /// Its thread's [`Space`]'s level, or for a group of `#sessions` the
+    /// level [`Level::sessions`] gives: Node calls it at each change, for
+    /// every group of the thread, and for each group it makes.
     pub fn short(&mut self, level: Level) {
-        self.open.short = level != Level::Room;
+        self.open.level = level;
     }
 }
 
-/// Whether write `w` is data: refused while short. Every change but a
-/// remove is.
+/// Whether write `w` is data: refused while short or low. Every change but
+/// a remove is.
 #[must_use]
 pub fn data(w: &Write<'_>) -> bool {
     rule!("journal.15", w.change.ty() != Type::Remove, off = false)
 }
 
-/// The door, while short (`judge.rs`): `ask`, whose first write is `w`,
+/// The door, while short or low (`judge.rs`): `ask`, whose first write is `w`,
 /// refused [`DISK_FULL`] at once if any of its writes is data, its answer
 /// pushed. Gives whether it was refused.
 #[cold]
@@ -195,6 +226,29 @@ pub(crate) fn refused(ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> bool {
 /// its changes is.
 pub(crate) fn whole(mut writes: Writes<'_>) -> bool {
     writes.any(|w| data(&w.write))
+}
+
+/// A call's take once low (`calls.rs`, after the cap's check and before
+/// the stream check): refused [`DISK_FULL`] at once, as a data write is at
+/// the door, with no record and its stream's mark not moved. Off, a call
+/// is taken at any level. Gives whether it was refused.
+#[cold]
+pub(crate) fn call_refused(call: &CallAsk<'_>, fx: &mut Effects) -> bool {
+    if !rule!("journal.15", true, off = false) {
+        return false;
+    }
+    let (reply, copy) = (call.reply, call.copy);
+    let refusal = Answer { reply, copy, code: DISK_FULL, version: None, current: None, skipped: false, server: None };
+    fx.answers.push(refusal);
+    judged(fx, Verdict::Refused(DISK_FULL), None, 0);
+    true
+}
+
+/// Whether a leader whose thread is short or low hands its groups away
+/// (HEAL 2.11; `Heal::short`): `short`, as Node tells it. Off, never.
+#[must_use]
+pub(crate) fn hands_away(short: bool) -> bool {
+    rule!("journal.15", short, off = false)
 }
 
 /// Whether machine `m`'s pings say its disk is full, so it does not answer
