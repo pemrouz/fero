@@ -17,8 +17,7 @@
 //! definite answer (API 7, "Answers").
 //!
 //! A **writer** is a session's own code, or one handler run whose asks go
-//! through the server's session. Under C1 a session sends no later ask to a
-//! partition while its own earlier call to that partition is unanswered.
+//! through the server's session.
 //!
 //! A **client** is a process on an endpoint of its own, with one session for
 //! its whole life. A **server session** is one server life's session: server
@@ -29,8 +28,8 @@
 //! deadlines; for a server session the deadline counts from its first copy
 //! sent over the network, since before that it had none.
 
-use crate::lead::{slot_of, stream_slot, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, TIMEOUT, UNKNOWN};
-use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, ClientRule, Config, Guard, Key};
+use crate::lead::{slot_of, stream_slot, DONE, GAP, GROUPS, MOVED, NO_LEADER, RETRY, SERVERS, UNKNOWN};
+use crate::lead::{Answer, Ask, AskBody, Call, CallId, CallMix, Change, ChangeKind, Config, Guard, Key};
 use crate::lead::{Method, Plant, Val, Version, Writer};
 use crate::num::{ix, len32, len64};
 use crate::rng::{mix, Rng};
@@ -164,7 +163,6 @@ pub struct Session {
     call_min: u32,
     call_span: u32,
     salt: u64,
-    rule: ClientRule,
     plant: Plant,
     /// Asks that took their last answer since the world last looked.
     pub finals: Vec<Final>,
@@ -192,16 +190,14 @@ impl Session {
             call_min: cfg.call_timeout_min,
             call_span: cfg.call_timeout_span,
             salt: mix(seed ^ id),
-            rule: ClientRule::C0,
             plant: Plant::None,
             finals: Vec::new(),
             made: Made::default(),
         }
     }
 
-    /// The stream option's client rule, and the planted mistake.
-    pub fn rules(&mut self, rule: ClientRule, plant: Plant) {
-        self.rule = rule;
+    /// The planted mistake.
+    pub fn plant(&mut self, plant: Plant) {
         self.plant = plant;
     }
 
@@ -274,31 +270,6 @@ impl Session {
         self.known.get(key).copied()
     }
 
-    /// Whether ask `i`, not yet sent, waits behind an earlier call.
-    fn held(&self, i: u32) -> bool {
-        // @rule new:client.wait: under C1 a writer sends no later ask to a
-        // partition while its own earlier call to that partition is
-        // unanswered. (Planted mistake s08: no wait.)
-        if self.rule != ClientRule::C1 || self.plant == Plant::S08 {
-            return false;
-        }
-        let a = &self.asks[ix(i)];
-        let Some(part) = a.partition() else { return false };
-        for j in self.open.iter().take_while(|j| **j < i) {
-            let b = &self.asks[ix(*j)];
-            if !b.body.is_call() || b.partition() != Some(part) {
-                continue;
-            }
-            // Planted mistake s09's exemption: an ask made inside the
-            // waiting call's own handler passes.
-            if self.plant == Plant::S09 && a.inside == Some((self.id, u64::from(*j))) {
-                continue;
-            }
-            return true;
-        }
-        false
-    }
-
     /// Ask `i`'s timeout: how long its writer waits for a definite answer,
     /// drawn once per ask, by the seed. The model's call timeout stands for
     /// it, for writes and calls alike (API 7's `timeout`): a write's own
@@ -339,21 +310,7 @@ impl Session {
             // no copy moves it.
             let over = self.deadline(i, led).is_some_and(|d| now >= d);
             let go = match status {
-                // An ask not yet sent whose deadline has come fails
-                // `timeout`: it never left the client and has no number
-                // (API 7, "Credit"; `error-shape.3`, outcome refused;
-                // models/call-stream, world `part`). Under C1 that is an ask
-                // still waiting behind its writer's call. Its deadline is
-                // the call timeout, for writes and calls alike: a write's
-                // resend dial is far shorter than a call takes, and under it
-                // most asks behind a call would fail before the call is
-                // answered. A server's own session has no deadline while it
-                // waits (decision E5).
-                Status::New if over => {
-                    self.done(i, TIMEOUT, None, false, false, now);
-                    false
-                }
-                Status::New => !self.held(i),
+                Status::New => true,
                 // A call with no definite answer by its deadline is told
                 // `unknown` and not sent again (`error-shape.3`, outcome
                 // unknown: a copy left the client), whether its copy is out
@@ -390,7 +347,7 @@ impl Session {
         let root = a.root();
         if number == 0 && !root {
             // @rule stream-numbers.1: numbers rise in the order made, taken
-            // at the first send (under C1, in the order first sent).
+            // at the first send.
             let n = self.last.entry(sslot).or_insert(0);
             *n += 1;
             number = *n;
@@ -1088,90 +1045,9 @@ mod tests {
     }
 
     #[test]
-    fn under_c1_a_held_calls_deadline_still_counts_from_when_it_was_made() {
-        // Decision E15: under C1 a call that waited behind its writer's
-        // earlier call keeps the deadline it had when it was made; its first
-        // copy does not start a new one.
-        let cfg = Config::BASE;
-        let mut s = Session::new(9, 4, &cfg, 1);
-        s.rules(ClientRule::C1, Plant::None);
-        s.make(call(0, "a"), 0);
-        s.make(call(0, "a"), 0);
-        assert_eq!(s.due(0).len(), 1, "the second call waits");
-        s.on_answer(&answer(&s, 0, 0, DONE), 30);
-        let out = s.due(30);
-        assert_eq!(out.iter().map(|(_, a)| a.link_ask).collect::<Vec<_>>(), [1], "then it goes");
-        let mut t = 31;
-        while matches!(s.asks[1].status, Status::Sent { .. }) && t < 300 {
-            assert!(s.due(t).is_empty(), "a call is never sent again on its own");
-            t += 1;
-        }
-        let a = &s.asks[1];
-        assert!(matches!(a.status, Status::Done { code: UNKNOWN, .. }), "{a:?}");
-        assert!(a.done_at < cfg.call_timeout_min + cfg.call_timeout_span, "ended at tick {}", a.done_at);
-    }
-
-    #[test]
-    fn under_c1_an_ask_waits_behind_its_writers_call_to_its_partition_only() {
-        let mut s = Session::new(9, 4, &Config::BASE, 1);
-        s.rules(ClientRule::C1, Plant::None);
-        s.make(call(0, "a"), 0);
-        s.make(write(0, "a"), 0);
-        s.make(write(0, "c"), 0);
-        let out = s.due(0);
-        // "a" and "c" share slot 0: the write to "c" goes, and takes its
-        // number at its first send.
-        assert_eq!(out.iter().map(|(_, a)| (a.number, a.before)).collect::<Vec<_>>(), [(1, 0), (2, 1)]);
-        assert_eq!(s.made.behind_same, 1);
-        assert_eq!(s.made.behind_slot, 1);
-        s.on_answer(&answer(&s, 0, 0, DONE), 3);
-        let out = s.due(3);
-        assert_eq!(out.iter().map(|(_, a)| (a.number, a.before)).collect::<Vec<_>>(), [(3, 2)]);
-        // With planted mistake s08 the write would not have waited.
-        let mut t = Session::new(9, 4, &Config::BASE, 1);
-        t.rules(ClientRule::C1, Plant::S08);
-        t.make(call(0, "a"), 0);
-        t.make(write(0, "a"), 0);
-        assert_eq!(t.due(0).len(), 2);
-    }
-
-    #[test]
-    fn under_c1_a_write_behind_a_call_waits_as_long_as_a_call_may() {
-        let cfg = Config::BASE;
-        assert!(cfg.timeout_min + cfg.timeout_span < cfg.call_timeout_min, "the resend dial is the shorter");
-        let mut s = Session::new(9, 4, &cfg, 1);
-        s.rules(ClientRule::C1, Plant::None);
-        s.make(call(0, "a"), 0);
-        assert_eq!(s.due(0).len(), 1, "the call goes");
-        // The write is made after a write's resend dial, so its own
-        // deadline, counted from then, comes after the call's (decision
-        // E15).
-        let dial = cfg.timeout_min + cfg.timeout_span;
-        s.make(write(0, "a"), dial);
-        assert!(s.due(dial).is_empty(), "the write waits");
-        // Past a write's resend dial the write still waits: it fails
-        // `timeout` only at the deadline a call has.
-        let t = 2 * dial;
-        assert!(s.due(t).is_empty());
-        assert!(matches!(s.asks[1].status, Status::New), "still waiting at tick {t}");
-        // The call is told `unknown` at its timeout, which ends the wait.
-        let mut t = t + 1;
-        let out = loop {
-            let out = s.due(t);
-            if !out.is_empty() || t > 1000 {
-                break out;
-            }
-            t += 1;
-        };
-        assert!(matches!(s.asks[0].status, Status::Done { code: UNKNOWN, .. }));
-        assert_eq!(s.asks[0].done_at, t, "at the tick the call ends");
-        assert_eq!(out.iter().map(|(_, a)| a.link_ask).collect::<Vec<_>>(), [1], "then the write goes");
-    }
-
-    #[test]
     fn a_rechain_one_too_far_back_is_planted_mistake_s02() {
         let mut s = Session::new(9, 4, &Config::BASE, 1);
-        s.rules(ClientRule::C0, Plant::S02);
+        s.plant(Plant::S02);
         s.make(write(0, "a"), 0);
         s.make(call(0, "c"), 0);
         let _ = s.due(0);

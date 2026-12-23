@@ -9,15 +9,14 @@
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
 //! - the leader-path world of the model study `models/leader-path`: [`lead`]
-//!   (the world, the trait a copy's path plugs into), [`lead_path`] (the
-//!   model's path), [`lead_plain`] (the plain model, which shares no code
-//!   with the path), [`lead_plain_shapes`] (the plain model's own codec for
+//!   (the world, the trait a copy's path plugs into), [`lead_plain`] (the
+//!   plain model, which shares no code with the path), [`lead_plain_shapes`] (the plain model's own codec for
 //!   SHAPES's bytes, which shares no code with `wire`), [`lead_monitor`]
 //!   (the monitors), [`lead_client`] (clients, and each server's own
 //!   session), [`lead_script`] (the scripted scenarios). Three servers, two
 //!   groups and three clients on the fake network.
-//! - the kernel's side: [`lead_kernel`] (the kernel's path, which runs the
-//!   `kernel` crate in the world in place of the model's path) and
+//! - the kernel's side: [`lead_kernel`] (the path a copy runs: the `kernel`
+//!   crate, driven through its door) and
 //!   [`kernel_events`] (the kernel's event tables, which drive it alone).
 //! - the full-stack world (server/DESIGN.md 2.1): [`full`] (the world: each
 //!   server's Node with its groups and `flow`, the network of links that
@@ -56,7 +55,6 @@ pub mod lead;
 pub mod lead_client;
 pub mod lead_kernel;
 pub mod lead_monitor;
-pub mod lead_path;
 pub mod lead_plain;
 pub mod lead_plain_shapes;
 pub mod lead_script;

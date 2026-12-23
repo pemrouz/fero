@@ -5,8 +5,7 @@
 //! the plain model's. Each view gives its items in the kernel's own order:
 //! the monitors compare them as sets, so neither the kernel nor the
 //! simulator's adapter sorts them. The simulator's trace hashes the rows
-//! in this order, so its hash differs from the model's path for the same
-//! rows; no gate compares the two.
+//! in this order, so a change of it moves every seed's line.
 //!
 //! A new group has no rows, and its tables and log end hold only each
 //! slot's sequence and writer time, all 0.

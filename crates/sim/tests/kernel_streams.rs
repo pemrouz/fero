@@ -19,8 +19,8 @@
 //! a run's stream each seen, so it cannot pass on a world that makes none.
 
 use sim::exec::Exec;
-use sim::lead::{is_run_stream, run_lead_seed, Config, LeadWorld, GROUPS, SERVERS};
-use sim::lead_kernel::{KernelPath, BUILT};
+use sim::lead::{is_run_stream, run_lead_seed, Config, LeadWorld, StreamOption, GROUPS, SERVERS};
+use sim::lead_kernel::KernelPath;
 use sim::lead_plain_shapes::{read_batch, Body, Outcome};
 
 /// The bit of a stream's id that marks a deriver reader's stream (SHAPES
@@ -35,7 +35,7 @@ fn every_stream_in_a_log_with_calls_keeps_bit_63_clear() {
     let cfg = Config::named("calls").expect("one of the page's configurations");
     let (mut records, mut takes, mut own, mut runs) = (0u64, 0u64, 0u64, 0u64);
     for seed in 1..=20 {
-        let mut exec = Exec::new(LeadWorld::<KernelPath>::new(cfg, BUILT));
+        let mut exec = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
         run_lead_seed(&mut exec, seed);
         let w = exec.world();
         for server in 0..SERVERS {

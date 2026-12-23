@@ -9,12 +9,12 @@
 //! It imports nothing. A monitor that fails panics and the call traps;
 //! `panic_ptr()` and `panic_len()` then give the message, as UTF-8.
 //!
-//! The leader-path world on the kernel's path, so the native and the WASM
-//! builds can be compared with the kernel inside:
+//! The leader-path world, so the native and the WASM builds can be compared
+//! with the kernel inside:
 //! - `lead_seed(config, seed_lo, seed_hi) -> events`: runs one seed of the
-//!   writes-only reading of `kag-c0` on the kernel's path, at the page's
-//!   heal, in configuration `config`, an index into `sim::lead::Config::ALL`
-//!   (0 `base` to 7 `listen`). One world a configuration is kept and reset
+//!   writes-only reading of `kag-c0`, at the page's heal, in configuration
+//!   `config`, an index into `sim::lead::Config::ALL` (0 `base` to 7
+//!   `listen`). One world a configuration is kept and reset
 //!   for each seed, as `sim-run lead-sweep` keeps one. A monitor that fails
 //!   panics and the call traps; the panic exports above give the message.
 //!   After a trap the instance is spent: make a new one.
@@ -38,8 +38,8 @@ mod replay;
 mod sent;
 
 use sim::exec::{Exec, Outcome};
-use sim::lead::{run_lead_seed, Config, LeadWorld};
-use sim::lead_kernel::{KernelPath, BUILT};
+use sim::lead::{run_lead_seed, Config, LeadWorld, StreamOption};
+use sim::lead_kernel::KernelPath;
 use std::cell::{Cell, RefCell};
 
 fn halves(v: u64) -> (u32, u32) {
@@ -55,8 +55,8 @@ thread_local! {
     /// The message of the last panic.
     static PANIC: RefCell<String> = const { RefCell::new(String::new()) };
     static HOOKED: Cell<bool> = const { Cell::new(false) };
-    /// The leader-path world on the kernel's path, and the index of the
-    /// configuration it was made for.
+    /// The leader-path world, and the index of the configuration it was
+    /// made for.
     static LEAD: RefCell<Option<(u32, Exec<LeadWorld<KernelPath>>)>> = const { RefCell::new(None) };
     /// The last leader-path seed: its outcome and the calm ticks its heal
     /// took.
@@ -91,9 +91,8 @@ fn hook_panics() {
 // clash. The names here start with `panic_` or `lead_`, and no other symbol of
 // the module does. Each function takes and returns plain numbers only.
 
-/// Runs one writes-only seed of `kag-c0` on the kernel's path, in the
-/// configuration at index `config` of `Config::ALL`. Returns the number of
-/// events.
+/// Runs one writes-only seed of `kag-c0`, in the configuration at index
+/// `config` of `Config::ALL`. Returns the number of events.
 // SAFETY: the name `lead_seed` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -101,7 +100,7 @@ pub extern "C" fn lead_seed(config: u32, seed_lo: u32, seed_hi: u32) -> u32 {
     hook_panics();
     let o = LEAD.with_borrow_mut(|lead| {
         if lead.as_ref().is_none_or(|(c, _)| *c != config) {
-            *lead = Some((config, Exec::new(LeadWorld::<KernelPath>::new(lead_config(config), BUILT))));
+            *lead = Some((config, Exec::new(LeadWorld::<KernelPath>::new(lead_config(config), StreamOption::Pick))));
         }
         let (_, exec) = lead.as_mut().expect("made above");
         let o = run_lead_seed(exec, whole(seed_lo, seed_hi));

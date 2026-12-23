@@ -41,7 +41,6 @@
     "crates/sim/src/kernel_events.rs": 3600,
     "crates/sim/src/lead.rs": 5150,
     "crates/sim/src/lead_kernel.rs": 1750,
-    "crates/sim/src/lead_path.rs": 2650,
     "crates/sim/src/lead_plain.rs": 2100,
     "crates/sim/src/lead_plain_shapes.rs": 1550,
     "crates/sim/src/lead_script.rs": 1550,

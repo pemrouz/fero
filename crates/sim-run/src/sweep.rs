@@ -1,8 +1,7 @@
 //! `lead` and `lead-sweep`: seeds of the leader-path model, one line each, and
 //! what a sweep's shard sums at its end.
 //!
-//! On the kernel's path with calls `lead-sweep` prints, for each
-//! configuration, a line `repeats <config> asks <N> seeds <K> first <S>
+//! With calls `lead-sweep` prints, for each configuration, a line `repeats <config> asks <N> seeds <K> first <S>
 //! taken <M> taken-seeds <J> taken-first <T>`: the call asks a leader's
 //! copy judged a repeat, the seeds with one, and the first such seed; then
 //! the same three of the second count, those of them that are copies of a
@@ -13,46 +12,24 @@
 //! second count is above 0: the stage-D reading's point 3 as the owner's
 //! answer wrote it again (models/leader-path, the frame's (m) and (p);
 //! V5-52). The first count is printed and judges nothing. `lead` prints both
-//! counts of its seeds on its error stream. The cover reads 31 minima
-//! there: the page's 33 less the free list's two.
+//! counts of its seeds on its error stream.
 
-use crate::args::{
-    config_healed, flag, heal_dial, on_path, option, panic_text, path_dial, quiet_hook, reading, writes_only_dial, Core,
-};
+use crate::args::{config_healed, flag, heal_dial, option, panic_text, quiet_hook, reading, writes_only_dial};
 use crate::usage;
 use sim::exec::Exec;
-use sim::lead::{
-    cover_value, run_lead_seed, Config, Counters, LeadWorld, Path, PathTally, Plant, Plantable, StreamOption, MINIMA,
-};
+use sim::lead::{cover_value, run_lead_seed, Config, Counters, LeadWorld, PathTally, Plant, StreamOption, MINIMA};
 use sim::lead_kernel::KernelPath;
 use sim::lead_monitor::Seen;
-use sim::lead_path::ModelPath;
 use sim::rng::mix;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
 
-/// `lead <config> <start> <count> --option <O> [--path P]`: runs the
-/// seeds on the path named; a red seed stops the run.
+/// `lead <config> <start> <count> --option <O>`: runs the seeds; a red seed
+/// stops the run.
 pub(crate) fn lead(args: &[String]) -> ExitCode {
-    match path_dial(args, "lead") {
-        Some(Core::Model) => lead_on::<ModelPath>(args, Core::Model),
-        Some(Core::Kernel) => lead_on::<KernelPath>(args, Core::Kernel),
-        None => ExitCode::from(2),
-    }
-}
-
-/// `lead` on the path `P`.
-fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else { return usage() };
-    let Some(oname) = flag(args, "--option") else {
-        eprintln!("sim-run lead: --option is required; there is no default option");
-        return ExitCode::from(2);
-    };
-    let Some(opt) = StreamOption::parse(oname).filter(|o| o.built()) else {
-        eprintln!("sim-run lead: no stream option {oname} is built");
-        return ExitCode::from(2);
-    };
+    let Some((oname, opt)) = option(args, "lead") else { return ExitCode::from(2) };
     let Some(heal) = heal_dial(args, "lead") else { return ExitCode::from(2) };
     let Some(wo) = writes_only_dial(args, "lead", opt) else { return ExitCode::from(2) };
     let Some(cfg) = config_healed(name, heal, wo) else {
@@ -72,7 +49,7 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     // A monitor's panic is reported on one line below, not by the hook.
     quiet_hook();
     let new = || {
-        let mut w = LeadWorld::<P>::new(cfg, opt);
+        let mut w = LeadWorld::<KernelPath>::new(cfg, opt);
         w.set_plant(plant);
         Exec::new(w)
     };
@@ -127,19 +104,13 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         sum.relayed_calls_ok
     );
     // The kernel's record reads these counts (the stage-D reading's point
-    // 3, and the frame's (m)). The model's path prints no such line, so
-    // its lines do not move.
-    if core == Core::Kernel {
-        eprintln!(
-            "call asks judged a repeat: {}, of them copies of a call a leader took: {}",
-            repeats.asks, taken.asks
-        );
-    }
-    let (wo, on) = (reading(wo), on_path(core));
+    // 3, and the frame's (m)).
+    eprintln!("call asks judged a repeat: {}, of them copies of a call a leader took: {}", repeats.asks, taken.asks);
+    let wo = reading(wo);
     if heal == Config::BASE.heal_ticks {
-        println!("ok lead {name} {oname}: {count} seeds{wo}{on}");
+        println!("ok lead {name} {oname}: {count} seeds{wo}");
     } else {
-        println!("ok lead {name} {oname}: {count} seeds, heal {heal}{wo}{on}");
+        println!("ok lead {name} {oname}: {count} seeds, heal {heal}{wo}");
     }
     ExitCode::SUCCESS
 }
@@ -188,21 +159,11 @@ fn seen_rows(s: &Seen) -> [(&'static str, u64); 15] {
 /// stops its configuration; the others still run. After each
 /// configuration: its counts, as lines `lead-cover` sums, and with
 /// `--writes-only` a `world <config> writes-only` line, so the two
-/// readings' files are never summed as one. With `--path kernel` the seeds
-/// run on the kernel's path, and a `path <config> kernel` line says so.
+/// readings' files are never summed as one.
 pub(crate) fn lead_sweep(args: &[String]) -> ExitCode {
-    match path_dial(args, "lead-sweep") {
-        Some(Core::Model) => sweep_on::<ModelPath>(args, Core::Model),
-        Some(Core::Kernel) => sweep_on::<KernelPath>(args, Core::Kernel),
-        None => ExitCode::from(2),
-    }
-}
-
-/// `lead-sweep` on the path `P`.
-fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-sweep") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
-    if control != (opt == StreamOption::CONTROL) {
+    if control != (opt == StreamOption::Control) {
         eprintln!("sim-run lead-sweep: --control goes with the control option ka-c0, and only with it");
         return ExitCode::from(2);
     }
@@ -228,7 +189,7 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
             eprintln!("sim-run lead-sweep: no configuration {name} is built");
             return ExitCode::from(2);
         };
-        let new = || Exec::new(LeadWorld::<P>::new(cfg, opt));
+        let new = || Exec::new(LeadWorld::<KernelPath>::new(cfg, opt));
         let mut exec = new();
         let (mut sum, mut tally, mut seen) = (Counters::default(), PathTally::default(), Seen::default());
         let (mut order, mut first_def, mut first_unk) = ((0u64, 0u64, 0u64), None, None);
@@ -292,35 +253,25 @@ fn sweep_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
         if wo {
             println!("world {name} writes-only");
         }
-        if core == Core::Kernel {
-            println!("path {name} kernel");
-        }
-        if repeats_read(core, wo) {
+        // A writes-only world makes no call, so it counts none.
+        if !wo {
             println!("{}", repeats_line(name, &repeats, &taken));
         }
-        let (wor, on) = (reading(wo), on_path(core));
+        let wor = reading(wo);
         if stopped {
-            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{wor}{on}");
+            println!("FAIL lead {name} {oname}: stopped by a red seed after {ran} seeds{wor}");
         } else {
-            println!("ok lead {name} {oname}: {ran} seeds{wor}{on}");
+            println!("ok lead {name} {oname}: {ran} seeds{wor}");
         }
     }
-    let (wo, on) = (reading(wo), on_path(core));
+    let wo = reading(wo);
     if red == 0 {
-        println!("ok lead sweep {oname}: {total} seeds, 0 red{wo}{on}");
+        println!("ok lead sweep {oname}: {total} seeds, 0 red{wo}");
         ExitCode::SUCCESS
     } else {
-        println!("FAIL lead sweep {oname}: {total} seeds, {red} red{wo}{on}");
+        println!("FAIL lead sweep {oname}: {total} seeds, {red} red{wo}");
         ExitCode::from(1)
     }
-}
-
-/// Whether a run reads the count of call asks judged a repeat: on the
-/// kernel's path, with calls (models/leader-path, the stage-D reading's
-/// point 3). The model's path prints no line of it, so its files' lines do
-/// not move, and a writes-only world makes no call.
-pub(crate) fn repeats_read(core: Core, writes_only: bool) -> bool {
-    core == Core::Kernel && !writes_only
 }
 
 /// A count over a configuration's seeds: what was counted, the seeds
@@ -357,7 +308,7 @@ impl Counted {
 /// frame's (m)): the call asks judged a repeat, and of them the copies of
 /// a call a leader took. `lead` and `lead-sweep` both read a seed here,
 /// and nowhere else.
-fn count_seed<P: Path + Plantable>(w: &LeadWorld<P>, seed: u64, repeats: &mut Counted, taken: &mut Counted) {
+fn count_seed(w: &LeadWorld<KernelPath>, seed: u64, repeats: &mut Counted, taken: &mut Counted) {
     repeats.add(w.call_repeats, seed);
     taken.add(w.call_repeats_taken(), seed);
 }
@@ -386,21 +337,17 @@ pub(crate) fn repeats_line(name: &str, repeats: &Counted, taken: &Counted) -> St
 mod tests {
     use super::*;
     use crate::testing::{args, code};
-    use sim::lead_kernel::BUILT as KERNEL_BUILT;
 
     #[test]
     fn a_seeds_two_counts_are_read_from_its_world_each_by_itself() {
         // No seed of the record sends a copy of a call a leader took, so
-        // no run of the kernel's path shows the second count above 0, and
+        // no run shows the second count above 0, and
         // a runner that wrote 0 for it passed every test. The page's plant
         // s17 makes such copies: a relay that answers `retry`, so the
         // client sends a call a leader took again. Under the pick the copy
-        // is judged a repeat, and on these seeds no monitor is red. The
-        // kernel's path refuses that plant by name, so the seeds here run
-        // on the model's path; the counts are the world's, the same code on
-        // both paths.
+        // is judged a repeat, and on these seeds no monitor is red.
         let cfg = config_healed("lag", Config::BASE.heal_ticks, false).unwrap();
-        let mut w = LeadWorld::<ModelPath>::new(cfg, KERNEL_BUILT);
+        let mut w = LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick);
         w.set_plant(Plant::S17);
         let mut exec = Exec::new(w);
         let (mut repeats, mut taken) = (Counted::default(), Counted::default());
@@ -429,15 +376,12 @@ mod tests {
     }
 
     #[test]
-    fn a_seed_on_the_kernels_path_runs_whole() {
-        // Every input a writes-only seed gives is built, so such a seed
-        // runs whole on the kernel's path. The kernel takes a call a
-        // hand-in, and it refuses an ask behind a live call `retry`, as the
-        // plain model does under `kag-c0`: a seed that draws calls runs
-        // whole too. (tests/kernel.rs reads the lines they print.)
-        let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
+    fn a_seed_runs_whole() {
+        // Writes-only and with calls. (tests/kernel.rs reads the lines they
+        // print.)
+        let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
-        let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);
+        let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
     }
 }

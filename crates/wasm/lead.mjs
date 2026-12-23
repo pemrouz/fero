@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Prints the seed lines of the leader-path world's writes-only reading of
-// kag-c0 on the kernel's path, run in the WASM build: one line a seed,
+// kag-c0, run in the WASM build: one line a seed,
 // `<config> <seed> <events> <hash> <heal>`, the same lines
-// `sim-run lead-sweep --option kag-c0 --path kernel --writes-only` prints,
-// so the two can be compared byte for byte (compare.sh).
+// `sim-run lead-sweep --option kag-c0 --writes-only` prints, so the two can
+// be compared byte for byte (compare.sh).
 //
 //   node crates/wasm/lead.mjs <the .wasm> <from> <count> <i/n> [configs]
 //

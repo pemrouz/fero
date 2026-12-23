@@ -1,10 +1,10 @@
 //! `lead-cover`: reads `lead-sweep`'s shard files back, sums them and holds them
 //! to the page's minima, monitors, seeds and repeats.
 
-use crate::args::{flag, on_path, option, path_dial, reading, writes_only_dial, Core};
+use crate::args::{flag, option, reading, writes_only_dial};
 use crate::scripts::run_scenario;
-use crate::sweep::{repeats_read, Counted, REPEATS_WORDS};
-use sim::lead::{Config, Plant, StreamOption, MINIMA, MINIMA_FREE_LIST, MINIMA_WRITES_ONLY};
+use crate::sweep::{Counted, REPEATS_WORDS};
+use sim::lead::{Config, Plant, StreamOption, MINIMA, MINIMA_WRITES_ONLY};
 use std::collections::BTreeMap;
 use std::process::ExitCode;
 
@@ -25,12 +25,10 @@ struct Swept {
     dials: std::collections::BTreeSet<u64>,
     over: u64,
     digest: u64,
-    /// The shards that ran the configuration (its `digest` lines), of them
-    /// those that ran it writes-only (its `world` lines), and those that
-    /// ran it on the kernel's path (its `path` lines).
+    /// The shards that ran the configuration (its `digest` lines), and of
+    /// them those that ran it writes-only (its `world` lines).
     shards: u64,
     writes_only: u64,
-    kernel: u64,
     /// The call asks judged a repeat, of them the copies of a call a
     /// leader took, and the shards that gave both counts (its `repeats`
     /// lines).
@@ -95,12 +93,6 @@ fn read_shard(text: &str, by: &mut BTreeMap<String, Swept>) {
             Some("world") if w.len() == 3 && at(2, "writes-only") => {
                 if let Some(c) = config(1) {
                     by.entry(c.into()).or_default().writes_only += 1;
-                }
-            }
-            // `path <config> kernel`: the shard ran it on the kernel's path.
-            Some("path") if w.len() == 3 && at(2, "kernel") => {
-                if let Some(c) = config(1) {
-                    by.entry(c.into()).or_default().kernel += 1;
                 }
             }
             // `repeats <config> asks <N> seeds <K> first <S or none> taken
@@ -198,22 +190,6 @@ fn world_gaps(by: &BTreeMap<String, Swept>, writes_only: bool) -> Vec<String> {
         .collect()
 }
 
-/// What is wrong with the path the shards ran, one phrase each: on the
-/// kernel's path, a configuration with a shard run on the model's; on the
-/// model's, one with a shard run on the kernel's. So the two paths' files
-/// are never summed as one.
-fn path_gaps(by: &BTreeMap<String, Swept>, core: Core) -> Vec<String> {
-    by.iter()
-        .filter_map(|(n, s)| {
-            let (other, how) = match core {
-                Core::Kernel => (s.shards.saturating_sub(s.kernel), "on the model's path"),
-                Core::Model => (s.kernel, "on the kernel's path"),
-            };
-            (other > 0).then(|| format!("{n} has {other} of its {} shards run {how}", s.shards))
-        })
-        .collect()
-}
-
 /// The option a shard file ran, as its own last line names it: `lead-sweep`
 /// ends each shard `ok lead sweep <O>: ...` or `FAIL lead sweep <O>: ...`.
 /// None when the file's last line is no such line: a red seed's line has
@@ -279,20 +255,16 @@ fn seed_gaps(by: &BTreeMap<String, Swept>, names: &[&str], count: u64) -> Vec<St
 /// row says it should, and, for the control, that its `order` count after a
 /// definite answer in `calls` is above 0. With `--writes-only`: every
 /// shard ran writes-only, and the minima and monitors are that reading's.
-/// On either path: every shard file ends with `lead-sweep`'s last line for
+/// Every shard file ends with `lead-sweep`'s last line for
 /// this option, and for an option under test no configuration has an
 /// `order` count after a definite answer above 0.
-/// With `--path kernel`: every shard ran on the kernel's path, and the
-/// scripted minimum is read from its script run on the kernel's path.
-/// There, with calls, it also sums the shards' counts of call asks judged
-/// a repeat, and of those that are copies of a call a leader took: each
-/// must be 0, with both counts from every shard (`--sweep-only` too). And
-/// it reads 31 minima: the page's less the free list's two.
+/// With calls it also sums the shards' counts of call asks judged a repeat,
+/// and of those that are copies of a call a leader took: the second must be
+/// 0, with both counts from every shard (`--sweep-only` too).
 pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
     let Some((oname, opt)) = option(args, "lead-cover") else { return ExitCode::from(2) };
-    let Some(core) = path_dial(args, "lead-cover") else { return ExitCode::from(2) };
     let control = args.iter().any(|a| a == "--control");
-    if control != (opt == StreamOption::CONTROL) {
+    if control != (opt == StreamOption::Control) {
         eprintln!("sim-run lead-cover: --control goes with the control option ka-c0, and only with it");
         return ExitCode::from(2);
     }
@@ -308,7 +280,7 @@ pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
     for a in args.iter().skip(1) {
         if skip {
             skip = false;
-        } else if a == "--option" || a == "--configs" || a == "--count" || a == "--path" {
+        } else if a == "--option" || a == "--configs" || a == "--count" {
             skip = true;
         } else if !a.starts_with("--") {
             files.push(a.clone());
@@ -326,10 +298,9 @@ pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
     }
     let mut gaps = seed_gaps(&by, &names, count);
     gaps.extend(world_gaps(&by, wo));
-    gaps.extend(path_gaps(&by, core));
     gaps.extend(others);
     gaps.extend(order_gaps(&by, &oname, control));
-    let (wor, on) = (reading(wo), on_path(core));
+    let wor = reading(wo);
     let (mut seeds, mut red) = (0, 0);
     for (name, s) in &by {
         seeds += s.seeds;
@@ -353,7 +324,7 @@ pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
             w(s.first_def),
             w(s.first_unk)
         );
-        if repeats_read(core, wo) {
+        if !wo {
             let first = |c: &Counted| c.first.map_or_else(|| "none".to_string(), |s| format!("seed {s}"));
             println!(
                 "repeats {name} {oname}: call asks judged a repeat {}, in {} of {} seeds; the first such seed: {}; \
@@ -381,30 +352,24 @@ pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
     }
     let whole = red == 0 && gaps.is_empty();
     if whole {
-        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}{wor}{on}");
+        println!("ok lead sweep {oname}: {seeds} seeds, 0 red{dial}{wor}");
     } else {
-        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}{on}");
+        println!("FAIL lead sweep {oname}: {seeds} seeds, {red} red{dial}{wor}");
     }
     // No copy of a call a leader took judged a repeat (the stage-D reading's
     // point 3 as written again, V5-52; the frame's (m) and (p)), with both
     // counts read where the shards count them. The first count judges
     // nothing.
-    let whole = whole && (!repeats_read(core, wo) || repeats_good(&by, &oname, seeds));
+    let whole = whole && (wo || repeats_good(&by, &oname, seeds));
     if sweep_only {
         return if whole { ExitCode::SUCCESS } else { ExitCode::from(1) };
     }
-    // The coverage minima. The kernel's path builds no free list before
-    // slice 3, so with calls it does not read the free list's two.
-    let no_free_list = core == Core::Kernel && !wo;
+    // The coverage minima.
     let (mut met, mut all) = (0, 0);
-    for m in MINIMA.iter().filter(|m| {
-        !(control && m.under_test)
-            && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))
-            && !(no_free_list && MINIMA_FREE_LIST.contains(&m.id))
-    }) {
+    for m in MINIMA.iter().filter(|m| !(control && m.under_test) && (!wo || MINIMA_WRITES_ONLY.contains(&m.id))) {
         all += 1;
         let (value, note) = if m.config == "transfer-drop" {
-            match run_scenario(core, "transfer-drop", Plant::None, opt) {
+            match run_scenario("transfer-drop", Plant::None, opt) {
                 Ok(Ok(what)) => (what.split_whitespace().next().and_then(|n| n.parse::<u64>().ok()), String::new()),
                 Ok(Err(e)) => (None, format!(" ({e})")),
                 Err(msg) => (None, format!(" ({msg})")),
@@ -449,15 +414,15 @@ pub(crate) fn lead_cover(args: &[String]) -> ExitCode {
         }
     }
     if idle.is_empty() {
-        println!("ok lead monitors {oname}: every monitor compared in every configuration its row names{wor}{on}");
+        println!("ok lead monitors {oname}: every monitor compared in every configuration its row names{wor}");
     } else {
         println!("FAIL lead monitors {oname}: compared nothing: {}", idle.join(", "));
     }
     if met == all && idle.is_empty() && whole {
-        println!("ok lead cover {oname}: {met} of {all} minima met{wor}{on}");
+        println!("ok lead cover {oname}: {met} of {all} minima met{wor}");
         ExitCode::SUCCESS
     } else {
-        println!("FAILED lead cover {oname}: {met} of {all} minima met{wor}{on}");
+        println!("FAILED lead cover {oname}: {met} of {all} minima met{wor}");
         ExitCode::from(1)
     }
 }
@@ -485,15 +450,12 @@ fn repeats_good(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
     let mut good = true;
     for (name, s) in by.iter().filter(|(_, s)| s.repeat_shards != s.shards) {
         good = false;
-        println!(
-            "FAIL lead repeats {oname}: {name} has a count from {} of its {} shards, kernel path",
-            s.repeat_shards, s.shards
-        );
+        println!("FAIL lead repeats {oname}: {name} has a count from {} of its {} shards", s.repeat_shards, s.shards);
     }
     if taken.asks > 0 {
         good = false;
         println!(
-            "FAIL lead repeats-taken {oname}: {} copies of a call a leader took judged a repeat in {} of {seeds} seeds, kernel path; the first of each configuration: {}",
+            "FAIL lead repeats-taken {oname}: {} copies of a call a leader took judged a repeat in {} of {seeds} seeds; the first of each configuration: {}",
             taken.asks,
             taken.seeds,
             firsts(&|s| s.taken.first)
@@ -502,7 +464,7 @@ fn repeats_good(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
     if asks.asks > 0 {
         let word = if good { "ok" } else { "FAIL" };
         println!(
-            "{word} lead repeats {oname}: {} call asks judged a repeat in {} of {seeds} seeds, {} of them copies of a call a leader took, kernel path; the first of each configuration: {}",
+            "{word} lead repeats {oname}: {} call asks judged a repeat in {} of {seeds} seeds, {} of them copies of a call a leader took; the first of each configuration: {}",
             asks.asks,
             asks.seeds,
             taken.asks,
@@ -510,7 +472,7 @@ fn repeats_good(by: &BTreeMap<String, Swept>, oname: &str, seeds: u64) -> bool {
         );
     } else if good {
         println!(
-            "ok lead repeats {oname}: 0 call asks judged a repeat in {seeds} seeds, 0 of them copies of a call a leader took, kernel path"
+            "ok lead repeats {oname}: 0 call asks judged a repeat in {seeds} seeds, 0 of them copies of a call a leader took"
         );
     }
     good
@@ -521,29 +483,29 @@ mod tests {
     use super::*;
     use crate::sweep::repeats_line;
 
-    /// The lines that end two of `lead-sweep`'s shard files of kbg-c0 in a
+    /// The lines that end two of `lead-sweep`'s shard files of ka-c0 in a
     /// run where `calls` went red: a red seed, the configuration it
     /// stopped, and the shard's last line. A reader that took the word after
     /// the option on a `FAIL lead sweep` line as a configuration made two
     /// configurations named 3502 and 3507 of the shards' last lines.
     const SHARD_ENDS: [&str; 2] = [
         "calls 3 47091 11cf9bf08795a08f 0\n\
-         FAIL lead sweep kbg-c0 calls seed 5: monitor: finish: not settled after 200 calm ticks: client 5 ask 578 has no last answer\n\
+         FAIL lead sweep ka-c0 calls seed 5: monitor: finish: not settled after 200 calm ticks: client 5 ask 578 has no last answer\n\
          cover calls calls 1267\n\
          heal calls 186 200 0\n\
          digest calls 2 cdee2a6ea52cee2b\n\
-         FAIL lead calls kbg-c0: stopped by a red seed after 2 seeds\n\
+         FAIL lead calls ka-c0: stopped by a red seed after 2 seeds\n\
          digest listen 500 8667f8668beaf668\n\
-         ok lead listen kbg-c0: 500 seeds\n\
-         FAIL lead sweep kbg-c0: 3502 seeds, 1 red\n",
+         ok lead listen ka-c0: 500 seeds\n\
+         FAIL lead sweep ka-c0: 3502 seeds, 1 red\n",
         "calls 14 33952 dfd055e19e195462 0\n\
-         FAIL lead sweep kbg-c0 calls seed 16: monitor: finish: not settled after 200 calm ticks: client 5 ask 558 has no last answer\n\
+         FAIL lead sweep ka-c0 calls seed 16: monitor: finish: not settled after 200 calm ticks: client 5 ask 558 has no last answer\n\
          heal calls 150 200 0\n\
          digest calls 7 eb204530f479cf44\n\
-         FAIL lead calls kbg-c0: stopped by a red seed after 7 seeds\n\
+         FAIL lead calls ka-c0: stopped by a red seed after 7 seeds\n\
          digest listen 500 713b4cb75115460c\n\
-         ok lead listen kbg-c0: 500 seeds\n\
-         FAIL lead sweep kbg-c0: 3507 seeds, 1 red\n",
+         ok lead listen ka-c0: 500 seeds\n\
+         FAIL lead sweep ka-c0: 3507 seeds, 1 red\n",
     ];
 
     #[test]
@@ -563,7 +525,7 @@ mod tests {
         // A word in a configuration's place that is not one of the page's
         // is never read as one, on any line.
         read_shard(
-            "FAIL lead sweep kbg-c0 3502 seed 9: x\nFAIL lead 3507 kbg-c0: stopped\ncover 3502 calls 7\nheal 3502 1 200 0\n",
+            "FAIL lead sweep ka-c0 3502 seed 9: x\nFAIL lead 3507 ka-c0: stopped\ncover 3502 calls 7\nheal 3502 1 200 0\n",
             &mut by,
         );
         let names: Vec<&str> = by.keys().map(String::as_str).collect();
@@ -577,7 +539,7 @@ mod tests {
         // whatever it found and said `ok`: `lag` has no minimum, so a sweep
         // with no `lag` passed whole.
         let mut by = BTreeMap::new();
-        read_shard("base 1 9 0 0\ndigest base 500 1\nok lead base ka-c1: 500 seeds\n", &mut by);
+        read_shard("base 1 9 0 0\ndigest base 500 1\nok lead base kag-c0: 500 seeds\n", &mut by);
         read_shard("digest base 500 2\ndigest tail 499 3\n", &mut by);
         assert_eq!(seed_gaps(&by, &["base"], 1000), ["tail was not asked for"]);
         assert_eq!(
@@ -619,12 +581,11 @@ mod tests {
     fn a_cover_reads_which_option_each_shard_ran() {
         // The frame's (n): a shard file ends with `lead-sweep`'s own last
         // line, which names its option.
-        let good =
-            "digest base 500 1\nok lead base kag-c0: 500 seeds\nok lead sweep kag-c0: 500 seeds, 0 red, kernel path\n";
+        let good = "digest base 500 1\nok lead base kag-c0: 500 seeds\nok lead sweep kag-c0: 500 seeds, 0 red\n";
         assert_eq!(shard_option(good), Some("kag-c0"));
-        assert_eq!(shard_option(SHARD_ENDS[0]), Some("kbg-c0"), "a red sweep's last line names its option too");
+        assert_eq!(shard_option(SHARD_ENDS[0]), Some("ka-c0"), "a red sweep's last line names its option too");
         assert_eq!(option_gap("s", good, "kag-c0"), None);
-        assert_eq!(option_gap("s", SHARD_ENDS[1], "kbg-c0"), None);
+        assert_eq!(option_gap("s", SHARD_ENDS[1], "ka-c0"), None);
         // Another option's shard fails by name.
         assert_eq!(
             option_gap("w/sweep-1.txt", good, "ka-c0"),
@@ -638,8 +599,8 @@ mod tests {
             "\n",
             "digest base 500 1\n",
             "calls 3 47091 11cf9bf08795a08f 0\n",
-            "FAIL lead sweep kbg-c0 calls seed 5: monitor: finish: not settled\n",
-            "ok lead listen kbg-c0: 500 seeds\n",
+            "FAIL lead sweep ka-c0 calls seed 5: monitor: finish: not settled\n",
+            "ok lead listen ka-c0: 500 seeds\n",
             "ok lead sweep kag-c0: 4 seeds, 0 red\n\n",
             "ok lead sweep kag-c0 4 seeds, 0 red\n",
             "ok lead cover kag-c0: 31 of 31 minima met\n",
@@ -699,12 +660,7 @@ mod tests {
 
     #[test]
     fn the_counts_of_call_asks_judged_a_repeat_are_summed_and_must_be_none() {
-        // Only the kernel's path with calls reads the counts.
-        assert!(repeats_read(Core::Kernel, false));
-        assert!(
-            !repeats_read(Core::Kernel, true) && !repeats_read(Core::Model, false) && !repeats_read(Core::Model, true)
-        );
-        let shard = |repeats: &str| format!("digest calls 500 3\npath calls kernel\n{repeats}");
+        let shard = |repeats: &str| format!("digest calls 500 3\n{repeats}");
         let none = "repeats calls asks 0 seeds 0 first none taken 0 taken-seeds 0 taken-first none\n";
         let count = |asks, seeds, first| Counted { asks, seeds, first };
         let mut by = BTreeMap::new();
@@ -756,7 +712,7 @@ mod tests {
         // The frame's (m): the second count is summed beside the first,
         // with its seeds and its first seed, and above 0 it is not good,
         // whatever the first count reads.
-        let shard = |c: &str, repeats: &str| format!("digest {c} 500 3\npath {c} kernel\n{repeats}");
+        let shard = |c: &str, repeats: &str| format!("digest {c} 500 3\n{repeats}");
         let count = |asks, seeds, first| Counted { asks, seeds, first };
         let mut by = BTreeMap::new();
         read_shard(
@@ -799,22 +755,5 @@ mod tests {
         c.add(1, 5);
         c.add(0, 1);
         assert_eq!(c, count(3, 2, Some(9)), "a sweep's seeds come in rising order: the first counted is the first");
-    }
-
-    #[test]
-    fn the_two_paths_files_are_never_summed_as_one() {
-        // A shard of `base` ran on the kernel's path, one of `tail` on the
-        // model's.
-        let mut by = BTreeMap::new();
-        read_shard("digest base 0 0\nworld base writes-only\npath base kernel\n", &mut by);
-        read_shard("digest tail 500 3\nworld tail writes-only\nok lead tail kag-c0: 500 seeds, writes-only\n", &mut by);
-        assert_eq!((by["base"].shards, by["base"].kernel, by["tail"].kernel), (1, 1, 0));
-        assert_eq!(path_gaps(&by, Core::Kernel), ["tail has 1 of its 1 shards run on the model's path"]);
-        assert_eq!(path_gaps(&by, Core::Model), ["base has 1 of its 1 shards run on the kernel's path"]);
-        // A path line with any other last word, or naming no configuration
-        // of the page's, is not read.
-        read_shard("path tail model\npath 3502 kernel\npath tail kernel extra\n", &mut by);
-        assert_eq!(by.keys().collect::<Vec<_>>(), ["base", "tail"]);
-        assert_eq!(by["tail"].kernel, 0);
     }
 }

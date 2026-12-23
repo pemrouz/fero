@@ -1,9 +1,9 @@
-//! The kernel's plants: `lead-plants --path kernel` and the parts it runs, a
-//! process each, with `kernel-plant`.
+//! The planted mistakes: `lead-plants`, and the parts it runs, a process
+//! each, with `kernel-plant`.
 //!
-//! `lead-plants --path kernel` runs the kernel's plants, one row a rule id,
-//! on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 30 ids of the
-//! design's 4.1, and, with calls, `KERNEL_PLANTS_CALLS`, the 34 rows of the
+//! `lead-plants` runs the kernel's plants, one row a rule id, on `kag-c0`:
+//! with `--writes-only` `KERNEL_PLANTS`, the 30 ids of the design's 4.1,
+//! and, with calls, `KERNEL_PLANTS_CALLS`, the 34 rows of the
 //! page's record (the design's 4.2). `--only` names rule ids. Each part of
 //! a row, a configuration's seeds or a script, runs in a process of its own
 //! (`kernel-plant`) with the id switched off and `RULE_HIT_FILE` naming a
@@ -18,26 +18,24 @@
 //! rounded up: 26 of 30 writes-only, 29 of 34 with calls.
 //!
 //! With calls it then runs the page's plants that switch nothing in the
-//! kernel, the client's s01 and s02 and the world's s13, on the kernel's
-//! path with every rule on: each by its own row on the page, in this
-//! process, as the model's plants run, and `--only` takes their ids too.
-//! It prints the count of the page's plants caught, of the 30 that can
-//! run on the kernel: a plant on a switch is caught when every row that
-//! carries it is. For the control `ka-c0` it runs s01 and s02 alone, and
-//! no kernel plant: the control's one switch is in use.
+//! kernel, the client's s01 and s02 and the world's s13, with every rule
+//! on: each by its own row on the page, in this process, and `--only` takes
+//! their ids too. It prints the count of the page's plants caught, of the
+//! 30 that can run on the kernel: a plant on a switch is caught when every
+//! row that carries it is. For the control `ka-c0` it runs s01 and s02
+//! alone, and no kernel plant: the control's one switch is in use.
 
 use crate::args::{
-    config_healed, flag, heal_dial, held_to_the_kernel, kernel_option, monitor_of, panic_text, quiet_hook, reading,
-    writes_only_dial, Core, NOT_THE_KERNELS,
+    config_healed, flag, heal_dial, monitor_of, option, panic_text, quiet_hook, reading, writes_only_dial,
 };
-use crate::plants::plant_catch_by;
+use crate::plants::plant_catch;
 use crate::scripts::run_scenario;
 use sim::exec::Exec;
 use sim::lead::{
     cover_value, run_lead_seed, Config, KernelPlantRow, LeadWorld, Plant, PlantRow, StreamOption, KERNEL_PLANTS,
     KERNEL_PLANTS_CALLS, KERNEL_WORLD_PLANTS, MINIMA, PLANTS,
 };
-use sim::lead_kernel::{door_steps, KernelPath};
+use sim::lead_kernel::KernelPath;
 use sim::lead_script::SCENARIOS;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::{Command, ExitCode, Stdio};
@@ -107,7 +105,7 @@ fn panic_part(row: &KernelPlantRow, msg: &str, at: &str) -> String {
 /// is red with the id off and green with every rule on, at most `max`
 /// tried (E13).
 fn seeds_part(row: &KernelPlantRow, cfg: Config, opt: StreamOption, max: u64) -> String {
-    let c = plant_catch_by::<KernelPath>(cfg, opt, row.plant(), max, |_| None);
+    let c = plant_catch(cfg, opt, row.plant(), max);
     let skipped = skipped_words(&c.skipped);
     match c.first {
         Some((seed, msg)) => format!("{}{skipped}", panic_part(row, &msg, &format!(" at seed {seed}"))),
@@ -115,7 +113,7 @@ fn seeds_part(row: &KernelPlantRow, cfg: Config, opt: StreamOption, max: u64) ->
     }
 }
 
-/// A seed's run on the kernel's path: the minimum's counter for it, or the
+/// A seed's run: the minimum's counter for it, or the
 /// panic's text. A red seed leaves its world broken, so the next seed
 /// starts a new one.
 fn minimum_seed(
@@ -193,7 +191,7 @@ fn minimum_part(row: &KernelPlantRow, id: &str, cfg: Config, opt: StreamOption, 
 /// A script's part of a kernel plant's row: the script once, with the id
 /// off.
 fn script_part(row: &KernelPlantRow, name: &str, opt: StreamOption) -> String {
-    match run_scenario(Core::Kernel, name, row.plant(), opt) {
+    match run_scenario(name, row.plant(), opt) {
         Err(msg) => panic_part(row, &msg, ""),
         Ok(Ok(what)) => format!("missed passes: {what}"),
         Ok(Err(why)) => format!("missed does not reach its point: {why}"),
@@ -215,7 +213,7 @@ struct KernelDials {
 /// the rows with calls; `--max` and `--heal`. None, after a word on
 /// stderr, when one is wrong.
 fn kernel_dials(args: &[String], mode: &str) -> Option<KernelDials> {
-    let (oname, opt) = kernel_option(args, mode)?;
+    let (oname, opt) = option(args, mode)?;
     let wo = writes_only_dial(args, mode, opt)?;
     let max = match flag(args, "--max").map(str::parse::<u64>) {
         None => 200,
@@ -232,8 +230,7 @@ fn kernel_dials(args: &[String], mode: &str) -> Option<KernelDials> {
 /// `kernel-plant <id> <part> --option kag-c0 [--writes-only] [--max N]
 /// [--heal N]`: one part of a kernel plant's row, a configuration's seeds
 /// or a script, with the id off: a row of stage B's with `--writes-only`,
-/// else a row with calls. `lead-plants --path kernel` runs each
-/// part in a process of its own, with `RULE_HIT_FILE` naming a fresh file,
+/// else a row with calls. `lead-plants` runs each part in a process of its own, with `RULE_HIT_FILE` naming a fresh file,
 /// which the `rule` crate makes when the id's marker is first reached with
 /// the id off. Its last line is `part caught <by> ...` (exit 0) or `part
 /// missed ...` (exit 1); whether the marker was reached is the parent's to
@@ -246,7 +243,7 @@ pub(crate) fn kernel_plant(args: &[String]) -> ExitCode {
     let Some(KernelDials { opt, wo, max, heal, .. }) = kernel_dials(args, "kernel-plant") else {
         return ExitCode::from(2);
     };
-    if opt == StreamOption::CONTROL {
+    if opt == StreamOption::Control {
         eprintln!("sim-run kernel-plant: the control ka-c0 takes no kernel plant: its one switch is in use");
         return ExitCode::from(2);
     }
@@ -391,13 +388,11 @@ fn run_part(id: &str, part: &str, dials: &[String]) -> Part {
     }
 }
 
-/// One of the client's or the world's plants on the kernel's path, with
-/// every rule on (`KERNEL_WORLD_PLANTS`; the kernel's design, 4.2), read
-/// by its own row on the page as `lead-plants` reads a plant on the
-/// model's path: its configuration's seeds, with calls, from seed 1 until
-/// one is red with it and green without it, at most `max` tried (E13),
-/// then its scripts. Its line, and whether a monitor of its row caught it
-/// in each.
+/// One of the client's or the world's plants, with every rule on
+/// (`KERNEL_WORLD_PLANTS`; the kernel's design, 4.2), read by its own row on
+/// the page: its configuration's seeds, with calls, from seed 1 until one
+/// is red with it and green without it, at most `max` tried (E13), then its
+/// scripts. Its line, and whether a monitor of its row caught it in each.
 fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool, String) {
     let mut line = format!("{} {}", row.id, row.breaks);
     let mut good = true;
@@ -413,12 +408,7 @@ fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool,
         let Some(cfg) = config_healed(row.config, heal, false) else {
             return (false, format!("{line}: its configuration {} is not built", row.config));
         };
-        let (c, kernels) = held_to_the_kernel(Core::Kernel, door_steps, || {
-            plant_catch_by::<KernelPath>(cfg, opt, row.plant, max, |_| None)
-        });
-        if !kernels {
-            return (false, format!("{line}: {NOT_THE_KERNELS}"));
-        }
+        let c = plant_catch(cfg, opt, row.plant, max);
         match &c.first {
             Some((seed, msg)) => {
                 line.push_str(&format!(" caught by {} at seed {seed} of {}", monitor_of(msg), row.config));
@@ -435,12 +425,7 @@ fn world_plant(row: &PlantRow, opt: StreamOption, max: u64, heal: u32) -> (bool,
         }
     }
     for name in row.scenarios.iter().filter(|n| SCENARIOS.contains(n)) {
-        let (ran, kernels) =
-            held_to_the_kernel(Core::Kernel, door_steps, || run_scenario(Core::Kernel, name, row.plant, opt));
-        if !kernels {
-            return (false, format!("{line}; scenario {name}: {NOT_THE_KERNELS}"));
-        }
-        match ran {
+        match run_scenario(name, row.plant, opt) {
             Err(msg) => {
                 line.push_str(&format!("; scenario {name}: caught by {}", monitor_of(&msg)));
                 good &= inside(&msg, &mut line);
@@ -465,7 +450,7 @@ fn page_plants_caught(rows: &[&KernelPlantRow], caught: &[&str]) -> (usize, usiz
     (plants.iter().filter(on).count(), plants.len())
 }
 
-/// `lead-plants --path kernel --option kag-c0 [--writes-only] [--max N]
+/// `lead-plants --option kag-c0 [--writes-only] [--max N]
 /// [--only id,...] [--heal N]`: each row of the kernel's plants, stage
 /// B's `KERNEL_PLANTS` with `--writes-only` and else the rows with calls,
 /// `KERNEL_PLANTS_CALLS` (the kernel's design, 4.1, 4.2), each of its parts
@@ -475,20 +460,22 @@ fn page_plants_caught(rows: &[&KernelPlantRow], caught: &[&str]) -> (usize, usiz
 /// page's plants caught. Under the control `ka-c0`: no kernel plant, and
 /// those of the three that apply. `--only` names rule ids, and with calls
 /// those plants' ids.
-pub(crate) fn kernel_plants(args: &[String]) -> ExitCode {
+pub(crate) fn lead_plants(args: &[String]) -> ExitCode {
     let Some(KernelDials { oname, opt, wo, max, heal }) = kernel_dials(args, "lead-plants") else {
         return ExitCode::from(2);
     };
-    let control = opt == StreamOption::CONTROL;
+    let control = opt == StreamOption::Control;
     let table: &[KernelPlantRow] = if control { &[] } else { KernelPlantRow::table(wo) };
-    let world: Vec<&PlantRow> =
-        PLANTS.iter().filter(|r| !wo && KERNEL_WORLD_PLANTS.contains(&r.plant) && r.plant.applies(opt)).collect();
+    // Under the control no run has a stream of its own, so s13, which takes
+    // the run streams away, changes nothing there.
+    let applies = |r: &&PlantRow| !wo && KERNEL_WORLD_PLANTS.contains(&r.plant) && !(control && r.plant == Plant::S13);
+    let world: Vec<&PlantRow> = PLANTS.iter().filter(applies).collect();
     let only: Vec<&str> = flag(args, "--only").map(|o| o.split(',').collect()).unwrap_or_default();
     let named = |id: &&str| table.iter().any(|r| r.id == *id) || world.iter().any(|r| r.id == *id);
     let left: Vec<&str> = only.iter().copied().filter(|id| !named(id)).collect();
     if !left.is_empty() {
         eprintln!(
-            "sim-run lead-plants: --only names no kernel plant: {}; on the kernel's path it takes rule ids of the rows this run reads, and with calls s01, s02 and s13 where they apply",
+            "sim-run lead-plants: --only names no plant this run holds: {}; it takes rule ids of the rows it reads, and with calls s01, s02 and s13 where they apply",
             left.join(", ")
         );
         return ExitCode::from(2);
@@ -563,11 +550,11 @@ pub(crate) fn kernel_plants(args: &[String]) -> ExitCode {
     let word = if good { "ok" } else { "FAILED" };
     let theirs = format!("{world_caught} of {world_all} of the client's and the world's plants caught");
     if control {
-        println!("{word} lead plants {oname}: {theirs}, no kernel plant under the control, kernel path");
+        println!("{word} lead plants {oname}: {theirs}, no kernel plant under the control");
     } else if wo {
-        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, writes-only, kernel path");
+        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, writes-only");
     } else {
-        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, {theirs}, kernel path");
+        println!("{word} lead plants {oname}: {caught} of {all} rule ids caught{tail}, {theirs}");
     }
     if good {
         ExitCode::SUCCESS
@@ -579,9 +566,7 @@ pub(crate) fn kernel_plants(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::plants::lead_plants;
     use crate::testing::{args, code};
-    use sim::lead_kernel::BUILT as KERNEL_BUILT;
 
     #[test]
     fn a_plant_of_the_worlds_caught_outside_its_row_is_not_caught() {
@@ -593,17 +578,17 @@ mod tests {
         // one that catches it: its seeds alone, then its script alone.
         let s13 = *PLANTS.iter().find(|r| r.id == "s13").unwrap();
         let heal = Config::BASE.heal_ticks;
-        let (good, line) = world_plant(&s13, KERNEL_BUILT, 3, heal);
+        let (good, line) = world_plant(&s13, StreamOption::Pick, 3, heal);
         assert_eq!(
             (good, line.as_str()),
             (true, "s13 stream-numbers.15 caught by finish at seed 1 of calls; scenario nested: caught by finish")
         );
         let seeds = PlantRow { monitors: &["calls"], scenarios: &[], ..s13 };
-        let (good, line) = world_plant(&seeds, KERNEL_BUILT, 3, heal);
+        let (good, line) = world_plant(&seeds, StreamOption::Pick, 3, heal);
         let outside = "s13 stream-numbers.15 caught by finish at seed 1 of calls, OUTSIDE its row: monitor: finish:";
         assert!(!good && line.starts_with(outside), "{good}: {line}");
         let script = PlantRow { monitors: &["calls"], config: "", ..s13 };
-        let (good, line) = world_plant(&script, KERNEL_BUILT, 3, heal);
+        let (good, line) = world_plant(&script, StreamOption::Pick, 3, heal);
         let outside = "s13 stream-numbers.15; scenario nested: caught by finish, OUTSIDE its row: monitor: finish:";
         assert!(!good && line.starts_with(outside), "{good}: {line}");
     }
@@ -615,7 +600,7 @@ mod tests {
         // hold, would run no kernel plant and could end `ok`.
         let two = code(ExitCode::from(2));
         let plants = |option: &str, more: &[&str]| {
-            let mut a = args(&["lead-plants", "--option", option, "--path", "kernel"]);
+            let mut a = args(&["lead-plants", "--option", option]);
             a.extend(args(more));
             code(lead_plants(&a))
         };
@@ -632,7 +617,7 @@ mod tests {
         assert_eq!(kag(&["--only", "s09"]), two, "s09 is not plantable on the kernel");
         assert_eq!(kag(&["--only", "stream-numbers.16,nosuch"]), two);
         assert_eq!(kag(&["--max", "0"]), two);
-        assert_eq!(plants("ka-c1", &["--writes-only"]), two, "the kernel's path runs kag-c0 and its control");
+        assert_eq!(plants("ka-c1", &["--writes-only"]), two, "only kag-c0 and its control run");
         assert_eq!(plants("ka-c1", &[]), two);
         // The control: no kernel plant, no writes-only reading, and s13
         // does not apply to it.

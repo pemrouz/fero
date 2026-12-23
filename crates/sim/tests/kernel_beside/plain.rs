@@ -2,7 +2,7 @@
 //! the copy holds, and its counts.
 
 use sim::lead::{
-    slot_of, AnswerOut, Ask, AskBody, Bytes, Change, EndItem, Guard, HandIn, HandOutcome, Judged, LogEntry, PathTally,
+    slot_of, AnswerOut, Ask, AskBody, Change, EndItem, Guard, HandIn, HandOutcome, Judged, LogEntry, PathTally,
     TableItem, Verdict, Version, GROUPS,
 };
 use sim::lead_plain::Plain;
@@ -35,8 +35,7 @@ pub struct PlainCopy {
 impl PlainCopy {
     /// With `retry` a later ask of a writer behind its live call is refused.
     pub fn new(server: u32, retry: bool) -> PlainCopy {
-        let mut p = Plain::new(GROUPS, Bytes::Shapes);
-        p.call_table(false);
+        let mut p = Plain::new(GROUPS);
         p.retry_behind_calls(retry);
         PlainCopy { p, server, term: None, log: Vec::new(), sealed: None, commit: 0, counts: PathTally::default() }
     }

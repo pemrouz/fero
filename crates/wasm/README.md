@@ -30,7 +30,7 @@ Each file's head lists its exports and their bytes. `world/wasm.ts` is the typed
 
 The crate has no unit tests; the compares and the world's runs are its tests.
 
-- `compare.sh` runs a writes-only shard of the leader-path world's eight configurations on the kernel's path, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants the lines to differ; `compare.sh selftest` checks the verdict alone.
+- `compare.sh` runs a writes-only shard of the leader-path world's eight configurations, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants the lines to differ; `compare.sh selftest` checks the verdict alone.
 - `full-compare.sh` runs `base` and `solo` native, whole in the module, step by step from JavaScript, and through `world/run.ts` with the Rust clients, with a kernel thread a group and with one, and wants the same lines from all. It also checks the client calls and the exports only a run by steps reaches.
 
 ## Walls

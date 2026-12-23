@@ -1,6 +1,5 @@
-//! The kernel's path: [`KernelPath`], what one copy runs when the world
-//! runs the kernel in place of the model's path (the kernel's design, 2.8
-//! and 2.9).
+//! The kernel's path: [`KernelPath`], what one copy of the leader-path world
+//! runs (the kernel's design, 2.8 and 2.9).
 //!
 //! It drives one `kernel::Group` through its door, `Group::step`, and
 //! reads the group's views. Its own work is only to turn the world's types
@@ -22,11 +21,9 @@
 //! Before each call it arms the rule switch: every rule on, or the one
 //! rule a plant turns off. That plant is [`Plant::RuleOff`], one id of the
 //! design's 4.1 and 4.2 (`KERNEL_PLANTS`, and with calls
-//! `KERNEL_PLANTS_CALLS`). The page's own plants are the model's path's,
-//! and the adapter refuses them by name, but for three that are not a
-//! path's at all: the client's s01 and s02 and the world's s13
-//! (`KERNEL_WORLD_PLANTS`). It takes those as no switch: every rule stays
-//! on, and the client or the world carries the plant.
+//! `KERNEL_PLANTS_CALLS`). A client's plant or the world's ([`crate::lead::PLANTS`])
+//! switches nothing: every rule stays on, and the client or the world
+//! carries it.
 //!
 //! The apply from bytes reads and checks each entry's bytes itself, the
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
@@ -70,25 +67,18 @@
 //! id with group 0 is group "none", which the kernel takes no hand-in
 //! for.
 //!
-//! **The options.** The adapter accepts `kag-c0`, the option the kernel
-//! builds, with or without calls, since a copy is made with no
-//! configuration. An ask behind a live call is refused `retry` on
-//! `kag-c0`, and the kernel refuses it so (`stream-numbers.16`): a whole
-//! seed runs writes-only when the run asks for it, and with calls. It also
-//! accepts the control `ka-c0` ([`StreamOption::CONTROL`]), whose judge is
-//! `kag-c0`'s without that refusal: a copy made under it arms
-//! `stream-numbers.16` off for the whole run, and the kernel judges such
-//! an ask by the steps below (the kernel's design, 2.5 and 2.9). The
-//! switch holds one id, so a copy under the control takes no kernel plant:
-//! it refuses one by name. The client's and the world's plants switch
-//! nothing, so it takes them, and the control's rule stays off.
+//! **The options.** A copy runs `kag-c0`, the option the kernel builds, or
+//! its control `ka-c0`, whose judge is `kag-c0`'s without the refusal
+//! `retry` of an ask behind a live call: a copy made under it arms
+//! `stream-numbers.16` off for the whole run, and the kernel judges such an
+//! ask by the steps below (the kernel's design, 2.5 and 2.9). The switch
+//! holds one id, so a copy under the control refuses a kernel plant by name.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::sync::atomic::{AtomicU64, Ordering};
 
 use kernel::{CallAsk, Chunks, Effects, Group, GroupOpts, Held, Input, NoneHeld, Reply, Span};
 use wire::ask::{put_ask_write, AskParts, Item};
@@ -97,15 +87,11 @@ use wire::hand::{put_hand_in, put_number, Head, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
-use crate::lead::{Answer, AnswerOut, Ask, AskBody, Bytes, CallId, CallUp, Change, ChangeKind, ClientRule, EndItem};
-use crate::lead::{Guard, HandIn, HandOutcome, Judged, Kernel, Key, LogEntry, Notice, NumberedVisit, Path, PathTally};
+use crate::lead::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
+use crate::lead::{Guard, HandIn, HandOutcome, Judged, Key, LogEntry, Notice, NumberedVisit, Path, PathTally};
 use crate::lead::{Plant, Plantable, RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version};
-use crate::lead::{DONE, KERNEL_WORLD_PLANTS, RESOURCE, SLOTS, THREW};
+use crate::lead::{DONE, RESOURCE, SLOTS, THREW};
 use crate::num::{ix, len32, len64};
-
-/// The option the kernel builds: `kag-c0`. The kernel's path runs it, and
-/// the control `ka-c0` beside it ([`CONTROL_OFF`]).
-pub const BUILT: StreamOption = StreamOption { kernel: Kernel::Kag, client: ClientRule::C0 };
 
 /// The rule a copy under the control `ka-c0` runs without, for the whole
 /// run: the `retry` behind a live call.
@@ -404,15 +390,9 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 }
 
 impl Plantable for KernelPath {
-    /// The kernel's plants switch one rule id off. The page's plants are
-    /// the model's path's own forms, so the kernel refuses them by name,
-    /// and no run passes with a plant it never planted. Three of the
-    /// page's plants are no path's: the client carries s01 and s02 and the
-    /// world s13 (`KERNEL_WORLD_PLANTS`), so the kernel takes them as no
-    /// switch, with every rule on (the kernel's design, 4.2). Under the
-    /// control `ka-c0` the switch already holds the control's rule, so a
-    /// kernel plant is refused by name there too; the control's rule stays
-    /// off whatever plant the world carries.
+    /// A kernel plant switches one rule id off; a client's or the world's
+    /// switches none. Under the control the switch already holds the
+    /// control's rule, so a kernel plant is refused by name there.
     fn set_plant(&mut self, p: Plant) {
         self.off = match p {
             Plant::None => None,
@@ -420,26 +400,13 @@ impl Plantable for KernelPath {
                 "the kernel's path: the kernel plant {id} is not read under the control ka-c0, which runs with {CONTROL_OFF} off; the switch holds one rule id"
             ),
             Plant::RuleOff(id) => Some(id),
-            p if KERNEL_WORLD_PLANTS.contains(&p) => None,
-            _ => panic!("the kernel's path: the plant {} is the model's path's; the kernel's plants switch a rule id off (KERNEL_PLANTS)", p.id()),
+            _ => None,
         };
     }
 }
 
 impl Path for KernelPath {
-    const BYTES: Bytes = Bytes::Shapes;
-    /// The kernel builds no table of running calls in slice 1 (its design,
-    /// 2.5 step 1), so a world on this path runs its model with the table
-    /// dial off.
-    const CALL_TABLE: bool = false;
-
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> KernelPath {
-        let control = opt == StreamOption::CONTROL;
-        if opt != BUILT && !control {
-            panic!(
-                "the kernel's path: the option {opt:?} is not built for the kernel; it builds kag-c0, and runs ka-c0 as its control"
-            );
-        }
         let group = u16::try_from(group).expect("a group number fits 16 bits");
         KernelPath {
             chunks: Chunks::new(),
@@ -455,7 +422,7 @@ impl Path for KernelPath {
             value: Vec::new(),
             keys: Keys::new(),
             off: None,
-            control,
+            control: opt == StreamOption::Control,
             group: u32::from(group),
             calls: BTreeMap::new(),
             server,
@@ -714,24 +681,10 @@ const fn reads(i: &Input<'_>) -> u8 {
     }
 }
 
-/// The steps that went through the kernel's door in this process, on any
-/// copy. Nothing the world decides with reads it.
-static DOOR_STEPS: AtomicU64 = AtomicU64::new(0);
-
-/// How many steps went through the kernel's door in this process so far.
-/// Only a run on the kernel's path moves it. Where the two paths print
-/// the same lines, the runner holds a run it names the kernel's to this:
-/// a run that put no step through the door was not the kernel's.
-#[must_use]
-pub fn door_steps() -> u64 {
-    DOOR_STEPS.load(Ordering::Relaxed)
-}
-
 /// One step of `g` through its door, then the check that it filled only
 /// the parts of the effects its `Path` call hands on ([`reads`]).
 fn door(g: &mut Group, c: &mut Chunks, fx: &mut Effects, i: Input<'_>, held: &dyn Held) {
     let (name, bits) = (input_name(&i), reads(&i));
-    DOOR_STEPS.fetch_add(1, Ordering::Relaxed);
     g.step_held(c, i, held, fx);
     unread(fx, name, bits);
 }
@@ -953,8 +906,7 @@ fn notice(n: &kernel::Notice, arena: &[u8]) -> Notice {
     Notice { row: n.row, version: version_from(n.version), remove: n.removed(), same: n.same(), bytes, before: None }
 }
 
-/// What the group counted, as the world's tally. The free list's two
-/// counts stay 0: the kernel has no free list in slice 1.
+/// What the group counted, as the world's tally.
 fn tally_of(t: &kernel::Tally) -> PathTally {
     PathTally {
         repeats: t.repeats,
@@ -968,8 +920,6 @@ fn tally_of(t: &kernel::Tally) -> PathTally {
         nothing: t.nothing,
         from_parts: t.from_parts,
         earlier_from_bytes: t.earlier_from_bytes,
-        places_given: 0,
-        places_held: 0,
         calls_taken: t.calls_taken,
         hands_dropped: t.hands_dropped,
     }
@@ -1142,7 +1092,7 @@ mod tests {
             (Guard::None, Verdict::Taken(one)),
         ];
         for (guard, want) in cases {
-            let mut p = KernelPath::new_copy(0, 1, BUILT);
+            let mut p = KernelPath::new_copy(0, 1, StreamOption::Pick);
             let mut out = Vec::new();
             let j = p.judge(&guarded(guard), &mut out);
             assert_eq!(j.verdict, want, "{guard:?}");
@@ -1289,7 +1239,7 @@ mod tests {
         use wire::batch::{begin, seal, Head};
         use wire::change::put_change;
         use wire::record::{put_change_record, Numbers};
-        let mut p = KernelPath::new_copy(0, 0, BUILT);
+        let mut p = KernelPath::new_copy(0, 0, StreamOption::Pick);
         assert_eq!(p.apply(&LogEntry { index: 1, term: 1, data: Vec::new() }), 0);
         let mut data = Vec::new();
         begin(&mut data);
@@ -1313,7 +1263,7 @@ mod tests {
 
     #[test]
     fn a_new_copy_shows_only_zeros_and_a_gain_folds_the_tail() {
-        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        let mut p = KernelPath::new_copy(0, 1, StreamOption::Pick);
         assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
         let mut seen = 0;
         p.rows(&mut |_, _, _| seen += 1);
@@ -1345,7 +1295,7 @@ mod tests {
         p.judge(&guarded(Guard::None), &mut out);
         let data = p.batch(6).expect("a batch");
         p.appended(2, 1);
-        let mut q = KernelPath::new_copy(0, 1, BUILT);
+        let mut q = KernelPath::new_copy(0, 1, StreamOption::Pick);
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }, LogEntry { index: 2, term: 1, data }];
         q.gained(2, &tail);
         let (mut want, mut got) = (Vec::new(), Vec::new());
@@ -1361,7 +1311,7 @@ mod tests {
         // DESIGN 2.4: the caller takes the batch out by swap and leaves a
         // buffer with room in its place, which the next seal opens the
         // batch after with.
-        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        let mut p = KernelPath::new_copy(0, 1, StreamOption::Pick);
         p.gained(1, &[]);
         let mut out = Vec::new();
         let mut ask = guarded(Guard::None);
@@ -1404,7 +1354,7 @@ mod tests {
         // The call's take logs the take record, answers nothing, and the
         // next take hands up the world's ask, this group and the term,
         // once.
-        let mut p = KernelPath::new_copy(0, 3, BUILT);
+        let mut p = KernelPath::new_copy(0, 3, StreamOption::Pick);
         p.gained(2, &[]);
         let mut out = Vec::new();
         let first = called(1, 9);
@@ -1444,7 +1394,7 @@ mod tests {
     /// taken `calls`, committed and applied their take records, and handed
     /// each up.
     fn running(group: u32, calls: &[Ask]) -> KernelPath {
-        let mut p = KernelPath::new_copy(7, group, BUILT);
+        let mut p = KernelPath::new_copy(7, group, StreamOption::Pick);
         p.gained(1, &[]);
         let mut out = Vec::new();
         for call in calls {
@@ -1622,7 +1572,7 @@ mod tests {
         // the model's name for the call is the same, so a hand-in under
         // that name must go down with the token taken last.
         let call = called(1, 9);
-        let mut p = KernelPath::new_copy(7, 1, BUILT);
+        let mut p = KernelPath::new_copy(7, 1, StreamOption::Pick);
         p.gained(1, &[]);
         let mut out = Vec::new();
         assert_eq!(p.judge(&call, &mut out).verdict, Verdict::Call);
@@ -1682,7 +1632,7 @@ mod tests {
         // The world's plant reaches the copy as the rule its calls arm
         // off; no plant arms every rule on. Nothing is called here, so no
         // rule is switched in this test run (the design, 4.5).
-        let mut p = KernelPath::new_copy(0, 1, BUILT);
+        let mut p = KernelPath::new_copy(0, 1, StreamOption::Pick);
         assert_eq!(p.off, None, "a new copy switches nothing off");
         p.set_plant(Plant::RuleOff("writer-time.3"));
         assert_eq!(p.off, Some("writer-time.3"));
@@ -1698,7 +1648,7 @@ mod tests {
         // id off, and is refused by name. Nothing is called here, so no
         // rule is switched in this test run.
         extern crate std;
-        let mut p = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
+        let mut p = KernelPath::new_copy(0, 1, StreamOption::Control);
         assert_eq!(p.armed(), Some("stream-numbers.16"), "the control's rule is off from the start");
         p.set_plant(Plant::None);
         assert_eq!(p.armed(), Some("stream-numbers.16"), "no plant leaves the control as it is");
@@ -1707,44 +1657,20 @@ mod tests {
         let text = run.expect_err("a kernel plant under the control is refused");
         let text = text.downcast_ref::<String>().expect("a panic's text");
         assert!(text.contains("the kernel plant writer-time.3 is not read under the control ka-c0"), "{text}");
-        // The model's path's plants are refused under the control as under
-        // `kag-c0`.
-        let mut q = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
-        let run = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| q.set_plant(Plant::S19)));
-        assert!(run.is_err(), "the page's plant is the model's path's");
-        assert_eq!(KernelPath::new_copy(0, 1, BUILT).armed(), None, "kag-c0 runs with every rule on");
+        assert_eq!(KernelPath::new_copy(0, 1, StreamOption::Pick).armed(), None, "kag-c0 runs with every rule on");
     }
 
     #[test]
-    fn the_clients_and_the_worlds_plants_switch_nothing_and_every_other_page_plant_is_refused() {
-        // s01 and s02 are the client's and s13 the world's, so the
-        // kernel's path takes them with every rule on, and under the
-        // control with the control's rule still off. Every other plant of
-        // the page is a form of the model's path, refused by name under
-        // both options. Nothing is called here, so no rule is switched in
-        // this test run.
-        extern crate std;
-        use crate::lead::PLANTS;
-        for plant in KERNEL_WORLD_PLANTS {
-            let mut p = KernelPath::new_copy(0, 1, BUILT);
+    fn the_clients_and_the_worlds_plants_switch_nothing() {
+        // Nothing is called here, so no rule is switched in this test run.
+        for row in crate::lead::PLANTS {
+            let mut p = KernelPath::new_copy(0, 1, StreamOption::Pick);
             p.set_plant(Plant::RuleOff("writer-time.3"));
-            p.set_plant(plant);
-            assert_eq!(p.armed(), None, "{}: no switch, and the plant before it is gone", plant.id());
-            let mut q = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
-            q.set_plant(plant);
-            assert_eq!(q.armed(), Some(CONTROL_OFF), "{}: the control's rule stays off", plant.id());
+            p.set_plant(row.plant);
+            assert_eq!(p.armed(), None, "{}: no switch, and the plant before it is gone", row.id);
+            let mut q = KernelPath::new_copy(0, 1, StreamOption::Control);
+            q.set_plant(row.plant);
+            assert_eq!(q.armed(), Some(CONTROL_OFF), "{}: the control's rule stays off", row.id);
         }
-        let mut refused = 0;
-        for row in PLANTS.iter().filter(|r| !KERNEL_WORLD_PLANTS.contains(&r.plant)) {
-            for opt in [BUILT, StreamOption::CONTROL] {
-                let mut p = KernelPath::new_copy(0, 1, opt);
-                let run = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| p.set_plant(row.plant)));
-                let text = run.expect_err("a plant of the model's path is refused");
-                let text = text.downcast_ref::<String>().expect("a panic's text");
-                assert!(text.contains(&std::format!("the plant {} is the model's path's", row.id)), "{text}");
-                refused += 1;
-            }
-        }
-        assert_eq!(refused, 2 * (PLANTS.len() - KERNEL_WORLD_PLANTS.len()), "every other row of the page, under both");
     }
 }

@@ -51,7 +51,7 @@ use sim::lead::{
     AnswerOut, Ask, AskBody, CallId, Change, EndItem, HandIn, HandOutcome, Judged, LogEntry, Path, StreamOption,
     TableItem, Verdict,
 };
-use sim::lead_kernel::{KernelPath, BUILT};
+use sim::lead_kernel::KernelPath;
 
 /// Refusal codes of SHAPES 11.7.
 const ABSENT_ROW: u8 = 15;
@@ -107,7 +107,7 @@ struct Copy {
 impl Copy {
     fn new(n: usize) -> Copy {
         let server = u32::try_from(n).unwrap();
-        let option = if control() { StreamOption::CONTROL } else { BUILT };
+        let option = if control() { StreamOption::Control } else { StreamOption::Pick };
         Copy {
             n,
             k: KernelPath::new_copy(server, 1, option),
