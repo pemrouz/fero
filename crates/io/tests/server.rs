@@ -31,7 +31,7 @@ use ::io::timing::AskTimes;
 use ::io::{journal, links};
 use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
-use common::server::{self, leads, led, ports, turn_until, Halts};
+use common::server::{self, leads, led, led_within, ports, turn_until, Halts};
 use common::{who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
@@ -1401,7 +1401,7 @@ fn a_walk_stopped_at_the_bound_goes_on_at_once() {
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.run = Loop { tick_ns: 1_000_000_000, ..Loop::SHELL };
-    let s = led(o);
+    let s = led_within(o, 20_000);
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 64;
     o.rows = 1000;

@@ -35,9 +35,15 @@ pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 /// A server of one started with `o`, `orders` open and led.
 #[track_caller]
 pub fn led(o: Opts) -> Server {
+    led_within(o, 10_000)
+}
+
+/// The same, with `ms` to lead in.
+#[track_caller]
+pub fn led_within(o: Opts, ms: u64) -> Server {
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    assert!(turn_until(&s, ms, leads), "this server leads both groups");
     s
 }
 
