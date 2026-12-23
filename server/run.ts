@@ -30,9 +30,9 @@ import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
+import { type Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
-import { type Tally, carriesOp, encodeWrite, itemAtIssue, optsOf } from '../client/src/write.ts'
+import { type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
@@ -40,7 +40,6 @@ import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
-import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
@@ -445,16 +444,10 @@ export class Run {
       return true
     }
     if (said.code === DONE) {
-      const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
-      // An op's answer carries the number it made (field 10), handed in or not (spec/SURFACE.md 5.6 pick 8).
-      m.handle.end(true, new Ack(m.key, version, said.skipped, null, carriesOp(m.body) ? said.result : null))
+      m.handle.end(true, ackOf(m.key, said, m.body, null))
       return true
     }
-    m.handle.end(false, fromWire(said.code, {
-      outcome: said.code === UNKNOWN ? 'unknown' : 'refused', resource: this.place.name, key: m.key,
-      ...(said.current === null ? {} : { current: versionText(said.current.epoch, said.current.seq) }),
-      ...(said.reason === null ? {} : { reason: said.reason }),
-    }))
+    m.handle.end(false, refusalOf(said, { outcome: said.code === UNKNOWN ? 'unknown' : 'refused', resource: this.place.name, key: m.key }))
     return true
   }
 
@@ -475,8 +468,7 @@ export class Run {
   #wholeAnswered(m: Made & { whole: Whole }, said: Answer): void {
     const w = m.whole
     if (said.code === DONE) {
-      const version = said.version === null ? undefined : versionText(said.version.epoch, said.version.seq)
-      w.acks[m.at] = new Ack(m.key, version, said.skipped, null, carriesOp(m.body) ? said.result : null)
+      w.acks[m.at] = ackOf(m.key, said, m.body, null)
       if (--w.left === 0) w.handle.end(true, w.acks)
       return
     }
@@ -484,11 +476,7 @@ export class Run {
     for (const x of w.items) {
       if (this.#sent.delete(x.number) && unknown) this.#absorb.add(x.number)
     }
-    w.handle.end(false, fromWire(said.code, {
-      outcome: unknown ? 'unknown' : 'refused', resource: this.place.name, ...(unknown ? {} : { key: m.key }),
-      ...(said.current === null ? {} : { current: versionText(said.current.epoch, said.current.seq) }),
-      ...(said.reason === null ? {} : { reason: said.reason }),
-    }))
+    w.handle.end(false, refusalOf(said, { outcome: unknown ? 'unknown' : 'refused', resource: this.place.name, key: unknown ? undefined : m.key }))
   }
 
   /**

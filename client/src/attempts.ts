@@ -9,11 +9,10 @@ import { type Answer } from './codec/answer.ts'
 import { DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
-import { versionText } from './codec/version.ts'
 import { acksOf } from './batch.ts'
 import { type Behind } from './behind.ts'
 import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
-import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
+import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { Ack, Handle } from './handle.ts'
 import { type Key } from './key.ts'
 import { type Link, LinkFault, type Links } from './link.ts'
@@ -24,7 +23,7 @@ import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Attempt, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
 import { type Stream, type Streams } from './stream.ts'
-import { type Tally, bodyOf, carriesOp } from './write.ts'
+import { type Tally, ackOf, bodyOf, refusalOf } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -65,14 +64,9 @@ const NONE: readonly never[] = []
 /** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
 const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
 
-/** The FeroError of an answer's refusal (`error-shape.1`). */
+/** The FeroError `a` ends with at an answer's refusal. */
 const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
-  fromWire(ans.code, {
-    outcome, resource: a.resource, key: keyOf(a), attempt: a.name,
-    ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
-    ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
-    ...(ans.reason === null ? {} : { reason: ans.reason }),
-  })
+  refusalOf(ans, { outcome, resource: a.resource, key: keyOf(a), attempt: a.name, retryAfter: ans.retryAfter ?? undefined })
 
 /** The attempts not ended. */
 export class Attempts {
@@ -319,10 +313,8 @@ export class Attempts {
         if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
         else {
           const at = ans.version
-          const version = at === null ? undefined : versionText(at.epoch, at.seq)
-          // An op's answer carries the number it made (field 10): `ack.value`. A batch's carries a
-          // list, an entry an item: its Acks, read above; one of one item is its write's.
-          const one = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
+          // A batch's Acks were read above, from its list; one of one item is its write's.
+          const one = ackOf(a.key, ans, a.body, a.name)
           const ack = acks ?? (a.items === undefined ? one : [one])
           // Under a selection here, its handle waits until the selection has its version. Off, it
           // ends at the answer. A write's key rides in its body; its text names the row.
