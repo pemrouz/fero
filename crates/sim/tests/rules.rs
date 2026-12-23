@@ -180,13 +180,18 @@ const DEPENDENCIES: [&str; 4] = [
     "wire = { path = \"../wire\" }",
     "rule = { path = \"../rule\", features = [\"switch\"] }",
 ];
+const DEV_DEPENDENCIES: [&str; 2] = [
+    "rule = { path = \"../rule\", features = [\"plants\"] }",
+    "scan = { path = \"../scan\" }",
+];
 
 /// What the manifest breaks. Its tables are `[package]`, `[lib]`,
 /// `[features]`, `[dependencies]`, `[dev-dependencies]`, which holds only
-/// this file's reader of source, and `[lints]`, in that order, with no key
-/// before the first: so no build or target dependencies, where a crate
-/// could come in under another name, no `[[bin]]` or other target,
-/// and no `lib.path` written above the tables. `[lib]` holds only
+/// the tests' own two, the runner of plants and this file's reader of
+/// source, and `[lints]`, in that order, with no key before the first: so
+/// no build or target dependencies, where a crate could come in under
+/// another name, no `[[bin]]` or other target, and no `lib.path` written
+/// above the tables. `[lib]` holds only
 /// `doctest = false`, since a `path` there takes the crate's root from a
 /// place the scan of `src/` never reads. No build script, which no scan
 /// reads either. The dependencies are exactly `raft`, `kernel` with its
@@ -215,7 +220,7 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
         ("[lib]", &["doctest = false"][..]),
         ("[features]", &["trap-width = []"][..]),
         ("[dependencies]", &DEPENDENCIES[..]),
-        ("[dev-dependencies]", &["scan = { path = \"../scan\" }"][..]),
+        ("[dev-dependencies]", &DEV_DEPENDENCIES[..]),
         ("[lints]", &["workspace = true"][..]),
     ];
     for (header, want) in tables {
