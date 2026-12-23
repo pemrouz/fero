@@ -1,7 +1,7 @@
 //! The leader-path world: the model study `models/leader-path`.
 //!
 //! Three servers and two Raft groups, each copy the ported `raft::RawNode`
-//! on a memory disk. Raft's own proposal forwarding is
+//! on a memory disk, as in the P2 world. Raft's own proposal forwarding is
 //! off: every write goes through a leader's path first. Three clients sit on
 //! endpoints of the fake network after the servers. Chaos never crashes or
 //! cuts a client.
@@ -83,7 +83,8 @@ pub const MOVED: u8 = 141;
 pub const RETRY: u8 = 142;
 pub const GAP: u8 = 144;
 
-// Trace tags of this world. The executive's own are below 0x20.
+// Trace tags of this world. The executive's own are below 0x20; P2's are
+// 0x20 to 0x30.
 const T_STEP: u8 = 0x40;
 const T_PROPOSE: u8 = 0x41;
 const T_DROPPED: u8 = 0x42;
@@ -1388,7 +1389,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// `base`: every kind of fault, the clients' mix: 60 % whole-row sets, 10 %
+    /// `base`: P2's faults, the clients' mix: 60 % whole-row sets, 10 %
     /// field writes, 10 % removes, 10 % new keys, 10 % calls.
     pub const BASE: Config = Config {
         name: "base",
@@ -1532,7 +1533,7 @@ impl Config {
 }
 
 /// What a copy has persisted. The node and the world share it, so it
-/// outlives a crash.
+/// outlives a crash. As the P2 world's, kept apart from it.
 #[derive(Clone, Debug)]
 pub struct Disk(Rc<RefCell<MemoryStorage>>);
 

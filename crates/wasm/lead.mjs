@@ -29,7 +29,9 @@ for (const n of names) {
   }
 }
 const module = new WebAssembly.Module(readFileSync(wasm))
-const instance = () => new WebAssembly.Instance(module).exports
+// The module imports `fero.batch` for probe P2's world. The leader-path
+// world never calls it.
+const instance = () => new WebAssembly.Instance(module, { fero: { batch() {} } }).exports
 
 const from = BigInt(fromArg), count = BigInt(countArg)
 const [i, n] = [BigInt(shard[1]), BigInt(shard[2])]
@@ -45,8 +47,8 @@ for (const name of names) {
     try {
       events = x.lead_seed(c, lo(seed), hi(seed))
     } catch (e) {
-      const len = x.panic_len()
-      const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.panic_ptr(), len)) : String(e)
+      const len = x.p2_panic_len()
+      const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), len)) : String(e)
       console.log(`FAIL lead wasm kag-c0 ${name} seed ${seed}: ${text}`)
       red++
       // A trap leaves the instance spent.
