@@ -626,22 +626,18 @@ impl Group {
             self.refuse(ask, w, seat, spot_of(end.at), ABSENT_ROW, end.version, fx);
             return;
         }
-        match w.guard {
+        // The guard, tested at the log end: whether it fails.
+        let failed = match w.guard {
             Guard::Version(g) => {
                 if g == Version::ZERO && end.version == Version::ZERO {
                     count!(self, never_written);
                 }
-                // The guard is tested at the log end. Off, every guard passes.
-                if rule!("judged-writes.1", g != end.version, off = false) {
-                    count!(self, conflicts);
-                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
-                    return;
-                }
+                g != end.version
             }
             // A row's `absent` and `present` (spec/SURFACE.md 5.5, AV),
             // tested on the row's presence at the log end, not on its
             // version: a removed row is not there, though its version is
-            // not (0, 0). Off, every guard passes.
+            // not (0, 0).
             Guard::Absent | Guard::Present => {
                 let want = matches!(w.guard, Guard::Present);
                 // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
@@ -651,18 +647,13 @@ impl Group {
                 // whole row's guard reads it.
                 let there =
                     if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
-                if rule!("judged-writes.1", there != want, off = false) {
-                    count!(self, conflicts);
-                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
-                    return;
-                }
+                there != want
             }
             // `expired` (spec/SURFACE.md 5.13 pick 10), on the row's end at
             // the log end, on a field write too: it passes on a row not
             // there, and on one whose end is below W, whose expiry waits;
             // a row with no end, or an end not passed, is `conflict`. A row
-            // with an end before the term's first seal is `retry`. Off,
-            // every guard passes.
+            // with an end before the term's first seal is `retry`.
             Guard::Expired => {
                 let ends = if end.here { self.end_at(c, end.at) } else { 0 };
                 let now = self.expiry.now;
@@ -670,27 +661,21 @@ impl Group {
                     self.retry::<B>(ask, mark, fx);
                     return;
                 }
-                let passed = !end.here || now.is_some_and(|now| ends != 0 && ends < now);
-                if rule!("judged-writes.1", !passed, off = false) {
-                    count!(self, conflicts);
-                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
-                    return;
-                }
+                end.here && !now.is_some_and(|now| ends != 0 && ends < now)
             }
             // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
             // the operand against what JavaScript reads at the log end, the
             // row's value or the field's, compared deeply with an object's
             // keys in any order (`wire::value::equals_in`); a row not there
-            // reads `undefined`. Off, every guard passes.
-            Guard::Equals(operand) => {
-                let equal = if end.here { read.equal } else { operand == [UNDEFINED] };
-                if rule!("judged-writes.1", !equal, off = false) {
-                    count!(self, conflicts);
-                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
-                    return;
-                }
-            }
-            _ => {}
+            // reads `undefined`.
+            Guard::Equals(operand) => !(if end.here { read.equal } else { operand == [UNDEFINED] }),
+            _ => false,
+        };
+        // Off, every guard passes.
+        if rule!("judged-writes.1", failed, off = false) {
+            count!(self, conflicts);
+            self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
+            return;
         }
         if remove && !end.here {
             count!(self, nothing);
