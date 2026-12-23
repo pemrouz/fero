@@ -1249,6 +1249,26 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   among them) and `tests/version_plants.rs` switches each of its eleven
   marked ids off in turn and lists the format model's fixes left out by
   hand.
+- `full.rs` (step G3's kernel half and G13's full follower; HEAL 2.11):
+  a full disk. `Space`, one a kernel thread, holds the free space `io`
+  last posted, the reserve's size and the snapshot room, and says
+  whether space is short: free space below the reserve plus the room,
+  never before a post. Each group keeps one flag, set by `Group::short`:
+  while it is set, a data write (`data`: every change but a remove; a
+  batch or a hand-in taken whole if any of its changes is) is refused
+  `disk-full` (71) at once at the door in `judge.rs`, and a hand-in
+  taken whole beside its `too-large` in `hand.rs`. A full follower:
+  `says`, whether a machine's pings say full, which `heal.rs` reads so it
+  does not answer now, and `gone`, whether they have said so for longer
+  than `evict.after`, which the table of machines finds at a tick
+  (`Machine::full`, `Machine::full_past`, told once as `Change::Full`)
+  and `heal.rs` reads as it reads a silent machine's gone mark; every
+  marker sits here. `tests/full.rs` runs its rows (`tests/fulls/`, two
+  drawn checks among them), `tests/full_plants.rs` switches
+  `journal.15` off and lists the mistakes planted by hand,
+  `tests/full_room.rs` holds this file to no heap word but a refusal's
+  answer and, with `tally`, a short group's room through its refusals,
+  and `tests/full_speed.rs` is its timed reading, ignored in the suite.
 
 ## Rules the crate keeps
 
