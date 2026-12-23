@@ -52,7 +52,7 @@
 
 use alloc::vec::Vec;
 
-use crate::code::{is_named, CONFLICT, FENCED, MOVED, NO_LEADER, RETRY};
+use crate::code::{is_named, CONFLICT, FENCED, INVALID, MOVED, NO_LEADER, RETRY, RULE, SCHEMA};
 use crate::frame::{begin_message, end_message, ANSWER};
 use crate::num::{ix, put_u16, put_u64, put_varint, Reader};
 use crate::slot::SLOTS;
@@ -97,7 +97,7 @@ pub const fn has_current(code: u8) -> bool {
 /// `threw`.
 #[must_use]
 pub const fn has_reason(code: u8) -> bool {
-    matches!(code, 52 | 19 | 18 | 56)
+    matches!(code, RULE | INVALID | SCHEMA | THREW)
 }
 
 /// One run of a layout (field 12, part 5): `len` slots from `first`, held

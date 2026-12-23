@@ -29,6 +29,10 @@ pub const ABSENT_ROW: u8 = 15;
 /// `sparse-hole`: a remove of an array's own item or its `length`
 /// (`shape-rule.2`).
 pub const SPARSE_HOLE: u8 = 17;
+/// `schema`: a value the resource's schema refuses.
+pub const SCHEMA: u8 = 18;
+/// `invalid`: a value the resource's validation refuses.
+pub const INVALID: u8 = 19;
 /// `forbidden`: an ask from outside on a slot leader's own stream.
 pub const FORBIDDEN: u8 = 21;
 
@@ -38,6 +42,8 @@ pub const FORBIDDEN: u8 = 21;
 pub const CONFLICT: u8 = 50;
 /// `fenced`: a write under a lock another holds now.
 pub const FENCED: u8 = 51;
+/// `rule`: a write a rule of the app refuses.
+pub const RULE: u8 = 52;
 /// `threw`: app code threw. In a hand-in, the one refusal that comes with
 /// changes (SHAPES 10.2 field 4).
 pub const THREW: u8 = 56;
