@@ -25,9 +25,15 @@ mod snaps;
 
 use kernel::snap::{Cut, Piece, Size, PIECE};
 
+/// The two statements of a cut's walks that touch the heap, each with the
+/// function it stands in.
+const KEYS: (&str, &str) = ("fn walk(&mut self", "let mut keys = Vec::with_capacity(scratch.len());");
+const BACK: (&str, &str) = ("fn take(&mut self)", "self.runs[ix(r)].keys = Vec::new();");
+
 #[test]
 fn a_rows_code_names_no_heap_word() {
-    Source::of(env!("CARGO_MANIFEST_DIR"), "snap.rs").may_grow().none_but(
+    let snap = Source::of(env!("CARGO_MANIFEST_DIR"), "snap.rs").may_grow();
+    snap.none_but(
         &[
             ("-> Vec<Stream> {", "the streams of the tables, once a cut"),
             ("-> Tables {", "the tables, once a cut"),
@@ -35,10 +41,13 @@ fn a_rows_code_names_no_heap_word() {
             ("fn build(", "the tree over the runs, once between the two passes"),
         ],
         &[
-            ("let mut keys = Vec::with_capacity(scratch.len());", "a run's keys, laid in its order: one block a walk"),
-            ("self.runs[ix(r)].keys = Vec::new();", "an ended run's keys go back: one a run"),
+            (KEYS.1, "a run's keys, laid in its order: one block a walk"),
+            (BACK.1, "an ended run's keys go back: one a run"),
         ],
     );
+    for (head, line) in [KEYS, BACK] {
+        assert!(snap.item(head).contains(line), "`{line}` has left `{head}`");
+    }
 }
 
 /// The cut's room and the piece's at each step of a cut of `x` read

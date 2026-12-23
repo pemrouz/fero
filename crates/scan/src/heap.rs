@@ -139,7 +139,8 @@ impl Source {
 
     /// Holds that no line names a word, but in the items of `left_out`,
     /// each given by a text of its first line, and in the texts of `kept`;
-    /// each with why it may.
+    /// each with why it may. A text that is a whole statement, to its `;`,
+    /// is kept once: a second one is read as any other line.
     ///
     /// # Panics
     /// When a line does, with each such line; and when one of `left_out` or
@@ -167,8 +168,11 @@ impl Source {
                 code.clear();
             }
             for (k, (text, _)) in kept.iter().enumerate() {
-                hides[left_out.len() + k] |= code.contains(text);
-                code = code.replace(text, " ");
+                let hides = &mut hides[left_out.len() + k];
+                if !(*hides && text.ends_with(';')) && code.contains(text) {
+                    *hides = true;
+                    code = code.replace(text, " ");
+                }
             }
             for word in self.named(&code) {
                 found.push(format!("{}:{}: `{word}`: {}", self.file, line.n, line.code.trim()));
@@ -231,6 +235,12 @@ mod tests {
         for line in ["fx.sends.push(m.clone());", "self.sends.push(1);", "let n = 1;"] {
             assert!(!step(line).faults(NEW, kept).is_empty(), "passed `{line}`");
         }
+        let twice = step("self.keys = Vec::new();\n    self.keys = Vec::new();");
+        assert_eq!(
+            twice.faults(NEW, &[("self.keys = Vec::new();", "once")]).len(),
+            1,
+            "a whole statement is kept once"
+        );
         let plain = step("let n = 1;");
         assert_eq!(plain.faults(&[], &[]).len(), 1, "an item no list leaves out is read");
         for stale in [("fn gone(", "made once"), ("fn step(", "names no word"), ("vec![1]", "")] {
