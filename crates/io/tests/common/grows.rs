@@ -128,17 +128,15 @@
 //!   last reopen: a write of its row guarded as new is told `conflict`.
 
 use std::cell::Cell;
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::Shutdown;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::RealDisk;
-use ::io::journal;
-use ::io::kthread::{Call, Loop};
+use ::io::kthread::Call;
 use ::io::links;
 use ::io::load::{self, Load};
 use ::io::room::Room;
@@ -146,15 +144,14 @@ use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
+use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
+use wire::frame::{self, end_message, CAP};
 use wire::tape::{kind, Event};
 use wire::value::{put_value, Value};
-use wire::Keys;
 
-use super::srows::{ports, turn_all, Halts};
+use super::client::{call, head, part, root_call, sealed, write, write_row, Client, Flowed};
+use super::server::{self, halted, leads, ports, turn_all, Halts};
 use super::{Row, Scratch, DIALS};
 use crate::check;
 
@@ -258,40 +255,10 @@ fn open_orders(s: &Server) {
     }
 }
 
-/// Server `me` of `hosts` under this thread's setting, the test thread its
-/// main.
+/// Server `me` of `hosts` under this thread's setting, with a short lease,
+/// the test thread its main.
 pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
-    let h = Arc::clone(halts);
-    let l = Arc::clone(halts);
-    Opts {
-        project: "shop".into(),
-        hosts: hosts.to_vec(),
-        me,
-        dir: dir.path().to_path_buf(),
-        disk: Arc::new(RealDisk),
-        lease: DIALS,
-        journal: journal::Dials::SHELL,
-        links: links::Dials::default(),
-        raft: kernel::Dials::default(),
-        flow: kernel::flow::Dials::default(),
-        run: Loop::SHELL,
-        tape: ::io::tape::Dials::SHELL,
-        wake: Some(::io::kthread::unpark(thread::current())),
-        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
-        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        early: false,
-        asks: None,
-        tape_off: false,
-        time_steps: false,
-        tls: None,
-        meter: None,
-        threads: SETTING.get(),
-    }
-}
-
-pub fn leads(s: &Server) -> bool {
-    let st = s.stats();
-    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+    Opts { lease: DIALS, threads: SETTING.get(), ..server::opts(dir, hosts, me, halts) }
 }
 
 /// A server of one under `group` with `orders` open and led.
@@ -302,69 +269,6 @@ pub fn one_server(dir: &Scratch, halts: &Halts) -> Result<(Server, Vec<String>, 
     let mut room = Room::new(1 << 20);
     check!(turn_all(&[&s], &mut room, 10_000, || leads(&s)), "the server leads both groups");
     Ok((s, hosts, room))
-}
-
-/// A partition of `orders` whose slot is in group `g`.
-pub fn part(g: u16) -> String {
-    (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
-}
-
-fn hello() -> Vec<u8> {
-    let mut f = Vec::new();
-    begin(&mut f);
-    let h = Hello {
-        project: "shop",
-        version: VERSION,
-        lowest: VERSION,
-        role: Role::Client,
-        member: [0; 16],
-        nonce: [6; 16],
-    };
-    put_hello(&mut f, &h).unwrap();
-    seal(&mut f, VERSION, &[]).unwrap();
-    f
-}
-
-pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8], count: u64) -> AskHead<'a> {
-    AskHead {
-        ask,
-        kind,
-        resource: resource_id("shop", "orders"),
-        check: None,
-        stream,
-        number,
-        floor: number.min(1),
-        copy: 0,
-        call_id: ask,
-        time_left: 5_000,
-        before: number.saturating_sub(1),
-        stage: 0,
-        path,
-        count,
-    }
-}
-
-/// An `ASK` message, ask `n`: write `number` of stream `100 + g`, of
-/// `[<group g's partition>, "r<n>"]` (a stream a group, so each group's
-/// judge sees its numbers rise one by one).
-pub fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
-    let at = begin_ask(m, &head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let (p, r) = (part(g), format!("r{n}"));
-    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-    end_message(m, at, 0).unwrap();
-}
-
-/// An `ASK` message, ask `n`: write `number` of `stream`, of `[<group g's
-/// partition>, row]`, guarded as a new row.
-pub fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u16, &str)) {
-    let at = begin_ask(m, &head(n, AskKind::Write, stream, number, NO_PATH, 1));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let new = Guard::Version(wire::version::Version::ZERO);
-    put_ask_write(m, Type::Update, &[Step::Text(&part(g)), Step::Text(row)], &[], None, Some(&v), new);
-    end_message(m, at, 0).unwrap();
 }
 
 /// What `write` of ask `n` is told once it is not `no-leader`, `moved` or
@@ -402,27 +306,6 @@ fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
     end_message(m, at, 0).unwrap();
 }
 
-/// An `ASK` message: a call of method `m` on `[<group g's partition>,
-/// "r"]`, ask `ask`, numbered `number`.
-pub fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
-    let mut path = Vec::new();
-    wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]);
-    let at = begin_ask(m, &head(ask, AskKind::Call, 200 + u64::from(g), number, &path, 0));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(m, "m", &v);
-    end_message(m, at, 0).unwrap();
-}
-
-/// An `ASK` message: a root call (no row key) of method `m`, ask `ask`.
-pub fn root_call(m: &mut Vec<u8>, ask: u64) {
-    let at = begin_ask(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(m, "m", &v);
-    end_message(m, at, 0).unwrap();
-}
-
 /// Call 1's entry: the end of root call `ask` on `link`, group "none".
 pub fn root_end(link: u32, ask: u64) -> Vec<u8> {
     let mut v = Vec::new();
@@ -453,130 +336,6 @@ fn taken_call(s: &Server, room: &mut Room) -> Result<u32, String> {
         thread::sleep(Duration::from_millis(5));
     }
     Err("no call taken in 10 s".into())
-}
-
-pub fn sealed(messages: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-    begin(&mut f);
-    f.extend_from_slice(messages);
-    seal(&mut f, VERSION, &[]).unwrap();
-    f
-}
-
-/// Each answer's leaders as the client read them, by ask.
-type Leaders = Arc<Mutex<Vec<(u64, Vec<u8>)>>>;
-
-/// A client link reading on a thread of its own: each frame read strictly,
-/// each answer kept by ask with its frame's number, and how it ended.
-pub struct Client {
-    sock: TcpStream,
-    answers: Arc<Mutex<Vec<(u64, u8, u64)>>>,
-    leaders: Leaders,
-    flows: Arc<Mutex<Vec<Flowed>>>,
-    ended: Arc<Mutex<Option<String>>>,
-    frames: Arc<AtomicU64>,
-}
-
-/// A `SNAP`, `DELTA` or `END` as the client read it: its verb, its sub,
-/// and for a `DELTA` the group of the first slot it touched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Flowed {
-    verb: u8,
-    sub: u64,
-    group: Option<u16>,
-}
-
-impl Client {
-    pub fn new(host: &str) -> Client {
-        let mut sock = TcpStream::connect(host).unwrap();
-        sock.set_nodelay(true).unwrap();
-        sock.write_all(&hello()).unwrap();
-        let answers = Arc::new(Mutex::new(Vec::new()));
-        let leaders = Arc::new(Mutex::new(Vec::new()));
-        let flows = Arc::new(Mutex::new(Vec::new()));
-        let ended = Arc::new(Mutex::new(None));
-        let frames = Arc::new(AtomicU64::new(0));
-        let (a, e, n) = (Arc::clone(&answers), Arc::clone(&ended), Arc::clone(&frames));
-        let (fl, le) = (Arc::clone(&flows), Arc::clone(&leaders));
-        let mut r = sock.try_clone().unwrap();
-        thread::spawn(move || {
-            let mut inb = Vec::new();
-            let mut buf = [0u8; 65536];
-            let why = loop {
-                while inb.len() >= 12 {
-                    let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
-                    if inb.len() < 12 + len {
-                        break;
-                    }
-                    let f: Vec<u8> = inb.drain(..12 + len).collect();
-                    let k = n.fetch_add(1, Ordering::AcqRel);
-                    // The header's version as `cluster-version.1` gives it:
-                    // a frame of another is the link's end.
-                    if f[1] != VERSION {
-                        *e.lock().unwrap() = Some(format!("frame {k} of version {}", f[1]));
-                        return;
-                    }
-                    let Ok(read) = frame::read(&f, CAP) else {
-                        *e.lock().unwrap() = Some(format!("frame {k} does not read"));
-                        return;
-                    };
-                    for m in read.messages() {
-                        if m.verb == ANSWER {
-                            let x = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
-                            if let Some(c) = x.check {
-                                le.lock().unwrap().push((x.ask, c.groups.map(|g| g.leader).collect()));
-                            }
-                            a.lock().unwrap().push((x.ask, x.code, k));
-                        } else if matches!(m.verb, frame::SNAP | frame::DELTA | frame::END) {
-                            let sub = wire::Reader::new(m.body).varint().unwrap();
-                            let group = match m.verb {
-                                frame::DELTA => {
-                                    let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
-                                    Some(d.touched.next().map_or(0, |(slot, _)| u16::from(slot >= 2048)))
-                                }
-                                // A picture's last part: its place's group.
-                                frame::SNAP => wire::flow::snap(m.flags, m.body, &mut Keys::new())
-                                    .unwrap()
-                                    .place
-                                    .and_then(|mut p| p.next())
-                                    .map(|(slot, _)| u16::from(slot >= 2048)),
-                                _ => None,
-                            };
-                            fl.lock().unwrap().push(Flowed { verb: m.verb, sub, group });
-                        }
-                    }
-                }
-                match r.read(&mut buf) {
-                    Ok(0) => break "ended".to_string(),
-                    Err(err) => break err.to_string(),
-                    Ok(got) => inb.extend_from_slice(&buf[..got]),
-                }
-            };
-            *e.lock().unwrap() = Some(why);
-        });
-        Client { sock, answers, leaders, flows, ended, frames }
-    }
-
-    fn flows(&self) -> Vec<Flowed> {
-        self.flows.lock().unwrap().clone()
-    }
-
-    pub fn send(&mut self, f: &[u8]) {
-        let _ = self.sock.write_all(f);
-    }
-
-    pub fn codes(&self, ask: u64) -> Vec<u8> {
-        self.answers.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1).collect()
-    }
-
-    /// The leaders each check of ask `ask`'s answers names, by group.
-    pub fn leaders(&self, ask: u64) -> Vec<Vec<u8>> {
-        self.leaders.lock().unwrap().iter().filter(|a| a.0 == ask).map(|a| a.1.clone()).collect()
-    }
-
-    pub fn ended(&self) -> Option<String> {
-        self.ended.lock().unwrap().clone()
-    }
 }
 
 /// A gather's form among the hand-offs (SHAPES 10.4, kind 23).
@@ -611,10 +370,6 @@ pub fn threads_events(dir: &Path) -> Result<Vec<(u64, Vec<Seen>)>, String> {
         out.push((life.thread, ev));
     }
     Ok(out)
-}
-
-pub fn halted(halts: &Halts) -> Vec<String> {
-    halts.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
 fn asks_for_both_groups_in_one_frame_are_judged_once_a_group() -> Result<(), String> {

@@ -32,9 +32,9 @@ use std::time::{Duration, Instant};
 
 use ::io::load::{self, Load};
 use common::bare::{
-    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, ports, tokens, until, Draw, Proc, LEASE, NAME, PROJECT,
-    WAIT,
+    boot_dir, cluster_up, cluster_up_on, group0, load_on, logs, tokens, until, Draw, Proc, LEASE, NAME, PROJECT, WAIT,
 };
+use common::server::ports;
 use common::Scratch;
 use kernel::RowBody;
 

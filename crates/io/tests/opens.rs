@@ -26,28 +26,25 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::net::TcpStream;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::RealDisk;
-use ::io::journal;
 use ::io::kthread::{Call, Loop};
-use ::io::links;
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
-use ::io::tape::Threads;
-use common::srows::{ports, Halts};
+use ::io::tape::{Dials, Threads};
+use common::client::{hello, part, sealed, Frames};
+use common::server::{self, ports, Halts};
 use common::{Scratch, DIALS};
 use kernel::resource_id;
 use wire::answer::DONE;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
-use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
+use wire::frame::{self, end_message, ANSWER, CAP};
 use wire::value::{put_value, Value};
 use wire::Keys;
 
@@ -69,40 +66,16 @@ fn threads() -> Threads {
 }
 
 fn start(dir: &Scratch, hosts: &[String], me: usize, threads: Threads, halts: &Halts) -> Server {
-    let h = Arc::clone(halts);
-    let l = Arc::clone(halts);
-    let age_ns = if env("IO_AGE").as_deref() == Some("off") { u64::MAX } else { ::io::tape::Dials::SHELL.age_ns };
+    let age_ns = if env("IO_AGE").as_deref() == Some("off") { u64::MAX } else { Dials::SHELL.age_ns };
     let spin_ns = env("IO_SPIN_NS").and_then(|v| v.parse().ok()).unwrap_or(Loop::SHELL.spin_ns);
     Server::start(Opts {
-        project: "shop".into(),
-        hosts: hosts.to_vec(),
-        me,
-        dir: dir.path().to_path_buf(),
-        disk: Arc::new(RealDisk),
         lease: DIALS,
-        journal: journal::Dials::SHELL,
-        links: links::Dials::default(),
-        raft: kernel::Dials::default(),
-        flow: kernel::flow::Dials::default(),
         run: Loop { spin_ns, ..Loop::SHELL },
-        tape: ::io::tape::Dials { age_ns, ..::io::tape::Dials::SHELL },
-        wake: Some(::io::kthread::unpark(thread::current())),
-        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
-        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        early: false,
-        asks: None,
-        tape_off: false,
-        time_steps: false,
-        tls: None,
-        meter: None,
+        tape: Dials { age_ns, ..Dials::SHELL },
         threads,
+        ..server::opts(dir, hosts, me, halts)
     })
     .unwrap()
-}
-
-/// A partition whose slot is in group `g`.
-fn part(g: u16) -> String {
-    (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
 }
 
 /// One client link: each answer's code by its ask number.
@@ -115,41 +88,19 @@ impl Client {
     fn new(host: &str) -> Client {
         let mut sock = TcpStream::connect(host).unwrap();
         sock.set_nodelay(true).unwrap();
-        let mut f = Vec::new();
-        begin(&mut f);
-        let h = Hello {
-            project: "shop",
-            version: VERSION,
-            lowest: VERSION,
-            role: Role::Client,
-            member: [0; 16],
-            nonce: [7; 16],
-        };
-        put_hello(&mut f, &h).unwrap();
-        seal(&mut f, VERSION, &[]).unwrap();
-        sock.write_all(&f).unwrap();
+        sock.write_all(&hello()).unwrap();
         let answers = Arc::new(Mutex::new(BTreeMap::new()));
         let a = Arc::clone(&answers);
         let mut r = sock.try_clone().unwrap();
         thread::spawn(move || {
-            let mut inb = Vec::new();
-            let mut buf = [0u8; 65536];
-            loop {
-                while inb.len() >= 12 {
-                    let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
-                    if inb.len() < 12 + len {
-                        break;
-                    }
-                    let f: Vec<u8> = inb.drain(..12 + len).collect();
+            let mut inb = Frames::default();
+            while inb.more(&mut r).unwrap_or(false) {
+                while let Some(f) = inb.whole() {
                     let Ok(read) = frame::read(&f, CAP) else { return };
                     for m in read.messages().filter(|m| m.verb == ANSWER) {
                         let x = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
                         a.lock().unwrap().insert(x.ask, x.code);
                     }
-                }
-                match r.read(&mut buf) {
-                    Ok(0) | Err(_) => return,
-                    Ok(got) => inb.extend_from_slice(&buf[..got]),
                 }
             }
         });
@@ -182,11 +133,7 @@ impl Client {
         let p = part(g);
         put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text("r")], &[], None, Some(&v), Guard::None);
         end_message(&mut m, at, 0).unwrap();
-        let mut f = Vec::new();
-        begin(&mut f);
-        f.extend_from_slice(&m);
-        seal(&mut f, VERSION, &[]).unwrap();
-        self.sock.write_all(&f).unwrap();
+        self.sock.write_all(&sealed(&m)).unwrap();
     }
 
     fn done(&self) -> usize {

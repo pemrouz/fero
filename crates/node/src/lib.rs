@@ -35,7 +35,6 @@ use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
 use io::kthread::Wake;
 use io::line::{Buf, Settings, Shell};
-use io::server::Error;
 use io::Refused;
 
 /// What lets a server's wake go, called once, after the server has
@@ -132,7 +131,7 @@ pub(crate) fn start(env: usize, settings: &[u8], wake: Wake, let_go: LetGo) -> R
     }
     let s = Settings::read(settings).map_err(|r| refused(&r))?;
     HOOK.call_once(io::server::panic_hook);
-    let shell = Shell::start(s, wake).map_err(|Error::Refused(r)| refused(&r))?;
+    let shell = Shell::start(s, wake).map_err(|r| refused(&r))?;
     p.live = Some(Live { shell, env, let_go });
     Ok(())
 }

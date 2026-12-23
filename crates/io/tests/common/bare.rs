@@ -4,7 +4,6 @@
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +19,8 @@ use ::io::lease::{self, OnLost};
 use ::io::load::{self, Load, Shown};
 use ::io::names::Cluster;
 use kernel::{Row, RowBody};
+
+use super::server::ports;
 
 pub const BARE: &str = env!("CARGO_BIN_EXE_bare");
 pub const PROJECT: &str = "shop";
@@ -163,12 +164,6 @@ impl Drop for Proc {
             self.kill();
         }
     }
-}
-
-/// `n` ports free on loopback now.
-pub fn ports(n: usize) -> Vec<String> {
-    let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
-    held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
 }
 
 /// How many times a cluster's start is tried when a port it was given is

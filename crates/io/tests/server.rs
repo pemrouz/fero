@@ -14,8 +14,8 @@
 
 mod common;
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::Write;
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
@@ -28,78 +28,25 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Made;
 use ::io::timing::AskTimes;
-use ::io::{journal, lease, links};
+use ::io::{journal, links};
+use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
+use common::server::{self, leads, led, ports, turn_until, Halts};
 use common::{who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
-use wire::ask::{begin_ask, put_call, AskHead, AskKind};
-use wire::change::{put_key, Step};
-use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
-use wire::value::{put_value, Value};
-use wire::Keys;
 
 const PROJECT: &str = "shop";
 const NAME: &str = "orders";
 
-/// What the server's threads stopped with, if anything.
-type Halts = Arc<Mutex<Vec<String>>>;
-
-/// One port free on loopback now.
-fn port() -> String {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
-}
-
-/// A server of `hosts`' member `me` on `dir`, the test thread its main.
+/// Server `me` of `hosts` on `dir`, with small journal files, its groups
+/// on one kernel thread.
 fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
-    let h = Arc::clone(halts);
-    let l = Arc::clone(halts);
     Opts {
-        project: PROJECT.into(),
-        hosts: hosts.to_vec(),
-        me,
-        dir: dir.path().to_path_buf(),
-        disk: Arc::new(RealDisk),
-        lease: lease::Dials::SHELL,
         journal: journal::Dials { segment: 16 << 20, margin: 6 << 20, ..journal::Dials::SHELL },
-        links: links::Dials::default(),
-        raft: kernel::Dials::default(),
-        flow: kernel::flow::Dials::default(),
-        run: Loop::SHELL,
-        tape: ::io::tape::Dials::SHELL,
-        wake: Some(::io::kthread::unpark(thread::current())),
-        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
-        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        early: false,
-        asks: None,
-        tape_off: false,
-        time_steps: false,
-        tls: None,
-        meter: None,
         threads: ::io::tape::Threads::One,
+        ..server::opts(dir, hosts, me, halts)
     }
-}
-
-/// Turns after each wake until `what` holds, at most `ms`: whether it did.
-fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
-    let end = Instant::now() + Duration::from_millis(ms);
-    let mut room = Room::new(64 << 10);
-    while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL 2.2).
-        if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room);
-        }
-        if what(s) {
-            return true;
-        }
-    }
-    false
-}
-
-fn leads(s: &Server) -> bool {
-    let st = s.stats();
-    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
 }
 
 /// What a stopped life left: its tape files' events joined, checked whole
@@ -155,73 +102,12 @@ fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: 
     made
 }
 
-/// A raw client's call of method `m` on `[part0, "r"]` in `stream`: its
+/// A raw client's call of a row in group 0, ask 1, in `stream`: its
 /// `HELLO` and the `ASK`, in one frame.
 fn call_frame(stream: u64) -> Vec<u8> {
-    let mut f = Vec::new();
-    begin(&mut f);
-    let h = Hello {
-        project: PROJECT,
-        version: VERSION,
-        lowest: VERSION,
-        role: Role::Client,
-        member: [0; 16],
-        nonce: [4; 16],
-    };
-    put_hello(&mut f, &h).unwrap();
-    let part = load::part0();
-    let mut path = Vec::new();
-    put_key(&mut path, &[Step::Text(&part), Step::Text("r")], &[]);
-    let head = AskHead {
-        ask: 1,
-        kind: AskKind::Call,
-        resource: resource_id(PROJECT, NAME),
-        check: None,
-        stream,
-        number: 1,
-        floor: 1,
-        copy: 0,
-        call_id: 1,
-        time_left: 5_000,
-        before: 0,
-        stage: 0,
-        path: &path,
-        count: 0,
-    };
-    let at = begin_ask(&mut f, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(&mut f, "m", &v);
-    end_message(&mut f, at, 0).unwrap();
-    seal(&mut f, VERSION, &[]).unwrap();
-    f
-}
-
-/// The code of the answer to ask 1 on `s`, once it comes.
-fn answer_to_one(s: &mut TcpStream) -> Option<u8> {
-    let mut inb = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        while inb.len() >= 12 {
-            let len = u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]]) as usize;
-            if inb.len() < 12 + len {
-                break;
-            }
-            let f: Vec<u8> = inb.drain(..12 + len).collect();
-            for m in frame::read(&f, CAP).unwrap().messages() {
-                if m.verb == ANSWER {
-                    let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
-                    if a.ask == 1 {
-                        return Some(a.code);
-                    }
-                }
-            }
-        }
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => return None,
-            Ok(n) => inb.extend_from_slice(&buf[..n]),
-        }
-    }
+    let mut m = hello_msg();
+    call_in(&mut m, 1, (stream, 1), 0);
+    sealed(&m)
 }
 
 /// The room (2.8): one room goes through a turn's takes, more takes and a
@@ -230,7 +116,7 @@ fn answer_to_one(s: &mut TcpStream) -> Option<u8> {
 #[test]
 fn one_room_goes_through_takes_and_a_read() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let resource = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] }).line;
@@ -275,7 +161,7 @@ fn one_room_goes_through_takes_and_a_read() {
 #[test]
 fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
@@ -303,7 +189,7 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     let got = Arc::new(Mutex::new(None));
     let g = Arc::clone(&got);
     let reader = thread::spawn(move || {
-        let code = answer_to_one(&mut c);
+        let code = answer_to(&mut c, 1);
         *g.lock().unwrap() = Some(code);
     });
     let answered = turn_until(&s, 10_000, |_| got.lock().unwrap().is_some());
@@ -349,13 +235,11 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
 #[test]
 fn a_server_with_its_tape_off_answers_and_records_nothing() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.tape_off = true;
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     let writer = thread::spawn(move || {
         let mut l = Load::new(o);
@@ -388,14 +272,12 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
 #[test]
 fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let m = Arc::new(::io::meter::Meter::default());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.meter = Some(Arc::clone(&m));
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
     let (asks0, applied0) = (r(&m.asks), r(&m.applied));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
@@ -430,7 +312,7 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
 #[test]
 fn the_meter_counts_entries_of_every_resource() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let m = Arc::new(::io::meter::Meter::default());
     let mut o = opts(&dir, &hosts, 0, &halts);
@@ -470,14 +352,12 @@ fn the_meter_counts_entries_of_every_resource() {
 #[test]
 fn each_ask_is_timed_once_from_its_read_to_its_answer() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let times = Arc::new(AskTimes::default());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.asks = Some(Arc::clone(&times));
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let run = |s: &Server, writes: u64, window: usize, stream: u64| {
         let mut o = load::Opts::new(PROJECT, &hosts, NAME, stream);
         o.window = window;
@@ -516,11 +396,9 @@ fn each_ask_is_timed_once_from_its_read_to_its_answer() {
 #[test]
 fn load_fills_then_writes_one_a_mark() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 1;
     o.rows = 300;
@@ -560,11 +438,9 @@ fn load_fills_then_writes_one_a_mark() {
 #[test]
 fn a_send_whose_wake_comes_late_is_counted_a_block() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let st = Arc::clone(s.stats());
     assert_eq!(st.blocks.load(Ordering::Acquire), 0);
     let mut tries = 0;
@@ -589,11 +465,9 @@ fn a_send_whose_wake_comes_late_is_counted_a_block() {
 #[test]
 fn a_late_wake_holds_up_no_send() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let mut times = Vec::new();
     for _ in 0..9 {
         // Idle first, so the loop parks.
@@ -632,16 +506,14 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
     let (tx, rx) = std::sync::mpsc::channel();
     let _caller = thread::spawn(move || {
         let dir = Scratch::new();
-        let hosts = vec![port()];
+        let hosts = ports(1);
         let halts: Halts = Arc::default();
         // No thread to wake: the only unpark this caller gets is a call's
         // answer, so nothing else rescues a wait that never looks again
         // (the review's plant P9': a park of an hour).
         let mut o = opts(&dir, &hosts, 0, &halts);
         o.wake = None;
-        let s = Server::start(o).unwrap();
-        let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-        assert!(turn_until(&s, 10_000, leads), "the server leads");
+        let s = led(o);
         // An answer's unpark may come after its caller took the answer;
         // let it come and take it, so none is left to cut the wait short.
         thread::sleep(Duration::from_millis(100));
@@ -685,10 +557,8 @@ fn the_stand_in_turns_only_on_a_wake() {
     let halts: Halts = Arc::default();
 
     let dir = Scratch::new();
-    let hosts = vec![port()];
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let hosts = ports(1);
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let (turns, wakes, most) = watch(&s, 2_000);
     assert!(turns <= wakes + 1, "idle: {turns} turns for {wakes} wakes");
     assert!(turns <= 20, "idle: {turns} turns in 2 s");
@@ -696,12 +566,10 @@ fn the_stand_in_turns_only_on_a_wake() {
     assert!(s.stop());
 
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::new(SlowFlush { ms: 100 });
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 256;
     let stop = Arc::new(AtomicBool::new(false));
@@ -733,16 +601,14 @@ fn the_stand_in_turns_only_on_a_wake() {
 fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     const WRITES: u64 = 20_000;
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let world = World::new();
     let d = FaultDisk::new(who(41), &world);
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.run = Loop { outbox: 64 << 10, ..Loop::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let st = Arc::clone(s.stats());
     // The journal's next flush: its segment's handle was opened as a spare.
     let pause = d.pause(&[Op::SyncData], "spare-*");
@@ -791,7 +657,7 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let world = World::new();
     let d = FaultDisk::new(who(41), &world);
@@ -799,9 +665,7 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.run = Loop { outbox: 16 << 10, ..Loop::SHELL };
     o.tape = ::io::tape::Dials { hand: 8 << 10, queue: 2, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let st = Arc::clone(s.stats());
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7a9e);
@@ -847,13 +711,11 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
 #[test]
 fn a_panic_on_the_kernel_thread_outside_a_step_is_a_fault_with_its_tape() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.tape = ::io::tape::Dials { hand: 1 << 30, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    let s = led(o);
     assert_eq!(s.tape_counts().written.load(Ordering::Acquire), 0, "a buffer was handed before the plant");
     s.stats().plant.store(true, Ordering::Release);
     let end = Instant::now() + Duration::from_secs(20);
@@ -881,15 +743,13 @@ fn stopping_with_a_held_writer(
     wait_ns: u64,
 ) -> (Arc<::io::kthread::Stats>, std::path::PathBuf, u64, common::fault::Pause, thread::JoinHandle<bool>, Scratch) {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let d = FaultDisk::new(who(41), &World::new());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.tape = ::io::tape::Dials { wait_ns, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    let s = led(o);
     let pause = d.pause(&[Op::WriteAllAt], "tape-*");
     let (stats, folder, epoch) = (Arc::clone(s.stats()), s.folder().to_path_buf(), s.epoch());
     // The dir outlives the thread that stops the server: the caller holds
@@ -955,15 +815,13 @@ fn a_clean_stop_gives_a_stuck_writer_its_dial_and_no_more() {
 #[test]
 fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let d = FaultDisk::new(who(41), &World::new());
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
     o.tape = ::io::tape::Dials { hand: 1 << 30, age_ns: u64::MAX, ..::io::tape::Dials::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "the server leads");
+    let s = led(o);
     d.fail_flush("spare-*");
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0xd15c);
     o.window = 16;
@@ -1017,7 +875,7 @@ fn node_e_holds_each_option_it_was_made_from() {
         past_cap: df.past_cap + 13,
     };
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.raft = raft;
@@ -1050,7 +908,7 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     use kernel::index::Key;
     use kernel::{LineCall, NodeIn, NodeOut, Tape};
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
@@ -1143,11 +1001,9 @@ fn a_made_record_keeps_any_project_name() {
 #[test]
 fn a_line_call_waits_one_step_behind_inputs() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let st = Arc::clone(s.stats());
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 4096;
@@ -1186,7 +1042,7 @@ fn a_line_call_waits_one_step_behind_inputs() {
 #[test]
 fn a_reopen_restores_at_the_mark_its_flush_gives() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
     let open = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
@@ -1221,13 +1077,11 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
 #[test]
 fn an_idle_wake_is_given_at_once() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.run = Loop { wake_gap_ns: 500_000_000, ..Loop::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     let mut room = Room::new(64 << 10);
     for k in 0..3u64 {
         // Past the gap, so the call's own wake is never held.
@@ -1250,7 +1104,7 @@ fn an_idle_wake_is_given_at_once() {
         }
         let took = answered.expect("the write's answer came");
         assert!(took <= Duration::from_millis(150), "call {k}: the answer's wake came {took:?} after the call's");
-        assert_eq!(answer_to_one(&mut c), Some(DONE), "call {k} ends done");
+        assert_eq!(answer_to(&mut c, 1), Some(DONE), "call {k} ends done");
     }
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     assert!(s.stop());
@@ -1271,7 +1125,8 @@ fn an_idle_wake_is_given_at_once() {
 /// door table's D34 holds the fix with none.
 #[test]
 fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
-    use common::srows::{member_opts, ports, turn_all};
+    use common::server::turn_all;
+    use common::srows::member_opts;
     let hosts = ports(3);
     let halts: Halts = Arc::default();
     let dirs: Vec<Scratch> = (0..3).map(|_| Scratch::new()).collect();
@@ -1329,19 +1184,18 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
 /// name the start passes on.
 #[test]
 fn a_dir_boot_refuses_stops_the_start_with_its_name() {
-    use ::io::server::Error;
     use ::io::Refused;
     // One life, stopped cleanly: its folder is the next life's retired one.
     let life = |plant: &dyn Fn(&std::path::Path, u64, [u8; 16])| -> Refused {
         let dir = Scratch::new();
-        let hosts = vec![port()];
+        let hosts = ports(1);
         let halts: Halts = Arc::default();
         let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
         let (folder, epoch, member) = (s.folder().to_path_buf(), s.epoch(), s.member());
         assert!(s.stop());
         plant(&folder, epoch, member);
         match Server::start(opts(&dir, &hosts, 0, &halts)) {
-            Err(Error::Refused(r)) => r,
+            Err(r) => r,
             Ok(_) => panic!("a server started on a dir boot refuses"),
         }
     };
@@ -1380,14 +1234,13 @@ fn a_dir_boot_refuses_stops_the_start_with_its_name() {
 /// disk's error with no name, and the addon threw it with no code.
 #[test]
 fn a_start_that_fails_on_the_system_is_refused_config() {
-    use ::io::server::Error;
     let halts: Halts = Arc::default();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let base = Scratch::new();
     // A dir that does not exist.
     let mut o = opts(&base, &hosts, 0, &halts);
     o.dir = base.path().join("no").join("such").join("dir");
-    let Err(Error::Refused(r)) = Server::start(o) else { panic!("a start on a dir that does not exist is a refusal") };
+    let Err(r) = Server::start(o) else { panic!("a start on a dir that does not exist is a refusal") };
     assert_eq!((r.name, r.code), ("config", 120), "{r}");
     assert!(r.to_string().starts_with("config (120): the server did not start: "), "{r}");
     // A dir that is a file.
@@ -1395,7 +1248,7 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
     std::fs::write(&file, b"x").unwrap();
     let mut o = opts(&base, &hosts, 0, &halts);
     o.dir = file;
-    let Err(Error::Refused(r)) = Server::start(o) else { panic!("a start on a file is a refusal") };
+    let Err(r) = Server::start(o) else { panic!("a start on a file is a refusal") };
     assert_eq!((r.name, r.code), ("config", 120), "{r}");
 }
 
@@ -1409,7 +1262,7 @@ fn a_start_that_fails_on_the_system_is_refused_config() {
 fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_sentence() {
     use common::bare::{until, Proc, LEASE};
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let first = Proc::start(dir.path(), &hosts, 0, LEASE);
     assert!(until(|| first.up()), "the first life did not come up");
     assert!(first.stop(), "the first life did not stop cleanly");
@@ -1444,7 +1297,7 @@ fn a_real_process_on_a_condemned_dir_exits_1_with_the_name_and_129_in_its_senten
 fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
     use common::bare::{until, Proc, LEASE};
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let first = Proc::start(dir.path(), &hosts, 0, LEASE);
     assert!(until(|| first.up()), "the first life did not come up");
     let mut second = Proc::start(dir.path(), &hosts, 0, LEASE);
@@ -1469,7 +1322,7 @@ fn a_real_process_on_a_held_dir_exits_1_with_dir_held_in_its_sentence() {
 #[test]
 fn a_full_disk_halts_the_server_disk_full() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let world = World::new();
     let d = FaultDisk::new(who(41), &world);
@@ -1478,9 +1331,7 @@ fn a_full_disk_halts_the_server_disk_full() {
     o.tape_off = true;
     let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
     o.journal = tiny;
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(o);
     // From here no file may grow by more than a little: the spare cannot be made.
     d.room(64 << 10);
     let mut l = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
@@ -1515,17 +1366,15 @@ fn a_full_disk_halts_the_server_disk_full() {
 #[test]
 fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, 0, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
+    let s = led(opts(&dir, &hosts, 0, &halts));
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
     c.write_all(&call_frame(0)).unwrap();
     let got = Arc::new(Mutex::new(None));
     let g = Arc::clone(&got);
     let reader = thread::spawn(move || {
-        let code = answer_to_one(&mut c);
+        let code = answer_to(&mut c, 1);
         *g.lock().unwrap() = Some(code);
     });
     let answered = turn_until(&s, 10_000, |_| got.lock().unwrap().is_some());
@@ -1548,13 +1397,11 @@ fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
 fn a_walk_stopped_at_the_bound_goes_on_at_once() {
     use ::io::load::watch;
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.run = Loop { tick_ns: 1_000_000_000, ..Loop::SHELL };
-    let s = Server::start(o).unwrap();
-    let _ = s.call(Call::Open { name: NAME.into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 20_000, leads), "this server leads both groups");
+    let s = led(o);
     let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
     o.window = 64;
     o.rows = 1000;

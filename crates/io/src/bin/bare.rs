@@ -106,12 +106,12 @@ mod linux {
 
     use ::io::clock;
     use ::io::disk::{Disk, RealDisk, SlowFlush};
-    use ::io::kthread::{self, Call, Loop};
+    use ::io::kthread::{self, Call};
     use ::io::meter::Meter;
     use ::io::room::Room;
     use ::io::server::{self, Opts, Server};
     use ::io::timing::AskTimes;
-    use ::io::{journal, lease, links, sock, tape};
+    use ::io::{lease, links, sock, tape};
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -244,36 +244,25 @@ mod linux {
         // What the dials' runs read back (spec/SHELL.md 5.5): the values
         // this server runs with, switch or none.
         say(&format!("dials threads {} ready {}", link_dials.threads, raft.committed_per_ready));
-        let opts = Opts {
-            project,
-            hosts,
-            me,
-            dir,
+        let mut opts = Opts {
             disk,
-            lease: switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()).map_or(lease::Dials::SHELL, |ms| {
-                let lease_ns = ms * 1_000_000;
-                lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 }
-            }),
-            journal: journal::Dials::SHELL,
             links: link_dials,
             raft,
-            flow: kernel::flow::Dials::default(),
-            run: Loop::SHELL,
-            tape: tape::Dials::SHELL,
-            wake: Some(kthread::unpark(thread::current())),
-            on_lost: lease::stop_process(),
-            halt: server::stop_process(),
             early: switch("FERO_BARE_EARLY").is_some(),
             asks: asks.clone(),
             tape_off,
-            time_steps: false,
             tls,
             meter: meter.clone(),
             threads,
+            ..Opts::new(project, hosts, me, dir)
         };
+        if let Some(ms) = switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()) {
+            let lease_ns = ms * 1_000_000;
+            opts.lease = lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 };
+        }
         let s = match Server::start(opts) {
             Ok(s) => s,
-            Err(server::Error::Refused(r)) => r.stop(),
+            Err(r) => r.stop(),
         };
         // The standard input's end is the clean stop; a line `time` starts
         // the asks' timing.
