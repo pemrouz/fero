@@ -89,6 +89,10 @@ pub struct Group {
     pub(crate) expiry: Expiry,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
+    /// For tests only, with the tally: whether the apply folds each record
+    /// alone, never a run in one pass (`Group::fold_runs`).
+    #[cfg(feature = "tally")]
+    pub(crate) alone: bool,
     /// Whether every write the judge takes is entered at once in its row's
     /// pending value, the overlay A2 timed (feature `overlay`).
     #[cfg(feature = "overlay")]
@@ -140,6 +144,8 @@ impl Group {
             expiry: Expiry::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
+            #[cfg(feature = "tally")]
+            alone: false,
             #[cfg(feature = "overlay")]
             entered: false,
         }
@@ -153,6 +159,25 @@ impl Group {
     #[cfg(feature = "overlay")]
     pub fn enter_at_judging(&mut self, on: bool) {
         self.entered = on;
+    }
+
+    /// For tests only, with the tally (spec/SURFACE.md 5.15, pick 4): with
+    /// `on` false, the apply folds each record alone, as before the run's
+    /// pass, so a twin copy can hold what each record notes to the fold of
+    /// each alone; on, as the apply ships.
+    #[cfg(feature = "tally")]
+    pub fn fold_runs(&mut self, on: bool) {
+        self.alone = !on;
+    }
+
+    /// Whether the apply folds each record alone: only a test's twin
+    /// (`Group::fold_runs`), never as the apply ships.
+    #[inline(always)]
+    pub(crate) fn alone(&self) -> bool {
+        #[cfg(feature = "tally")]
+        return self.alone;
+        #[cfg(not(feature = "tally"))]
+        false
     }
 
     /// Takes one input. `fx` is cleared first, keeping its capacity, and
@@ -217,7 +242,7 @@ impl Group {
     /// call taken since the last take and still running goes up
     /// (`calls.rs`).
     fn take(&mut self, c: &Chunks, fx: &mut Effects) {
-        self.window.take(c, fx);
+        self.window.take(c, &self.big, fx);
         self.calls.take(self.term, fx);
         self.taken = self.applied;
     }

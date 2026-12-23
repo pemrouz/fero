@@ -1934,6 +1934,13 @@ fn greedy_parts(takes: &[Vec<(u8, Vec<u8>)>], kind: u8, whole: &[u8], ends: &[us
 /// Rows `a` to `l` of group 0's partition.
 const ROWS: [&str; 12] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"];
 
+/// 24 rows of group 0's partition, `r` not among them, for 24 notices (one
+/// a row a take, spec/SURFACE.md 5.15).
+const ROWS24: [&str; 24] = [
+    "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "s", "t", "u", "v", "w", "x",
+    "y",
+];
+
 /// A cluster that has taken `applied()`'s items, then listens from the
 /// next take, and has taken that.
 fn listening() -> T {
@@ -1949,17 +1956,17 @@ fn listening() -> T {
 /// gives an item of the same kind and group with the most whole notices
 /// that fit with kind 13 after them, then kind 13; the rest is the next
 /// item, cut again while it does not fit. Joined, the parts are the item
-/// a take with room gives. Here 24 records on two rows, while something
-/// listens, so the notices carry their bytes, the first of each row its
-/// bytes before too, and differ in length. Red before the cut: the first
-/// take panicked.
+/// a take with room gives. Here 24 records on 24 rows, while something
+/// listens, so the notices carry their bytes and their bytes before (the
+/// byte 0: each row is made in the take), and differ in length. Red before
+/// the cut: the first take panicked.
 #[test]
 fn n_wake_a_group_s_notices_past_the_room_are_told_in_parts() {
     let make = || {
         let mut t = listening();
         let ws: Vec<W> = (1..=24u64)
             .map(|k| W {
-                row: ROWS[usize::from(k % 2 == 0)],
+                row: ROWS24[usize::try_from(k - 1).unwrap()],
                 value: i32::try_from(k * k * 997).unwrap(),
                 ..w(k, 0, k + 1)
             })
@@ -2033,7 +2040,8 @@ fn n_wake_only_a_first_item_is_cut_and_one_notice_too_big_is_the_caller_s_fault(
     // item, which fits, comes whole after their last part.
     let make = || {
         let mut t = listening();
-        let ws: Vec<W> = (1..=24u64).map(|k| W { row: ROWS[usize::from(k % 2 == 0)], ..w(k, 0, k + 1) }).collect();
+        let ws: Vec<W> =
+            (1..=24u64).map(|k| W { row: ROWS24[usize::try_from(k - 1).unwrap()], ..w(k, 0, k + 1) }).collect();
         assert_eq!(t.send(1, &ws), []);
         t.commit_all();
         assert_eq!(t.send(1, &[w(25, 1, 1)]), []);
@@ -2129,9 +2137,10 @@ fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
 }
 
 /// S6's kernel half (crates/kernel/DESIGN.md 6): while something listens,
-/// a row's first notice in a take has bit 2 and, after its bytes, the row
-/// as the last take left it, or the byte 0 for a row made in the take; its
-/// later notices in the take have neither. A take after listening went off
+/// a row's notice in a take, one a row since spec/SURFACE.md 5.15, has bit
+/// 2 and, after its bytes, the row as the last take left it, or the byte 0
+/// for a row made in the take; it comes at its first record's place, with
+/// its last record's version and bytes. A take after listening went off
 /// and came back gives one kind 8 item in place of the group's notices:
 /// each row they named, once, in row number order, with the version and
 /// bytes of the last take, or 0 for no row (SHAPES 10.3, 10.6). The take
@@ -2154,21 +2163,7 @@ fn n_wake_a_row_s_first_notice_brings_its_bytes_before_and_listening_off_and_on_
     assert_eq!(t.send(1, &[W { value: 4, ..w(3, 0, 4) }]), []);
     t.commit_all();
     let b = Notice::BEFORE;
-    let notices = [
-        &g0[..],
-        &[b, 0],
-        &position(2),
-        &int(2),
-        &int(1),
-        &[b, 1],
-        &position(3),
-        &int(3),
-        &[0],
-        &[0, 0],
-        &position(4),
-        &int(4),
-    ]
-    .concat();
+    let notices = [&g0[..], &[b, 0], &position(4), &int(4), &int(1), &[b, 1], &position(3), &int(3), &[0]].concat();
     assert_eq!(items(&t.take(1 << 16)), [(7, notices)]);
     // Off and on again between two takes: some of the window's records
     // may have been applied while nothing listened.

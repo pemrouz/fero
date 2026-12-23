@@ -1,8 +1,10 @@
 //! The apply's run (spec/SURFACE.md 5.14), through the door: a run of
 //! field sets one text step deep on one row in one entry, a merge's shape,
-//! is folded in one pass while nothing listens, and gives every row,
-//! version, notice, saved copy, read-again item, log-end fact and bytes
-//! flag that the fold of each record in turn gives.
+//! is folded in one pass, and since one notice a row (5.15, pick 4)
+//! whether or not something listens, and gives every row, version, saved
+//! copy, read-again item, log-end fact and bytes flag that the fold of
+//! each record in turn gives, and the notices that fold gives, one a row
+//! (5.15, pick 1; `common::fold`).
 //!
 //! - P1: seeded differentials against a plain model that folds each record
 //!   alone with `wire`'s `set_at` and `remove_at`, as the apply did before
@@ -14,10 +16,11 @@
 //!   A run's records come from up to three writers' streams, each with a
 //!   floor that moves. What each record notes beside its row, its slot's
 //!   sequence, its stream's mark and its kept answer, is held to a twin
-//!   copy that always listens, so folds each record alone. With the tally, each copy is
-//!   seen to fold runs in one pass: the leader those of a batch a merge
-//!   was judged into, a follower those of an entry with two records in a
-//!   row on one key.
+//!   copy that folds each record alone, by the kernel's switch for tests
+//!   (`Group::fold_runs`, with the tally). With the tally, each copy is
+//!   seen to fold runs in one pass, some while something listens: the
+//!   leader those of a batch a merge was judged into, a follower those of
+//!   an entry with two records in a row on one key.
 //! - P2: named cases the draw meets seldom, and a follower that gains after
 //!   a run whose later sets wrote bytes, its judge refusing a write below
 //!   them `bad-shape`.
@@ -37,6 +40,7 @@ use wire::value::{by_value, put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::fold::one_a_row;
 use common::group;
 
 const RES: [u8; 16] = [3; 16];
@@ -210,7 +214,13 @@ impl Model {
             let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
             Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
         } else {
-            Took { notices: window, listened, again: vec![] }
+            // One notice a row (spec/SURFACE.md 5.15, pick 1).
+            let made: Vec<_> = window.iter().map(|n| (n.0, n.1, n.2)).collect();
+            let by_row = |rows: &BTreeMap<Vec<u8>, Kept>| {
+                rows.values().filter_map(|(row, _, b)| b.clone().map(|b| (*row, b))).collect()
+            };
+            let notices = one_a_row(&made, &by_row(&self.taken), &by_row(&self.rows), listened);
+            Took { notices, listened, again: vec![] }
         };
         if let Some(on) = self.next.take() {
             self.listening = on;
@@ -293,10 +303,15 @@ impl Copy {
         out
     }
 
-    /// A copy that listens from its start, so folds each record alone:
-    /// the apply folds no run while something listens.
+    /// A copy that folds each record alone, by the kernel's switch for
+    /// tests (`Group::fold_runs`, built with the tally; spec/SURFACE.md
+    /// 5.15, pick 4), and listens from its start. Without the tally the
+    /// twin folds runs as the copy does, so only a build with the tally
+    /// holds the copy to the fold of each record alone here.
     fn twin() -> Copy {
         let mut twin = Copy::new();
+        #[cfg(feature = "tally")]
+        twin.g.fold_runs(false);
         twin.listen(true);
         twin.take();
         twin
@@ -531,7 +546,7 @@ fn crossed(before: &BTreeMap<Vec<u8>, Kept>, after: &BTreeMap<Vec<u8>, Kept>, at
 fn p1_runs_from_bytes_fold_as_each_record_alone() {
     let (mut runs, mut long, mut listened, mut past127, mut past16383) = (0, 0, 0, 0, 0);
     #[cfg(feature = "tally")]
-    let mut folded = 0;
+    let (mut folded, mut folded_listened) = (0, 0);
     for seed in 1..=40 {
         let mut s = Seeded(seed);
         let mut writers = Seeded(seed * 104_729);
@@ -563,8 +578,14 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
                     m.entry(&data);
                     past127 += crossed(&rows, &m.rows, 128);
                     past16383 += crossed(&rows, &m.rows, 16_384);
+                    #[cfg(feature = "tally")]
+                    let ran = copy.g.tally().apply_runs;
                     let made = copy.apply(index, &data);
-                    assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the notices made");
+                    #[cfg(feature = "tally")]
+                    if m.listening {
+                        folded_listened += copy.g.tally().apply_runs - ran;
+                    }
+                    assert_eq!(usize::try_from(made).unwrap(), m.window.len() - before, "{at}: the records folded");
                     twin.apply(index, &data);
                     assert_eq!(copy.table(), twin.table(), "{at}: the applied tables, as a twin's");
                     runs += recs.windows(2).filter(|w| w[0].key == w[1].key && w[1].path.len() == 1).count();
@@ -583,6 +604,9 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
     // record alone.
     #[cfg(feature = "tally")]
     assert!(folded > 400, "{folded} runs folded in one pass");
+    // Some of them while something listened (spec/SURFACE.md 5.15, pick 4).
+    #[cfg(feature = "tally")]
+    assert!(folded_listened > 0, "{folded_listened} runs folded in one pass while something listened");
     assert!(
         runs > 20_000 && long > 10 && listened > 200 && past127 > 20 && past16383 > 2,
         "{runs} records in runs, {long} long entries, {listened} listened, rows taken past 127 fields {past127} \
@@ -758,7 +782,7 @@ fn seeded_do(s: &mut Seeded, big: bool) -> Do {
 fn p1_runs_from_asks_fold_as_each_record_alone() {
     let (mut merges, mut entries) = (0, 0);
     #[cfg(feature = "tally")]
-    let mut folded = [0; 2];
+    let (mut folded, mut folded_listened) = ([0; 2], [0; 2]);
     for seed in 1..=30 {
         let mut s = Seeded(seed * 7919);
         let mut writers = Seeded(seed * 104_729);
@@ -794,11 +818,19 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
                         l.ask_in(k, &what, stream, writers.below(4));
                     }
                     let before = m.window.len();
-                    if let Some((data, made, followed)) = l.through() {
+                    #[cfg(feature = "tally")]
+                    let ran = [l.lead.g.tally().apply_runs, l.follow.g.tally().apply_runs];
+                    let through = l.through();
+                    #[cfg(feature = "tally")]
+                    if m.listening {
+                        folded_listened[0] += l.lead.g.tally().apply_runs - ran[0];
+                        folded_listened[1] += l.follow.g.tally().apply_runs - ran[1];
+                    }
+                    if let Some((data, made, followed)) = through {
                         m.entry(&data);
                         let want = usize::try_from(made).unwrap();
-                        assert_eq!(want, m.window.len() - before, "{at}: the leader's notices made");
-                        assert_eq!(followed, made, "{at}: the follower's notices made");
+                        assert_eq!(want, m.window.len() - before, "{at}: the leader's records folded");
+                        assert_eq!(followed, made, "{at}: the follower's records folded");
                         entries += 1;
                     }
                 }
@@ -816,6 +848,12 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
     // key: each folded runs so, as the tally counts them.
     #[cfg(feature = "tally")]
     assert!(folded[0] > 20 && folded[1] > 20, "runs folded in one pass: {folded:?}, the leader's and the follower's");
+    // Some of them while something listened (spec/SURFACE.md 5.15, pick 4).
+    #[cfg(feature = "tally")]
+    assert!(
+        folded_listened[0] > 0 && folded_listened[1] > 0,
+        "runs folded in one pass while something listened: {folded_listened:?}, the leader's and the follower's"
+    );
     assert!(merges > 1_000 && entries > 500, "{merges} merges, {entries} entries");
 }
 
@@ -865,19 +903,20 @@ fn p2_a_merge_and_the_records_after_it_in_one_entry() {
         let want = m.take();
         assert_eq!(l.lead.take(), want, "{at}: the leader's take");
         assert_eq!(l.follow.take(), want, "{at}: the follower's take");
-        // Each notice's version is its own record's: sequences 3 to 15, in
-        // order, on rows 0 (a) and 1 (b).
+        // One notice a row (spec/SURFACE.md 5.15): row 0 (a) first, at its
+        // last record's version, 15, and row 1 (b) at its one record's, 7.
+        // Each record moved its own version, which the rows hold (`agree`).
         let versions: Vec<(u32, Version)> = want.notices.iter().map(|n| (n.1, n.2)).collect();
-        let rows = [0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(versions, rows.iter().zip(3..).map(|(&r, q)| (r, v(q))).collect::<Vec<_>>(), "{at}");
+        assert_eq!(versions, [(0, v(15)), (1, v(7))], "{at}");
         let c = obj(&[("w", 0)]);
         assert_eq!(l.lead.here()[0].2, enc(&c), "{at}: the whole set after the runs is the row");
     }
 }
 
-/// P2, from bytes: a run every set of which leaves the row as it was, each
-/// notice with bit 3 and its version still moving; a run with an inherited
-/// name and a value 60 deep among its sets, which make no notice; a run on
+/// P2, from bytes: a run every set of which leaves the row as it was, its
+/// row's one notice with bit 3 and its version still moving, record by
+/// record (spec/SURFACE.md 5.15); a run with an inherited name and a value
+/// 60 deep among its sets, which move no version; a run on
 /// a row the entry removed before it, which changes nothing; and a run on a
 /// row that is a number, whose first set makes it an object.
 #[test]
@@ -914,8 +953,9 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     let t = copy.take();
     assert_eq!(t, m.take());
     let flags: Vec<(u8, Version)> = t.notices.iter().map(|n| (n.0, n.2)).collect();
-    assert_eq!(flags, [(u | same, v(4)), (u | same, v(5)), (u | same, v(6)), (u | same, v(7))]);
-    // Refused sets among a run: no notice for either, the others theirs.
+    assert_eq!(flags, [(u | same, v(7))], "four records, each moving the version");
+    // Refused sets among a run: no version moved by either, the others'
+    // folded into the row's notice, at the last version.
     let refused = [
         set(0, &["a"], &Value::Int(2)),
         set(0, &["toString"], &Value::Int(2)),
@@ -927,7 +967,7 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
     let t = copy.take();
     assert_eq!(t, m.take());
     let flags: Vec<(u8, Version)> = t.notices.iter().map(|n| (n.0, n.2)).collect();
-    assert_eq!(flags, [(u, v(8)), (u, v(11)), (u | same, v(12))]);
+    assert_eq!(flags, [(u, v(12))]);
     // A run on row c after the entry removed it: nothing. A run on row b,
     // a number: the first set makes it an object, and the rest set it.
     let gone = [
@@ -947,9 +987,11 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
 }
 
 /// P2, what a run's bytes flag is for: a follower applies from bytes runs
-/// whose later sets write bytes into a field, while nothing listens (so it
-/// folds them in one pass) and while something listens (so it folds each
-/// record alone). Then it gains, and its judge reads the flag for
+/// whose later sets write bytes into a field, folded in one pass while
+/// nothing listens, and, while something listens, with the tally each
+/// record alone by the kernel's switch for tests (`Group::fold_runs`;
+/// spec/SURFACE.md 5.15, pick 4), without it in one pass again. Then it
+/// gains, and its judge reads the flag for
 /// `shape-rule.3`: a write below a field that holds bytes, by a name that
 /// is not an index or `length`, is refused `bad-shape` the same either
 /// way, and one below a field that holds an object is taken.
@@ -959,6 +1001,8 @@ fn p2_a_run_s_bytes_as_the_judge_reads_them() {
     for listen in [false, true] {
         let mut copy = Copy::new();
         if listen {
+            #[cfg(feature = "tally")]
+            copy.g.fold_runs(false);
             copy.listen(true);
             copy.take();
         }
@@ -1004,8 +1048,8 @@ fn p2_a_run_s_bytes_as_the_judge_reads_them() {
 /// folds a merge's run a record at a time, since each field record moves
 /// the row's end at the log end (`expiry.applied`), which the run's pass
 /// does not mirror; a row with none folds it in one pass. On the leader,
-/// from its tail rows, and on the follower, from bytes, each as its twin
-/// that listens, so folds each record alone.
+/// from its tail rows, and on the follower, from bytes, each as its twin,
+/// which folds each record alone.
 #[test]
 fn p2_a_row_with_an_end_folds_a_run_a_record_at_a_time() {
     let obj =

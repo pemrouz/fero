@@ -36,7 +36,9 @@
 //! **The mark and the saved copy** (ROWSTORE part 2; DESIGN 2.3). A read
 //! as of the last take reads a place the open window has edited through
 //! the copy saved before its first edit (`window.rs`). Words 2 and 3 say
-//! which: the mark names the window, and word 3's high half the copy. A
+//! which: the mark names the window, and word 3's high half the copy, or,
+//! for a place made in that window, with its top bit set, where the
+//! window's notice of the row is (spec/SURFACE.md 5.15, pick 3). A
 //! copy holds the value's bytes as [`Place::value`] reads them, never the
 //! words, since the bytes past a row's key and value depend on its history.
 //!
@@ -77,9 +79,12 @@ const BIG: u32 = 3;
 const META: u32 = 4;
 
 /// Word 3's halves: a long row's buffer in the low one, the saved copy in
-/// the high one.
+/// the high one; for a place made in the window its mark names, the high
+/// half's top bit set and the place of its notice in the window's notices
+/// (spec/SURFACE.md 5.15, pick 3).
 const LOW: u64 = (1 << 32) - 1;
 const SAVED_SHIFT: u32 = 32;
+const MADE: u64 = 1 << 31;
 
 /// Word 4's flags: here applied, here at the log end, inline, bytes may
 /// sit in the applied value, a record judged past the applied version may
@@ -246,19 +251,41 @@ impl Place {
     #[must_use]
     pub fn saved(&self) -> Option<u32> {
         let n = self.w[ix(BIG)] >> SAVED_SHIFT;
-        (n != 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+        (n != 0 && n & MADE == 0).then(|| u32::try_from(n - 1).unwrap_or(u32::MAX))
+    }
+
+    /// For a place made in the window its mark names, the place in that
+    /// window's notices its notice was given, or would be (`window.rs`);
+    /// none for a saved place.
+    #[must_use]
+    pub fn made_notice(&self) -> Option<u32> {
+        let n = self.w[ix(BIG)] >> SAVED_SHIFT;
+        (n & MADE != 0).then(|| u32::try_from(n & !MADE).unwrap_or(u32::MAX))
     }
 
     /// Marks the place as edited in window `window`, with its saved copy's
-    /// number there, or none for a place made in it.
+    /// number there.
     ///
     /// # Panics
-    /// If the copy's number is `u32::MAX`: a window saves at most one copy
-    /// a place, and a region has fewer places.
-    pub fn set_mark(&mut self, window: u64, saved: Option<u32>) {
-        let k = saved.map_or(0, |k| k.checked_add(1).expect("row-store.3: a window saves one copy a place"));
+    /// If the copy's number is 2^31 less 1 or more: a window saves at most
+    /// one copy a place, and a region has fewer places.
+    pub fn set_mark(&mut self, window: u64, saved: u32) {
+        assert!(u64::from(saved) < MADE - 1, "row-store.3: a window saves fewer than 2^31 copies");
         self.w[ix(MARK)] = window;
-        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (u64::from(k) << SAVED_SHIFT);
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | ((u64::from(saved) + 1) << SAVED_SHIFT);
+    }
+
+    /// Marks the place as made in window `window`, its notice at `notice`
+    /// in that window's notices (a place past the last for none yet).
+    pub fn set_made(&mut self, window: u64, notice: u32) {
+        self.w[ix(MARK)] = window;
+        self.set_made_notice(notice);
+    }
+
+    /// Moves the place of a made place's notice in its window's notices.
+    pub fn set_made_notice(&mut self, notice: u32) {
+        let n = u64::from(notice).min(MADE - 1) | MADE;
+        self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (n << SAVED_SHIFT);
     }
 
     /// Sets the version and the presence as applied.

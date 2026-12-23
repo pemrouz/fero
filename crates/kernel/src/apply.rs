@@ -80,11 +80,12 @@
 //! looked up in the key index; from tail rows each later row's path is
 //! read once.
 //!
-//! **Notices.** Each record that moved a row's version makes one notice:
-//! the change's type, whether it left the row as it was, whether it took
-//! the row out, the row's number and its version (SHAPES 10.6), and the
-//! row's bytes while something listens. They go into the group's window,
-//! which the take hands on (`window.rs`); [`Effects::made`] counts them.
+//! **Notices.** Each record that moved a row's version folds into its
+//! row's one notice in the open window (spec/SURFACE.md 5.15): the change's
+//! type, whether every record left the row as it was, whether they took the
+//! row out, the row's number and its version (SHAPES 10.6). The take hands
+//! them on, with each row's bytes while something listens (`window.rs`);
+//! [`Effects::made`] counts the records folded.
 //!
 //! **Saved copies** (ROWSTORE part 2). Before the apply first edits a found
 //! place in the open window, the window saves it as the last take left it,
@@ -222,10 +223,11 @@ impl Group {
             )
         });
         if mine {
-            // Runs are looked for only in a batch a merge was judged into,
-            // while nothing listens (spec/SURFACE.md 5.14), so every other
-            // batch walks a loop with no look for one.
-            if self.tail.front().is_some_and(|b| b.runs) && !self.window.listening() {
+            // Runs are looked for only in a batch a merge was judged into
+            // (spec/SURFACE.md 5.14), so every other batch walks a loop with
+            // no look for one; whether or not something listens, since a
+            // take's notices are one a row (5.15, pick 4).
+            if self.tail.front().is_some_and(|b| b.runs) && !self.alone() {
                 self.apply_rows::<true>(c, e, fx);
             } else {
                 self.apply_rows::<false>(c, e, fx);
@@ -257,7 +259,7 @@ impl Group {
     /// a slot past the group's count or `wire`'s 4,096, which no judge of
     /// this group takes. Each is a kernel fault, and the panic names it.
     fn apply_bytes(&mut self, c: &mut Chunks, e: Entry<'_>, mark: Option<Checked>, fx: &mut Effects) {
-        let Group { opts, next, index, window, room, time, .. } = self;
+        let Group { opts, next, index, room, time, .. } = self;
         let batch = match mark {
             None => match room.read(e.data) {
                 Ok(b) => b,
@@ -277,8 +279,8 @@ impl Group {
         // (spec/SURFACE.md 5.14), are seen by their hashes, in a pass of its
         // own once the keys are hashed, so the loop that hashes them is as
         // it was before runs and the pass compares two numbers a record;
-        // runs are looked for only in such a batch, while nothing listens,
-        // so every other batch walks a loop with no look for one.
+        // runs are looked for only in such a batch, so every other batch
+        // walks a loop with no look for one.
         room.hashes.clear();
         for rec in batch.records() {
             if let Some((row, ..)) = parts(&rec.body) {
@@ -287,7 +289,7 @@ impl Group {
         }
         let hashes = &room.hashes;
         let twice = hashes.iter().zip(hashes.iter().skip(1)).fold(false, |t, (a, b)| t | (a == b));
-        if twice && !window.listening() {
+        if twice && !self.alone() {
             self.walk_bytes::<true>(c, e, &batch, fx);
         } else {
             self.walk_bytes::<false>(c, e, &batch, fx);
@@ -581,7 +583,9 @@ impl Rows<'_> {
     /// `to` names, whose key is `key` when `to` is new. `end` is a
     /// whole-row set's end, its field 12, 0 for none (since slice 4's A3):
     /// the row's applied end follows a whole-row record and stays on a
-    /// field record (`expiry.rs`). Gives whether it made a notice.
+    /// field record (`expiry.rs`). Gives whether it moved the row's
+    /// version, folded into the row's notice in the open window
+    /// (spec/SURFACE.md 5.15).
     ///
     /// This and [`Rows::ran`] are one law (spec/SURFACE.md 5.14): for a
     /// field set one text step deep on a row there, `ran` does for a run's
@@ -608,15 +612,15 @@ impl Rows<'_> {
         // What the row's end needs once the change is made (`writer-time.4`)
         // is read in each arm from what it reads already, and done there, in
         // one cold call on the place the arm holds.
-        let (row, folded, made) = match to {
+        // `fresh`: the open window saved or made the row in this record, so
+        // the row has no notice yet (spec/SURFACE.md 5.15, pick 3).
+        let (row, folded, fresh) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
                 // Only a record that can move the row saves it: a whole set,
                 // or any change on a row there.
                 let was = p.here_applied();
-                if whole_set || was {
-                    self.window.save(p, self.big);
-                }
+                let fresh = (whole_set || was) && self.window.save(p, self.big);
                 let folded = fold(p, self.big, self.fold, path, value, v);
                 // A row that came or went moves the window's count.
                 if p.here_applied() != was {
@@ -639,7 +643,7 @@ impl Rows<'_> {
                 if (end != 0) | p.ends() {
                     self.expiry.applied(p, r, whole, end, met);
                 }
-                (r, folded, false)
+                (r, folded, fresh)
             }
             To::Overlay(o) => {
                 // The key leaves the overlay for a place of its own, with
@@ -687,12 +691,13 @@ impl Rows<'_> {
             self.touched.big += 1;
         }
         let Folded::Moved { same } = folded else { return false };
-        let p = c.place(row);
+        let p = c.place_mut(row);
         // Only a whole remove takes the row out: a field remove leaves it
         // there.
         let gone = !p.here_applied();
         let flags = ty.code() | if same { Notice::SAME } else { 0 } | if gone { Notice::GONE } else { 0 };
-        self.window.notice(p, self.big, row, flags, made)
+        self.window.notice(p, row, flags, fresh);
+        true
     }
 
     /// Whether a run may be folded in one pass on the place of row number
@@ -702,8 +707,9 @@ impl Rows<'_> {
     /// (`one_set`, `run_rec`, [`TEXT_STEP`]), and both walks ask it: a
     /// step [`Rows::change`] takes for a field set on such a place that
     /// [`Rows::ran`] does not mirror makes it false here, in one place. A
-    /// walk looks for runs only while nothing listens in the open window
-    /// (`Group::apply`), so no notice carries a row inside the run. Off,
+    /// walk looks for runs whether or not something listens: a take's
+    /// notices are one a row, so no notice carries a row inside the run
+    /// (spec/SURFACE.md 5.15, pick 4). Off,
     /// each of `fold-all.1` and `row-version.1` folds the run a record at a
     /// time, where that id's own site in the fold breaks the rule as before
     /// the run's pass.
@@ -754,7 +760,7 @@ impl Rows<'_> {
             _ => None,
         });
         let p = c.place_mut(row);
-        self.window.save(p, self.big);
+        let fresh = self.window.save(p, self.big);
         let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
         let mut made = 0u32;
         let (Ok(count) | Err(count)) = taken;
@@ -777,7 +783,7 @@ impl Rows<'_> {
             made += u32::from(match taken {
                 Ok(_) => {
                     touch!(self, places, 16 + u64::from(r.value.len));
-                    self.ran(c, row, i, bytes, v)
+                    self.ran(c, row, i, bytes, v, fresh)
                 }
                 // The row is not an object: each record alone. A run's
                 // records are field sets, which carry no end.
@@ -845,7 +851,7 @@ impl Rows<'_> {
             Some(set)
         });
         let p = c.place_mut(row);
-        self.window.save(p, self.big);
+        let fresh = self.window.save(p, self.big);
         let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
         let mut made = 0u32;
         let (Ok(count) | Err(count)) = taken;
@@ -873,7 +879,7 @@ impl Rows<'_> {
                     #[cfg(feature = "tally")]
                     let len = if i == 0 { change.value().map_or(0, len64) } else { u64::from(r.len) };
                     touch!(self, places, 16 + len);
-                    self.ran(c, row, i, r.bytes, v)
+                    self.ran(c, row, i, r.bytes, v, fresh)
                 }
                 // The row is not an object: each record alone, read again.
                 Err(_) => {
@@ -894,14 +900,16 @@ impl Rows<'_> {
     /// number `row`, a field set whose value holds bytes if `bytes`, at
     /// version `v`, as [`Rows::change`] applies it alone: the run's pass
     /// wrote the row, so only what that record does beside the row is done
-    /// here, from what its set did. Gives whether it made a notice. Its
-    /// caller counts the place's touch, with the value's length.
+    /// here, from what its set did. Gives whether it moved the version,
+    /// folded into the row's notice (`fresh`: the pass saved the row before
+    /// it, so set 0's notice is the row's first in the window). Its caller
+    /// counts the place's touch, with the value's length.
     ///
     /// This and `change` are one law: each step here mirrors one of
     /// `change`'s for a field set on a row there, and a step added to
     /// `change` for such a record is mirrored here or stops a run in
     /// [`Rows::can_run`].
-    fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version) -> bool {
+    fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version, fresh: bool) -> bool {
         let p = c.place_mut(row);
         let folded = run_set(p, self.fold, i, v);
         p.set_bytes_applied(bytes || p.bytes_applied());
@@ -914,7 +922,8 @@ impl Rows<'_> {
         }
         let Folded::Moved { same } = folded else { return false };
         let flags = Type::Update.code() | if same { Notice::SAME } else { 0 };
-        self.window.notice(c.place(row), self.big, row, flags, false)
+        self.window.notice(c.place_mut(row), row, flags, fresh && i == 0);
+        true
     }
 }
 
@@ -1083,7 +1092,7 @@ mod tests {
     use wire::{Keys, Reader, Version};
 
     use crate::streams::Side;
-    use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice};
+    use crate::{Chunks, Effects, Entry, Group, GroupOpts, Input, Notice, Span};
 
     const OPTS: GroupOpts =
         GroupOpts { resource: [7; 16], group: 0, slots: 16, held: (0, 16), key: crate::index::Key::FIXED };
@@ -1213,13 +1222,42 @@ mod tests {
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
     }
 
-    /// Each notice in the window: its flags, row and version, in order.
+    /// A notice as a test reads it: its flags, row, version and bytes.
+    type Told = (u8, u32, Version, Option<Span>);
+
+    /// Applies each of `recs` as an entry of its own, the first of
+    /// sequence `base` and index `index`, with a take after each: the
+    /// records that moved a version, and each take's notices, its flags,
+    /// row, version and bytes, in order. A take after each record shows
+    /// what that record does to its row's notice alone (spec/SURFACE.md
+    /// 5.15, pick 1).
+    fn each_alone(
+        g: &mut Group,
+        c: &mut Chunks,
+        fx: &mut Effects,
+        base: u64,
+        index: u64,
+        recs: &[Rec<'_>],
+    ) -> (u32, Vec<Told>) {
+        let (mut made, mut got) = (0, Vec::new());
+        for ((seq, index), rec) in (base..).zip(index..).zip(recs) {
+            let data = batch(seq, &[*rec]);
+            g.step(c, Input::Apply(Entry { index, term: 1, data: &data }), fx);
+            made += fx.made;
+            g.step(c, Input::Take, fx);
+            got.extend(fx.notices.iter().map(|n| (n.flags, n.row, n.version, n.bytes)));
+        }
+        (made, got)
+    }
+
+    /// Each record that moves a version, alone in its take, makes its
+    /// row's notice: its flags, row and version. In one entry the same
+    /// records fold into the row's one notice, and a row made and removed
+    /// in one take gets none (spec/SURFACE.md 5.15, pick 1).
     #[test]
-    fn each_record_that_moves_a_version_makes_one_notice() {
+    fn each_record_that_moves_a_version_makes_its_rows_notice() {
         #[cfg(feature = "switch")]
         rule::switch_all_on();
-        let mut g = Group::new(&OPTS);
-        let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let a = [Step::Text("a")];
         let b = [Step::Text("b")];
         let one: &[u8] = &[8, 1, 1, b'a', 5, 2];
@@ -1237,11 +1275,10 @@ mod tests {
             (Type::Remove, &b[..], None),
             (Type::Remove, &[][..], None),
         ];
-        let data = batch(1, &recs);
-        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
-        assert_eq!(fx.made, 6);
         let (u, r, same, gone) = (Type::Update.code(), Type::Remove.code(), Notice::SAME, Notice::GONE);
-        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.row, n.version, n.bytes)).collect();
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let (made, got) = each_alone(&mut g, &mut c, &mut fx, 1, 1, &recs);
         let want = [
             (u, 0, v(3), None),
             (u, 0, v(4), None),
@@ -1250,23 +1287,33 @@ mod tests {
             (r | same, 0, v(7), None),
             (r | gone, 0, v(8), None),
         ];
-        assert_eq!(got, want);
-        // A second entry adds to the window, and a whole set brings the
-        // row back in its old place.
+        assert_eq!((made, &got[..]), (6, &want[..]));
+        // In one entry: one notice in the window, let go at the take, since
+        // the row was not there as the last take left it and is not now.
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let data = batch(1, &recs);
+        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        assert_eq!((fx.made, g.window.notices.len()), (6, 1));
+        g.step(&mut c, Input::Take, &mut fx);
+        assert!(fx.notices.is_empty(), "made and removed: no notice");
+        // A second entry, and a whole set brings the row back in its old
+        // place.
         let data = batch(9, &[(Type::Update, &[][..], Some(two))]);
         g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
-        assert_eq!((fx.made, g.window.notices.len()), (1, 7));
-        assert_eq!(g.window.notices[6], Notice { flags: u, row: 0, version: v(9), bytes: None });
+        assert_eq!((fx.made, g.window.notices.len()), (1, 1));
+        assert_eq!(g.window.notices[0], Notice { flags: u, row: 0, version: v(9), bytes: None });
     }
 
     /// A field remove shares a whole remove's change type, but only a whole
     /// remove takes the row out, so only its notice says the row is gone.
+    /// Alone in its take each record shows it; in one entry the row's one
+    /// notice says what the last record left (spec/SURFACE.md 5.15, pick
+    /// 1).
     #[test]
     fn a_notice_says_the_row_is_gone_only_after_a_whole_remove() {
         #[cfg(feature = "switch")]
         rule::switch_all_on();
-        let mut g = Group::new(&OPTS);
-        let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let a = [Step::Text("a")];
         let z = [Step::Text("z")];
         let row: &[u8] = &[8, 2, 1, b'a', 5, 2, 1, b'b', 5, 4];
@@ -1278,19 +1325,29 @@ mod tests {
             (Type::Remove, &[][..], None),
             (Type::Update, &[][..], Some(row)),
         ];
+        let (u, r) = (Type::Update.code(), Type::Remove.code());
+        let read = |n: Notice| (n.flags & Notice::TYPE, n.same(), n.removed());
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
+        let (made, got) = each_alone(&mut g, &mut c, &mut fx, 1, 1, &recs);
+        let got: Vec<_> =
+            got.into_iter().map(|n| read(Notice { flags: n.0, row: n.1, version: n.2, bytes: n.3 })).collect();
+        let want = [(u, false, false), (r, false, false), (r, true, false), (r, false, true), (u, false, false)];
+        assert_eq!((made, &got[..]), (5, &want[..]), "a field remove reads as a removed row");
+        let mut g = Group::new(&OPTS);
+        let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let data = batch(1, &recs);
         g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
-        let (u, r) = (Type::Update.code(), Type::Remove.code());
-        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags & Notice::TYPE, n.same(), n.removed())).collect();
-        let want = [(u, false, false), (r, false, false), (r, true, false), (r, false, true), (u, false, false)];
-        assert_eq!(got, want, "a field remove reads as a removed row");
+        g.step(&mut c, Input::Take, &mut fx);
+        let got: Vec<_> = fx.notices.iter().map(|n| read(*n)).collect();
+        assert_eq!(got, [(u, false, false)], "made, removed and made again: one notice, the row there");
     }
 
     /// A whole-row set leaves the row as it was when the row is there and
     /// its whole value is the value set, by `Object.is` (SHAPES 10.6), as
     /// `data` 5's lane reads it: a null over a null, the same number. An
     /// equal object is a change, and a set that makes the row is never the
-    /// same, even of undefined.
+    /// same, even of undefined. Each record alone in its take.
     #[test]
     fn a_whole_set_of_the_rows_own_value_leaves_it_as_it_was() {
         #[cfg(feature = "switch")]
@@ -1313,13 +1370,12 @@ mod tests {
             whole(undefined),
             whole(undefined),
         ];
-        let data = batch(1, &recs);
-        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        let (made, got) = each_alone(&mut g, &mut c, &mut fx, 1, 1, &recs);
         let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
-        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.version)).collect();
+        let got: Vec<_> = got.into_iter().map(|n| (n.0, n.2)).collect();
         let flags = [u, u | same, u, u | same, u, u, r | Notice::GONE, u, u | same];
         let want: Vec<_> = (1..).zip(flags).map(|(seq, f)| (f, v(seq))).collect();
-        assert_eq!(got, want);
+        assert_eq!((made, got), (9, want));
         // The row holds the value set, at the last version.
         let mut out = Vec::new();
         let p = c.place(0);
@@ -1338,7 +1394,8 @@ mod tests {
     /// field (the same, through `set_at`'s copy), one of another length, a
     /// missing field removed, a field removed, and a whole remove. A
     /// refused edit, a second whole remove and a field edit on the removed
-    /// row make no notice and keep the row's version.
+    /// row make no notice and keep the row's version. Each record alone in
+    /// its take.
     #[test]
     fn each_way_a_fold_goes_gives_its_flags_and_version() {
         #[cfg(feature = "switch")]
@@ -1362,10 +1419,9 @@ mod tests {
             // An array's item removed: refused.
             (Type::Remove, &item[..], None),
         ];
-        let data = batch(1, &recs);
-        g.step(&mut c, Input::Apply(Entry { index: 1, term: 1, data: &data }), &mut fx);
+        let (made, got) = each_alone(&mut g, &mut c, &mut fx, 1, 1, &recs);
         let (u, r, same) = (Type::Update.code(), Type::Remove.code(), Notice::SAME);
-        let got: Vec<_> = g.window.notices.iter().map(|n| (n.flags, n.version, n.removed())).collect();
+        let got: Vec<_> = got.into_iter().map(|n| (n.0, n.2, n.0 & Notice::GONE != 0)).collect();
         let want = [
             (u, v(1), false),
             (u | same, v(2), false),
@@ -1375,7 +1431,7 @@ mod tests {
             (r | same, v(6), false),
             (r, v(7), false),
         ];
-        assert_eq!((fx.made, &got[..]), (7, &want[..]));
+        assert_eq!((made, &got[..]), (7, &want[..]));
         let p = c.place(0);
         let mut out = Vec::new();
         let kept = enc(&Value::Object(vec![("l".into(), Value::Array(vec![Value::Int(1)]))]));
@@ -1386,11 +1442,8 @@ mod tests {
             (Type::Update, &a[..], Some(&one[..])),
             (Type::Remove, &a[..], None),
         ];
-        let data = batch(9, &recs);
-        g.step(&mut c, Input::Apply(Entry { index: 2, term: 1, data: &data }), &mut fx);
-        assert_eq!((fx.made, g.window.notices.len()), (1, 8));
-        let n = g.window.notices[7];
-        assert_eq!((n.flags, n.version, n.removed()), (r | Notice::GONE, v(9), true));
+        let (made, got) = each_alone(&mut g, &mut c, &mut fx, 9, 9, &recs);
+        assert_eq!((made, &got[..]), (1, &[(r | Notice::GONE, 0, v(9), None)][..]));
         let p = c.place(0);
         assert_eq!((p.applied(), p.here_applied()), (v(9), false));
     }

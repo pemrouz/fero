@@ -1367,7 +1367,12 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 /// listening, so the apply's room, which holds that run's room, is held as
 /// the warm-up left it as well; its warm-up takes a round for each merge
 /// size, since the run reads its row once (5.14, "Found at its first
-/// run").
+/// run"). Since one notice a row (spec/SURFACE.md 5.15), each round takes
+/// twice, the first take's window holding rows made and rows made and
+/// removed, let go at the take, and the second's rows removed; and the test
+/// runs once with nothing listening and once with a listener, so the
+/// listened take writes each row's bytes: the window's room and the
+/// effects' it swaps with are held as the warm-up left them too.
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1397,6 +1402,9 @@ mod expand {
         /// walk's room and the apply's, which every ask must leave as they
         /// are.
         want: Option<(u64, [u64; 4], u64, u64)>,
+        /// After the warm-up, the window's room with the effects' a take
+        /// swaps with it, which every take must leave as it is.
+        window: Option<u64>,
     }
 
     fn enc(v: &Value) -> Vec<u8> {
@@ -1412,7 +1420,8 @@ mod expand {
     }
 
     impl G {
-        fn new() -> G {
+        /// A leader, with a listener from its first take when `listen`.
+        fn new(listen: bool) -> G {
             let mut g = G {
                 g: group(&OPTS),
                 c: Chunks::new(),
@@ -1421,9 +1430,34 @@ mod expand {
                 next: 1,
                 index: 1,
                 want: None,
+                window: None,
             };
             g.g.step(&mut g.c, Input::Gained { term: 1, tail: &[] }, &mut g.fx);
+            if listen {
+                g.g.step(&mut g.c, Input::Listen(true), &mut g.fx);
+                g.take();
+            }
             g
+        }
+
+        /// The window's room and the effects' a take swaps with it.
+        fn window_room(&self) -> u64 {
+            use core::mem::size_of;
+            let cap = |n: usize| u64::try_from(n).unwrap();
+            let fx = &self.fx;
+            self.g.room().window
+                + cap(fx.notices.capacity() * size_of::<kernel::Notice>())
+                + cap(fx.before.capacity() * size_of::<kernel::Span>())
+                + cap(fx.again.capacity() * size_of::<kernel::Again>())
+                + cap(fx.arena.capacity())
+        }
+
+        /// A take: the window's room held as the warm-up left it.
+        fn take(&mut self) {
+            self.g.step(&mut self.c, Input::Take, &mut self.fx);
+            if let Some(want) = self.window {
+                assert_eq!(self.window_room(), want, "the window's room as the warm-up left it");
+            }
         }
 
         /// One ask of the write `w`, judged, sealed and applied: taken.
@@ -1498,24 +1532,34 @@ mod expand {
         }
 
         /// One round: the room's rows given whole, then fewer, so the rest
-        /// are removed; a merge; and the room emptied.
+        /// are removed, and a take; a merge; and the room emptied, and a
+        /// take.
         fn round(&mut self, rows: u64, keys: u64, n: u64) {
             self.room(Some(ROWS), n);
             self.room(Some(rows), n);
+            self.take();
             self.object_row(n);
             self.merge(keys, n);
             self.room(None, n);
+            self.take();
         }
     }
 
     #[test]
     fn merges_and_room_writes_keep_their_buffers() {
-        let mut g = G::new();
+        for listen in [false, true] {
+            merges_and_room_writes(listen);
+        }
+    }
+
+    fn merges_and_room_writes(listen: bool) {
+        let mut g = G::new(listen);
         // The warm-up, at the largest sizes: the most keys a merge sets,
         // and the most rows given, removed by the next `room.set` and by
-        // `room.remove()`.
+        // `room.remove()`, at the smallest values and the largest.
         g.round(1, KEYS, 0);
         g.round(ROWS - 1, KEYS, 1);
+        g.round(ROWS - 1, KEYS, 99);
         // Since the apply's step (spec/SURFACE.md 5.14), a round for each
         // merge size, at the smallest values and the largest: the apply
         // folds a merge's run in one pass, reading its row once, so the
@@ -1529,6 +1573,7 @@ mod expand {
         let room = g.g.room();
         assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
         g.want = Some((room.warm, room.expand, room.ends, room.apply));
+        g.window = Some(g.window_room());
         let mut draw = 7u64;
         for n in 2..200 {
             draw = draw.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -1562,7 +1607,7 @@ mod expand {
     /// "Fixed at `equals`' review"; CP1).
     #[test]
     fn a_large_equals_compare_gives_its_room_back() {
-        let mut g = G::new();
+        let mut g = G::new(false);
         let (wide, narrow) = (object(4_000, "k", 0), object(20, "k", 0));
         guarded(&mut g, "wide", &wide, None);
         guarded(&mut g, "narrow", &narrow, None);

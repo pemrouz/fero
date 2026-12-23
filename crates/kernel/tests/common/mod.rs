@@ -14,6 +14,8 @@
 use kernel::{Group, GroupOpts};
 
 #[allow(dead_code)]
+pub mod fold;
+#[allow(dead_code)]
 pub mod inside;
 
 /// Switches every rule on, when the switch is built in.

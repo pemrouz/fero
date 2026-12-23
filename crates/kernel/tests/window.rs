@@ -2,12 +2,13 @@
 //! 2.4; ROWSTORE part 2; the leader-path page's E13), as step B8 builds
 //! them, through the door:
 //!
-//! - a take hands on the window's notices, each with its flags, row and
-//!   version, and with its row's bytes while something listens; a listener
-//!   comes or goes at the next take (`row-store.4`);
+//! - a take hands on the window's notices, one a row since
+//!   spec/SURFACE.md 5.15, each with its flags, row and version, and with
+//!   its row's bytes while something listens; a listener comes or goes at
+//!   the next take (`row-store.4`);
 //! - since the server's S6 (DESIGN 6, "The server's S6, its kernel
-//!   half"), a row's first notice in a take while something listens
-//!   carries the row as the last take left it (bit 2, field 5); a take
+//!   half"), a notice in a take while something listens carries the row
+//!   as the last take left it (bit 2, field 5), since 5.15 every one; a take
 //!   something listens to whose window had nothing listening at some
 //!   moment since the take before gives each row its notices named, once,
 //!   to read again, in their place (kind 8); a key removed and added again
@@ -17,7 +18,8 @@
 //!   each row as the last take left it, not as the apply has made it since
 //!   (`row-store.3`), long rows and rows made or removed since included;
 //! - a seeded run against a plain model of rows, which keeps a copy of its
-//!   rows at each take and works out each notice;
+//!   rows at each take and works out each notice, folded one a row
+//!   (`common::fold`);
 //! - with the `tally` feature, a copy is saved once a row a window.
 
 extern crate alloc;
@@ -33,6 +35,7 @@ use wire::value::{put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::fold::one_a_row;
 use common::group;
 
 const RES: [u8; 16] = [5; 16];
@@ -228,7 +231,9 @@ fn a_read_between_takes_shows_the_rows_as_of_the_last_take() {
     #[cfg(feature = "tally")]
     assert_eq!(r.g.tally().touched.saved, 3, "one copy a row edited in the window: rows 0, 1 and 2");
     let t = r.take();
-    assert_eq!((t.notices.len(), t.listened, t.again.len()), (6, false, 0));
+    // One notice a row the window's records moved (spec/SURFACE.md 5.15):
+    // rows 0, 1, 2 and 3.
+    assert_eq!((t.notices.len(), t.listened, t.again.len()), (4, false, 0));
     assert_eq!(r.g.taken(), 3);
     assert_eq!(r.read(0), None);
     let long3 = set_field(&set_field(&long1, "b", &Value::Text("y".repeat(200))), "a", &Value::Int(3));
@@ -247,15 +252,15 @@ fn set_field(value: &[u8], name: &str, to: &Value) -> Vec<u8> {
 }
 
 /// A take hands on the window; a listener's switch waits for the next
-/// take, and from then each notice of a record that changed its row and
-/// left it there carries the row's bytes (`row-store.4`), and a row's
-/// first notice in the window carries the row as the last take left it
-/// (bit 2). The take that turns listening on gives its window's rows to
-/// read again in place of its lean notices.
+/// take, and from then each row's one notice (spec/SURFACE.md 5.15)
+/// carries the row's bytes as the take leaves it, unless it is gone or as
+/// it was (`row-store.4`), and the row as the last take left it (bit 2).
+/// The take that turns listening on gives its window's rows to read again
+/// in place of its lean notices.
 #[test]
 fn a_listener_comes_and_goes_at_the_next_take() {
     let mut r = Run::new();
-    let (u, rm, same, gone, b) = (Type::Update.code(), Type::Remove.code(), Notice::SAME, Notice::GONE, Notice::BEFORE);
+    let (u, b) = (Type::Update.code(), Notice::BEFORE);
     r.listen(true);
     r.apply(&[set(0, &[], &row(1, "a"))]);
     let want = Took { again: vec![(0, None)], ..Took::default() };
@@ -263,16 +268,11 @@ fn a_listener_comes_and_goes_at_the_next_take() {
     r.apply(&[set(0, &["a"], &Value::Int(1)), set(0, &["a"], &Value::Int(2)), remove(0, &["b"]), remove(0, &[])]);
     r.listen(false);
     r.apply(&[set(0, &[], &row(5, "e"))]);
-    let two = set_field(&enc(&row(1, "a")), "a", &Value::Int(2));
-    let mut no_b = Vec::new();
-    assert_eq!(remove_at(&two, &[Step::Text("b")][..], &mut no_b), Ok(Edit::Changed));
-    let notices = vec![
-        (u | same | b, 0, v(2), None, Some(enc(&row(1, "a")))),
-        (u, 0, v(3), Some(two), None),
-        (rm, 0, v(4), Some(no_b), None),
-        (rm | gone, 0, v(5), None, None),
-        (u, 0, v(6), Some(enc(&row(5, "e"))), None),
-    ];
+    // Five records on row 0, a field written as it was, written, a field
+    // removed, the row removed and made again: one notice, the last
+    // record's type and version, the row as the take leaves it and as the
+    // last take left it.
+    let notices = vec![(u | b, 0, v(6), Some(enc(&row(5, "e"))), Some(enc(&row(1, "a"))))];
     assert_eq!(r.take(), Took { notices, listened: true, again: vec![] }, "nothing listens at this take");
     r.apply(&[set(0, &["a"], &Value::Int(7))]);
     let notices = vec![(u, 0, v(7), None, None)];
@@ -298,9 +298,9 @@ fn four_rows(r: &mut Run) {
 /// take before left it, or no row. A row edited twice is named once; a
 /// row the window made has no row before; a row a refused field edit
 /// saved and no record moved is not named; and the reads by number show
-/// each row as it is now. Then the window listens: a row's first notice
-/// carries its row before, a row first saved by a refused edit among
-/// them, and its later notices do not.
+/// each row as it is now. Then the window listens: each row's one notice
+/// carries its row before, a row first saved by a refused edit among them
+/// (spec/SURFACE.md 5.15).
 #[test]
 fn the_take_that_turns_listening_on_gives_each_row_to_read_again() {
     let mut r = Run::new();
@@ -321,7 +321,7 @@ fn the_take_that_turns_listening_on_gives_each_row_to_read_again() {
     assert_eq!(r.by_number(1), Some((key_bytes(1), None)), "row 1 is gone now");
     assert_eq!(r.by_number(2), Some((key_bytes(2), Some((v(9), enc(&row(3, "c")))))));
     assert_eq!(r.by_number(4), Some((key_bytes(4), Some((v(7), enc(&row(1, "e")))))));
-    // Listened from here: a row's first notice carries its row before.
+    // Listened from here: each row's one notice carries its row before.
     let (u, rm, b) = (Type::Update.code(), Type::Remove.code(), Notice::BEFORE);
     r.apply(&[
         remove(3, &["toString"]),
@@ -331,8 +331,7 @@ fn the_take_that_turns_listening_on_gives_each_row_to_read_again() {
     ]);
     r.apply(&[remove(4, &[])]);
     let notices = vec![
-        (u | b, 3, v(12), Some(enc(&row(5, "d"))), Some(enc(&row(1, "d")))),
-        (u, 3, v(13), Some(enc(&row(6, "d"))), None),
+        (u | b, 3, v(13), Some(enc(&row(6, "d"))), Some(enc(&row(1, "d")))),
         (u | b, 1, v(14), Some(enc(&row(7, "b"))), Some(vec![])),
         (rm | Notice::GONE | b, 4, v(15), None, Some(enc(&row(1, "e")))),
     ];
@@ -414,12 +413,13 @@ fn a_key_removed_and_added_again_in_one_take_keeps_its_row_number() {
     four_rows(&mut r);
     r.listen(true);
     r.take();
-    let (u, rm, b) = (Type::Update.code(), Type::Remove.code(), Notice::BEFORE);
+    let (u, b) = (Type::Update.code(), Notice::BEFORE);
     r.apply(&[remove(2, &[]), set(5, &[], &row(1, "f")), set(2, &[], &row(9, "c"))]);
+    // Row 2's one notice, at its first record's place: removed and made
+    // again, so there, with its last bytes (spec/SURFACE.md 5.15).
     let notices = vec![
-        (rm | Notice::GONE | b, 2, v(5), None, Some(enc(&row(1, "c")))),
+        (u | b, 2, v(7), Some(enc(&row(9, "c"))), Some(enc(&row(1, "c")))),
         (u | b, 4, v(6), Some(enc(&row(1, "f"))), Some(vec![])),
-        (u, 2, v(7), Some(enc(&row(9, "c"))), None),
     ];
     assert_eq!(r.take(), Took { notices, listened: true, again: vec![] });
     assert_eq!(r.by_number(2), Some((key_bytes(2), Some((v(7), enc(&row(9, "c")))))));
@@ -439,27 +439,52 @@ fn a_key_removed_and_added_again_in_one_take_keeps_its_row_number() {
 /// the leaf, or the whole row, as it was (bit 3), and -0 written over 0, or
 /// 0 over -0, changes it, as `Object.is` reads them (SHAPES 10.6). The
 /// kernel holds no float: it compares the bytes, which one form makes
-/// `Object.is` (step B11).
+/// `Object.is` (step B11). Each record alone in its take, so its row's
+/// notice is its own (spec/SURFACE.md 5.15).
 #[test]
 fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     let mut r = Run::new();
     let (u, same) = (Type::Update.code(), Notice::SAME);
     let (nan, minus_zero, zero) = (Value::Float(NAN), Value::Float(1 << 63), Value::Int(0));
     let x = |v: &Value| Value::Object(vec![("x".into(), v.clone())]);
-    r.apply(&[
+    let recs = [
         set(0, &[], &x(&nan)),
         set(0, &["x"], &nan),
         set(0, &["x"], &minus_zero),
         set(0, &["x"], &minus_zero),
         set(0, &["x"], &zero),
         set(0, &["x"], &minus_zero),
-    ]);
-    r.apply(&[set(1, &[], &nan), set(1, &[], &nan), set(1, &[], &minus_zero), set(1, &[], &zero), set(1, &[], &zero)]);
-    let n = r.take().notices;
-    let flags: Vec<u8> = n.iter().map(|w| w.0).collect();
+        set(1, &[], &nan),
+        set(1, &[], &nan),
+        set(1, &[], &minus_zero),
+        set(1, &[], &zero),
+        set(1, &[], &zero),
+    ];
+    let mut flags = Vec::new();
+    for rec in recs {
+        r.apply(&[rec]);
+        flags.extend(r.take().notices.iter().map(|w| w.0));
+    }
     assert_eq!(flags, [u, u | same, u, u | same, u, u, u, u | same, u, u, u | same]);
     assert_eq!(r.read(0).map(|(_, b)| b), Some(enc(&x(&minus_zero))));
     assert_eq!(r.read(1).map(|(_, b)| b), Some(enc(&zero)));
+}
+
+/// A row the open window saved for a record that moved nothing (a refused
+/// field edit) notes where its notice would go, and another row's notice
+/// takes that place; the row's later record checks the place names it,
+/// so gets its own notice, not the other row's (spec/SURFACE.md 5.15, pick
+/// 3: the index is taken only when it names the row).
+#[test]
+fn a_row_saved_by_a_refused_edit_gets_its_own_notice() {
+    let mut r = Run::new();
+    r.apply(&[set(0, &[], &row(1, "a")), set(1, &[], &row(1, "b"))]);
+    r.take();
+    let made = r.apply(&[remove(0, &["toString"]), set(1, &["a"], &Value::Int(2)), set(0, &["a"], &Value::Int(3))]);
+    assert_eq!(made, 2, "the refused edit moves nothing");
+    let u = Type::Update.code();
+    let notices = vec![(u, 1, v(4), None, None), (u, 0, v(5), None, None)];
+    assert_eq!(r.take(), Took { notices, ..Took::default() });
 }
 
 /// A small seeded source of numbers.
@@ -539,9 +564,10 @@ impl Model {
         self.off |= !on;
     }
 
-    /// A take: the window's notices; or, when something listens at it and
-    /// nothing listened at some moment since the take before, each row
-    /// they named, once, in row number order, as the last take left it.
+    /// A take: the window's notices, folded one a row; or, when something
+    /// listens at it and nothing listened at some moment since the take
+    /// before, each row they named, once, in row number order, as the last
+    /// take left it.
     fn take(&mut self) -> Took {
         let listened = self.listening;
         let window = core::mem::take(&mut self.window);
@@ -550,7 +576,13 @@ impl Model {
             let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
             Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
         } else {
-            Took { notices: window, listened, again: vec![] }
+            // One notice a row (spec/SURFACE.md 5.15, pick 1).
+            let made: Vec<_> = window.iter().map(|n| (n.0, n.1, n.2)).collect();
+            let by_row = |rows: &BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>| {
+                rows.values().filter_map(|(row, _, b)| b.clone().map(|b| (*row, b))).collect()
+            };
+            let notices = one_a_row(&made, &by_row(&self.taken), &by_row(&self.rows), listened);
+            Took { notices, listened, again: vec![] }
         };
         if let Some(on) = self.next.take() {
             self.listening = on;

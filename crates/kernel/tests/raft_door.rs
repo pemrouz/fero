@@ -801,6 +801,11 @@ fn write_n(n: u64) -> Vec<u8> {
 
 /// The same write under `guard`.
 fn write_guarded(n: u64, guard: wire::ask::Guard<'_>) -> Vec<u8> {
+    write_row(n, guard, "r")
+}
+
+/// The same write on row `row` of partition 0, under `guard`.
+fn write_row(n: u64, guard: wire::ask::Guard<'_>, row: &str) -> Vec<u8> {
     let head = AskHead {
         ask: n,
         kind: AskKind::Write,
@@ -822,7 +827,7 @@ fn write_guarded(n: u64, guard: wire::ask::Guard<'_>) -> Vec<u8> {
     let mut v = Vec::new();
     put_value(&mut v, &Value::Int(1));
     let part = part0();
-    let rows = [Step::Text(&part), Step::Text("r")];
+    let rows = [Step::Text(&part), Step::Text(row)];
     put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&v), guard);
     end_message(&mut out, at, 0).unwrap();
     wire::ask::ask(out[1], &out[6..], &mut Keys::new()).expect("the write reads strictly");
@@ -2387,8 +2392,10 @@ fn d35_a_reopen_s_notices_past_the_take_room_are_told_in_parts() {
         t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, 1));
         t.heard(TO_OTHER, &appended(OTHER_ID, ME_ID, 1, 1));
         assert_eq!(t.up(7, Role::Client, [0; 16]), []);
+        // Forty rows, so forty notices (one a row a take, spec/SURFACE.md
+        // 5.15).
         for n in 1..=40 {
-            assert_eq!(client_write_n(&mut t, 7, n), []);
+            assert_eq!(client_write_bytes(&mut t, 7, &write_row(n, wire::ask::Guard::None, &format!("r{n}"))), []);
             let chain = t.out.rows.last().unwrap().chain;
             t.durable(chain);
             t.heard(TO_PEER, &appended(PEER_ID, ME_ID, 1, n + 1));
