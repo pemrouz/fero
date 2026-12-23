@@ -1248,7 +1248,7 @@ On the laptop it named server 1's one kernel thread, at 3.6 to 3.9 µs a write, 
 
 #### Turns of builds and thread settings
 
-`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load` or the TypeScript. A form holds against the base of its kind when its middle is no worse than the base's worst. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
+`sh perf/pins/turns.sh <out> <pin> <form>...` runs a pin, or `addon:<row>`, in rounds: `base` (a build `perf/pins/keep.sh` kept, of this tree or a commit, named by `TURNS_BASE`), `one`, `group`, `shared` or `tree`, each with `+meter` if wanted, or `+own`, the measured server alone on half the processors. Only the server differs, never `load`, the TypeScript or the cargo profile (release). A form holds against the base of its kind when its middle is no worse than the base's worst. A run whose servers' `node-<E>-<k>` files name another thread setting than the one asked ends `FAIL`.
 
 With `one+meter` and `group+meter` or `shared+meter` it also says whether the work split, on each server: (a) each of the pin's two group threads (under `shared`, those `bare`'s `seats` line names) applies 35 to 65 % of the records; (b) the busiest kernel thread's work a write is at most 60 % of `one`'s; (c) the kernel threads' summed work, empty ones too, is at most 1.3 times `one`'s. The comparison behind V5-71 is in [perf/threads](../perf/threads/RESULTS.md).
 
@@ -1260,7 +1260,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### The laptop's next sitting
 
-It judges on shared threads what the cloud box could not, with T from the laptop's 12 processors. The base is `8c257c76`, the commit before the kernel threads, built by `keep.sh`. Each timed run follows the full check; a stopped series goes on where it stopped. Three steps, about 8 hours:
+It judges on shared threads what the cloud box could not. The base is `8c257c76`, the commit before the kernel threads, built by `keep.sh`. Each timed run follows the full check; a stopped series goes on where it stopped. Three steps, about 8 hours:
 
 1. **The pins against the base**, by `turns.sh`: three rounds of `base`, `one` and `shared` on PERF-08, PERF-09 plain and metered, its per-writer half, PERF-11, P4's batch line (each case once a round) and the kernel step. Each pin's own bar is read too, P4's on a form's three rounds pooled.
 2. **The dials**, by the rule above: the link threads, then the spin.
