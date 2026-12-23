@@ -763,7 +763,7 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 | [the deriver's](derive/DESIGN.md) | 17 | 17 | 17 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 5 | 5 |
 
-The bar is 85 % of all 138 (118) and of each page's own. 137 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
+The bar is 85 % of all 138 (118) and of each page's own. 137 are caught, 99 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 
