@@ -172,12 +172,14 @@ mod seq;
 mod sessions;
 mod shape;
 pub mod snap;
+pub mod stop;
 mod streams;
 mod tail;
 #[cfg(feature = "tally")]
 pub mod tally;
 pub mod tape;
 mod time;
+pub mod version;
 pub mod view;
 pub mod watch;
 mod whole;

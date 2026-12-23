@@ -1205,6 +1205,50 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   turn, `tests/found_room.rs` holds the opener and the checks to no heap
   word and, with `tally`, the seed's index to a list a row, and
   `tests/found_speed.rs` is its timed reading, ignored in the suite.
+- `stop.rs` (step G10's kernel half; HEAL 2.7): a clean stop, a drain
+  and a leave. `Stop`, one a process on the front thread, holds the
+  stop's kind, its due time and each kernel thread's last report, and
+  says the pings' flags (`flags`: draining or retiring, and drained once
+  no thread has an ask out or a call running), whether the threads'
+  parts may start (`goes`, once a ping said it), whether the server
+  takes a new ask (`takes`; `refusal` gives `moved` or `no-leader`), and
+  the exit (`exit`: wait, clean, or due). Each group's part: `free`,
+  whether a draining follower may go; `carried`, whether a hand-over can
+  still finish a leave's group, and `keeps`, whether a group keeps the
+  leaver waiting past `leave.ms`, each also by the voters' row numbers
+  (`free_rows`, `carried_rows`, `keeps_rows`), the forms a report calls,
+  which look up no peer id; `writes`, whether a leader takes a write;
+  and `Going`, a leaver's ask of the group's leader and the yes it
+  takes, kept only while its log holds no more than the yes's index. In
+  `heal.rs`, a stopping leader hands each group over once its calls end
+  (`Heal::stopping`, `Heal::calls`), a leaving only voter promotes a
+  learner first, and a kept `LEAVE` ask (`Heal::leave`, with its
+  thread's dials) gets a yes (`Heal::yes`); every marker sits here.
+  `tests/stop.rs` runs its rows (`tests/stops/`, a drawn world of
+  machines and groups through stops, cut links and crashes among them),
+  `tests/stop_plants.rs` switches each of its eight marked ids off in
+  turn and lists the clean-stop model's fixes left out by hand,
+  `tests/stop_room.rs` holds this file, `version.rs` and the stop's
+  sites in `heal.rs` to no heap word and, with `tally`, warm heals' room
+  through a stop, and `tests/stop_speed.rs` is the timed reading of both
+  files, ignored in the suite.
+- `version.rs` (step G10's kernel half; HEAL 2.14): settings, versions
+  and the fold version. `Build` is what this server's build speaks and
+  runs. `Gate`, one a group, is read again at each change of what it
+  reads and gives a field a check: a write's refusal (`writes`:
+  `read-only` or `retry`), whether the copy stands (`stands`), and the
+  fold version in force with whether this build runs it (`fold`,
+  `applies`). `raise`, `fold_raise`, `fold_due` and `take` are a
+  leader's checks before it appends a raise or a take-up; `joins`,
+  `check`, `open` and `alter` the checks at a join, a resource check, an
+  open and an alter; `raised` and `taken_up` are the guards `home.rs`
+  calls, so no version or take-up is lowered. Each machine's versions
+  and fold pairs, from a `HELLO` of its life now, sit in `heal.rs`'s
+  `Codes` (`spoke`, `down`). `tests/version.rs` runs its rows
+  (`tests/versions/`, a drawn world of three copies on changing builds
+  among them) and `tests/version_plants.rs` switches each of its eleven
+  marked ids off in turn and lists the format model's fixes left out by
+  hand.
 
 ## Rules the crate keeps
 
