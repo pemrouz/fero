@@ -87,5 +87,11 @@ fn wipe_is_red_by_new_peer_at_the_first_raft_message_to_or_from_the_new_machine(
         assert_eq!(e.world().machines.name(3), victim);
         let life = e.world().life(3);
         assert!(life >= 1 && e.now() > at + 2, "seed {seed}: machine 3 started a crash's length after the kill");
+        // Its dir was wiped: its first life starts with an empty journal, at
+        // chain 1, and the journal holds a segment for each of its own
+        // lives and no other.
+        let firsts = e.world().journal(3).firsts();
+        let lives = usize::try_from(life).expect("a life count fits a usize");
+        assert_eq!((firsts.first().copied(), firsts.len()), (Some(1), lives), "seed {seed}: machine 3's journal");
     }
 }
