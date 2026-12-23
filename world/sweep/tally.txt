@@ -55,12 +55,12 @@ server route-forward.3: caught, by a seed; rust: table node.rs n3_route_forward_
 server slot-table.3: caught, by a seed; rust: table node.rs n5_slot_table_3_off_bites, seed base: base seed 1, monitor: node-asks: asks with no answer after 4300 calm ticks: [(1, 5, 13), (
 server stream-numbers.15: caught, by a seed; ts: table tools/bite.mjs, seed methods: methods seed 1, monitor: turn: server 0: Error: own ask 309 answered retry: it waited behi
 server world.1: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: world: server 0 opened nowhere, a name the world does not bind
-server world.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: same-bytes: the seed gave two lines: base 1 41644 037c4ac2f06b6297 h
+server world.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: same-bytes: the seed gave two lines: base 1 41423 fd84f8bf78ace3e2 h
 server world.5: NOT caught; J12: ctx.now() and ctx.id() are not built (7.2)
 server writer-time.6: caught, by a seed; rust: table sessions.rs n16_writer_time_6_off_bites, seed lapse: lapse seed 1, monitor: lapse-writer: client 0's session 5bdd9937dd60b2ba, stopped past its
-client client-sessions.1: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 5, monitor: taken: client 3: a write to totals row p0 was told done at 352, an 
+client client-sessions.1: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 1, monitor: taken: client 4: a write to orders row p1 was told done at 408, an 
 client client-sessions.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: frames: server 1 sent on member link 0 a copy it forwarded before (f
-client commit-object.1: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 1, monitor: CL3: client 3 made 10 commit objects for 5 runs handed to links
+client commit-object.1: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 1, monitor: CL3: client 3 made 8 commit objects for 4 runs handed to links
 client commit-object.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: F-04: client 4: an entry for orders (the link on row p3) row p3 whos
 client connect.2: caught; ts: table tools/bite.mjs, seed -
 client connect.3: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: M-time: client 3: one commit of orders, time 1700000000073, has entr
@@ -96,7 +96,7 @@ client subscribe.5: caught; rust: table flow plants.rs, seed -
 client subscribe.6: caught, by a seed; rust: table node.rs n18_subscribe_6_node_s_half_off_bites, seed base: base seed 1, monitor: finish: not settled after 4300 calm ticks: client 3: a write to orde
 client subscribe.7: caught, by a seed; rust: table flow plants.rs, seed base: base seed 20, monitor: finish: not settled after 4300 calm ticks: client 4: a read of orde
 client subscribe.10: caught; ts: table tools/bite.mjs, seed -
-client subscribe.11: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 2, monitor: M-rows: client 3: orders (the link on row p3), after the heal, hold
+client subscribe.11: caught, by a seed; ts: table tools/bite.mjs, seed churn: churn seed 1, monitor: M-rows: client 3: orders (the link on row p3), after the heal, hold
 client subscribe.13: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, client 4: app code threw (connect callback): Refused: refused: BadCursor
 client subscribe.14: caught; ts: table tools/bite.mjs, seed -
 client subscribe.15: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: CL3: client 3 made 64 lane() calls for 32 runs
@@ -105,30 +105,30 @@ client subscribe.18: caught, by a seed; ts: table tools/bite.mjs, seed base: bas
 client subscribe.20: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: M-move: client 3: sub 0 on link 14 went with no cursor after sub 0, 
 client subscribe.25: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: M-ryw: client 3: a write to orders row p4 told done at 14, where the
 client subscribe.27: caught; rust: table flow plants.rs, seed -; ts: table tools/bite.mjs, seed -
-client subscribe.31: caught, by a seed; rust: table flow plants.rs, seed churn: churn seed 4, monitor: CL5: a link's queue in flow held 8280 bytes, past its cap of 8256
+client subscribe.31: caught, by a seed; rust: table flow plants.rs, seed churn: churn seed 6, monitor: CL5: a link's queue in flow held 8319 bytes, past its cap of 8256
 client subscribe.32: caught; rust: table flow plants.rs, seed -
-client subscribe.37: caught, by a seed; rust: table flow plants.rs, seed churn: churn seed 4, monitor: M-flow: client 3: link 3 sub 0: a picture's part of 3 rows in 45 by; ts: table tools/bite.mjs, seed churn: churn seed 4, monitor: M-flow: client 3: link 3 sub 0: a picture's part of 3 rows in 45 by
+client subscribe.37: caught, by a seed; rust: table flow plants.rs, seed churn: churn seed 4, monitor: M-flow: client 3: link 3 sub 0: a picture's part of 2 rows in 30 by; ts: table tools/bite.mjs, seed churn: churn seed 4, monitor: M-flow: client 3: link 3 sub 0: a picture's part of 2 rows in 30 by
 client subscribe.41: caught, by a seed; rust: table flow plants.rs, seed base: base seed 1, monitor: M-time: client 3: link 0 sub 0: a run's time is 0, its batch's write; ts: table tools/bite.mjs, seed base: base seed 1, monitor: M-time: client 3: link 0 sub 0: a run's time is 0, its batch's write
 client subscribe.42: caught; ts: table tools/bite.mjs, seed -
 client write-surface.1: caught; ts: table tools/bite.mjs, seed -
 client write-surface.2: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: CL2: client 3 encoded 136 times for 51 attempts
 client write-surface.3: caught; ts: table tools/bite.mjs, seed -
 client write-surface.13: caught, by a seed; ts: table tools/bite.mjs, seed base: base seed 1, monitor: CL1: client 3 link 0: two frames in one turn
-deriver derive-loop.1: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 1, monitor: D-bare: server 0 sent a done mark of source slot 2817 at record 2, 
-deriver derive-loop.2: caught, by a seed; ts: table tools/bite.mjs, seed derive: derive seed 3, monitor: D-bare: server 0 sent a done mark of source slot 3181 at record 8,
+deriver derive-loop.1: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 1, monitor: D-bare: server 0 sent a done mark of source slot 1441 at record 4, 
+deriver derive-loop.2: caught, by a seed; ts: table tools/bite.mjs, seed derive: derive seed 5, monitor: D-bare: server 0 sent a done mark of source slot 1441 at record 8,
 deriver derive-loop.3: caught; ts: table tools/bite.mjs, seed -
 deriver derive-loop.4: caught; ts: table tools/bite.mjs, seed -
-deriver derive-loop.5: caught; ts: table tools/bite.mjs, seed -
+deriver derive-loop.5: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 13, monitor: D-bare: server 0 sent a bare mark of source slot 1006 at record 2 
 deriver derive-loop.6: caught; ts: table tools/bite.mjs, seed -
 deriver derive-loop.7: caught; ts: table tools/bite.mjs, seed -
-deriver derive-loop.8: caught, by a seed; ts: table tools/bite.mjs, seed cut-one: cut-one seed 1, monitor: finish: not settled after 4300 calm ticks: D-done: source slot 13
+deriver derive-loop.8: caught, by a seed; ts: table tools/bite.mjs, seed cut-one: cut-one seed 1, monitor: node-asks: asks with no answer after 4300 calm ticks: [(0, 214748
 deriver derive-loop.9: caught; ts: table tools/bite.mjs, seed -
-deriver joined-slots.1: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 1, monitor: D-lost: source slot 1557's cursor is record 1 (output slot 2803's m
-deriver joined-slots.2: caught, by a seed; ts: table tools/bite.mjs, seed derive: derive seed 1, monitor: finish: not settled after 4300 calm ticks: D-done: source slot 155
+deriver joined-slots.1: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 2, monitor: D-lost: source slot 252's cursor is record 1 (output slot 2803's ma
+deriver joined-slots.2: caught, by a seed; ts: table tools/bite.mjs, seed derive: derive seed 1, monitor: finish: not settled after 4300 calm ticks: group 0: server 1 appli
 deriver srchi-marks.6: caught, by a seed; rust: table kernel-events, seed crash: crash seed 1, monitor: D-bare: server 0 sent a done mark of source slot 1077 at record 2, 
 deriver srchi-marks.9: caught; ts: table tools/bite.mjs, seed -
 deriver srchi-marks.10: caught; ts: table tools/bite.mjs, seed -
-deriver srchi-marks.11: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 1, monitor: D-bare: server 0 sent a done mark of source slot 1006 at record 2, 
+deriver srchi-marks.11: caught, by a seed; ts: table tools/bite.mjs, seed crash: crash seed 5, monitor: D-bare: server 0 sent a done mark of source slot 1350 at record 2, 
 deriver srchi-marks.12: caught, by a seed; rust: table kernel-events, seed derive: derive seed 1, monitor: finish: not settled after 4300 calm ticks: D-done: source slot 155
 deriver srchi-marks.14: caught; rust: table kernel-events, seed -
 recorder input-recorder.1: caught; rust: table tape.rs rp1_input_recorder_1_off_bites, seed -
@@ -139,8 +139,8 @@ recorder input-recorder.6: caught, by a seed; rust: table tape.rs rp4_input_reco
 page kernel: 34 of 34 caught, bar 29: met; 33 by seeds alone
 page server: 25 of 26 caught, bar 23: met; 20 by seeds alone; not caught: world.5 (J12: ctx.now() and ctx.id() are not built (7.2))
 page client: 56 of 56 caught, bar 48: met; 36 by seeds alone
-page deriver: 17 of 17 caught, bar 15: met; 8 by seeds alone
+page deriver: 17 of 17 caught, bar 15: met; 9 by seeds alone
 page recorder: 5 of 5 caught, bar 5: met; 2 by seeds alone
 client sites: 40 of 62 caught by a seed, bar 39: met
 kernel lead-plants: T4: 34 of 34 switchable ids caught, 32 of them by a monitor in every part; the bar is 29: met
-ok tally: 137 of 138 caught, bar 118; 99 by seeds alone (138 switched ids counted)
+ok tally: 137 of 138 caught, bar 118; 100 by seeds alone (138 switched ids counted)
