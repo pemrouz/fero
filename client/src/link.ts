@@ -1,5 +1,5 @@
-// One link: one connection from this client to one server, shared by every resource the two
-// share (`links.1`; client DESIGN 2.1).
+// A client's links (client DESIGN 2.1): one link is one connection to one server, shared by every
+// resource the two share (`links.1`).
 //
 // Its first message is the client's HELLO (SHAPES 7.3): the client's project, protocol 1,
 // lowest 1, role 2, member id zero and 16 fresh nonce bytes (`links.2`'s client half). Each
@@ -56,10 +56,7 @@ export class Link {
   /** The asks put since the last seal, which leave with its frames. */
   #pending: Sent[] = []
 
-  /**
-   * `hello`: whether its first message is the client's HELLO. The line, a server life's own
-   * link to its Node, has none, since it is no socket (the server page's 2.10).
-   */
+  /** `hello`: whether its first message is the client's HELLO. The line has none. */
   constructor(id: number, address: string, project: string, hello = true) {
     this.id = id
     this.address = address
@@ -143,6 +140,108 @@ export class Link {
     // Off, the checksum is not checked: the frame is read as if it held the right one.
     const checked = rule('links.3', () => true, false)
     return readFrame(checked ? bytes : withCrc(bytes)).messages
+  }
+}
+
+/** A link's fault: a message the client cannot take. Its link closes. */
+export class LinkFault extends Error {
+  constructor(what: string) {
+    super(`fero: ${what}`)
+    this.name = 'LinkFault'
+  }
+}
+
+/** What a drain gives the driver: links to dial, frames to send, links to close. */
+export interface Drained {
+  dial: { link: number, address: string }[]
+  frames: { link: number, bytes: Uint8Array }[]
+  close: { link: number }[]
+}
+
+/** The line link's address: it names no server. */
+const LINE = 'line'
+
+/** A client's links, one an address (`links.1`), and what the driver is to dial and to close. */
+export class Links {
+  readonly #project: string
+  /**
+   * The line (the server page's 2.10), for a server life's own asks; null on a client of sockets.
+   * It is up from its start, with no HELLO either way; every address leads to it, since Node
+   * routes each own ask; and it never closes, since it is no socket.
+   */
+  readonly line: Link | null
+  #next = 0
+  readonly #all = new Map<number, Link>()
+  readonly #byAddress = new Map<string, Link>()
+  #dial: Drained['dial'] = []
+  #close: Drained['close'] = []
+
+  constructor(project: string, line: boolean) {
+    this.#project = project
+    this.line = line ? this.#add(LINE, false) : null
+    if (this.line !== null) this.line.state = 'up'
+  }
+
+  #add(address: string, hello: boolean): Link {
+    const link = new Link(this.#next++, address, this.#project, hello)
+    this.#all.set(link.id, link)
+    this.#byAddress.set(address, link)
+    return link
+  }
+
+  get(id: number): Link | undefined { return this.#all.get(id) }
+
+  /** Every link not closed. */
+  all(): Iterable<Link> { return this.#all.values() }
+
+  /** The link to `address`: the one there is, or a new one the driver is asked to dial; the line, on the line. */
+  to(address: string): Link {
+    const had = this.line ?? this.#byAddress.get(address)
+    if (had !== undefined) return had
+    const link = this.#add(address, true)
+    this.#dial.push({ link: link.id, address })
+    return link
+  }
+
+  /** Whether a link to `address` is up. */
+  isUp(address: string): boolean { return this.#byAddress.get(address)?.state === 'up' }
+
+  /** The address of a link that is up, the first made, or null. */
+  anyUp(): string | null {
+    for (const link of this.#all.values()) if (link.state === 'up') return link.address
+    return null
+  }
+
+  /** `link` is gone, and what it had not sent with it. */
+  drop(link: Link): void {
+    link.state = 'closed'
+    link.forget()
+    this.#all.delete(link.id)
+    if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
+  }
+
+  /** The driver is to close `link`'s socket. */
+  close(link: Link): void { this.#close.push({ link: link.id }) }
+
+  /** Every link but the line goes, and its socket closes. */
+  closeAll(): void {
+    for (const link of this.#all.values()) {
+      if (link === this.line) continue
+      this.drop(link)
+      this.close(link)
+    }
+  }
+
+  /** The turn's output: each link that is up seals its messages into its frame. */
+  drain(): Drained {
+    const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
+    this.#dial = []
+    this.#close = []
+    for (const link of this.#all.values()) {
+      if (link.state !== 'up' || !link.waiting()) continue
+      for (const bytes of link.seal()) out.frames.push({ link: link.id, bytes })
+    }
+    return out
   }
 }
 

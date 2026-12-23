@@ -26,9 +26,9 @@ import { ANSWER, DELTA, END, HELLO, PING, SNAP, VERSION, type Message } from './
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
-import { Link } from './link.ts'
+import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Routes, notNow } from './route.ts'
-import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
+import { type Attempt, Stream, Streams, gapAgain, isLatest, leftOut, neverLogged } from './session.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, keyAtIssue } from './key.ts'
 import { stepBytes } from './size.ts'
@@ -46,7 +46,7 @@ import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { runSetFn, setFnOpts } from './setfn.ts'
-import { FeroError, NEVER_LEFT, fromWire, refused, streamHex } from './error.ts'
+import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -176,13 +176,6 @@ interface Ask {
   readonly counted?: boolean
 }
 
-/** What a drain gives the driver: links to dial, frames to send, links to close. */
-export interface Drained {
-  dial: { link: number, address: string }[]
-  frames: { link: number, bytes: Uint8Array }[]
-  close: { link: number }[]
-}
-
 /** What makes a client. */
 export interface ClientOptions {
   /** The client's project: its HELLO names it, and the server's must too. */
@@ -196,10 +189,9 @@ export interface ClientOptions {
   /** Where a throw from app code's callback goes: the fault printer unless given (2.14 pick 18). */
   print?: Printer
   /**
-   * The line (the server page's 2.10): a server life's client for its own asks. It has one link,
-   * local link 0, up from its start, with no HELLO either way; every address routes to it, since
-   * Node routes every own ask; it never closes; and a copy goes again with no wait, since Node
-   * answers each own ask and its answer comes in a turn.
+   * The line (the server page's 2.10): a server life's client for its own asks. Its one link is
+   * the line's, local link 0; and a copy goes again with no wait, since Node answers each own ask
+   * and its answer comes in a turn.
    */
   line?: boolean
   /**
@@ -216,28 +208,12 @@ export interface ClientOptions {
   lineWait?: number
 }
 
-/** The line link's address: it names no server. */
-export const LINE = 'line'
-
-/** A link's fault: a message the client cannot take. Its link closes. */
-class LinkFault extends Error {
-  constructor(what: string) {
-    super(`fero: ${what}`)
-    this.name = 'LinkFault'
-  }
-}
-
 /**
  * Internal, not part of the API: the client, the step object. App code reaches it only through
  * `open`; the world's runner, the socket driver and tests drive it.
  */
 export class Client {
   readonly project: string
-  /**
-   * The process's session: its stream (2.4). A lapse gives it a new one (2.19 pick 5); an
-   * attempt keeps the stream it was made on.
-   */
-  session: Stream
   /** Frames sealed and items encoded, for the counted pins. */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
@@ -252,18 +228,11 @@ export class Client {
   readonly #fault: (link: number, e: unknown) => void
   #woken = false
   #now: number
-  #nextLink = 0
-  readonly #links = new Map<number, Link>()
-  readonly #byAddress = new Map<string, Link>()
+  readonly #links: Links
+  readonly #streams = new Streams(() => { this.#oldLives() })
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
   #open: Attempt[] = []
-  /** The ids its streams hold, the session's among them: one stream an id (`#own`). */
-  readonly #ids = new Set<bigint>()
-  /** Its own streams: an attempt rides only one of them, whose ids `#ids` keeps apart. */
-  readonly #mine = new WeakSet<Stream>()
-  #dial: Drained['dial'] = []
-  #close: Drained['close'] = []
   /** The writes' answers that wait for a selection (`subscribe.25`). */
   #parked: Parked[] = []
   /** `set(fn)`s whose next read waits for a selection here (`write-surface.9`). */
@@ -278,8 +247,6 @@ export class Client {
   #queueBytes = 0
   /** What the selections are given (select.ts). */
   readonly #net: Net
-  /** The line link, for a server life's own asks; null on a socket. */
-  readonly #line: Link | null
   /** On the line, a copy refused `retry` or `no-leader` waits this long. */
   readonly #lineWait: number
   /** The copies waiting out a not-now wait: the line wait on the line, else `NOT_NOW_MS` (2.4). */
@@ -290,8 +257,6 @@ export class Client {
   #leaseWrites = 0
   /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
-  /** Past sessions, each let go once no attempt of it is open (2.19 pick 5). */
-  #past: Stream[] = []
 
   constructor(opts: ClientOptions) {
     this.project = opts.project
@@ -299,7 +264,7 @@ export class Client {
     const print = printer()
     this.#fault = opts.fault ?? ((link, e) => print(`link ${link}`, e))
     this.#now = opts.now ?? 0
-    this.session = this.#own(new Stream(sessionId(), false))
+    this.#links = new Links(opts.project, opts.line === true)
     const b = randomBytes(2)
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
     const clock = (): number => this.#now
@@ -309,26 +274,18 @@ export class Client {
       get session() { return session() },
       rt: this.rt,
       tally: this.folds,
-      linkTo: (address) => this.#linkTo(address),
-      isUp: (address) => this.#byAddress.get(address)?.state === 'up',
+      linkTo: (address) => this.#links.to(address),
+      isUp: (address) => this.#links.isUp(address),
       hint: (res, link) => { this.#linkHint(res, link) },
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
       moved: (res) => { this.#settle(res) },
     }
-    this.#line = null
     this.#lineWait = opts.lineWait ?? 0
     if (!(this.#lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
-    if (opts.line === true) {
-      const link = new Link(this.#nextLink++, LINE, this.project, false)
-      link.state = 'up'
-      this.#links.set(link.id, link)
-      this.#byAddress.set(LINE, link)
-      this.#line = link
-    }
   }
 
   /**
@@ -339,13 +296,16 @@ export class Client {
    */
   protected sessionMs(): number { return SESSION_MS }
 
+  /** The process's session: its stream (2.4). An attempt keeps the stream it was made on. */
+  get session(): Stream { return this.#streams.session }
+
   /** The client's time: its last tick's. */
   get now(): number { return this.#now }
 
   /** How many subscription numbers its links keep, so a late frame is known (for the tests). */
   get numbered(): number {
     let n = 0
-    for (const link of this.#links.values()) n += link.subs.size
+    for (const link of this.#links.all()) n += link.subs.size
     return n
   }
 
@@ -429,7 +389,7 @@ export class Client {
   /** Off the line, while a copy waits out `NOT_NOW_MS`: each group's leader as `res`'s routes hold it. */
   #leaders(res: Resource): Map<number, string | null> | null {
     const routes = res.routes
-    if (this.#line !== null || routes === null || this.#notNowWaits.size === 0) return null
+    if (this.#links.line !== null || routes === null || this.#notNowWaits.size === 0) return null
     return new Map(routes.groups().map((g) => [g, routes.leader(g)]))
   }
 
@@ -478,7 +438,7 @@ export class Client {
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
       // An app's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7). A caller's stream, the lease's
       // write and the line take none: a handler's reads are A9's.
-      if (given !== undefined || told !== undefined || this.#line !== null) {
+      if (given !== undefined || told !== undefined || this.#links.line !== null) {
         return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
       }
       return this.#setFn(res, holder, steps, value as (now: unknown) => unknown, opts, assign)
@@ -558,7 +518,7 @@ export class Client {
   }
 
   /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
-  #counts(res: Resource): boolean { return this.#line === null && res.name !== SESSIONS }
+  #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
 
   /**
    * `backpressure` for a write of `bytes` while 512 writes wait, or when it would take their
@@ -579,7 +539,7 @@ export class Client {
    * handler's. Null when it goes.
    */
   #methodsOnly(res: Resource, mark: boolean): FeroError | null {
-    if (this.#line !== null || res.methods.length === 0) return null
+    if (this.#links.line !== null || res.methods.length === 0) return null
     // Off, the write goes.
     const on = mark ? rule('write-surface.15', () => true, false) : rule('write-surface.14', () => true, false)
     if (!on) return null
@@ -777,7 +737,7 @@ export class Client {
     const counted = ask.counted === true
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
-    if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
+    if (!this.#streams.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
     // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
     if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
     let number = 0n
@@ -855,26 +815,7 @@ export class Client {
    * `given` false the client numbers it as a session's (a server's run stream: the server page's
    * 2.9).
    */
-  stream(id: bigint, given = true): Stream { return this.#own(new Stream(id, given)) }
-
-  /**
-   * Takes `s` as one of this client's streams: at its new life, its old life's open attempts end.
-   * One id is held by one stream at a time, so no two attempts of the client share an attempt's
-   * text, the stream and the call id (SHAPES 2; V5-49 item 2).
-   */
-  #own(s: Stream): Stream {
-    if (this.#ids.has(s.id)) throw new RangeError(`fero: stream ${streamHex(s.id)} is held by another stream of this client`)
-    this.#ids.add(s.id)
-    this.#mine.add(s)
-    s.onId = (next) => {
-      if (next === s.id) return
-      if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
-      this.#ids.delete(s.id)
-      this.#ids.add(next)
-    }
-    s.onLife = () => this.#oldLives()
-    return s
-  }
+  stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
 
   /**
    * Ends each open attempt of a stream's old life `unknown` (2.7), outcome `unknown` once a copy
@@ -895,20 +836,9 @@ export class Client {
    * and a new first open, or a register that got no `done`, take a new one.
    */
   #leaseRegister(): void {
-    if (this.#leaseSession === this.session.id) this.#newSession()
+    if (this.#leaseSession === this.session.id) this.#streams.renew()
     this.#leaseSession = this.session.id
     this.#leaseWrite((this.#lease as Lease).start())
-  }
-
-  /**
-   * A new session, which every later attempt takes. The old stream stays, with its id, numbers
-   * and holes, while an attempt of it is open, and is let go after (2.19 pick 5). Gives the old.
-   */
-  #newSession(): Stream {
-    const old = this.session
-    this.session = this.#own(new Stream(sessionId(), false))
-    this.#past.push(old)
-    return old
   }
 
   /**
@@ -941,7 +871,7 @@ export class Client {
   }
 
   /** How many stream ids the client holds apart, past sessions not yet let go among them (2.19 pick 5). */
-  get streamIds(): number { return this.#ids.size }
+  get streamIds(): number { return this.#streams.size }
 
   /** The lease's writes issued so far (2.19 pick 10): each an attempt, encoded once as any. */
   get leaseWrites(): number { return this.#leaseWrites }
@@ -952,7 +882,7 @@ export class Client {
    * each goes on to its group's own answer, `done` or `lapsed` (V5-54).
    */
   #lapse(): void {
-    const old = this.#newSession()
+    const old = this.#streams.renew()
     // Off, each open attempt of the old session ends `unknown`, as before V5-54.
     if (!rule('client-sessions.5', () => true, false)) {
       for (const a of this.#open) {
@@ -1025,19 +955,7 @@ export class Client {
         this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
       }
       this.#hints = []
-      for (const link of this.#links.values()) {
-        // The line never closes: it is no socket.
-        if (link === this.#line) continue
-        link.state = 'closed'
-        link.forget()
-        this.#close.push({ link: link.id })
-      }
-      this.#links.clear()
-      this.#byAddress.clear()
-      if (this.#line !== null) {
-        this.#links.set(this.#line.id, this.#line)
-        this.#byAddress.set(LINE, this.#line)
-      }
+      this.#links.closeAll()
       this.#poke()
     }
     return true
@@ -1074,7 +992,7 @@ export class Client {
       for (const m of link.read(bytes)) this.#message(link, m)
     } catch (e) {
       this.#fault(link.id, e)
-      this.#close.push({ link: link.id })
+      this.#links.close(link)
       this.#lose(link)
       this.#poke()
     }
@@ -1178,47 +1096,13 @@ export class Client {
     for (const a of this.#open) if (this.#attemptDue(a)) this.#send(a)
     this.#hints = this.#hints.filter((h) => h.state !== 'done')
     this.#open = this.#open.filter((a) => a.state !== 'done')
-    // A past session with no attempt open is let go (2.19 pick 5).
-    if (this.#past.length > 0) {
-      this.#past = this.#past.filter((st) => {
-        if (this.#open.some((a) => a.stream === st)) return true
-        this.#ids.delete(st.id)
-        return false
-      })
-    }
-    const out: Drained = { dial: this.#dial, frames: [], close: this.#close }
-    this.#dial = []
-    this.#close = []
-    for (const link of this.#links.values()) {
-      if (link.state !== 'up' || !link.waiting()) continue
-      for (const bytes of link.seal()) {
-        out.frames.push({ link: link.id, bytes })
-        this.tally.frames++
-      }
-    }
+    this.#streams.letGo(this.#open)
+    const out = this.#links.drain()
+    this.tally.frames += out.frames.length
     return out
   }
 
   // ---- Sending ----
-
-  /** The link to `address`: the one there is, or a new one the driver is asked to dial; the line, on the line. */
-  #linkTo(address: string): Link {
-    if (this.#line !== null) return this.#line
-    let link = this.#byAddress.get(address)
-    if (link === undefined) {
-      link = new Link(this.#nextLink++, address, this.project)
-      this.#links.set(link.id, link)
-      this.#byAddress.set(address, link)
-      this.#dial.push({ link: link.id, address })
-    }
-    return link
-  }
-
-  /** Any server: a link that is up, else the resource's seeds, by `turn`. */
-  #anyUp(res: Resource, turn: number): string {
-    for (const link of this.#links.values()) if (link.state === 'up') return link.address
-    return res.seeds[turn % res.seeds.length] as string
-  }
 
   #sendHint(h: Hint): void {
     const res = h.res
@@ -1226,7 +1110,7 @@ export class Client {
       h.state = 'done'
       return
     }
-    const link = h.fixed ?? this.#linkTo(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
+    const link = h.fixed ?? this.#links.to(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
     if (link.state !== 'up') {
       h.state = 'wait'
       h.wait = link.id
@@ -1253,11 +1137,12 @@ export class Client {
     if (res === undefined || res.routes === null) return
     const routes = res.routes
     const group = a.slot === null ? null : routes.groupOf(a.slot)
-    const any = (): string => this.#anyUp(res, a.turn)
+    // Any server: a link that is up, else the resource's seeds, by turn.
+    const any = (): string => this.#links.anyUp() ?? res.seeds[a.turn % res.seeds.length] as string
     const address = a.kind === 'call'
       ? callTarget(group !== null, () => routes.target(group as number), any)
       : routes.target(group as number)
-    const link = this.#linkTo(address)
+    const link = this.#links.to(address)
     if (link.state !== 'up') {
       a.state = 'wait'
       a.wait = link.id
@@ -1301,7 +1186,7 @@ export class Client {
   #message(link: Link, m: Message): void {
     switch (m.verb) {
       case HELLO: {
-        if (link === this.#line) throw new LinkFault('a HELLO on the line')
+        if (link === this.#links.line) throw new LinkFault('a HELLO on the line')
         if (link.peer !== null) throw new LinkFault('a second HELLO')
         const h = readHello(m.body)
         if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
@@ -1311,7 +1196,7 @@ export class Client {
         return
       }
       case ANSWER:
-        if (link.peer === null && link !== this.#line) throw new LinkFault('an ANSWER before the server\'s HELLO')
+        if (link.peer === null && link !== this.#links.line) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
         return
       case SNAP: case DELTA: case END:
@@ -1401,7 +1286,7 @@ export class Client {
         if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
           a.clear = true
           const now = group === null || res?.routes == null ? null : res.routes.leader(group)
-          const learned = ans.check !== null && this.#line === null && now !== null && now !== held
+          const learned = ans.check !== null && this.#links.line === null && now !== null && now !== held
           this.#again(a, ans.retryAfter ?? 0, !learned)
           return
         }
@@ -1414,7 +1299,7 @@ export class Client {
         }
         a.clear = true
         // The line has no other server to go to: there it waits, as `retry` does (pick 13).
-        this.#again(a, ans.retryAfter ?? 0, this.#line !== null)
+        this.#again(a, ans.retryAfter ?? 0, this.#links.line !== null)
         return
       case UNKNOWN:
         // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
@@ -1504,7 +1389,7 @@ export class Client {
   #again(a: Attempt, ms: number, notNow = false): void {
     if (a.state === 'done') return
     this.#notNowWaits.delete(a)
-    if (this.#line !== null) {
+    if (this.#links.line !== null) {
       ms = notNow ? this.#lineWait : 0
       if (ms > 0) this.#notNowWaits.add(a)
     } else if (notNow && ms === 0) {
@@ -1584,10 +1469,7 @@ export class Client {
    * call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
    */
   #lose(link: Link): void {
-    link.state = 'closed'
-    link.forget()
-    this.#links.delete(link.id)
-    if (this.#byAddress.get(link.address) === link) this.#byAddress.delete(link.address)
+    this.#links.drop(link)
     for (const h of this.#hints) {
       if (h.fixed === link) {
         h.state = 'done'

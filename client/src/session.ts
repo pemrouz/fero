@@ -25,7 +25,7 @@ import { type AskBody } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
 import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
-import { type AttemptName, type FeroError } from './error.ts'
+import { type AttemptName, type FeroError, streamHex } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -207,6 +207,70 @@ export const sessionId = (): bigint => {
   const id = fresh || lastId === null ? freshId() : lastId
   lastId = id
   return id
+}
+
+/**
+ * A client's streams: the session now, the past sessions with an attempt still open, and those its
+ * callers name. One id is held by one stream at a time, so no two attempts of the client share an
+ * attempt's text, the stream and the call id (SHAPES 2; V5-49 item 2).
+ */
+export class Streams {
+  readonly #ids = new Set<bigint>()
+  /** Its own streams, whose ids `#ids` keeps apart: an attempt rides only one of them. */
+  readonly #mine = new WeakSet<Stream>()
+  readonly #onLife: () => void
+  /** Past sessions, each let go once no attempt of it is open (2.19 pick 5). */
+  #past: Stream[] = []
+  /** The session now: a lapse gives a new one (2.19 pick 5). */
+  session: Stream
+
+  /** `onLife` is told at each new life of a stream: the old life's open attempts end. */
+  constructor(onLife: () => void) {
+    this.#onLife = onLife
+    this.session = this.add(new Stream(sessionId(), false))
+  }
+
+  /** How many ids are held apart, past sessions not yet let go among them. */
+  get size(): number { return this.#ids.size }
+
+  /** Whether `s` is one of them. */
+  has(s: Stream): boolean { return this.#mine.has(s) }
+
+  /** Takes `s` as one of them. */
+  add(s: Stream): Stream {
+    if (this.#ids.has(s.id)) throw new RangeError(`fero: stream ${streamHex(s.id)} is held by another stream of this client`)
+    this.#ids.add(s.id)
+    this.#mine.add(s)
+    s.onId = (next) => {
+      if (next === s.id) return
+      if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
+      this.#ids.delete(s.id)
+      this.#ids.add(next)
+    }
+    s.onLife = this.#onLife
+    return s
+  }
+
+  /**
+   * A new session, which every later attempt takes. The old stream stays, with its id, numbers
+   * and holes, while an attempt of it is open, and is let go after (2.19 pick 5). Gives the old.
+   */
+  renew(): Stream {
+    const old = this.session
+    this.session = this.add(new Stream(sessionId(), false))
+    this.#past.push(old)
+    return old
+  }
+
+  /** Lets go each past session that no attempt of `open` rides. */
+  letGo(open: readonly Attempt[]): void {
+    if (this.#past.length === 0) return
+    this.#past = this.#past.filter((s) => {
+      if (open.some((a) => a.stream === s)) return true
+      this.#ids.delete(s.id)
+      return false
+    })
+  }
 }
 
 /** What an attempt is: a write, a deriver's bare mark, or a call. */
