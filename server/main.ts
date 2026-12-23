@@ -35,7 +35,7 @@
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
 // read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
-import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
+import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
 import { type Handler, type Own, Run } from './run.ts'
 import { rule } from '../client/src/rule.ts'

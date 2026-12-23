@@ -37,7 +37,7 @@ export const BATCH = 1, CALL = 2, LEADERSHIP = 3, NOTICES = 7, AGAIN = 8, ANSWER
 export interface Group { readonly id: Uint8Array, readonly group: number }
 
 /** One slot run of a layout: `len` slots from `first`, held by `group`. */
-export interface Run { readonly first: number, readonly len: number, readonly group: number }
+export interface SlotRun { readonly first: number, readonly len: number, readonly group: number }
 
 /** One item of a take. Bodies handed on as bytes are views into the take's buffer. */
 export type Item =
@@ -47,7 +47,7 @@ export type Item =
   | { kind: typeof NOTICES, group: Group, notices: Uint8Array }
   | { kind: typeof AGAIN, group: Group, rows: Uint8Array }
   | { kind: typeof ANSWERS, link: number, ask: number, number: number, message: Uint8Array, said: Answer }
-  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: Run[], rows: number }
+  | { kind: typeof OPENED, number: number, id: Uint8Array, runs: number, layout: SlotRun[], rows: number }
   | { kind: typeof ENDED, sub: number, end: End }
   | { kind: typeof FRESH, point: number, reached: boolean }
   | { kind: typeof MORE }
@@ -119,7 +119,7 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
       if (number === 0) fail(at, kind, 'resource number 0')
       const id = readId16(r)
       const runs = r.varint()
-      const layout: Run[] = []
+      const layout: SlotRun[] = []
       let next = 0
       for (let k = 0; k < runs; k++) {
         const first = r.u16()
