@@ -10,6 +10,7 @@
 //
 // An attempt's text (the `attempt` field of a FeroError and an Ack) is its stream id in 16 hex
 // digits, a dash, then its call id (SHAPES 2; client DESIGN 2.6, V5-49 item 2).
+import { codeName, codeNumber } from './codec/code.ts'
 import { rule } from './rule.ts'
 
 /** What names one attempt: the stream it rides and its call id, from 1 in the stream's life (SHAPES 7.5 field 19). */
@@ -21,52 +22,8 @@ export const streamHex = (stream: bigint): string => stream.toString(16).padStar
 /** An attempt's text: the stream in hex, a dash, the call id (SHAPES 2). */
 export const attemptText = (a: AttemptName): string => `${streamHex(a.stream)}-${a.call}`
 
-/** SHAPES 11.7's names, by number. */
-const NAMES: Readonly<Record<number, string>> = {
-  1: 'invalid-key', 2: 'unencodable', 3: 'bad-key', 4: 'bad-path', 5: 'bad-shape', 6: 'bad-name', 7: 'bad-arg',
-  8: 'field-ttl', 9: 'bad-target', 10: 'bad-position', 11: 'too-large', 12: 'room-too-large', 13: 'cross-partition',
-  14: 'no-rows', 15: 'absent-row', 16: 'absent-path', 17: 'sparse-hole', 18: 'schema', 19: 'invalid', 20: 'methods-only',
-  21: 'forbidden', 22: 'no-such-method', 23: 'derived', 24: 'too-many-outputs', 25: 'stale-client', 26: 'no-undo',
-  50: 'conflict', 51: 'fenced', 52: 'rule', 53: 'rule-threw', 54: 'rule-timeout', 55: 'call-diverged', 56: 'threw',
-  57: 'locked', 58: 'limited', 59: 'no-answerer', 60: 'lapsed',
-  70: 'read-only', 71: 'disk-full', 72: 'backpressure', 73: 'too-many-views', 74: 'too-many-keys', 75: 'busy',
-  90: 'timeout', 91: 'unknown', 92: 'destroyed', 93: 'restored',
-  100: 'not-held', 101: 'not-ready', 102: 'ended', 103: 'aborted', 104: 'expired', 105: 'bad-cursor', 106: 'redeployed',
-  107: 'view-too-big', 108: 'scan-lost', 109: 'schema-changed',
-  120: 'config', 121: 'config-differs', 122: 'dir-held', 123: 'wrong-project', 124: 'wrong-cluster', 125: 'bucket-collision',
-  126: 'no-server-here', 127: 'unbound', 128: 'admin-only', 129: 'dir-condemned', 130: 'group-tainted', 131: 'dir-version',
-  132: 'journal-unreadable',
-  140: 'no-leader', 141: 'moved', 142: 'retry', 143: 'end', 144: 'gap', 145: 'stale-attempt', 146: 'empty',
-}
-
 /** A refusal code's name (SHAPES 11.7). */
 export type Code = string
-
-/** The numbers of the codes the client acts on. */
-export const DONE = 0
-export const CONFLICT = 50
-export const ABSENT_ROW = 15
-export const BAD_KEY = 3
-export const BAD_SHAPE = 5
-export const SPARSE_HOLE = 17
-export const TIMEOUT = 90
-export const UNKNOWN = 91
-export const WRONG_CLUSTER = 124
-export const NO_LEADER = 140
-export const MOVED = 141
-export const RETRY = 142
-export const END = 143
-export const GAP = 144
-export const STALE_ATTEMPT = 145
-export const EMPTY = 146
-
-/** A code's name, or null for a number 11.7 does not name. */
-export const codeName = (n: number): Code | null => NAMES[n] ?? null
-
-const NUMBERS: ReadonlyMap<string, number> = new Map(Object.entries(NAMES).map(([n, name]) => [name, Number(n)]))
-
-/** A code's number, or -1 for a name 11.7 does not hold. */
-export const codeNumber = (code: Code): number => NUMBERS.get(code) ?? -1
 
 /** Whether the attempt may have committed. */
 export type Outcome = 'refused' | 'unknown'

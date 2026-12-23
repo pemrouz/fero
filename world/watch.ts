@@ -18,7 +18,8 @@
 // handed to any of them, matched by link and ask number; and whether a link that held a copy with
 // no answer went down before that first answer.
 import { ANSWER, ASK, DELTA, END, SNAP, SUB, readFrame } from '../client/src/codec/frame.ts'
-import { BACKPRESSURE, MOVED, PARTITION, RETRY, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
+import { BACKPRESSURE, MOVED, RETRY } from '../client/src/codec/code.ts'
+import { PARTITION, type Row, type Run, WHOLE, readDelta, readEnd, readSnap, readSub } from '../client/src/codec/flow.ts'
 import { readAsk } from '../client/src/codec/ask.ts'
 import { readAnswer } from '../client/src/codec/answer.ts'
 import { type Parts, putPosition } from '../client/src/codec/version.ts'

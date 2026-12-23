@@ -32,7 +32,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use wire::tape::{called, kind, kind_call, Event};
+use wire::tape::{called, kind_call, Event};
 use wire::value::Value;
 use wire::Reader;
 
@@ -40,14 +40,13 @@ use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::dials::Dials;
-use crate::disk::{Disk, RealDisk};
 use crate::hub::View;
-use crate::kthread::{Call, Loop, Stats, Wake};
+use crate::kthread::{Call, Stats, Wake};
 use crate::room::Room;
-use crate::server::{self, Error, Opts, Server};
+use crate::server::{Opts, Server};
 use crate::steps::{self, Times};
 use crate::tape::Threads;
-use crate::{journal, lease, links, tape, Refused};
+use crate::Refused;
 
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8).
 pub const TAKE_ROOM: usize = 1 << 20;
@@ -88,7 +87,7 @@ impl Held {
     ///
     /// # Errors
     /// Another shell of the process holds it: one server for a Node process.
-    fn take() -> Result<Held, Error> {
+    fn take() -> Result<Held, Refused> {
         let mut home = home();
         if let Some(room) = home.take() {
             return Ok(Held(room));
@@ -294,38 +293,17 @@ impl Settings {
     /// The server's options: these settings and the shell's dials, with
     /// the product's stops (pick 6), and a test build's switches.
     fn opts(self, wake: Wake, pins: Pins, threads: Threads) -> Opts {
-        let disk: Arc<dyn Disk> = Arc::new(RealDisk);
-        let mut links = links::Dials::default();
-        let mut raft =
-            kernel::Dials { transfer: pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k)), ..kernel::Dials::default() };
-        let mut run = Loop::SHELL;
-        if let Some(d) = pins.dials {
-            d.set(&mut links, &mut raft, &mut run);
-        }
-        Opts {
-            project: self.project,
-            hosts: self.hosts,
-            me: self.me,
-            dir: self.dir,
-            disk,
-            lease: lease::Dials::SHELL,
-            journal: journal::Dials::SHELL,
-            links,
-            raft,
-            flow: kernel::flow::Dials::default(),
-            run,
-            tape: tape::Dials::SHELL,
+        let mut opts = Opts {
             wake: Some(wake),
-            on_lost: lease::stop_process(),
-            halt: server::stop_process(),
-            early: false,
-            asks: None,
-            tape_off: false,
             time_steps: pins.time_steps,
-            tls: None,
-            meter: None,
             threads,
+            ..Opts::new(self.project, self.hosts, self.me, self.dir)
+        };
+        if let Some(d) = pins.dials {
+            d.set(&mut opts.links, &mut opts.raft, &mut opts.run);
         }
+        opts.raft.transfer = pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k));
+        opts
     }
 }
 
@@ -369,8 +347,8 @@ impl Shell {
     /// As [`Server::start`]: a named refusal, boot's, or the disk's; and,
     /// before the server starts, another shell of the process holding the
     /// take room.
-    pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Error> {
-        let threads = Pins::read().map_err(Error::Refused)?.threads.unwrap_or_else(Threads::shared);
+    pub fn start(settings: Settings, wake: Wake) -> Result<Shell, Refused> {
+        let threads = Pins::read()?.threads.unwrap_or_else(Threads::shared);
         Shell::start_on(settings, wake, threads)
     }
 
@@ -379,10 +357,10 @@ impl Shell {
     ///
     /// # Errors
     /// As [`Shell::start`].
-    pub fn start_on(settings: Settings, wake: Wake, threads: Threads) -> Result<Shell, Error> {
-        crate::start::check().map_err(Error::Refused)?;
+    pub fn start_on(settings: Settings, wake: Wake, threads: Threads) -> Result<Shell, Refused> {
+        crate::start::check()?;
         let take = Held::take()?;
-        let pins = Pins::read().map_err(Error::Refused)?;
+        let pins = Pins::read()?;
         let opts = settings.opts(wake, pins, threads);
         let dials = Dials::of(&opts.links, &opts.raft, &opts.run);
         let server = Server::start(opts)?;
@@ -524,8 +502,3 @@ impl Shell {
         released
     }
 }
-
-/// The tape kinds the line takes (SHAPES 11.10): the line's calls but the
-/// drain.
-pub const KINDS: [u8; 8] =
-    [kind::HAND_IN, kind::TAKE, kind::LISTEN, kind::READ, kind::OPEN, kind::HEALTH, kind::SUB, kind::FRESH];

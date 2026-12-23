@@ -38,6 +38,8 @@ extern crate alloc;
 use alloc::collections::BTreeMap;
 use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, LEFT_OUT, SPARSE_HOLE};
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
+#[cfg(feature = "switch")]
+use rule::copy::bites_each;
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::record::{Body, Outcome, HAS_MARK, MARK_STREAM};
@@ -193,14 +195,6 @@ impl A {
     }
 }
 
-/// Set in the copy of this binary that runs with `shape-rule.2` off.
-#[cfg(feature = "switch")]
-const SHAPE_OFF: &str = "KERNEL_JUDGE_SHAPE_OFF";
-
-/// Set in the copy of this binary that runs with `judged-writes.1` off.
-#[cfg(feature = "switch")]
-const GUARD_OFF: &str = "KERNEL_JUDGE_GUARD_OFF";
-
 /// One group on one copy, judging asks.
 struct J {
     g: Group,
@@ -225,18 +219,6 @@ impl J {
     fn with(o: &GroupOpts) -> J {
         let mut j =
             J { g: group(o), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, door: true };
-        // In the copy of this binary that the bite below runs, with
-        // `shape-rule.2` off.
-        #[cfg(feature = "switch")]
-        if std::env::var_os(SHAPE_OFF).is_some() {
-            rule::switch_off("shape-rule.2");
-        }
-        // In the copy that the row conditions' bite runs, with
-        // `judged-writes.1` off.
-        #[cfg(feature = "switch")]
-        if std::env::var_os(GUARD_OFF).is_some() {
-            rule::switch_off("judged-writes.1");
-        }
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -996,29 +978,18 @@ fn a_removed_rows_version_is_not_never_written_but_absent_passes() {
 }
 
 /// K5 (spec/SURFACE.md 5.5; DESIGN 5.4 gate 10): `judged-writes.1`'s
-/// second site bites. K1 and K2 read no version guard, so with the id off
-/// only the site of `absent` and `present` can turn them red: run in a
-/// copy of this binary with the id off, both must fail.
+/// second site bites. K1 and K2 read no version guard, so only the site of
+/// `absent` and `present` can turn them red.
 #[cfg(feature = "switch")]
 #[test]
-fn judged_writes_1_switched_off_bites_on_a_rows_absent_and_present() {
-    if std::env::var_os(GUARD_OFF).is_some() {
-        return;
-    }
-    let tests = [
-        "absent_and_present_read_a_whole_rows_presence_at_the_log_end",
-        "a_failed_absent_or_present_is_a_final_refusal",
-    ];
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(GUARD_OFF, "1")
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 2 failed;"), "the copy with judged-writes.1 off:\n{text}");
+fn judged_writes_1_switched_off_bites() {
+    bites_each(
+        "judged-writes.1",
+        &[
+            "absent_and_present_read_a_whole_rows_presence_at_the_log_end",
+            "a_failed_absent_or_present_is_a_final_refusal",
+        ],
+    );
 }
 
 #[test]
@@ -2605,29 +2576,17 @@ fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
     assert!(drops > seeds && gains > seeds, "drops {drops}, gains {gains}");
 }
 
-/// `shape-rule.2` bites (DESIGN 2.5, its frame: off, the write or remove
-/// is taken): the rows above and the seeded kinds test, run in a copy of
-/// this binary with the id off, must each go red.
+/// `shape-rule.2` bites (DESIGN 2.5): off, the write or remove is taken, and
+/// the rows above and the seeded kinds test each go red.
 #[cfg(feature = "switch")]
 #[test]
-fn shape_rule_2_switched_off_bites_on_the_kinds_rows_and_the_seeded_test() {
-    if std::env::var_os(SHAPE_OFF).is_some() {
-        return;
-    }
-    let tests = [
-        "shape_rule_2_reads_each_parents_kind_at_the_log_end",
-        "proto_is_refused_bad_key_and_the_other_inherited_names_left_out",
-        "seeded_judge_reads_kinds_at_the_log_end_through_the_door",
-    ];
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(SHAPE_OFF, "1")
-        .env("JUDGE_SEEDS", "20")
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 3 failed;"), "the copy with shape-rule.2 off:\n{text}");
+fn shape_rule_2_switched_off_bites() {
+    bites_each(
+        "shape-rule.2",
+        &[
+            "shape_rule_2_reads_each_parents_kind_at_the_log_end",
+            "proto_is_refused_bad_key_and_the_other_inherited_names_left_out",
+            "seeded_judge_reads_kinds_at_the_log_end_through_the_door",
+        ],
+    );
 }

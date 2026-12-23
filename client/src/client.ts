@@ -17,11 +17,12 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
-import { type AskHead, type AskNumbers, type Op } from './codec/ask.ts'
+import { type AskBody, type AskHead, type AskNumbers, type Op } from './codec/ask.ts'
+import { DONE, EMPTY, END_CODE, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { Refused } from './codec/num.ts'
-import { ANSWER, DELTA, END as END_VERB, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
@@ -32,8 +33,8 @@ import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, keyAtIssue } from './key.ts'
 import { stepBytes } from './size.ts'
 import { type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, optsOf } from './write.ts'
-import { acksOf, batchAtIssue, encodeItems } from './batch.ts'
-import { mergeAtIssue, opAtIssue, ttlOnMerge } from './op.ts'
+import { acksOf, batchAtIssue } from './batch.ts'
+import { changeAtIssue } from './op.ts'
 import { roomAtIssue } from './room.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
@@ -45,7 +46,7 @@ import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { runSetFn, setFnOpts } from './setfn.ts'
-import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
+import { FeroError, NEVER_LEFT, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -146,6 +147,33 @@ interface Later {
   readonly at: Parts
   readonly go: () => void
   readonly stop: (e: unknown) => void
+}
+
+/** No step: the path of an attempt that is no call. */
+const NONE: readonly Step[] = []
+
+/** What a verb hands `#issue`: its checks made, its body encoded once. */
+interface Ask {
+  readonly res: Resource
+  readonly holder: Holder | null
+  readonly kind: Attempt['kind']
+  readonly stream: Stream
+  /** Null for a root call, which takes no number. */
+  readonly slot: number | null
+  /** The caller's number, else the stream's next. */
+  readonly given?: bigint | undefined
+  readonly marked: boolean
+  readonly body: AskBody
+  readonly encode: Attempt['encode']
+  /** A call's path; none on a write. */
+  readonly rows?: readonly Step[]
+  readonly path?: readonly Step[]
+  readonly key: readonly string[]
+  readonly items?: readonly (readonly string[])[]
+  /** Called with the answer, after the handle. */
+  readonly told?: Told | undefined
+  /** Whether it waits in the queue of app writes (`write-surface.12`). */
+  readonly counted?: boolean
 }
 
 /** What a drain gives the driver: links to dial, frames to send, links to close. */
@@ -466,24 +494,14 @@ export class Client {
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
-    // An op as the set's whole value: its kind and bounds, its operand the change's value (op.ts).
-    const made = type === 'update' ? opAtIssue(name, value) : null
-    if (made instanceof FeroError) return made
-    const set = made === null ? value : made.operand
-    const key = keyAtIssue(name, steps, { type, value: set })
-    if (key instanceof FeroError) return key
-    // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
-    const merged = mergeAtIssue(name, made, key.path.length > 0, false)
-    if (merged !== null) return merged
-    // A merge makes field records, so its ttl is a field's (spec/SURFACE.md 5.13 picks 9 and 12).
-    const tied = ttlOnMerge(name, made, ttl, key.text)
-    if (tied !== null) return tied
+    const w = changeAtIssue(name, steps, type, value, ttl)
+    if (w instanceof FeroError) return w
+    const { key, change, op } = w
     const stream = given?.stream ?? this.session
-    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-    const op = made?.op
     // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
     const marked = hook !== null || stream.mark
-    const body = encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
+    const encode = (): AskBody | FeroError => encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
+    const body = encode()
     if (body instanceof FeroError) return body
     if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, ...(op === undefined ? {} : { op }), ...(ttl === undefined ? {} : { ttl }), body })
     // An app's write counts in the queue; a marked one, the lease's and the line's do not.
@@ -491,11 +509,7 @@ export class Client {
     const full = counted ? this.#full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
-    const again = (): typeof body => {
-      const b = encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
-      return b instanceof FeroError ? body : b
-    }
-    return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told, undefined, counted)
+    return this.#issue({ res, holder, kind: 'write', stream, slot, given: given?.number, marked, body, encode, key: key.text, told, counted })
   }
 
   /**
@@ -532,17 +546,14 @@ export class Client {
     if (key instanceof FeroError) return key
     const change: Change = { type: 'update', rows: key.rows, path: [], at: null, value: undefined }
     const op: Op = { kind: 'touch' }
-    const body = encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
+    const encode = (): AskBody | FeroError => encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
+    const body = encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
     const full = counted ? this.#full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
-    const again = (): typeof body => {
-      const b = encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
-      return b instanceof FeroError ? body : b
-    }
-    return this.#issue(res, holder, 'write', this.session, slot, undefined, false, body, again, [], [], key.text, undefined, undefined, counted)
+    return this.#issue({ res, holder, kind: 'write', stream: this.session, slot, marked: false, body, encode, key: key.text, counted })
   }
 
   /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
@@ -641,13 +652,9 @@ export class Client {
     if (body.kind !== 'item' || !body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
     const key = { rows: w.rows, path: w.path, text: w.text }
-    const marked = true
-    const again = (): Attempt['body'] => {
-      const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally, w.op, w.ttl)
-      return b instanceof FeroError ? body : b
-    }
+    const encode = (): AskBody | FeroError => encodeWrite(name, key, w.change, w.guard, true, this.tally, w.op, w.ttl)
     const slot = slotOfStep(w.rows[0] as Step)
-    return this.#issue(res, holder, 'write', given.stream, slot, given.number, marked, body, again, [], [], key.text) as Handle<Ack>
+    return this.#issue({ res, holder, kind: 'write', stream: given.stream, slot, given: given.number, marked: true, body, encode, key: key.text }) as Handle<Ack>
   }
 
   /**
@@ -671,34 +678,20 @@ export class Client {
     const first = b.items[0]
     if (first === undefined) return ended<Ack[]>(name, true, [])
     const slot = slotOfStep(first.key.rows[0] as Step)
-    const keys = b.items.map((i) => i.key.text)
-    if (b.body === null) {
+    const encode = (): AskBody | FeroError => {
       // One item: the one write it is, its Ack the batch's one.
-      const body = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
-      if (body instanceof FeroError) return body
-      const full = this.#counts(res) ? this.#full(name, undefined, body.bytes.length) : null
-      if (full !== null) return full
-      const again = (): typeof body => {
-        const e = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
-        return e instanceof FeroError ? body : e
-      }
-      return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys, this.#counts(res)) as Handle<Ack[]>
+      if (b.body === null) return encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
+      this.tally.encodes++
+      const again = batchAtIssue(name, writes, undefined)
+      return again instanceof FeroError ? again : again.body as AskBody
     }
-    this.tally.encodes++
-    const body = b.body
-    const full = this.#counts(res) ? this.#full(name, undefined, body.bytes.length) : null
+    if (b.body !== null) this.tally.encodes++
+    const body = b.body ?? encode()
+    if (body instanceof FeroError) return body
+    const counted = this.#counts(res)
+    const full = counted ? this.#full(name, undefined, body.bytes.length) : null
     if (full !== null) return full
-    const items = b.items
-    const again = (): typeof body => {
-      try {
-        this.tally.encodes++
-        return encodeItems(items)
-      } catch (e) {
-        if (e instanceof Refused) return body
-        throw e
-      }
-    }
-    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys, this.#counts(res)) as Handle<Ack[]>
+    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body, encode, key: first.key.text, items: b.items.map((i) => i.key.text), counted }) as Handle<Ack[]>
   }
 
   /**
@@ -717,13 +710,12 @@ export class Client {
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
     const r = roomAtIssue(name, steps, type, rows, opts, this.tally)
     if (r instanceof FeroError) return r
-    const body = r.body
-    const again = (): typeof body => {
-      const b = roomAtIssue(name, steps, type, rows, undefined, this.tally)
-      return b instanceof FeroError ? body : b.body
+    const encode = (): AskBody | FeroError => {
+      const again = roomAtIssue(name, steps, type, rows, undefined, this.tally)
+      return again instanceof FeroError ? again : again.body
     }
     const slot = slotOfStep(r.key.rows[0] as Step)
-    return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], r.key.text) as Handle<Ack>
+    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body: r.body, encode, key: r.key.text }) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -734,13 +726,10 @@ export class Client {
     if (plain !== null) return plain
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
-    const body = encodeMark(res.name, slot, this.tally)
+    const encode = (): AskBody | FeroError => encodeMark(res.name, slot, this.tally)
+    const body = encode()
     if (body instanceof FeroError) return body
-    const again = (): typeof body => {
-      const b = encodeMark(res.name, slot, this.tally)
-      return b instanceof FeroError ? body : b
-    }
-    return this.#issue(res, holder, 'mark', stream, slot, number, true, body, again, [], [], []) as Handle<Ack>
+    return this.#issue({ res, holder, kind: 'mark', stream, slot, given: number, marked: true, body, encode, key: [] }) as Handle<Ack>
   }
 
   /**
@@ -774,19 +763,17 @@ export class Client {
       if (!(e instanceof Refused)) throw e
       return refused('unencodable', name, { key: text, detail: e.message })
     }
-    const body = encodeCall(name, text, pathBytes, method, arg, this.tally)
+    const encode = (): AskBody | FeroError => encodeCall(name, text, pathBytes, method, arg, this.tally)
+    const body = encode()
     if (body instanceof FeroError) return body
-    const again = (): typeof body => {
-      const b = encodeCall(name, text, pathBytes, method, arg, this.tally)
-      return b instanceof FeroError ? body : b
-    }
     const slot = rows.length === 0 ? null : slotOfStep(rows[0] as Step)
-    return this.#issue(res, holder, 'call', stream, slot, undefined, false, body, again, rows, path, text) as Handle<unknown>
+    return this.#issue({ res, holder, kind: 'call', stream, slot, marked: false, body, encode, rows, path, key: text }) as Handle<unknown>
   }
 
-  #issue(res: Resource, holder: Holder | null, kind: Attempt['kind'], stream: Stream, slot: number | null, given: bigint | undefined, marked: boolean,
-    body: Attempt['body'], again: Attempt['again'], rows: Step[], path: Step[], key: readonly string[], told?: Told, items?: readonly (readonly string[])[],
-    counted = false): Handle<unknown> {
+  /** Takes an ask's number and makes its attempt. Gives its handle. */
+  #issue(ask: Ask): Handle<unknown> {
+    const { res, stream, slot, given, body, told } = ask
+    const counted = ask.counted === true
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
     if (!this.#mine.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
@@ -803,10 +790,11 @@ export class Client {
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     const a: Attempt = {
-      kind, stream, slot, number, call, life: stream.life, marked, body, again, rows, path, key,
-      ...(items === undefined ? {} : { items }),
+      kind: ask.kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
+      rows: ask.rows ?? NONE, path: ask.path ?? NONE, key: ask.key,
+      ...(ask.items === undefined ? {} : { items: ask.items }),
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: this.#now, queued: counted ? body.bytes.length : -1, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder: ask.holder, made: this.#now, queued: counted ? body.bytes.length : -1, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
@@ -894,7 +882,7 @@ export class Client {
   #oldLives(): void {
     for (const a of this.#open) {
       if (a.state === 'done' || a.life === a.stream.life) continue
-      this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its stream began a new life' }), false)
+      this.#drop(a, 'unknown', 'its stream began a new life', false)
     }
   }
 
@@ -968,7 +956,7 @@ export class Client {
     if (!rule('client-sessions.5', () => true, false)) {
       for (const a of this.#open) {
         if (a.state === 'done' || a.stream !== old) continue
-        this.#end(a, false, new FeroError({ code: 'unknown', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its session lapsed' }), false)
+        this.#drop(a, 'unknown', 'its session lapsed', false)
       }
     }
     this.#leaseRegister()
@@ -992,8 +980,7 @@ export class Client {
     const last = h.res.handles <= 1
     for (const a of this.#open) {
       if (a.state === 'done' || !(a.holder === h || (last && a.resource === h.res.name))) continue
-      const error = new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' })
-      this.#end(a, false, error, true)
+      this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
     }
     // A set(fn) waiting to read again: none of its writes is out, so it ends refused.
     const stopped = this.#later.filter((w) => w.holder === h || (last && w.res === h.res.name))
@@ -1034,7 +1021,7 @@ export class Client {
       this.#lease?.stop()
       for (const a of this.#open) {
         if (a.state === 'done' || a.resource !== SESSIONS) continue
-        this.#end(a, false, new FeroError({ code: 'destroyed', outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'destroy() while it was in flight' }), true)
+        this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
       }
       this.#hints = []
       for (const link of this.#links.values()) {
@@ -1292,7 +1279,7 @@ export class Client {
       rows: a.rows.slice(),
       path: a.path.slice(),
     }
-    link.ask(head, bodyOf(a.body, a.again), { attempt: a, copy, left: false, hint: null })
+    link.ask(head, bodyOf(a), { attempt: a, copy, left: false, hint: null })
     link.checked.add(res.name)
     a.state = 'out'
     a.at = this.#now + this.span
@@ -1326,7 +1313,7 @@ export class Client {
         if (link.peer === null && link !== this.#line) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
         return
-      case SNAP: case DELTA: case END_VERB:
+      case SNAP: case DELTA: case END:
         if (link.peer === null) throw new LinkFault('a message of the live link before the server\'s HELLO')
         this.reads.message(this.#net, link, m)
         return
@@ -1344,7 +1331,7 @@ export class Client {
     const sent = link.asks.get(ans.ask)
     if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
     // An answer an ask cannot get closes the link (pick 9).
-    if (ans.code === END || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
+    if (ans.code === END_CODE || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
     // A group with no member could take no ask: a layout that names one is a fault, never learned.
     const empty = ans.check?.groups.find((g) => g.members.length === 0)
     if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)
@@ -1543,6 +1530,11 @@ export class Client {
     // An old life's number is forgotten with its life: it settles nothing in the new one.
     if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
     if (!parked) a.end(ok, value)
+  }
+
+  /** Ends `a` with no answer: outcome `unknown` once a copy of it left, `refused` before. */
+  #drop(a: Attempt, code: 'unknown' | 'destroyed', detail: string, hole: boolean): void {
+    this.#end(a, false, new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail }), hole)
   }
 
   /**

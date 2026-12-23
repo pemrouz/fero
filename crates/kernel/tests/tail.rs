@@ -41,6 +41,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const OPTS: GroupOpts =
@@ -624,17 +625,6 @@ fn a_leader_and_a_follower_can_list_the_same_streams_in_other_orders() {
     assert_eq!(marks(&table_as_given(&follow)), [3, 2], "the follower found stream 3 first, at the apply");
     assert_eq!(table(&lead.g), table(&follow), "as sets, the same tables");
     assert_eq!(rows(&lead.g, &lead.c), rows(&follow, &fc));
-}
-
-/// A small seeded source of numbers: a linear congruential step, so a
-/// seed replays the same steps.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
 }
 
 /// A seeded ask on one of a few keys in two partitions: whole sets, some

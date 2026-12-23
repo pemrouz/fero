@@ -39,6 +39,8 @@
 use std::fs;
 use std::path::Path;
 
+use scan::{code_of, has_word};
+
 /// Words only `clock.rs` may name.
 const CLOCK_WORDS: &[&str] = &[
     "Instant",
@@ -118,103 +120,13 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-/// A file's code with its comments blanked (line breaks kept) and its
-/// strings and characters kept as they stand. A `//` inside a string starts
-/// no comment, and a `'"'` starts no string.
-fn code_of(text: &str) -> String {
-    let c: Vec<char> = text.chars().collect();
-    let ident = |i: usize| c.get(i).is_some_and(|&x| x.is_alphanumeric() || x == '_');
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let blank = |x: char| if x == '\n' { '\n' } else { ' ' };
-    while i < c.len() {
-        let at = |k: usize| c.get(i + k).copied();
-        if at(0) == Some('/') && at(1) == Some('/') {
-            while i < c.len() && c[i] != '\n' {
-                out.push(' ');
-                i += 1;
-            }
-        } else if at(0) == Some('/') && at(1) == Some('*') {
-            let mut depth = 0;
-            while i < c.len() {
-                if c[i] == '/' && c.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    out.push_str("  ");
-                    i += 2;
-                } else if c[i] == '*' && c.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    out.push_str("  ");
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    out.push(blank(c[i]));
-                    i += 1;
-                }
-            }
-        } else if at(0) == Some('r') && !(i > 0 && ident(i - 1)) && matches!(at(1), Some('"' | '#')) {
-            // A raw string, `r"..."` or `r#"..."#`; `r#name` is a raw name.
-            let mut k = 1;
-            while c.get(i + k) == Some(&'#') {
-                k += 1;
-            }
-            if c.get(i + k) != Some(&'"') {
-                out.push(c[i]);
-                i += 1;
-                continue;
-            }
-            let hashes = k - 1;
-            let start = i;
-            i += k + 1;
-            while i < c.len() && !(c[i] == '"' && (1..=hashes).all(|h| c.get(i + h) == Some(&'#'))) {
-                i += 1;
-            }
-            i = (i + 1 + hashes).min(c.len());
-            out.extend(&c[start..i]);
-        } else if at(0) == Some('"') {
-            let start = i;
-            i += 1;
-            while i < c.len() && c[i] != '"' {
-                i += if c[i] == '\\' { 2 } else { 1 };
-            }
-            i = (i + 1).min(c.len());
-            out.extend(&c[start..i]);
-        } else if at(0) == Some('\'') && (at(1) == Some('\\') || at(2) == Some('\'')) {
-            // A character: one, or an escape, between quotes. Else a lifetime.
-            let start = i;
-            i += 1;
-            while i < c.len() && c[i] != '\'' {
-                i += if c[i] == '\\' { 2 } else { 1 };
-            }
-            i = (i + 1).min(c.len());
-            out.extend(&c[start..i]);
-        } else {
-            out.push(c[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Whether `word` stands alone in `code`, not inside a longer name.
-fn names(code: &str, word: &str) -> bool {
-    let b = code.as_bytes();
-    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    code.match_indices(word).any(|(i, _)| {
-        let before = i == 0 || !ident(b[i - 1]);
-        let after = b.get(i + word.len()).is_none_or(|&c| !ident(c));
-        before && after
-    })
-}
-
 /// Each file's banned words, as `file: word`.
 fn banned(files: &[(String, String)], words: &[&str], applies: impl Fn(&str) -> bool) -> Vec<String> {
     let mut found = Vec::new();
     for (file, code) in files {
         if applies(file) {
             for w in words {
-                if names(code, w) {
+                if has_word(code, w) {
                     found.push(format!("{file}: {w}"));
                 }
             }
@@ -252,7 +164,7 @@ fn path_in_cfg_attr(code: &str) -> bool {
     code.match_indices("cfg_attr").any(|(i, _)| {
         let attr = &code[i..];
         let end = attr.find(']').unwrap_or(attr.len());
-        names(&attr[..end], "path")
+        has_word(&attr[..end], "path")
     })
 }
 
@@ -483,12 +395,12 @@ fn the_checks_can_fail() {
         assert!(found.iter().any(|f| f.contains(word)), "{file} with {code:?} not caught: {found:?}");
     }
     // A word in a comment, a `//` in a string and a quote in a character are read right.
-    assert!(!names(&code_of("/* unsafe /* nested */ unsafe */ x"), "unsafe"));
-    assert!(names(&code_of("let s = \"// not a comment\"; unsafe {}"), "unsafe"));
-    assert!(names(&code_of("let q = '\"'; unsafe {}"), "unsafe"));
-    assert!(names(&code_of("fn f<'a>(x: &'a str) { unsafe {} }"), "unsafe"));
-    assert!(names(&code_of("let s = r#\"a \" // b\"#; unsafe {}"), "unsafe"));
-    assert!(!names("try_recv", "recv"));
+    assert!(!has_word(&code_of("/* unsafe /* nested */ unsafe */ x"), "unsafe"));
+    assert!(has_word(&code_of("let s = \"// not a comment\"; unsafe {}"), "unsafe"));
+    assert!(has_word(&code_of("let q = '\"'; unsafe {}"), "unsafe"));
+    assert!(has_word(&code_of("fn f<'a>(x: &'a str) { unsafe {} }"), "unsafe"));
+    assert!(has_word(&code_of("let s = r#\"a \" // b\"#; unsafe {}"), "unsafe"));
+    assert!(!has_word("try_recv", "recv"));
     let off_form = "#[cfg_attr(not(feature = \"switch\"), allow(dead_code))]\nfn f(path: &Path) {}";
     assert_eq!(wall(&clean(&[("boot.rs", off_form)])), Vec::<String>::new());
     assert!(!zero_queue("let (a, b) = sync_channel(QUEUE); let (c, d) = mpsc::sync_channel(10);"));

@@ -22,8 +22,9 @@
 // (`selection.5`).
 import { rule } from './rule.ts'
 import { Reader, Refused } from './codec/num.ts'
-import { type Message, DELTA, END as END_VERB, SNAP } from './codec/frame.ts'
-import { type Delta, type End, type Row, type Snap, BACKPRESSURE, ENDED, EXPIRED, MOVED, ONE_READ, PARTITION, RETRY, STATE, WHOLE, putEnd, putSub, readDelta, readEnd, readSnap } from './codec/flow.ts'
+import { type Message, DELTA, END, SNAP } from './codec/frame.ts'
+import { BACKPRESSURE, ENDED, END_CODE, EXPIRED, MOVED, RETRY, codeName } from './codec/code.ts'
+import { type Delta, type End, type Row, type Snap, ONE_READ, PARTITION, STATE, WHOLE, putEnd, putSub, readDelta, readEnd, readSnap } from './codec/flow.ts'
 import { type SlotAt } from './codec/cursor.ts'
 import { type Step } from './codec/change.ts'
 import { type LogRecord } from './codec/record.ts'
@@ -37,7 +38,7 @@ import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positi
 import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
 import { type Callback, type Handle, type Holder, Link } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
-import { codeName, fromWire, refused } from './error.ts'
+import { fromWire, refused } from './error.ts'
 import { type Resource } from './client.ts'
 
 /**
@@ -79,20 +80,14 @@ export class FlowFault extends Error {
 }
 
 /**
- * The code a one-time read that stops with no wire code of its own rejects with: 11.7's
- * `ended` (block 100, "a read threw, or a link ended"). For a must-understand item, what the app
- * is told is question 33's, the owner's; until it is answered, this named refusal keeps the case
- * out (7.3 item 5).
- */
-export const READ_ENDED = 102
-
-/**
  * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
- * the 11.7 code a one-time read rejects with (`error-shape.1`).
+ * the 11.7 code a one-time read rejects with (`error-shape.1`): `ended` when it has no wire code
+ * of its own. For a must-understand item, what the app is told is the owner's to say (7.3 item 5);
+ * until then this named refusal keeps the case out.
  */
 export class Stopped extends Error {
   readonly code: number
-  constructor(what: string, code = READ_ENDED) {
+  constructor(what: string, code = ENDED) {
     super(`fero: a live link stopped: ${what}`)
     this.name = 'Stopped'
     this.code = code
@@ -659,7 +654,7 @@ export class Selections {
   /** The drain's part: each `END` waiting, then each subscription due, put on its link. */
   send(net: Net): void {
     for (const { link, no } of this.#ends) {
-      if (link.state === 'up') link.message((w) => { putEnd(w, { sub: no, code: ENDED, where: null, earliest: null }) })
+      if (link.state === 'up') link.message((w) => { putEnd(w, { sub: no, code: END_CODE, where: null, earliest: null }) })
     }
     this.#ends = []
     for (const s of [...this.#all]) if (this.#isDue(s, net.now)) this.#go(net, s)
@@ -750,7 +745,7 @@ export class Selections {
       else if (m.verb === DELTA) this.#delta(net, sub, readDelta(m.body))
       else this.#end(net, sub, readEnd(m.body))
     } catch (e) {
-      if (e instanceof Refused && e.why === 'MustUnderstand' && m.verb !== END_VERB) this.#must(net, sub)
+      if (e instanceof Refused && e.why === 'MustUnderstand' && m.verb !== END) this.#must(net, sub)
       else if (e instanceof Unfoldable) this.#stop(net, sub, new Stopped(e.message.replace(/^fero: /, '')))
       else throw e
     }
@@ -1154,7 +1149,7 @@ export class Selections {
         return
       }
       // A one-time read that could not be answered there goes elsewhere; `end` before its picture too.
-      if (elsewhere || e.code === ENDED) {
+      if (elsewhere || e.code === END_CODE) {
         this.#again(net, s, e.code === MOVED ? e.where : null, false)
         return
       }
@@ -1228,7 +1223,7 @@ export class Selections {
       if (!sel.done) {
         sel.err(fromWire(e.code, {
           outcome: 'refused', resource: sel.reads.name, key: [sel.key], detail: `the one-time read: ${e.message.replace(/^fero: a live link stopped: /, '')}`,
-          ...(e.code === READ_ENDED ? { hint: 'The server holds a value or a key there that this client cannot read, so get() cannot answer it.' } : {}),
+          ...(e.code === ENDED ? { hint: 'The server holds a value or a key there that this client cannot read, so get() cannot answer it.' } : {}),
         }))
       }
     } else if (sel.kind === 'whole') {

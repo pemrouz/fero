@@ -38,13 +38,11 @@ use std::panic::catch_unwind;
 use std::path::Path;
 
 use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
+#[cfg(feature = "switch")]
+use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
 use wire::link::{put_hello, Hello, Role};
 use wire::tape::{self, Event, Header};
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_TAPE_TEST_OFF";
 
 /// The header of `tape-header.txt`.
 const HEADER: Header = Header { epoch: 3, member: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] };
@@ -82,16 +80,6 @@ const DIALS: flow::Dials = flow::Dials {
     past_cap: flow::PAST_CAP,
 };
 
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn start() {
-    common::arm();
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-}
-
 /// A golden file's bytes.
 fn golden(name: &str) -> Vec<u8> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
@@ -124,7 +112,7 @@ fn events(t: &Tape) -> Vec<Vec<u8>> {
 /// Steps a new Node on one input, with a tape that puts no digest on, and
 /// gives the tape and whether the step panicked.
 fn one(input: NodeIn<'_>) -> (Tape, bool) {
-    start();
+    common::arm();
     let mut node = Node::new(&OPTS);
     let mut tape = Tape::new(&HEADER, 1 << 20);
     let mut out = NodeOut::default();
@@ -217,7 +205,7 @@ fn a_log_cut_out_of_order_panics_before_its_record() {
 
 #[test]
 fn the_header_goes_first_and_two_inputs_make_tape_file() {
-    start();
+    common::arm();
     assert_eq!(Tape::new(&HEADER, 1).buf, golden("tape-header"));
     let mut node = Node::new(&OPTS);
     let mut tape = Tape::new(&HEADER, 1 << 20);
@@ -356,7 +344,7 @@ impl T {
     /// A new Node of `OPTS` with a tape whose digest goes on every
     /// `every` steps.
     fn new(every: u32) -> T {
-        start();
+        common::arm();
         T {
             node: Node::new(&OPTS),
             tape: Tape::new(&HEADER, every),
@@ -411,7 +399,7 @@ fn input(what: u32, bytes: &[u8], link: u32) -> NodeIn<'_> {
 #[test]
 fn the_digest_folds_each_step_and_goes_on_every_every_steps() {
     for every in [1u32, 3] {
-        start();
+        common::arm();
         let mut node = Node::new(&OPTS);
         let mut tape = Tape::new(&HEADER, every);
         let mut out = NodeOut::default();
@@ -457,7 +445,7 @@ fn the_digest_folds_each_step_and_goes_on_every_every_steps() {
 fn a_tape_off_records_nothing_and_changes_no_effect() {
     // Wall 2: the same inputs, with a tape and with a tape off, make the
     // same effects and the same asks.
-    start();
+    common::arm();
     let (mut a, mut b) = (Node::new(&OPTS), Node::new(&OPTS));
     let (mut on, mut off) = (Tape::new(&HEADER, 1), Tape::off());
     let (mut x, mut y) = (NodeOut::default(), NodeOut::default());
@@ -493,7 +481,7 @@ fn said_until_a_panic(inputs: Vec<NodeIn<'_>>) -> (Vec<Vec<u8>>, Option<String>)
 
 /// As [`said_until_a_panic`], on a Node of `o`.
 fn said_until_a_panic_on(o: &NodeOpts<'_>, inputs: Vec<NodeIn<'_>>) -> (Vec<Vec<u8>>, Option<String>) {
-    start();
+    common::arm();
     let mut node = Node::new(o);
     let mut tape = Tape::new(&HEADER, 1 << 20);
     let mut out = NodeOut::default();
@@ -630,7 +618,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
 /// their events, after the open's.
 #[test]
 fn a_read_a_listen_and_a_close_of_a_resource_open_go_on_the_tape() {
-    start();
+    common::arm();
     let mut node = Node::new(&OPTS);
     let mut tape = Tape::new(&HEADER, 1 << 20);
     let mut out = NodeOut::default();
@@ -670,24 +658,6 @@ fn a_frame_that_is_not_one_frame_panics_before_its_record() {
     }
 }
 
-/// Runs `test` in a copy of this binary with `id` switched off, and wants
-/// it to fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
-}
-
 /// RP1: an input recorded after the step leaves no record of one that
 /// panics.
 #[cfg(feature = "switch")]
@@ -700,52 +670,26 @@ fn rp1_input_recorder_1_off_bites() {
 #[cfg(feature = "switch")]
 #[test]
 fn rp2_input_recorder_2_off_bites() {
-    bites("input-recorder.2", "each_input_goes_on_the_tape_as_its_golden_file");
+    let says = "tape-frame: the tape holds other bytes";
+    bites_saying("input-recorder.2", "each_input_goes_on_the_tape_as_its_golden_file", says);
 }
 
-/// RP3 (`input-recorder.3`), at its log site (S3f) since kind 18 and its
-/// first site retired (H4c's step 4): a log's entry written whole, not by
-/// its pointer. Its third site, a member frame's batches, is bitten by the
-/// raft-door table's D31.
+/// RP3 (`input-recorder.3`), at its log site: a log's entry written whole,
+/// not by its pointer. Its other site, a member frame's batches, is bitten
+/// by the raft-door table's D31.
 #[cfg(feature = "switch")]
 #[test]
 fn rp3_input_recorder_3_off_bites() {
-    bites("input-recorder.3", "a_log_read_goes_on_the_tape_as_its_golden_file");
+    let says = "tape-log-past: the tape holds other bytes";
+    bites_saying("input-recorder.3", "a_log_read_goes_on_the_tape_as_its_golden_file", says);
 }
 
 /// RP4: a call over the line not recorded.
 #[cfg(feature = "switch")]
 #[test]
 fn rp4_input_recorder_6_off_bites() {
-    bites("input-recorder.6", "each_input_goes_on_the_tape_as_its_golden_file");
-}
-
-/// The copies above fail for their rule, not for a test that fails with
-/// every rule on: each test they run is green here, and the RP2 to RP4
-/// copies fail on the rows of their rule alone.
-#[cfg(feature = "switch")]
-#[test]
-fn the_copies_fail_on_their_rows() {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let (each, log) =
-        ("each_input_goes_on_the_tape_as_its_golden_file", "a_log_read_goes_on_the_tape_as_its_golden_file");
-    for (id, test, row) in [
-        ("input-recorder.2", each, "tape-frame"),
-        ("input-recorder.3", log, "tape-log-past"),
-        ("input-recorder.6", each, "tape-hand-in"),
-    ] {
-        let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", test, "--test-threads", "1"])
-            .env(OFF, id)
-            .env_remove("RULE_OFF")
-            .env_remove("RULE_HIT_FILE")
-            .output()
-            .unwrap();
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(text.contains(&format!("{row}: the tape holds other bytes")), "{id} off fails elsewhere:\n{text}");
-    }
+    let says = "tape-hand-in: the tape holds other bytes";
+    bites_saying("input-recorder.6", "each_input_goes_on_the_tape_as_its_golden_file", says);
 }
 
 /// A row of S3's review: the digest of steps that send a frame, hand out

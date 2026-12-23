@@ -36,15 +36,6 @@ fn an_accept_out_of_handles_is_tried_again() {
         run(&[(ROW, common::lrows::an_accept_out_of_handles_is_tried_again)]);
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([ROW, "--exact", "--nocapture", "--test-threads", "1"])
-        .env("IO_LINKS_HANDLES", "1")
-        .output()
-        .unwrap();
-    assert!(
-        out.status.success(),
-        "the child:\n{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    let (passed, text) = rule::copy::again(&[ROW], &[("IO_LINKS_HANDLES", "1")]);
+    assert!(passed, "the child:\n{text}");
 }

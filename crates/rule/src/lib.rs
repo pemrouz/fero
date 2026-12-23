@@ -45,6 +45,8 @@
 #![cfg_attr(not(any(feature = "switch-env", feature = "plants")), no_std)]
 
 #[cfg(feature = "plants")]
+pub mod copy;
+#[cfg(feature = "plants")]
 pub mod plants;
 
 /// FNV-1a over the id's bytes, 64 bits. Runs while compiling.

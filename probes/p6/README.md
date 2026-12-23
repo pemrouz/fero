@@ -55,7 +55,7 @@ What the owner's reading fixed:
 | `sim-run kernel-events --off <id>` | one kernel rule off, on the tables of events |
 | `sim-run lead-plants --option kag-c0 --only <id>` | one kernel rule off, on the seeds |
 | `RULE_OFF=<id> node world/run.ts --plant <config>` | one id off, on the test world's seeds |
-| `node world/tally.ts` | counts how many of slice 1's 136 switched ids some test or seed catches ([server DESIGN](../../server/DESIGN.md) 4.4) |
+| `node world/tally.ts` | counts how many of slice 1's switched ids some test or seed catches ([server DESIGN](../../server/DESIGN.md) 4.4) |
 
 `cargo build --release -p sim-run` builds the runner. What a kernel marker that you add or move must show is gate 10 ([kernel DESIGN](../../crates/kernel/DESIGN.md) 5.4). Two nightly gates, `world-plants` and `tally`, switch ids off with no one asking; `tally` runs without the world's seeds.
 

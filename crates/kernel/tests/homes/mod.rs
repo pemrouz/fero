@@ -12,9 +12,12 @@
 
 #![allow(dead_code)]
 
+#[path = "../common/draw.rs"]
+mod draw;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
+pub use draw::Seeded as Draw;
 
 use kernel::home::{Applied, Home, Own, Record};
 use wire::answer::Run;
@@ -417,15 +420,7 @@ impl Model {
     }
 }
 
-/// A seeded source: the next number below `n`.
-pub struct Draw(pub u64);
-
 impl Draw {
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
     /// Some machines, one or more, in a drawn order, none twice.
     pub fn some(&mut self, at_least: u64) -> Vec<u64> {
         let mut pool = ALL.to_vec();

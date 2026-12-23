@@ -25,6 +25,10 @@ pins = ["io/pins"]
 # rooms (spec/SHELL.md 2.8). The only edge.
 io = { path = "../io" }
 
+[dev-dependencies]
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
+
 # The workspace list, with one change: `unsafe_code` is "deny" here, not
 # "forbid". This is the boundary with Node: every `unsafe` sits in
 # `src/napi.rs`, each with its reason, counted by `tests/rules.rs`

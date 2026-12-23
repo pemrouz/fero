@@ -738,12 +738,7 @@ fn the_runs_with_calls_agree_as_the_control_too() {
         return;
     }
     for name in ["calls", "hand_ins"] {
-        let out = std::process::Command::new(std::env::current_exe().expect("this test binary"))
-            .args(["--exact", name, "--test-threads", "1"])
-            .env(CONTROL, "1")
-            .output()
-            .expect("a copy of this test binary runs");
-        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-        assert!(out.status.success() && text.contains("test result: ok. 1 passed;"), "{name} as the control:\n{text}");
+        let (passed, text) = rule::copy::again(&[name], &[(CONTROL, "1")]);
+        assert!(passed, "{name} as the control:\n{text}");
     }
 }

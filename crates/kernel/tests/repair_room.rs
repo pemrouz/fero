@@ -3,142 +3,31 @@
 //! and nothing it runs often may take a heap call: a look, an ask taken,
 //! an answer kept, a flush, an append.
 //!
-//! The workspace forbids `unsafe`, in its tests too, so no counting
-//! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as
-//! `tests/alloc.rs` says). Two checks stand in, as `tests/quiet_room.rs`
-//! has them:
-//! - the code each input runs, in `src/repair.rs`, names no word that makes
-//!   or gives back a heap block, but a push into the effects' two lists,
-//!   which the caller owns and empties keeping their room. Left out: the
-//!   makers (`new`, `copies`, once a config change), `boot` (once an open)
-//!   and `hold`, where a newly found bad batch takes its place in the
-//!   marks' list, the one place that list grows, once a batch goes bad;
+//! Two checks stand in for watching the heap calls (`scan::heap` says why):
+//! - the code in `src/repair.rs` names no word that makes or gives back a
+//!   heap block, but a push into the effects' two lists, the copies, once
+//!   a config change, and where a bad batch joins the marks' list;
 //! - with the `tally` feature, 2,000 warm copies fed 100 rounds of every
 //!   input hold the same room (`Repair::room`, `Fx::room`) as after the
-//!   first. Run as the kernel's alloc test is:
-//!   `cargo test --release -p kernel --features switch,tally --test repair_room`.
+//!   first.
 
 extern crate alloc;
 
+use scan::heap::Source;
+
 mod repairs;
-
-/// Words that make a heap block of their own, or give one back; as
-/// `tests/quiet_room.rs` lists them.
-const HEAP: &[&str] = &[
-    "vec!",
-    "Vec::",
-    "String",
-    "Box",
-    "BTreeMap",
-    "BTreeSet",
-    "with_capacity",
-    "collect",
-    "to_vec",
-    "to_owned",
-    "to_string",
-    "format!",
-    ".clone()",
-    "insert(",
-    "entry(",
-    "from(",
-    ".into()",
-    "shrink_to",
-    "split_off",
-    "drop(",
-    "mem::take",
-    "mem::replace",
-    "resize",
-    "extend",
-    "push",
-];
-
-/// The pushes allowed: into the effects' lists, which keep their room.
-const KEPT: &[&str] = &["fx.asks.push(", "fx.answers.push("];
-
-/// The functions the scan leaves out: the makers, boot, and the one place
-/// the marks' list grows.
-const MAKERS: &[&str] = &["new", "copies", "boot", "hold"];
-
-/// The body of the function whose head starts with `head`, to its closing
-/// brace at the head's indent.
-fn body<'a>(text: &'a str, head: &str) -> &'a str {
-    let at = text.find(head).unwrap_or_else(|| panic!("`{head}` is in repair.rs"));
-    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let indent = &text[line_start..at];
-    let close = format!("\n{indent}}}\n");
-    let end = text[at..].find(&close).unwrap_or_else(|| panic!("`{head}` closes"));
-    &text[at..at + end]
-}
-
-/// The heap words a body's code names, comments and the kept pushes left
-/// out.
-fn heap_words(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in body.lines() {
-        let mut code = line.split("//").next().unwrap().to_string();
-        for kept in KEPT {
-            code = code.replace(kept, "");
-        }
-        for word in HEAP {
-            if code.contains(word) {
-                found.push(format!("`{word}`: {}", line.trim()));
-            }
-        }
-    }
-    found
-}
-
-/// Each function's head line in the text, from its first word, with its
-/// name.
-fn heads(text: &str) -> Vec<(&str, &str)> {
-    text.lines()
-        .filter_map(|line| {
-            let line = line.trim_start();
-            let head = line.strip_prefix("pub ").unwrap_or(line).strip_prefix("fn ")?;
-            let name = head.split(['(', '<']).next()?;
-            Some((line, name))
-        })
-        .collect()
-}
 
 #[test]
 fn each_input_names_no_heap_word() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/repair.rs")).unwrap();
-    let heads = heads(&text);
-    for input in [
-        "votes",
-        "stands",
-        "takes",
-        "due",
-        "first",
-        "found",
-        "asked",
-        "repaired",
-        "flushed",
-        "appended",
-        "cut",
-        "installed",
-        "look",
-        "written",
-    ] {
-        assert!(heads.iter().any(|&(_, name)| name == input), "`{input}` is in repair.rs");
-    }
-    for &(head, name) in heads.iter().filter(|(_, name)| !MAKERS.contains(name)) {
-        let found = heap_words(body(&text, head));
-        assert!(found.is_empty(), "{name}: {}", found.join("\n"));
-    }
-    // The scan can fail: each planted line is found.
-    for planted in [
-        "let v = Vec::new();",
-        "self.bad.push(b);",
-        "let w = self.bad.clone();",
-        "fx.asks.extend(self.copies.iter().map(|c| (c.peer, m)));",
-        "let b = Box::from(1u64);",
-        "self.bad.insert(0, b);",
-    ] {
-        let text = format!("    pub fn look(&mut self) {{\n        {planted}\n    }}\n");
-        assert!(!heap_words(body(&text, "pub fn look(")).is_empty(), "the scan missed `{planted}`");
-    }
+    let effects = "into the effects' lists, which the caller empties and which keep their room";
+    Source::of(env!("CARGO_MANIFEST_DIR"), "repair.rs").none_but(
+        &[
+            ("-> Repair {", "made once"),
+            ("pub fn copies(", "once a config change"),
+            ("fn hold(", "a newly found bad batch takes its place in the marks' list: the one place it grows"),
+        ],
+        &[("fx.asks.push(", effects), ("fx.answers.push(", effects)],
+    );
 }
 
 /// With the tally: 2,000 warm copies hold their room through rounds of

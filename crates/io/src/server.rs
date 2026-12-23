@@ -34,7 +34,7 @@ use wire::tape::{Event, Header};
 use crate::boot::{self, Error as BootError};
 use crate::clock;
 use crate::dir::{self, Life};
-use crate::disk::Disk;
+use crate::disk::{Disk, RealDisk};
 use crate::hub::{Env, Halter, Hub, Kt, Template, Ticks, View};
 use crate::journal::{self, Journal};
 use crate::kthread::{self, Answer, Call, Grouped, Halt, Halting, Kit, Lined, Loop, Posted, Stats, Wake};
@@ -45,6 +45,7 @@ use crate::meter::Meter;
 use crate::names::Cluster;
 use crate::port::{Bell, Lane, PortBack, PortIn};
 use crate::reader::{JournalReader, ReaderThread};
+use crate::refuse::Refused;
 use crate::room::Room;
 use crate::sock;
 use crate::steps::StepTimes;
@@ -114,6 +115,40 @@ pub struct Opts {
     /// a kernel thread a group beside the front, or at most T that the
     /// groups share (spec/SHELL.md 2.15).
     pub threads: Threads,
+}
+
+impl Opts {
+    /// What ships, for server `me` of `hosts` on `dir`: the real disk, the
+    /// shell's dials, the calling thread woken, the stops that end the
+    /// process, the kernel threads shared, and every test's switch off. A
+    /// caller that wants one thing else names that field alone.
+    #[must_use]
+    pub fn new(project: String, hosts: Vec<String>, me: usize, dir: PathBuf) -> Opts {
+        Opts {
+            project,
+            hosts,
+            me,
+            dir,
+            disk: Arc::new(RealDisk),
+            lease: lease::Dials::SHELL,
+            journal: journal::Dials::SHELL,
+            links: links::Dials::default(),
+            raft: kernel::Dials::default(),
+            flow: kernel::flow::Dials::default(),
+            run: Loop::SHELL,
+            tape: tape::Dials::SHELL,
+            wake: Some(kthread::unpark(thread::current())),
+            on_lost: lease::stop_process(),
+            halt: stop_process(),
+            early: false,
+            asks: None,
+            tape_off: false,
+            time_steps: false,
+            tls: None,
+            meter: None,
+            threads: Threads::shared(),
+        }
+    }
 }
 
 impl std::fmt::Debug for Opts {
@@ -215,43 +250,6 @@ pub struct Server {
     steps: Option<Arc<StepTimes>>,
 }
 
-/// Why a server did not start: always a named refusal. A start that fails
-/// on the system (a dir that does not exist, a disk or an operating system
-/// call that fails before the server is up) is `config`, with the system's
-/// words in its sentence (SHELL 1.1).
-#[derive(Debug)]
-pub enum Error {
-    /// A named refusal (`dir-held`, a bad `hosts`, the start's, since
-    /// V5-59 boot's: `dir-condemned`, `group-tainted`, `dir-version`, and
-    /// since V5-61 `config` for the system's own failure).
-    Refused(crate::Refused),
-}
-
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Error::Refused(r) => write!(f, "{r}"),
-        }
-    }
-}
-
-impl std::error::Error for Error {}
-
-impl From<std::io::Error> for Error {
-    fn from(e: std::io::Error) -> Self {
-        Error::Refused(crate::Refused::config(format!("the server did not start: {e}")))
-    }
-}
-
-impl From<LeaseError> for Error {
-    fn from(e: LeaseError) -> Self {
-        match e {
-            LeaseError::Refused(r) => Error::Refused(r),
-            LeaseError::Disk(e) => e.into(),
-        }
-    }
-}
-
 impl Server {
     /// Starts a server: see the module's page.
     ///
@@ -259,23 +257,26 @@ impl Server {
     /// A named refusal (among them boot's three: `dir-condemned`,
     /// `group-tainted`, `dir-version`), or, for the disk's or the system's
     /// error, `config` with the system's words.
-    pub fn start(o: Opts) -> Result<Server, Error> {
+    pub fn start(o: Opts) -> Result<Server, Refused> {
         if o.threads.most().is_some_and(|t| t < 2) {
             let why = "at least 2 kernel threads share the groups: a resource's two are never on one";
-            return Err(Error::Refused(crate::Refused::config(why.into())));
+            return Err(Refused::config(why.into()));
         }
         // A piece of a restore is one step, which a shared thread's other
         // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
-        let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
+        let cluster = Cluster::new(&o.project, &refs, o.me)?;
         let peer = cluster.mine().peer;
         let dopts = dir::Opts { project: o.project.clone(), peer, dials: o.lease };
-        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost)?;
+        let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost).map_err(|e| match e {
+            LeaseError::Refused(r) => r,
+            LeaseError::Disk(e) => Refused::from(e),
+        })?;
         let (life, retired) = (opened.life, opened.retired);
         let booted = match boot::boot(&retired, life.member(), piece) {
             Ok(b) => b,
-            Err(BootError::Refused(r)) => return Err(Error::Refused(r.named())),
+            Err(BootError::Refused(r)) => return Err(r.named()),
             Err(BootError::Disk(e)) => return Err(e.into()),
         };
         let first_chain = booted.start.next;
@@ -310,8 +311,7 @@ impl Server {
             asks: o.asks.clone(),
             keys: o.tls.clone(),
         };
-        let (links, to_links) =
-            if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }.map_err(Error::Refused)?;
+        let (links, to_links) = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }?;
         // Under `group` each thread's own rows are numbered from 1 each
         // life, the front's too.
         let own_first = if grouped { 1 } else { first_chain };

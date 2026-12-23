@@ -12,24 +12,12 @@ import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { type AskItem } from '../src/codec/ask.ts'
-import { Script, keyIn, opened, settle, settled } from './script.ts'
+import { fails, keyIn, opened, Script, settle } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 DEEP.add('orders')
-
-/** What a handle rejects with. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The write of the last ASK sent. */
 const lastWrite = (s: Script): AskItem & { kind: 'write' } => {

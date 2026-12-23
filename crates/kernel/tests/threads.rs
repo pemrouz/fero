@@ -48,6 +48,8 @@ use std::panic::catch_unwind;
 use common::inside::{self, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -57,10 +59,6 @@ use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
 use wire::Keys;
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_THREADS_TEST_OFF";
 
 /// The cluster: this server is number 0, third by peer id.
 const MEMBERS: [Member<'static>; 3] = [
@@ -100,16 +98,6 @@ const AGAIN: u8 = 8;
 const OPENED: u8 = 10;
 const FRESH: u8 = 12;
 const MORE: u8 = 13;
-
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn start() {
-    common::arm();
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-}
 
 fn id(name: &str) -> [u8; 16] {
     resource_id("shop", name)
@@ -319,7 +307,7 @@ impl T {
 
     /// The same, its Raft on `dials`.
     fn with(thread: u64, dials: kernel::Dials) -> T {
-        start();
+        common::arm();
         let o = NodeOpts {
             project: "shop",
             member: [1; 16],
@@ -590,23 +578,6 @@ fn two() -> (T, T) {
 /// The groups a Node's Raft holds a copy of.
 fn copies(t: &T) -> Vec<Key> {
     t.node.copies().map(|(k, _)| k).collect()
-}
-
-/// Runs `test` in a copy of this binary with `id` off: it must fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }
 
 // Row 1.

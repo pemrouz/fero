@@ -10,6 +10,7 @@
 // client's codec, one by one, so a key cannot run into the next.
 import type { FieldList, Line, ReadQuery } from './line.ts'
 import { Reader, Refused, Writer } from '../client/src/codec/num.ts'
+import { END, SUB } from '../client/src/codec/frame.ts'
 import { readSteps } from '../client/src/codec/change.ts'
 import { readValue } from '../client/src/codec/value.ts'
 
@@ -24,9 +25,6 @@ export type LineStep = (kind: number, input: Uint8Array, buf: Uint8Array | null)
 
 /** The forms of a read (SHAPES 10.1 call 6). */
 const FORM = { key: 1, number: 2, pass: 3, count: 4, marks: 5 } as const
-
-/** SHAPES 7.2: the verbs a local subscription carries. */
-const SUB = 0x30, END = 0x33
 
 const refuse = (why: string): never => { throw new Error(`fero: a line call refused: ${why}`) }
 

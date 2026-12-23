@@ -15,7 +15,7 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 | SHELL | [spec/SHELL.md](../../spec/SHELL.md) | Raft inside Node, the journal, the threads |
 | HEAL | [spec/HEAL.md](../../spec/HEAL.md) | groups that heal |
 | SURFACE | [spec/SURFACE.md](../../spec/SURFACE.md) | ops, guards, batches, merges, ttls: the frames and the speed readings |
-| ROWSTORE | [spec/ROWSTORE.md](../../spec/ROWSTORE.md) | the row store's first study |
+| ROWSTORE | [spec/ROWSTORE.md](../../spec/ROWSTORE.md) | how the row store keeps its rows, and why |
 | NOTES | [spec/NOTES.md](../../spec/NOTES.md) | the open questions |
 
 Three names used throughout:
@@ -648,7 +648,7 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 - A part is caught when its first panic is a monitor of its row, or a kernel fault naming an id its row names. A row is caught when every part is.
 - A part's hunt tries seeds from 1 until one is red with the id off and green with every rule on, at most 200 (`--max`). A seed that is red without the plant too is skipped, at most as many as the hunt may try, so it ends.
 - Write a row's off form, configurations and monitors before its first run, and change none of them after.
-- No `cargo test` switches a rule off in its own process: tests run on threads, and the switch is one atomic. A test that needs a rule off runs a copy of its own binary.
+- No `cargo test` switches a rule off in its own process: tests run on threads, and the switch is one atomic. A test that needs a rule off runs a copy of its own binary, by `rule::copy`.
 
 ### 4.6 Model names to ledger ids
 

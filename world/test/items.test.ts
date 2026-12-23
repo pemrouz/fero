@@ -1,13 +1,13 @@
 // world/items.ts, the world's strict reader of a take's items (SHAPES 10.3), for its monitors: each
-// kind slice 1a's world gives reads whole; an item cut short, a kind the world does not give,
+// kind the world gives reads whole; an item cut short, a kind the world does not give,
 // bytes after a body's end and a notice's flags that 10.6 does not draw are refused by name. Kind 2
-// and kind 9's number in a run, and call 1's entries with a run's hand-in; since S5c, kind 12;
-// since S6, a listened kind 7 item's bytes and kind 8.
+// and kind 9's number in a run, call 1's entries with a run's hand-in, kind 12, a listened
+// kind 7 item's bytes and kind 8.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
-import { RETRY } from '../../client/src/codec/flow.ts'
+import { RETRY } from '../../client/src/codec/code.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { beginAsk, encodeAskCall, encodeAskItem, putAskBody } from '../../client/src/codec/ask.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'

@@ -9,7 +9,7 @@ import { Client, SESSIONS } from '../src/client.ts'
 import { FeroError, streamHex } from '../src/error.ts'
 import { SESSION_MS, leaseKey } from '../src/lease.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type Got, type Reply, Script, keyIn, opened, settle, settled } from './script.ts'
+import { answer, fails, keyIn, opened, Script, settled, type Got } from './script.ts'
 
 /** A script whose client holds its lease, with its open of `orders` answered. */
 const leased = async (sessionMs = SESSION_MS): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>> }> => {
@@ -31,25 +31,6 @@ const leaseOf = (g: Got): { key: string, value: unknown, version: string | null,
   const w = item.write
   const version = w.guard.kind === 'version' ? versionText(w.guard.version.epoch, w.guard.version.seq) : null
   return { key: w.change.rows[0] as string, value: w.change.value, version, stream: g.ask.numbers.stream, number: g.ask.numbers.number }
-}
-
-/** Answers `g` and lets the client take it. */
-const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
-  s.reply(g, r)
-  s.flush()
-  await settle()
-}
-
-/** What a handle rejects with. */
-const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
-    return e
-  }
-  throw new Error('it resolved')
 }
 
 test('the register: one plain write of count 0 to the session\'s row, at the first open (2.19 picks 2, 3)', async () => {
@@ -156,7 +137,7 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   await answer(s, ca, { code: 0, version: { epoch: 0, seq: 3 } })
   await answer(s, cb, { code: 60 })
   assert.equal(((await a) as { version: string }).version, versionText(0, 3))
-  const e = await rejection(b)
+  const e = await fails(b)
   assert.deepEqual([e.code, e.outcome], ['lapsed', 'refused'])
   assert.match(e.hint, /lapsed before a server took it/)
   assert.equal(e.attempt, `${streamHex(old)}-${gb.ask.callId}`)
@@ -177,7 +158,7 @@ test('a conflict on an app\'s write is no lapse (2.19 pick 6)', async () => {
   const w = f.set([keyIn(0)], 1, { if: { version: versionText(0, 1) } })
   s.pump()
   await answer(s, s.got.at(-1) as Got, { code: 50, current: { epoch: 0, seq: 2 } })
-  assert.equal((await rejection(w)).code, 'conflict')
+  assert.equal((await fails(w)).code, 'conflict')
   assert.equal(s.client.session.id, id)
   assert.equal(leaseAsks(s).length, 1)
 })

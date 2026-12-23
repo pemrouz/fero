@@ -15,7 +15,7 @@ import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { op } from '../src/op.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
+import { answer, groupOfSlot, keyIn, layout, opened, rejection, Script, settle, settled, slotOfAsk, type Got, type Reply } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,13 +29,6 @@ const manual = async (): Promise<{ s: Script, f: Awaited<ReturnType<typeof opene
   return { s, f, res: s.client.resource('orders', ['a']) }
 }
 
-/** Answers `g` and lets the client take it. */
-const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
-  s.reply(g, r)
-  s.flush()
-  await settle()
-}
-
 /**
  * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
  * lets the client's wait pass, so the next copy has gone (2.4, "The wait after not now").
@@ -44,17 +37,6 @@ const notNow = async (s: Script, g: Got, code: number): Promise<void> => {
   await answer(s, g, { code, retryAfter: 0 })
   s.tick(NOT_NOW_MS)
   await settle()
-}
-
-/** What a handle rejects with: it must have ended by now. */
-const rejection = async (p: PromiseLike<unknown>): Promise<unknown> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    return e
-  }
-  throw new Error('it resolved')
 }
 
 /** A FeroError's code and outcome. */

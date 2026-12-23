@@ -31,6 +31,8 @@ use std::panic::catch_unwind;
 
 use kernel::judge::CONFLICT;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::ask::{put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{Step, Type};
@@ -38,6 +40,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const OPTS: GroupOpts =
@@ -374,21 +377,6 @@ fn panic_text(f: impl FnOnce()) -> Option<String> {
     Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
-/// A small seeded source of numbers: a linear congruential step, so a
-/// seed replays the same steps.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
-        of[usize::try_from(self.below(u64::try_from(of.len()).unwrap())).unwrap()]
-    }
-}
-
 /// One step's seeded asks, numbered on from `number`: whole sets, some
 /// past a place's 88 bytes, field writes and removes, whole removes,
 /// stale guards first sent and resent, and repeats.
@@ -694,12 +682,6 @@ fn a_loss_leaves_no_row_for_an_apply_before_the_next_gain() {
     assert_eq!(after.from_parts, before.from_parts, "and applies both entries from their bytes");
 }
 
-/// Set in the copy of this test binary that
-/// `row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one`
-/// runs.
-#[cfg(feature = "switch")]
-const COPY: &str = "KERNEL_LEAD_TEST_COPY";
-
 /// `row-store.9`, the shape of the script `cut-and-replace`: an old leader
 /// appended entries 2 and 3 and lost before either committed; the next
 /// leader wrote Raft's empty entry at index 2 and its own write at index
@@ -725,12 +707,7 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
     old.seal_append(2);
     old.judge(&[set("y", &[], Value::Int(3), 3)]);
     old.seal_append(3);
-    // Made before the switch, since making a group switches every rule on.
     let mut new = T::follower(&OPTS);
-    #[cfg(feature = "switch")]
-    if std::env::var_os(COPY).is_some() {
-        rule::switch_off("row-store.9");
-    }
     old.lose();
     new.log.push(old.log[0].clone());
     new.commit(1);
@@ -751,24 +728,13 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
     assert_eq!(table(&old), table(&new));
 }
 
+/// Off, the loss keeps the old leader's rows and the apply matches them by
+/// index alone. It bites because the apply lets the tail go at an empty
+/// entry as at any other (DESIGN 7.2).
 #[cfg(feature = "switch")]
 #[test]
-fn row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one() {
-    // The test above, run in a copy of this binary with `row-store.9` off,
-    // must go red: the regression test of the apply letting the tail go at
-    // an empty entry (DESIGN 7.2).
-    if std::env::var_os(COPY).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes", "--test-threads", "1"])
-        .env(COPY, "1")
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with row-store.9 off:\n{text}");
+fn row_store_9_switched_off_bites() {
+    bites("row-store.9", "an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes");
 }
 
 /// E9 then E8: a copy that lost and gains again builds the log end a new

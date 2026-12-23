@@ -25,6 +25,8 @@
 
 use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, CROSS_PARTITION, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
 use wire::num::put_varint;
@@ -45,10 +47,6 @@ const NO_LEADER: u8 = 140;
 
 /// The partition every row is in, unless a test names another.
 const P: &str = "p";
-
-/// Set in a copy of this binary: the id it names is switched off (B8).
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_BATCHES_OFF";
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -244,11 +242,6 @@ impl J {
     fn new() -> J {
         let mut j =
             J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 };
-        // In the copy of this binary that a bite runs, with one id off.
-        #[cfg(feature = "switch")]
-        if let Some(id) = std::env::var_os(OFF) {
-            rule::switch_off(id.to_str().unwrap());
-        }
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -700,34 +693,14 @@ fn the_waiting_lists_keep_their_room_while_the_commit_lags_the_judging() {
     assert_eq!(j.g.room().tail, room, "the tail's room after 2,000 batches more");
 }
 
-/// B8 (gate 10): in a copy of this binary with `id` off, each test of
-/// `tests` goes red.
-#[cfg(feature = "switch")]
-fn bites(id: &str, tests: &[&str]) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let failed = format!(" {} failed;", tests.len());
-    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
-}
-
 #[cfg(feature = "switch")]
 #[test]
 fn b8_writer_judging_6_switched_off_bites() {
-    bites("writer-judging.6", &["b1_a_batch_whose_third_item_is_refused_leaves_nothing"]);
+    bites("writer-judging.6", "b1_a_batch_whose_third_item_is_refused_leaves_nothing");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn b8_writer_judging_11_switched_off_bites() {
-    bites("writer-judging.11", &["b4_a_dropped_batch_leaves_none_of_its_items"]);
+    bites("writer-judging.11", "b4_a_dropped_batch_leaves_none_of_its_items");
 }

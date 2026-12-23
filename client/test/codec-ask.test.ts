@@ -86,8 +86,8 @@ test('asks: a change of an unknown type writes nothing', () => {
 
 test('asks: change type 3 is refused before any other fault in a write\'s kind byte', () => {
   // The write after the kind byte: row key "u1", a field path of 0 steps, the value null, no
-  // guard; 0x83 carries a more-flags byte of bit 1 first, which no write has (since A3, bit 0
-  // is a ttl's). SHAPES 11.11 rule 3: a code a reader must understand wins over the record kind
+  // guard; 0x83 carries a more-flags byte of bit 1 first, which no write has (bit 0 is a
+  // ttl's). SHAPES 11.11 rule 3: a code a reader must understand wins over the record kind
   // and bit 7, as wire's ask_write reads it.
   const body = '010102753100' + '01' + '00'
   for (const kind of [0x03, 0x07, 0x0b, 0x0f, 0x43, 0x47, 0x83, 0xc7]) {
@@ -114,7 +114,7 @@ test('a stage is read as wire reads it, and a refused stage leaves the reader wh
   readRefuses(bytes(''), readStage, 'PastEnd')
 })
 
-test('asks: an op (field 16, since A2) round trips: bit 7 and more flags bit 5, then the op after the guard', () => {
+test('asks: an op (field 16) round trips: bit 7 and more flags bit 5, then the op after the guard', () => {
   const change: Change = { type: 'update', rows: ['u1'], path: ['stock'], at: null, value: -1 }
   const ops: Op[] = [
     { kind: 'add' }, { kind: 'max' }, { kind: 'min' },
@@ -149,11 +149,11 @@ test('asks: an op\'s refusals: on a change that is not an update with no at (Bad
   const good = write((w2) => putAskWrite(w2, { change, guard: { kind: 'none' }, op: { kind: 'bounded', min: { value: 0 }, max: null } }))
   const at = (i: number, v: number): Uint8Array => { const b = good.slice(); b[i] = v; return b }
   const kindAt = good.length - 4
-  // Kind 5, merge, reads since the merges' step (spec/SURFACE.md 5.9); kind 6, touch, since A3,
-  // here on a value that is not undefined.
+  // Kind 5, merge, reads (spec/SURFACE.md 5.9); kind 6, touch, is refused here, on a value that
+  // is not undefined.
   for (const k of [0, 6, 7, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
   for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
-  // Bit 0 is a ttl's since A3 (spec/SURFACE.md 5.13): the other bits stay refused.
+  // Bit 0 is a ttl's (spec/SURFACE.md 5.13): the other bits stay refused.
   for (const more of [0x00, 0x02, 0x04, 0x41, 0x60, 0x61, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
   // Bit 6 alone is a room write's (spec/SURFACE.md 5.9), and this one's value is no object.
   readRefuses(at(1, 0x40), readAskWrite, 'BadRoom')
@@ -218,7 +218,7 @@ test('asks: a room write out of its form is refused, written or read: BadRoom, a
   readRefuses(Uint8Array.of(good[0] as number, 0x60, ...good.subarray(2), 5), readAskWrite, 'BadKind')
 })
 
-test('asks: a ttl (field 20, since A3) and a touch (op kind 6) round trip: the ttl after the guard, before an op', () => {
+test('asks: a ttl (field 20) and a touch (op kind 6) round trip: the ttl after the guard, before an op', () => {
   // spec/SURFACE.md 5.13 picks 7 and 8; wire's tests/ttl.rs T1.
   const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: { a: 1 } }
   const field: Change = { type: 'update', rows: ['u1'], path: ['stock'], at: null, value: 2 }

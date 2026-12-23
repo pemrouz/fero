@@ -78,11 +78,9 @@ use wire::tape::{kind, put_hand, Group, Hand};
 use wire::value::{put_value, Value};
 use wire::Reader;
 
-use super::grows::{
-    beside, call, halted, head, holders, leads, one_server, opts, part, root_call, root_end, sealed, tape_bytes,
-    threads_events, told, write, write_row, Client, Seen,
-};
-use super::srows::{ports, turn_all, Halts};
+use super::client::{call, head, part, root_call, sealed, write, write_row, Client};
+use super::grows::{beside, holders, one_server, opts, root_end, tape_bytes, threads_events, told, Seen};
+use super::server::{halted, leads, ports, turn_all, Halts};
 use super::{Row, Scratch};
 use crate::check;
 

@@ -10,10 +10,12 @@
 //! message's golden file with one field changed by hand, so they do not
 //! come from this crate's writers.
 
+mod draw;
 mod golden_common;
 
 use std::fs;
 
+use draw::Rng;
 use golden_common::{bytes_of, golden_dir, json, meaning_of};
 use wire::again;
 use wire::ask;
@@ -178,22 +180,6 @@ fn the_check_can_fail() {
     assert_ne!(meaning(flags, &b), line);
 }
 
-/// A seeded stream of numbers: xorshift64.
-struct Seeded(u64);
-
-impl Seeded {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
-    }
-}
-
 #[test]
 fn changed_asks_keep_the_read_s_laws() {
     // Each good ASK file's body, changed: a byte set, a byte put in or
@@ -205,13 +191,13 @@ fn changed_asks_keep_the_read_s_laws() {
     // first.
     let bodies: Vec<(u8, Vec<u8>)> =
         files("msg-ask-").iter().chain(&files("again-")).map(|name| message(name, &golden(name).1)).collect();
-    let mut s = Seeded(0x9e37_79b9_7f4a_7c15);
+    let mut s = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut read, mut legal_after, mut made_legal) = (0, 0, 0);
     for _ in 0..40_000 {
-        let (flags, base) = &bodies[s.below(bodies.len())];
+        let (flags, base) = &bodies[s.index(bodies.len())];
         let mut b = base.clone();
-        let at = s.below(b.len());
-        match s.below(4) {
+        let at = s.index(b.len());
+        match s.index(4) {
             0 => b[at] = u8::try_from(s.next() & 0xff).unwrap(),
             1 => b.insert(at, u8::try_from(s.next() & 0xff).unwrap()),
             2 => {

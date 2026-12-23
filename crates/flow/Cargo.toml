@@ -27,6 +27,8 @@ wire = { path = "../wire" }
 # dev-dependency's features reach only the test build, never the graph of a
 # crate that depends on flow.
 rule = { path = "../rule", features = ["plants", "switch"] }
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
 
 [lints]
 workspace = true
