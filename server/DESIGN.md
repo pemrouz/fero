@@ -800,7 +800,7 @@ Every seed runs all that apply, and a red line names its monitor. The client's, 
 | `frames` | every frame a Node sends reads strictly, a bad frame closes its link, and an ask is forwarded once at most |
 | `node-asks` | each ask Node reads gets one answer, a forwarded one by its deadline; each own ask and each write of a run gets one kind 9 |
 | `world` | another project's `HELLO` is closed, each `Sent` is the bytes handed out, `Past`s are paced, no unbound resource is opened |
-| `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; each take is in 2.5's order; at most one hand-in; a turn that throws is red |
+| `turn` | a turn takes only after a wake, and each wake gets its turn by the next tick; one turn a server a tick; a woken turn's first take gives an item, or lets go rows made and removed since the wake (SURFACE 5.15); each take is in 2.5's order; at most one hand-in; a turn that throws is red |
 | `open` | an open resolves only after kind 10 for its number; none is refused or waiting at the end; an own write ends `done`, `destroyed` or `lapsed` |
 | `flow` | `Node::faults()` is empty; a local reader gets each batch once, in order |
 | `fresh` | at a reached point each group has applied, and the main thread can read, at least the highest commit any copy held at the call; every point ends |
