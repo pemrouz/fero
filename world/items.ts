@@ -11,11 +11,12 @@
 //      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
 //      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
-//   7  notices: the group, then notices to the item's end, each as 10.6 draws it; flag bits 4,
-//      6 and 7 clear, and bits 3 and 5 never both set. Lean (nothing listened) when the first
-//      notice's bit 2 is clear: then each notice is fields 1 to 3 alone. Listened (since S6) when
-//      it is set: bit 2 on exactly each row's first notice, field 4 (a value) when bits 3 and 5
-//      are clear, and field 5 with bit 2, the byte 0 for no row or a value
+//   7  notices: the group, then notices to the item's end, each as 10.6 draws it, one a row
+//      (spec/SURFACE.md 5.15: a row named twice in an item fails); flag bits 4, 6 and 7 clear,
+//      and bits 3 and 5 never both set. Lean (nothing listened) when the first notice's bit 2 is
+//      clear: then each notice is fields 1 to 3 alone. Listened (since S6) when it is set: bit 2
+//      on every notice, field 4 (a value) when bits 3 and 5 are clear, and field 5, the byte 0
+//      for no row or a value
 //   8  read again (since S6): the group, then rows to the item's end, at least one, each once,
 //      in rising number order: its number, then `u8` 1 with a version and a value, or `u8` 0
 //   9  an answer (since S5a): the link, the ask number, the number in a run (since S7a: 0 for
@@ -136,11 +137,11 @@ export const readItems = (buf: Uint8Array, n: number): Item[] => {
             if ((flags & 3) === 3 || (flags & 0b1101_0000) !== 0 || (flags & (SAME | GONE)) === (SAME | GONE)) fail(at, kind, `a notice's flags ${flags}`)
             const row = r.varint()
             readPosition(r)
-            // Listened, bit 2 is on each row's first notice of the item and on no other (10.6
+            // One notice a row (spec/SURFACE.md 5.15). Listened, bit 2 is on every notice (10.6
             // field 5); lean, on none.
-            const first = listened && !rows.has(row)
+            if (rows.has(row)) fail(at, kind, `row ${row} has two notices in one item`)
             rows.add(row)
-            if (((flags & BEFORE) !== 0) !== first) fail(at, kind, `row ${row}'s notice with flags ${flags} in a ${listened ? 'listened' : 'lean'} item`)
+            if (((flags & BEFORE) !== 0) !== listened) fail(at, kind, `row ${row}'s notice with flags ${flags} in a ${listened ? 'listened' : 'lean'} item`)
             if (listened && (flags & (SAME | GONE)) === 0) readValue(r)
             if ((flags & BEFORE) !== 0) {
               if (r.done()) fail(at, kind, `row ${row}'s bytes before cut short`)

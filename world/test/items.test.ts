@@ -53,14 +53,13 @@ test('kinds 3, 7 and 10 read whole, each item named', () => {
 })
 
 /**
- * A listened kind 7 item (S6): row 3 set from no row (bit 2, field 4, field 5 the byte 0), set
- * again (field 4 alone), row 4 left as it was (bits 2 and 3: field 5 alone), row 5 removed whole
- * (bits 2 and 5: field 5, a value).
+ * A listened kind 7 item (S6), one notice a row (spec/SURFACE.md 5.15): row 3 set from no row
+ * (bit 2, field 4, field 5 the byte 0), row 4 left as it was (bits 2 and 3: field 5 alone), row
+ * 5 removed whole (bits 2 and 5: field 5, a value).
  */
 const listened = body((w) => {
   w.raw(ID); w.u16(0)
-  w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 7); w.u8(0)
-  w.u8(0); w.varint(3); putPosition(w, 0, 6); putValue(w, { a: 'x' })
+  w.u8(4); w.varint(3); putPosition(w, 0, 6); putValue(w, { a: 'x' }); w.u8(0)
   w.u8(4 | 8); w.varint(4); putPosition(w, 0, 7); putValue(w, 'b')
   w.u8(2 | 4 | 32); w.varint(5); putPosition(w, 0, 8); putValue(w, null)
 })
@@ -76,10 +75,12 @@ test('a listened kind 7 item and a kind 8 item read whole (S6)', () => {
     assert.throws(() => readItems(x, x.length), (e: Error) => why.test(e.message))
   }
   const notice = (...each: ((w: Writer) => void)[]): Uint8Array => body((w) => { w.raw(ID); w.u16(0); for (const f of each) f(w) })
-  // A row's second notice with bit 2, and a row's first with it clear, in a listened item.
-  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(4); w.varint(3); putPosition(w, 0, 6); putValue(w, 2); w.u8(0) }), /row 3's notice with flags 4 in a listened item/)
+  // A row's second notice, with bit 2 or without, and a notice with it clear, in a listened item.
+  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(4); w.varint(3); putPosition(w, 0, 6); putValue(w, 2); w.u8(0) }), /row 3 has two notices in one item/)
+  refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(0); w.varint(3); putPosition(w, 0, 6); putValue(w, 2) }), /row 3 has two notices in one item/)
   refused(NOTICES, notice((w) => { w.u8(4); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }, (w) => { w.u8(0); w.varint(4); putPosition(w, 0, 6); putValue(w, 2) }), /row 4's notice with flags 0 in a listened item/)
-  // Bit 2 after a lean first notice; bit 4, not built; bits 3 and 5 both.
+  // A row twice in a lean item; bit 2 after a lean first notice; bit 4, not built; bits 3 and 5 both.
+  refused(NOTICES, notice((w) => { w.u8(0); w.varint(3); putPosition(w, 0, 5) }, (w) => { w.u8(2 | 32); w.varint(3); putPosition(w, 0, 6) }), /row 3 has two notices in one item/)
   refused(NOTICES, notice((w) => { w.u8(0); w.varint(3); putPosition(w, 0, 5) }, (w) => { w.u8(4); w.varint(4); putPosition(w, 0, 6); w.u8(0) }), /row 4's notice with flags 4 in a lean item/)
   refused(NOTICES, notice((w) => { w.u8(4 | 16); w.varint(3); putPosition(w, 0, 5); putValue(w, 1); w.u8(0) }), /a notice's flags 20/)
   refused(NOTICES, notice((w) => { w.u8(2 | 8 | 32); w.varint(3); putPosition(w, 0, 5) }), /a notice's flags 42/)
