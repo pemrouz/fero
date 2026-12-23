@@ -64,6 +64,7 @@ use kernel::flow::Dials;
 use kernel::{resource_id, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
+use wire::line::item;
 use wire::tape::{kind_call, Event, Group, Header};
 
 pub use crate::full_threads::Setting;
@@ -132,21 +133,6 @@ pub const ELECTION_MS: u64 = 10;
 
 /// The ticks a peer takes to hear its member link's server crashed.
 const HALF_OPEN_TICKS: u32 = 20;
-
-/// A take's item kind 1: a batch for a local reader (SHAPES 10.3).
-const ITEM_BATCH: u8 = 1;
-/// A take's item kind 11: a local reader's end.
-const ITEM_ENDED: u8 = 11;
-/// SHAPES 10.3's kind 9: the answer to an own ask.
-const ITEM_ANSWERS: u8 = 9;
-/// SHAPES 10.3's kind 2, a call, and kind 10, a resource opened.
-const ITEM_CALL: u8 = 2;
-const ITEM_OPENED: u8 = 10;
-/// SHAPES 10.3's kind 12: a fresh point ended.
-const ITEM_FRESH: u8 = 12;
-/// SHAPES 10.3's kind 13, "more": the last item of a take that left items
-/// behind.
-pub(crate) const ITEM_MORE: u8 = 13;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
 #[derive(Clone, Copy, Debug)]
@@ -2202,7 +2188,7 @@ impl FullWorld {
             let len = r.u32().expect("monitor: flow: a take's item has its length");
             let body = r.take(u64::from(len)).expect("monitor: flow: a take's item is whole");
             seen += 1;
-            if kind == ITEM_MORE {
+            if kind == item::MORE {
                 assert!(
                     len == 0 && r.is_done() && seen > 1,
                     "monitor: world: server {server}'s take holds kind 13 with {len} bytes of body, as item {seen}, \
@@ -2211,7 +2197,7 @@ impl FullWorld {
                 );
                 continue;
             }
-            if kind == ITEM_ANSWERS {
+            if kind == item::ANSWERS {
                 // `node-asks`: the answer to an own ask.
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
@@ -2224,7 +2210,7 @@ impl FullWorld {
                 self.monitor.took_answer(server, (link, ask, number), code);
                 continue;
             }
-            if kind == ITEM_OPENED {
+            if kind == item::OPENED {
                 let number = wire::num::Reader::new(body).varint();
                 let number = number.expect("monitor: world: a kind 10 item names its resource");
                 assert!(
@@ -2234,21 +2220,21 @@ impl FullWorld {
                 self.opened_gathered(server, number);
                 continue;
             }
-            if kind == ITEM_CALL {
+            if kind == item::CALL {
                 self.called(server, body);
                 continue;
             }
-            if kind == ITEM_FRESH {
+            if kind == item::FRESH {
                 self.fresh_ended(server, body);
                 continue;
             }
-            if kind != ITEM_BATCH && kind != ITEM_ENDED {
+            if kind != item::BATCHES && kind != item::ENDED {
                 continue;
             }
             let start = wire::num::Reader::new(body);
             let mut b = start;
             let sub = b.varint().expect("monitor: flow: a local item names its sub");
-            if kind == ITEM_ENDED {
+            if kind == item::ENDED {
                 self.readers.remove(&(server, sub));
                 self.counters.local_ends += 1;
                 continue;
@@ -3489,8 +3475,8 @@ mod tests {
         }
         let slot = ["p0", "p1", "p2", "p3", "p4", "p5"]
             .iter()
-            .map(|p| wire::slot::slot_of(p.as_bytes(), 4095))
-            .find(|s| *s < 2048)
+            .map(|p| wire::slot::slot_of(p.as_bytes(), wire::slot::SLOT_MASK))
+            .find(|s| wire::slot::slot_group(*s) == 0)
             .expect("a partition in group 0");
         let zero = wire::Version::new(0, 0).expect("version 0");
         let mut m = Vec::new();

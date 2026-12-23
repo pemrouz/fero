@@ -170,7 +170,7 @@ pub fn token(stream: u64, n: u64) -> String {
 pub fn part0() -> String {
     (b'a'..=b'z')
         .map(|c| String::from(char::from(c)))
-        .find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048)
+        .find(|p| wire::slot::part_group(p.as_bytes()) == 0)
         .unwrap_or_else(|| "a".into())
 }
 
@@ -462,7 +462,7 @@ impl Load {
             }
             let n = self.next;
             self.next += 1;
-            let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), 4095);
+            let slot = wire::slot::slot_of(self.part_of(n).as_bytes(), wire::slot::SLOT_MASK);
             let before = std::mem::replace(&mut self.last[usize::from(slot)], n);
             self.pending.insert(n, Pending { copy: 0, went: false, ask: None, slot, before });
             self.by_slot.insert((slot, n));

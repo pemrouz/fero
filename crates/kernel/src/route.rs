@@ -48,7 +48,7 @@ use wire::line::item;
 use wire::link::Role;
 use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
-use wire::slot::SLOT_MASK;
+use wire::slot::{slot_group, SLOTS, SLOT_MASK, SPLIT};
 use wire::value::TEXT;
 use wire::Reader;
 
@@ -58,7 +58,7 @@ use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
 use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{slot_group, Held, Node, NodeOut, Resource, LOCAL, SLOTS, SPLIT};
+use crate::node::{Held, Node, NodeOut, Resource, LOCAL};
 use crate::sessions::LAPSE_LINK;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
@@ -579,8 +579,8 @@ pub(crate) fn reason(value: &[u8]) -> &str {
     }
 }
 
-/// The layout of every resource in 1a: group 0 holds slots 0 to 2,047,
-/// group 1 slots 2,048 to 4,095 (server/DESIGN.md 2.4).
+/// The layout of every resource: group 0 holds slots 0 to 2,047, group 1
+/// slots 2,048 to 4,095 (server/DESIGN.md 2.4).
 pub(crate) const LAYOUT: [Run; 2] = [Run { first: 0, len: 2048, group: 0 }, Run { first: 2048, len: 2048, group: 1 }];
 
 // The layout splits the slots where Node's groups do.

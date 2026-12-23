@@ -17,7 +17,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::answer::Member;
 use wire::num::{ix, len64};
-use wire::slot::fnv1a64;
+use wire::slot::{fnv1a64, SLOTS, SPLIT};
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
@@ -366,19 +366,6 @@ impl NodeOut {
         self.items.clear();
         self.cuts.clear();
     }
-}
-
-/// Every server group's slot count: SHAPES 2's 4,096 (server/DESIGN.md
-/// 2.4).
-pub(crate) const SLOTS: u32 = 4096;
-
-/// Where a resource's two groups split its slots: group 0 holds the slots
-/// below, group 1 the rest (server/DESIGN.md 2.4).
-pub(crate) const SPLIT: u32 = 2048;
-
-/// The group of a resource's two that holds `slot`.
-pub(crate) fn slot_group(slot: u16) -> u16 {
-    u16::from(u32::from(slot) >= SPLIT)
 }
 
 /// Bit 31 of a link's number inside Node: a local link, the line's, whose
@@ -851,7 +838,7 @@ impl Node {
         }
         if let NodeIn::Log { read: LogRead::From { cut, .. }, .. } = &input {
             assert!(
-                cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| u32::from(c.0) < SLOTS),
+                cut.windows(2).all(|w| w[0].0 < w[1].0) && cut.iter().all(|c| c.0 < SLOTS),
                 "kernel: a log's cut whose slots do not rise below 4,096 is the caller's fault (server/DESIGN.md 2.11)"
             );
         }
@@ -1693,8 +1680,9 @@ const WAKES_ROOM: u64 = 64;
 /// A resource's group `group`, made: 4,096 slots, its half of them held,
 /// its key index keyed by the life's key `key` ([`Key::group`]).
 pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
-    let first = u32::from(group) * SPLIT;
-    let o = GroupOpts { resource: id, group, slots: SLOTS, held: (first, SPLIT), key: key.group(&id, group) };
+    let half = u32::from(SPLIT);
+    let held = (u32::from(group) * half, half);
+    let o = GroupOpts { resource: id, group, slots: u32::from(SLOTS), held, key: key.group(&id, group) };
     Held {
         g: Group::new(&o),
         term: None,

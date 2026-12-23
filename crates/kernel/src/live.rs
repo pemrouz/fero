@@ -28,10 +28,11 @@ use wire::flow::{put_end, BACKPRESSURE};
 use wire::frame::{self, CAP, END, HEAD, MESSAGE_HEAD, SUB};
 use wire::line::item;
 use wire::num::{ix, ix64, len64, put_u32, put_varint};
+use wire::slot::SLOTS;
 use wire::Version;
 
 use crate::link;
-use crate::node::{LogRead, Node, NodeOut, SLOTS};
+use crate::node::{LogRead, Node, NodeOut};
 use crate::view::TableItem;
 
 /// The most places a step's walks of pictures visit, and the most bytes of
@@ -163,7 +164,7 @@ impl Node {
         let r = &self.resources[&number];
         let held = [r.holds(0), r.holds(1)];
         for group in (0..2).filter(|&g| held[ix(u32::from(g))]) {
-            let opts = FlowOpts { resource: id, slots: SLOTS };
+            let opts = FlowOpts { resource: id, slots: u32::from(SLOTS) };
             self.flow.group(group_no(number, group), opts).expect("kernel: 4,096 slots are a power of two");
             self.load(number, group);
         }

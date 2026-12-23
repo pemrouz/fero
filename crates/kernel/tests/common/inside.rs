@@ -63,7 +63,7 @@ pub fn key_of(name: &str, g: u16) -> Key {
 
 /// The group of a resource a key's first step falls in.
 pub fn group_of(k: &str) -> u16 {
-    u16::from(wire::slot::slot_of(k.as_bytes(), 4095) >= 2048)
+    wire::slot::part_group(k.as_bytes())
 }
 
 /// A partition of group `g`.

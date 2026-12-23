@@ -43,7 +43,7 @@ use wire::frame::{flags_named, ASK};
 use wire::hand::Outcome;
 use wire::line::{health, item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_u16, put_u32, put_u64, put_varint, varint_len};
-use wire::slot::SLOT_MASK;
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{Event, Hand};
 use wire::version::put_position;
 use wire::{Reader, Version};
@@ -51,7 +51,7 @@ use wire::{Reader, Version};
 use crate::chunks::Chunks;
 use crate::effect::Span;
 use crate::input::Input;
-use crate::node::{made, resource_id, slot_group, HandTo, Node, NodeOut, Resource, LOCAL};
+use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL};
 use crate::route::{reason, said, LAYOUT};
 
 /// The one local link call 1 serves in slice 1, as call 3 does.

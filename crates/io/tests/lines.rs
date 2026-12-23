@@ -31,17 +31,10 @@ use common::Scratch;
 use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{put_steps, Step};
 use wire::hand::{put_hand_in, Head, Outcome};
+use wire::line::item;
+use wire::slot::{part_group, slot_group, SLOT_MASK};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
-
-/// SHAPES 10.3's item kinds the turn and the rows read: a call taken, a
-/// leader gained or lost, the rows that changed, the answer to an own ask,
-/// and more to take.
-const CALL: u8 = 2;
-const LEADS: u8 = 3;
-const NOTICES: u8 = 7;
-const ANSWER: u8 = 9;
-const MORE: u8 = 13;
 
 /// One hand-in entry that ends the call in a kind 2 item with an undefined
 /// value and no write.
@@ -51,7 +44,7 @@ fn end_call(item: &[u8], out: &mut Vec<u8>) {
     let (_verb, flags, len) = (r.u8().unwrap(), r.u8().unwrap(), r.u32().unwrap());
     let mut keys = wire::Keys::new();
     let a = wire::ask::ask(flags, r.take(u64::from(len)).unwrap(), &mut keys).unwrap();
-    let group = u16::from(a.rows.slot(4095).unwrap() >= 2048);
+    let group = slot_group(a.rows.slot(SLOT_MASK).unwrap());
     let (mut undefined, mut h) = (Vec::new(), Vec::new());
     put_value(&mut undefined, &Value::Undefined);
     let head = Head { resource: a.resource, group, link, ask: a.ask };
@@ -103,13 +96,13 @@ impl Turns {
             self.room = a.room.unwrap();
             let buf = self.room.filled(a.line).to_vec();
             let (of, mut hands) = (items(&buf), Vec::new());
-            for (_, call) in of.iter().filter(|i| i.0 == CALL) {
+            for (_, call) in of.iter().filter(|i| i.0 == item::CALL) {
                 self.calls += 1;
                 end_call(call, &mut hands);
             }
-            let more = of.last().is_some_and(|i| i.0 == MORE);
+            let more = of.last().is_some_and(|i| i.0 == item::MORE);
             // One item of notices with room for no more of its entries: the rest of them come next.
-            self.parts += usize::from(matches!(of[..], [(NOTICES, _), (MORE, _)]));
+            self.parts += usize::from(matches!(of[..], [(item::NOTICES, _), (item::MORE, _)]));
             let gave = !buf.is_empty();
             self.given.takes.push(buf);
             if let Some(orders) = self.orders.filter(|_| gave) {
@@ -190,7 +183,7 @@ fn life(dir: &Scratch, threads: Threads) -> Given {
     t.until(&s, leads);
     let _ = s.call(Call::Listen { resource: orders, on: true, fields: vec![0] });
     t.orders = Some(orders);
-    let half = |p: &str| wire::slot::slot_of(p.as_bytes(), 4095) >= 2048;
+    let half = |p: &str| part_group(p.as_bytes()) == 1;
     assert!(
         [true, false].iter().all(|h| ["p0", "p1", "p2", "p3"].iter().any(|p| half(p) == *h)),
         "rows of both groups"
@@ -383,8 +376,8 @@ fn a_closed_resources_answer_keeps_its_place() {
     let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
     let mut t = Turns::new(1 << 16);
     let (_, totals) = (open(&s, "orders"), open(&s, "totals"));
-    t.gives(&s, LEADS, 4);
-    let p = (0..).map(|i| format!("p{i}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
+    t.gives(&s, item::LEADERSHIP, 4);
+    let p = (0..).map(|i| format!("p{i}")).find(|p| part_group(p.as_bytes()) == 0).unwrap();
     let mut asks = Vec::new();
     own_ask(&mut asks, 1, "totals", &p);
     own_ask(&mut asks, 2, "orders", &p);
@@ -393,7 +386,7 @@ fn a_closed_resources_answer_keeps_its_place() {
     // Both answers wait on their threads by then, so one take gathers them.
     thread::sleep(Duration::from_millis(300));
     t.turn(&s);
-    let both = |buf: &Vec<u8>| items(buf).iter().filter(|i| i.0 == ANSWER).count() == 2;
+    let both = |buf: &Vec<u8>| items(buf).iter().filter(|i| i.0 == item::ANSWERS).count() == 2;
     assert!(t.given.takes.iter().any(both), "one take with both answers");
     assert!(s.stop(), "a clean stop");
     let (view, end) = replayed(&Trace::read(&RealDisk, dir.path()).unwrap()).unwrap();
@@ -417,7 +410,7 @@ fn a_dir_of_several_journal_segments_replays() {
         let s = Server::start(Opts { threads: Threads::Group, ..o }).unwrap();
         open(&s, "orders");
         let mut t = Turns::new(1 << 20);
-        t.gives(&s, LEADS, 2);
+        t.gives(&s, item::LEADERSHIP, 2);
         let o =
             load::Opts { window: 8, bytes: 8_192, spread: true, ..load::Opts::new("shop", &hosts, "orders", 0x31 + n) };
         let stop = Arc::new(AtomicBool::new(n == 1));

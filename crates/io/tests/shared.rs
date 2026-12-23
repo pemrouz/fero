@@ -27,6 +27,7 @@ use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
 use wire::code::CONFLICT;
+use wire::line::item;
 use wire::tape::Event;
 use wire::version::Version;
 
@@ -36,13 +37,6 @@ use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
 use common::server::{halted, open, ports, take, turn_all, Halts};
 use common::Scratch;
-
-/// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
-/// opened, a fresh point ended, more to take.
-const NOTICES: u8 = 7;
-const OPENED: u8 = 10;
-const FRESH: u8 = 12;
-const MORE: u8 = 13;
 
 #[test]
 fn every_row_of_a_thread_a_group_holds_on_two_shared_threads() {
@@ -107,7 +101,7 @@ fn taken(s: &Server, room: &mut Room, why: &str, what: impl Fn(&[(u8, Vec<u8>)])
         let _ = s.wait_wake(Duration::from_millis(5));
         loop {
             let mut items = take(s, room);
-            let more = items.last().is_some_and(|i| i.0 == MORE);
+            let more = items.last().is_some_and(|i| i.0 == item::MORE);
             all.append(&mut items);
             if !more {
                 break;
@@ -127,13 +121,13 @@ fn named_by(items: &[(u8, Vec<u8>)], kind: u8) -> BTreeSet<u64> {
 /// leader, which ends a point at once.
 fn opened(s: &Server, room: &mut Room, numbers: &[u64]) {
     let all: BTreeSet<u64> = numbers.iter().copied().collect();
-    let _ = taken(s, room, "each open told", |items| named_by(items, OPENED).is_superset(&all));
+    let _ = taken(s, room, "each open told", |items| named_by(items, item::OPENED).is_superset(&all));
     for &n in numbers {
         let end = Instant::now() + Duration::from_secs(20);
         loop {
             let point = s.call(Call::Fresh { resource: n }).line;
-            let items = taken(s, room, "a point ended", |items| named_by(items, FRESH).contains(&point));
-            let reached = |i: &(u8, Vec<u8>)| i.0 == FRESH && i.1.last() == Some(&0);
+            let items = taken(s, room, "a point ended", |items| named_by(items, item::FRESH).contains(&point));
+            let reached = |i: &(u8, Vec<u8>)| i.0 == item::FRESH && i.1.last() == Some(&0);
             if items.iter().any(|i| reached(i) && wire::Reader::new(&i.1).varint().unwrap() == point) {
                 break;
             }
@@ -365,8 +359,9 @@ fn listened(s: &Server, room: &mut Room, hosts: &[String], (name, number): (&str
     let mut ask = 0;
     let id = resource_id("shop", name);
     for g in [0u16, 1] {
-        let before =
-            |i: &(u8, Vec<u8>)| i.0 == NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0;
+        let before = |i: &(u8, Vec<u8>)| {
+            i.0 == item::NOTICES && i.1[..16] == id && i.1[16..18] == g.to_le_bytes() && i.1[18] & 4 != 0
+        };
         for n in 1..=3 {
             assert_eq!(
                 told(s, &mut c, room, &mut ask, |a| write(name, a, (90 + u64::from(g), n), (g, "l"), false)),
@@ -523,7 +518,7 @@ fn a_large_open_and_a_flood_beside_it_take_turns() {
     let asks = || s.views().iter().skip(1).map(|v| v.stats.asks.load(Ordering::Acquire)).min().unwrap();
     assert!(turn_all(&[&s], &mut room, 30_000, || asks() > 10_000), "the flood comes");
     let big = open(&s, "big");
-    let _ = taken(&s, &mut room, "`big` told open", |items| named_by(items, OPENED).contains(&big));
+    let _ = taken(&s, &mut room, "`big` told open", |items| named_by(items, item::OPENED).contains(&big));
     let most: Vec<u64> = s.views().iter().map(|v| v.stats.pieces.load(Ordering::Acquire)).collect();
     stop.store(true, Ordering::Release);
     assert!(turn_all(&[&s], &mut room, 30_000, || flood.iter().all(thread::JoinHandle::is_finished)), "it ends");

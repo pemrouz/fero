@@ -38,10 +38,8 @@ use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{ANSWER, ASK, END, PING, SUB};
 use wire::line::{item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
-use wire::slot::SLOT_MASK;
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::{Keys, Reader};
-
-use crate::node::slot_group;
 
 mod line;
 mod seats;
@@ -67,13 +65,13 @@ const GROUP: u64 = 18;
 #[must_use]
 pub fn rank(kind: u8) -> u8 {
     match kind {
-        3 => 0,
-        7 | 8 => 1,
-        9 => 2,
-        12 => 3,
-        1 | 11 => 4,
-        10 => 5,
-        2 => 6,
+        item::LEADERSHIP => 0,
+        item::NOTICES | item::AGAIN => 1,
+        item::ANSWERS => 2,
+        item::FRESH => 3,
+        item::BATCHES | item::ENDED => 4,
+        item::OPENED => 5,
+        item::CALL => 6,
         k => panic!("kernel: a gathered item of kind {k} is not in pick 16's order (SHAPES 10.3)"),
     }
 }

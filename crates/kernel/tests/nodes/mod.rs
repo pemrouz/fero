@@ -219,7 +219,7 @@ const PEER_0: [u8; 2] = [0, 255];
 fn part(g: u16) -> String {
     (b'a'..=b'z')
         .map(|c| String::from(char::from(c)))
-        .find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g)
+        .find(|p| wire::slot::part_group(p.as_bytes()) == g)
         .expect("a letter for each half")
 }
 

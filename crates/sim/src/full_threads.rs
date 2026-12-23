@@ -31,8 +31,10 @@ use kernel::hub::{Ask, Door, Got, Line, Part, Routed, Router, Seats};
 use kernel::{resource_id, HandTo, LineCall, NodeIn, Threads};
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{self, PING};
+use wire::line::call::TAKE;
 use wire::link::Role;
 use wire::parts::{self, Limits, Parts};
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{self, put_hand, put_rising, put_sessions, read_hand, sessions, Event, Group, Hand};
 use wire::Keys;
 
@@ -123,11 +125,6 @@ const IO: u32 = u32::MAX;
 
 /// The front thread's number.
 const FRONT: u32 = 0;
-
-/// Where a slot's group splits (server/DESIGN.md 2.4), and the mask a slot
-/// is read with.
-const SPLIT: u16 = 2048;
-const MASK: u16 = 4095;
 
 /// What reached a server's end of a link, in the link's order.
 #[derive(Debug)]
@@ -291,9 +288,6 @@ pub(crate) fn body_of(event: &[u8]) -> &[u8] {
     let len = r.varint().expect("full: an event has its length");
     r.take(len).expect("full: an event is whole")
 }
-
-/// Call 2's number, the take.
-const TAKE: u8 = 2;
 
 /// A server's threads as the line's hub asks them, inside one call.
 struct At<'w, 'o> {
@@ -998,13 +992,13 @@ fn seat(numbers: &BTreeMap<u64, [u8; 16]>, places: &BTreeMap<u64, [u32; 2]>, fla
     let Some(two) = numbers.iter().find(|n| *n.1 == id).and_then(|n| places.get(n.0)) else { return FRONT };
     let slot = match a.kind {
         AskKind::Hint => None,
-        AskKind::Call => a.rows.slot(MASK),
+        AskKind::Call => a.rows.slot(SLOT_MASK),
         _ => a.parts().map(|p| match &p.item {
-            Item::Write(w) => w.change.slot(MASK),
+            Item::Write(w) => w.change.slot(SLOT_MASK),
             Item::Mark(slot) => *slot,
         }),
     };
-    two[ix(u32::from(slot.is_some_and(|s| s >= SPLIT)))]
+    two[ix(u32::from(slot.map_or(0, slot_group)))]
 }
 
 /// The clock of the last `PING` among the messages a thread takes of a
@@ -1615,7 +1609,7 @@ mod tests {
     }
 
     fn of_group(p: &str) -> u16 {
-        u16::from(wire::slot::slot_of(p.as_bytes(), MASK) >= SPLIT)
+        wire::slot::part_group(p.as_bytes())
     }
 
     /// Row 9, the two phases and a thread made between them. An attempt of

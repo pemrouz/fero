@@ -6,14 +6,13 @@ use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
+use wire::line::item;
+use wire::slot::{slot_group, SLOT_MASK};
+
 use super::Server;
 use crate::clock;
 use crate::kthread::Call;
 use crate::room::Room;
-
-/// SHAPES 10.3's item kinds the stand-in reads: a call taken, and "more".
-const CALL: u8 = 2;
-const MORE: u8 = 13;
 
 impl Server {
     /// Whether a wake came since the last look: the wake count, read and
@@ -70,8 +69,8 @@ impl Server {
                 let end = at + 5 + usize::try_from(len).expect("io: an item's length");
                 t.items += 1;
                 t.kinds |= 1u32.checked_shl(u32::from(kind)).unwrap_or(0);
-                more = kind == MORE;
-                if kind == CALL {
+                more = kind == item::MORE;
+                if kind == item::CALL {
                     t.calls += 1;
                     hand_call(&buf[at + 5..end], &mut hands);
                 }
@@ -120,10 +119,9 @@ pub fn hand_call(item: &[u8], out: &mut Vec<u8>) {
     let mut undefined = Vec::new();
     wire::value::put_value(&mut undefined, &wire::value::Value::Undefined);
     let mut h = Vec::new();
-    match (a.rows.slot(4095), a.rows.clone().next()) {
+    match (a.rows.slot(SLOT_MASK), a.rows.clone().next()) {
         (Some(slot), Some(part)) => {
-            let group = u16::from(slot >= 2048);
-            let head = wire::hand::Head { resource: a.resource, group, link, ask: a.ask };
+            let head = wire::hand::Head { resource: a.resource, group: slot_group(slot), link, ask: a.ask };
             wire::hand::put_hand_in(&mut h, &head, wire::hand::Outcome::Ended(&undefined), 1);
             wire::hand::put_number(&mut h, 1);
             let mut v = Vec::new();

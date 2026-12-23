@@ -74,12 +74,9 @@ use wire::answer::{answer, DONE};
 use wire::ask::AskKind;
 use wire::code::MOVED;
 use wire::frame::{self, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
+use wire::line::HAND_IN_VERB;
 use wire::link::{hello, ping};
 use wire::{Keys, Refused};
-
-/// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, "In Node",
-/// item 5).
-const HAND_IN: u8 = 0;
 
 /// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
 /// it (server/DESIGN.md 2.10). The world numbers its links below it.
@@ -773,7 +770,7 @@ impl Monitor {
                     let flags = r.u8().expect("a hand-in Node took reads");
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
-                    if verb == HAND_IN {
+                    if verb == HAND_IN_VERB {
                         // A run's hand-in: each write is open until its
                         // kind 9 item.
                         let h = wire::hand::read(body, &mut self.keys).expect("a run's hand-in Node took reads");
@@ -1301,7 +1298,7 @@ mod tests {
             wire::ask::put_ask_write(&mut b, wire::change::Type::Update, &row, &[], None, Some(&v), none);
         }
         let len = u32::try_from(b.len()).expect("a small hand-in").to_le_bytes();
-        [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &b].concat()
+        [&0u32.to_le_bytes()[..], &[HAND_IN_VERB, 0], &len, &b].concat()
     }
 
     /// `node-asks` on a run's writes: each is open from its hand-in until
@@ -1370,7 +1367,7 @@ mod tests {
         let mut end = Vec::new();
         wire::hand::put_hand_in(&mut end, &wire::hand::Head::of_no_group(9, 5), wire::hand::Outcome::Ended(&[2]), 0);
         let len = u32::try_from(end.len()).expect("a small hand-in").to_le_bytes();
-        let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &end].concat()].concat();
+        let call1 = [own_call(3), [&0u32.to_le_bytes()[..], &[HAND_IN_VERB, 0], &len, &end].concat()].concat();
         step(&mut m, 0, &Seen::HandIn { bytes: &call1 }, Vec::new());
         assert_eq!(m.open_asks(0), [(LOCAL, 3)]);
         m.took_answer(0, (0, 3, 0), DONE);

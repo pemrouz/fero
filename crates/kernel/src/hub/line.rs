@@ -24,12 +24,12 @@ use wire::flow::put_end;
 use wire::frame::MESSAGE_HEAD;
 use wire::line::{call::TAKE, health};
 use wire::num::{ix, ix64, len64, put_varint};
-use wire::slot::SLOT_MASK;
+use wire::slot::{slot_group, SLOT_MASK};
 use wire::tape::{called, put_hand, put_sessions, Event, Hand, MOST_TARGET};
 use wire::Reader;
 
 use super::{join, one_group, split_read, take, Calls, Gathered, List, Routed, Router, FRONT};
-use crate::node::{resource_id, slot_group, LOCAL};
+use crate::node::{resource_id, LOCAL};
 
 /// What goes before an entry's message in call 1's buffer: its local link.
 const ENTRY_LINK: u32 = 4;

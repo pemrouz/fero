@@ -555,7 +555,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
     };
     let at = wire::ask::begin_ask(&mut ask, &head);
     // A partition of group 0: slot below 2,048.
-    let p = (b'a'..=b'z').find(|c| wire::slot::slot_of(&[*c], 4095) < 2048).unwrap();
+    let p = (b'a'..=b'z').find(|c| wire::slot::part_group(&[*c]) == 0).unwrap();
     let p = [p];
     let rows = [wire::change::Step::Text(core::str::from_utf8(&p).unwrap()), wire::change::Step::Text("r")];
     wire::ask::put_ask_write(
@@ -671,7 +671,7 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
     use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
     let mut t = T::new(1);
     let id = resource_id("shop", "orders");
-    let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap();
+    let part = (0u32..).map(|n| format!("p{n}")).find(|p| wire::slot::part_group(p.as_bytes()) == 0).unwrap();
     let mut msgs = Vec::new();
     for (ask, kind) in [(0u64, AskKind::Hint), (1, AskKind::Write)] {
         let write = kind == AskKind::Write;

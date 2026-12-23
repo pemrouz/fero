@@ -28,7 +28,7 @@
 //! it also uses a sub number again across `orders`' groups ([`Reuse`]).
 
 use crate::exec::{Chaos, Exec, Outcome, Outside};
-use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, Setting, ADDRESSES, ITEM_MORE, PROJECT};
+use crate::full::{ClientEvent, FullConfig, FullWorld, Refusal, Setting, ADDRESSES, PROJECT};
 use crate::num::{ix, len32};
 use crate::rng::{mix, Rng};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -40,7 +40,9 @@ use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PAT
 use wire::change::{put_steps, Step, Type};
 use wire::code::{CONFLICT, DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, end_message, ANSWER, DELTA, END, SNAP};
+use wire::line::item;
 use wire::link::{put_hello, Hello, Role};
+use wire::slot::{slot_group, slot_of, SLOT_MASK};
 use wire::tape::{put_event, Event, Fnv};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
@@ -350,7 +352,7 @@ impl Scripted {
         let w = &mut self.writes[k];
         w.out = None;
         w.codes.push(code);
-        let group = u16::from(w.slot >= 2048);
+        let group = slot_group(w.slot);
         match code {
             NO_LEADER => {
                 w.target = (w.target + 1) % self.servers;
@@ -465,7 +467,7 @@ impl Scripted {
     fn make(&mut self, cfg: &FullConfig, now: u32, steps: &mut Steps) {
         let resource = self.rng.below(u32::try_from(cfg.resources.len()).expect("a few resources"));
         let part = self.rng.below(6);
-        let slot = wire::slot::slot_of(PARTS[ix(part)].as_bytes(), 4095);
+        let slot = slot_of(PARTS[ix(part)].as_bytes(), SLOT_MASK);
         if self.writes.iter().any(|w| !w.done && w.resource == resource && w.slot == slot) {
             return;
         }
@@ -480,7 +482,7 @@ impl Scripted {
             None
         };
         let value = Value::Int(i32::try_from(self.rng.below(1000)).expect("small"));
-        let group = u16::from(slot >= 2048);
+        let group = slot_group(slot);
         let target = self.lead.get(&(resource, group)).copied().unwrap_or(self.index % self.servers);
         steps.writes += 1;
         self.attempts += 1;
@@ -840,8 +842,8 @@ impl Driver {
     fn local_readers(&mut self, exec: &mut Exec<FullWorld>, server: u32) {
         let id = kernel::resource_id(PROJECT, self.cfg.resources[0]);
         for group in 0..2u16 {
-            let mut slots = PARTS.iter().map(|p| wire::slot::slot_of(p.as_bytes(), 4095));
-            let Some(slot) = slots.find(|s| u16::from(*s >= 2048) == group) else { continue };
+            let mut slots = PARTS.iter().map(|p| slot_of(p.as_bytes(), SLOT_MASK));
+            let Some(slot) = slots.find(|s| slot_group(*s) == group) else { continue };
             let zero = Version::new(0, 0).expect("version 0 is a version");
             let mut m = Vec::new();
             let (sub, whole, log) = (u64::from(group) + 1, wire::flow::WHOLE, wire::flow::LOG);
@@ -919,7 +921,7 @@ fn more(items: &[u8]) -> bool {
         r.take(u64::from(len)).expect("a take's item is whole");
         last = Some(kind);
     }
-    last == Some(ITEM_MORE)
+    last == Some(item::MORE)
 }
 
 /// Runs one seed whole with the Rust driver: the chaos, then the heal (every

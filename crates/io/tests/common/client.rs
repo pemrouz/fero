@@ -51,7 +51,7 @@ pub fn hello() -> Vec<u8> {
 
 /// A partition of `orders` whose slot is in group `g`.
 pub fn part(g: u16) -> String {
-    (0..).map(|i| format!("p{i}")).find(|p| u16::from(wire::slot::slot_of(p.as_bytes(), 4095) >= 2048) == g).unwrap()
+    (0..).map(|i| format!("p{i}")).find(|p| wire::slot::part_group(p.as_bytes()) == g).unwrap()
 }
 
 /// The head of ask `ask`, write or call `number` of `stream`.
@@ -237,14 +237,14 @@ impl Client {
                             let group = match m.verb {
                                 frame::DELTA => {
                                     let mut d = wire::flow::delta(m.body, &mut Keys::new()).unwrap();
-                                    Some(d.touched.next().map_or(0, |(slot, _)| u16::from(slot >= 2048)))
+                                    Some(d.touched.next().map_or(0, |(slot, _)| wire::slot::slot_group(slot)))
                                 }
                                 // A picture's last part: its place's group.
                                 frame::SNAP => wire::flow::snap(m.flags, m.body, &mut Keys::new())
                                     .unwrap()
                                     .place
                                     .and_then(|mut p| p.next())
-                                    .map(|(slot, _)| u16::from(slot >= 2048)),
+                                    .map(|(slot, _)| wire::slot::slot_group(slot)),
                                 _ => None,
                             };
                             fl.lock().unwrap().push(Flowed { verb: m.verb, sub, group });

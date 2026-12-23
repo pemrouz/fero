@@ -32,6 +32,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use wire::line::call;
 use wire::tape::{called, kind_call, Event};
 use wire::value::Value;
 use wire::Reader;
@@ -50,9 +51,6 @@ use crate::Refused;
 
 /// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8).
 pub const TAKE_ROOM: usize = 1 << 20;
-
-/// Call 5's number (SHAPES 10.1), the drain, which the shell refuses.
-const DRAIN: u8 = 5;
 
 /// The process's take room while no server holds it (spec/SHELL.md 2.8,
 /// fix 2): made at the first start, then home here between servers, so
@@ -386,7 +384,7 @@ impl Shell {
     /// When the kernel thread has stopped (the process is stopping).
     pub fn step(&mut self, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u64, Refusal> {
         let number = match kind_call(kind) {
-            Some(DRAIN) => {
+            Some(call::DRAIN) => {
                 return Err(Refusal("a drain of the tape: the shell's tape goes to its writer thread".into()))
             }
             Some(n) => n,

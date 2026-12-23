@@ -717,7 +717,7 @@ impl Three {
 
 /// A partition of group 0.
 fn part0() -> String {
-    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048).unwrap()
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| wire::slot::part_group(p.as_bytes()) == 0).unwrap()
 }
 
 /// A client's write of 1 to `[part0, "r"]`, ask 1, number 1 of stream 5.

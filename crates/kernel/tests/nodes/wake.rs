@@ -459,10 +459,7 @@ fn row_key(p: &str, row: &str) -> Vec<u8> {
 
 /// The partitions of group 0's half, in letter order.
 fn parts_0() -> Vec<String> {
-    (b'a'..=b'z')
-        .map(|c| String::from(char::from(c)))
-        .filter(|p| wire::slot::slot_of(p.as_bytes(), 4095) < 2048)
-        .collect()
+    (b'a'..=b'z').map(|c| String::from(char::from(c))).filter(|p| wire::slot::part_group(p.as_bytes()) == 0).collect()
 }
 
 impl T {
