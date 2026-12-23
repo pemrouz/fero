@@ -457,23 +457,12 @@ impl<W: World> Exec<W> {
         if self.rng.chance(c.crash_per_1000) {
             let s = self.rng.below(n);
             let until = now + c.crash_min + self.rng.below(c.crash_span);
-            if self.alive[ix(s)] {
-                self.alive[ix(s)] = false;
-                self.down_until[ix(s)] = until;
-                self.trace.u8(T_CRASH);
-                self.trace.varint(u64::from(s));
-                self.trace.varint(u64::from(until));
-                self.world.crash(s);
-            }
+            let _ = self.crash_now(s, until);
         }
         if self.rng.chance(c.cut_per_1000) {
             let s = self.rng.below(n);
             let until = now + c.cut_min + self.rng.below(c.cut_span);
-            self.net.cut(s, until);
-            self.trace.u8(T_CUT);
-            self.trace.varint(u64::from(s));
-            self.trace.varint(u64::from(until));
-            self.world.cut(s, now, until, false);
+            self.cut_now(s, until);
         }
         self.at = At::Restarts { next: 0 };
     }
@@ -485,16 +474,9 @@ impl<W: World> Exec<W> {
     fn restarts(&mut self, from: u32) {
         let now = self.now;
         for s in from..self.world.servers() {
-            if !self.alive[ix(s)] && self.down_until[ix(s)] == now {
-                self.alive[ix(s)] = true;
-                self.trace.u8(T_RESTART);
-                self.trace.varint(u64::from(s));
-                self.act(|w, out| w.restart(s, out));
-                if self.outside {
-                    self.starts.push_back(s);
-                    self.at = At::Restarts { next: s + 1 };
-                    return;
-                }
+            if self.down_until[ix(s)] == now && self.restart_now(s) && self.outside {
+                self.at = At::Restarts { next: s + 1 };
+                return;
             }
         }
         let mut due = core::mem::take(&mut self.due);
@@ -584,8 +566,8 @@ impl<W: World> Exec<W> {
         self.at = At::Between;
     }
 
-    /// Crashes a server at once, until the tick `until`. The same effect and
-    /// trace as a crash the chaos draws. A tick already past, or the tick
+    /// Crashes a server at once, until the tick `until`, as the chaos does
+    /// with a crash it draws. A tick already past, or the tick
     /// that is running once its phase 3 has looked at the server, means it
     /// stays down until [`Exec::restart_now`]. A start not yet given for
     /// the server is taken back. Returns false if it was down.
@@ -605,9 +587,8 @@ impl<W: World> Exec<W> {
         true
     }
 
-    /// Cuts every link of a server at once, until the tick `until`. The same
-    /// effect and trace as a cut the chaos draws. A tick not after now ends a
-    /// cut.
+    /// Cuts every link of a server at once, until the tick `until`, as the
+    /// chaos does with a cut it draws. A tick not after now ends a cut.
     pub fn cut_now(&mut self, server: u32, until: u32) {
         assert!(server < self.world.servers(), "only a server is cut");
         self.net.cut(server, until);
@@ -629,10 +610,9 @@ impl<W: World> Exec<W> {
         self.world.cut(server, self.now, until, true);
     }
 
-    /// Restarts a server that is down, at once. The same effect and trace as
-    /// a restart at the end of a crash; in a world whose starts run outside,
-    /// the next [`Exec::step`] gives its start first. Returns false if it was
-    /// up.
+    /// Restarts a server that is down, at once, as phase 3 does at the end
+    /// of a crash. In a world whose starts run outside, the next
+    /// [`Exec::step`] gives its start first. Returns false if it was up.
     pub fn restart_now(&mut self, server: u32) -> bool {
         assert!(server < self.world.servers(), "only a server restarts");
         if self.alive[ix(server)] {
