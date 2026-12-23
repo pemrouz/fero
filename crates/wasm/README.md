@@ -9,7 +9,7 @@ The simulator ([sim](../sim/README.md)) built as a WASM module for Node: the byt
 | `src/lib.rs` | the leader-path world, one seed a call (`lead_*`), and a panic's message (`panic_ptr`, `panic_len`) |
 | `src/full.rs` | the full-stack world (`full_*`, and `rule_off`): begin a seed, step, make a line call, act as a client, heal, finish, read the tapes, the journal and the counts, set the dials |
 | `src/replay.rs` | a server's tapes replayed, and the fault seed's dial |
-| `src/calls.rs`, `src/sent.rs` | a replayed life's line view and its sent view |
+| `src/views.rs` | a replayed life's line view and its sent view |
 | `lead.mjs`, `full.mjs` | print the seed lines of each world through the module |
 | `compare.sh`, `full-compare.sh` | the two compares |
 

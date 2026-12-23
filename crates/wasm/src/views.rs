@@ -1,23 +1,27 @@
-//! The sent view's exports (spec/RECORDER.md 2.10): the sent view of one replayed
-//! life, for the viewer. Beside `calls.rs`'s line view, on `full.rs`'s buffers.
+//! The views' exports: what one replayed life gave its main thread (its line
+//! view, spec/RECORDER.md 2.8) and what each of its threads sent (its sent
+//! view, 2.10), for the replay of a method call and for the viewer. On
+//! `full.rs`'s buffers.
 //!
 //! - `full_replay_views(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, life, len) -> len` (spec/SHELL.md 2.15) replays the input buffer's
 //!   first `len` bytes, in `full_trace`'s layout with one life, life `life`'s
-//!   threads' tapes, then the server's journal, each thread once. 0 when every
-//!   thread replays the same, with the life's views in the output buffer: each
-//!   thread's sent view, a `u32` length and its bytes, in thread order, then its
-//!   line view (`sim::replay_hub::replay_views`); else the length of the text that
-//!   names the first difference there.
+//!   threads' tapes, then the server's journal, each thread once, with Node
+//!   made as `full_replay` makes it. 0 when every thread replays the same,
+//!   with the life's views in the output buffer: each thread's sent view, a
+//!   `u32` length and its bytes, in thread order, then its line view
+//!   (`sim::replay_hub::replay_views`); else the length of the text that
+//!   names the first difference there. A fault in Node traps;
+//!   `full_replay_at`'s words then say where.
 //! - `full_replay_sent(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, life, thread, len) -> len` replays the input buffer's first
 //!   `len` bytes, in `full_trace`'s layout with one life of one tape, the
-//!   one of life `life`'s kernel thread `thread`, then the server's journal, with Node made as `full_replay` makes it. 0 when the life
-//!   replays the same, its sent view in the output buffer
-//!   (`sim::replay::replay_sent`: for each input, each frame Node handed out
-//!   with its link, then each batch it proposed with its group); else the
-//!   length of the text that names the first difference there. A fault in
-//!   Node traps; `full_replay_at`'s words then say where.
+//!   one of life `life`'s kernel thread `thread`, then the server's journal,
+//!   with Node made as `full_replay` makes it: for a life of which another
+//!   thread does not replay the same. 0 when this one does, its sent view in
+//!   the output buffer (`sim::replay::replay_sent`: for each input, each
+//!   frame Node handed out with its link, then each batch it proposed with
+//!   its group); else, and at a fault, as `full_replay_views`.
 
 use crate::full::with_io;
 use crate::replay::{opts, split, AT};

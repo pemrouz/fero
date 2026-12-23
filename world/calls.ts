@@ -3,7 +3,7 @@
 // hand-in and own ask by own ask.
 //
 // For each server life it replays its tapes, one a kernel thread, through the WASM build's
-// `full_replay_lines`, which gives what each line call gave the main thread (a take's bytes, an
+// `full_replay_views`, which gives what each line call gave the main thread (a take's bytes, an
 // open's number), the line's hub run again over the front's records of the calls where the life
 // has more than one (spec/SHELL.md 2.15), and walks the life's steps as the main thread took
 // them: a turn's takes until one leaves nothing behind, then app code's calls, then at most one
@@ -282,9 +282,9 @@ const walked = (tapes: readonly Uint8Array[], threads: Threads): { kind: number,
  * on (a line view that is not the tape's, an entry of a call it never saw).
  */
 const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number, tapes: Uint8Array[], journal: Uint8Array, counts: { calls: number, entries: number, asks: number }, out?: CallOne[]): Promise<string | null> => {
-  const view = feed.sim.replayLines(run, server, life, layout({ tapes: [tapes], journal }))
-  if (typeof view === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${view}`)
-  const recs = readView(view)
+  const views = feed.sim.replayViews(run, server, life, tapes.length, layout({ tapes: [tapes], journal }))
+  if (typeof views === 'string') throw new Error(`server ${server} life ${life}: its tapes do not replay: ${views}`)
+  const recs = readView(views.lines)
   const evs = walked(tapes, run.threads)
   // The life's client's resend span: its writes' time left (pick: field 9 holds it).
   let span: number | null = null

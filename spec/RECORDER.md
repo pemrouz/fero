@@ -31,7 +31,7 @@ What sits beside it has its own page:
 | The tape's owner | the world (`crates/sim/src/full.rs`, `full_threads.rs`), or live each kernel thread and the tape writer (`crates/io/src/tape.rs`) |
 | The bulk bytes tapes point to | the world's journal (`crates/sim/src/full_journal.rs`), or `io`'s |
 | A trace read back and checked | `crates/sim/src/full_trace.rs`, `world/tape.ts` |
-| Replay | `crates/sim/src/replay.rs` and `replay_hub.rs`; through WASM `crates/wasm/src/replay.rs`, `calls.rs`, `sent.rs`; `world/replay.ts` |
+| Replay | `crates/sim/src/replay.rs` and `replay_hub.rs`; through WASM `crates/wasm/src/replay.rs`, `views.rs`; `world/replay.ts` |
 | Replay of one method call | `world/calls.ts` |
 | A real dir as a trace | `io::tape::Trace`, and `io`'s example `trace` |
 | The clock lint, and the check that a seed runs the same twice | `tools/clock-lint.mjs`, `world/again.ts` |

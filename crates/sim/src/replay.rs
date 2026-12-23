@@ -20,15 +20,14 @@
 //! the tape is the caller's, so after a native unwind or a WASM trap the
 //! caller names the input that faulted.
 //!
-//! Since R9 (spec/RECORDER.md 2.8) a replay of one life can also give its
-//! line view ([`replay_lines`]): for each line call, what Node gave the
-//! main thread, so the runner can run a method call's handler again on what
-//! the replayed kernel hands up.
-//!
-//! It can give its sent view instead (spec/RECORDER.md 2.10;
-//! [`replay_sent`]): for each input, the frames Node handed out and the
-//! batches it proposed, the effects a trace never stores, so the viewer can
-//! follow a write through its seal, its `ANSWER` and its `DELTA`s.
+//! A replay of one life can also give its views
+//! ([`crate::replay_hub::replay_views`]). Its line view (spec/RECORDER.md
+//! 2.8) is, for each line call, what Node gave the main thread, so the
+//! runner can run a method call's handler again on what the replayed kernel
+//! hands up. A thread's sent view (2.10; [`replay_sent`]) is, for each
+//! input, the frames Node handed out and the batches it proposed, the
+//! effects a trace never stores, so the viewer can follow a write through
+//! its seal, its `ANSWER` and its `DELTA`s.
 //!
 //! Each life's Node drives its own Raft (spec/SHELL.md 5.1), its first chain number its journal segment's; a life reads
 //! the journal as that life's view (the segments of its life and those
@@ -144,41 +143,6 @@ pub(crate) fn said(life: u32, thread: u32, what: &str) -> String {
     }
 }
 
-/// Replays one thread's tape of one life, as [`replay_server`] does, and
-/// puts its line view into `view` (of a server of several threads,
-/// [`crate::replay_hub::replay_line`] gives it): for each line call, in the tape's order,
-/// a `u8` the event's kind, a `u32` the input's number in the life (from 1,
-/// as a digest counts them), a `u64` what the call gave (`NodeOut::line`),
-/// and for a take or a read that many bytes of its buffer, what Node put
-/// there. Gives the inputs replayed when the life replays the same.
-///
-/// # Errors
-/// As [`replay_server`]'s, for this life.
-///
-/// # Panics
-/// Where Node panics: a fault. `at` then says where.
-pub fn replay_lines(
-    o: &Opts,
-    (life, thread): (u32, u32),
-    tape: &[u8],
-    journal: &[u8],
-    at: &mut At,
-    view: &mut Vec<u8>,
-) -> Result<u64, String> {
-    assert!(o.every > 0 && life > 0, "replay: every is 1 or more, and lives count from 1");
-    let rows = rows_of(&read_segments(journal)?, life).map_err(|e| format!("life {life}: {e}"))?;
-    view.clear();
-    replay_life(
-        o,
-        (life, thread),
-        tape,
-        (&rows.0, rows.1),
-        at,
-        Views { line: Some(Calls::View(view)), ..Views::default() },
-    )
-    .map_err(|e| said(life, thread, &e))
-}
-
 /// A sent view's record of a frame: `u8` 1, the input's `u32` number, the
 /// link `u32`, then the frame's `u32` length and its bytes.
 pub const SENT_FRAME: u8 = 1;
@@ -257,7 +221,7 @@ pub(crate) struct Views<'v> {
 
 /// A thread's side of the line's calls.
 pub(crate) enum Calls<'v> {
-    /// Of a server's one thread: R9's line view whole ([`replay_lines`]).
+    /// Of a server's one thread: the line view whole ([`crate::replay_hub::replay_views`]).
     View(&'v mut Vec<u8>),
     /// Of one thread of several: what its steps gave the line's hub
     /// ([`crate::replay_hub`]).
@@ -743,7 +707,7 @@ fn had(events: &[u8], past: impl Fn(u64) -> bool, every: u32) -> Had {
     said
 }
 
-/// One record of a line view (see [`replay_lines`]), for an input of kind
+/// One record of a line view (see [`crate::replay_hub::replay_views`]), for an input of kind
 /// `k`, number `n`, that gave `line`: nothing for an input not a line call.
 pub(crate) fn line_record(view: &mut Vec<u8>, k: u8, n: u64, line: u64, room: &[u8]) {
     if !matches!(
@@ -890,13 +854,13 @@ mod tests {
     extern crate std;
 
     use super::{
-        replay_lines, replay_sent, replay_server, At, Opts, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED,
-        SENT_FRAME,
+        replay_sent, replay_server, At, Opts, SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME,
     };
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld, Setting};
     use crate::full_client::{run_full_seed, Driver};
     use crate::num::ix64;
+    use crate::replay_hub::replay_views;
     use crate::rng::mix;
     use alloc::borrow::ToOwned;
     use alloc::string::{String, ToString};
@@ -1091,7 +1055,7 @@ mod tests {
                     let mut at: At = [0; 4];
                     let mut view = Vec::new();
                     let o = opts(cfg, seed, s, false);
-                    let n = replay_lines(&o, (life, 0), t, &journal, &mut at, &mut view)
+                    let n = replay_views(&o, life, &[t], &journal, &mut at, None, &mut view)
                         .unwrap_or_else(|w| panic!("seed {seed} server {s} life {life}: {w}"));
                     let (whole, _) = replay(&o, life, core::slice::from_ref(t), &journal);
                     assert_eq!(whole, Ok(Ok(n)), "seed {seed} server {s} life {life}: the same inputs");

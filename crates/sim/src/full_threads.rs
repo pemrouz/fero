@@ -1918,7 +1918,7 @@ mod tests {
         let dials = cfg.dials(setting);
         let o = crate::replay::Opts { servers: cfg.servers, seed, server: 0, every: 1, dials, plant: None, setting };
         let (mut at, mut view) = ([0; 4], Vec::new());
-        crate::replay_hub::replay_line(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, &mut view)?;
+        crate::replay_hub::replay_views(&o, 1, &w.trace(0)[0], w.journal(0).bytes(), &mut at, None, &mut view)?;
         let mut r = wire::num::Reader::new(&view);
         let mut seen: Vec<Given> = Vec::new();
         while !r.is_done() {

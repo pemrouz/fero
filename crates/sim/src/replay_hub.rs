@@ -317,11 +317,10 @@ impl Door for Replayed {
 
 /// The line's calls of a life of several threads run again over the front's
 /// record of them, `threads[t]` what thread `t`'s replay gave: the life's
-/// line view, laid out as [`crate::replay::replay_lines`] lays it, each
-/// input's number the one of the front's record, put after what `view`
+/// line view, laid out as [`replay_views`] lays it, put after what `view`
 /// holds. `most` is the most threads that hold groups, none under `group`.
-/// When it ends before the front's record does, or when parts are
-/// left over, because a tape of the life lost its end: why.
+/// When it ends before the front's record does, or when parts are left
+/// over, because a tape of the life lost its end: why.
 fn hub(project: &str, most: Option<u64>, threads: Vec<Parts>, view: &mut Vec<u8>) -> Result<Option<String>, String> {
     let cut = threads.iter().any(|t| t.end == End::Cut);
     if let Some(t) = threads.iter().position(|t| !cut && t.end == End::Ahead) {
@@ -418,11 +417,14 @@ fn most(setting: Setting) -> Option<u64> {
 
 /// Replays each thread's tape of life `life`, thread 0's first, as
 /// [`crate::replay::replay_server`] does, then the line's calls over them,
-/// and puts the life's line view into `view`, laid out as
-/// [`crate::replay::replay_lines`] lays it, each input's number the one of
-/// the front's record; and each thread's sent view, in order, into `sent`
-/// when given ([`crate::replay::replay_sent`]). Gives the inputs replayed
-/// when every thread replays the same.
+/// and puts the life's line view into `view`: for each line call, in the
+/// order of the tape that holds them, a `u8` the event's kind, a `u32` the
+/// input's number in the life (from 1, as a digest counts them; of several
+/// threads, the one of the front's record), a `u64` what the call gave
+/// (`NodeOut::line`), and for a take or a read that many bytes of its
+/// buffer, what Node put there. Puts each thread's sent view, in order,
+/// into `sent` when given ([`crate::replay::replay_sent`]). Gives the
+/// inputs replayed when every thread replays the same.
 ///
 /// # Errors
 /// As [`crate::replay::replay_server`]'s, for this life; and what the hub
@@ -461,29 +463,11 @@ pub fn replay_views(
     Ok(inputs)
 }
 
-/// [`replay_views`] with the line view alone.
-///
-/// # Errors
-/// As [`replay_views`]'s.
-///
-/// # Panics
-/// As [`replay_views`] does.
-pub fn replay_line(
-    o: &Opts,
-    life: u32,
-    threads: &[&[u8]],
-    journal: &[u8],
-    at: &mut At,
-    view: &mut Vec<u8>,
-) -> Result<u64, String> {
-    replay_views(o, life, threads, journal, at, None, view)
-}
-
 #[cfg(test)]
 mod tests {
     use kernel::hub::Ask;
 
-    use super::{hub, replay_line, replay_views, End, Parts};
+    use super::{hub, replay_views, End, Parts};
     use crate::exec::Exec;
     use crate::full::{FullConfig, FullWorld, Setting, PROJECT};
     use crate::full_client::{run_full_seed, Driver};
@@ -491,8 +475,8 @@ mod tests {
     use crate::full_trace::read_server;
     use crate::num::ix64;
     use crate::replay::{
-        read_segments, replay_life, replay_lines, replay_sent, replay_server, rows_of, Calls, Opts, Views,
-        SENT_APPENDED, SENT_APPLY, SENT_BATCH, SENT_COMMITTED, SENT_FRAME, SENT_HAND,
+        read_segments, replay_life, replay_sent, replay_server, rows_of, Calls, Opts, Views, SENT_APPENDED, SENT_APPLY,
+        SENT_BATCH, SENT_COMMITTED, SENT_FRAME, SENT_HAND,
     };
     use alloc::format;
     use alloc::string::String;
@@ -551,7 +535,7 @@ mod tests {
                             most = most.max(held.len());
                         }
                         let mut view = Vec::new();
-                        replay_line(&o, life, threads, journal, &mut at, &mut view)
+                        replay_views(&o, life, threads, journal, &mut at, None, &mut view)
                             .unwrap_or_else(|why| panic!("{name} seed {seed} server {s}: {why}"));
                         lines += usize::from(!view.is_empty());
                     }
@@ -713,12 +697,8 @@ mod tests {
                         let (mut sent, mut both, mut line, mut at) = (Vec::new(), Vec::new(), Vec::new(), [0; 4]);
                         let n = replay_views(&o, life, threads, journal, &mut at, Some(&mut sent), &mut both)
                             .unwrap_or_else(|why| panic!("seed {seed} server {s}: {why}"));
-                        assert_eq!(replay_line(&o, life, threads, journal, &mut at, &mut line), Ok(n));
+                        assert_eq!(replay_views(&o, life, threads, journal, &mut at, None, &mut line), Ok(n));
                         assert_eq!(both, line, "seed {seed} server {s} life {life}: the line view");
-                        if setting == Setting::One {
-                            replay_lines(&o, (life, 0), threads[0], journal, &mut at, &mut line).expect("the same");
-                            assert_eq!(both, line, "seed {seed} server {s} life {life}: thread 0's line view");
-                        }
                         assert_eq!(sent.len(), threads.len());
                         for (t, (tape, view)) in (0u32..).zip(threads.iter().zip(&sent)) {
                             let mut alone = Vec::new();
@@ -770,7 +750,7 @@ mod tests {
             let (lives, journal) = (w.trace(0), w.journal(0).bytes());
             let o = Opts { every, ..opts(cfg, Setting::Group, 1, 0) };
             let mut whole = Vec::new();
-            replay_line(&o, 1, &lives[0], journal, &mut [0; 4], &mut whole).expect("the same");
+            replay_views(&o, 1, &lives[0], journal, &mut [0; 4], None, &mut whole).expect("the same");
             // A group's thread, cut before its last gather, after an input
             // and the digest behind it.
             let t = lives[0][1];
@@ -787,7 +767,8 @@ mod tests {
             if every == 1 {
                 let why = said.expect_err("a part missing on whole tapes");
                 assert!(why.contains("call 2: thread 1's tape holds no part for"), "{why}");
-                let why = replay_line(&o, 1, &threads, journal, &mut [0; 4], &mut view).expect_err("the world's tapes");
+                let why = replay_views(&o, 1, &threads, journal, &mut [0; 4], None, &mut view)
+                    .expect_err("the world's tapes");
                 assert!(why.contains("holds no part for"), "{why}");
             } else {
                 let why = said.expect("a tape lost its end").expect("why it ends early");

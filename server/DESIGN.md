@@ -33,7 +33,7 @@ The same server code runs in two places. **In the test world** one Node process 
 |---|---|
 | `crates/kernel/src/` | `node.rs`, Node's step; `route.rs`, an ask's way; `relay.rs`, forwards; `link.rs`, links and frames; `line.rs`, the line's calls; `live.rs`, `flow`; `fresh.rs`, fresh points; `sessions.rs`, leases; `handoff.rs` and `hub.rs`, several threads; `consensus/`, Raft |
 | `crates/sim/src/` | `exec.rs`, the executive; `full*.rs`, the world, its disk, threads, stand-in clients and monitors; `replay*.rs`, replays |
-| `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `calls.rs`, `sent.rs` |
+| `crates/wasm/src/` | the world as WASM: `full.rs`, `replay.rs`, `views.rs` |
 | `server/` | `line.ts` and `calls.ts`, the line; `main.ts`, the turn; `items.ts`, a take's reader; `open.ts`, `fero()`; `run.ts` and `hand.ts`, method runs; `backing.ts`, the seam to `data`; `shell.ts`, the live main thread; `config.ts`; `index.ts`, the package's entry; `derive/` |
 | `world/` | test code, never shipped: the runner, the line over WASM, the client endpoints, the apps, the monitors |
 

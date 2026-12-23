@@ -188,7 +188,6 @@ interface Exports {
   full_log(len: number, group: number): number
   full_replay(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, first: number, lives: number, len: number): number
   full_replay_at(): number
-  full_replay_lines(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_replay_sent(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, thread: number, len: number): number
   full_replay_views(config: number, lo: number, hi: number, server: number, every: number, ringCap: number, threads: number, life: number, len: number): number
   full_rot(config: number, server: number): void
@@ -398,17 +397,6 @@ export class Sim {
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
   }
   /**
-   * R9's (spec/RECORDER.md 2.8): one life replayed, `bytes` that life's tapes then the server's
-   * journal in `full_trace`'s layout, and its line view, copied; or the text of the first
-   * difference. Of a run under `group` it runs the line's hub again over the front's records, each
-   * part the thread's own replay's. A fault in Node traps: read `replayAt` then.
-   */
-  replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
-    const n = this.x.full_replay_lines(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
-    const out = this.output()
-    return n !== 0 ? new TextDecoder().decode(out) : out.slice()
-  }
-  /**
    * R7's (spec/RECORDER.md 2.10): the tape of one kernel thread of a life replayed, `bytes` that
    * tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for
    * each input the frames Node handed out and the batches it proposed; or the text of the first
@@ -422,8 +410,9 @@ export class Sim {
   /**
    * One life replayed (spec/SHELL.md 2.15), each of its `count` kernel threads once, `bytes`
    * their tapes then the server's journal in `full_trace`'s layout: each thread's sent view, in
-   * thread order, and the life's line view, copied; or the text of the first difference. A fault in
-   * Node traps: read `replayAt` then.
+   * thread order, and the life's line view (spec/RECORDER.md 2.8), copied; or the text of the first
+   * difference. The line view of several threads is the line's hub run again over the front's
+   * records, each part the thread's own replay's. A fault in Node traps: read `replayAt` then.
    */
   replayViews(run: RunInfo, server: number, life: number, count: number, bytes: Uint8Array): { sent: Uint8Array[], lines: Uint8Array } | string {
     const n = this.x.full_replay_views(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
