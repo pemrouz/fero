@@ -274,7 +274,7 @@ grep -qF 'over. Not judged: before the recorder (H7).' "$fake/sheet.md" || { ech
 # above the code's in every run moves it, and a run with a block voids the reading.
 mkdir -p "$fake/dials"
 python3 -I "$ROOT/perf/dials/judge.py" plan ready > "$fake/plan"
-while read -r r v p; do
+while read -r r v p _; do
   case $v in code) t=65536 rate=2001$r ;; 16384) t=$v rate=2000$r ;; *) t=$v rate=3000$r ;; esac
   {
     echo "pin $p"

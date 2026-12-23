@@ -277,31 +277,39 @@ disk() {
   mark disk
 }
 
-# The dials' runs (5.5, "The dials: the picks"): perf/dials/judge.py's plan, each run a server pin
-# with its dial's value after the idle check, then the judge's readings and verdict a dial.
+# The dials' runs (5.5, "The dials"): perf/dials/judge.py's plan, each run a server pin, or P4's
+# plain case once on the addon, with its dial's value after the idle check; then the judge's
+# readings and verdict a dial. dials <folder> <mark> <dial>...
 dials() {
-  d=$OUT/dials
-  mkdir -p "$d"
-  say "the dials: io's binaries built first, untimed"
+  dd=$1 dm=$2
+  shift 2
+  mkdir -p "$dd"
+  data_pin
+  say "the dials: io's binaries and the addon's test build first, untimed"
   cargo build -q --release -p io --bins
-  for dial in threads ready; do
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  for dial in "$@"; do
     # shellcheck disable=SC2046
     set -- $(python3 -I "$ROOT/perf/dials/judge.py" plan "$dial")
-    while [ $# -ge 3 ]; do
-      round=$1 value=$2 pin=$3
-      shift 3
+    while [ $# -ge 4 ]; do
+      round=$1 value=$2 pin=$3 sw=$4
+      shift 4
       run=$dial-$value-$pin-$round
-      marked "dials.$run" && continue
-      if [ "$value" = code ]; then v=; else v="$dial=$value"; fi
-      rm -rf "$SP/pins-work"
-      timed "dials-$run" "$d/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$v" sh "$ROOT/perf/pins/run.sh" "$pin"
-      rm -rf "$SP/pins-work"
-      tail -n 1 "$d/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $d/$run.txt.part"
-      mv "$d/$run.txt.part" "$d/$run.txt"
-      mark "dials.$run"
+      marked "$dm.$run" && continue
+      [ "$sw" != - ] || sw=
+      rm -rf "$SP/pins-work" "$SP/addon-work"
+      if [ "$pin" = p4-real ]; then
+        timed "$dm-$run" "$dd/$run.txt" env ADDON_DIR="$SP/addon-work" ADDON_DIALS="$sw" ADDON_CASES=plain ADDON_RUNS=1 sh "$ROOT/perf/addon/run.sh" p4-real
+      else
+        timed "$dm-$run" "$dd/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$sw" sh "$ROOT/perf/pins/run.sh" "$pin"
+      fi
+      rm -rf "$SP/pins-work" "$SP/addon-work"
+      tail -n 1 "$dd/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $dd/$run.txt.part"
+      mv "$dd/$run.txt.part" "$dd/$run.txt"
+      mark "$dm.$run"
     done
-    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$d" > "$d/$dial.txt"
-    tail -n 1 "$d/$dial.txt" >&2
+    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$dd" > "$dd/$dial.txt"
+    tail -n 1 "$dd/$dial.txt" >&2
   done
 }
 
@@ -542,7 +550,7 @@ step() {
     rt1) pins rt1 1 ;;
     tls) pins tls ;;
     disk) disk ;;
-    dials) dials ;;
+    dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
     *) die "no step $1" ;;
   esac
