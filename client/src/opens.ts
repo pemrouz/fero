@@ -15,8 +15,7 @@ import { type Selections } from './select.ts'
 /** The system resource whose hint rides beside a client's first open. */
 export const SESSIONS = '#sessions'
 
-
-/** What happens to an open as its hints are answered. */
+/** What happens to an open as its hints are answered. Only `open.2`'s off form hears `reached`. */
 export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }
 
 /** One resource this client has opened: its seeds, its check's answer and its routes. */

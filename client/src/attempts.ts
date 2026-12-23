@@ -330,7 +330,7 @@ export class Attempts {
         for (const b of [a, ...(a.kind === 'call' ? [] : gapAgain(a, this.#open))]) this.#again(b, GAP_MS)
         return
       case RETRY: case NO_LEADER:
-        if (notNow(routes, group, ans.code, NO_LEADER, link.address)) {
+        if (notNow(routes, group, ans.code, link.address)) {
           a.clear = true
           // Its check named another leader: it goes there at once, as the copies already waiting do.
           const found = !onLine && group !== null && fresh.includes(group) && routes?.leader(group) !== null

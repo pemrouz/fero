@@ -4,6 +4,7 @@
 // (`route-smart.1`), else each member in turn. `no-leader` and a lost link turn to the next.
 import { rule } from './rule.ts'
 import { type CheckAnswer, NO_LEADER_HINT } from './codec/answer.ts'
+import { NO_LEADER } from './codec/code.ts'
 import { SLOTS } from './codec/slot.ts'
 
 /** One group as this client knows it: its members' addresses, its leader if known, its turn. */
@@ -89,9 +90,9 @@ export const NOT_NOW_MS = 50
  * never final; the attempt goes again after the retry-after, and `no-leader` sends it to the
  * member after `from`. Gives whether it goes again.
  */
-export const notNow = (routes: Routes | null, group: number | null, code: number, noLeader: number, from: string): boolean =>
+export const notNow = (routes: Routes | null, group: number | null, code: number, from: string): boolean =>
   // Off, the answer is final, with the inside code.
   rule('route-smart.2', () => {
-    if (code === noLeader && routes !== null && group !== null) routes.next(group, from)
+    if (code === NO_LEADER && routes !== null && group !== null) routes.next(group, from)
     return true
   }, false)
