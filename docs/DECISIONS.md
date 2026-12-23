@@ -885,3 +885,16 @@ REJECTED: for 1, the longest log (V5-26's words), which can lose an acknowledged
 Consequences:
 - Closes HEAL 7.3 items 13, 14, 21, 22 and 23, and the parts of items 2 and 9 above. The ledger texts of `recover.1`, `recover.3` and `clean-stop.2` change; no budget, bar or byte shape moves. Item 8's file is new in SHAPES 6, drawn before `io`'s founding.
 - Code: the kernel drops `by_answer` (5) and the one-group exception in healing's learners (2), and a founding of one group refuses `standbys` above 0 (2). The floor of 200 ms (3) holds where `small-project-timers.1` is built; the stuck thread's judge (6), the term written twice (7) and the kept seed (8) are built with Node and `io` after HT.
+
+## V5-76 — Errors name what is not built, and a rule record holds no empty fields (2026-12-23; the owner's answer on a decision card)
+
+Context: sixteen error texts told a developer which stage of our build would bring a thing, such as "slice 1a takes no data seed". And each of the ledger's 912 records carried three fields, `sites`, `tests` and `proof`, kept for a nightly run that was never built: all of them were empty, so the map said "proven: 0 of 875" while the tests that switch a rule off go red for more than a hundred rules.
+
+Decision:
+1. **An error says what fero does not do yet, never which stage brings it.** Names and codes stay as they were; only the sentences change. `tools/tidy.mjs` fails on a string of shipped code that names a stage.
+2. **`sites`, `tests` and `proof` leave the ledger**, with the tool that could fill `sites` (V5-61, question 2 of card 0019, allowed that field; it was never filled). Where a rule sits is read from its markers (`node tools/rule-scan.mjs --list`), and what turns red without it from the runs that switch rules off (spec/README.md, "One record"). V5-32's test for a rule held by a switch stays.
+
+REJECTED: filling the fields from the bites and the sweep, which would move hundreds of records at every edit of the code for what a command prints; keeping them empty.
+
+Consequences:
+- No rule's text, budget, bar or byte shape moves.

@@ -51,7 +51,6 @@ node tools/gate-selftest.mjs   # breaks a copy of the spec in each way the gate 
 The gate fails when:
 
 - a record is malformed, its text holds more than one sentence, an id repeats, or a retired id comes back;
-- a record claims a proof or a test (no nightly run fills them yet), or a code site that is not a list of `path:line`;
 - a record known by `model`, `seeds` or `measured` names no experiment or file, or a record at low 0 names no record it may fold into;
 - `budget.json` or `slices.json` is missing; the budget names no card, differs from the line its card holds, or has more than 10 % of headroom; a layer, a slice or the whole passes its budget;
 - `slices.json`, `SYSTEM.md`, this page or the open budget card states a count the ledger does not have;
@@ -76,4 +75,5 @@ The grid ends with "gate: FAILED" when the ledger's form is wrong.
 - `decision` is the rule's why in DECISIONS, or null for the base design's own. The order of the slices is not a why.
 - `slice` is the slice that turns the rule on. A rule the Raft port's code carries goes on in slice 1, with the port; a rule fero adds on top, or a Raft rule the port leaves to the host's code, goes on at first use.
 - `low` and `high` bound the count. **Low is 0 only when a named other record may already hold this rule**; the evidence then says "may fold into" and the id. **High is over 1 when the one sentence may hide more than one rule.**
-- `sites` and `tests` are filled by tools, never typed. *Since V5-61 (question 2 of card 0019):* `sites` may hold the record's marker sites, a list of `path:line` text that `node tools/rule-scan.mjs --fill` writes from the scan, sorted; the gate checks only that form, since a line moves at every edit, and `tests` stays empty until the nightly run exists. The map (`node tools/grid.mjs`) prints the scan's own counts, the sites found and the ids with a site, and never reads the field. `proof` is `none-yet(reason)` until a scan and a nightly run exist; then `switch` or `oracle`. A rule is a `switch` when its marker can turn it off alone and the nightly pass sees which tests go red; a field a message carries counts when the marker can blank it, and so does a guard where the marker adds its own off branch (V5-32). The nightly pass is short runs on a machine with several cores; a change runs the full tests of the rules it touches (V5-32).
+
+Where a rule sits in the code, and what turns red without it, is no field: the tools read both from the code. `node tools/rule-scan.mjs --list` prints each marker's file, line and id. A rule is held by a **switch** when its marker can turn it off alone and a test then goes red; a field a message carries counts when the marker can blank it, and so does a guard whose off branch the marker adds (V5-32). `tools/bite.mjs`, the kernel's plants and the test world's sweep, summed up in [tally.txt](../world/sweep/tally.txt), are the runs that turn rules off.
