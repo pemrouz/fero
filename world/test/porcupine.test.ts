@@ -1,5 +1,5 @@
-// Porcupine's check (world/porcupine.ts, world/porcupine/main.go; client DESIGN 2.18, C9a's pick
-// 5) on hand-made histories of one row: green as made, and red on each mistake it exists for.
+// Porcupine's check (world/porcupine.ts, world/porcupine/main.go; client DESIGN 5.2) on hand-made
+// histories of one row: green as made, and red on each mistake it exists for.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { versionText } from '../../client/src/codec/version.ts'

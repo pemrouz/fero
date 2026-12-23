@@ -1,8 +1,7 @@
 // Licensed under the Apache License, Version 2.0. See the LICENSE and NOTICE
 // files of this crate.
 
-//! Not Go's: an entry's data, shared (spec/SHELL.md 2.6, "Before H4c's
-//! switch", CP1's cuts).
+//! Not Go's: an entry's data, shared (spec/SHELL.md 2.6, CP1's cuts).
 //!
 //! Go's `Entry.Data` is a byte slice, and a copy of an entry shares the
 //! slice's array: no byte moves. The port's `Vec<u8>` copied every byte

@@ -757,7 +757,7 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
 fn row_store_9_switched_off_bites_on_an_entry_after_a_new_leaders_empty_one() {
     // The test above, run in a copy of this binary with `row-store.9` off,
     // must go red: the regression test of the apply letting the tail go at
-    // an empty entry (DESIGN 7.2, "T4 under its bar at stage B").
+    // an empty entry (DESIGN 7.2).
     if std::env::var_os(COPY).is_some() {
         return;
     }

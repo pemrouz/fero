@@ -1,6 +1,5 @@
 //! The judge's read of the log end for `shape-rule.2` and `shape-rule.3`
-//! (DESIGN 2.5, "How the judge reads the log end for `shape-rule.2`",
-//! decided at SR2b, 7.3 item 18, option B, and its correction).
+//! (DESIGN 2.5).
 //!
 //! `shape-rule.2` reads the kind of each parent on a write's path at the
 //! log end (V5-59), and `shape-rule.3` whether a step is a name below
@@ -28,14 +27,14 @@
 //! row sits in, found by a cursor that passes each batch once.
 //!
 //! **Rows that leave.** Rows applied leave the index one at a time, at
-//! the first read after the apply (DESIGN 2.5, "The walk's work under
-//! apply lag", since SR2b's review): a key whose newest row left goes from
-//! the table, with its kept fold; a key the apply moved from the overlay
-//! to a place is keyed by the place from then on, its rows' codes with it,
-//! at the first of its rows that leaves while others stay; a read stops
-//! at the first row that left, since the applied value holds it. The index
-//! is made again only after rows left from the back or all at once
-//! ([`Tail::cuts`]: a loss, a gain, a drop, a cut).
+//! the first read after the apply (DESIGN 2.5, since SR2b's review): a key
+//! whose newest row left goes from the table, with its kept fold; a key
+//! the apply moved from the overlay to a place is keyed by the place from
+//! then on, its rows' codes with it, at the first of its rows that leaves
+//! while others stay; a read stops at the first row that left, since the
+//! applied value holds it. The index is made again only after rows left
+//! from the back or all at once ([`Tail::cuts`]: a loss, a gain, a drop, a
+//! cut).
 //!
 //! **How they are folded.** From the key's last whole-row record, else
 //! from the applied value, each later field change by `wire`'s edits in
@@ -156,10 +155,9 @@ pub(crate) struct Ends {
     /// The room a run of field sets is folded in, in one pass (CP1): it
     /// grows to the longest run and keeps its room.
     each: EachRoom,
-    /// The bound's counted test (DESIGN 2.5, "The walk's work under apply
-    /// lag"): rows indexed and batches the cursor passed; rows let go and
-    /// rows whose key moved from the overlay to a place; field changes
-    /// folded.
+    /// The bound's counted test (DESIGN 2.5): rows indexed and batches the
+    /// cursor passed; rows let go and rows whose key moved from the
+    /// overlay to a place; field changes folded.
     #[cfg(feature = "tally")]
     pub(crate) indexed: u64,
     #[cfg(feature = "tally")]

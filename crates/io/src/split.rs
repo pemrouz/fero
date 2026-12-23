@@ -1,6 +1,6 @@
-//! The hop's split (spec/SHELL.md 2.8, "The hop's cuts, before H8", the
-//! split's frame): where a line call's time goes, for `bare`'s
-//! `FERO_BARE_SPLIT=1`. A test's switch, off in the product.
+//! The hop's split (spec/SHELL.md 2.8, the split's frame): where a line
+//! call's time goes, for `bare`'s `FERO_BARE_SPLIT=1`. A test's switch,
+//! off in the product.
 //!
 //! Each call is marked at four moments on `clock.rs`'s steady clock: t0,
 //! the main thread posts it; t1, the kernel thread takes it; t2, its step

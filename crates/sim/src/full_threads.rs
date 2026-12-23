@@ -1,8 +1,7 @@
 //! A server of the full-stack world with a kernel thread a group
-//! (spec/SHELL.md 2.15, as built at HT3): what runs beside the Nodes of
-//! such a server, and what crosses between them. Under [`Setting::One`] a
-//! server is thread 0 alone, and nothing here moves a draw, a trace byte or
-//! a tape byte of it.
+//! (spec/SHELL.md 2.15): what runs beside the Nodes of such a server, and
+//! what crosses between them. Under [`Setting::One`] a server is thread 0
+//! alone, and nothing here moves a draw, a trace byte or a tape byte of it.
 //!
 //! - **Where a group runs** is asked in one place, [`Setting::lay`], at the
 //!   resource's first open in a life ([`FullWorld::place`]); everywhere else
@@ -37,8 +36,8 @@ use wire::parts::{self, Limits, Parts};
 use wire::tape::{self, put_hand, put_rising, put_sessions, read_hand, sessions, Event, Group, Hand};
 use wire::Keys;
 
-/// How a server lays its groups on kernel threads (spec/SHELL.md 2.15 item
-/// 1), a seed's.
+/// How a server lays its groups on kernel threads (spec/SHELL.md 2.15), a
+/// seed's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Setting {
     /// Every group on one kernel thread.
@@ -47,7 +46,7 @@ pub enum Setting {
     /// A kernel thread a group, and the front's, which holds none.
     Group,
     /// This many kernel threads at most, 2 at least, that groups of every
-    /// resource share, and the front's (spec/SHARED.md).
+    /// resource share, and the front's (spec/SHELL.md 2.15).
     Shared(u32),
 }
 
@@ -580,9 +579,10 @@ impl FullWorld {
     /// The main thread is woken when a thread is in the woken set and it has
     /// taken since its last wake.
     ///
-    /// The hook is `io`'s, and so is its half of `main-wake.1` (spec/SHELL.md
-    /// 2.15 item 7); this stand-in reads the rule's switch as `io`'s site
-    /// does, with no marker of its own. Off, a wake at every thread's wake.
+    /// The hook is `io`'s, and so is its half of `main-wake.1`
+    /// (spec/SHELL.md 2.15); this stand-in reads the rule's switch as `io`'s
+    /// site does, with no marker of its own. Off, a wake at every thread's
+    /// wake.
     fn wake_main(&mut self, server: u32, now: u32) {
         let s = &mut self.servers[ix(server)];
         let taken = s.hub.taken || !rule::on(rule::hash("main-wake.1"));
@@ -650,13 +650,12 @@ impl FullWorld {
         }
     }
 
-    /// A frame routed as a link thread routes it (pick 6): one that does not
-    /// read goes whole to the front, whose Node closes the link; one with a
-    /// call number that does not rise closes the link for every thread, none
-    /// of it handed on (`links.3`, whose switch this stand-in for a link
-    /// thread reads as `io`'s site does, with no marker of its own); and one
-    /// with a `SUB` that reuses a number live at another thread waits for
-    /// form 9.
+    /// A frame routed as a link thread routes it: one that does not read
+    /// goes whole to the front, whose Node closes the link; one with a call
+    /// number that does not rise closes the link for every thread, none of
+    /// it handed on (`links.3`, whose switch this stand-in for a link thread
+    /// reads as `io`'s site does, with no marker of its own); and one with a
+    /// `SUB` that reuses a number live at another thread waits for form 9.
     fn route(&mut self, server: u32, link: u32, bytes: Vec<u8>, out: &mut Out<'_, Msg>) {
         let member = self.is_member(server, link);
         let s = &mut self.servers[ix(server)];
@@ -909,7 +908,7 @@ impl FullWorld {
             HandTo::Others { resource, .. } => {
                 // The threads of the resource's own groups need no word of
                 // it, unless they hold groups of others too: then only the
-                // sender (spec/SHARED.md pick 8).
+                // sender (spec/SHELL.md 2.15).
                 let two = if let Setting::Shared(_) = self.setting { [thread; 2] } else { holds(&resource) };
                 let others: BTreeSet<u32> =
                     (0u32..).zip(&s.threads).map(|(t, _)| t).filter(|t| !two.contains(t)).collect();
@@ -934,11 +933,11 @@ impl FullWorld {
         }
     }
 
-    /// A hand-off goes its way (pick 4): it lands after a delay drawn, none
-    /// in half the draws, one tick in a quarter, two or three in an eighth
-    /// each; never before the one ahead of it in its channel, nor, when
-    /// `io` makes it because of what thread `after` handed the same
-    /// receiver, before that.
+    /// A hand-off goes its way: it lands after a delay drawn, none in half
+    /// the draws, one tick in a quarter, two or three in an eighth each;
+    /// never before the one ahead of it in its channel, nor, when `io` makes
+    /// it because of what thread `after` handed the same receiver, before
+    /// that.
     fn carry(
         &mut self,
         server: u32,
@@ -1045,12 +1044,12 @@ fn seal_alone(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
     f
 }
 
-/// The rows of spec/SHELL.md 2.15 item 7 the seeds reach only by chance, on
-/// a small calm world driven by hand (as built at HT3, pick 12): row 4, an
-/// ask for a resource not open; 5, a call number used again; 6, two
-/// threads' forwards on one link; 8, the other group's leader and a stale
-/// form 1; 9, a lapse between its phases, a thread made then and a close;
-/// 11, a fresh point's two halves; 12, a take across threads; 17, the wake.
+/// The rows of spec/SHELL.md 2.15 the seeds reach only by chance, on a small
+/// calm world driven by hand: row 4, an ask for a resource not open; 5, a
+/// call number used again; 6, two threads' forwards on one link; 8, the
+/// other group's leader and a stale form 1; 9, a lapse between its phases, a
+/// thread made then and a close; 11, a fresh point's two halves; 12, a take
+/// across threads; 17, the wake.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1860,10 +1859,10 @@ mod tests {
 
     /// The line view of a life of several threads gives what each line call
     /// gave its main thread, as the world's line gave it (spec/SHELL.md
-    /// 2.15, "As built at HT6: the picks", 3): a resource's notices told in
-    /// parts, reads that both threads answer, and the end of a root call
-    /// whose link the front itself closed. Red with a gather's cuts, a
-    /// read's bytes or the front's own closes left out of a replay.
+    /// 2.15): a resource's notices told in parts, reads that both threads
+    /// answer, and the end of a root call whose link the front itself
+    /// closed. Red with a gather's cuts, a read's bytes or the front's own
+    /// closes left out of a replay.
     #[test]
     fn a_line_view_gives_what_the_main_thread_was_given() {
         let (mut s, _) = two_threads_full();
@@ -1986,7 +1985,8 @@ mod tests {
             assert!(s.until(1_800, |s| s.w().servers[0].hub.lapsed.contains(&session)), "{setting:?}: it lapses");
             s.open(0, "orders");
             assert_eq!(form_4(&s, "orders"), vec![(vec![session], vec![]); told], "{setting:?}: after it");
-            // A name whose place hangs on what the closes freed (spec/SHARED.md pick 4), and a read of every thread's health.
+            // A name whose place hangs on what the closes freed
+            // (spec/SHELL.md 2.15), and a read of every thread's health.
             let resource = s.number(0, "other").expect("open");
             let _ = s.line(0, &Event::Close { resource });
             s.open(0, "later");
@@ -2111,8 +2111,8 @@ mod tests {
     /// two groups, each in a frame of its own, read by the link before the
     /// first one's thread steps it. The old thread drops the old sub all the
     /// same, since form 9 goes behind the link's frames (spec/SHELL.md 2.15,
-    /// as built at HT3, after its review, 2). Red with form 9 on the returns,
-    /// which are read first: it finds no sub, and both live on.
+    /// after its review, 2). Red with form 9 on the returns, which are read
+    /// first: it finds no sub, and both live on.
     #[test]
     fn row_18_a_sub_number_used_twice_back_to_back_leaves_one() {
         for seed in 1..20 {

@@ -1,7 +1,6 @@
 //! The rows of a kernel thread a group on real queues and sockets
-//! (spec/SHELL.md 2.15 item 7; as built at HT4, pick 17): servers in this
-//! process under `group`, clients on loopback sockets, each row's
-//! number the item's.
+//! (spec/SHELL.md 2.15): servers in this process under `group`, clients on
+//! loopback sockets, each row's number the item's.
 //!
 //! - (3) `asks_for_both_groups_in_one_frame_are_judged_once_a_group`: one
 //!   frame, a write in each group; each is answered once, `done`, and each
@@ -20,23 +19,22 @@
 //! - (7) `a_thread_made_after_its_links_are_up_holds_them`: three servers
 //!   link up first, then open: each group's new thread holds the links
 //!   handed over, and both groups elect and answer writes; each group's
-//!   thread steps a Tick before anything else (HT4's review fixes, pick
-//!   2).
+//!   thread steps a Tick before anything else (HT4's review fixes).
 //! - `calls_forwarded_from_two_threads_keep_their_member_link` (HT4's
-//!   review fixes, pick 1): both groups led by server 0; a client of
-//!   server 1 calls each group in turn, and server 1's two threads
-//!   forward the calls, each with its own count, on the one member link.
-//!   No link closes `bad-shape` and every call is answered: the link
-//!   thread keeps a member link's call numbers a peer thread.
+//!   review fixes): both groups led by server 0; a client of server 1
+//!   calls each group in turn, and server 1's two threads forward the
+//!   calls, each with its own count, on the one member link. No link
+//!   closes `bad-shape` and every call is answered: the link thread keeps
+//!   a member link's call numbers a peer thread.
 //! - `an_ask_read_after_a_reopen_is_stepped_after_its_open` (HT4's
-//!   review fixes, pick 3): `orders` closed; group 0's thread held, by
-//!   the test's gap, between a line read and its inbox take; the reopen's
-//!   call 8 returns and a write of group 0 is sent; once the thread goes
-//!   on, the write is not told `wrong-cluster`: the thread takes its line
-//!   queue, the reopen's form 10 in it, before it steps the ask it took.
-//! - `an_open_of_a_name_open_gives_its_number` (HT4's review fixes, pick
-//!   6): call 8 on `orders`, open already, answers its number, makes no
-//!   thread, and both groups answer writes after it.
+//!   review fixes): `orders` closed; group 0's thread held, by the test's
+//!   gap, between a line read and its inbox take; the reopen's call 8
+//!   returns and a write of group 0 is sent; once the thread goes on, the
+//!   write is not told `wrong-cluster`: the thread takes its line queue,
+//!   the reopen's form 10 in it, before it steps the ask it took.
+//! - `an_open_of_a_name_open_gives_its_number` (HT4's review fixes): call
+//!   8 on `orders`, open already, answers its number, makes no thread, and
+//!   both groups answer writes after it.
 //! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
 //!   threads joined into one frame on the client link, each frame read
 //!   strictly, its header's version checked (`cluster-version.1`'s `io`
@@ -51,13 +49,12 @@
 //! - (18) `a_sub_number_used_again_across_groups_drops_the_old_sub`: sub
 //!   5 on group 0, then sub 5 again on group 1, on one link: the old sub
 //!   ends with no `END`, and no delta of group 0 follows the new sub's
-//!   first picture (pick 9: form 9 to the old thread first).
+//!   first picture (form 9 to the old thread first).
 //! - (20) `every_line_call_is_on_the_front_s_tape_in_order`: each call the
 //!   main thread made is a kind 24 record on the front's tape, in order
 //!   (`input-recorder.6`'s `io` site).
 //!
-//! Three rows for plants HT4's review saw stay green (HT4's review fixes,
-//! pick 7):
+//! Three rows for plants HT4's review saw stay green (HT4's review fixes):
 //!
 //! - `call_8_returns_once_every_link_thread_holds_the_table`: `orders`
 //!   closed; the link threads held by the test's switch (`Links::hold`)
@@ -85,8 +82,7 @@
 //!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
 //!   each link down the front's does, the threads made late too.
 //!
-//! The rows of HT4's second fix round (spec/SHELL.md 2.15, "HT4's second
-//! fix round: the picks"):
+//! The rows of HT4's second fix round (spec/SHELL.md 2.15):
 //!
 //! - `a_stop_with_a_client_leaving_ends_every_thread_as_a_stop` (item 1):
 //!   group 0's thread held through the stop by the test's gap at 3, an
@@ -100,12 +96,12 @@
 //!   picks", 3): a kernel thread that takes one input a pass, held while a
 //!   client's ten frames of an ask each group come, then a stop: each
 //!   thread's tape holds its part of every frame.
-//! - `a_clean_stop_hands_out_what_a_link_holds` (picks 1 and 3): the same
-//!   with forty frames and inboxes of two items, so that most parts wait
-//!   on the link thread when the stop comes.
-//! - `a_clean_stop_hands_out_a_frame_that_waits_at_a_sub` (pick 1): a stop
-//!   while a frame's last write waits behind a `SUB` whose number is live
-//!   at the held thread: the write is on its thread's tape.
+//! - `a_clean_stop_hands_out_what_a_link_holds`: the same with forty
+//!   frames and inboxes of two items, so that most parts wait on the link
+//!   thread when the stop comes.
+//! - `a_clean_stop_hands_out_a_frame_that_waits_at_a_sub`: a stop while a
+//!   frame's last write waits behind a `SUB` whose number is live at the
+//!   held thread: the write is on its thread's tape.
 //! - `a_link_that_ends_hands_out_a_frame_that_waits_at_a_sub` (pick 7
 //!   (a)): the client leaves while such a frame waits; the frame's last
 //!   write is on its thread's tape all the same.
@@ -249,7 +245,7 @@ pub fn red_rows(threads: Threads, only: Option<&str>) -> Vec<String> {
 }
 
 /// The resources a row opens after its own when groups share the threads
-/// (spec/SHARED.md, R1), so each thread holds groups of several.
+/// (spec/SHELL.md 2.15), so each thread holds groups of several.
 pub fn beside() -> &'static [&'static str] {
     match SETTING.get() {
         Threads::Shared(_) => &["stock", "users"],
@@ -1198,7 +1194,7 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
     check!(s.stop(), "a clean stop");
     // The old sub ends with no `END`, and nothing of group 0 comes for
     // sub 5 once the new sub's first picture has: its thread dropped it
-    // before the rest of the frame went on (pick 9).
+    // before the rest of the frame went on.
     let f: Vec<Flowed> = c.flows().into_iter().filter(|x| x.sub == 5).collect();
     check!(!f.iter().any(|x| x.verb == frame::END), "an END for the dropped sub: {f:?}");
     let first = f.iter().position(|x| x.verb == frame::SNAP && x.group == Some(1)).unwrap_or(0);
@@ -1212,9 +1208,8 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
 /// test's gap, `END` of 5 and sub 5 on group 1 in one frame: the new sub
 /// waits for the old thread's form 9, so no picture of it comes while that
 /// thread is held, and nothing of group 0 comes for sub 5 once it has
-/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
-/// Red on HT4's router, which forgot the sub at its `END`: the new picture
-/// came at once.
+/// (spec/SHELL.md 2.15). Red on HT4's router, which forgot the sub at its
+/// `END`: the new picture came at once.
 fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();

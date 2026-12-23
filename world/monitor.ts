@@ -101,12 +101,12 @@ const finish = (v: SeedView): void => {
 }
 
 /**
- * `taken` (client DESIGN 2.21 pick 4; `client-sessions.1`): a write's answer is its latest copy's.
- * For each write the history holds an answer of with a stream, whose code some copy of the write
- * was handed (one the server gave, not one the client made: `destroyed`, or an end with no answer),
- * one copy that was then the write's latest was handed that code at the history's answer's tick.
- * A write told `done` may wait for its selection after its answer (`subscribe.25`), so for `done`
- * the tick is a bound, not an equal.
+ * `taken` (client DESIGN 5.1; `client-sessions.1`): a write's answer is its latest copy's. For each
+ * write the history holds an answer of with a stream, whose code some copy of the write was handed
+ * (one the server gave, not one the client made: `destroyed`, or an end with no answer), one copy
+ * that was then the write's latest was handed that code at the history's answer's tick. A write
+ * told `done` may wait for its selection after its answer (`subscribe.25`), so for `done` the tick
+ * is a bound, not an equal.
  */
 const taken = (v: SeedView): void => {
   // Each watch's writes by resource name, row, stream and number.
@@ -279,22 +279,21 @@ const cl7 = (v: SeedView): Trips => {
 }
 
 /**
- * M-move (client DESIGN 2.21 pick 6; `subscribe.18`, `.20`), on one client's frames: a selection's
- * `SUB` after its subscription was sent away goes on with what it held. A selection is a
- * resource's group, selector, mode and key; one-time reads are left out, since their cursor is the
- * floor. (`.20`) After a subscription of it that had a picture or a run, or carried a cursor, ended
- * by `END retry`, `backpressure` or `moved`, or by its link's loss, the selection's next `SUB`
- * carries a cursor: its places stay.
- * (`.18`) After one ended by `END retry` or `backpressure` on a server, or by its link's loss (2.14
- * pick 9; C9c's pick 6 as amended), its next `SUB` goes to another, unless every
- * member of the group may be among the servers the client left for it, a record the client clears
- * once it holds them all. The watch keeps a bound above that record: the server of each
- * subscription of the selection that ended, and of each link the client lost while the selection
- * had no subscription out, which its next one may have waited on. While the bound holds fewer than
- * the group's members, the client cannot have cleared its record, so a `SUB` back to the server
- * it just left is red; once the bound holds them all, the selection is not held to it again.
- * A SUB after the app ended its last link on the selection starts a new one, held to nothing
- * before it; the end is placed among the SUBs by how many the client had sent, not by its tick.
+ * M-move (client DESIGN 5.1; `subscribe.18`, `.20`), on one client's frames: a selection's `SUB`
+ * after its subscription was sent away goes on with what it held. A selection is a resource's
+ * group, selector, mode and key; one-time reads are left out, since their cursor is the floor.
+ * (`.20`) After a subscription of it that had a picture or a run, or carried a cursor, ended by
+ * `END retry`, `backpressure` or `moved`, or by its link's loss, the selection's next `SUB` carries
+ * a cursor: its places stay. (`.18`) After one ended by `END retry` or `backpressure` on a server,
+ * or by its link's loss (2.14 pick 9), its next `SUB` goes to another, unless every member of the
+ * group may be among the servers the client left for it, a record the client clears once it holds
+ * them all. The watch keeps a bound above that record: the server of each subscription of the
+ * selection that ended, and of each link the client lost while the selection had no subscription
+ * out, which its next one may have waited on. While the bound holds fewer than the group's members,
+ * the client cannot have cleared its record, so a `SUB` back to the server it just left is red;
+ * once the bound holds them all, the selection is not held to it again. A SUB after the app ended
+ * its last link on the selection starts a new one, held to nothing before it; the end is placed
+ * among the SUBs by how many the client had sent, not by its tick.
  */
 const move = (w: Watch): void => {
   const keyOf = (s: Subscription): string => `${[...s.resource].join('.')}/${s.group}/${s.selector}/${s.mode}/${s.key ?? ''}`
@@ -417,7 +416,7 @@ const callbacks = (v: SeedView): void => {
     let prev: CallbackOp | null = null
     let total = 0
     for (const c of list) {
-      // A link's first call: a link made again (on `churn`, C9c's pick 8) starts afresh.
+      // A link's first call: a link made again (on `churn`) starts afresh.
       if (c.first) {
         prev = null
         total = 0

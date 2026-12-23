@@ -1,6 +1,6 @@
-// The main thread's reader of a take (SHAPES 10.3; server/DESIGN.md 2.10, as built at S5).
-// Each item is a `u8` kind, a `u32` length and a body exactly that long, and a take ends at its
-// last item. It reads the kinds Node gives in slice 1a:
+// The main thread's reader of a take (SHAPES 10.3; server/DESIGN.md 2.10). Each item is a `u8`
+// kind, a `u32` length and a body exactly that long, and a take ends at its last item. It reads the
+// kinds Node gives in slice 1a:
 //
 //   1  a local reader's batch: its sub number, the group, then one batch, handed on as bytes
 //      for its reader, who reads it

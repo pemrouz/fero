@@ -243,8 +243,7 @@ pub struct Effects {
     /// batch, which holds records and may be sealed now. The door took
     /// nothing of it or after it: its place among the step's asks, 0 for
     /// a call, or among a hand-in's writes. The caller seals the group and
-    /// steps the item and those after it again (spec/SHELL.md 2.6,
-    /// "Before H4c's switch").
+    /// steps the item and those after it again (spec/SHELL.md 2.6).
     pub full: Option<u32>,
     /// Which answers are handed-in writes', in rising place.
     pub hands: Vec<HandAnswer>,

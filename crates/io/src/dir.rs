@@ -1,6 +1,6 @@
 //! Opening a dir: the lock, a new epoch, the old folder retired, the boot
 //! record, and a life's own files: `dir-lease.2` and `.14` to `.18`
-//! (spec/SHELL.md 2.4 and 2.5, "As built at H2").
+//! (spec/SHELL.md 2.4 and 2.5).
 //!
 //! The open, in order: take the lock and start the lease thread (`.2`:
 //! before any boot record is read); rename each live folder `e<k>/` to
@@ -13,14 +13,14 @@
 //! only names of its own epoch (`.14`) and rolls a file by a new file and
 //! an unlink (`.18`).
 //!
-//! **The sizes taken once** (SHELL 2.4, "H2's review fixes"). A paused
-//! holder may still grow a file of its folder after the rename. Every read
-//! of a retired folder in this life stops at the sizes the open took right
-//! after its renames, and the bound is shared over those same sizes, so a
-//! segment's share never moves within a life. A folder no boot record names
-//! is bounded so too; across lives its end is H3's chain rule (SHELL 2.5).
-//! Across lives a segment's size never changes once it is named, since H3
-//! makes it at full size first (`journal.18`).
+//! **The sizes taken once** (SHELL 2.4). A paused holder may still grow a
+//! file of its folder after the rename. Every read of a retired folder in
+//! this life stops at the sizes the open took right after its renames, and
+//! the bound is shared over those same sizes, so a segment's share never
+//! moves within a life. A folder no boot record names is bounded so too;
+//! across lives its end is H3's chain rule (SHELL 2.5). Across lives a
+//! segment's size never changes once it is named, since H3 makes it at full
+//! size first (`journal.18`).
 
 use std::collections::BTreeMap;
 use std::io;

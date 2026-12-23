@@ -1,5 +1,5 @@
-// The recorder's counted pins on `still` (spec/RECORDER.md 5.4, as built at R6): RC1, bytes a
-// record; RC2, events a record; and NOTES 52's count, what recording reads costs.
+// The recorder's counted pins on `still` (spec/RECORDER.md 5.4): RC1, bytes a record; RC2, events a
+// record; and NOTES 52's count, what recording reads costs.
 //
 //   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
@@ -133,10 +133,10 @@ export const askBytes = (c: ServerCount): number => tot(c, '1 ask', '25 ask').by
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
- * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1, as built at H4c):
- * member frames in their pointer form (R12), boot pieces (6) and log reads (21), read-backs among
- * them, and since HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's
- * step 4 took `Outside` out.
+ * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1): member frames in
+ * their pointer form (R12), boot pieces (6) and log reads (21), read-backs among them, and since
+ * HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's step 4 took
+ * `Outside` out.
  */
 export const REF_KINDS = ['1 pointed', '25 pointed', '6', '21'] as const
 

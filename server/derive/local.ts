@@ -1,6 +1,6 @@
-// R2's `Local` over call 6 (server/derive/DESIGN.md 2.4; R4a's picks in its 6.4, pick 4): a
-// deriver's reads of its marks on the target and of its rows in `#groups`, from this server's
-// copies, and the wait for the next take.
+// R2's `Local` over call 6 (server/derive/DESIGN.md 2.4; R4a's picks in its 6.4): a deriver's
+// reads of its marks on the target and of its rows in `#groups`, from this server's copies, and
+// the wait for the next take.
 //
 //   marks(h)      form 5 on the target: per stream, the output slot u16, the stream u64 and the
 //                 applied mark varint, to the end of the bytes; as they stand at the call
@@ -10,7 +10,7 @@
 //                 the row number varint, the version and the value; then u8 0 and the cursor to
 //                 go on from, 0 once done
 //   taken()       the end of the next turn whose takes gave bytes
-//   fresh()       a fresh point of the target (call 9, `Main.point`; R5's pick 4)
+//   fresh()       a fresh point of the target (call 9, `Main.point`)
 //
 // Each read goes into a room of 1 MiB, the main thread's take room (a dial). Node gives 0 for a
 // read past its room. Forms 1 and 3 always give a byte or more, so 0 there is a room too small;

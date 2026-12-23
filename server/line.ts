@@ -1,9 +1,9 @@
 // The line (SHAPES 10.1; server/DESIGN.md 2.6): the one boundary between a server's Rust and
 // its JavaScript. Take brings items up, hand-in takes writes down; the other calls subscribe,
 // read, listen, open and read health. A test world fills it from the WASM build (world/line.ts);
-// a live server from the native addon (spec/SHELL.md 2.8, "As built at H8"), loaded here, and
-// nothing else changes. Product code reaches it only through line() here; only this file puts
-// one in place and only this file loads native code (the server page's wall 2).
+// a live server from the native addon (spec/SHELL.md 2.8), loaded here, and nothing else
+// changes. Product code reaches it only through line() here; only this file puts one in place
+// and only this file loads native code (the server page's wall 2).
 //
 // Each method is one of SHAPES 10.1's calls: the comment above it starts `// N: <the call's
 // name in 10.1>:`. The line check (tools/line-check.mjs, the server page's gate 13) holds the
@@ -98,7 +98,7 @@ export const line = (): Line => {
   return installed
 }
 
-/** What a live server starts with (SHAPES 4's object; spec/SHELL.md 2.8, "As built at H8", pick 2). */
+/** What a live server starts with (SHAPES 4's object; spec/SHELL.md 2.8). */
 export interface Settings {
   /** The project's name. */
   readonly project: string
@@ -120,8 +120,8 @@ export interface Addon {
 }
 
 /**
- * The addon's file (pick 10): the one `FERO_ADDON` names, else the packed install's beside the
- * package's server/, else the repo's release build.
+ * The addon's file: the one `FERO_ADDON` names, else the packed install's beside the package's
+ * server/, else the repo's release build.
  */
 const addonFile = (): string => {
   const named = addonNamed()
@@ -131,7 +131,7 @@ const addonFile = (): string => {
   return fileURLToPath(new URL('../target/release/libfero_node.so', import.meta.url))
 }
 
-/** What the loader reads (pick 10): where this process runs, and how it loads a file of native code. */
+/** What the loader reads: where this process runs, and how it loads a file of native code. */
 export interface Host {
   readonly platform: string
   readonly arch: string
@@ -152,9 +152,9 @@ const native: Host = {
 let host: Host = native
 
 /**
- * The loader's seam, for a test alone (spec/SHELL.md 2.8, "H8's review fixes", plant K): what it
- * gives takes the place of Node's own, key by key, until hostSeam(null) gives Node's own back. A
- * test's addon is never kept, so each start opens it again.
+ * The loader's seam, for a test alone (spec/SHELL.md 2.8, plant K): what it gives takes the
+ * place of Node's own, key by key, until hostSeam(null) gives Node's own back. A test's addon
+ * is never kept, so each start opens it again.
  */
 export const hostSeam = (h: Partial<Host> | null): void => { host = h === null ? native : { ...native, ...h } }
 
@@ -174,18 +174,18 @@ const load = (): Addon => {
 let live: { addon: Addon, room: Uint8Array | null } | null = null
 
 /**
- * The take room's view, once the addon gave it (pick 4; spec/SHELL.md 2.8, "H8's review fixes",
- * fix 1), by addon: the room is one for the process and the addon gives its view once, so it is
- * kept here across this module's stops and starts. None before it is asked; null when the addon
- * gave none (V8 refused it, or another of the process's Node environments has it).
+ * The take room's view, once the addon gave it (spec/SHELL.md 2.8, fix 1), by addon: the room
+ * is one for the process and the addon gives its view once, so it is kept here across this
+ * module's stops and starts. None before it is asked; null when the addon gave none (V8 refused
+ * it, or another of the process's Node environments has it).
  */
 const views = new WeakMap<Addon, Uint8Array | null>()
 
 /**
- * Starts this process's server and puts the line over the addon in place (pick 11): the
- * settings as one SHAPES 4 object, and `wake`, which a kernel thread calls, through Node's
- * loop, when the main thread has a turn to take. Refused under a world, whose line is its own.
- * A refusal at the start throws an Error whose `code` is its SHAPES 11.7 name.
+ * Starts this process's server and puts the line over the addon in place: the settings as one
+ * SHAPES 4 object, and `wake`, which a kernel thread calls, through Node's loop, when the main
+ * thread has a turn to take. Refused under a world, whose line is its own. A refusal at the
+ * start throws an Error whose `code` is its SHAPES 11.7 name.
  */
 export const startLine = (settings: Settings, wake: () => void): void => {
   if (worldOn()) throw new Error('fero: a test world installs its own line; the addon\'s is a live server\'s')

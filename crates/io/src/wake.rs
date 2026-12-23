@@ -1,7 +1,7 @@
 //! The main thread's wake under a kernel thread a group (spec/SHELL.md
-//! 2.15 item 3, "The wake", and as built at HT4, pick 11): the woken set
-//! and the taken flag, atomics in a file of their own, so no kernel thread
-//! waits on them and no kernel-thread file names a lock.
+//! 2.15, and as built at HT4): the woken set and the taken flag, atomics in
+//! a file of their own, so no kernel thread waits on them and no
+//! kernel-thread file names a lock.
 //!
 //! A thread whose Node wakes marks itself woken. `io` wakes the main
 //! thread when the woken set is not empty and the main thread has taken
@@ -24,7 +24,7 @@
 //! buffer while a later load goes ahead), so both could miss and no wake
 //! would be given while a thread is woken. One total order over the four
 //! rules that out: whichever write comes second in it sees the first
-//! (HT4's review, pick 4).
+//! (HT4's review).
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

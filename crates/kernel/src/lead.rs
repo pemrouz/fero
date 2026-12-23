@@ -230,8 +230,7 @@ impl Group {
                 seq.reset_ends();
             }
             // The sessions ended past the applied state: a fold of what is
-            // left of the tail puts back those still in it (DESIGN 6, L1's
-            // pick 3).
+            // left of the tail puts back those still in it (DESIGN 6).
             lapses.reset_end();
             for r in tail.every_row() {
                 rows += 1;
@@ -365,7 +364,7 @@ impl Group {
             };
             let sid = streams.find(slot, numbers.stream);
             // A session's end raises no mark and keeps no answer: the
-            // session is ended at the log end (DESIGN 6, L1's pick 5).
+            // session is ended at the log end (DESIGN 6).
             if let Some(session) = ends(&rec.body) {
                 lapses.ended_at_end(session);
             } else {

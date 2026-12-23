@@ -15,9 +15,9 @@
 // record `q` wrote nothing there, but the record's 256th write to a slot has a bare mark's number,
 // and may commit while the same record's join to another slot is still out.
 //
-// Since R5 (DESIGN 6.5, pick 2) a source slot's done stream names a record `d` every write of
-// which, and of every record before it, has landed, so the cursor is the higher of the two: a
-// restart passes a record whose writes are all in, a log cut past it among them (V5-53).
+// Since R5 (DESIGN 2.4) a source slot's done stream names a record `d` every write of which, and
+// of every record before it, has landed, so the cursor is the higher of the two: a restart passes
+// a record whose writes are all in, a log cut past it among them (V5-53).
 import { rule } from '../../client/src/rule.ts'
 import { type Client, type Resource } from '../../client/src/client.ts'
 import { type Ack, type Handle } from '../../client/src/handle.ts'
@@ -48,8 +48,7 @@ export interface Local {
   taken(): Promise<void>
   /**
    * A fresh point of the target (call 9; the server page's 2.13): true once this server's copies
-   * have applied what each of its groups had committed at the call, false if not reached (R5,
-   * pick 4).
+   * have applied what each of its groups had committed at the call, false if not reached (R5).
    */
   fresh(): Promise<boolean>
 }
@@ -156,9 +155,9 @@ export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<read
 }
 
 /**
- * The record each source slot's done stream names (R5, pick 2): its mark at the home slot, a bare
- * mark's number. A mark of another stream, at another slot or with another `w` is a fault: no
- * deriver of this name makes one. With no home slot (`joined-slots.2` switched off) none is read.
+ * The record each source slot's done stream names (R5): its mark at the home slot, a bare mark's
+ * number. A mark of another stream, at another slot or with another `w` is a fault: no deriver of
+ * this name makes one. With no home slot (`joined-slots.2` switched off) none is read.
  */
 export const doneOf = (h: bigint, marks: Iterable<MarkAt>, home: number | null): Map<number, bigint> => {
   const out = new Map<number, bigint>()

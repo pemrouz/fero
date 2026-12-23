@@ -1,6 +1,6 @@
-// The client's `line: true` option (client DESIGN 2.10, as built at S5a), which a server life's
-// own asks use: one link, up from the start, no HELLO either way, never closed, and a copy that
-// goes again with no wait. With the option off, a write answered `unknown` waits 50 ms.
+// The client's `line: true` option (client DESIGN 2.15), which a server life's own asks use: one
+// link, up from the start, no HELLO either way, never closed, and a copy that goes again with no
+// wait. With the option off, a write answered `unknown` waits 50 ms.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '../src/client.ts'
@@ -66,7 +66,7 @@ test('the line client has one link up from its start, sends no HELLO, never clos
   assert.ok(after.asks.every((a) => a.link === link), 'and goes on the same link')
 })
 
-test('on the line a copy refused no-leader, retry or moved, or a write\'s told unknown, waits the line wait, or goes at once at resend() (SHELL 2.8, H8 pick 13)', () => {
+test('on the line a copy refused no-leader, retry or moved, or a write\'s told unknown, waits the line wait, or goes at once at resend() (SHELL 2.8)', () => {
   const writes = (c: Client): Ask[] => drained(c).asks.filter((a) => a.ask.kind === 'write').map((a) => a.ask)
   // A not-now refusal carries its wait, which the line does not take: its own is the line wait.
   const notNow = (ask: Ask, code: number): Answer => ({ ...answer(ask, code), retryAfter: code === UNKNOWN ? null : 5, where: code === MOVED ? 'b' : null })
@@ -113,7 +113,7 @@ test('on the line a copy refused no-leader, retry or moved, or a write\'s told u
   assert.throws(() => new Client({ project: 'shop', wake: () => {}, line: true, lineWait: -1 }), /line wait/)
 })
 
-test('due() of a client with only not-now waits is the earliest of them, and none once they have gone (SHELL 2.8, H8 pick 13)', () => {
+test('due() of a client with only not-now waits is the earliest of them, and none once they have gone (SHELL 2.8)', () => {
   const writes = (c: Client): { link: number, ask: Ask }[] => drained(c).asks.filter((a) => a.ask.kind === 'write')
   const c = new Client({ project: 'shop', wake: () => {}, line: true, now: 0, lineWait: 50 })
   const holder = c.hold(c.resource('orders', ['line']))
@@ -173,7 +173,7 @@ test('a HELLO on the line is a fault of the line link, though it names the proje
   assert.match(String((faults[0]?.e as Error).message), /a HELLO on the line/)
 })
 
-test('the line client holds a lease only when asked, and says when its next renew is due (server DESIGN 2.12, S5b pick 11)', () => {
+test('the line client holds a lease only when asked, and says when its next renew is due (server DESIGN 2.12)', () => {
   for (const lease of [false, true]) {
     const c = new (spanned(1_500))({ project: 'shop', wake: () => {}, line: true, now: 0, ...(lease ? { lease } : {}) })
     c.hold(c.resource('orders', ['line']))

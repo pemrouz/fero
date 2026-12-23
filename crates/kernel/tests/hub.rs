@@ -1,6 +1,6 @@
-//! The hub's pure part (spec/SHELL.md 2.15, as built at HT1): the merge of
-//! the threads' gathers in pick 16's order (row 12's merge half), the take
-//! over the merged list, the router and the splits of a call.
+//! The hub's pure part (spec/SHELL.md 2.15): the merge of the threads'
+//! gathers in pick 16's order (row 12's merge half), the take over the
+//! merged list, the router and the splits of a call.
 
 use kernel::hub::{self, merge, one_group, split_read, tag, tagged};
 use kernel::hub::{Calls, Gathered, List, Routed, Router, Seat, Seats, FRONT};
@@ -174,10 +174,10 @@ fn row_12_the_merge_orders_two_resources_parts_by_number_then_group() {
     assert_eq!(got, want, "by kind, then resource number, then group");
 }
 
-/// S3 (spec/SHARED.md section 4): two threads that each hold one group of
-/// each of two resources, crossed. Each resource's notices lie side by
-/// side, group 0's first, each entry's start carried along, though no
-/// thread's part holds both. Red with kinds 7 and 8 laid out part by part.
+/// S3 (spec/SHELL.md 2.15): two threads that each hold one group of each
+/// of two resources, crossed. Each resource's notices lie side by side,
+/// group 0's first, each entry's start carried along, though no thread's
+/// part holds both. Red with kinds 7 and 8 laid out part by part.
 #[test]
 fn s3_a_resource_s_notices_lie_side_by_side_when_threads_hold_groups_of_two() {
     let (mut a, mut ca) = (Vec::new(), Vec::new());
@@ -209,10 +209,10 @@ fn s3_a_resource_s_notices_lie_side_by_side_when_threads_hold_groups_of_two() {
     assert_eq!(entries, want, "each entry's start, rising with the items");
 }
 
-/// S4 (spec/SHARED.md section 4): a thread that holds groups of two
-/// resources gives a root call of each. The hub keeps each under the
-/// resource its own `ASK` names, so a close of one leaves the other's end
-/// its way. Red with a call's resource read from the part it came in.
+/// S4 (spec/SHELL.md 2.15): a thread that holds groups of two resources
+/// gives a root call of each. The hub keeps each under the resource its
+/// own `ASK` names, so a close of one leaves the other's end its way. Red
+/// with a call's resource read from the part it came in.
 #[test]
 fn s4_a_close_leaves_the_root_calls_of_the_thread_s_other_resource() {
     let mut r = Router::new();
@@ -358,8 +358,7 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(4));
     verb[16] = 2;
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(FRONT));
-    // A hint goes to the home thread, group 0's (HT1's review fixes, pick
-    // 8).
+    // A hint goes to the home thread, group 0's (HT1's review fixes).
     let h = hint(4, "orders");
     assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(3), "a hint to the home thread");
     // A close takes the resource out of the table.
@@ -368,11 +367,11 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(FRONT));
 }
 
-/// An `END`, then a `SUB` of its number (spec/SHELL.md 2.15, "An `END`,
-/// then a `SUB` of its number: the pick"): for another thread the `SUB`
-/// waits for the old thread's form 9, behind the `END`, as one of a live
-/// number does; for the same thread it waits for nothing. A link keeps its
-/// last [`hub::ENDED_KEPT`] ended numbers, and none past its down.
+/// An `END`, then a `SUB` of its number (spec/SHELL.md 2.15): for another
+/// thread the `SUB` waits for the old thread's form 9, behind the `END`,
+/// as one of a live number does; for the same thread it waits for nothing.
+/// A link keeps its last [`hub::ENDED_KEPT`] ended numbers, and none past
+/// its down.
 #[test]
 fn an_end_then_a_sub_of_its_number_waits_for_form_9() {
     let mut r = Router::new();
@@ -625,11 +624,11 @@ fn counted(threads: u64, open: &[(String, [u64; 2])]) -> Vec<[u64; 2]> {
     held
 }
 
-/// S1 (spec/SHARED.md 4), only opens: whatever the limit and the names, no
-/// resource has both groups on one thread, no more threads are made than
-/// the limit, each is said to be made once and in order, and the counts of
-/// each kind differ by at most one between threads. Red with group 1
-/// allowed on group 0's thread.
+/// S1 (spec/SHELL.md 2.15), only opens: whatever the limit and the names,
+/// no resource has both groups on one thread, no more threads are made
+/// than the limit, each is said to be made once and in order, and the
+/// counts of each kind differ by at most one between threads. Red with
+/// group 1 allowed on group 0's thread.
 #[test]
 fn s1_groups_are_spread_evenly_and_never_two_of_one_resource_together() {
     for most in 2..=9u64 {

@@ -5,14 +5,13 @@
 //! - a take hands on the window's notices, each with its flags, row and
 //!   version, and with its row's bytes while something listens; a listener
 //!   comes or goes at the next take (`row-store.4`);
-//! - since the server's S6 (DESIGN 6, "The server's S6, its kernel
-//!   half"), a row's first notice in a take while something listens
-//!   carries the row as the last take left it (bit 2, field 5); a take
-//!   something listens to whose window had nothing listening at some
-//!   moment since the take before gives each row its notices named, once,
-//!   to read again, in their place (kind 8); a key removed and added again
-//!   in one take keeps its row number; and the count of rows there as of
-//!   the last take (call 6, form 4);
+//! - since the server's S6 (DESIGN 6), a row's first notice in a take
+//!   while something listens carries the row as the last take left it (bit
+//!   2, field 5); a take something listens to whose window had nothing
+//!   listening at some moment since the take before gives each row its
+//!   notices named, once, to read again, in their place (kind 8); a key
+//!   removed and added again in one take keeps its row number; and the
+//!   count of rows there as of the last take (call 6, form 4);
 //! - a read between takes, by key, by row number or as a full pass, shows
 //!   each row as the last take left it, not as the apply has made it since
 //!   (`row-store.3`), long rows and rows made or removed since included;

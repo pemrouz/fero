@@ -4,7 +4,7 @@
 //! The line is how the main thread's JavaScript calls into the kernel. Each
 //! call is one Node input, put on the tape before Node chooses where it goes
 //! (`input-recorder.6`, in `node.rs`). The line checks each call's bytes
-//! with the tape's reader before the step (spec/RECORDER.md 7.2 item 4), so
+//! with the tape's reader before the step (spec/RECORDER.md 2.1), so
 //! Node takes a call as given. A call that fills a buffer carries it, and
 //! `NodeOut::line` says how many bytes it filled.
 //!
@@ -24,23 +24,23 @@
 //! routed as a client's ask (`route.rs`); their answers come up at a take
 //! as kind 9 items, after the notices and before the local readers' items.
 //!
-//! As built at S7a (server/DESIGN.md 2.9, as built at S7): call 1 also
-//! holds hand-ins, each an entry of verb 0, flags 0, its length and SHAPES
-//! 10.2's bytes, each into the group it names; and a take hands each call
-//! a group took up as kind 2, last, once its resource's kind 10 has gone.
+//! As built at S7a (server/DESIGN.md 2.9): call 1 also holds hand-ins, each
+//! an entry of verb 0, flags 0, its length and SHAPES 10.2's bytes, each
+//! into the group it names; and a take hands each call a group took up as
+//! kind 2, last, once its resource's kind 10 has gone.
 //!
-//! As built at S7b (server/DESIGN.md 2.9, as built at S7b): a hand-in of
-//! group "none" is a root call's end, read strictly and answered at once
-//! on the call's link; a close drops the root calls Node keeps.
+//! As built at S7b (server/DESIGN.md 2.9): a hand-in of group "none" is a
+//! root call's end, read strictly and answered at once on the call's link;
+//! a close drops the root calls Node keeps.
 //!
-//! As built at S6's kernel half (crates/kernel/DESIGN.md 6, "The server's
-//! S6, its kernel half"): a notice with bit 2 carries, after its bytes, the
-//! row as the last take left it, or the byte 0 for no row (SHAPES 10.6
-//! field 5); and a group whose take gives rows to read again gives one
-//! kind 8 item in place of its notices (SHAPES 10.3). A read gives form 3
-//! over the whole resource, group 0's places then group 1's, the cursor
-//! holding the group above bit 32, and form 4, the count of rows there as
-//! of the last take, both groups' (SHAPES 10.1 call 6).
+//! As built at S6's kernel half (crates/kernel/DESIGN.md 6): a notice with
+//! bit 2 carries, after its bytes, the row as the last take left it, or the
+//! byte 0 for no row (SHAPES 10.6 field 5); and a group whose take gives
+//! rows to read again gives one kind 8 item in place of its notices (SHAPES
+//! 10.3). A read gives form 3 over the whole resource, group 0's places
+//! then group 1's, the cursor holding the group above bit 32, and form 4,
+//! the count of rows there as of the last take, both groups' (SHAPES 10.1
+//! call 6).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -79,7 +79,7 @@ const HEALTH_JOURNAL: u8 = 3;
 const LINE_LINK: u32 = 0;
 
 /// The verb of a hand-in's entry in call 1: no link message has verb 0
-/// (server/DESIGN.md 2.9, as built at S7, "In Node", item 5; a draft).
+/// (server/DESIGN.md 2.9, "In Node", item 5; a draft).
 const HAND_IN: u8 = 0;
 
 /// The low 12 bits of a partition's hash: its slot of 4,096 (SHAPES 2).
@@ -97,9 +97,8 @@ pub enum LineCall<'a> {
     /// Call 1: the writes of runs and own asks, back to back, each a
     /// local link `u32`, which must be 0, then a message's head and body:
     /// one whole `ASK` message, as SHAPES 7.2 draws it, an own ask (a
-    /// draft: server/DESIGN.md 2.10, as built at S5a); or, since S7a, verb
-    /// 0, flags 0 and a length, then one hand-in of SHAPES 10.2 (2.9, as
-    /// built at S7).
+    /// draft: server/DESIGN.md 2.10); or, since S7a, verb 0, flags 0 and a
+    /// length, then one hand-in of SHAPES 10.2 (2.9, as built at S7).
     HandIn(&'a [u8]),
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
@@ -205,7 +204,7 @@ impl Node {
                     LineCall::Take(_) | LineCall::Open { .. } | LineCall::Close { .. } | LineCall::Fresh { .. }
                 ),
             "kernel: a take, an open, a close or a fresh point on a thread of `Threads::Group` is the caller's fault: \
-             the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15, as built at HT1, pick 1)"
+             the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15)"
         );
         match call {
             LineCall::Drain { .. } => out.line = 0,
@@ -221,13 +220,13 @@ impl Node {
         }
     }
 
-    /// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8, as built
-    /// at H8): whole rows, each its kind, its length and its body, in
-    /// order, until the first that does not fit: the journal row, the
-    /// durable mark; each copy's group row, by resource id and group, its
-    /// role, term, the leader it knows (its place plus 1, 0 for none), its
-    /// commit and applied indexes; each member link up, by link. Only under
-    /// `Inside` is there a durable mark or a copy. The bytes filled.
+    /// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8): whole
+    /// rows, each its kind, its length and its body, in order, until the
+    /// first that does not fit: the journal row, the durable mark; each
+    /// copy's group row, by resource id and group, its role, term, the
+    /// leader it knows (its place plus 1, 0 for none), its commit and
+    /// applied indexes; each member link up, by link. Only under `Inside`
+    /// is there a durable mark or a copy. The bytes filled.
     fn health(&mut self, buf: &mut [u8]) -> u64 {
         let mut rows = Vec::new();
         let mut row = Vec::new();
@@ -277,14 +276,14 @@ impl Node {
 
     /// Call 1: own asks and hand-ins, in order. Each own ask is read
     /// strictly and routed as a client's ask from local link 0 (server/
-    /// DESIGN.md 2.10, as built at S5a); each hand-in goes to the group it
-    /// names, after the own asks routed before it are judged (2.9, as built
-    /// at S7). Then each group with asks judges them. The count of entries
-    /// taken. Node does not encode an ask again: the line's codec writes
-    /// the legal form, and the strict read refuses any other.
+    /// DESIGN.md 2.10); each hand-in goes to the group it names, after the
+    /// own asks routed before it are judged (2.9). Then each group with
+    /// asks judges them. The count of entries taken. Node does not encode
+    /// an ask again: the line's codec writes the legal form, and the strict
+    /// read refuses any other.
     fn hand_in(&mut self, buf: &[u8], out: &mut NodeOut) -> u64 {
         let bad = "kernel: a hand-in that does not read as own asks and hand-ins, each a local link, then a message, \
-                   is the caller's fault (server/DESIGN.md 2.10, as built at S5a; 2.9, as built at S7)";
+                   is the caller's fault (server/DESIGN.md 2.10; 2.9)";
         let mut rd = Reader::new(buf);
         let mut judge = Vec::new();
         let mut count = 0;
@@ -293,7 +292,7 @@ impl Node {
             assert!(
                 link == LINE_LINK,
                 "kernel: an own ask on local link {link} is the caller's fault: slice 1 takes local link 0 alone \
-                 (server/DESIGN.md 2.10, as built at S5a)"
+                 (server/DESIGN.md 2.10)"
             );
             let verb = rd.u8().expect(bad);
             assert!(verb == ASK || verb == HAND_IN, "{bad}: verb {verb:#x}");
@@ -322,8 +321,8 @@ impl Node {
         count
     }
 
-    /// One hand-in, into the group its field 1 names (2.9, as built at S7,
-    /// "In Node", item 5). The group's door reads it whole and strictly.
+    /// One hand-in, into the group its field 1 names (2.9, "In Node", item
+    /// 5). The group's door reads it whole and strictly.
     fn hand(&mut self, bytes: &[u8], out: &mut NodeOut) {
         let short = "kernel: a hand-in shorter than its group's 18 bytes is the caller's fault (SHAPES 10.2)";
         let id: [u8; 16] = bytes.get(..16).and_then(|b| b.try_into().ok()).expect(short);
@@ -332,17 +331,18 @@ impl Node {
             self.root_end(bytes, out);
             return;
         }
-        let number = *self.ids.get(&id).expect(
-            "kernel: a hand-in naming a resource not open is the caller's fault (server/DESIGN.md 2.9, as built at S7)",
-        );
+        let number = *self
+            .ids
+            .get(&id)
+            .expect("kernel: a hand-in naming a resource not open is the caller's fault (server/DESIGN.md 2.9)");
         assert!(
             group < 2,
             "kernel: a hand-in for group {group} is the caller's fault: a resource has groups 0 and 1 (server/DESIGN.md 2.4)"
         );
         // A hand-in that does not fit what is left of the open batch stops
-        // before a write (`links.4`; spec/SHELL.md 2.6, "Before H4c's
-        // switch"): the group seals, and is handed in again the writes from
-        // that one on, with the same head and outcome.
+        // before a write (`links.4`; spec/SHELL.md 2.6): the group seals,
+        // and is handed in again the writes from that one on, with the same
+        // head and outcome.
         let mut rest: Option<Vec<u8>> = None;
         loop {
             let now = rest.as_deref().unwrap_or(bytes);
@@ -376,10 +376,10 @@ impl Node {
         out
     }
 
-    /// A root call's end, a hand-in of group "none" (2.9, as built at
-    /// S7b, "A root call"): read strictly, then answered at once on the
-    /// call's link, with field 12 when its check was owed: `done` with the
-    /// value, or the code with its reason, as a path call's end is.
+    /// A root call's end, a hand-in of group "none" (2.9, "A root call"):
+    /// read strictly, then answered at once on the call's link, with field
+    /// 12 when its check was owed: `done` with the value, or the code with
+    /// its reason, as a path call's end is.
     fn root_end(&mut self, bytes: &[u8], out: &mut NodeOut) {
         let mut keys = core::mem::take(&mut self.keys);
         let h = wire::hand::read(bytes, &mut keys).unwrap_or_else(|r| {
@@ -390,11 +390,11 @@ impl Node {
         let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
             // Under `Threads::Group` the call's link went down, or its
             // resource closed: no answer could reach it, so the end is
-            // dropped (spec/SHELL.md 2.15, HT1's review fixes, pick 2).
+            // dropped (spec/SHELL.md 2.15, HT1's review fixes).
             assert!(
                 self.thread.is_some(),
                 "kernel: the end of root call {ask} on link {link}, which Node does not keep, is the caller's fault \
-                 (server/DESIGN.md 2.9, as built at S7b)"
+                 (server/DESIGN.md 2.9)"
             );
             return;
         };
@@ -438,15 +438,15 @@ impl Node {
         self.names.insert(String::from(name), number);
         self.flow_open(number);
         self.sessions_opened(number, name);
-        // A copy of each group starts (spec/SHELL.md 2.6, as built at H4b).
+        // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
         number
     }
 
-    /// Form 10's open (spec/SHELL.md 2.15, as built at HT1, pick 1): group
-    /// `group` of `name`, numbered `number` by the hub, held alone, over a
-    /// chunk list and a key index of its own. A number this thread holds
-    /// already, or a name, is the hub's fault.
+    /// Form 10's open (spec/SHELL.md 2.15): group `group` of `name`,
+    /// numbered `number` by the hub, held alone, over a chunk list and a
+    /// key index of its own. A number this thread holds already, or a name,
+    /// is the hub's fault.
     pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
@@ -513,7 +513,7 @@ impl Node {
     /// not fit. Under `Threads::Group` marks that do not fit give the bytes
     /// they need instead, more than `buf` holds, and fill nothing: a name
     /// with no marks here gives 0 too, and the hub must tell the two apart
-    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 6).
+    /// (spec/SHELL.md 2.15, after its review, 6).
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let two = self.thread.is_some();
         let r = self
@@ -688,9 +688,8 @@ impl Node {
     }
 
     /// Call 2, a take: [`crate::hub::take`] over Node's gathered list
-    /// (spec/SHELL.md 2.15, as built at HT1: Node's take and its part moved
-    /// out whole, the same bytes). With none left from an earlier take it
-    /// gathers first.
+    /// (spec/SHELL.md 2.15: Node's take and its part moved out whole, the
+    /// same bytes). With none left from an earlier take it gathers first.
     fn take(&mut self, buf: &mut [u8]) -> u64 {
         if self.list.is_empty() {
             self.gather();
@@ -854,8 +853,8 @@ impl Node {
 
 /// A row number as it goes up the line: under `Threads::Group` the
 /// group's place `place` made 2p + g, unique across the resource with its
-/// group in its lowest bit (spec/SHELL.md 2.15 item 2); under `one` the
-/// place's number as before.
+/// group in its lowest bit (spec/SHELL.md 2.15); under `one` the place's
+/// number as before.
 pub(crate) fn up(two: bool, place: u32, group: u16) -> u64 {
     if two {
         2 * u64::from(place) + u64::from(group)
@@ -887,9 +886,9 @@ mod tests {
     use super::up;
     use crate::index::ID_MAX;
 
-    /// Row 2's top (spec/SHELL.md 2.15 item 2): group 1's last place goes
-    /// up the line as 2^32 - 3, the most a number on the line reaches, and
-    /// group 0's as 2^32 - 4; under `one` a place is its own number.
+    /// Row 2's top (spec/SHELL.md 2.15): group 1's last place goes up the
+    /// line as 2^32 - 3, the most a number on the line reaches, and group
+    /// 0's as 2^32 - 4; under `one` a place is its own number.
     #[test]
     fn a_group_s_last_place_is_2_to_the_32_less_3_on_the_line() {
         assert_eq!(up(true, ID_MAX, 1), (1 << 32) - 3);

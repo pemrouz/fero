@@ -22,7 +22,7 @@ pins = ["io/pins"]
 
 [dependencies]
 # The addon's safe half: the server, its settings, each call read, the
-# rooms (spec/SHELL.md 2.8, "As built at H8", pick 1). The only edge.
+# rooms (spec/SHELL.md 2.8). The only edge.
 io = { path = "../io" }
 
 # The workspace list, with one change: `unsafe_code` is "deny" here, not

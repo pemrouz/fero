@@ -56,9 +56,9 @@
 //! **A batch checked as it comes** ([`check`]): a member's `APPEND` carries
 //! batches the frame's checksum leaves out (SHAPES 7.1 field 5), so the
 //! receiver checks each one's length and checksum before it keeps it
-//! (spec/SHELL.md 2.6, "H4b's review fixes"). It reads neither the head nor
-//! the records, and gives no mark: the apply still reads the batch with
-//! [`read`] until an entry can carry the mark through Raft.
+//! (spec/SHELL.md 2.6). It reads neither the head nor the records, and
+//! gives no mark: the apply still reads the batch with [`read`] until an
+//! entry can carry the mark through Raft.
 //!
 //! Two things are not checked here, on purpose: the 1 MB cap on a batch,
 //! whose exact count and whose fit with a 1 MB record are SHAPES question 27,

@@ -1,6 +1,5 @@
-//! The world's disk under `Inside` (spec/SHELL.md 5.1, as built at H4c):
-//! what one server's journal holds, as Node's rows reach it, flushes and
-//! all.
+//! The world's disk under `Inside` (spec/SHELL.md 5.1): what one server's
+//! journal holds, as Node's rows reach it, flushes and all.
 //!
 //! **Writes and flushes.** Each step's rows go into the journal at once
 //! ([`crate::full_journal::Journal::put_node_row`]), as the page cache
@@ -83,7 +82,7 @@ struct Flush {
 /// chain order, its commit the highest a hard state gave, a cut drops the
 /// entries from its index, and an entry at or below the commit is applied.
 /// Its chain number; none when the restore applies no such batch. The
-/// fault seed's rot under `Inside` (spec/SHELL.md 5.1, as built at H4c).
+/// fault seed's rot under `Inside` (spec/SHELL.md 5.1).
 #[must_use]
 pub fn first_applied(rows: &[Row], resource: [u8; 16], fresh: impl Fn(u64) -> bool) -> Option<u64> {
     // Each group's commit, and its entries above the last applied: index,
@@ -216,7 +215,7 @@ impl Disk {
     }
 
     /// Whether a restore waits for a mark that no flush under way or asked
-    /// will give: its caller starts one (spec/SHELL.md 2.5, as built at H3).
+    /// will give: its caller starts one (spec/SHELL.md 2.5).
     #[must_use]
     pub fn owed(&self) -> bool {
         let reach = self.flush.map_or(self.durable, |f| f.covers.max(self.durable));
@@ -304,10 +303,9 @@ pub fn pieces(rows: Vec<Row>, cap: u64) -> Vec<Piece> {
 }
 
 /// A group's rows in kind 6's pieces, as `io`'s reader cuts them under
-/// `group` (spec/SHELL.md 2.15, as built at HT2, pick 5): [`pieces`], which
-/// tile the chain numbers from `first` to `to`, each from one past the last
-/// one's end and to its last row, the last to `to`. No row: one piece of
-/// none.
+/// `group` (spec/SHELL.md 2.15): [`pieces`], which tile the chain numbers
+/// from `first` to `to`, each from one past the last one's end and to its
+/// last row, the last to `to`. No row: one piece of none.
 #[must_use]
 pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
     let mut out = pieces(rows, cap);

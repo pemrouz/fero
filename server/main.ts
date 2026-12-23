@@ -1,8 +1,8 @@
-// The main thread (server/DESIGN.md 2.7; 2.10, as built at S5): one a server life. It waits for
-// its wake and never polls (`main-wake.1`): woken, it takes until a take ends without kind 13
-// (SHAPES 10.3), hands each item on in the order it came, and at the step's end hands its writes
-// down in one crossing. The shell makes it with the founding the server runs and names it with
-// useMain: shell.ts in a live process, the runner in a test world.
+// The main thread (server/DESIGN.md 2.7; 2.10): one a server life. It waits for its wake and
+// never polls (`main-wake.1`): woken, it takes until a take ends without kind 13 (SHAPES 10.3),
+// hands each item on in the order it came, and at the step's end hands its writes down in one
+// crossing. The shell makes it with the founding the server runs and names it with useMain:
+// shell.ts in a live process, the runner in a test world.
 //
 //   turn()    only from a wake: take into the room until a take ends without kind 13, each item
 //             handed on
@@ -15,13 +15,13 @@
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
-// Runs (2.9, as built at S7, S7a; server/run.ts): a call up, kind 2, starts a run of its
-// method's handler, from the table its resource's open gave, bound to the term its group's
-// copy leads in. At finish() each run hands down what it made, as call 1 entries before the
-// own asks; each kind 9 item with a number goes to the run's write it names. A loss of the
-// group, or a later term, ends the group's runs, and so does a close of the resource.
-// Since S7b (2.9, as built at S7b) a root call runs with no group, and a run's own asks go
-// through the life's client on a stream of the run's own, its id drawn from the life's bytes.
+// Runs (2.9, S7a; server/run.ts): a call up, kind 2, starts a run of its method's handler, from
+// the table its resource's open gave, bound to the term its group's copy leads in. At finish()
+// each run hands down what it made, as call 1 entries before the own asks; each kind 9 item with
+// a number goes to the run's write it names. A loss of the group, or a later term, ends the
+// group's runs, and so does a close of the resource. Since S7b (2.9) a root call runs with no
+// group, and a run's own asks go through the life's client on a stream of the run's own, its id
+// drawn from the life's bytes.
 //
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices and
 // read-again items to their resource's backing (since S6), which tells `data` each take as one
@@ -31,9 +31,9 @@
 // callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
 // fault printer and the turn goes on, and so is a sink's or a view's throw in a take's commit.
 //
-// The backing (2.8, as built at S6): the shell gives a maker of backed sources, one `data`
-// Runtime a life (server/backing.ts, the one file that loads `data`); a resource's source is
-// made at the first read of a handle's `data`. This file names only its types.
+// The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
+// (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
+// read of a handle's `data`. This file names only its types.
 import { line } from './line.ts'
 import { AGAIN, ANSWERS, BATCH, CALL, ENDED, FRESH, type Group, type Item, LEADERSHIP, MORE, NOTICES, OPENED, type Run as SlotRun, readItems } from './items.ts'
 import type { Backed, Data, MakeData, Told } from './backing.ts'
@@ -64,7 +64,7 @@ const NO_OPTIONS: Uint8Array = (() => {
 
 /**
  * What the shell founds this server's groups with: in a world its voters, three or one; on a
- * live server (spec/SHELL.md 2.8, "As built at H8", pick 13) also its hosts, each a voter.
+ * live server (spec/SHELL.md 2.8) also its hosts, each a voter.
  */
 export interface Founding {
   readonly voters: number
@@ -75,7 +75,7 @@ export interface Founding {
 /** The line's one local link: call 1 and call 3 serve local link 0 alone in slice 1. */
 const LINE_LINK = 0
 
-/** Call 1's verb for a run's hand-in (2.9, as built at S7, "In Node", item 5); an own ask's is ASK. */
+/** Call 1's verb for a run's hand-in (2.9, "In Node", item 5); an own ask's is ASK. */
 const HAND_IN = 0
 
 /**
@@ -105,11 +105,11 @@ interface Res {
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
   layout: readonly SlotRun[]
-  /** Its method table, given once a life by an open (2.9, as built at S7, S7a, item 2). */
+  /** Its method table, given once a life by an open (2.9, S7a, item 2). */
   methods: Readonly<Record<string, Handler>> | null
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
-  /** Its backed source, made at the first read of a handle's `data` (2.8, as built at S6). */
+  /** Its backed source, made at the first read of a handle's `data` (2.8). */
   backed: Backed | null
 }
 
@@ -132,7 +132,7 @@ const sameId = (a: Uint8Array, b: Uint8Array): boolean => a.length === b.length 
 /** A run's key: its call's link and ask number. */
 const runKey = (link: number, ask: number): string => `${link}:${ask}`
 
-/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9, as built at S7b). */
+/** A run stream's id: 8 of the life's seeded bytes, bit 63 clear (2.9). */
 const runStreamId = (): bigint => {
   const b = randomBytes(8)
   b[7] = (b[7] as number) & 0x7f
@@ -161,9 +161,9 @@ export class Main {
   #client: Client | null = null
   /** Whether the client asked for a drain. */
   #drain = false
-  /** The shell's maker of backed sources, or null (2.8, as built at S6, pick 2). */
+  /** The shell's maker of backed sources, or null (2.8). */
   readonly #dataMaker: MakeData | null
-  /** One resource's kind 7 and kind 8 items not yet told, in take order (pick 8); copied once their call 2 has ended. */
+  /** One resource's kind 7 and kind 8 items not yet told, in take order; copied once their call 2 has ended. */
   #pending: { res: Res, items: Told[], copied: boolean } | null = null
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
@@ -172,11 +172,11 @@ export class Main {
    * since S7a also the calls run, the runs' entries handed in and their writes' kind 9 items.
    */
   readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, entries: 0, hands: 0 }
-  /** Takes told to `data` in this life (2.8, as built at S6). */
+  /** Takes told to `data` in this life (2.8). */
   told = 0
   /** Whether the step may have left app code a promise reaction to run. */
   #reacting = false
-  /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 6.4, R4a pick 3). */
+  /** The highest sub number made in this life, and the subs closed since the last whole turn (the deriver page's 5.1). */
   #lastSub = 0
   /** Each closed sub, with the count of take loops begun when it closed. */
   readonly #closed = new Map<number, number>()
@@ -219,10 +219,10 @@ export class Main {
     if (this.#client !== null || this.#maker === null) return this.#client
     this.#client = this.#maker({
       line: true,
-      // The life's session holds a lease in `#sessions`, as a client's does (2.12, S5b's pick 11).
+      // The life's session holds a lease in `#sessions`, as a client's does (2.12).
       lease: true,
       // A drain asked outside a step, by app code a live server runs at any time, asks the
-      // shell for a step (spec/SHELL.md 2.8, "As built at H8", pick 12); a world steps it.
+      // shell for a step (spec/SHELL.md 2.8); a world steps it.
       wake: () => { this.#drain = true; this.#poke?.() },
       // A frame the client cannot take on the line is Node's fault or the line's: it goes up.
       fault: (_link, e) => { throw e },
@@ -367,7 +367,7 @@ export class Main {
         // wait for their `unknown` (S5a).
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
         // A leader this main thread sees change: own asks waiting out the line wait go now
-        // (spec/SHELL.md 2.8, "As built at H8", pick 13).
+        // (spec/SHELL.md 2.8).
         this.#client?.resend()
         for (const [k, run] of this.#runs) {
           const p = run.place
@@ -387,7 +387,7 @@ export class Main {
         return
       case ANSWERS: {
         if (it.number > 0) {
-          // A run's write: its handle ends (2.9, as built at S7, S7a, item 11).
+          // A run's write: its handle ends (2.9, S7a, item 11).
           const k = runKey(it.link, it.ask)
           const run = this.#runs.get(k)
           if (run === undefined || !run.answered(it.number, it.said)) {
@@ -417,7 +417,7 @@ export class Main {
         if (this.#closed.has(it.sub)) return
         const held = this.#readers.get(it.sub)
         if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
-        // A local reader serves one group: a batch of another is Node's fault (2.10, as built at S5).
+        // A local reader serves one group: a batch of another is Node's fault (2.10).
         if (it.group.group !== held.group || !sameId(it.group.id, held.resource)) {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
         }
@@ -436,8 +436,8 @@ export class Main {
         return
       }
       case FRESH: {
-        // A point of a resource this life closed was settled at the close (2.13, pick 7); any
-        // other point not open was never asked, or has ended before.
+        // A point of a resource this life closed was settled at the close (2.13); any other
+        // point not open was never asked, or has ended before.
         const p = this.#points.get(it.point)
         if (p === undefined) {
           if (this.#pointsClosed.delete(it.point)) return
@@ -482,9 +482,9 @@ export class Main {
   }
 
   /**
-   * Tells the resource's take held (pick 8): `begin`'s bytes the room, or, once copied, the
-   * items joined. A throw goes up through the turn; a sink's throw in a commit that completed
-   * is one line of the fault printer (pick 11).
+   * Tells the resource's take held: `begin`'s bytes the room, or, once copied, the items joined.
+   * A throw goes up through the turn; a sink's throw in a commit that completed is one line of
+   * the fault printer.
    */
   #tell(): void {
     const p = this.#pending
@@ -529,7 +529,7 @@ export class Main {
       ? this.#byName.get(ask.check.name)
       : [...this.#byNumber.values()].find((x) => x.id !== null && sameId(x.id, ask.resource))
     // A call gathered in the take before a close of its resource comes after the close: its run
-    // has no resource, and none starts (2.9, as built at S7, "In Node", item 10).
+    // has no resource, and none starts (2.9, "In Node", item 10).
     const gone = ask.check !== null
       ? this.#closedNames.has(ask.check.name) && (r === undefined || !r.ready)
       : r === undefined && this.#closedIds.some((x) => sameId(x, ask.resource))
@@ -567,8 +567,8 @@ export class Main {
   }
 
   /**
-   * Where a run's own asks go (2.9, as built at S7b): the life's client, `name` as it knows it, on
-   * the line, with no holder, and a maker of run streams; null when the shell gave no client.
+   * Where a run's own asks go (2.9): the life's client, `name` as it knows it, on the line, with
+   * no holder, and a maker of run streams; null when the shell gave no client.
    */
   #own(name: string): Own | null {
     const c = this.client()
@@ -621,7 +621,7 @@ export class Main {
   /** Whether `name` holds a method table in this life. */
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
 
-  /** Gives `name`, opened, its method table: once a life (2.9, as built at S7, S7a, item 2). */
+  /** Gives `name`, opened, its method table: once a life (2.9, S7a, item 2). */
   giveMethods(name: string, table: Readonly<Record<string, Handler>>): void {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
@@ -635,7 +635,7 @@ export class Main {
   /** `name`'s id, once kind 10 named it, while it is open. */
   idOf(name: string): Uint8Array | undefined { return this.#byName.get(name)?.id ?? undefined }
 
-  /** The name of the open resource whose id is `id`, or undefined (call 4's rows name ids; spec/SHELL.md 2.12, "As built at H9", pick 5). */
+  /** The name of the open resource whose id is `id`, or undefined (call 4's rows name ids; spec/SHELL.md 2.12). */
   nameOf(id: Uint8Array): string | undefined {
     for (const [name, r] of this.#byName) {
       const mine = r.id ?? null
@@ -645,8 +645,8 @@ export class Main {
   }
 
   /**
-   * `name`'s rows as `data` reads them (2.8, as built at S6, picks 1 to 3): its backed source,
-   * made at the first call by the shell's maker, one a name in this life.
+   * `name`'s rows as `data` reads them (2.8): its backed source, made at the first call by the
+   * shell's maker, one a name in this life.
    */
   data(name: string): Data {
     const r = this.#byName.get(name)
@@ -708,20 +708,20 @@ export class Main {
     this.#byNumber.delete(r.number)
     this.#closedNames.add(name)
     if (r.id !== null) this.#closedIds.push(r.id)
-    // Its source is disposed while the resource is open, so its last call 7 comes first (pick 3).
+    // Its source is disposed while the resource is open, so its last call 7 comes first.
     if (this.#pending?.res === r) this.#pending = null
     try {
       r.backed?.close()
     } finally {
-      // Whether or not that threw, the resource closes (2.8, pick 28). A close ends the resource's
-      // runs, and the writes they handed in, whose group goes with it.
+      // Whether or not that threw, the resource closes (2.8). A close ends the resource's runs,
+      // and the writes they handed in, whose group goes with it.
       for (const [k, run] of this.#runs) {
         if (run.place.name !== name) continue
         run.closed()
         this.#runs.delete(k)
       }
       line().close(r.number)
-      // Its fresh points end with no item: each settles not reached (2.13, pick 7).
+      // Its fresh points end with no item: each settles not reached (2.13).
       for (const [n, p] of this.#points) {
         if (p.name !== name) continue
         this.#points.delete(n)

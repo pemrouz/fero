@@ -1,12 +1,12 @@
-//! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): one server
-//! for a Node process, its settings, each line call's input read into an
-//! `io` call, and the two rooms. The `node` crate is the boundary alone: it
-//! hands this module bytes and buffers and gives JavaScript the answers,
-//! so all that can be safe Rust is here, tested with no Node.
+//! The addon's safe half (spec/SHELL.md 2.8): one server for a Node
+//! process, its settings, each line call's input read into an `io` call,
+//! and the two rooms. The `node` crate is the boundary alone: it hands
+//! this module bytes and buffers and gives JavaScript the answers, so all
+//! that can be safe Rust is here, tested with no Node.
 //!
-//! - **The settings** (pick 2) are one SHAPES 4 object, `{ project, hosts,
-//!   me, dir }`, each of its type and no other key, else `config`. Every
-//!   dial is the shell's, as `bare` runs with no switch.
+//! - **The settings** are one SHAPES 4 object, `{ project, hosts, me, dir
+//!   }`, each of its type and no other key, else `config`. Every dial is
+//!   the shell's, as `bare` runs with no switch.
 //! - **A call** (pick 3) is its tape kind and its input in SHAPES 10.1's
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
@@ -49,17 +49,16 @@ use crate::split;
 use crate::tape::Threads;
 use crate::{journal, lease, links, tape, Refused};
 
-/// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8,
-/// pick 13).
+/// The take room's length: the main thread's 1 MiB (server/DESIGN.md 2.8).
 pub const TAKE_ROOM: usize = 1 << 20;
 
 /// Call 5's number (SHAPES 10.1), the drain, which the shell refuses.
 const DRAIN: u8 = 5;
 
 /// The process's take room while no server holds it (spec/SHELL.md 2.8,
-/// pick 4, and "H8's review fixes", fix 2): made at the first start, then
-/// home here between servers, so every server of the process takes into
-/// the same bytes and a restart makes no second room.
+/// fix 2): made at the first start, then home here between servers, so
+/// every server of the process takes into the same bytes and a restart
+/// makes no second room.
 static HOME: Mutex<Option<Room>> = Mutex::new(None);
 
 /// Where the take room is and how long, from when it is made: the same
@@ -133,8 +132,7 @@ pub struct Pins {
     /// ([`Pins::report`]).
     pub report: bool,
     /// `FERO_PINS_THREADS=one|group|shared`: where the groups run, the
-    /// product's `shared` when unset (spec/SHELL.md 2.15 item 8 and "HT5
-    /// on shared threads: the picks", 1).
+    /// product's `shared` when unset (spec/SHELL.md 2.15).
     pub threads: Option<Threads>,
 }
 
@@ -416,8 +414,8 @@ impl Shell {
             ));
         }
         if self.server.grouped() {
-            // The hub fills the caller's buffer on this thread (spec/SHELL.md
-            // 2.15, as built at HT5, pick 4).
+            // The hub fills the caller's buffer on this thread
+            // (spec/SHELL.md 2.15).
             let out = match buf {
                 Buf::None => &mut [][..],
                 Buf::Room => {

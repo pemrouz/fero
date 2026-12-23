@@ -1,5 +1,5 @@
-//! The raft-door table (spec/SHELL.md 5.3, as built at H4b): Node under
-//! `Inside`, its own Raft copies in etcd's async storage writes.
+//! The raft-door table (spec/SHELL.md 5.3): Node under `Inside`, its own
+//! Raft copies in etcd's async storage writes.
 //!
 //! Each row is a short run of inputs to one `Inside` Node, its peers'
 //! messages written by hand, and the frames, rows and answers wanted
@@ -1756,7 +1756,7 @@ fn d26_journal_7_off_bites() {
 }
 
 // D27 to D29: the leader's seal at 1 MiB (`links.4`'s batch half;
-// spec/SHELL.md 2.6, "Before H4c's switch"; SHAPES question 27).
+// spec/SHELL.md 2.6; SHAPES question 27).
 
 /// 400 KiB.
 const KIB_400: usize = 400 << 10;
@@ -2039,11 +2039,11 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     (t, asked)
 }
 
-/// D30 (spec/SHELL.md 5.1, "As built at H4c"): with `restore_at_open`, a
-/// life that began on a journal holding rows restores its copies at the
-/// open, as a reopen does: no copy before the restore's last piece, then
-/// the copy keeps its vote, its term, its entries and its commit, and
-/// `Node::copy` shows it so.
+/// D30 (spec/SHELL.md 5.1): with `restore_at_open`, a life that began on
+/// a journal holding rows restores its copies at the open, as a reopen
+/// does: no copy before the restore's last piece, then the copy keeps its
+/// vote, its term, its entries and its commit, and `Node::copy` shows it
+/// so.
 #[test]
 fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
@@ -2188,11 +2188,10 @@ fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
     assert_eq!(t.tape.buf.len(), at, "nothing recorded");
 }
 
-/// D32 (`link-pings.1`, spec/SHELL.md 2.2, "As built at H6"): with
-/// `Dials::ping_idle`, the shell's setting, Node pings every member link
-/// that is up while it holds no group, so a member link does not fall
-/// silent before the first open; without it, the world's, none goes after
-/// the first.
+/// D32 (`link-pings.1`, spec/SHELL.md 2.2): with `Dials::ping_idle`, the
+/// shell's setting, Node pings every member link that is up while it
+/// holds no group, so a member link does not fall silent before the first
+/// open; without it, the world's, none goes after the first.
 #[test]
 fn d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open() {
     start();
@@ -2222,13 +2221,13 @@ fn d32_link_pings_1_off_bites() {
     bites("link-pings.1", "d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open");
 }
 
-/// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2, "As built at H6"):
-/// `Node::step_frame` walks the parts the link thread read, and reads no
-/// frame itself. A client's write stepped with its parts is answered as
-/// one stepped plain; the same parts lent beside a frame whose checksum
-/// is broken are still taken, which only a Node that reads no frame does;
-/// parts with no message leave the frame to Node's own read, which closes
-/// that link `bad-shape`; and the caller's parts come back as they went.
+/// D33 (`links.8`'s kernel half, spec/SHELL.md 2.2): `Node::step_frame`
+/// walks the parts the link thread read, and reads no frame itself. A
+/// client's write stepped with its parts is answered as one stepped
+/// plain; the same parts lent beside a frame whose checksum is broken are
+/// still taken, which only a Node that reads no frame does; parts with no
+/// message leave the frame to Node's own read, which closes that link
+/// `bad-shape`; and the caller's parts come back as they went.
 #[test]
 fn d33_links_8_node_takes_the_link_thread_s_parts_and_reads_no_frame() {
     use wire::parts::{Limits, Parts};
@@ -2479,10 +2478,10 @@ fn health_rows(bytes: &[u8]) -> Vec<(u8, Vec<u8>)> {
     rows
 }
 
-/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8, as built at
-/// H8): the journal row, each copy's group row by resource id and group,
-/// then each member link up by link, whole rows only, and on the tape as
-/// kind 16 with its buffer's size.
+/// Call 4 (SHAPES 10.5, slice 1's least; spec/SHELL.md 2.8): the journal
+/// row, each copy's group row by resource id and group, then each member
+/// link up by link, whole rows only, and on the tape as kind 16 with its
+/// buffer's size.
 #[test]
 fn d36_call_4_reads_health_in_whole_rows() {
     let (mut t, _) = T::leader(dials());

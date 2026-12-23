@@ -1,9 +1,9 @@
-//! The dir's lock between real processes (spec/SHELL.md 5.2 and 5.3; 2.4,
-//! "As built at H2" and "H2's review fixes"), on real temporary dirs and the
-//! real `/proc`: a child that holds the dir against this test until it is
-//! killed with `SIGKILL`; a child left a zombie; two children racing for
-//! one stale lock; six children racing for a stale lock and a stale marker,
-//! never two holding at once.
+//! The dir's lock between real processes (spec/SHELL.md 5.2 and 5.3; 2.4
+//! and "H2's review fixes"), on real temporary dirs and the real `/proc`: a
+//! child that holds the dir against this test until it is killed with
+//! `SIGKILL`; a child left a zombie; two children racing for one stale
+//! lock; six children racing for a stale lock and a stale marker, never two
+//! holding at once.
 //!
 //! A child is this test binary run again on its test `child`, which does
 //! nothing unless `IO_LEASE_CHILD` names a dir. It opens the dir, prints

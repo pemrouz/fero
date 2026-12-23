@@ -29,7 +29,7 @@ export interface Fed {
   end(end: End): void
 }
 
-/** Call 3, as a life uses it (pick 2). */
+/** Call 3, as a life uses it. */
 export interface Feed {
   /** A sub number no other subscription of this process holds. */
   fresh(): number
@@ -39,7 +39,7 @@ export interface Feed {
   close(sub: number): void
 }
 
-/** The source as a life reads it (pick 2). */
+/** The source as a life reads it. */
 export interface Source {
   readonly name: string
   /** Its resource id: 16 bytes. */
@@ -84,9 +84,9 @@ export class Reader {
   readonly #stopped: (why: Stop) => void
 
   /**
-   * Opens one SUB per source group from `cursors` (pick 3). `queued` hears of each change record
-   * queued, its slot and sequence; `stopped` hears of the reader's first end at once, so the life
-   * ends while `fn` still runs. A cursor past a safe sequence is refused before any SUB; a SUB that
+   * Opens one SUB per source group from `cursors`. `queued` hears of each change record queued,
+   * its slot and sequence; `stopped` hears of the reader's first end at once, so the life ends
+   * while `fn` still runs. A cursor past a safe sequence is refused before any SUB; a SUB that
    * throws closes those already open before the throw goes on.
    */
   constructor(o: {
@@ -167,7 +167,7 @@ export class Reader {
     this.#poke()
   }
 
-  /** One batch of group `g`, which holds slots `first` to below `past` (pick 4). */
+  /** One batch of group `g`, which holds slots `first` to below `past`. */
   #batch(g: number, first: number, past: number, bytes: Uint8Array): void {
     if (this.#stop !== null || this.#closed) return
     try {

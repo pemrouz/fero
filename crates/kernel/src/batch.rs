@@ -24,15 +24,14 @@
 //! the caller left there, which keeps its room: the caller hands the
 //! sealed batch on by swap, and its free list is the buffer it gives back.
 //!
-//! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
-//! switch"). A sealed batch is at most 2^20 bytes, its head and its
-//! checksum counted. Before the door judges an item, it reckons the most
-//! bytes the item can add ([`RECORD_MOST`] and the bytes it copies) and
-//! asks [`Group::fit`]: it fits what is left; or the open batch holds
-//! records, and the caller seals it and steps the item again
-//! ([`Effects::full`]), or, while the batch before waits for its place,
-//! the item is refused `retry`; or it could never fit, and is refused
-//! `too-large`.
+//! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6). A sealed batch
+//! is at most 2^20 bytes, its head and its checksum counted. Before the
+//! door judges an item, it reckons the most bytes the item can add
+//! ([`RECORD_MOST`] and the bytes it copies) and asks [`Group::fit`]: it
+//! fits what is left; or the open batch holds records, and the caller
+//! seals it and steps the item again ([`Effects::full`]), or, while the
+//! batch before waits for its place, the item is refused `retry`; or it
+//! could never fit, and is refused `too-large`.
 use alloc::vec::Vec;
 use rule::rule;
 use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
@@ -279,11 +278,11 @@ fn len32_of(b: &[u8]) -> u32 {
 
 impl Group {
     /// What the door does with an item that can add `most` bytes to the
-    /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6, "Before
-    /// H4c's switch"): it fits what is left of the cap, or the open batch
-    /// holds records and must be sealed first ([`Fit::Full`], or
-    /// [`Fit::Wait`] while the batch before waits for its place), or the
-    /// item could never fit ([`Fit::Never`]).
+    /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6): it fits
+    /// what is left of the cap, or the open batch holds records and must
+    /// be sealed first ([`Fit::Full`], or [`Fit::Wait`] while the batch
+    /// before waits for its place), or the item could never fit
+    /// ([`Fit::Never`]).
     pub(crate) fn fit(&self, most: u64) -> Fit {
         let used = if self.open.count == 0 { u64::from(EMPTY) } else { len64(&self.open.bytes) + u64::from(CRC_LEN) };
         // The bound against what is left. Off, every item fits, so a batch

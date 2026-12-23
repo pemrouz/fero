@@ -1,5 +1,5 @@
-// A run (server/DESIGN.md 2.9, as built at S7, "In the main thread", S7a): one call's handler on
-// this life's main thread, from its kind 2 item to its last hand-in.
+// A run (server/DESIGN.md 2.9, S7a): one call's handler on this life's main thread, from its kind 2
+// item to its last hand-in.
 //
 // The handler is called in the turn as `handler(arg, ctx)`: `ctx.at` is a lens on the call's
 // path, `ctx.data` the resource's root (`methods.2`). The run is the two lenses' host: `set`,
@@ -17,12 +17,12 @@
 // kind 9 item. A loss of the run's group ends the run: its writes waiting end `unknown` as never
 // sent. A close of its resource also ends those handed in `unknown`, since no answer comes for them.
 //
-// Since S7b (2.9, as built at S7b) a run also makes own asks: a write to a row of the other
-// group, every write of a root call's run, which has no group, and a method call through
-// `ctx.at` or `ctx.data`. Each goes through the life's client on a stream of the run's own
-// (`stream-numbers.15`), made at its first own ask, and its handle is the client's. A run whose
-// handler has settled hands its end down only once each of its own asks has ended
-// (`writer-judging.10`'s half here). A root call's end names group "none".
+// Since S7b (2.9) a run also makes own asks: a write to a row of the other group, every write of a
+// root call's run, which has no group, and a method call through `ctx.at` or `ctx.data`. Each goes
+// through the life's client on a stream of the run's own (`stream-numbers.15`), made at its first
+// own ask, and its handle is the client's. A run whose handler has settled hands its end down only
+// once each of its own asks has ended (`writer-judging.10`'s half here). A root call's end names
+// group "none".
 //
 // Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
 // (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).

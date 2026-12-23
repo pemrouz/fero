@@ -1,4 +1,4 @@
-// What C4's second review found no test for (client DESIGN 2.12): the dials against the page's
+// What C4's second review found no test for (client DESIGN 2.3): the dials against the page's
 // values, the code table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the
 // links, the opens and a few small points. Each test goes red on the mistake it names.
 import { test } from 'node:test'

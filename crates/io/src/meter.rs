@@ -95,10 +95,10 @@ impl Meter {
         self.line_of(None, at_ns)
     }
 
-    /// One kernel thread's line under `group` (spec/SHELL.md 2.15, as
-    /// built at HT4, pick 15), `meter thread=<k> group=<g> at=<ns> ...`:
-    /// the journal's counts only on the front's, thread 0's. With no
-    /// thread, the line of [`Meter::line`].
+    /// One kernel thread's line under `group` (spec/SHELL.md 2.15),
+    /// `meter thread=<k> group=<g> at=<ns> ...`: the journal's counts
+    /// only on the front's, thread 0's. With no thread, the line of
+    /// [`Meter::line`].
     #[must_use]
     pub fn line_of(&self, thread: Option<(u64, &str)>, at_ns: u64) -> String {
         let r = |c: &AtomicU64| c.load(Ordering::Relaxed);

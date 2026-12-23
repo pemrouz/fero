@@ -5,7 +5,7 @@
 //!   `#sessions`, each lease row's version and the writer time of the batch
 //!   that last wrote it, read from each entry the group applies, so a
 //!   replay rebuilds it. A lease row's key is one text step of 16
-//!   lower-case hex digits, a session's id (the client page's 2.19 pick 2).
+//!   lower-case hex digits, a session's id (the client page's 2.7).
 //! - **The end.** A lease ends at its writer time plus `session_ms`, and has
 //!   lapsed once the writer time a batch sealed now would carry is past its
 //!   end (`writer-time.6`).
@@ -85,10 +85,10 @@ struct Leases {
 /// Node's state for `#sessions`.
 #[derive(Debug)]
 pub(crate) struct Sessions {
-    /// The lapse writer's stream: made from the life's seed (pick 6).
+    /// The lapse writer's stream: made from the life's seed.
     stream: u64,
     /// How long a lease lasts past its writer time, and how long a new
-    /// leader waits, in milliseconds (pick 4).
+    /// leader waits, in milliseconds.
     session_ms: u64,
     election_ms: u64,
     /// The number of the resource opened as `#sessions`, while it is open.
@@ -163,7 +163,7 @@ fn hex(session: u64) -> [u8; 16] {
 impl Node {
     /// Call 8 opened resource `number` as `name`: `#sessions` is noted, and
     /// any other resource's groups are fed every session this life has
-    /// lapsed (pick 8).
+    /// lapsed.
     pub(crate) fn sessions_opened(&mut self, number: u64, name: &str) {
         if name == SESSIONS {
             self.sessions.resource = Some(number);
@@ -180,9 +180,9 @@ impl Node {
 
     /// Call 8 closed resource `number`: `#sessions`' tables and the removes
     /// out go with it. The sessions lapsed stay: the groups were fed them.
-    /// So do the writer's numbers (spec/SHELL.md 7.5, as built at H8): its
-    /// stream is the life's, and a number from 1 again in a slot would be
-    /// answered as a repeat with no record.
+    /// So do the writer's numbers (server/DESIGN.md 2.12): its stream is the
+    /// life's, and a number from 1 again in a slot would be answered as a
+    /// repeat with no record.
     pub(crate) fn sessions_closed(&mut self, number: u64) {
         if self.sessions.is(number) {
             let s = &mut self.sessions;
@@ -194,7 +194,7 @@ impl Node {
 
     /// This copy gained or lost the lead of group `group` of resource
     /// `number`: a `#sessions` group's writer waits `election_ms` from a
-    /// gain (pick 5).
+    /// gain.
     pub(crate) fn sessions_lead(&mut self, number: u64, group: u16, gained: bool) {
         if self.sessions.is(number) {
             let since = if self.ticked { self.now } else { u64::MAX };
@@ -213,9 +213,9 @@ impl Node {
     }
 
     /// Group `group` of resource `number` applied `entry`: a `#sessions`
-    /// group's table takes its lease rows (pick 3). Gives the sessions whose
-    /// lapse it applied, which the caller feeds once the apply's answers
-    /// have gone.
+    /// group's table takes its lease rows. Gives the sessions whose lapse
+    /// it applied, which the caller feeds once the apply's answers have
+    /// gone.
     pub(crate) fn sessions_applied(&mut self, number: u64, group: u16, entry: &[u8]) -> Vec<u64> {
         let mut lapsed = Vec::new();
         if !self.sessions.is(number) || entry.is_empty() {
@@ -241,8 +241,7 @@ impl Node {
 
     /// The sessions entry `entry` of `#sessions` would lapse at its apply:
     /// each lease row it removes whole, read as [`Node::sessions_applied`]
-    /// reads them, with nothing changed (spec/SHELL.md 2.15, as built at
-    /// HT1, pick 8).
+    /// reads them, with nothing changed (spec/SHELL.md 2.15).
     pub(crate) fn sessions_removed(&mut self, number: u64, entry: &[u8]) -> Vec<u64> {
         let mut lapsed = Vec::new();
         if !self.sessions.is(number) || entry.is_empty() {
@@ -260,8 +259,8 @@ impl Node {
     }
 
     /// Feeds `session`'s lapse to each group of every other open resource,
-    /// once a life (pick 8). Off (`client-sessions.5`, N12), no group is
-    /// fed, so the groups go on taking the session's attempts.
+    /// once a life. Off (`client-sessions.5`, N12), no group is fed, so the
+    /// groups go on taking the session's attempts.
     pub(crate) fn feed(&mut self, session: u64) {
         if !rule!("client-sessions.5", true, off = false) || !self.sessions.lapsed.insert(session) {
             return;
@@ -279,7 +278,7 @@ impl Node {
 
     /// At each tick: each `#sessions` group this copy leads, once
     /// `election_ms` has passed since its gain, removes each lease that
-    /// has lapsed and has no remove out (picks 4 to 6).
+    /// has lapsed and has no remove out.
     pub(crate) fn lapse_writer(&mut self, out: &mut NodeOut) {
         let Some(number) = self.sessions.resource else { return };
         for group in 0..2u16 {
@@ -371,13 +370,12 @@ impl Node {
         self.answers(number, out);
     }
 
-    /// An answer to one of the writer's removes (pick 6): `done` raises its
-    /// slot's number before. Each answer ends the ask. A refusal of the
-    /// judge rests on the log end, so a `conflict` comes once the renew
-    /// that moved the row has committed, and the table takes the renew
-    /// with its new end. Any other answer leaves the row as it was: while
-    /// it still has lapsed it gets a remove with a new number at a later
-    /// tick.
+    /// An answer to one of the writer's removes: `done` raises its slot's
+    /// number before. Each answer ends the ask. A refusal of the judge
+    /// rests on the log end, so a `conflict` comes once the renew that
+    /// moved the row has committed, and the table takes the renew with its
+    /// new end. Any other answer leaves the row as it was: while it still
+    /// has lapsed it gets a remove with a new number at a later tick.
     pub(crate) fn lapse_answer(&mut self, a: &Answer) {
         let Some(o) = self.sessions.out.remove(&a.reply.ask) else {
             panic!("kernel: an answer to the lapse writer's ask {}, which it does not hold", a.reply.ask)

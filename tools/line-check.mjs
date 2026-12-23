@@ -34,7 +34,7 @@ const DESIGN = 'server/DESIGN.md'
 const LINE = 'server/line.ts'
 
 // Calls of 10.1 that `Line` leaves out for now, each with its name in 10.1 and why.
-// None since slice 1b's step H8, which brought call 4, read health (spec/SHELL.md 2.8, "As built at H8").
+// None since slice 1b's step H8, which brought call 4, read health (spec/SHELL.md 2.8).
 const DEFERRED = new Map()
 
 // A signature with its spaces taken out, so two that differ only in spacing are one.

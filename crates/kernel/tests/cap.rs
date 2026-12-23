@@ -1,5 +1,5 @@
 //! The leader's seal at 1 MiB, at the door (`links.4`'s batch half;
-//! spec/SHELL.md 2.6, "Before H4c's switch"; SHAPES question 27):
+//! spec/SHELL.md 2.6; SHAPES question 27):
 //!
 //! - an ask that does not fit what is left of an open batch that holds
 //!   records stops the step at its place (`Effects::full`), nothing of it
@@ -522,9 +522,9 @@ fn a_handed_in_op_past_one_batch_stops_8_bytes_before_a_plain_write_would() {
 }
 
 /// While the batch before waits, a hand-in is judged past the cap (SHELL
-/// 2.6, item 5), so an op whose ask could never fit any batch reaches the
-/// judge; the check of its record after the result (`writer-judging.8`)
-/// refuses it `too-large`, and it leaves no record.
+/// 2.6), so an op whose ask could never fit any batch reaches the judge;
+/// the check of its record after the result (`writer-judging.8`) refuses
+/// it `too-large`, and it leaves no record.
 #[test]
 fn while_the_batch_before_waits_a_handed_in_op_past_any_batch_is_too_large() {
     let mut t = called();

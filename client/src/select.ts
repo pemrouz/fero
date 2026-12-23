@@ -16,10 +16,10 @@
 // gap (`subscribe.14`); each taken record is folded once and its slot's cursor moves to it
 // (`subscribe.15`, `.16`). `END retry`, `backpressure` and `moved`, a lost link and a gap send
 // the subscription elsewhere with its cursor (`subscribe.18`, `.20`); other ends stop it with a
-// named fault (pick 9). When the whole's picture of a group comes while a partition of it has
-// its own `SUB`, the two hand over so no row goes back (pick 10); when the whole ends, a
-// partition it covered subscribes again from the whole's place for its slot, or, not ready
-// yet, for a fresh picture (`selection.5`).
+// named fault. When the whole's picture of a group comes while a partition of it has its own
+// `SUB`, the two hand over so no row goes back; when the whole ends, a partition it covered
+// subscribes again from the whole's place for its slot, or, not ready yet, for a fresh picture
+// (`selection.5`).
 import { rule } from './rule.ts'
 import { Reader, Refused } from './codec/num.ts'
 import { type Message, DELTA, END as END_VERB, SNAP } from './codec/frame.ts'
@@ -82,13 +82,13 @@ export class FlowFault extends Error {
  * The code a one-time read that stops with no wire code of its own rejects with: 11.7's
  * `ended` (block 100, "a read threw, or a link ended"). For a must-understand item, what the app
  * is told is question 33's, the owner's; until it is answered, this named refusal keeps the case
- * out (2.14 pick 15's amendment; 7.3 item 5).
+ * out (7.3 item 5).
  */
 export const READ_ENDED = 102
 
 /**
- * A subscription that stops for good (pick 9): one named fault, and its handles told nothing.
- * `code` is the 11.7 code a one-time read rejects with (`error-shape.1`).
+ * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
+ * the 11.7 code a one-time read rejects with (`error-shape.1`).
  */
 export class Stopped extends Error {
   readonly code: number
@@ -628,7 +628,7 @@ export class Selections {
     return false
   }
 
-  /** Whether a `connect()` link is open: held by a selection of any resource, not ended (spec/SHELL.md 2.12, "An open `connect()` holds its process until it ends"). */
+  /** Whether a `connect()` link is open: held by a selection of any resource, not ended (spec/SHELL.md 2.12). */
   watching(): boolean {
     for (const reads of this.#reads.values()) {
       if (reads.whole !== null && reads.whole.links.size > 0) return true
@@ -637,7 +637,7 @@ export class Selections {
     return false
   }
 
-  // ---- Sending (pick 6) ----
+  // ---- Sending ----
 
   /** Whether a subscription is due to go. */
   due(now: number): boolean {
@@ -726,7 +726,7 @@ export class Selections {
     return rule('subscribe.20', () => resume, [])
   }
 
-  // ---- Reading (picks 7 to 9) ----
+  // ---- Reading ----
 
   /** A `SNAP`, `DELTA` or `END` on `link`. A throw closes the link. */
   message(net: Net, link: Wire, m: Message): void {
@@ -791,7 +791,7 @@ export class Selections {
     this.#picture(net, s, parts, snap.place)
   }
 
-  /** A picture, whole: its checks, then the store as one change (picks 7 and 10). */
+  /** A picture, whole: its checks, then the store as one change. */
   #picture(net: Net, s: Sub, rows: readonly Row[], place: readonly SlotAt[] | null): void {
     const sel = s.sel
     const reads = sel.reads
@@ -823,7 +823,7 @@ export class Selections {
       return
     }
     const store = reads.store
-    // The handover (pick 10): a partition with its own SUB that is ahead keeps its row.
+    // The handover: a partition with its own SUB that is ahead keeps its row.
     const skip = new Set<string>()
     if (sel.kind === 'whole') {
       for (const p of reads.parts.values()) {
@@ -942,8 +942,8 @@ export class Selections {
   }
 
   /**
-   * The partition hands over to the whole: `END` on its own SUB, and it reads the whole's rows
-   * (pick 10). If its own picture had not come, it is ready once the whole is at its floor.
+   * The partition hands over to the whole: `END` on its own SUB, and it reads the whole's rows.
+   * If its own picture had not come, it is ready once the whole is at its floor.
    */
   #handOver(reads: Reads, p: Part): void {
     if (p.sub === null) return
@@ -980,7 +980,7 @@ export class Selections {
       if (sel.kind === 'part') fault('a bare mark on a partition\'s link')
       slot = b.slot
     } else {
-      // A record a reader may skip: on a partition's link its slot is the partition's (pick 8).
+      // A record a reader may skip: on a partition's link its slot is the partition's.
       if (sel.kind === 'whole') return -1
       slot = sel.slot
     }
@@ -1075,7 +1075,7 @@ export class Selections {
             return
           }
         }
-        // A partition with its own SUB hands over once the whole has reached it (pick 10).
+        // A partition with its own SUB hands over once the whole has reached it.
         for (const p of reads.parts.values()) {
           if (p.done || p.sub === null || p.group !== s.group) continue
           const mine = p.places.get(p.slot)
@@ -1103,9 +1103,9 @@ export class Selections {
   }
 
   /**
-   * A whole's records of a partition with its own SUB (pick 10): one at or below the
-   * partition's cursor was applied by it, and is dropped; one past it means the whole has
-   * passed the partition, which hands over first.
+   * A whole's records of a partition with its own SUB: one at or below the partition's cursor
+   * was applied by it, and is dropped; one past it means the whole has passed the partition,
+   * which hands over first.
    */
   #owned(reads: Reads, taken: Taken[]): Taken[] {
     if (reads.parts.size === 0) return taken
@@ -1121,9 +1121,9 @@ export class Selections {
   }
 
   /**
-   * A selection's commit: the whole takes every entry, a partition its row's (pick 13). `places`
-   * holds each entry's place, the place of its row's last change: a partition's `c.version`,
-   * made from it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none.
+   * A selection's commit: the whole takes every entry, a partition its row's. `places` holds
+   * each entry's place, the place of its row's last change: a partition's `c.version`, made from
+   * it when first read (`connect.9`; spec/SURFACE.md 5.5 pick 4). A whole's has none.
    */
   #notify(net: Net, reads: Reads, entries: readonly Entry[], places: readonly (Parts | undefined)[], time: number | undefined): void {
     if (entries.length === 0) return

@@ -54,13 +54,13 @@
 # runner, not a reading: 100,000 rows, 10 s at 5,000 a second, one run a
 # case. It needs `data` linked (node tools/data.mjs) and Node 22.18 or later.
 #
-# For a kernel thread a group (spec/SHELL.md 5.5, "The look at a thread a
-# group: what `perf/` reads, the picks"): ADDON_THREADS=one|group|shared
-# goes to each server as FERO_PINS_THREADS, and each stop checks that every
-# `node-<E>-<k>` file in the servers' dirs names it (perf/pins/ran.sh), or
-# the run ends FAIL; with none given it says what the files name.
-# ADDON_BUILD names a folder `perf/pins/keep.sh` made: its addon runs in
-# place of the tree's, with the tree's TypeScript and `load`.
+# For a kernel thread a group (spec/SHELL.md 5.5):
+# ADDON_THREADS=one|group|shared goes to each server as FERO_PINS_THREADS,
+# and each stop checks that every `node-<E>-<k>` file in the servers' dirs
+# names it (perf/pins/ran.sh), or the run ends FAIL; with none given it says
+# what the files name. ADDON_BUILD names a folder `perf/pins/keep.sh` made:
+# its addon runs in place of the tree's, with the tree's TypeScript and
+# `load`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

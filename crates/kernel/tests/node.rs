@@ -1,7 +1,7 @@
-//! Node's links and frames (server/DESIGN.md 5.3, as built at S3a) and its
-//! routing, relays, refusals and wake (as built at S3b): the tables N-link,
-//! N-frame, N-route, N-relay, N-refuse and N-wake, one input a row, with no
-//! world, on a Node of a cluster of three whose Raft facts a row hands in.
+//! Node's links and frames (server/DESIGN.md 5.3) and its routing, relays,
+//! refusals and wake: the tables N-link, N-frame, N-route, N-relay,
+//! N-refuse and N-wake, one input a row, with no world, on a Node of a
+//! cluster of three whose Raft facts a row hands in.
 //!
 //! - N-link: a client's and a member's `HELLO` bring a link up; another
 //!   project closes it `wrong-project`; a `HELLO` that does not read, or of
@@ -48,14 +48,14 @@
 //!   follower forwarding to it, `no-leader` when it names none, one naming
 //!   this server, Raft's word over a relayed one, field 12's hint, who is
 //!   next while this copy leads, and the fact's two faults.
-//! - N-flow (as built at S3f): a client's `SUB` before the fold is loaded
-//!   ends `retry`, then gets its picture or its `DELTA`s, beside Node's
-//!   own answers in one frame; a partition's picture and a one-time read;
-//!   a link down, a queue past its cap closing its link `backpressure`,
-//!   and `Sent` giving `flow` its share; a local reader's batches as kind 1
-//!   items and its end as kind 11, each batch though the ring dropped it;
-//!   a reader below the ring fed the log; and a call 3 on a local link
-//!   other than 0, the caller's fault.
+//! - N-flow: a client's `SUB` before the fold is loaded ends `retry`, then
+//!   gets its picture or its `DELTA`s, beside Node's own answers in one
+//!   frame; a partition's picture and a one-time read; a link down, a
+//!   queue past its cap closing its link `backpressure`, and `Sent` giving
+//!   `flow` its share; a local reader's batches as kind 1 items and its
+//!   end as kind 11, each batch though the ring dropped it; a reader below
+//!   the ring fed the log; and a call 3 on a local link other than 0, the
+//!   caller's fault.
 //! - N-flow's rows from S3f's review: `Sent` over frames and steps, two
 //!   links' frames in one seal, `Loaded`'s slots, sequences and moment, a
 //!   group with nothing committed, an `expired` item's places, group 1's
@@ -65,24 +65,24 @@
 //!   items, call 3's two faults of form, and a leader's applied bytes that
 //!   `flow` cannot read.
 //!
-//! - N-own (as built at S5a): a server's own asks, in call 1: at the
-//!   leader answered as kind 9 items at their commit, field 12 on the
-//!   hint's; refused at once with no leader known; forwarded once to the
-//!   leader known and its answer, a relayed `moved` and the deadline's
-//!   `unknown` back as kind 9; the judge's refusals and a loss's
-//!   `unknown` as kind 9; a take's order, kind 9 between the notices and
-//!   kind 10, and the wake for one; a bare mark from the line by its slot;
-//!   and call 1's caller's faults, each a panic after its record.
-//! - N-call (as built at S7a): a path call at the leader taken and handed
-//!   up once as kind 2, the link and the whole `ASK`, after its resource's
-//!   kind 10; a run's hand-ins in call 1, each write answered as kind 9
-//!   with its number in the run, and the call's end on its link at its
-//!   commit, with its value or its reason; a late hand-in's writes
-//!   `unknown`; no leader known, refused at once; a loss before the take,
-//!   `unknown` and no kind 2; a write before a call in one frame judged
-//!   first; a call forwarded once with its path and method, its end
-//!   relayed back; an own ask and a hand-in in one call 1; and the
-//!   hand-in's faults, each a panic after its record.
+//! - N-own: a server's own asks, in call 1: at the leader answered as kind
+//!   9 items at their commit, field 12 on the hint's; refused at once with
+//!   no leader known; forwarded once to the leader known and its answer, a
+//!   relayed `moved` and the deadline's `unknown` back as kind 9; the
+//!   judge's refusals and a loss's `unknown` as kind 9; a take's order,
+//!   kind 9 between the notices and kind 10, and the wake for one; a bare
+//!   mark from the line by its slot; and call 1's caller's faults, each a
+//!   panic after its record.
+//! - N-call: a path call at the leader taken and handed up once as kind 2,
+//!   the link and the whole `ASK`, after its resource's kind 10; a run's
+//!   hand-ins in call 1, each write answered as kind 9 with its number in
+//!   the run, and the call's end on its link at its commit, with its value
+//!   or its reason; a late hand-in's writes `unknown`; no leader known,
+//!   refused at once; a loss before the take, `unknown` and no kind 2; a
+//!   write before a call in one frame judged first; a call forwarded once
+//!   with its path and method, its end relayed back; an own ask and a
+//!   hand-in in one call 1; and the hand-in's faults, each a panic after
+//!   its record.
 //!
 //! Each of N1 to N11, N17 and N18 is switched off in a copy of this test
 //! binary, which must fail (the kernel's DESIGN 5.4, gate 10); N1 and N5
@@ -1247,7 +1247,7 @@ fn expiries(batch: &[u8]) -> Vec<Option<wire::record::Reason>> {
 /// A row with a ttl in a group that takes no other write goes once its
 /// end passes, at a tick and nothing else (spec/SURFACE.md 5.13, "Found on
 /// v5"; 7.2 item 31). An expiry record is made at a seal, and a step's
-/// end seals only the groups the step touched (spec/SHARED.md 4), so
+/// end seals only the groups the step touched (spec/SHELL.md 2.15), so
 /// before the fix a tick made no batch, and the row stayed for ever.
 #[test]
 fn n_route_a_quiet_group_s_row_goes_at_a_tick_past_its_end() {
@@ -1393,8 +1393,7 @@ fn n_route_a_quiet_group_s_wakes_keep_each_end() {
 /// N-call's rows). Since S5a a bare mark goes by the output
 /// slot it carries, as a write by its partition's: judged in the group its
 /// slot names when this copy leads it, refused at once when no leader is
-/// known, and forwarded once when another is (server/DESIGN.md 2.10, as
-/// built at S5a, "In Node", item 6).
+/// known, and forwarded once when another is (server/DESIGN.md 2.10).
 #[test]
 fn n_route_a_root_call_is_taken_and_a_bare_mark_goes_by_its_slot() {
     let mut t = T::cluster();
@@ -1647,14 +1646,14 @@ fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
 }
 
 /// `shape-rule.2` read through Node's own door (crates/kernel/DESIGN.md
-/// 2.5, "The test that reads it", since SR2b's review): Node seals and
-/// proposes each step's batch, and the judge of a later step reads it
-/// back from the copy's Raft log (`Log::view`, `Drive::held`,
-/// `Node::step_judged`), before the durable mark, so before any commit or
-/// apply. A field write below a number is refused `bad-shape`; on an
-/// array, an append at its length is taken and the array kept, an index
-/// past its end or a name refused; first on keys in the overlay, then on
-/// a placed row past its applied version. Every answer goes at the commit.
+/// 2.5, since SR2b's review): Node seals and proposes each step's batch,
+/// and the judge of a later step reads it back from the copy's Raft log
+/// (`Log::view`, `Drive::held`, `Node::step_judged`), before the durable
+/// mark, so before any commit or apply. A field write below a number is
+/// refused `bad-shape`; on an array, an append at its length is taken and
+/// the array kept, an index past its end or a name refused; first on keys
+/// in the overlay, then on a placed row past its applied version. Every
+/// answer goes at the commit.
 #[test]
 fn n_judge_reads_shape_rule_2_through_the_batches_raft_holds() {
     let mut t = T::cluster();
@@ -1912,8 +1911,7 @@ fn entry_ends(kind: u8, listened: bool, body: &[u8]) -> Vec<usize> {
 /// Each take of `takes` gives one item of `kind` for group 0, a part of
 /// `whole`, the only item there is, whose entries end at `ends`: the most
 /// whole entries that fit `room` with kind 13's 5 bytes after them, or the
-/// rest whole once it fits (spec/SHELL.md 2.8, "A resource's notices told
-/// in parts").
+/// rest whole once it fits (spec/SHELL.md 2.8).
 fn greedy_parts(takes: &[Vec<(u8, Vec<u8>)>], kind: u8, whole: &[u8], ends: &[usize], room: usize) {
     let (g0, entries) = whole.split_at(18);
     assert_eq!(g0, group_bytes(0));
@@ -2237,12 +2235,12 @@ impl T {
     }
 }
 
-/// Call 6's form 3 over one partition (server/derive/DESIGN.md 6.4,
-/// pick 4): the partition's rows alone, each 1, its key, then as form 1
-/// gives it, from its group, in the order places were given, as of the
-/// last take; then 0 and the place to go on from, 0 once done. A room
-/// gives as many whole rows as fit with the longest end, 6 bytes; a room
-/// that holds not even the first fills nothing.
+/// Call 6's form 3 over one partition (server/derive/DESIGN.md 1.2): the
+/// partition's rows alone, each 1, its key, then as form 1 gives it, from
+/// its group, in the order places were given, as of the last take; then 0
+/// and the place to go on from, 0 once done. A room gives as many whole
+/// rows as fit with the longest end, 6 bytes; a room that holds not even
+/// the first fills nothing.
 #[test]
 fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
     let mut t = T::cluster();
@@ -2301,12 +2299,11 @@ fn n_wake_a_pass_gives_one_partition_s_rows_and_where_to_go_on() {
 }
 
 /// Call 6's form 3 over the whole resource and form 4 (SHAPES 10.1; the
-/// kernel's DESIGN 6, "The server's S6, its kernel half"): every row there
-/// as of the last take, group 0's places in the order given, then group
-/// 1's, each as a pass over one partition gives it; a cursor names a place
-/// by its index in its group's order, plus 2^32 for group 1, and one of
-/// group 2 or past ends the pass at once. The count is the rows there as
-/// of the last take, both groups'.
+/// kernel's DESIGN 6): every row there as of the last take, group 0's
+/// places in the order given, then group 1's, each as a pass over one
+/// partition gives it; a cursor names a place by its index in its group's
+/// order, plus 2^32 for group 1, and one of group 2 or past ends the pass
+/// at once. The count is the rows there as of the last take, both groups'.
 #[test]
 fn n_wake_a_pass_over_the_whole_resource_and_a_count() {
     let mut t = T::cluster();
@@ -2477,7 +2474,7 @@ fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
 /// marks read of a name part past 51 bits. Each panics after its record, the input whole as the step's one event. A read whose
 /// operands or form the tape's reader refuses leaves a tape that does not
 /// read: the line checks each call with that reader before the step, so
-/// only a caller past the line meets it (spec/RECORDER.md 7.2 item 4).
+/// only a caller past the line meets it (spec/RECORDER.md 2.1).
 #[test]
 fn n_wake_the_caller_s_faults_panic_after_their_record() {
     let (p, q) = (part(0), part(1));
@@ -2967,7 +2964,7 @@ fn r18_a_listen_switches_both_groups() {
 }
 
 // S3c: the leader known from Raft's fact 8 (server/DESIGN.md 2.5, "The
-// leader known", as built at S3c).
+// leader known").
 
 impl T {
     /// Raft's word for group `g`, its fact 8: server `leader` leads in
@@ -3094,7 +3091,7 @@ fn r29_raft_s_word_outlasts_a_gain_and_a_loss() {
     t.done();
 }
 
-// N-flow (server/DESIGN.md 2.11 and 5.3, as built at S3f).
+// N-flow (server/DESIGN.md 2.11 and 5.3).
 
 /// SHAPES 7.6's `END` codes these rows read.
 const END_RETRY: u8 = 142;
@@ -3173,9 +3170,9 @@ impl T {
     /// `NAME`, its rows written and marked durable, closed and opened
     /// again in this life, as resource 2: its copies wait for the restore
     /// the open asked of the journal, so neither group's fold is loaded
-    /// (spec/SHELL.md 2.6, "H4b's review fixes"). Under `Inside` this is
-    /// how a group's fold is not loaded: an open with no restore holds
-    /// both groups, applied at 0, in its step.
+    /// (spec/SHELL.md 2.6). Under `Inside` this is how a group's fold is
+    /// not loaded: an open with no restore holds both groups, applied at
+    /// 0, in its step.
     fn reopen(&mut self) {
         self.durable();
         self.step(NodeIn::Line(LineCall::Close { resource: 1 }));
@@ -3932,8 +3929,8 @@ fn bites_saying(id: &str, test: &str, says: &str) {
     );
 }
 
-// N-own (server/DESIGN.md 2.10, as built at S5a): a server's own asks, in
-// call 1, and their answers, kind 9 items.
+// N-own (server/DESIGN.md 2.10): a server's own asks, in call 1, and their
+// answers, kind 9 items.
 
 /// One own ask's entry in a hand-in: local link `link`, then the whole
 /// `ASK` message.
@@ -4175,9 +4172,9 @@ fn n5_slot_table_3_off_bites_an_own_ask() {
     bites("slot-table.3", "n_own_the_judge_s_refusals_go_up_as_kind_9");
 }
 
-// N-call (server/DESIGN.md 2.9, as built at S7): a path call judged at the
-// leader and handed up as kind 2, hand-ins in call 1, a handed-in write's
-// answer as kind 9 with its number in the run, and the call's end.
+// N-call (server/DESIGN.md 2.9): a path call judged at the leader and
+// handed up as kind 2, hand-ins in call 1, a handed-in write's answer as
+// kind 9 with its number in the run, and the call's end.
 
 /// A path call of method `m`, its argument the int 7, on
 /// `["<a partition of group g>", "r"]`: ask `ask` on its link, number
@@ -4676,10 +4673,10 @@ fn n_call_a_hand_in_s_faults_panic_after_their_record() {
     }
 }
 
-// N-call, S7b (server/DESIGN.md 2.9, as built at S7b): a root call taken at
-// once on any server, its end of group "none" answered at once; an own call
-// of the line taken at its leader and handed up on local link 0 with bit
-// 31; and the two rows S7a's recheck asked for.
+// N-call, S7b (server/DESIGN.md 2.9): a root call taken at once on any
+// server, its end of group "none" answered at once; an own call of the
+// line taken at its leader and handed up on local link 0 with bit 31; and
+// the two rows S7a's recheck asked for.
 
 /// Node's name for local link 0: bit 31 set.
 const LOCAL: u32 = 1 << 31;
@@ -4875,7 +4872,7 @@ fn n_call_a_close_keeps_another_resource_s_queued_kind_9_and_an_own_ask_s_in_ord
     t.done();
 }
 
-// ---- N-fresh: a fresh point (server/DESIGN.md 2.13, as built at S5c) ----
+// ---- N-fresh: a fresh point (server/DESIGN.md 2.13) ----
 
 /// A Node with `NAME` open, a follower whose leader known is server 1 on
 /// both groups, in term 1.
@@ -5138,7 +5135,7 @@ fn n_fresh_of_a_resource_not_open_panics_after_its_record() {
 
 /// A step's walks of pictures visit at most this many places and write at
 /// most this many bytes of rows, and the row or piece that reaches it (the
-/// client page's 2.10, "A picture across steps", pick 6).
+/// client page's 2.10, "A picture across steps").
 const WALK_PLACES: u32 = 4096;
 const WALK_BYTES: u64 = 64 << 10;
 

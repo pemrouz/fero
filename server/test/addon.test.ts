@@ -1,9 +1,9 @@
-// The addon (spec/SHELL.md 2.8, "As built at H8"): one real server in this process, outside any
-// world, its line the addon's (server/line.ts) and its main thread the live shell's
-// (server/shell.ts). A server's open by `fero`, an own write, a read through `data`, health
-// rows (call 4), a close made between turns, a stop and a start again on the same dir, and the
-// take room an external buffer (7.1, risk 9). And, in a child process, the addon across a
-// process's Node environments ("H8's review fixes", fix 1).
+// The addon (spec/SHELL.md 2.8): one real server in this process, outside any world, its line the
+// addon's (server/line.ts) and its main thread the live shell's (server/shell.ts). A server's open
+// by `fero`, an own write, a read through `data`, health rows (call 4), a close made between
+// turns, a stop and a start again on the same dir, and the take room an external buffer (7.1, risk
+// 9). And, in a child process, the addon across a process's Node environments ("H8's review
+// fixes", fix 1).
 //
 // The addon is the repo's release build, built here by cargo unless FERO_ADDON names one. Node
 // gives a process one addon server, so the tests run in order, in this one file. Each test has a

@@ -2296,19 +2296,18 @@ fn kernel_events(args: &[String]) -> ExitCode {
 
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
 /// <n|off>] [--threads one|group|shared2|shared3|shared4]`: seeds of the full-stack world
-/// (server/DESIGN.md 2.1, as built at S4a) under the Rust driver.
-/// `--threads` is how a server's groups sit on its kernel threads, `group`
-/// unless given (spec/SHELL.md 2.15, as built at HT3); `one` is one Node a
-/// server, whose lines are those before HT3. `--every` is the tapes' digest spacing,
-/// 1 unless given, `off` for tapes that record nothing (spec/RECORDER.md
-/// 5.1, as built at R4); since R5 the seed lines move with it, as they fold
-/// the tapes (2.7).
-/// One seed line each, `<config> <seed> <events> <hash> heal <n>` and the
-/// chaos drawn, then [`full_ok`]'s line; a red seed stops the run
-/// with [`full_red`]'s line, which names the tick it reached. On its error
-/// stream: the sums, and the Rust half's share of the drain (7.1 risk 1),
-/// provisional on any box but the quiet machine: outside steps and Node
-/// steps a seed, and native time a seed.
+/// (server/DESIGN.md 2.1) under the Rust driver. `--threads` is how a
+/// server's groups sit on its kernel threads, `group` unless given
+/// (spec/SHELL.md 2.15); `one` is one Node a server, whose lines are those
+/// before HT3. `--every` is the tapes' digest spacing, 1 unless given,
+/// `off` for tapes that record nothing (spec/RECORDER.md 5.1); since R5 the
+/// seed lines move with it, as they fold the tapes (2.7). One seed line
+/// each, `<config> <seed> <events> <hash> heal <n>` and the chaos drawn,
+/// then [`full_ok`]'s line; a red seed stops the run with [`full_red`]'s
+/// line, which names the tick it reached. On its error stream: the sums,
+/// and the Rust half's share of the drain (7.1 risk 1), provisional on any
+/// box but the quiet machine: outside steps and Node steps a seed, and
+/// native time a seed.
 fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {

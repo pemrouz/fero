@@ -1,5 +1,5 @@
 // The lapse's monitors (`lapse.ts`) on hand-made logs: green on a lapse as it should go, and each
-// check red on its fault (server/DESIGN.md 2.12, as built at S5b2, item 10).
+// check red on its fault (server/DESIGN.md 2.12).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type GroupLog, type Rec } from '../log.ts'
@@ -65,8 +65,8 @@ test('after-lapse: a write told lapsed that landed, or with no end in its group,
   red(() => checkLapse(sessions, [log('orders', 0, [write(1)])], history([told(2n)]), null), /holds no end of session/)
 })
 
-// M-lease (client DESIGN 2.20 pick 3): the lease row written at tick 100 (number 1) and removed at
-// tick 1,700, with `session.ms` 1,500 and a span of 500.
+// M-lease (client DESIGN 5.1): the lease row written at tick 100 (number 1) and removed at tick
+// 1,700, with `session.ms` 1,500 and a span of 500.
 const at = (tick: number): number => START_MS + tick
 const leaseLog = (): GroupLog[] => [log('#sessions', 0, [{ ...lease(at(100), { at: 1 }), stream: S, number: 1 }, lease(at(1700), undefined)])]
 

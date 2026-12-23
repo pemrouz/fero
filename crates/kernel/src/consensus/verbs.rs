@@ -1,6 +1,5 @@
 //! Raft's messages to and from SHAPES 7.4's verbs (spec/SHELL.md 2.6 and
-//! 3.2, as built at H4a and H4b), and the read of a member's verb under
-//! `links.7`'s bound.
+//! 3.2 and H4b), and the read of a member's verb under `links.7`'s bound.
 //!
 //! Each message Raft sends a peer has one verb: a vote or a pre-vote is a
 //! `VOTE` (flag bit 1 for a transfer's, etcd's `CampaignTransfer` context),
@@ -127,10 +126,10 @@ pub(crate) const fn is_verb(verb: u8) -> bool {
 
 /// A member's batch, copied out of its frame into an entry's data, with
 /// the mark of the strict read the link's read made of it (spec/SHELL.md
-/// 2.6, "Before H4c's switch"): the mark rides through Raft, its log, its
-/// rows and its applies with the bytes, and Raft never reads it. The apply
-/// opens the batch by it (`Input::Opened`), so a follower runs the
-/// checksum and the strict read once (`batch-checksum.1`).
+/// 2.6): the mark rides through Raft, its log, its rows and its applies
+/// with the bytes, and Raft never reads it. The apply opens the batch by
+/// it (`Input::Opened`), so a follower runs the checksum and the strict
+/// read once (`batch-checksum.1`).
 #[derive(Debug)]
 pub(crate) struct Marked {
     bytes: Vec<u8>,
@@ -152,13 +151,12 @@ pub(crate) fn mark(data: &pb::Data) -> Option<Checked> {
 /// Whether a member's Raft verb reads under `links.7`'s bound, sent by
 /// `from` to `to`, by peer id; and, for an `APPEND` of entries, whether
 /// each entry's batch reads strictly (`batch-checksum.1`; spec/SHELL.md
-/// 2.6, "H4b's review fixes" and "Before H4c's switch"): its length, its
-/// checksum, its head and every record. The frame's checksum leaves
-/// batches out, so a bad one is caught here, at the link's read, before
-/// Raft takes it, never a row, an answer or a count toward a commit. Each
-/// read's mark goes on `marks`, in the order the batches came, for
-/// [`read`]. Off, no batch is read here and none is marked: the apply
-/// reads each strictly.
+/// 2.6): its length, its checksum, its head and every record. The frame's
+/// checksum leaves batches out, so a bad one is caught here, at the link's
+/// read, before Raft takes it, never a row, an answer or a count toward a
+/// commit. Each read's mark goes on `marks`, in the order the batches
+/// came, for [`read`]. Off, no batch is read here and none is marked: the
+/// apply reads each strictly.
 pub(crate) fn check(
     verb: u8,
     flags: u8,

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""The laptop's sheet (spec/SHELL.md 5.5, "Part 1 as built", "Part 2's first pins" and "The server
-pins"): one page
+"""The laptop's sheet (spec/SHELL.md 5.5): one page
 from the results folder.
 
   sheet.py <results folder>      prints sheet.md: where it ran, the idle checks, the floors and C,

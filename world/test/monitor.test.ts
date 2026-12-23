@@ -1,8 +1,8 @@
-// The client's monitors (world/monitor.ts; client DESIGN 2.16 pick 11), the log they read
-// (world/log.ts), the history (world/history.ts) and the frame watch (world/watch.ts), on one
-// small seed made by hand: two batches in each group of `orders`, one client's writes, reads,
-// callbacks and frames. The seed as made is green. Each test then plants one mistake, the kind
-// its monitor exists for, and the seed must turn red by that monitor's name.
+// The client's monitors (world/monitor.ts; client DESIGN 5.1), the log they read (world/log.ts),
+// the history (world/history.ts) and the frame watch (world/watch.ts), on one small seed made by
+// hand: two batches in each group of `orders`, one client's writes, reads, callbacks and frames.
+// The seed as made is green. Each test then plants one mistake, the kind its monitor exists for,
+// and the seed must turn red by that monitor's name.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -531,7 +531,7 @@ test('a cursor\'s text is read strictly: its one base64url form, a slot at least
   assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
 })
 
-// C8 (client DESIGN 2.17): the calls. They go to a second resource, `totals`, whose group 0 holds
+// C8 (client DESIGN 5.1): the calls. They go to a second resource, `totals`, whose group 0 holds
 // the take records, so `orders`' monitors read the seed as before. Three calls: `stamp` on p3,
 // told done (stream S1, number 1, call id 1); `boom` on p4, told threw (number 1, call id 2); and
 // `fan` on the root, told done (number 0, call id 3). Each sends one ASK on link 2 and is
@@ -666,7 +666,7 @@ test('CL7: a still call with two copies is red; one answered retry first, or who
   assert.deepEqual(checkSeed(callSeed({ frames: (w, h) => { callFrames(w, h); w.down(2) } })), { calls: 3, still: 3, copies: 3 })
 })
 
-// C9a's `churn` (client DESIGN 2.18): a remove of a row not there is logged as a record with no
+// C9a's `churn` (client DESIGN 5.1): a remove of a row not there is logged as a record with no
 // change and told done at the row's version as it stood (`judged-writes.4`), 0 before its first
 // change. Two such removes of p4, then a read of p4 from that floor, absent.
 const S3 = 0x0abc_def0_1234n
@@ -733,7 +733,7 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
   checkSeed(seed({ frames: turn }))
 })
 
-// C9c's checks (client DESIGN 2.21 picks 4 to 6), each red on its planted fault.
+// C9c's checks (client DESIGN 5.1), each red on its planted fault.
 const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(w, {
   ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,

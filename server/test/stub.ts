@@ -116,7 +116,7 @@ export class Script implements Line {
   #next = 1
   /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
   short = 0
-  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 6.4, R4a); none by default. */
+  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 5.1, R4a); none by default. */
   answer: (res: number, q: ReadQuery) => Uint8Array = () => new Uint8Array(0)
   /** Called at each call before anything else: a test sets it to refuse a call outside a server's step, as the world does. */
   guard: (call: string) => void = () => {}

@@ -1,12 +1,12 @@
-// The sweep (server/DESIGN.md 6, S8's picks 2 to 4): each configuration's seeds in shards
-// through the runner (`world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, V5-32), at
-// most `--jobs` processes at once, configuration after configuration. Each shard's seed lines
-// and its error stream go to files of their own under `<out>/shards/`; with `--resume` a shard
-// whose file already holds its `ok world` or `FAIL world` line is not run again, so a restart
-// loses only the shards under way (never by default, since the code may have moved). Then, a
-// configuration a file, `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL`
-// lines; and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed)
-// and its reach lines summed over its shards, each count still at 0 named.
+// The sweep (server/DESIGN.md 6): each configuration's seeds in shards through the runner
+// (`world/run.ts --config <c> --seeds <a>..<b> --shard <i>/<n>`, V5-32), at most `--jobs` processes
+// at once, configuration after configuration. Each shard's seed lines and its error stream go to
+// files of their own under `<out>/shards/`; with `--resume` a shard whose file already holds its
+// `ok world` or `FAIL world` line is not run again, so a restart loses only the shards under way
+// (never by default, since the code may have moved). Then, a configuration a file,
+// `<out>/<config>.txt`: its seed lines in seed order and its `ok world` line, or its `FAIL` lines;
+// and `<out>/summary.txt`: a line a configuration (seeds, green, red, the time a seed) and its
+// reach lines summed over its shards, each count still at 0 named.
 //
 //   node world/sweep.ts [--configs a,b] [--seeds 1..1000] [--shards 10] [--jobs 2] [--threads one|group|shared2|shared3|shared4] [--out <dir>] [--resume] [--kept]
 //       ends `ok sweep: <n> configurations, <m> seeds green`, or `FAIL sweep: ...`.

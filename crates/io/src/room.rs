@@ -1,20 +1,20 @@
-//! The room (spec/SHELL.md 2.8, "The hop's cuts, before H8", cut 2): a
-//! buffer the line calls that fill a buffer write into.
+//! The room (spec/SHELL.md 2.8): a buffer the line calls that fill a
+//! buffer write into.
 //!
 //! A room goes to the kernel thread with each call that fills it (a take,
 //! a read, and since H8 call 4's health) and comes back in the call's
 //! answer, Node having written from its first byte as many bytes as the
 //! answer says. It is never cut or moved while it lives. A call asks as
 //! many bytes as its caller's buffer holds, at most the room's length, and
-//! the tape records that size (2.8, "As built at H8", pick 4). The take
-//! room is made once, of its length, and never grown: `bare` and the
-//! tests make one a server, and the addon's is one for the process, kept
-//! and never freed (`line.rs`, "H8's review fixes", fix 2), over whose
-//! bytes the addon makes one external `ArrayBuffer`, so JavaScript reads
-//! each take where Node wrote it and the main thread copies nothing. The
-//! addon's read room is not the take room: it is made anew, larger, when
-//! a call asks more than it holds (`line.rs`). The memory is Rust's: no
-//! pointer to JavaScript's memory crosses to the kernel thread.
+//! the tape records that size (2.8). The take room is made once, of its
+//! length, and never grown: `bare` and the tests make one a server, and
+//! the addon's is one for the process, kept and never freed (`line.rs`,
+//! "H8's review fixes", fix 2), over whose bytes the addon makes one
+//! external `ArrayBuffer`, so JavaScript reads each take where Node
+//! wrote it and the main thread copies nothing. The addon's read room is
+//! not the take room: it is made anew, larger, when a call asks more
+//! than it holds (`line.rs`). The memory is Rust's: no pointer to
+//! JavaScript's memory crosses to the kernel thread.
 
 /// One buffer of a fixed length, lent with each call that fills it.
 #[derive(Debug, Default)]
@@ -22,7 +22,7 @@ pub struct Room {
     bytes: Bytes,
     /// How many of its bytes the next call that fills it may fill, and
     /// the size its tape event records: its length unless asked less
-    /// (SHELL 2.8, "As built at H8", pick 4).
+    /// (SHELL 2.8).
     asked: usize,
 }
 
@@ -47,10 +47,9 @@ impl Room {
     }
 
     /// A room of `len` bytes whose memory is kept for the whole process,
-    /// never freed, whatever becomes of the room (SHELL 2.8, "As built at
-    /// H8", pick 4): the addon's take room, made once a process, which
-    /// JavaScript reads through an external buffer that may outlive any
-    /// server.
+    /// never freed, whatever becomes of the room (SHELL 2.8): the
+    /// addon's take room, made once a process, which JavaScript reads
+    /// through an external buffer that may outlive any server.
     #[must_use]
     pub fn kept(len: usize) -> Room {
         Room { bytes: Bytes::Kept(Box::leak(vec![0; len].into_boxed_slice())), asked: len }

@@ -19,10 +19,10 @@ switch = ["rule/switch"]
 # environment. The default build and the packed install leave it off, and
 # `tools/pack.mjs` refuses an addon built with it.
 pins = []
-# A test build for one early number (spec/SHELL.md 2.11, "`tls-timing`: the
-# picks"): the links wrapped in `rustls`, PERF-08 and PERF-11 read both
-# ways. Never in the packed addon: `tools/pack.mjs` refuses an addon whose
-# bytes name `rustls`, and `node` names no such feature.
+# A test build for one early number (spec/SHELL.md 2.11): the links
+# wrapped in `rustls`, PERF-08 and PERF-11 read both ways. Never in the
+# packed addon: `tools/pack.mjs` refuses an addon whose bytes name
+# `rustls`, and `node` names no such feature.
 tls-timing = ["dep:rustls"]
 
 [dependencies]
@@ -31,14 +31,14 @@ rule = { path = "../rule" }
 # The boot record's bytes (SHAPES 6.2), the journal's file header, its
 # segments and rows (6.3, 6.6).
 wire = { path = "../wire" }
-# Node's rows and restores (spec/SHELL.md 1.1; 2.5, "As built at H3"): the
-# journal takes Node's rows as a step gives them, and boot and the reader
-# hand back the rows a `Boot` input holds. In-repo, no I/O, no std.
+# Node's rows and restores (spec/SHELL.md 1.1; 2.5): the journal takes
+# Node's rows as a step gives them, and boot and the reader hand back the
+# rows a `Boot` input holds. In-repo, no I/O, no std.
 kernel = { path = "../kernel" }
 
-# Linux only (spec/SHELL.md 0, pick 2): off Linux the crate is its start
-# check alone, which refuses `no-server-here`, and it takes no outside
-# crate. Each outside crate is on the allow-list, spec/crates.json, at the
+# Linux only (spec/SHELL.md 1.1): off Linux the crate is its start check
+# alone, which refuses `no-server-here`, and it takes no outside crate.
+# Each outside crate is on the allow-list, spec/crates.json, at the
 # version pinned here (`node tools/crates-gate.mjs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 # `fallocate`, for the journal's segments made at full size (spec/SHELL.md
@@ -47,7 +47,7 @@ kernel = { path = "../kernel" }
 nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 # The link threads' readiness loops, Linux's epoll, and their sockets
 # (spec/SHELL.md 2.7; V5-58). Only `os-poll` and `net`: on Linux it brings
-# `libc` alone, and its `log` feature stays off (2.7, "As built at H5").
+# `libc` alone, and its `log` feature stays off (2.7).
 mio = { version = "=1.2.6", default-features = false, features = ["os-poll", "net"] }
 # Only under the feature `tls-timing` (2.11): TLS 1.3 alone, `ring`'s
 # provider, no logging. Each crate it brings is on the allow-list as the
@@ -58,8 +58,8 @@ rustls = { version = "=0.23.49", default-features = false, features = ["ring", "
 # The tests switch markers off one at a time (tests/plants.rs), as flow's
 # do. A dev-dependency's features reach only the test build.
 rule = { path = "../rule", features = ["switch"] }
-# The world's replay loop (spec/SHELL.md 2.9, "As built at H7"): a real
-# dir's lives replayed through the loop the world's tapes go through
+# The world's replay loop (spec/SHELL.md 2.9): a real dir's lives replayed
+# through the loop the world's tapes go through
 # (`sim::replay::replay_made`). A test dependency only: it brings the
 # kernel's `switch` and `tally` into the test build, never into a build
 # that ships, and io's wall does not read test dependencies.

@@ -30,10 +30,10 @@ import { Issuer, Streams, namePart } from './issue.ts'
 import { type Local, type Restart, restart } from './marks.ts'
 import { type Feed, type Rec, Reader, type Source } from './reader.ts'
 
-/** The pause between a life's end and the next life's start (pick 15; a guess). */
+/** The pause between a life's end and the next life's start (a guess). */
 export const PAUSE_MS = 100
 
-/** One source record, as `fn` gets it (pick 5 of 6.3). */
+/** One source record, as `fn` gets it. */
 export interface Entry {
   /** The change, as the codec reads it. */
   readonly rec: Change
@@ -58,7 +58,7 @@ export interface Runner {
   stop(): Promise<void>
 }
 
-/** What a deriver runs on (pick 2 of 6.3): the seams R4 puts over a server's main thread. */
+/** What a deriver runs on: the seams R4 puts over a server's main thread. */
 export interface StartOpts {
   /** The client's step object: the session the joins, home row and claim go on, and the reader's streams. */
   client: Client
@@ -191,7 +191,8 @@ export class Loop implements Runner {
       const got = await this.#expired(over.end)
       if (got === 'stopped') return
       if (got === 'again' || got === 'failed') {
-        // A fresh point not reached ends the life as a failure (R5, pick 4), as `derive-loop.9` reads one.
+        // A fresh point not reached ends the life as a failure (R5), as `derive-loop.9` reads
+        // one.
         failed = got === 'failed'
         await this.#sleep()
         continue
@@ -305,7 +306,7 @@ export class Loop implements Runner {
     })
     let reader: Reader | null = null
     try {
-      // The reader's first end ends the life at once, even while fn runs (pick 7).
+      // The reader's first end ends the life at once, even while fn runs.
       if (ended === null) {
         reader = new Reader({
           feed: o.feed, source: o.source, cursors: r.cursors, queued: (s, q) => { iss.queued(s, q) },
@@ -374,8 +375,8 @@ export class Loop implements Runner {
   /**
    * `END expired` (2.7): the marks read again, then a jump, or a stop for good. A read below the
    * cut is made again once a fresh point of the target is reached, since this server's copies may
-   * lag (R5, pick 4; 7.2 item 2); a point not reached, or one that cannot be asked, ends the
-   * life as a failure (`'failed'`).
+   * lag (2.7); a point not reached, or one that cannot be asked, ends the life as a
+   * failure (`'failed'`).
    */
   async #expired(end: End): Promise<Restart | Again | 'failed'> {
     // Off, it stops at once: the marks are not read again.
@@ -425,10 +426,10 @@ export class Loop implements Runner {
   }
 }
 
-/** Starts a deriver on its seams (pick 1 of 6.3): its first life begins at once. */
+/** Starts a deriver on its seams: its first life begins at once. */
 export const start = (o: StartOpts): Loop => new Loop(o)
 
-/** The options `derive()` takes in slice 1 (pick 18; pick 10 of 6.3): the reader name, or a FeroError `bad-arg`. */
+/** The options `derive()` takes in slice 1: the reader name, or a FeroError `bad-arg`. */
 export const options = (source: unknown, target: { readonly name: string }, fn: unknown, opts: unknown = {}): { name: string } | FeroError => {
   const later = (detail: string): FeroError => refused('bad-arg', target.name, { detail, hint: 'It is not built yet: derive(source, target, fn) with a name, from earliest.' })
   if (Array.isArray(source)) return later('derive() over several sources')

@@ -1,7 +1,7 @@
 #!/bin/sh
 # idle.sh <command> [args...]: wait until the laptop is idle, then run the command
-# (spec/SHELL.md 5.5, "Part 1 as built"; the rules are in idle.py). It takes the place of the
-# study box's timing lock in the rivals' copies. It writes nothing to stdout before the command.
+# (spec/SHELL.md 5.5; the rules are in idle.py). It takes the place of the study box's timing
+# lock in the rivals' copies. It writes nothing to stdout before the command.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 python3 -I "$here/idle.py" full

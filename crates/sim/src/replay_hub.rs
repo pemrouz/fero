@@ -1,9 +1,9 @@
 //! The line of a server of several kernel threads, replayed (spec/SHELL.md
-//! 2.15, as built at HT3, pick 11): the hub's calls ([`kernel::hub::Line`])
-//! run again over the front's record of them (tape kind 24), each part's
-//! result taken in order from the replay of the thread it went to. So what
-//! the main thread was handed is worked out again from the tapes alone, and
-//! a part no replay made, or one left over, is a fault.
+//! 2.15): the hub's calls ([`kernel::hub::Line`]) run again over the
+//! front's record of them (tape kind 24), each part's result taken in order
+//! from the replay of the thread it went to. So what the main thread was
+//! handed is worked out again from the tapes alone, and a part no replay
+//! made, or one left over, is a fault.
 //!
 //! Each thread's tape is first replayed alone, as [`crate::replay`] does.
 //! What its steps gave the hub ([`Stepped`]) is kept: the line's own events
@@ -11,16 +11,16 @@
 //! replay also gives its record of the calls, with the links it saw end
 //! before each ([`Front`]), which the hub forgets as the world's did.
 //!
-//! Since HT6 (spec/SHELL.md 2.15, "As built at HT6: the picks") a real
-//! life's line view is made the same way ([`line_view`]). A hard kill
-//! loses the last buffer of each thread's tape, so a part a thread's own
-//! cut tape held is missing: the life's line view then ends at that call,
-//! and says so (pick 4). A part missing from a tape that lost nothing is a
-//! fault, and so is a part that is not what the hub asks for.
+//! Since HT6 (spec/SHELL.md 2.15) a real life's line view is made the same
+//! way ([`line_view`]). A hard kill loses the last buffer of each thread's
+//! tape, so a part a thread's own cut tape held is missing: the life's line
+//! view then ends at that call, and says so. A part missing from a tape
+//! that lost nothing is a fault, and so is a part that is not what the hub
+//! asks for.
 //!
 //! Which thread an open's groups go to is worked out again too, by the
 //! hub's own rule ([`Seats`]) over the opens and closes of the front's
-//! record (pick 17): a part of an open is looked for on that thread alone.
+//! record: a part of an open is looked for on that thread alone.
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -296,7 +296,7 @@ impl Door for Replayed {
 
     /// What form 4 told the threads this open goes to, behind its open. With
     /// none, empty lists: no thread was told, as when each holds an open
-    /// group already (spec/SHARED.md pick 7), or the parts then say what is
+    /// group already (spec/SHELL.md 2.15), or the parts then say what is
     /// missing.
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>) {
         let told = self.opening.iter().find_map(|t| match self.next_hand(*t, 1) {
@@ -387,9 +387,8 @@ fn hub(project: &str, most: Option<u64>, threads: Vec<Parts>, view: &mut Vec<u8>
 /// A real life's line view, from its threads' replays, `threads[t]` thread
 /// `t`'s ([`crate::replay::replay_made_views`]), and why it ends early or
 /// leaves parts over, when a hard kill lost a tape's end (spec/SHELL.md
-/// 2.15, "As built at HT6: the picks", 4). `most` is the most threads that
-/// groups of the life shared, none under `group` (pick 17). A life of one
-/// thread's is its replay's.
+/// 2.15). `most` is the most threads that groups of the life shared, none
+/// under `group`. A life of one thread's is its replay's.
 ///
 /// # Errors
 /// What the hub and the tapes do not agree on.
@@ -520,7 +519,7 @@ mod tests {
     }
 
     /// The same on threads that groups of several resources share
-    /// (spec/SHARED.md 4, S6): two resources on two threads, a group of each
+    /// (spec/SHELL.md 2.15): two resources on two threads, a group of each
     /// on either, and on three, where one thread holds two.
     #[test]
     fn a_line_of_shared_threads_replays_from_their_tapes() {

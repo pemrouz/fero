@@ -785,8 +785,7 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
         (ENDS, "calls' ends", !fx.ends.is_empty()),
         (ENDS, "calls' values", !fx.results.is_empty()),
         // No world writes near 1 MiB, so no path call reads a batch the
-        // door said is full (`links.4`; spec/SHELL.md 2.6, "Before H4c's
-        // switch").
+        // door said is full (`links.4`; spec/SHELL.md 2.6).
         (0, "a batch to seal at 1 MiB", fx.full.is_some()),
     ];
     for (bit, what, filled) in parts {

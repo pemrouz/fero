@@ -6,9 +6,9 @@
 //! for the step's keys, each key counted once, then their first key index
 //! entries found, then both cache lines of the places found touched, each
 //! pass over all the asks before the next, so their cache misses overlap
-//! (DESIGN 0 pick 3, 5.6). The find each warming makes is the ask's one
-//! probe of the key index: the judge goes on from where it stopped
-//! (`end.rs`, CP3).
+//! (DESIGN 2.5, 5.6). The find each warming makes is the ask's one probe
+//! of the key index: the judge goes on from where it stopped (`end.rs`,
+//! CP3).
 //!
 //! **The order**, for each ask in turn:
 //! 1. the stream: an ask at or below its stream's mark at the log end is
@@ -122,8 +122,8 @@ pub const LEFT_OUT: u8 = 255;
 
 /// SHAPES 11.7's `forbidden` (21): an ask from outside that names a slot
 /// leader's own stream, a write or a call, the link's refusal name since
-/// slice 1b's H6 (spec/SHELL.md 2.2, "As built at H6"; 2.14), where it was
-/// [`LEFT_OUT`] (the kernel's design, 2.5).
+/// slice 1b's H6 (spec/SHELL.md 2.2; 2.14), where it was [`LEFT_OUT`] (the
+/// kernel's design, 2.5).
 pub const FORBIDDEN: u8 = 21;
 
 /// Done (SHAPES 11.7: 0).
@@ -294,11 +294,11 @@ impl Group {
         // The warming's lists hold the asks with a key; `k` counts them.
         let mut k = 0u32;
         for (i, ask) in (0u32..).zip(asks) {
-            // The cap (`links.4`'s batch half; spec/SHELL.md 2.6, "Before
-            // H4c's switch"), before anything of the ask is judged: one that
-            // does not fit what is left of a batch that holds records stops
-            // the step, to be stepped again once the batch is sealed, or is
-            // refused `retry` while the batch before waits for its place. A
+            // The cap (`links.4`'s batch half; spec/SHELL.md 2.6), before
+            // anything of the ask is judged: one that does not fit what is
+            // left of a batch that holds records stops the step, to be
+            // stepped again once the batch is sealed, or is refused
+            // `retry` while the batch before waits for its place. A
             // hand-in's writes were reckoned together (`hand.rs`), so only
             // one that could never fit is told here.
             let fit = self.fit(most(ask));
@@ -671,8 +671,8 @@ impl Group {
             }
         }
         // More than any batch takes in: refused `too-large`, a final
-        // refusal, logged on a resend (spec/SHELL.md 2.6, "Before H4c's
-        // switch"; SHAPES question 27).
+        // refusal, logged on a resend (spec/SHELL.md 2.6; SHAPES question
+        // 27).
         if never {
             self.too_large(ask, w, slot, sid, &numbers, spot_of(end.at), mark, fx);
             return;
@@ -1785,8 +1785,7 @@ impl Group {
     /// `too-large` as any final refusal is, its resend's record the row
     /// steps alone. One whose row steps alone could never fit an empty
     /// batch either is not logged, on a resend too: it is answered as a
-    /// first send's is, and a resend is refused again (spec/SHELL.md 2.6,
-    /// "Before H4c's switch").
+    /// first send's is, and a resend is refused again (spec/SHELL.md 2.6).
     #[allow(clippy::too_many_arguments)]
     #[cold]
     fn too_large(
@@ -2200,14 +2199,14 @@ impl EndRead {
 }
 
 /// The value at the log end of the key found at `at`, when `need` asks for
-/// one, and whether bytes may sit in it (DESIGN 2.5, "How the judge reads
-/// the log end for `shape-rule.2`" and its correction). A place at its
-/// applied version is read in place, its applied value being its log end;
-/// a key past it, a place or a key in the overlay, by the walk's fold of
-/// its records in the tail (`shape.rs`), whose bytes sit in the open batch
-/// or in a batch the caller holds sealed and not yet applied, given by
-/// `held`. Past the applied version, `need` false reads only a key whose
-/// records may hold bytes, which `shape-rule.3` reads. `None` for no row.
+/// one, and whether bytes may sit in it (DESIGN 2.5 and its correction). A
+/// place at its applied version is read in place, its applied value being
+/// its log end; a key past it, a place or a key in the overlay, by the
+/// walk's fold of its records in the tail (`shape.rs`), whose bytes sit in
+/// the open batch or in a batch the caller holds sealed and not yet
+/// applied, given by `held`. Past the applied version, `need` false reads
+/// only a key whose records may hold bytes, which `shape-rule.3` reads.
+/// `None` for no row.
 #[allow(clippy::too_many_arguments)]
 fn end_value<'a>(
     c: &'a Chunks,
@@ -2334,9 +2333,9 @@ impl Group {
     /// bytes a step and the result; only when that could pass 64 MiB is
     /// the row after it made, to measure. The record's half is reached only
     /// by a hand-in's op that could never fit any batch, judged while the
-    /// batch before waits (spec/SHELL.md 2.6, item 5): everywhere else the
-    /// cap has reckoned the op's change and 8 bytes more ([`OP_MORE`]),
-    /// which holds the record (`tests/cap.rs`).
+    /// batch before waits (spec/SHELL.md 2.6): everywhere else the cap has
+    /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which
+    /// holds the record (`tests/cap.rs`).
     fn too_big(&mut self, c: &Chunks, ch: &wire::change::Change<'_>, at: At, row: u64, held: &dyn Held) -> bool {
         let made = len64(&self.warm.made);
         if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
@@ -2445,7 +2444,7 @@ fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
             None
         }
         // What is not a number: `conflict`, the lean of the kernel page's
-        // 7.3 item 11 until the owner answers.
+        // SURFACE 7.3 item 11 until the owner answers.
         Found::Other | Found::Object => return Err(CONFLICT),
     };
     let made = match (op, now) {

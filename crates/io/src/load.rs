@@ -1,5 +1,5 @@
-//! `load`: a client of one session over real sockets (spec/SHELL.md 2.2,
-//! "As built at H6"), for `three.rs`, the thread hop and `bin/load.rs`.
+//! `load`: a client of one session over real sockets (spec/SHELL.md 2.2),
+//! for `three.rs`, the thread hop and `bin/load.rs`.
 //!
 //! Each write is one item, an update of `[part, "r"]` (or of one of
 //! `rows` rows, in that one partition or, with `spread`, each row in a
@@ -18,12 +18,11 @@
 //! write's latest copy is taken. Any other refusal stops the client:
 //! `load` refuses nothing a server may refuse it for.
 //!
-//! For the pins (spec/SHELL.md 5.5, "The server pins on `bare` and
-//! `load`") a client may also write values of a set size (`bytes`), draw
-//! each timed write's row at random (`draw`), write each row once first
-//! (`fill`, at a window of [`FILL_WINDOW`], before the clock), wait after
-//! each answer for the next mark of the steady clock (`marks`), and put at
-//! most `frame` asks in one frame.
+//! For the pins (spec/SHELL.md 5.5) a client may also write values of a
+//! set size (`bytes`), draw each timed write's row at random (`draw`),
+//! write each row once first (`fill`, at a window of [`FILL_WINDOW`],
+//! before the clock), wait after each answer for the next mark of the
+//! steady clock (`marks`), and put at most `frame` asks in one frame.
 
 pub mod watch;
 

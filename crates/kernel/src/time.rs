@@ -15,8 +15,8 @@ use alloc::vec::Vec;
 use wire::num::{ix, ix64, len64};
 
 /// Under `Inside`, each member's last clock reading, from its `PING`, and
-/// this server's steady time when it came (spec/SHELL.md 2.6, as built at
-/// H4b), by server number; and the room the median sorts in, kept.
+/// this server's steady time when it came (spec/SHELL.md 2.6), by server
+/// number; and the room the median sorts in, kept.
 #[derive(Debug)]
 pub(crate) struct Readings {
     by: Vec<Option<(u64, u64)>>,

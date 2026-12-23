@@ -1,8 +1,8 @@
-// The servers' main threads in the world (server/DESIGN.md 2.10, as built at S5): each life
-// runs the product's turn and open, its takes are read again by the world's own reader, and
-// the counted pins hold on every seed. Each plant S5 adds turns red at its row's monitor
-// (4.2): J5, J6, J8, J10, J13, J9 with readers, N7 at `turn`, and J11 at `same-bytes`. Since
-// S5a a server life's own writes cross the line on `base`, and J7 turns red at `open`.
+// The servers' main threads in the world (server/DESIGN.md 2.10): each life runs the product's
+// turn and open, its takes are read again by the world's own reader, and the counted pins hold
+// on every seed. Each plant S5 adds turns red at its row's monitor (4.2): J5, J6, J8, J10, J13,
+// J9 with readers, N7 at `turn`, and J11 at `same-bytes`. Since S5a a server life's own writes
+// cross the line on `base`, and J7 turns red at `open`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

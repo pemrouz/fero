@@ -1992,8 +1992,8 @@ impl Cap {
     /// A closed copy's ask withdrawn: true when an ask of `key` waited,
     /// which goes; false when none did, as it was granted first, which
     /// changes nothing. A group's hand-offs come in order and a key is
-    /// never used again in a life (SHARED pick 4), so the ask that waits
-    /// is the closed copy's.
+    /// never used again in a life (SHELL 2.15), so the ask that waits is
+    /// the closed copy's.
     pub fn withdrawn(&mut self, key: Key) -> bool {
         let before = self.waiting.len();
         let mut gone = false;

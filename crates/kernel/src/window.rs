@@ -19,14 +19,13 @@
 //! take, so every notice of one window is of one kind. A take says whether
 //! its notices carry bytes.
 //!
-//! **The row before** (SHAPES 10.6 field 5, bit 2; DESIGN 6, "The
-//! server's S6, its kernel half", pick 3). While something listens, a
-//! row's first notice in the window also carries the row as the last take
-//! left it: its saved copy's bytes, or no row, a span of length 0, for a
-//! place made in the window or saved while not there. A place made in the
-//! window has its first notice at the record that makes it; a found
-//! place's saved copy notes its first notice, since a place can be saved
-//! and get no notice (a field edit the fold refuses).
+//! **The row before** (SHAPES 10.6 field 5, bit 2; DESIGN 6). While
+//! something listens, a row's first notice in the window also carries the
+//! row as the last take left it: its saved copy's bytes, or no row, a span
+//! of length 0, for a place made in the window or saved while not there. A
+//! place made in the window has its first notice at the record that makes
+//! it; a found place's saved copy notes its first notice, since a place
+//! can be saved and get no notice (a field edit the fold refuses).
 //!
 //! **Read again** (SHAPES 10.3 kind 8; the same section, picks 1 and 2).
 //! A take something listens to, whose window had nothing listening at

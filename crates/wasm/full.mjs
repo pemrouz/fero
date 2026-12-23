@@ -1,31 +1,29 @@
 #!/usr/bin/env node
-// Prints the seed lines of the full-stack world (server/DESIGN.md 2.1, as
-// built at S4a), run in the WASM build: one line a seed, the line
-// `sim-run full` prints, so the two can be compared byte for byte
-// (full-compare.sh).
+// Prints the seed lines of the full-stack world (server/DESIGN.md 2.1), run in the
+// WASM build: one line a seed, the line `sim-run full` prints, so the two can be
+// compared byte for byte (full-compare.sh).
 //
 //   node crates/wasm/full.mjs <the .wasm> <configs> <from> <count> [seed|steps] [one|group]
 //
 // The last word is how a server's groups sit on its kernel threads (`full_threads`,
-// spec/SHELL.md 2.15, as built at HT3): `group`, the module's own, unless given.
-// <configs> is a comma list of `base` and `solo`, run in that order in one
-// instance. `seed` (the default) runs each seed whole inside the module
-// with the Rust driver (`full_seed`). `steps` drives each seed from here,
-// one outside step at a time, through the calls `world/run.ts` will use: a
-// life's start opens the configuration's resources and a turn takes into
-// 1 MiB until a take ends without kind 13 (since H4c), each through `full_line`; a client's step is
-// the Rust stand-in's (`full_stand_in`); then the heal (`full_heal` until
-// `full_settled`) and `finish`. In `steps` it also checks that the trap
-// table stays at one address, across seeds and configurations, that each
-// tape of each life, one a kernel thread, comes out whole since its last
-// read, that each server's journal (`full_journal`) is the bytes the fourth
-// word of each of its threads' rows of the trap table names, the rows of
-// threads not made all zeros, and that its tapes and journal read green
-// through `full_trace` (R4),
-// that world time reads back as the world's (`full_now_*`) and that each
-// life's seed is the one the world draws (`full_life_seed_*`). Both modes must print the same
-// lines. A seed that panics prints a `FAIL` line with the panic's message
-// and stops its configuration; the process then exits 1.
+// spec/SHELL.md 2.15): `group`, the module's own, unless given. <configs> is a
+// comma list of `base` and `solo`, run in that order in one instance. `seed` (the
+// default) runs each seed whole inside the module with the Rust driver
+// (`full_seed`). `steps` drives each seed from here, one outside step at a time,
+// through the calls `world/run.ts` will use: a life's start opens the
+// configuration's resources and a turn takes into 1 MiB until a take ends without
+// kind 13 (since H4c), each through `full_line`; a client's step is the Rust
+// stand-in's (`full_stand_in`); then the heal (`full_heal` until `full_settled`)
+// and `finish`. In `steps` it also checks that the trap table stays at one
+// address, across seeds and configurations, that each tape of each life, one a
+// kernel thread, comes out whole since its last read, that each server's journal
+// (`full_journal`) is the bytes the fourth word of each of its threads' rows of
+// the trap table names, the rows of threads not made all zeros, and that its tapes
+// and journal read green through `full_trace` (R4), that world time reads back as
+// the world's (`full_now_*`) and that each life's seed is the one the world draws
+// (`full_life_seed_*`). Both modes must print the same lines. A seed that panics
+// prints a `FAIL` line with the panic's message and stops its configuration; the
+// process then exits 1.
 //
 // In `steps`, when `solo` is among the configurations, the client calls
 // are checked too, on a `solo` seed of their own whose line is not printed

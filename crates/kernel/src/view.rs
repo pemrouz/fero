@@ -115,7 +115,7 @@ impl Group {
     /// How many records the group has applied, outcome records among
     /// them: one less than the offset of the next record to apply (SHAPES
     /// 5.3 field 5). The meter's `records` under a thread a group
-    /// (spec/SHELL.md 2.15, as built at HT4, pick 15).
+    /// (spec/SHELL.md 2.15).
     #[must_use]
     pub fn records(&self) -> u64 {
         self.next - 1
@@ -128,8 +128,8 @@ impl Group {
     }
 
     /// How many calls taken since the last take are still running: the
-    /// next take hands each up (the server page's 2.9, as built at S7,
-    /// "In Node", item 4). Node reads it to know it holds an item.
+    /// next take hands each up (the server page's 2.9, "In Node", item 4).
+    /// Node reads it to know it holds an item.
     #[must_use]
     pub fn fresh_calls(&self) -> u32 {
         self.calls.fresh()

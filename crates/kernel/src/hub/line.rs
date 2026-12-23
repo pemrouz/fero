@@ -1,6 +1,6 @@
-//! The line's calls through the hub (spec/SHELL.md 2.15 item 3, "The
-//! line's calls"; as built at HT3, pick 5), pure: which thread each part of
-//! a call goes to, and each part's answer put back as the one answer.
+//! The line's calls through the hub (spec/SHELL.md 2.15), pure: which
+//! thread each part of a call goes to, and each part's answer put back as
+//! the one answer.
 //!
 //! A [`Line`] is one life's. It holds the routing table, the gathered
 //! list and the resource and point numbers, and asks the threads by one
@@ -129,13 +129,13 @@ pub trait Door {
     /// order, and gives each part's result, in the list's order. The line
     /// reads what a gather, a read and health gave; a door may give any
     /// other part's result empty, and before its thread has stepped it
-    /// (spec/SHELL.md 2.15, as built at HT5, pick 2).
+    /// (spec/SHELL.md 2.15).
     fn step(&mut self, parts: Vec<Part>) -> Vec<Got>;
 
     /// Call 6 in form `form` whose rows are all `thread`'s: its answer in
     /// the caller's buffer, and its length, 0 when it does not fit. One
     /// part by [`Door::step`] unless the door writes its thread's answer
-    /// straight into `buf` (spec/SHELL.md 2.15, as built at HT5, pick 15).
+    /// straight into `buf` (spec/SHELL.md 2.15).
     fn read(&mut self, thread: u64, resource: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let ask = Ask::Read { resource, form, operands: operands.to_vec(), room: len64(buf) };
         self.step(vec![Part { thread, ask }]).first().map_or(0, |g| fill(&g.filled, buf))
@@ -143,8 +143,8 @@ pub trait Door {
 
     /// Before a hand-in's entries are routed, its record made, while a root
     /// call is kept: the calls whose link the front saw end before that
-    /// record leave `calls` (spec/SHELL.md 2.15, as built at HT5, pick 9).
-    /// Nothing by default: a door whose caller lets them go before the call.
+    /// record leave `calls` (spec/SHELL.md 2.15). Nothing by default: a
+    /// door whose caller lets them go before the call.
     fn ended(&mut self, _calls: &mut Calls) {}
 
     /// The woken set, emptied: the threads that woke since each was last
@@ -156,8 +156,8 @@ pub trait Door {
 
     /// The threads of resource `number`'s two groups, `name` its name: made
     /// at the name's first open in a life, each handed the links that are
-    /// up (as built at HT3, pick 7); the same ones at a reopen. The one
-    /// place that says where a group runs.
+    /// up; the same ones at a reopen. The one place that says where a group
+    /// runs.
     fn place(&mut self, number: u64, name: &str) -> [u64; 2];
 
     /// Resource `number` closes: its groups no longer count on their
@@ -185,8 +185,8 @@ fn fill(out: &[u8], buf: &mut [u8]) -> u64 {
 }
 
 /// How many entries call 1's buffer holds: a hand-in takes every one
-/// (spec/SHELL.md 2.15 item 3, "1, hand in"). `entries` was walked by its
-/// heads already ([`Router::split_hand_in`]).
+/// (spec/SHELL.md 2.15). `entries` was walked by its heads already
+/// ([`Router::split_hand_in`]).
 fn count(entries: &[u8]) -> u64 {
     let (mut n, mut at) = (0, 0);
     while let Some(len) = entries.get(at + ix(ENTRY_LINK + 2)..at + ix(ENTRY_LINK + MESSAGE_HEAD)) {
@@ -508,11 +508,10 @@ impl Line {
 
     /// Call 8, an open: the number of a name open already; else the next
     /// one, its two groups' threads handed form 10 and then form 4, and
-    /// only then the table (spec/SHELL.md 2.15 item 3, "An open and the
-    /// table"). A thread that holds another open group gets no form 4: it
-    /// stepped every form 2 and 7 itself, and the thread whose lapse waits
-    /// would hold its own sessions' attempts for nothing (spec/SHARED.md
-    /// pick 7).
+    /// only then the table (spec/SHELL.md 2.15). A thread that holds
+    /// another open group gets no form 4: it stepped every form 2 and 7
+    /// itself, and the thread whose lapse waits would hold its own
+    /// sessions' attempts for nothing (spec/SHELL.md 2.15).
     fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
         if let Some(number) = self.router.number(name) {
             return number;

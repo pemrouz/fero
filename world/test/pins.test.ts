@@ -46,7 +46,7 @@ test('the bars read what the page fixed', () => {
   assert.equal(grown.find((b) => b.name === 'B2')?.met, false)
   const fat = bars(a, [server({ kinds: new Map([['21', { n: 10, bytes: 350 }]]) }), server()])
   assert.equal(fat.find((b) => b.name === 'B1')?.met, false)
-  // Under `Inside` (spec/SHELL.md 5.1, as built at H4c) a boot piece holds rows by reference too.
+  // Under `Inside` (spec/SHELL.md 5.1) a boot piece holds rows by reference too.
   const inside = (bytes: number): ServerCount => server({ kinds: new Map([['6', { n: 2, bytes }], ['21', { n: 8, bytes: 280 }]]) })
   assert.equal(bars([inside(60)], [inside(60)]).find((b) => b.name === 'B1')?.met, true)
   assert.equal(bars([inside(60)], [inside(80)]).find((b) => b.name === 'B1')?.met, false)

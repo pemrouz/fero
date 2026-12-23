@@ -1,11 +1,11 @@
-// TEST-08's viewer on a real run's dirs (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs",
-// pick 7): three `bare` servers on loopback, both leaders on server 1, `load` writing to servers 0
-// and 2 and `load --watch 1` on server 2; each server stopped cleanly and its dir kept; then `io`'s
-// example `trace` and the viewer's check in its real mode. Its rows plant faults in what the check
-// reads. It builds `bare`, `load` and the example by cargo, and runs on Linux alone. Since HT6
-// (spec/SHELL.md 2.15, "As built at HT6: the picks") it runs twice, side by side, the servers with a
-// kernel thread a group and with one for every group, and the writers write to both groups. A
-// second run of each has its leader ended by SIGKILL while the writers write, and is read the same.
+// TEST-08's viewer on a real run's dirs (spec/SHELL.md 2.9): three `bare` servers on loopback, both
+// leaders on server 1, `load` writing to servers 0 and 2 and `load --watch 1` on server 2; each
+// server stopped cleanly and its dir kept; then `io`'s example `trace` and the viewer's check in
+// its real mode. Its rows plant faults in what the check reads. It builds `bare`, `load` and the
+// example by cargo, and runs on Linux alone. Since HT6 (spec/SHELL.md 2.15) it runs twice, side by
+// side, the servers with a kernel thread a group and with one for every group, and the writers
+// write to both groups. A second run of each has its leader ended by SIGKILL while the writers
+// write, and is read the same.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
@@ -20,13 +20,13 @@ import { type Entry, logOf, replayRun } from '../debug.ts'
 const RELEASE = path.join(ROOT, 'target', 'release')
 /**
  * The settings it runs, and what `bare` is told for each. `shared2`: two threads that `orders`' groups
- * share with `#sessions`' and `totals`', one of each on either (spec/SHARED.md).
+ * share with `#sessions`' and `totals`', one of each on either (spec/SHELL.md 2.15).
  */
 const SETTINGS = ['one', 'group', 'shared2'] as const satisfies readonly Threads[]
 type Setting = typeof SETTINGS[number]
 const told = (threads: Setting): Record<string, string> =>
   threads === 'shared2' ? { FERO_BARE_THREADS: 'shared', FERO_BARE_CORES: '2', FERO_BARE_MORE: '#sessions,totals' } : { FERO_BARE_THREADS: threads }
-/** The writers' seconds and pace, taken before any run (pick 7). */
+/** The writers' seconds and pace, taken before any run. */
 const SECONDS = 3, RATE = 200
 
 /** Three ports the system has free now. */
@@ -136,7 +136,7 @@ test('TEST-08 on a real run: every write answered done is found once and in time
 /**
  * A run whose leader was killed: every life replays the same as far as its tapes go, and every
  * write its clients were told is done is found, a seal the kill took counted and no part of the
- * check red (spec/DEBUGGER.md 4; spec/SHELL.md 2.15, "As built at HT6: the picks", 14).
+ * check red (spec/DEBUGGER.md 4; spec/SHELL.md 2.15).
  */
 const killedRun = async (t: { after: (f: () => void) => void, diagnostic: (m: string) => void }, threads: Setting): Promise<void> => {
   const at = mkdtempSync(path.join(os.tmpdir(), 'fero-real-kill-'))
@@ -203,9 +203,9 @@ const oneRun = async (t: { after: (f: () => void) => void }, threads: Setting): 
   const answer = p.answers[0] as Path['answers'][number]
   const placed = p.placed[0] as Path['placed'][number]
   const hit = p.second.find((y) => y.hit !== null && !y.picture)?.hit as NonNullable<Path['second'][number]['hit']>
-  // The order across servers (pick 5): an apply on a server but the sealing one, moved to an
-  // earlier input of its life. Moved to one whose own time is before the seal's but whose next
-  // Tick is not, the order holds; moved to one whose next Tick is before the seal's, it is red.
+  // The order across servers: an apply on a server but the sealing one, moved to an earlier input
+  // of its life. Moved to one whose own time is before the seal's but whose next Tick is not, the
+  // order holds; moved to one whose next Tick is before the seal's, it is red.
   const moved = (n: (u: number, t: number, seal: number) => boolean): { q: Path, red: Path, green: Path, s: number, at: number, seal: number } | undefined => {
     for (const q of paths) {
       const pl = q.placed[0] as Path['placed'][number]

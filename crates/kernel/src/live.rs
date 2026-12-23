@@ -1,5 +1,4 @@
-//! Node with `flow`, the live link's server half (server/DESIGN.md 2.11, as
-//! built at S3f).
+//! Node with `flow`, the live link's server half (server/DESIGN.md 2.11).
 //!
 //! Node owns one `flow::Links` and feeds it inside its own step, so every
 //! input `flow` reads is on the tape (`input-recorder.1`) and a replay
@@ -36,9 +35,9 @@ use crate::view::TableItem;
 
 /// The most places a step's walks of pictures visit, and the most bytes of
 /// rows they write, the row or piece that reaches it written whole
-/// (client/DESIGN.md 2.10, "A picture across steps", pick 6): the
-/// builder's guesses, about a tenth of a millisecond of walk on the cloud
-/// box, provisional.
+/// (client/DESIGN.md 2.10, "A picture across steps"): the builder's
+/// guesses, about a tenth of a millisecond of walk on the cloud box,
+/// provisional.
 pub const WALK_PLACES: u32 = 4096;
 pub const WALK_BYTES: u64 = 64 << 10;
 

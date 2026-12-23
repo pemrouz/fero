@@ -1044,10 +1044,10 @@ fn a_frame_in_its_pointer_form_is_put_back_whole_from_its_rows() {
     assert_eq!(ping, PING);
 }
 
-/// Kind 25's pointer form (spec/SHELL.md 2.15, as built at HT2, pick 7):
-/// only the batches of the `APPEND`s among the messages on the list are
-/// left out and named; the others stay in, and the frame is put back whole
-/// from the list and the rows named.
+/// Kind 25's pointer form (spec/SHELL.md 2.15): only the batches of the
+/// `APPEND`s among the messages on the list are left out and named; the
+/// others stay in, and the frame is put back whole from the list and the
+/// rows named.
 #[test]
 fn a_frame_in_part_leaves_out_only_its_listed_messages_batches() {
     let (whole, batches) = member_frame();

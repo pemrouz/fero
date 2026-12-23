@@ -1,10 +1,10 @@
 #!/bin/sh
-# Keeps a build for later turns (spec/SHELL.md 2.15 item 8's base, and 5.5,
-# "The look at a thread a group: what `perf/` reads, the picks"): `bare`,
-# `load` and the addon with the test feature `pins`, built at this tree's
-# commit, which must be clean, into a new folder, with `build.txt`:
-# `commit <hash>`, the toolchain and when it was made. It never writes into
-# a folder that holds a build.
+# Keeps a build for later turns (spec/SHELL.md 2.15's base, and 5.5, "The look
+# at a thread a group: what `perf/` reads, the picks"): `bare`, `load` and the
+# addon with the test feature `pins`, built at this tree's commit, which must
+# be clean, into a new folder, with `build.txt`: `commit <hash>`, the
+# toolchain and when it was made. It never writes into a folder that holds a
+# build.
 #
 #   sh perf/pins/keep.sh <dir>
 #

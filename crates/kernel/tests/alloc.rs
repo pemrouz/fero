@@ -960,17 +960,16 @@ mod room {
         a_run_that_leaves_gives_its_names_room_back(Leaves::Drop);
     }
 
-    /// CP1 with whole batches through Raft (spec/SHELL.md 2.6, "Before
-    /// H4c's switch", pick 7): three `Inside` Nodes in a ring, every frame
-    /// carried at once and every flush landing at once. The leader of the
-    /// known keys' group takes `PER` steady writes a step from a client
-    /// link, as the group's steady test draws them, each an ask of its own
-    /// in one frame; the step's batch is proposed, sent, answered,
-    /// committed and applied on all three, each Node takes what its main
-    /// thread is owed, and each ticks once a step. After a warm-up of
-    /// [`WARM`] steps, in none of the three does Node's own room grow, nor
-    /// the groups' room, both read by [`kernel::Node::room`], in
-    /// [`STEPS`] steps in all.
+    /// CP1 with whole batches through Raft (spec/SHELL.md 2.6): three
+    /// `Inside` Nodes in a ring, every frame carried at once and every
+    /// flush landing at once. The leader of the known keys' group takes
+    /// `PER` steady writes a step from a client link, as the group's
+    /// steady test draws them, each an ask of its own in one frame; the
+    /// step's batch is proposed, sent, answered, committed and applied on
+    /// all three, each Node takes what its main thread is owed, and each
+    /// ticks once a step. After a warm-up of [`WARM`] steps, in none of
+    /// the three does Node's own room grow, nor the groups' room, both
+    /// read by [`kernel::Node::room`], in [`STEPS`] steps in all.
     ///
     /// As first written the test drew its steps unlike the group's own
     /// test in two ways, which its first run showed: its writers never
@@ -981,7 +980,7 @@ mod room {
     /// steps 2,014, 2,624, 2,844 and 6,469 of a run of 8,000, the open
     /// point that their warm-up holds for one draw (kernel DESIGN 7.2,
     /// "CP1's warm-up holds for one draw"), which this draw meets too
-    /// (spec/SHELL.md 2.6, "CP1's cuts as built").
+    /// (spec/SHELL.md 2.6).
     mod through_raft {
         use alloc::collections::VecDeque;
 
@@ -1267,13 +1266,13 @@ mod room {
     }
 }
 
-/// CP1 over `src/consensus/` (spec/SHELL.md 2.6, "CP1 with Raft in Node";
-/// as built at H4b, and since the cuts before H4c's switch): each word of
-/// [`MAKES`] in its shipped code, by file, counted, with whether it is a
-/// heap call on the steady path (each batch, each entry or each Raft
-/// message) and why it is there. The batch half's bar is one heap call a
-/// batch at most, the buffer Raft keeps; each steady line here is a call
-/// past it, a miss for the owner, never a looser bar.
+/// CP1 over `src/consensus/` (spec/SHELL.md 2.6; as built at H4b, and
+/// since the cuts before H4c's switch): each word of [`MAKES`] in its
+/// shipped code, by file, counted, with whether it is a heap call on the
+/// steady path (each batch, each entry or each Raft message) and why it is
+/// there. The batch half's bar is one heap call a batch at most, the
+/// buffer Raft keeps; each steady line here is a call past it, a miss for
+/// the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),

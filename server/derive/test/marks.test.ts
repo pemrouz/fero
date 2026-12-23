@@ -86,7 +86,7 @@ test('the lowest is over each source slot\'s joined slots and home, a slot with 
   assert.deepEqual([...lowest(H, [at(1, A, 5, 255), at(1, H0, 2, 255)], [[1, A]], null)], [[1, 5n * 256n + 255n]], 'no home: over the joined slots alone')
 })
 
-test('a joined-slot row reads as two whole slots below 4,096; other rows are left alone (pick 5)', () => {
+test('a joined-slot row reads as two whole slots below 4,096; other rows are left alone', () => {
   assert.deepEqual(joinOf('j:3:4095'), [3, 4095])
   assert.deepEqual(joinOf('j:0:0'), [0, 0])
   assert.equal(joinOf('home:x'), null)
@@ -229,7 +229,7 @@ test('the claim: none, it is written under version 0 and the life goes on; its o
   }
 })
 
-test('two names under one name part start together: the claim\'s race goes to one, the other stops config (pick 4)', async () => {
+test('two names under one name part start together: the claim\'s race goes to one, the other stops config', async () => {
   for (const first of [0, 1]) {
     const { s, g } = await server()
     const names = first === 0 ? ['by-day', 'by-week'] : ['by-week', 'by-day']
@@ -246,7 +246,7 @@ test('two names under one name part start together: the claim\'s race goes to on
   }
 })
 
-test('a claim a crash left stands: its name\'s next life goes on, another name stops, in either order (pick 4)', async () => {
+test('a claim a crash left stands: its name\'s next life goes on, another name stops, in either order', async () => {
   for (const order of [['by-day', 'by-week'], ['by-week', 'by-day']] as const) {
     const { s, g } = await server()
     g.put(P, claimRow(H), { name: 'by-day' })
@@ -261,7 +261,7 @@ test('a claim a crash left stands: its name\'s next life goes on, another name s
   }
 })
 
-test('a claim race lost to conflict: the barrier again, then the winner\'s claim is read (pick 4)', async () => {
+test('a claim race lost to conflict: the barrier again, then the winner\'s claim is read', async () => {
   const { s, g } = await server()
   const p = start(s, g)
   p.catch(() => undefined)
@@ -292,7 +292,7 @@ test('two lives of one name start together: both go on, one claim written and on
   assert.equal(g.log.filter((x) => x === `write ${claimRow(H)}`).length, 2, 'both tried; one lost the race and read its own name')
 })
 
-test('a claim row with no name stops the life, as another name\'s does (pick 4)', async () => {
+test('a claim row with no name stops the life, as another name\'s does', async () => {
   const { s, g } = await server()
   g.put(P, claimRow(H), {})
   g.take()
@@ -314,7 +314,7 @@ test('#groups destroyed: the start ends destroyed, a FeroError', async () => {
   assert.equal(e.code, 'destroyed')
 })
 
-test('a claim answered done but skipped is no win: the barrier again, then the claim read again (pick 4)', async () => {
+test('a claim answered done but skipped is no win: the barrier again, then the claim read again', async () => {
   const { s, g } = await server()
   const p = start(s, g)
   p.catch(() => undefined)
@@ -335,7 +335,7 @@ test('a claim answered done but skipped is no win: the barrier again, then the c
   assert.equal(((await why(p)) as FeroError).code, 'config')
 })
 
-test('a home write answered done but skipped is written again, as often as it is: the barrier needs a version (pick 3)', async () => {
+test('a home write answered done but skipped is written again, as often as it is: the barrier needs a version', async () => {
   const { s, g } = await server()
   const p = start(s, g)
   const homes = (): typeof s.got => s.got.filter((x) => x.ask.item?.kind === 'write' && x.ask.item.write.change.rows[1] === homeRow(NAME))
@@ -355,7 +355,7 @@ test('a home write answered done but skipped is written again, as often as it is
   assert.equal(homes().length, 3)
 })
 
-test('the claim\'s write throwing what is not a FeroError ends the start with it, after one try (pick 4)', async () => {
+test('the claim\'s write throwing what is not a FeroError ends the start with it, after one try', async () => {
   const { s, g } = await server()
   const write = s.client.write.bind(s.client)
   let claims = 0
@@ -380,7 +380,7 @@ test('the home slot is the slot of the name\'s text; the rows\' keys', () => {
   assert.equal(claimRow(0xabcn), 'claim:abc')
 })
 
-// ---- R5's done marks (the page's 6.5, pick 2) ----
+// ---- R5's done marks (the page's 6.5) ----
 
 test('doneOf: each source slot\'s done mark at home names its record, the highest of two; another stream, slot or w is a fault', () => {
   assert.deepEqual([...doneOf(H, [done(1, 4), done(1, 9), done(2, 3)], HOME)].sort(), [[1, 9n], [2, 3n]])
@@ -390,7 +390,7 @@ test('doneOf: each source slot\'s done mark at home names its record, the highes
   assert.deepEqual([...doneOf(H, [done(1, 4)], null)], [], 'no home slot: none read')
 })
 
-test('restart: each cursor is the higher of the lowest mark\'s and the done mark\'s, a slot with a done mark alone too (derive-loop.7; R5, pick 2)', async () => {
+test('restart: each cursor is the higher of the lowest mark\'s and the done mark\'s, a slot with a done mark alone too (derive-loop.7; R5)', async () => {
   const { s, g } = await server()
   // Slot 1: record 7's write taken at 100, its done mark at 9. Slot 2: fn wrote home in record 4,
   // its done mark at 2, below. Slot 3: a done mark alone.

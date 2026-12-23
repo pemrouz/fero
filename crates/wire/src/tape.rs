@@ -158,7 +158,7 @@ pub mod kind {
     /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
     pub const FRESH: u8 = 22;
     /// A hand-off between kernel threads, under `group` (since the shell's
-    /// step HT1; spec/SHELL.md 2.15 item 3).
+    /// step HT1; spec/SHELL.md 2.15).
     pub const HAND: u8 = 23;
     /// A line call recorded whole on the front thread, under `group`
     /// (since HT1; `input-recorder.6`).
@@ -170,7 +170,7 @@ pub mod kind {
     pub const LAST: u8 = 25;
 }
 
-/// A hand-off's forms (SHAPES 10.4, kind 23; spec/SHELL.md 2.15 item 3).
+/// A hand-off's forms (SHAPES 10.4, kind 23; spec/SHELL.md 2.15).
 pub mod hand {
     /// A group's leader known, to its resource's other thread.
     pub const LEADER: u8 = 1;
@@ -331,7 +331,7 @@ impl Hand<'_> {
 
     /// The resource number the form names, if it names an open: a
     /// receiver drops a form whose number is not its group's current open
-    /// (spec/SHELL.md 2.15 item 3).
+    /// (spec/SHELL.md 2.15).
     #[must_use]
     pub const fn resource(&self) -> Option<u64> {
         match self {
@@ -1633,8 +1633,8 @@ pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
 /// Puts `frame` with each batch left out that the `APPEND`s among the
 /// messages on `list` carry, a rising list of places from 0
 /// ([`put_rising`]), into `out`: the bytes [`Event::PartPointed`] holds
-/// (spec/SHELL.md 2.15, as built at HT2, pick 7). The batches of the
-/// messages not on the list stay in. How many batches it left out.
+/// (spec/SHELL.md 2.15). The batches of the messages not on the list stay
+/// in. How many batches it left out.
 pub fn leave_out_listed(frame: &[u8], list: &[u8], out: &mut Vec<u8>) -> u64 {
     leave_out_named(frame, Named::Listed(rising(list).peekable()), out)
 }
@@ -1673,8 +1673,7 @@ pub fn put_back<'b>(
 /// Puts the frame of an [`Event::PartPointed`] back together into `out`,
 /// as [`put_back`] does, but for the `APPEND`s among the messages on
 /// `list` alone (its places, [`put_rising`]): every other message is
-/// there whole, its batches in it (spec/SHELL.md 2.15, as built at HT2,
-/// pick 7).
+/// there whole, its batches in it (spec/SHELL.md 2.15).
 ///
 /// # Errors
 /// As [`put_back`]'s.

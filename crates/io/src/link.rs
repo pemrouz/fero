@@ -1,6 +1,5 @@
-//! What a link thread does with the bytes of one link (spec/SHELL.md 2.7,
-//! "As built at H5"), with no socket and no clock, so a table can drive it
-//! with byte streams.
+//! What a link thread does with the bytes of one link (spec/SHELL.md 2.7),
+//! with no socket and no clock, so a table can drive it with byte streams.
 //!
 //! An [`Inbound`] holds one link's bytes as they come and cuts them into
 //! whole frames by their length. A frame's length is read from its header
@@ -17,8 +16,7 @@
 //! a frame that fails its read closes the link `bad-shape` and none of it
 //! goes on (`links.3`). An outside ask, a write or a call, in stream 0, the
 //! slot leader's own, is marked `forbidden` (SHELL 2.14); the link thread
-//! counts the marks, and Node answers each such ask from its parts (2.2,
-//! "H6's review fixes").
+//! counts the marks, and Node answers each such ask from its parts (2.2).
 //!
 //! [`hello`] writes this server's own `HELLO`, the bytes `Node::hello`
 //! writes, which the link thread sends first on every link.
@@ -174,7 +172,7 @@ impl Inbound {
 
     /// Cuts the next whole frame by its length, the cap read from the
     /// header before the body, once the header's 12 bytes are all there
-    /// (SHELL 2.7; 2.2, "H6's review fixes").
+    /// (SHELL 2.7; 2.2).
     fn cut(&mut self) -> Result<Option<Vec<u8>>, Why> {
         let have = &self.buf[self.start..];
         let Some(head) = have.get(..wire::num::ix(HEAD)) else { return Ok(None) };

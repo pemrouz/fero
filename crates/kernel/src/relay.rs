@@ -1,4 +1,4 @@
-//! The relays (server/DESIGN.md 2.5, as built at S3b, "The relays").
+//! The relays (server/DESIGN.md 2.5, "The relays").
 //!
 //! A server that does not lead a write's group, and knows who does,
 //! forwards a client's copy once on the leader's member link, with an ask
@@ -57,8 +57,7 @@ pub(crate) struct Relays {
 
 impl Relays {
     /// Ends, with no answer, each entry whose client's link is down. A
-    /// local link, an own ask's, is always up (server/DESIGN.md 2.10, as
-    /// built at S5a).
+    /// local link, an own ask's, is always up (server/DESIGN.md 2.10).
     pub(crate) fn ended(&mut self, links: &Links) {
         let up = |origin: u32| origin & LOCAL != 0 || links.is_up(origin);
         if self.entries.values().any(|e| !up(e.origin)) {
@@ -119,7 +118,7 @@ impl Node {
         // Under `Threads::Group` a forward's ask number is its thread's tag
         // of its count on the link from 1, so the leader's link thread
         // routes the answer back by it (SHAPES 7.5 field 1; spec/SHELL.md
-        // 2.15, as built at HT1, pick 7). Under `one`, the count as before.
+        // 2.15). Under `one`, the count as before.
         let n = self.thread.map_or(c, |t| crate::hub::tag(t, c + 1));
         self.msg.clear();
         let head = AskHead {
@@ -174,8 +173,7 @@ impl Node {
         if said.code == MOVED || said.code == NO_LEADER {
             // A relayed word never moves the leader known: Raft names one
             // for each copy from its start, and its word stands
-            // (server/DESIGN.md 2.5; spec/SHELL.md 5.1, "Step 4's kernel
-            // half, the picks").
+            // (server/DESIGN.md 2.5; spec/SHELL.md 5.1).
             // `client-sessions.14`: a copy is forwarded once; the refusal
             // goes back and the client sends its next copy itself. Off,
             // the same copy goes again, to the server `moved` names or to

@@ -1,5 +1,5 @@
 //! A region's key index: a key's hash to its row number, or to its overlay
-//! id while it has no place yet (ROWSTORE part 2; DESIGN 0 pick 11, 2.2).
+//! id while it has no place yet (ROWSTORE part 2; DESIGN 2.2).
 //!
 //! The index is split into 64 small tables, picked by the hash's top 6
 //! bits, so no table grows in one long step (NOTES 44). Each table is open
@@ -142,11 +142,11 @@ pub struct Index {
     hashes: core::cell::Cell<u64>,
 }
 
-/// The 128-bit key a group's key index hashes by (DESIGN 7.2, "Keys picked
-/// to collide"). A server draws a life's key from its random source and
-/// writes it in the life's `node-<E>` record, so a replay makes the same
-/// index; Node keys each group's index by [`Key::group`]. Only the world
-/// and the tests hand in [`Key::FIXED`]. Its `Debug` does not print it.
+/// The 128-bit key a group's key index hashes by (DESIGN 7.2). A server
+/// draws a life's key from its random source and writes it in the life's
+/// `node-<E>` record, so a replay makes the same index; Node keys each
+/// group's index by [`Key::group`]. Only the world and the tests hand in
+/// [`Key::FIXED`]. Its `Debug` does not print it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Key {
     k: [u64; 2],

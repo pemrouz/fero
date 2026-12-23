@@ -13,7 +13,7 @@
 // checked and encoded at issue (write.ts, call.ts), then sent as copies, each with a fresh
 // head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
 // and the routing's in route.ts. A process has one client and one session, shared by every
-// resource it opens (API 7; pick 3).
+// resource it opens (API 7).
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
@@ -51,14 +51,14 @@ import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN,
 export const WRITE_MS = 10_000
 /**
  * After `gap`, the writes go again this long after: at the client's next tick, never in the
- * turn the answer came (pick 8), so a server that answers `gap` at once meets one copy a tick.
+ * turn the answer came, so a server that answers `gap` at once meets one copy a tick.
  */
 export const GAP_MS = 1
 /**
  * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's, or
  * a write's told `unknown` goes again this long after, or at once when the client learns a new
  * leader of its group: the line's wait (client DESIGN 2.4, "The wait after not now" and "The
- * wait after `unknown`"; spec/SHELL.md 2.8, H8 pick 13).
+ * wait after `unknown`"; spec/SHELL.md 2.8).
  */
 export const NOT_NOW_MS = 50
 /**
@@ -168,10 +168,10 @@ export interface ClientOptions {
   /** Where a throw from app code's callback goes: the fault printer unless given (2.14 pick 18). */
   print?: Printer
   /**
-   * The line (the server page's 2.10, as built at S5a): a server life's client for its own asks.
-   * It has one link, local link 0, up from its start, with no HELLO either way; every address
-   * routes to it, since Node routes every own ask; it never closes; and a copy goes again with
-   * no wait, since Node answers each own ask and its answer comes in a turn.
+   * The line (the server page's 2.10): a server life's client for its own asks. It has one link,
+   * local link 0, up from its start, with no HELLO either way; every address routes to it, since
+   * Node routes every own ask; it never closes; and a copy goes again with no wait, since Node
+   * answers each own ask and its answer comes in a turn.
    */
   line?: boolean
   /**
@@ -182,8 +182,8 @@ export interface ClientOptions {
   lease?: boolean
   /**
    * On the line, how long a copy refused `retry` or `no-leader` waits before it goes again, in
-   * ms; 0 unless given, so it goes again at once (spec/SHELL.md 2.8, "As built at H8", pick 13:
-   * the live shell's is 50). `resend()` ends every such wait at once.
+   * ms; 0 unless given, so it goes again at once (spec/SHELL.md 2.8: the live shell's is 50).
+   * `resend()` ends every such wait at once.
    */
   lineWait?: number
 }
@@ -191,7 +191,7 @@ export interface ClientOptions {
 /** The line link's address: it names no server. */
 export const LINE = 'line'
 
-/** A link's fault: a message the client cannot take. Its link closes (pick 15). */
+/** A link's fault: a message the client cannot take. Its link closes. */
 class LinkFault extends Error {
   constructor(what: string) {
     super(`fero: ${what}`)
@@ -210,7 +210,7 @@ export class Client {
    * attempt keeps the stream it was made on.
    */
   session: Stream
-  /** Frames sealed and items encoded, for the counted pins (pick 18). */
+  /** Frames sealed and items encoded, for the counted pins. */
   readonly tally: Tally = { encodes: 0, frames: 0 }
   /** `lane()` calls and commit objects made, for the counted pins (2.14 pick 20). */
   readonly folds: FoldTally = { lanes: 0, runs: 0, commits: 0, delivered: 0, made: 0, heldTrips: 0, versions: 0 }
@@ -218,7 +218,7 @@ export class Client {
   readonly rt: Rt = runtime()
   /** Its selections, over every resource it reads (select.ts). */
   readonly reads = new Selections()
-  /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms (pick 8). */
+  /** A write's resend span, drawn once per client from the world's bytes, 1,000 to 2,000 ms. */
   readonly span: number
   readonly #wake: () => void
   readonly #fault: (link: number, e: unknown) => void
@@ -252,7 +252,7 @@ export class Client {
   readonly #net: Net
   /** The line link, for a server life's own asks; null on a socket. */
   readonly #line: Link | null
-  /** On the line, a copy refused `retry` or `no-leader` waits this long (pick 13). */
+  /** On the line, a copy refused `retry` or `no-leader` waits this long. */
   readonly #lineWait: number
   /** The copies waiting out a not-now wait: the line wait on the line, else `NOT_NOW_MS` (2.4). */
   readonly #notNowWaits = new Set<Attempt>()
@@ -436,10 +436,9 @@ export class Client {
    * A write at issue: its options, its key and its checks, one encode, then its number and its
    * attempt (2.3). Gives its handle; a FeroError when a check at issue refuses it, so a verb's
    * handle rejects and an assignment throws (pick 21 of section 0); or, for a deriver's `from`,
-   * what the deriver's hook gives (pick 14). `given` is a caller-supplied stream and its number
-   * (pick 19); a session's number is taken here, and so is one for a stream given with no number
-   * (a server's run stream: the server page's 2.9, as built at S7b). `assign`: an assignment made
-   * it, so no one reads its handle.
+   * what the deriver's hook gives. `given` is a caller-supplied stream and its number; a session's
+   * number is taken here, and so is one for a stream given with no number (a server's run stream:
+   * the server page's 2.9). `assign`: an assignment made it, so no one reads its handle.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
     given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
@@ -748,8 +747,7 @@ export class Client {
    * A method call at issue (2.6): its options, its path, its one encode, then its number in the
    * session's stream, or none on the root. Gives its handle, or a FeroError when a check at issue
    * refuses it. `opts` is the call's second argument: no option is built yet, so any is refused
-   * (`callOpts`). `stream` is the session's but for a server's run stream (the server page's 2.9,
-   * as built at S7b).
+   * (`callOpts`). `stream` is the session's but for a server's run stream (the server page's 2.9).
    */
   call(at: Resource | Holder, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, stream: Stream = this.session): Handle<unknown> | FeroError {
     const { res, holder } = whose(at)
@@ -866,7 +864,7 @@ export class Client {
   /**
    * A caller-supplied stream (pick 19): its caller names its id and gives its numbers. With
    * `given` false the client numbers it as a session's (a server's run stream: the server page's
-   * 2.9, as built at S7b).
+   * 2.9).
    */
   stream(id: bigint, given = true): Stream { return this.#own(new Stream(id, given)) }
 
@@ -1098,8 +1096,7 @@ export class Client {
    * Whether app code waits on this client: an open neither resolved nor refused, a write or a
    * call not ended, a write's `done` held for a selection, a `get()` with no answer, or a
    * `connect()` link not ended. The lease's own writes in `#sessions` are no wait. A live shell
-   * holds its process while it is true (spec/SHELL.md 2.12, "A client started before its
-   * servers" and "An open `connect()` holds its process until it ends"). It changes nothing.
+   * holds its process while it is true (spec/SHELL.md 2.12). It changes nothing.
    */
   waits(): boolean {
     for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
@@ -1109,11 +1106,11 @@ export class Client {
 
   /**
    * When the client next needs a tick, or null: its lease's next renew. A shell that ticks the
-   * client only on a wake ticks it then too (the server page's 2.12, S5b's pick 11).
+   * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
     let at = this.#lease?.due ?? null
-    // The earliest copy waiting out a not-now wait (pick 13; 2.4).
+    // The earliest copy waiting out a not-now wait (2.4).
     for (const a of this.#notNowWaits) {
       if (a.state !== 'again') this.#notNowWaits.delete(a)
       else if (at === null || a.at < at) at = a.at
@@ -1123,7 +1120,7 @@ export class Client {
 
   /**
    * On the line, every copy waiting out its line wait goes at once: the main thread saw a
-   * leader change (a take's kind 3 item), so the wait's reason may have passed (pick 13).
+   * leader change (a take's kind 3 item), so the wait's reason may have passed.
    */
   resend(): void {
     let any = false
@@ -1229,7 +1226,7 @@ export class Client {
     return link
   }
 
-  /** Any server: a link that is up, else the resource's seeds, by `turn` (pick 16). */
+  /** Any server: a link that is up, else the resource's seeds, by `turn`. */
   #anyUp(res: Resource, turn: number): string {
     for (const link of this.#links.values()) if (link.state === 'up') return link.address
     return res.seeds[turn % res.seeds.length] as string

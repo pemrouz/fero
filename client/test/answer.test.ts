@@ -1,7 +1,7 @@
 // C-answer (client DESIGN 5.3): 2.4's table row by row, for a write, a call and a caller-supplied
 // stream; each hole case; a new life; the deadlines, a call's `timeout` (`error-shape.3`); and an
-// attempt's text, its stream and call id (V5-49; client DESIGN 2.13). Each marker of
-// session.ts, call.ts, route.ts and error.ts has a test here that goes red with it switched off.
+// attempt's text, its stream and call id (V5-49; client DESIGN 2.6). Each marker of session.ts,
+// call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'

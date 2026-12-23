@@ -1,5 +1,5 @@
-// The live main thread (spec/SHELL.md 2.8, "As built at H8", pick 12): a server's JavaScript
-// stepped by its own addon, outside any world, for H9's `fero.spawn` to build on.
+// The live main thread (spec/SHELL.md 2.8): a server's JavaScript stepped by its own addon,
+// outside any world, for H9's `fero.spawn` to build on.
 //
 // startShell(settings) starts the line (server/line.ts loads the addon and starts the server),
 // makes the life's Main with the founding the settings give (each host a voter) and its take
@@ -10,8 +10,8 @@
 // client asks for a drain outside a step, since a live server's app code runs at any time (an
 // own write made after an await). One step at a time: a wake or an ask that comes during a
 // step is taken by the next. A throw from a step is the product's fault, and stops the
-// process, as a kernel fault does (pick 6). stopShell() stops the timer, the server and the line.
-// The stepping itself is stepper(), given its macrotask wait, so a test holds its order.
+// process, as a kernel fault does. stopShell() stops the timer, the server and the line. The
+// stepping itself is stepper(), given its macrotask wait, so a test holds its order.
 // watchSteps(w) lets a timed run see each step's start and end (spec/SHELL.md 5.5, "The rows on
 // the addon"); the shell reads no clock for it, the watcher does.
 import { type Settings, line, lineRoom, startLine, stopLine } from './line.ts'
@@ -24,7 +24,7 @@ import { every, mono, soon } from '../client/src/world.ts'
 /** How often the shell asks whether a step with no turn is due, in ms. */
 export const DUE_MS = 10
 
-/** How long an own ask refused `retry` or `no-leader` waits before it goes again, in ms (pick 13). */
+/** How long an own ask refused `retry` or `no-leader` waits before it goes again, in ms. */
 export const LINE_WAIT_MS = 50
 
 /** What a step runs: the life's Main, as the stepper sees it. */
@@ -63,12 +63,12 @@ export interface Stepper {
 }
 
 /**
- * The shell's stepping (pick 12), apart from its timers, so a test can hold its order with a
- * macrotask queue of its own (spec/SHELL.md 2.8, "H8's review fixes", plant E). `soon` runs a
- * function in a macrotask of its own. A step is begin(), turn() when a wake came, then finish()
- * after one macrotask, so app code's reactions to the turn run first. One step at a time: a wake
- * or a want that comes during a step is taken by a step at that step's finish. The watcher, when
- * one is in, is told each step's start, before begin(), and its end, after finish().
+ * The shell's stepping, apart from its timers, so a test can hold its order with a macrotask
+ * queue of its own (spec/SHELL.md 2.8, plant E). `soon` runs a function in a macrotask of its
+ * own. A step is begin(), turn() when a wake came, then finish() after one macrotask, so app
+ * code's reactions to the turn run first. One step at a time: a wake or a want that comes during
+ * a step is taken by a step at that step's finish. The watcher, when one is in, is told each
+ * step's start, before begin(), and its end, after finish().
  */
 export const stepper = (soon: (fn: () => void) => void): Stepper => {
   let busy = false, woke = false, wanted = false, asked = false, stopped = false
@@ -158,7 +158,7 @@ export const stopShell = (): void => {
   s.stop()
 }
 
-/** What `fero.server` resolves to (spec/SHELL.md 2.12, "As built at N1"): one server's stop and health. */
+/** What `fero.server` resolves to (spec/SHELL.md 2.12): one server's stop and health. */
 export interface ServerHandle {
   /** Stops this server, its main thread's timer and its line. Throws when it is already stopped. */
   stop(): void
@@ -209,7 +209,7 @@ const HEALTH_ROOM = 64 * 1024
 /**
  * This server's health (call 4), decoded, read on its own main thread: the one place a server's
  * health can be read, which a check outside reads from what the server prints (spec/SHELL.md
- * 2.12, "As built at H9", pick 5). Throws when no server runs.
+ * 2.12). Throws when no server runs.
  */
 export const health = (): Health => {
   if (shell === null) throw new Error('fero: no server runs')

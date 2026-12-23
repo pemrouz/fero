@@ -1,24 +1,23 @@
-// The open on Node (server/DESIGN.md 2.10, as built at S5): `fero(name, opts)`. A server
-// marker opens the resource as a server, on this process's main thread; anything else is the
-// client's open (`open.1`). A browser loads the client's open alone.
+// The open on Node (server/DESIGN.md 2.10): `fero(name, opts)`. A server marker opens the
+// resource as a server, on this process's main thread; anything else is the client's open
+// (`open.1`). A browser loads the client's open alone.
 //
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
 // call or frame (`world.1`); the role; a server's options, checked against the founding the
 // shell gave (the server page's pick 22; since slice 1b's H8 a live shell's founding holds its
-// hosts, spec/SHELL.md 2.8, "As built at H8", pick 13); call 8, whose options are still the
-// empty object; and the open resolves once kind 10 names its
-// number, when the groups are held and applied (`open.2`). The handle is `{ name, set, remove,
-// destroy }` since S5a: `set` and `remove` are the client's array forms (API 3.4), each a write
-// through the life's client on the line (main.ts), on a holder of the handle's own made at its
-// first write. Since S6 (2.8, as built at S6, pick 3) the handle has `data` too: the
-// resource's rows as `data` reads them, one backed source a name in a life, shared by its
-// handles. destroy() answers the handle's writes in flight `destroyed` and ends the handle;
-// the last closes the resource (`open.6`), its source disposed first.
+// hosts, spec/SHELL.md 2.8); call 8, whose options are still the empty object; and the open
+// resolves once kind 10 names its number, when the groups are held and applied (`open.2`). The
+// handle is `{ name, set, remove, destroy }` since S5a: `set` and `remove` are the client's
+// array forms (API 3.4), each a write through the life's client on the line (main.ts), on a
+// holder of the handle's own made at its first write. Since S6 (2.8) the handle has `data`
+// too: the resource's rows as `data` reads them, one backed source a name in a life, shared by
+// its handles. destroy() answers the handle's writes in flight `destroyed` and ends the
+// handle; the last closes the resource (`open.6`), its source disposed first.
 //
-// `methods` (2.9, as built at S7, S7a, item 2): an object whose own values are functions, each
-// the handler of the method its key names, anything else refused `config`. A resource's table
-// is given once a life: a later open of the name that gives `methods` too is refused `config`,
-// and one that gives none joins the first.
+// `methods` (2.9, S7a, item 2): an object whose own values are functions, each the handler of
+// the method its key names, anything else refused `config`. A resource's table is given once a
+// life: a later open of the name that gives `methods` too is refused `config`, and one that
+// gives none joins the first.
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
 // by `binds`, the binding check, which only it and world.ts name. Since H8 a server's open no

@@ -1,9 +1,9 @@
-// J-open (server/DESIGN.md 5.3; 2.10, as built at S5): the open on Node, on a scripted line.
-// A server marker opens a server by call 8, anything else is the client's open (open.1); a
-// server's open resolves on kind 10 for its number, not at call 8 (open.2); destroy() closes
-// at the last handle (open.6); listen: false is one voter (open.8); under a world an unbound
-// name is refused before any call (world.1); and a server's options unlike the founding are
-// refused `config` (pick 22).
+// J-open (server/DESIGN.md 5.3; 2.10): the open on Node, on a scripted line. A server marker
+// opens a server by call 8, anything else is the client's open (open.1); a server's open
+// resolves on kind 10 for its number, not at call 8 (open.2); destroy() closes at the last
+// handle (open.6); listen: false is one voter (open.8); under a world an unbound name is
+// refused before any call (world.1); and a server's options unlike the founding are refused
+// `config`.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
@@ -120,7 +120,7 @@ test('listen: false is one voter: it opens in a world of one, and is refused in 
   })
 })
 
-test('a live founding holds its hosts, each a voter: listen: false or copies unlike them refused config (H8, pick 13)', async () => {
+test('a live founding holds its hosts, each a voter: listen: false or copies unlike them refused config (H8)', async () => {
   const { line, done } = scripted(() => true)
   const m = new Main({ founding: { voters: 3, hosts: ['a:1', 'b:1', 'c:1'] }, print: () => {} })
   useMain(m)
@@ -151,7 +151,7 @@ test('under a world, a name it does not bind is refused unbound before any call 
   }, (name) => name === 'orders')
 })
 
-test('a server\'s options unlike the founding, or not taken in slice 1a, are refused config (pick 22)', async () => {
+test('a server\'s options unlike the founding, or not taken in slice 1a, are refused config', async () => {
   await withMain(3, async (line) => {
     const refusedFor = async (opts: Record<string, unknown>, detail: RegExp): Promise<void> => {
       const e = await outcome(fero('orders', opts))

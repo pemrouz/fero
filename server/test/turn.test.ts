@@ -1,9 +1,8 @@
-// J-turn (server/DESIGN.md 5.3; 2.7 and 2.10, as built at S5): the main thread's turn on a
-// scripted line. It takes until a take ends without kind 13 (SHAPES 10.3, since H4c) and hands
-// each item on in the order it came; it reads no notice while nothing listens; finish() makes no crossing a step that left
-// no writes, and never takes (main-wake.1); a local reader's throw is one fault line and the
-// turn goes on (fault.1); a take that does not read, or names what the main thread never made,
-// throws.
+// J-turn (server/DESIGN.md 5.3; 2.7 and 2.10): the main thread's turn on a scripted line. It takes
+// until a take ends without kind 13 (SHAPES 10.3, since H4c) and hands each item on in the order it
+// came; it reads no notice while nothing listens; finish() makes no crossing a step that left no
+// writes, and never takes (main-wake.1); a local reader's throw is one fault line and the turn goes
+// on (fault.1); a take that does not read, or names what the main thread never made, throws.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Main } from '../main.ts'

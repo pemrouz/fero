@@ -1,5 +1,5 @@
 //! The dir's lock and its lease: `dir-lease.1` and `.3` to `.13`
-//! (spec/SHELL.md 2.4, "As built at H2").
+//! (spec/SHELL.md 2.4).
 //!
 //! **The record.** One line of text, written whole to a side file and
 //! hard-linked onto `lock` (`.1`):
@@ -21,16 +21,16 @@
 //! takes a new, higher epoch (`.13`). The lease thread touches the lock
 //! (`.7`, `.8`); a release removes only its own record (`.12`).
 //!
-//! **The marker is held** (SHELL 2.4, "H2's review fixes"). Linux has no
-//! call that removes a name only while it names one file, so an heir takes
-//! a hold (`flock`) on its marker's file before it links it, and keeps it
-//! until the marker is gone. A stale marker is moved only by a process that
-//! has the hold on the very file it judged, while the name still names it:
-//! no other process can move a held file, so the look and the move are one
-//! act. Only a holder of the marker removes `lock`: an heir after its
-//! second look, and a release, which claims the marker as an heir does. A
-//! starter only links onto an empty name. So at most one process holds the
-//! marker, and `lock` changes under it only by an empty name being filled.
+//! **The marker is held** (SHELL 2.4). Linux has no call that removes a
+//! name only while it names one file, so an heir takes a hold (`flock`) on
+//! its marker's file before it links it, and keeps it until the marker is
+//! gone. A stale marker is moved only by a process that has the hold on the
+//! very file it judged, while the name still names it: no other process can
+//! move a held file, so the look and the move are one act. Only a holder of
+//! the marker removes `lock`: an heir after its second look, and a release,
+//! which claims the marker as an heir does. A starter only links onto an
+//! empty name. So at most one process holds the marker, and `lock` changes
+//! under it only by an empty name being filled.
 
 use std::fmt;
 use std::io;
@@ -47,8 +47,8 @@ use crate::clock;
 use crate::disk::{Disk, FileId, Handle};
 use crate::Refused;
 
-/// The lease's dials (SHELL 2.4, "As built at H2"; guesses, set with
-/// SHELL 7.2's dials from H11's runs).
+/// The lease's dials (SHELL 2.4; guesses, set with SHELL 7.2's dials from
+/// H11's runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// A lock untouched this long is stale, judged by its lease.
@@ -742,7 +742,7 @@ pub fn take(disk: &dyn Disk, dir: &Path, me: &Me, dials: Dials) -> Result<Held, 
 pub type OnLost = Box<dyn FnOnce(Refused) + Send>;
 
 /// The product's answer to a lost lease: the sentence on the error stream,
-/// and exit with `dir-held`'s code (SHELL 2.4, "As built at H2").
+/// and exit with `dir-held`'s code (SHELL 2.4).
 #[must_use]
 pub fn stop_process() -> OnLost {
     Box::new(|r: Refused| r.stop())
@@ -912,8 +912,8 @@ impl Lease {
     }
 
     /// A look at the lock for another thread: whether `lock` still names
-    /// the file this process linked there (SHELL 2.5, "As built at H3": the
-    /// journal thread looks after each flush, before its mark).
+    /// the file this process linked there (SHELL 2.5: the journal thread
+    /// looks after each flush, before its mark).
     ///
     /// # Errors
     /// The disk's error, when the held file's id cannot be read.
@@ -925,7 +925,7 @@ impl Lease {
 
     /// Whether a lease thread touches the lock (`dir-lease.7`): with the
     /// rule off none does, and the kernel thread's loop touches it, the
-    /// plain mistake the rule forbids (SHELL 2.2, "As built at H6").
+    /// plain mistake the rule forbids (SHELL 2.2).
     #[must_use]
     pub const fn has_thread(&self) -> bool {
         self.thread.is_some()

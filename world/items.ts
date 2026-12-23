@@ -1,10 +1,9 @@
 // A strict reader of a take's items (SHAPES 10.3; server/DESIGN.md 2.5, "Call 2, a take", 2.1,
-// as built at S4b, 2.10, as built at S5, and 2.8, as built at S6, pick 21): the world's own,
-// which the `turn` and `open` monitors read every take with, beside the product's
-// server/items.ts, so the draft bytes have two readers. It reads each notice too, which the
-// product passes over while nothing listens. Each item is a `u8` kind, a `u32` length and a body
-// that is exactly that long, and the take ends at its last item. Slice 1a's world gives ten
-// kinds:
+// 2.10, and 2.8): the world's own, which the `turn` and `open` monitors read every take with,
+// beside the product's server/items.ts, so the draft bytes have two readers. It reads each
+// notice too, which the product passes over while nothing listens. Each item is a `u8` kind, a
+// `u32` length and a body that is exactly that long, and the take ends at its last item. Slice
+// 1a's world gives ten kinds:
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   2  a call up (since S7a): the link, then one whole ASK message to the item's end, read

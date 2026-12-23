@@ -1,7 +1,7 @@
-// The dashboard (world/dash.ts; spec/RECORDER.md 2.11, as built at R8, pick 13), on small files
-// of seed lines written in a temporary folder: the counts with a red line among green ones, the
-// chaos in words, a red seed's two commands, the same bytes twice, a page with nothing from
-// outside, the box, and the copy of `FullConfig` held to crates/sim/src/full.rs.
+// The dashboard (world/dash.ts; spec/RECORDER.md 2.11), on small files of seed lines written in a
+// temporary folder: the counts with a red line among green ones, the chaos in words, a red seed's
+// two commands, the same bytes twice, a page with nothing from outside, the box, and the copy of
+// `FullConfig` held to crates/sim/src/full.rs.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

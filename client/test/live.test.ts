@@ -1,8 +1,8 @@
-// A client process's live link on Node (spec/SHELL.md 2.12, "As built at H9", pick 3): the cut
-// of a socket's bytes into frames, world.ts's dial, timer and child process, the hold on the
-// process while app code waits ("A client started before its servers"), and their refusals
-// under a world. The live client against a real server is the server's test (server/test/
-// live.test.ts), since only the server's tests may start one.
+// A client process's live link on Node (spec/SHELL.md 2.12): the cut of a socket's bytes into
+// frames, world.ts's dial, timer and child process, the hold on the process while app code waits
+// ("A client started before its servers"), and their refusals under a world. The live client
+// against a real server is the server's test (server/test/ live.test.ts), since only the server's
+// tests may start one.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import net from 'node:net'

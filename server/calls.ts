@@ -1,11 +1,11 @@
-// The line's calls in bytes (SHAPES 10.1, "The calls' inputs in bytes"; spec/SHELL.md 2.8, "As
-// built at H8", pick 11). Each call's input becomes the bytes 10.1 draws for it, which are also
-// the body the tape records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22), and goes to one
-// step that takes a call in bytes: the native addon's on a live server, the WASM build's in the
-// test world (world/line.ts, which reads each input again as the tape's reader does first).
+// The line's calls in bytes (SHAPES 10.1, "The calls' inputs in bytes"; spec/SHELL.md 2.8).
+// Each call's input becomes the bytes 10.1 draws for it, which are also the body the tape
+// records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22), and goes to one step that takes a
+// call in bytes: the native addon's on a live server, the WASM build's in the test world
+// (world/line.ts, which reads each input again as the tape's reader does first).
 //
 // A call whose input cannot be written in 10.1's bytes is refused here, before it is an input,
-// so the tape holds only calls its reader reads (spec/RECORDER.md 7.2 item 4). Keys, field
+// so the tape holds only calls its reader reads (spec/RECORDER.md 2.1). Keys, field
 // paths and options come already in bytes; each is read here whole and strictly with the
 // client's codec, one by one, so a key cannot run into the next.
 import type { FieldList, Line, ReadQuery } from './line.ts'
@@ -33,7 +33,7 @@ const refuse = (why: string): never => { throw new Error(`fero: a line call refu
 /**
  * The one buffer every input is written in. An input is a view of it, good until the next call's is
  * written: a step takes it, or copies it, before it returns (the addon copies; the test world's
- * line, which keeps inputs, copies too; spec/SHELL.md 2.15, HT5's review fixes, pick 4).
+ * line, which keeps inputs, copies too; spec/SHELL.md 2.15, HT5's review fixes).
  */
 const into = new Writer()
 

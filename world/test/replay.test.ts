@@ -1,8 +1,7 @@
-// Replay (spec/RECORDER.md 2.7, as built at R5): world/replay.ts and the recorder's `replay`
-// check. A green seed's every tape replays the same, inside the runner and from its folder; a
-// digest changed is named; the kept seeds under world/seeds/ give their lines; the fault seed made
-// again holds 2.5's test; `run.txt` is written and read back; RP9's swap keeps the digests where
-// they are.
+// Replay (spec/RECORDER.md 2.7): world/replay.ts and the recorder's `replay` check. A green seed's
+// every tape replays the same, inside the runner and from its folder; a digest changed is named;
+// the kept seeds under world/seeds/ give their lines; the fault seed made again holds 2.5's test;
+// `run.txt` is written and read back; RP9's swap keeps the digests where they are.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -93,14 +92,13 @@ test('the fault seed made again: one server faults at its last input with the ru
   assert.equal(c.line, readFileSync(path.join(kept, 'want.txt'), 'utf8').trimEnd(), 'the kept seed is this tree\'s')
 })
 
-// Under `Inside` (spec/SHELL.md 5.1, as built at H4c), on `disk`: the first batch a restore on
-// server 1 applies, of a row no earlier input of its handed Node, goes bad, so the faulting
-// replay's last input is a boot piece (kind 6). Seed 2 is the first from 1 with such a restore
-// since a client's copy refused `retry` or `no-leader` waits 50 ms (client DESIGN 2.4, "The wait
-// after not now"), which moved the world's lines; before, seed 3 was, since a member link's lost
-// message goes again (spec/SHELL.md 5.1, "Finishing H4c"), and before that seed 4, since R12's
-// pointers: a row a frame in its pointer form names was handed to Node by that frame, and seed
-// 2's was one.
+// Under `Inside` (spec/SHELL.md 5.1), on `disk`: the first batch a restore on server 1 applies, of
+// a row no earlier input of its handed Node, goes bad, so the faulting replay's last input is a
+// boot piece (kind 6). Seed 2 is the first from 1 with such a restore since a client's copy refused
+// `retry` or `no-leader` waits 50 ms (client DESIGN 2.4, "The wait after not now"), which moved the
+// world's lines; before, seed 3 was, since a member link's lost message goes again (spec/SHELL.md
+// 5.1), and before that seed 4, since R12's pointers: a row a frame in its pointer form names was
+// handed to Node by that frame, and seed 2's was one.
 test('the fault seed under Inside: server 1 faults at a boot piece with the run\'s text, the rest replay the same', async () => {
   const c = await faultSeed(module, null, { config: 'disk', seed: 2, server: 1 })
   assert.equal(c.red, null, c.red ?? '')

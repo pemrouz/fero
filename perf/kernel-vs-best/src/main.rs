@@ -2,17 +2,16 @@
 //! crates/kernel/DESIGN.md 5.6.
 //!
 //! First comes the store frame, step B3's, which PK8 and the cold form
-//! still read: find and set on known keys (DESIGN 5.6, "The frames grow
-//! step by step"), a step of 256 whole-row sets, each key hashed, found in
-//! the key index and compared with its place's key, then the whole value
-//! and its version set. Four forms run that frame on the same asks, in
-//! turn, round after round:
+//! still read: find and set on known keys (DESIGN 5.6), a step of 256
+//! whole-row sets, each key hashed, found in the key index and compared
+//! with its place's key, then the whole value and its version set. Four
+//! forms run that frame on the same asks, in turn, round after round:
 //!
 //! - `words`: the kernel's store, places in words (`kernel::Place`). Its
 //!   step hashes the 256 keys first, then touches their index entries, then
 //!   both cache lines of their places, before it finds and sets: the
-//!   warming DESIGN 0 (pick 3) puts inside the judge's `Input::Asks`, and
-//!   that best's `find_all` does;
+//!   warming DESIGN 2.5 puts inside the judge's `Input::Asks`, and that
+//!   best's `find_all` does;
 //! - `bytes`: the same store and the same step, with places in bytes
 //!   (`place_bytes`), for PK8;
 //! - `best`: best's `Store2`, driven through its public pieces
@@ -77,8 +76,7 @@ use wire::value::{equals, equals_in};
 use wire::{Keys, Reader, Version};
 
 /// The key the bench's key indexes hash by: the tests' fixed key, as the
-/// kernel's step frames hand in (kernel DESIGN 7.2, "Keys picked to
-/// collide").
+/// kernel's step frames hand in (kernel DESIGN 7.2).
 const KEY: Key = Key::FIXED;
 
 /// Rows in each store, as PK1 asks.

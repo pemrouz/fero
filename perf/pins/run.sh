@@ -1,9 +1,8 @@
 #!/bin/sh
-# The server pins (spec/SHELL.md 5.5, "The server pins on `bare` and
-# `load`"), on whatever box this is: three `bare` servers on loopback, each
-# with a dir of its own, both groups' leaders handed to server 1
-# (`FERO_BARE_LEAD=1`), and `load` clients that talk to server 1. One pin a
-# run:
+# The server pins (spec/SHELL.md 5.5), on whatever box this is: three
+# `bare` servers on loopback, each with a dir of its own, both groups'
+# leaders handed to server 1 (`FERO_BARE_LEAD=1`), and `load` clients that
+# talk to server 1. One pin a run:
 #
 #   sh perf/pins/run.sh <pin> > out.txt
 #
@@ -22,13 +21,13 @@
 #                  writes of seconds 3 to 13 a second, against 500,000.
 #   perf09-writer  one session with 4,096 in flight, the same rows; against
 #                  2M, recorded.
-#   rt1            RT1 (spec/SHELL.md 5.5, "RT1"): PERF-08's run four
+#   rt1            RT1 (spec/SHELL.md 5.5): PERF-08's run four
 #                  times on fresh servers, the recorder on, off, on, off
 #                  (`FERO_BARE_TAPE=off`); each run's p50 and p99, and the
 #                  mean of the on runs less the mean of the off runs;
 #                  recorded, never judged.
-#   perf11         PERF-11 (spec/SHELL.md 5.5, "PERF-11 on `bare` and
-#                  `load`"): one `load --watch 64` to server 2, the
+#   perf11         PERF-11 (spec/SHELL.md 5.5): one `load --watch 64` to
+#   server 2, the
 #                  follower, each link a state-mode SUB of each group, then
 #                  one writer to server 1 at 20,000 a second of 100-byte
 #                  values over 100,000 rows, no fill, 17 s; the watcher's
@@ -37,8 +36,8 @@
 #                  if the writer answered under 19,000 a second, an END came,
 #                  a link broke, or server 2's `flow` line says more parts
 #                  than batches or is missing.
-#   tls            TLS both ways (spec/SHELL.md 2.11, "`tls-timing`: the
-#                  picks"): PERF-08's and PERF-11's runs as above on the
+#   tls            TLS both ways (spec/SHELL.md 2.11): PERF-08's and
+#   PERF-11's runs as above on the
 #                  plain build, then on a build with `io`'s feature
 #                  `tls-timing` (in target/tls), every link under TLS 1.3
 #                  with a test authority and key that `openssl` makes in
@@ -59,20 +58,19 @@
 # PINS_SHORT=1 makes a short check of the runner, not a reading: a tenth of
 # the rows, 8 sessions, 10 s timed; for perf11, 8 links, 2,000 writes a
 # second, read over seconds 2 to 6 of 7. PINS_DIALS, if set, goes to each
-# server as FERO_BARE_DIALS (spec/SHELL.md 5.5, "The dials: the picks"),
-# so `perf/dials/run.sh` can read a dial's values in turn.
+# server as FERO_BARE_DIALS (spec/SHELL.md 5.5), so `perf/dials/run.sh` can
+# read a dial's values in turn.
 #
-# PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5, "PERF-09's look on
-# the laptop"), on `perf09` and `perf09-writer`: each server runs with its
-# meter on (`FERO_BARE_METER=1`); at the moments session 1 prints its
-# seconds 3 and 13 the runner writes `meter` to each server and reads every
-# thread of the three servers, and the `load` processes, from /proc
-# (`perf/pins/look.py snap`); after the stop it prints each server's two
-# `meter` lines, its split of the window, and each thread's share. PINS_KEEP,
-# if set, names a folder where each server's output and error, session 1's
-# lines and the thread readings are copied at each stop, before the run's
-# folder is removed (with a number before each name after a pin's first
-# start).
+# PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5), on `perf09` and
+# `perf09-writer`: each server runs with its meter on
+# (`FERO_BARE_METER=1`); at the moments session 1 prints its seconds 3 and
+# 13 the runner writes `meter` to each server and reads every thread of the
+# three servers, and the `load` processes, from /proc (`perf/pins/look.py
+# snap`); after the stop it prints each server's two `meter` lines, its
+# split of the window, and each thread's share. PINS_KEEP, if set, names a
+# folder where each server's output and error, session 1's lines and the
+# thread readings are copied at each stop, before the run's folder is
+# removed (with a number before each name after a pin's first start).
 #
 # For a kernel thread a group (spec/SHELL.md 2.15, and 5.5, "The look at a
 # thread a group: what `perf/` reads, the picks"): PINS_THREADS=one|group
@@ -80,12 +78,12 @@
 # stop, that every `node-<E>-<k>` file in its servers' dirs names that
 # setting, or ends FAIL; with no setting given it says what the files name
 # (a build whose files name none ran one kernel thread). PINS_THREADS=shared
-# runs a fixed set of threads the groups share (spec/SHARED.md), as many as
-# the server picks, or FERO_BARE_CORES when it is set. PINS_BUILD names a
-# folder `perf/pins/keep.sh` made: its `bare` runs in place of the tree's,
-# with the tree's `load` (not with `tls`). With the meter on, a server whose
-# kernel threads print a line each is read thread by thread, and the
-# window's writes answered go into the kept folder as `writes`, for
+# runs a fixed set of threads the groups share (spec/SHELL.md 2.15), as
+# many as the server picks, or FERO_BARE_CORES when it is set. PINS_BUILD
+# names a folder `perf/pins/keep.sh` made: its `bare` runs in place of the
+# tree's, with the tree's `load` (not with `tls`). With the meter on, a
+# server whose kernel threads print a line each is read thread by thread,
+# and the window's writes answered go into the kept folder as `writes`, for
 # `look.py split`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
@@ -287,7 +285,7 @@ fill() {
 }
 
 # Starts the asks' timing on server 1, and waits until it says the count
-# has started (spec/SHELL.md 5.5, "The timing's start, said").
+# has started (spec/SHELL.md 5.5).
 time_on() {
   echo time >&4
   wait_for "$work/out1" "timing" 30 "server 1"
@@ -472,7 +470,7 @@ perf11_run() {
   echo "$name ends: ${ended:-unread}; links broken: $broke"
   echo "$name ${flow:-flow: none from server 2}"
   # Stricter than the frame, never looser: these make a ratio within the
-  # bar not a pass (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`").
+  # bar not a pass (spec/SHELL.md 5.5).
   why=""
   [ "$wrote" = - ] || [ "$wrote" -lt $((rate11 * 95 / 100)) ] && why="$why; the writer under $((rate11 * 95 / 100)) a second"
   [ "${ended:-x}" = 0 ] || why="$why; an END came, or the watcher did not say"

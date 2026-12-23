@@ -1,7 +1,7 @@
-//! The timed reading of spec/SHELL.md 2.3 ("H3 records"; 2.5, "As built at
-//! H3"): a small flush's time beside a segment being made. A reading,
-//! never a bar: every number it prints is provisional (V5-41) until the
-//! laptop's PERF-08 reads it (5.5).
+//! The timed reading of spec/SHELL.md 2.3 ("H3 records"; 2.5): a small
+//! flush's time beside a segment being made. A reading, never a bar: every
+//! number it prints is provisional (V5-41) until the laptop's PERF-08 reads
+//! it (5.5).
 //!
 //! Its frame, fixed on the page before any run: one journal thread on
 //! `RealDisk` with the shell's dials (segments of 64 MiB), in a folder

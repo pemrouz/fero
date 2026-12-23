@@ -1,9 +1,8 @@
 //! The boundary with Node: Node-API, declared by hand, as probes P4 and
-//! P4-perf declare it (spec/SHELL.md 2.8, "As built at H8", pick 8, and
-//! "H8's review fixes"). The one file of the crate that names `unsafe`:
-//! blocks and impls, each a single Node-API call or one raw read, and the
-//! two names Node looks up, each with its reason in a `// SAFETY:` line.
-//! `tests/rules.rs` counts them against the page.
+//! P4-perf declare it (spec/SHELL.md 2.8). The one file of the crate that
+//! names `unsafe`: blocks and impls, each a single Node-API call or one
+//! raw read, and the two names Node looks up, each with its reason in a
+//! `// SAFETY:` line. `tests/rules.rs` counts them against the page.
 //!
 //! A process may run several Node environments, the main thread's and
 //! each worker's, and each that loads the addon has its own `napi_env`.

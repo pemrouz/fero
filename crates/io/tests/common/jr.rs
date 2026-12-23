@@ -1,7 +1,7 @@
-//! What the journal and boot tables share (spec/SHELL.md 2.5, "As built at
-//! H3"): a machine whose lives are processes of one `World`, each opening
-//! the dir, booting and running a journal over its `FaultDisk`; Node's
-//! rows made by hand; and waits for the journal's marks.
+//! What the journal and boot tables share (spec/SHELL.md 2.5): a machine
+//! whose lives are processes of one `World`, each opening the dir, booting
+//! and running a journal over its `FaultDisk`; Node's rows made by hand;
+//! and waits for the journal's marks.
 
 use std::fs;
 use std::path::PathBuf;

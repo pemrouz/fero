@@ -122,7 +122,7 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// expiry's reason among them), or a bare mark's 2. It is loose by up to
 /// 9 bytes, since a record's length never takes a `varint`'s widest; the
 /// leader's seal at 1 MiB reckons an item's bound from it (spec/SHELL.md
-/// 2.6, "Before H4c's switch").
+/// 2.6).
 pub const HEAD_MOST: u64 = 10 + 1 + 10 + 8 + 10 + 10;
 
 /// The change's type: bits 0 to 1 of a kind byte.

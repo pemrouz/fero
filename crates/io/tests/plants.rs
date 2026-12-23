@@ -6,11 +6,10 @@
 //! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
 //! prints the rows each id turns red, `LATER`'s ids too. The heavy rows,
 //! the power-cut sweep, run once with every rule on, then only for the ids
-//! that name them (SHELL 2.5, "H3's review fixes"); so do the links
-//! table's rows on sockets (SHELL 2.7, "As built at H5") and the rows on
-//! one server's threads (2.2, "As built at H6"), each table alone for an
-//! id that names a row of it. Since H6's review the
-//! kernel's `link-pings.1` bites here too, on three servers' threads.
+//! that name them (SHELL 2.5); so do the links table's rows on sockets
+//! (SHELL 2.7) and the rows on one server's threads (2.2), each table
+//! alone for an id that names a row of it. Since H6's review the kernel's
+//! `link-pings.1` bites here too, on three servers' threads.
 
 mod common;
 
@@ -91,8 +90,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("links.5", "an_ask_in_a_long_form_goes_on_written_again"),
     ("links.6", "one_port_on_this_machine_alone"),
     ("links.7", "raft_numbers_past_the_bound_close_bad_shape"),
-    // Under `group` (spec/SHELL.md 2.15, as built at HT4): each new `io`
-    // site, on the rows of `common/grows.rs`.
+    // Under `group` (spec/SHELL.md 2.15): each new `io` site, on the rows
+    // of `common/grows.rs`.
     ("links.3", "a_call_number_used_again_across_groups_closes_the_link"),
     ("cluster-version.1", "a_joined_client_frame_is_read_whole"),
     ("input-recorder.5", "a_fault_on_a_group_thread_stops_with_every_tape_written"),
@@ -108,7 +107,7 @@ const LATER: &[(&str, &str)] = &[];
 
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
 /// the switch is one number for the process, so it reaches the kernel's
-/// markers here too (SHELL 2.2, "H6's review fixes"). Kept apart, since
+/// markers here too (SHELL 2.2). Kept apart, since
 /// `every_marker_has_a_plant` lists `io`'s own markers.
 const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
 

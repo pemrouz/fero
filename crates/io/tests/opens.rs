@@ -1,7 +1,6 @@
 //! Two timed readings of a server's kernel threads under `group`
-//! (spec/SHELL.md 2.15, "HT4's second fix round: the picks", items 2 and
-//! 3). Readings, never bars of their own: every number they print is
-//! provisional (V5-41).
+//! (spec/SHELL.md 2.15). Readings, never bars of their own: every number
+//! they print is provisional (V5-41).
 //!
 //! `opens_answer_in_time`: one server alone, `IO_OPENS` resources (1,000)
 //! opened one after another under `IO_THREADS` (`group`), then a write on
@@ -9,7 +8,7 @@
 //! time at 50, 100, 200, 250, 500 and 1,000 opens, the time until every
 //! write was answered, and the line items the hub handed the kernel
 //! threads for each open, the first open's and the last's (under `group`).
-//! `IO_THREADS` may be `one` or `shared` too (spec/SHARED.md, T the
+//! `IO_THREADS` may be `one` or `shared` too (spec/SHELL.md 2.15, T the
 //! processors). `IO_SPIN_NS` sets the loop's spin. It gives up after `IO_OPENS_MS`
 //! (120,000) and says how far it came.
 //!

@@ -567,7 +567,7 @@ impl<'a> Reader<'a> {
     /// One value, read as [`Reader::value`] reads it: its bytes, and which
     /// tags it holds at any depth, its own among them, tag `t` as bit `t`
     /// of the `u16`. The tags come from the read's own walk, so knowing
-    /// them costs no second walk (the kernel's design, 5.6, cut 3).
+    /// them costs no second walk (the kernel's design, 5.6).
     ///
     /// # Errors
     /// As [`Reader::value`].

@@ -358,7 +358,7 @@ impl Group {
             touch!(self.tally, seqs, 8);
             touch!(self.tally, streams, 8 + size::<Kept>());
             // A session's end raises no mark and keeps no answer: the
-            // session is ended here (DESIGN 6, L1's pick 5).
+            // session is ended here (DESIGN 6).
             if let Some(session) = ends(&rec.body) {
                 lapses.ended_applied(session);
                 continue;
@@ -464,8 +464,8 @@ impl Group {
             };
             touch!(rows, seqs, 8);
             touch!(rows, streams, 8 + size::<Kept>());
-            // A session's end raises no mark and keeps no answer (DESIGN 6,
-            // L1's pick 5).
+            // A session's end raises no mark and keeps no answer (DESIGN
+            // 6).
             if matches!(r.kind, Kind::Refusal(LAPSED)) {
                 lapses.ended_applied(streams.stream_of(r.sid));
                 continue;
@@ -1124,10 +1124,9 @@ mod tests {
         out
     }
 
-    /// `batch-checksum.1` at the apply (spec/SHELL.md 2.6, "Before H4c's
-    /// switch"): an entry that came with no mark (a restore's row, a batch
-    /// this copy sealed) is still read strictly, so a bad checksum there
-    /// is a fault.
+    /// `batch-checksum.1` at the apply (spec/SHELL.md 2.6): an entry that
+    /// came with no mark (a restore's row, a batch this copy sealed) is
+    /// still read strictly, so a bad checksum there is a fault.
     #[test]
     #[should_panic(expected = "batch-checksum.1: entry 1 does not read as a batch: BadCrc")]
     fn an_unmarked_batch_with_a_bad_checksum_is_a_fault_at_its_apply() {

@@ -1,7 +1,6 @@
 //! Real `bare` processes on loopback, for `three.rs` and `recorder.rs`
-//! (spec/SHELL.md 2.2, "As built at H6"; 2.9, "As built at H7"): a
-//! process and its lines, `load` on a thread, and a dir booted and read
-//! back as each group's log.
+//! (spec/SHELL.md 2.2; 2.9): a process and its lines, `load` on a thread,
+//! and a dir booted and read back as each group's log.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};

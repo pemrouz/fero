@@ -1,6 +1,5 @@
-//! `FaultDisk`: the `Disk` seam for tests (spec/SHELL.md 2.4, "As built at
-//! H1" and "As built at H2"). It runs each call on the real disk, in a real
-//! temporary folder, and around it:
+//! `FaultDisk`: the `Disk` seam for tests (spec/SHELL.md 2.4). It runs each
+//! call on the real disk, in a real temporary folder, and around it:
 //! - logs every call, with its path, in order;
 //! - plants who the process is: its `/proc/self/stat`, boot id, pid
 //!   namespace and machine id; and the `/proc/<pid>/stat` of the processes
@@ -8,24 +7,24 @@
 //! - pauses the thread that makes a named call until the test lets it go;
 //! - crashes at a named call: that call and every later one fail;
 //! - cuts the power at a named call, or at a call by its number, before it
-//!   or after it (SHELL 2.4, "H2's review fixes"; 2.5, "H3's review
-//!   fixes"): every process of the machine stops as at a crash, each file's
-//!   bytes it did not flush go back to their last flush (a file it made and
-//!   never flushed is left empty), and each change of a name it made (a file
-//!   made, linked, moved or removed, a folder made) that no flush of its
-//!   folder covered is lost; a cut may keep the removals and lose the rest,
-//!   the worst order a filesystem may give; and a cut may keep a torn
-//!   prefix of a file's bytes not flushed, or all of them but a zeroed hole
-//!   (2.5, "H3's review fixes"); a cut waits for the calls running to end;
+//!   or after it (SHELL 2.4; 2.5): every process of the machine stops as at
+//!   a crash, each file's bytes it did not flush go back to their last
+//!   flush (a file it made and never flushed is left empty), and each
+//!   change of a name it made (a file made, linked, moved or removed, a
+//!   folder made) that no flush of its folder covered is lost; a cut may
+//!   keep the removals and lose the rest, the worst order a filesystem may
+//!   give; and a cut may keep a torn prefix of a file's bytes not flushed,
+//!   or all of them but a zeroed hole (2.5); a cut waits for the calls
+//!   running to end;
 //! - steps a process's clock: its touches carry a time this far behind;
-//! - (from H3, SHELL 2.5, "As built at H3") fails a flush, which drops the
-//!   file's bytes not yet flushed, as Linux may, so a flush tried again
-//!   passes and lies; writes short; has room for so many bytes more, past
-//!   which a write is short and then fails "no space", and a reserve fails;
-//!   and shares what was flushed among the processes of one machine
-//!   ([`FaultDisk::after`]), so a power cut ([`FaultDisk::power_cut_now`])
-//!   loses what no process of the machine flushed, across lives, and a
-//!   flush through any handle, a read-only one too, flushes the file.
+//! - (from H3, SHELL 2.5) fails a flush, which drops the file's bytes not
+//!   yet flushed, as Linux may, so a flush tried again passes and lies;
+//!   writes short; has room for so many bytes more, past which a write is
+//!   short and then fails "no space", and a reserve fails; and shares what
+//!   was flushed among the processes of one machine ([`FaultDisk::after`]),
+//!   so a power cut ([`FaultDisk::power_cut_now`]) loses what no process of
+//!   the machine flushed, across lives, and a flush through any handle, a
+//!   read-only one too, flushes the file.
 //!
 //! A name in a pause, a crash or a cut matches a file's name whole, or,
 //! ending in `*`, its start. A cut follows what the processes of its
@@ -214,10 +213,9 @@ pub enum Keep {
     Removals,
 }
 
-/// What a power cut leaves of a file's bytes not flushed (SHELL 2.5, "H3's
-/// review fixes"): Linux promises nothing for them, so some may reach the
-/// disk and some not, in any order; at the byte, which covers tears by
-/// page and by sector.
+/// What a power cut leaves of a file's bytes not flushed (SHELL 2.5): Linux
+/// promises nothing for them, so some may reach the disk and some not, in
+/// any order; at the byte, which covers tears by page and by sector.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tear {
     /// None of them: the file reads as last flushed.

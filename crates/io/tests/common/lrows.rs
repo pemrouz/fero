@@ -1,4 +1,4 @@
-//! The links table's rows (spec/SHELL.md 5.3; 2.7, "As built at H5").
+//! The links table's rows (spec/SHELL.md 5.3; 2.7).
 //!
 //! `LINK_ROWS` drive one link's reader, `io::link::Inbound`, with byte
 //! streams: cut at every place and at seeded places, the peer's `HELLO`
@@ -342,8 +342,8 @@ fn a_frame_past_the_cap_closes_before_its_body() -> Result<(), String> {
 }
 
 /// A frame's length is read only once its header's 12 bytes are there
-/// (SHELL 2.7; 2.2, "H6's review fixes"): a header whose length is past
-/// the cap closes nothing at 8 to 11 bytes, and `too-large` at 12.
+/// (SHELL 2.7; 2.2): a header whose length is past the cap closes nothing
+/// at 8 to 11 bytes, and `too-large` at 12.
 fn a_frame_is_cut_only_once_its_header_is_whole() -> Result<(), String> {
     let c = three();
     let hello = frame_of(&[client_hello()]);
@@ -1042,9 +1042,9 @@ fn client_up(side: &mut Side) -> Result<(TcpStream, u32), String> {
     Ok((c, link))
 }
 
-/// The review's plant D (SHELL 2.2, "H6's review fixes"): `Sent` counts
-/// what the socket took, so a 4 MiB frame that a slow client reads in many
-/// pieces sums to its length exactly.
+/// The review's plant D (SHELL 2.2): `Sent` counts what the socket took,
+/// so a 4 MiB frame that a slow client reads in many pieces sums to its
+/// length exactly.
 fn sent_counts_only_what_the_socket_took() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
@@ -1167,9 +1167,9 @@ fn a_read_cut_by_its_budget_goes_on_at_once() -> Result<(), String> {
 }
 
 /// A link taken writes this server's `HELLO` whole before it reads
-/// anything (SHELL 2.7; 2.2, "H6's review fixes"), so a client of another
-/// project, which sends its `HELLO` at once, still reads the server's
-/// before its link ends. Five times, so no luck of timing passes it.
+/// anything (SHELL 2.7; 2.2), so a client of another project, which sends
+/// its `HELLO` at once, still reads the server's before its link ends.
+/// Five times, so no luck of timing passes it.
 fn a_taken_link_hears_this_servers_hello_first() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
@@ -1230,10 +1230,9 @@ pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     side.stop()
 }
 
-/// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11,
-/// "`tls-timing`: the picks", pick 6), on real loopback sockets with the
-/// fake kernel side above. Their keys are made by `openssl` here, as
-/// `perf/pins/run.sh tls` makes them.
+/// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11), on
+/// real loopback sockets with the fake kernel side above. Their keys are
+/// made by `openssl` here, as `perf/pins/run.sh tls` makes them.
 #[cfg(feature = "tls-timing")]
 pub mod tls {
     use std::path::Path;

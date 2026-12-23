@@ -52,7 +52,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   names.add(picked.name)
   const mine = names
   m.system(GROUPS)
-  // The deriver holds both resources while it runs, as a handle does (pick 2).
+  // The deriver holds both resources while it runs, as a handle does.
   m.hold(from)
   m.hold(into)
   const run = start({

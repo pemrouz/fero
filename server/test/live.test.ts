@@ -1,8 +1,8 @@
 // A live client in a process of its own talking to a real server over loopback (spec/SHELL.md
-// 2.12, "As built at H9", picks 3 and 5): `fero.connect`, the client's open through the package's
-// entry, a write answered `done`, its row seen through `connect`, and call 4 read by `server.health()`
-// with the resource named. One server of one host in this process, over the addon (one a
-// process, so this file of its own); the client is the same process's, on a socket.
+// 2.12): `fero.connect`, the client's open through the package's entry, a write answered `done`,
+// its row seen through `connect`, and call 4 read by `server.health()` with the resource named. One
+// server of one host in this process, over the addon (one a process, so this file of its own); the
+// client is the same process's, on a socket.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

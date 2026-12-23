@@ -6,7 +6,7 @@
 //! tests (`tests/common/`), over a `RealDisk`, never in the product.
 //!
 //! The reads of `/proc` and `/etc/machine-id` go through the seam too, so a
-//! test can plant who a process is (SHELL 2.4, "As built at H1").
+//! test can plant who a process is (SHELL 2.4).
 
 use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
@@ -81,8 +81,7 @@ pub trait Disk: Send + Sync + fmt::Debug {
     fn write_all_at(&self, h: &Handle, at: u64, bytes: &[u8]) -> io::Result<()>;
     /// One positioned write of `bytes` at `at`, which may be short: gives
     /// how many bytes it wrote (`pwrite`). The journal's own loop writes
-    /// again from where it stopped (`journal.6`; SHELL 2.5, "As built at
-    /// H3").
+    /// again from where it stopped (`journal.6`; SHELL 2.5).
     ///
     /// # Errors
     /// The system's error (`StorageFull` on a full disk).
@@ -176,7 +175,7 @@ pub trait Disk: Send + Sync + fmt::Debug {
     /// Takes this open file's hold, with no wait: `flock`, exclusive. True
     /// if taken (or already this handle's); false if another open of the
     /// file holds it. The hold goes when the handle is dropped or the
-    /// process ends (SHELL 2.4, "H2's review fixes").
+    /// process ends (SHELL 2.4).
     ///
     /// # Errors
     /// The system's error, when it cannot take holds at all.
@@ -335,10 +334,10 @@ impl Disk for RealDisk {
 }
 
 /// The real disk, with each flush made `ms` long: a test's disk, and
-/// `bare`'s under its test switch (spec/SHELL.md 2.2, "As built at H6"; the
-/// duty's plant, and since H6's review the stand-in's row on a slow disk).
-/// Rows handed during a flush wait for the next round. Never the
-/// product's: a server is started on it only by a test or a test switch.
+/// `bare`'s under its test switch (spec/SHELL.md 2.2; the duty's plant,
+/// and since H6's review the stand-in's row on a slow disk). Rows handed
+/// during a flush wait for the next round. Never the product's: a server
+/// is started on it only by a test or a test switch.
 #[derive(Clone, Copy, Debug)]
 pub struct SlowFlush {
     /// Each flush's length, in milliseconds.
@@ -475,7 +474,7 @@ mod tests {
     }
 
     /// A flush through a handle opened to read only passes: `fdatasync`
-    /// needs an open file of any mode (SHELL 2.5, "As built at H3").
+    /// needs an open file of any mode (SHELL 2.5).
     #[test]
     fn a_flush_through_a_read_only_handle_passes() {
         let d = RealDisk;

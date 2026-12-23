@@ -266,7 +266,7 @@ fn an_empty_entry_moves_the_applied_index_only() {
 }
 
 /// The records a group applied, outcome records among them, and none for
-/// an empty entry (spec/SHELL.md 2.15, as built at HT4, pick 15).
+/// an empty entry (spec/SHELL.md 2.15).
 #[test]
 fn a_group_counts_the_records_it_applied() {
     let mut run = Run::new();

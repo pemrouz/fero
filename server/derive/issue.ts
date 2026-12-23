@@ -5,10 +5,11 @@
 // A reader name `name` has a name part `h`, the low 50 bits of FNV-1a 64 over its UTF-8. Each
 // source slot `s` has one stream, `sid(h, s)`: bit 63, then `h`, then `s` in the low 12 bits,
 // the same in every life and process, so its high mark at an output slot is the reader's mark
-// there. Since R5 (DESIGN 6.5, pick 2) it has a second, its done stream `hid(h, s)`, the same
-// with bit 62 set, which holds only bare marks at the home slot: `d × 256 + 255` once the life
-// has run record `d` of `s` and every write of each record of `s` it ran up to `d` is answered. A write `fn` makes for record `q` of slot `s` is numbered `q × 256 + w`, `w` its place
-// among the record's writes to that output slot; the 257th is refused where issued.
+// there. Since R5 (DESIGN 2.4) it has a second, its done stream `hid(h, s)`, the same with bit 62
+// set, which holds only bare marks at the home slot: `d × 256 + 255` once the life has run record
+// `d` of `s` and every write of each record of `s` it ran up to `d` is answered. A write `fn`
+// makes for record `q` of slot `s` is numbered `q × 256 + w`, `w` its place among the record's
+// writes to that output slot; the 257th is refused where issued.
 //
 // Before the first write from `s` to an output slot `o` the reader has not joined, the issuer
 // writes the joined-slot row `j:{s}:{o}` to `#groups` and holds the write, and every later one
@@ -43,20 +44,20 @@ import { type Step } from '../../client/src/codec/change.ts'
 /** How many marked writes one record may make to one output slot (`srchi-marks.10`). */
 export const WRITES_MAX = 256
 
-/** How many records of a source slot run between bare marks to an idle slot while behind (pick 13; a dial). */
+/** How many records of a source slot run between bare marks to an idle slot while behind (a dial). */
 export const BARE_EVERY = 64
 
-/** The low 50 bits: a stream's bit 62 is the done stream's (R5, pick 2). */
+/** The low 50 bits: a stream's bit 62 is the done stream's (R5). */
 const NAME_MASK = (1n << 50n) - 1n
-/** Bit 62 of a stream: a source slot's done stream (R5, pick 2). */
+/** Bit 62 of a stream: a source slot's done stream (R5). */
 const DONE_STREAM = 1n << 62n
-/** Bit 50 of a name part, which call 6's form 5 reads a name's done streams with (R5, pick 2). */
+/** Bit 50 of a name part, which call 6's form 5 reads a name's done streams with (R5). */
 export const DONE_PART = 1n << 50n
 const FNV_START = 0xcbf29ce484222325n
 const FNV_PRIME = 0x100000001b3n
 const U64 = (1n << 64n) - 1n
 
-/** A reader name's name part: the low 50 bits of FNV-1a 64 over its UTF-8 (2.2; R5, pick 2). A name with no UTF-8 form is refused. */
+/** A reader name's name part: the low 50 bits of FNV-1a 64 over its UTF-8 (2.2; R5). A name with no UTF-8 form is refused. */
 export const namePart = (name: string): bigint => {
   const w = new Writer()
   putUtf8(w, name, utf8Len(name))

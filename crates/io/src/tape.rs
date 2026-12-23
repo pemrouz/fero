@@ -1,14 +1,13 @@
-//! The tape on disk (spec/SHELL.md 2.9, "As built at H7"): the tape writer
-//! thread, the kernel thread's end of it, and the record of what a life's
-//! Node was made with.
+//! The tape on disk (spec/SHELL.md 2.9): the tape writer thread, the
+//! kernel thread's end of it, and the record of what a life's Node was
+//! made with.
 //!
 //! The kernel's `Tape` is filled at Node's door (RECORDER 2.1). After a
 //! step whose buffer holds `hand` bytes or more, the kernel thread swaps
 //! it for an empty one and hands it to the writer through a `PortOut`
 //! ([`TapeEnd`]), as it hands rows to the journal. A quiet thread's goes at
 //! a tick, `age_ns` after its last hand, once it holds more than ticks, so
-//! a hard kill loses little of its tape too (2.15, "As built at HT6: the
-//! picks", 14). The writer writes each
+//! a hard kill loses little of its tape too (2.15). The writer writes each
 //! buffer whole at the end of the life's tape file by one positioned
 //! write, never flushed, and hands the buffer back emptied. A file is
 //! SHAPES 6.2's header and whole events, named `tape-<E>-<n>` by the
@@ -42,8 +41,7 @@ use crate::dir::{chain_of, segments, Files};
 use crate::disk::{Disk, Handle};
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 
-/// The tape's dials (SHELL 2.9, "As built at H7"; each a guess until H11's
-/// runs).
+/// The tape's dials (SHELL 2.9; each a guess until H11's runs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// A buffer is handed once it holds this many bytes: 64 KiB.
@@ -134,7 +132,7 @@ impl Weigh for Handed {
 type Join = (u64, Sender<Vec<u8>>, Arc<AtomicU64>);
 
 /// The tape writer's thread, and its queues, from which each kernel
-/// thread's end is made (spec/SHELL.md 2.15, as built at HT4, pick 14).
+/// thread's end is made (spec/SHELL.md 2.15).
 #[derive(Debug)]
 pub struct TapeWriter {
     tx: Option<SyncSender<Handed>>,
@@ -374,8 +372,7 @@ impl Writer {
                 // Gone already: nothing is kept of it.
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 // A file that will not go stays in the list and is tried at
-                // the next roll; the tape goes on (SHELL 2.9, "H7's review
-                // fixes", pick 7).
+                // the next roll; the tape goes on (SHELL 2.9).
                 Err(_) => {
                     self.kept.push_front((old, size));
                     break;
@@ -445,8 +442,8 @@ impl TapeEnd {
 
     /// At a tick at `now`: `buf` handed when it holds an input that is no
     /// tick and `age_ns` has passed since the last hand (spec/SHELL.md
-    /// 2.15, "As built at HT6: the picks", 14). A hand by size is seen
-    /// here, at the next look, so no step reads a clock for it.
+    /// 2.15). A hand by size is seen here, at the next look, so no step
+    /// reads a clock for it.
     ///
     /// # Errors
     /// [`Gone`] when the writer hung up.
@@ -484,10 +481,10 @@ impl TapeEnd {
         self.out.try_send(Handed { thread: self.thread, buf: full })
     }
 
-    /// A halt that is no clean stop and no kernel fault (SHELL 2.9, "H7's
-    /// review fixes", pick 4): the buffer not yet handed and the buffers
-    /// in the outbox are not written, since the disk may be full and the
-    /// dir may no longer be ours; their bytes are counted lost.
+    /// A halt that is no clean stop and no kernel fault (SHELL 2.9): the
+    /// buffer not yet handed and the buffers in the outbox are not
+    /// written, since the disk may be full and the dir may no longer be
+    /// ours; their bytes are counted lost.
     pub fn drop_tail(&mut self, buf: &mut Vec<u8>) {
         let held = u64::try_from(self.out.held()).unwrap_or(u64::MAX);
         self.counts.lost.fetch_add(len64(buf).saturating_add(held), Ordering::AcqRel);
@@ -541,10 +538,10 @@ impl TapeEnd {
     }
 }
 
-/// What a life's Node was made with (SHELL 2.9, "As built at H7"; SHAPES
-/// 6.1, `node-<E>`): one line of text, written once before the life's
-/// first step, so a replay of the life's tape makes the same Node. Its
-/// `Debug` shows neither `key` nor `seed`, as `Key`'s shows `Key(..)`.
+/// What a life's Node was made with (SHELL 2.9; SHAPES 6.1, `node-<E>`):
+/// one line of text, written once before the life's first step, so a
+/// replay of the life's tape makes the same Node. Its `Debug` shows
+/// neither `key` nor `seed`, as `Key`'s shows `Key(..)`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Made {
     /// The tape's digest spacing.
@@ -576,7 +573,7 @@ pub struct Made {
     /// The group its Node holds, as the record writes it: `all` under
     /// `one`, `none` for the front, `<32 hex resource id>:<group>` for a
     /// group's thread, and `opened` for a shared one, whose groups are
-    /// those its tape opens (spec/SHARED.md pick 16).
+    /// those its tape opens (spec/SHELL.md 2.15).
     pub group: String,
     /// The setting the life runs.
     pub threads: Threads,
@@ -585,7 +582,7 @@ pub struct Made {
 /// Where a server runs its groups (spec/SHELL.md 2.15): every group on one
 /// kernel thread, or a kernel thread a group beside the front thread, or a
 /// fixed number of kernel threads that the groups share, beside the front
-/// (spec/SHARED.md).
+/// (spec/SHELL.md 2.15).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Threads {
     /// Every group on one kernel thread, thread 0.
@@ -600,7 +597,7 @@ pub enum Threads {
 
 impl Threads {
     /// `Shared` with a kernel thread for each processor this process may
-    /// use, and at least 2 (spec/SHARED.md pick 1).
+    /// use, and at least 2 (spec/SHELL.md 2.15).
     #[must_use]
     pub fn shared() -> Threads {
         Threads::Shared(thread::available_parallelism().map_or(2, |n| n.get() as u64).max(2))
@@ -911,7 +908,7 @@ pub struct Traced {
     pub files: Vec<u64>,
     /// The number of the first event `tape` holds: 0 for a whole tape.
     /// Above 0 the window removed the life's first files, and the tape
-    /// cannot be replayed (SHELL 2.9, "H7's review fixes", pick 5).
+    /// cannot be replayed (SHELL 2.9).
     pub from: u64,
     /// What its Node was made with.
     pub made: Made,
@@ -927,9 +924,8 @@ fn made_of(name: &str) -> Option<(u64, u64)> {
 /// whole bytes in chain order.
 pub type Journal = (u64, u64, Vec<Vec<u8>>);
 
-/// A dir read back as a trace (SHELL 2.9, "As built at H7"): each life's
-/// kernel threads' tapes and `node-<E>-<k>`, and each folder's journal
-/// rows.
+/// A dir read back as a trace (SHELL 2.9): each life's kernel threads'
+/// tapes and `node-<E>-<k>`, and each folder's journal rows.
 #[derive(Debug, Default)]
 pub struct Trace {
     /// Each kernel thread of each life that wrote its `node-<E>-<k>`, in
@@ -1166,7 +1162,7 @@ mod tests {
         assert_eq!(one.holds(), None);
         assert!(matches!(one.opts([0; 16], &[]).threads, kernel::Threads::One));
         // A shared thread's: its T beside the setting, and no group named
-        // (spec/SHARED.md pick 16).
+        // (spec/SHELL.md 2.15).
         let shared = Made { thread: 2, group: "opened".into(), threads: Threads::Shared(3), ..one };
         assert!(shared.line().contains(" thread=2 group=opened threads=shared cores=3 first=77 "), "{}", shared.line());
         assert_eq!(Made::parse(&shared.line()), Ok(shared.clone()));

@@ -1,11 +1,11 @@
-// The dashboard (spec/RECORDER.md 2.11, as built at R8): a sweep's seed lines read back, by
-// configuration. It runs no seed; it reads lines and prints.
+// The dashboard (spec/RECORDER.md 2.11): a sweep's seed lines read back, by configuration.
+// It runs no seed; it reads lines and prints.
 //
 //   node world/dash.ts <file or folder>... [--html <file>]
 //       prints the totals, then for each configuration: its seeds run, green and red; what it
 //       does; its chaos in words; the lowest, middle and highest of each count of its green seed
 //       lines; and each red seed with the two commands that keep its trace and view it. From a
-//       folder it reads each `<config>.txt` named for a configuration the world has (pick 1).
+//       folder it reads each `<config>.txt` named for a configuration the world has.
 //       `--html` writes the same as one plain page, with a box that shows any one seed.
 //       Exit 0 when nothing read is red, 1 when a seed or a run is red, 2 when it cannot run.
 import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'

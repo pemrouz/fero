@@ -1,6 +1,6 @@
-//! The monitors of the full-stack world (server/DESIGN.md 5.2; 2.1, as
-//! built at S4a). Each fails the seed with `monitor: <name>: ...` at the
-//! step that broke it, as the leader-path world's do.
+//! The monitors of the full-stack world (server/DESIGN.md 5.2; 2.1). Each
+//! fails the seed with `monitor: <name>: ...` at the step that broke it, as
+//! the leader-path world's do.
 //!
 //! - `frames`: every frame a Node sends reads whole under the cap, in
 //!   version 1, each message by its verb's strict reader, each `moved` with
@@ -22,22 +22,21 @@
 //!   wake Node sets gets its server a turn by the end of the next tick, a
 //!   turn counted only when it runs: by the server's first take after
 //!   phase 8 gave it, before the server's next tick.
-//! - `leader` (spec/SHELL.md 5.1, as built at H4c): after each server
-//!   tick with its queue empty, the leader known that Node's own Raft
-//!   drive last told Node of each copy is what its Raft knows
-//!   ([`Monitor::told`]).
+//! - `leader` (spec/SHELL.md 5.1): after each server tick with its queue
+//!   empty, the leader known that Node's own Raft drive last told Node of
+//!   each copy is what its Raft knows ([`Monitor::told`]).
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
 //!   link answers an ask that is not open. Since S5a (server/DESIGN.md
-//!   2.10, as built at S5a, "Monitors") each own ask, a write or a hint
-//!   Node reads by call 1, is open until its life's main thread takes one
-//!   kind 9 item for it, and no kind 9 item answers an own ask that is not
-//!   open. An own ask's answer waits for a take, so a forwarded one is held
-//!   to it by the seed's end, through [`Monitor::open_asks`], not at its
-//!   deadline's tick. Since S7b (server/DESIGN.md 2.9, as built at S7b) a
-//!   client's root call, and an own call, is open as a write is, until its
-//!   end's answer leaves on its link or comes up as its kind 9.
+//!   2.10) each own ask, a write or a hint Node reads by call 1, is open
+//!   until its life's main thread takes one kind 9 item for it, and no kind
+//!   9 item answers an own ask that is not open. An own ask's answer waits
+//!   for a take, so a forwarded one is held to it by the seed's end,
+//!   through [`Monitor::open_asks`], not at its deadline's tick. Since S7b
+//!   (server/DESIGN.md 2.9) a client's root call, and an own call, is open
+//!   as a write is, until its end's answer leaves on its link or comes up
+//!   as its kind 9.
 //! - `raft`: the model's [`RaftMonitor`], on each index a copy applied and
 //!   each copy that leads, read after each step from Node's view of its
 //!   copies and the server's log as written ([`Monitor::inside`]).
@@ -52,10 +51,10 @@
 //!   after each step ([`Monitor::inside`]), in the order Node did them
 //!   (`kernel::Node::take_done`): each apply, each gain, and each batch
 //!   Node sealed.
-//! - `one-leader` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: no
-//!   two servers' copies of one group lead in one term, read from each
-//!   copy's role after every step; and no two rows of one group, index and
-//!   term, on any server, hold different batches ([`Monitor::one_leader`]).
+//! - `one-leader` (spec/SHELL.md 5.1), under `Inside`: no two servers'
+//!   copies of one group lead in one term, read from each copy's role after
+//!   every step; and no two rows of one group, index and term, on any
+//!   server, hold different batches ([`Monitor::one_leader`]).
 //! - `durable`, under `Inside`, is the world's (`full.rs`), since it reads
 //!   every server's disk: each entry a copy applied is, from then on, in
 //!   the flushed log of a majority of the servers.
@@ -81,13 +80,12 @@ use wire::{Keys, Refused};
 /// SHAPES 11.7's `moved`.
 const MOVED: u8 = 141;
 
-/// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, as built
-/// at S7, "In Node", item 5).
+/// The verb of a run's hand-in in call 1 (server/DESIGN.md 2.9, "In Node",
+/// item 5).
 const HAND_IN: u8 = 0;
 
 /// Bit 31 of an open ask's link: a local link, an own ask's, as Node names
-/// it (server/DESIGN.md 2.10, as built at S5a). The world numbers its links
-/// below it.
+/// it (server/DESIGN.md 2.10). The world numbers its links below it.
 pub const LOCAL: u32 = 1 << 31;
 
 /// An ask a Node read on a client link, still open.
@@ -100,13 +98,13 @@ struct Open {
     forwarded: Option<Option<u64>>,
     /// The kernel thread whose Node read it, and its key: an attempt held
     /// for a lapse may be forwarded steps after it was read (spec/SHELL.md
-    /// 2.15 item 3).
+    /// 2.15).
     thread: u32,
     key: HopKey,
 }
 
 /// What the monitors keep of one kernel thread of a life (spec/SHELL.md
-/// 2.15, as built at HT3, pick 12).
+/// 2.15).
 #[derive(Debug, Default)]
 struct Of {
     /// The last tick's time its Node was given, in milliseconds.
@@ -244,7 +242,7 @@ pub struct Monitor {
     /// Counts for the seed line and the tests.
     pub counts: Counts,
     /// How many answers a client link or a kind 9 item carried with each
-    /// refusal code (spec/SHELL.md 2.15, as built at HT3, pick 13).
+    /// refusal code (spec/SHELL.md 2.15).
     pub refused: BTreeMap<u8, u64>,
 }
 
@@ -384,7 +382,7 @@ impl Monitor {
     /// Under `Inside`, after a server's tick with its queue empty
     /// (`leader`): the leader known that Node's Raft drive last told Node
     /// of a copy, `told`, is what its Raft knows, `raft` (spec/SHELL.md
-    /// 5.1, as built at H4c).
+    /// 5.1).
     ///
     /// # Panics
     /// `monitor: leader: ...` when it is not.
@@ -403,13 +401,13 @@ impl Monitor {
     }
 
     /// Under `Inside`, after a step of `server` and the world's write of
-    /// its rows (spec/SHELL.md 5.1, as built at H4c): each copy's view
-    /// after the step, `copies`, and the step's rows. `raft`: each index a
-    /// copy applied since the last step, read from `entry` (the server's
-    /// log as written: an index's term and batch), and each copy that
-    /// leads, in its term. `after-lapse`: what the step did in Node's
-    /// order, `done` (each apply, gain and seal; [`Lapses::done`]), an
-    /// entry applied once `real` says its copy did.
+    /// its rows (spec/SHELL.md 5.1): each copy's view after the step,
+    /// `copies`, and the step's rows. `raft`: each index a copy applied
+    /// since the last step, read from `entry` (the server's log as written:
+    /// an index's term and batch), and each copy that leads, in its term.
+    /// `after-lapse`: what the step did in Node's order, `done` (each
+    /// apply, gain and seal; [`Lapses::done`]), an entry applied once
+    /// `real` says its copy did.
     ///
     /// # Panics
     /// `monitor: raft: ...`, `monitor: after-lapse: ...` as the two
@@ -461,10 +459,10 @@ impl Monitor {
         self.led.keys().map(|_| 1u64).sum()
     }
 
-    /// `one-leader` (spec/SHELL.md 5.1, as built at H4c), after a step of
-    /// `server` under `Inside`: no two servers' copies of one group lead in
-    /// one term, read from each copy's role; and no two rows of one group,
-    /// index and term, on any server, hold different batches.
+    /// `one-leader` (spec/SHELL.md 5.1), after a step of `server` under
+    /// `Inside`: no two servers' copies of one group lead in one term, read
+    /// from each copy's role; and no two rows of one group, index and term,
+    /// on any server, hold different batches.
     ///
     /// # Panics
     /// `monitor: one-leader: ...` when either breaks.
@@ -884,7 +882,7 @@ impl Monitor {
                     }
                     // Under `Inside`, Node's own Raft talks on member links
                     // alone, each verb read strictly, each batch too
-                    // (spec/SHELL.md 5.1, as built at H4c).
+                    // (spec/SHELL.md 5.1).
                     v if wire::raft::is_raft(v) => {
                         assert!(
                             r != Some(Role::Client),
@@ -1017,8 +1015,8 @@ mod tests {
         kernel::Row { chain, group, body: kernel::RowBody::Entry { index, term, batch: batch.to_vec() } }
     }
 
-    /// `one-leader` (spec/SHELL.md 5.1, as built at H4c): its bite, on
-    /// forged views, before `raft` reads them.
+    /// `one-leader` (spec/SHELL.md 5.1): its bite, on forged views, before
+    /// `raft` reads them.
     #[test]
     #[should_panic(expected = "monitor: one-leader: group 1 has two leaders in term 3: servers 0 and 1")]
     fn one_leader_fails_two_copies_that_lead_one_group_in_one_term() {

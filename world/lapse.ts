@@ -1,6 +1,5 @@
-// The lapse's monitors (server/DESIGN.md 2.12, S5b's pick 13), at each seed's end with the
-// TypeScript clients, over each group's committed log as server 0 holds it, `#sessions`' too, and
-// the seed's history:
+// The lapse's monitors (server/DESIGN.md 2.12), at each seed's end with the TypeScript clients,
+// over each group's committed log as server 0 holds it, `#sessions`' too, and the seed's history:
 //
 // - `after-lapse`: in each group, no record of a session after that group's end of it (a refusal
 //   with code 60, `lapsed`), and no second end; no write told `lapsed` in its group's committed

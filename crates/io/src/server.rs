@@ -1,7 +1,6 @@
-//! One server's threads put together (spec/SHELL.md 2.2, "As built at
-//! H6"): the dir and its lease, boot, the journal thread, the reader's
-//! thread, the link threads and the kernel thread, with the line for a
-//! main thread.
+//! One server's threads put together (spec/SHELL.md 2.2): the dir and its
+//! lease, boot, the journal thread, the reader's thread, the link threads
+//! and the kernel thread, with the line for a main thread.
 //!
 //! The start, in 2.5's order: the cluster from `hosts`; the dir opened
 //! (the lock, the old folder retired, the lease thread); boot's read of
@@ -14,13 +13,12 @@
 //! thread, then the links, the reader and the journal, and releases the
 //! lock.
 //!
-//! Since H7 (2.9, "As built at H7") the tape writer starts with the
-//! journal, and stops after the kernel thread, once it has written every
-//! buffer it was given; before the kernel thread starts, the life writes
-//! `node-<E>`, what its Node is made with, and Node is made from that
-//! record ([`Made`]), so the two cannot differ. [`panic_hook`] is the
-//! binary's: a panic on any thread but the kernel thread stops the
-//! process.
+//! Since H7 (2.9) the tape writer starts with the journal, and stops after
+//! the kernel thread, once it has written every buffer it was given;
+//! before the kernel thread starts, the life writes `node-<E>`, what its
+//! Node is made with, and Node is made from that record ([`Made`]), so the
+//! two cannot differ. [`panic_hook`] is the binary's: a panic on any
+//! thread but the kernel thread stops the process.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -97,26 +95,25 @@ pub struct Opts {
     /// A test's timing of each client ask inside the server (the server
     /// pins, spec/SHELL.md 5.5); `None` in the product.
     pub asks: Option<Arc<AskTimes>>,
-    /// A test's switch for RT1 (spec/SHELL.md 5.5, "RT1"): the kernel
-    /// thread's tape is `Tape::off()`, which records and folds nothing, so
-    /// the tape writer is handed nothing. Off in the product.
+    /// A test's switch for RT1 (spec/SHELL.md 5.5): the kernel thread's
+    /// tape is `Tape::off()`, which records and folds nothing, so the tape
+    /// writer is handed nothing. Off in the product.
     pub tape_off: bool,
-    /// A test's switch for the hop's split (spec/SHELL.md 2.8, "The hop's
-    /// cuts, before H8"): each step on the kernel thread timed by its
-    /// input, and each line call's answer telling how its wait was spent.
-    /// Off in the product.
+    /// A test's switch for the hop's split (spec/SHELL.md 2.8): each step
+    /// on the kernel thread timed by its input, and each line call's
+    /// answer telling how its wait was spent. Off in the product.
     pub split: bool,
-    /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11,
-    /// "`tls-timing`: the picks"): every link under TLS. `None` in the
-    /// product, and always without the feature.
+    /// The test feature `tls-timing`'s keys (spec/SHELL.md 2.11): every
+    /// link under TLS. `None` in the product, and always without the
+    /// feature.
     pub tls: Option<sock::Keys>,
     /// The meter (spec/SHELL.md 5.5, "PERF-09's look"), a test's switch:
     /// the kernel thread and the journal thread count where their time
     /// goes. `None` in the product.
     pub meter: Option<Arc<Meter>>,
-    /// Where the groups run (spec/SHELL.md 2.15, as built at HT4, pick 1):
-    /// `one` kernel thread, or a kernel thread a group beside the front, or
-    /// at most T that the groups share (spec/SHARED.md).
+    /// Where the groups run (spec/SHELL.md 2.15): `one` kernel thread, or
+    /// a kernel thread a group beside the front, or at most T that the
+    /// groups share (spec/SHELL.md 2.15).
     pub threads: Threads,
 }
 
@@ -127,14 +124,14 @@ impl std::fmt::Debug for Opts {
 }
 
 /// The most a restore's piece holds, in bytes of rows, when groups share
-/// the kernel threads (spec/SHARED.md picks 11 and 22).
+/// the kernel threads (spec/SHELL.md 2.15).
 pub const SHARED_PIECE: u64 = 64 << 10;
 
 /// The Node a server runs: made from the life's record, `node-<E>`, as it
 /// was written, so the two cannot differ. The kernel thread's closure is
 /// this call and nothing else; a test makes a Node of a written record
 /// through it and reads the key each group hashes by (kernel DESIGN 2.2,
-/// "HK's review fixes", fix 1).
+/// fix 1).
 #[must_use]
 pub fn node_of(made: &Made, cluster: &Cluster) -> Node {
     let members = cluster.for_node();
@@ -144,7 +141,7 @@ pub fn node_of(made: &Made, cluster: &Cluster) -> Node {
 /// The product's answer to a halt: the refusal's sentence and its code
 /// (the four disk stops among them since V5-59); a gone thread, a fault
 /// with no name, its sentence and status 1; a kernel fault,
-/// `kernel fault: <text>` and an abort (SHELL 2.9, "As built at H7").
+/// `kernel fault: <text>` and an abort (SHELL 2.9).
 pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
     Box::new(|h: Halt| match h {
         Halt::Refused(r) => r.stop(),
@@ -160,8 +157,7 @@ pub fn stop_process() -> Box<dyn Fn(Halt) + Send> {
     })
 }
 
-/// Kernel thread `k`'s name, `fero-kernel-<k>` (spec/SHELL.md 2.15, as
-/// built at HT4, pick 2).
+/// Kernel thread `k`'s name, `fero-kernel-<k>` (spec/SHELL.md 2.15).
 #[must_use]
 pub fn kernel_thread(k: u64) -> String {
     format!("fero-kernel-{k}")
@@ -174,12 +170,12 @@ pub fn aborts(name: Option<&str>) -> bool {
     !name.and_then(|n| n.strip_prefix("fero-kernel-")).is_some_and(|k| k.parse::<u64>().is_ok())
 }
 
-/// Puts in the binary's panic hook (SHELL 2.9, "As built at H7"): every
-/// panic prints as Rust's own hook prints it, and one on any thread but
-/// the kernel thread then aborts the process, with no tape write; under
-/// `group` one inside a call of the line's hub unwinds to the hub's catch
-/// as a kernel thread's does (2.15, as built at HT5, pick 6). A test's
-/// process installs none, since it has panics of its own.
+/// Puts in the binary's panic hook (SHELL 2.9): every panic prints as
+/// Rust's own hook prints it, and one on any thread but the kernel thread
+/// then aborts the process, with no tape write; under `group` one inside a
+/// call of the line's hub unwinds to the hub's catch as a kernel thread's
+/// does (2.15). A test's process installs none, since it has panics of its
+/// own.
 pub fn panic_hook() {
     let prior = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -199,7 +195,7 @@ pub struct Server {
     line: Sender<Lined>,
     /// Under `one`, the kernel thread's answers.
     answers: Option<Receiver<Answer>>,
-    /// Under `group`, the line's hub (pick 6), and a posted call's answer.
+    /// Under `group`, the line's hub, and a posted call's answer.
     hub: Option<Mutex<Hub>>,
     stash: Mutex<Option<Answer>>,
     stats: Arc<Stats>,
@@ -223,7 +219,7 @@ pub struct Server {
 /// Why a server did not start: always a named refusal. A start that fails
 /// on the system (a dir that does not exist, a disk or an operating system
 /// call that fails before the server is up) is `config`, with the system's
-/// words in its sentence (V5-61; SHELL 7.3 item 17).
+/// words in its sentence (SHELL 1.1).
 #[derive(Debug)]
 pub enum Error {
     /// A named refusal (`dir-held`, a bad `hosts`, the start's, since
@@ -270,7 +266,7 @@ impl Server {
             return Err(Error::Refused(crate::Refused::config(why.into())));
         }
         // A piece of a restore is one step, which a shared thread's other
-        // groups wait behind (spec/SHARED.md pick 11).
+        // groups wait behind (spec/SHELL.md 2.15).
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me).map_err(Error::Refused)?;
@@ -318,7 +314,7 @@ impl Server {
         let (links, to_links) =
             if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }.map_err(Error::Refused)?;
         // Under `group` each thread's own rows are numbered from 1 each
-        // life, the front's too (pick 2).
+        // life, the front's too.
         let own_first = if grouped { 1 } else { first_chain };
         let raft = kernel::Dials {
             first_chain: own_first,
@@ -338,7 +334,7 @@ impl Server {
             flow: o.flow,
             fresh_ms: 2 * election_ms,
             // API 9's session span, which a live client renews at a third
-            // of (server/DESIGN.md 2.12, S5b's pick 4); the world gives its own.
+            // of (server/DESIGN.md 2.12); the world gives its own.
             session_ms: 10_000,
             election_ms,
             project: o.project.clone(),
@@ -368,16 +364,15 @@ impl Server {
         let touch = (!life.lease().has_thread()).then(|| life.lease().toucher());
         let steps = o.split.then(|| Arc::new(StepTimes::default()));
         let lane = Lane::new(ltx.clone(), bell.clone());
-        // The server's lapses, which every kernel thread and the hub share
-        // (as built at HT5, pick 7).
+        // The server's lapses, which every kernel thread and the hub
+        // share.
         let relay = Arc::new(Relay::new(lane.clone()));
-        // Under `group` (picks 11, 12 and 16): the main thread's wake goes
-        // through the hook, the halt through the halter, and the front
-        // touches the lease only once every thread has ticked.
+        // Under `group`: the main thread's wake goes through the hook, the
+        // halt through the halter, and the front touches the lease only
+        // once every thread has ticked.
         let halting = Arc::new(Halting::default());
         // The front tells the hub its link downs in its own order
-        // (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 6
-        // (c)).
+        // (spec/SHELL.md 2.15).
         let (front_downs, hub_downs) = crate::hub::downs();
         let (wake, halt, group, hook, halter, ticks) = if grouped {
             let hook = Arc::new(Hook::new(o.wake, Arc::clone(&stats)));
@@ -525,8 +520,7 @@ impl Server {
     /// Under `group`, call `call` of SHAPES 10.1, its input as 10.1 draws
     /// it and `e` as `wire::tape::called` read it, into the caller's
     /// buffer, filled on this thread; what the call gives (spec/SHELL.md
-    /// 2.15, as built at HT5, pick 4). None under `one`, where a call goes
-    /// by [`Server::call`].
+    /// 2.15). None under `one`, where a call goes by [`Server::call`].
     ///
     /// # Panics
     /// When a kernel thread it waits on has stopped: the process is
@@ -597,8 +591,7 @@ impl Server {
     }
 
     /// Under `group`, the line items the hub has given the kernel threads
-    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
-    /// check); none under `one`.
+    /// (spec/SHELL.md 2.15's check); none under `one`.
     #[must_use]
     pub fn given(&self) -> Option<u64> {
         self.hub.as_ref().map(|h| self.at(h).given())
@@ -736,12 +729,11 @@ impl Server {
         }
     }
 
-    /// The stand-in main thread's turn after a wake (SHELL 2.2, "As built
-    /// at H6"): takes into `room`, lent whole with each take and given
-    /// back (2.8, "The hop's cuts, before H8", cut 2), until a take ends
-    /// without kind 13, hands in one write for each call taken (kind
-    /// 2), as its handler's end, and drops every other item. With `hop`,
-    /// each call is timed from its post to its answer (2.8).
+    /// The stand-in main thread's turn after a wake (SHELL 2.2): takes
+    /// into `room`, lent whole with each take and given back (2.8), until
+    /// a take ends without kind 13, hands in one write for each call taken
+    /// (kind 2), as its handler's end, and drops every other item. With
+    /// `hop`, each call is timed from its post to its answer (2.8).
     ///
     /// # Panics
     /// When the kernel thread has stopped, or a take does not read as
@@ -863,8 +855,7 @@ impl Server {
     fn halt_threads(&mut self) {
         // Under `group` a frame is cut between threads: the links stop
         // reading first and hand out what they cut, so each kernel thread's
-        // last pass has every part (spec/SHELL.md 2.15, "The clean stop:
-        // the picks").
+        // last pass has every part (spec/SHELL.md 2.15).
         if let (Some(_), Some(l)) = (&self.hub, &self.links) {
             l.quiet();
         }
@@ -909,8 +900,8 @@ pub struct Hop {
     /// The hand-ins' share of `buckets`, kept apart to say which call a
     /// time was; the rest are takes.
     pub hands: Vec<u64>,
-    /// With the hop's split on (spec/SHELL.md 2.8, "The hop's cuts"), each
-    /// call's parts, summed by its time's bucket.
+    /// With the hop's split on (spec/SHELL.md 2.8), each call's parts,
+    /// summed by its time's bucket.
     pub split: Option<Box<Sums>>,
 }
 

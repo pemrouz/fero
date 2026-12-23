@@ -121,7 +121,7 @@ const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
 
 // ---- R-issue ----
 
-test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the partition its lowercase hex (pick 3)', () => {
+test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the partition its lowercase hex', () => {
   // FNV-1a 64 of "a" is af63dc4c8601ec8c; of "" its offset basis, cbf29ce484222325.
   assert.equal(namePart('a'), 0xaf63dc4c8601ec8cn & ((1n << 50n) - 1n))
   assert.equal(namePart(''), 0xcbf29ce484222325n & ((1n << 50n) - 1n))
@@ -135,7 +135,7 @@ test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the par
   assert.throws(() => namePart('\ud800'), 'a name with no UTF-8 form')
 })
 
-test('a done stream is the source slot\'s stream with bit 62 set, which no reader stream has; form 5 reads it with bit 50 of the name part (R5, pick 2)', () => {
+test('a done stream is the source slot\'s stream with bit 62 set, which no reader stream has; form 5 reads it with bit 50 of the name part (R5)', () => {
   assert.equal(hid(H, 5), sid(H, 5) | (1n << 62n))
   const by = namePart('by-day')
   assert.equal(sid(by, 4095) & (1n << 62n), 0n, 'a reader stream keeps bit 62 clear')
@@ -306,7 +306,7 @@ test('a from after its record\'s fn settled, of a record before, or on another r
   assert.equal(sent(l.s).length, 1)
 })
 
-test('a new life keeps each stream, under the same id, and names 0 before its first write to each slot (pick 4; stream-numbers.3)', async () => {
+test('a new life keeps each stream, under the same id, and names 0 before its first write to each slot (stream-numbers.3)', async () => {
   const l = await life({ joined: [[3, O0]] })
   l.t.set([K0], 1, { from: hookOf(l, 3, 5) })
   l.iss.end()
@@ -344,7 +344,7 @@ test('a refusal on the row that nobody awaited prints one line, once; the life g
   assert.equal(l.said.length, 1, 'once')
 })
 
-test('a shape check\'s bad-shape is a refusal on the row since V5-50: it rejects, prints if nobody awaited it, and the life goes on (srchi-marks.6; pick 8)', async () => {
+test('a shape check\'s bad-shape is a refusal on the row since V5-50: it rejects, prints if nobody awaited it, and the life goes on (srchi-marks.6)', async () => {
   const l = await life({ joined: [[1, O0], [1, O1]], manual: true })
   const e = hookOf(l, 1, 1)
   const quiet = l.t.set([K0, 'n', 'x'], 1, { from: e })
@@ -363,7 +363,7 @@ test('a shape check\'s bad-shape is a refusal on the row since V5-50: it rejects
   assert.equal(quiet.settled, true)
 })
 
-test('shape-rule.2\'s bad-key and sparse-hole are refusals on the row since V5-59: each rejects, and the life goes on (srchi-marks.6; pick 8)', async () => {
+test('shape-rule.2\'s bad-key and sparse-hole are refusals on the row since V5-59: each rejects, and the life goes on (srchi-marks.6)', async () => {
   for (const [code, name] of [[3, 'bad-key'], [17, 'sparse-hole']] as const) {
     const l = await life({ joined: [[1, O0]], manual: true })
     const heard = l.t.set([K0, 'n', 'x'], 1, { from: hookOf(l, 1, 1) })
@@ -379,7 +379,7 @@ test('shape-rule.2\'s bad-key and sparse-hole are refusals on the row since V5-5
   }
 })
 
-test('a refusal that leaves no record, or a bare mark\'s failure, ends the life (derive-loop.9; pick 8)', async () => {
+test('a refusal that leaves no record, or a bare mark\'s failure, ends the life (derive-loop.9)', async () => {
   const l = await life({ joined: [[1, O0]], manual: true })
   const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
   a.then(undefined, () => undefined)
@@ -401,7 +401,7 @@ test('a refusal that leaves no record, or a bare mark\'s failure, ends the life 
   assert.equal((m.ends[0] as FeroError).code, 'bad-shape')
 })
 
-test('stop: writes waiting behind a join reject with its error; nothing more is issued, the hook refuses (pick 10)', async () => {
+test('stop: writes waiting behind a join reject with its error; nothing more is issued, the hook refuses', async () => {
   const l = await life({ manual: true })
   const e = hookOf(l, 4, 2)
   const a = l.t.set([K0], 1, { from: e })
@@ -421,7 +421,7 @@ test('stop: writes waiting behind a join reject with its error; nothing more is 
   assert.deepEqual(l.ends, [], 'a stop from the loop is not reported back to it')
 })
 
-test('the client\'s own refusals of a write never sent, timeout and destroyed, end the life: its number is a hole (derive-loop.9; pick 8)', async () => {
+test('the client\'s own refusals of a write never sent, timeout and destroyed, end the life: its number is a hole (derive-loop.9)', async () => {
   // Every link down and never up again: the write is never sent, and times out.
   const l = await life({ joined: [[1, O0]], manual: true })
   for (const a of MEMBERS) {
@@ -447,7 +447,7 @@ test('the client\'s own refusals of a write never sent, timeout and destroyed, e
   assert.deepEqual(d.said, [])
 })
 
-test('a refusal that leaves no record ends the life: wrong-cluster and a not-now code, as fenced does (derive-loop.9; pick 8)', async () => {
+test('a refusal that leaves no record ends the life: wrong-cluster and a not-now code, as fenced does (derive-loop.9)', async () => {
   for (const code of [124, 72]) {
     const l = await life({ joined: [[1, O0]], manual: true })
     const a = l.t.set([K0], 1, { from: hookOf(l, 1, 1) })
@@ -461,7 +461,7 @@ test('a refusal that leaves no record ends the life: wrong-cluster and a not-now
   }
 })
 
-test('writes a join released that are not yet sent when the life ends reject with its error (pick 10)', async () => {
+test('writes a join released that are not yet sent when the life ends reject with its error', async () => {
   const l = await life({ manual: true })
   const e = hookOf(l, 4, 7)
   const a = l.t.set([K0], 1, { from: e })
@@ -593,7 +593,7 @@ test('a slot whose write is answered while the reader is behind gets its bare ma
   assert.deepEqual(l.ends, [])
 })
 
-test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4; pick 9)', async () => {
+test('behind, an idle joined slot gets a bare mark only once 64 records have run since its last (derive-loop.4)', async () => {
   const l = await life({ joined: [[1, O0]] })
   for (let q = 1; q < BARE_EVERY; q++) l.iss.ran(1, q, false)
   await go(l.s)
@@ -613,7 +613,7 @@ test('behind, an idle joined slot gets a bare mark only once 64 records have run
   assert.deepEqual(l.ends, [])
 })
 
-test('a slot with a write of its stream unanswered, or not joined, gets no bare mark (derive-loop.4; pick 9)', async () => {
+test('a slot with a write of its stream unanswered, or not joined, gets no bare mark (derive-loop.4)', async () => {
   const l = await life({ joined: [[1, O0]], manual: true })
   l.t.set([K0], 1, { from: hookOf(l, 1, 2) })
   l.iss.end()

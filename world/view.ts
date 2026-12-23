@@ -1,5 +1,5 @@
-// The viewer and TEST-08's check (spec/RECORDER.md 2.10, as built at R7): one write followed
-// through a kept trace, hop by hop, each hop found by an identity and never by time.
+// The viewer and TEST-08's check (spec/RECORDER.md 2.10): one write followed through a kept trace,
+// hop by hop, each hop found by an identity and never by time.
 //
 // It reads a trace folder (its tapes, journals, run.txt and the seed's history) and replays each
 // server life once through the WASM build: `full_replay_views` gives, for each of its kernel
@@ -16,11 +16,11 @@
 // slot and number; a link within its server's life, since link numbers start again at each life.
 // A hop's time is the server's clock as its tape last told it (the last Tick before the event).
 //
-// A life may have run several kernel threads, each with a tape of its own (spec/SHELL.md 2.15, "As
-// built at HT6: the picks"). A place is then a server, a life, a thread and an input: two inputs are
-// put in order by their numbers only on one thread's tape, and across tapes by their times. An
-// ask of a frame that several threads took in part is read where the thread's list names it, and
-// what crossed from one thread to another is held to have gone out and come in (`Trace.threads`).
+// A life may have run several kernel threads, each with a tape of its own (spec/SHELL.md 2.15). A
+// place is then a server, a life, a thread and an input: two inputs are put in order by their
+// numbers only on one thread's tape, and across tapes by their times. An ask of a frame that
+// several threads took in part is read where the thread's list names it, and what crossed from one
+// thread to another is held to have gone out and come in (`Trace.threads`).
 //
 //   node world/view.ts <trace> [--write <c>:<n> | --write s<k>:<n>] [--html <file>]
 //       prints one write's hops; with no --write the first client write answered `done`, else
@@ -29,16 +29,16 @@
 //       TEST-08's check on each trace: every write answered `done` found once and in time order.
 //       A client write is held to the trace's own count (each `ok` line of its history must be
 //       followed); an own write has no such count in a kept trace, so it is held to the runner's
-//       count only by the test, in process (RECORDER 2.10, "Changed after review").
-//       Ends `ok view: <n> traces, <w> writes`, with `, <k> sealed on a lost tape end` when a real
-//       run's write passed by spec/DEBUGGER.md 4's rule 1, else `FAIL view <trace>: <text>`.
+//       count only by the test, in process (RECORDER 2.10). Ends `ok view: <n> traces, <w> writes`,
+//       with `, <k> sealed on a lost tape end` when a real run's write passed by spec/DEBUGGER.md
+//       4's rule 1, else `FAIL view <trace>: <text>`.
 //   node world/view.ts --real <folder> [--write <k>/<E>/<link>:<n> | --write s<k>:<n>] [--html <file>]
 //   node world/view.ts --check --real <folder>...
-//       The same on a real run's dirs (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs"), made
-//       ready by `io`'s example `trace`, which replays each life native and writes its two views.
-//       A real run has no world: no history and no deriver's hops, so a write is followed from its
-//       ask's arrival to the `DELTA` leaving (RECORDER 2.10), a client's write named by the link
-//       its first copy came on; across servers the check's order is bounded by the next Tick.
+//       The same on a real run's dirs (spec/SHELL.md 2.9), made ready by `io`'s example `trace`,
+//       which replays each life native and writes its two views. A real run has no world: no
+//       history and no deriver's hops, so a write is followed from its ask's arrival to the `DELTA`
+//       leaving (RECORDER 2.10), a client's write named by the link its first copy came on; across
+//       servers the check's order is bounded by the next Tick.
 import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { readBatch } from '../client/src/codec/batch.ts'
@@ -62,9 +62,9 @@ const DIGEST_EVERY = 1024n
 /** A take's items (SHAPES 10.3): committed batches, answers. */
 const BATCHES = 1, ANSWERS = 9
 /**
- * A sent view's records (`sim::replay::replay_sent`). Under `Inside` (spec/SHELL.md 5.1, as built at
- * H4c) no tape holds a Raft fact: the replay gives what the copies did instead, each its fact's
- * name: a leader's own entry (`Appended`), a commit index risen, an entry with a batch applied.
+ * A sent view's records (`sim::replay::replay_sent`). Under `Inside` (spec/SHELL.md 5.1) no tape
+ * holds a Raft fact: the replay gives what the copies did instead, each its fact's name: a leader's
+ * own entry (`Appended`), a commit index risen, an entry with a batch applied.
  */
 const SENT_FRAME = 1, SENT_BATCH = 2, SENT_APPENDED = 3, SENT_COMMITTED = 4, SENT_APPLY = 5
 /** Since HT6, a hand-off the thread made, and where it goes: `io` (0), a group's thread (1), every thread but a resource's two (2). */
@@ -147,20 +147,21 @@ export interface ThreadIn { readonly k: number, readonly tape: Uint8Array }
 /**
  * A life's views: each thread's sent view, in the threads' order, or why it has none; the life's
  * line view, or why; and `end`, why the line view stops before the front's tape does (a hard kill
- * lost a tape's end; spec/SHELL.md 2.15, "As built at HT6: the picks", 4), or null.
+ * lost a tape's end; spec/SHELL.md 2.15), or null.
  */
 export interface Views { readonly sent: readonly (Uint8Array | string)[], readonly lines: Uint8Array | string, readonly end: string | null }
 
 /**
  * One server life as the viewer reads it: its number (a world life's from 1, a real life's its
- * epoch), its threads, whether groups of several resources share them (spec/SHARED.md), and its views.
+ * epoch), its threads, whether groups of several resources share them (spec/SHELL.md 2.15), and its
+ * views.
  */
 export interface LifeIn { readonly l: number, readonly threads: readonly ThreadIn[], readonly shared: boolean, readonly views: () => Views }
 
 /**
  * What a trace is read from: a world's kept trace, replayed by the WASM build (`run` and its
- * history), or a real run's folder from `io`'s example `trace` (spec/SHELL.md 2.9, "TEST-08's
- * viewer on real dirs"), whose views were replayed native.
+ * history), or a real run's folder from `io`'s example `trace` (spec/SHELL.md 2.9), whose views
+ * were replayed native.
  */
 export interface Source { readonly run: RunInfo | null, readonly history: string | undefined, readonly servers: readonly (readonly LifeIn[])[] }
 
@@ -172,13 +173,13 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
 
 /**
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
- * own Raft verbs (under `Inside`, spec/SHELL.md 5.1, as built at H4c), which the client's reader
- * does not read, gives its other messages, each walked by its head. A frame in its pointer form
- * (`pointed`: R12, kind 1's form since H4c) has each `APPEND`'s batches left out, so an `APPEND` is
- * walked by its entries, each a term and a type, and its context if it has one, since its length
- * counts the batches. A frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every
- * message, each marked with whether the thread takes it; its pointer form left out the batches of
- * the `APPEND`s on its list alone.
+ * own Raft verbs (under `Inside`, spec/SHELL.md 5.1), which the client's reader does not read,
+ * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
+ * kind 1's form since H4c) has each `APPEND`'s batches left out, so an `APPEND` is walked by its
+ * entries, each a term and a type, and its context if it has one, since its length counts the
+ * batches. A frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each
+ * marked with whether the thread takes it; its pointer form left out the batches of the `APPEND`s
+ * on its list alone.
  */
 export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
@@ -368,7 +369,7 @@ export class Trace {
   readonly #named = new Map<string, string>()
   /** Why a thread or a life gave no effects: a replay that differs or faults. */
   readonly gaps: string[] = []
-  /** Each life whose line view stops before the front's tape does, and why (spec/SHELL.md 2.15, "As built at HT6: the picks", 4). */
+  /** Each life whose line view stops before the front's tape does, and why (spec/SHELL.md 2.15). */
   readonly ends: string[] = []
   /** Each thread's inputs, by `<server>/<life>/<thread>`. */
   readonly #inputs = new Map<string, Input[]>()
@@ -378,8 +379,8 @@ export class Trace {
   readonly members = new Map<string, string>()
   /** The wall clock's milliseconds that time 0 stands for: the world's start, or a real run's earliest Tick. */
   readonly #base: number
-  // The keys a write's hops are found by (spec/SHELL.md 2.15, "As built at HT6: the picks", 12), so
-  // no write's path reads the trace again.
+  // The keys a write's hops are found by (spec/SHELL.md 2.15), so no write's path reads the trace
+  // again.
   /** The answers to one ask number of one link (`joinKey`). */
   readonly #answersTo = new Map<string, Answered[]>()
   /** The links of a server life that carried an answer to one ask number, by `<server>/<life>/<ask>`. */
@@ -456,8 +457,7 @@ export class Trace {
    * The latest time a hop can have happened at: in a real run, the time of the first Tick at or
    * after it on its tape (none, no bound), read by its input, since its own time is the last Tick's
    * before it; in a world's, its time: every thread of a server is stepped its Tick in one tick,
-   * and what goes to another tape takes a tick or goes after them (spec/SHELL.md 2.9, "TEST-08's
-   * viewer on real dirs", pick 5; 2.15, "As built at HT6: the picks", 5).
+   * and what goes to another tape takes a tick or goes after them (spec/SHELL.md 2.9; 2.15).
    */
   upper(a: At): number {
     return this.real ? (this.#inputs.get(`${a.s}/${a.l}/${a.k}`)?.[a.n - 1]?.u ?? a.t) : a.t
@@ -862,14 +862,14 @@ export class Trace {
   }
 
   /**
-   * What several kernel threads of a life had between them (spec/SHELL.md 2.15, "As built at HT6:
-   * the picks", 6 and 7). Each ask of a client's or a member's frame taken in part is on exactly one
-   * thread's list. Each hand-off a thread took from another is one that thread sent: the n-th of a
-   * form and body at a thread with the n-th of them sent to it; and none sent to a group's thread
-   * was passed over, never taken with a later one of the same sender's taken there. A tape's end
-   * lost to a hard kill may hold the other side: such an ask, or a hand-off with no sender, passes
-   * only when a thread it can have been on lost its tape's end, and nothing later of the same order
-   * is on that tape (`#pastEnd`, `senders`).
+   * What several kernel threads of a life had between them (spec/SHELL.md 2.15). Each ask of a
+   * client's or a member's frame taken in part is on exactly one thread's list. Each hand-off a
+   * thread took from another is one that thread sent: the n-th of a form and body at a thread with
+   * the n-th of them sent to it; and none sent to a group's thread was passed over, never taken
+   * with a later one of the same sender's taken there. A tape's end lost to a hard kill may hold
+   * the other side: such an ask, or a hand-off with no sender, passes only when a thread it can
+   * have been on lost its tape's end, and nothing later of the same order is on that tape
+   * (`#pastEnd`, `senders`).
    */
   threads(): Threads {
     if (this.#threads !== null) return this.#threads
@@ -906,7 +906,7 @@ export class Trace {
           if (group !== undefined) give(x, group, false)
         } else if (x.to > TO_GROUP) {
           // A lapse's: to each thread but `#sessions`' two; on threads that hold other resources'
-          // groups too, to each but the sender (spec/SHARED.md pick 8).
+          // groups too, to each but the sender (spec/SHELL.md 2.15).
           const but = of.shared ? [x.at.k] : [0, 1].map((g) => of.route.get(`${x.resource}/${g}`))
           for (const k of of.threads) if (!but.includes(k)) give(x, k, true)
         }
@@ -1079,7 +1079,7 @@ const partOf = (of: LifeOf, k: number, link: number, frame: Uint8Array, asks: re
   else push(p.took, k, new Set(list))
 }
 
-/** One order of ask numbers a thread sees: a link's, for each thread of the peer its numbers carry in their high bits (spec/SHELL.md 2.15 item 10; a client's carry 0). */
+/** One order of ask numbers a thread sees: a link's, for each thread of the peer its numbers carry in their high bits (spec/SHELL.md 2.15; a client's carry 0). */
 const askKey = (k: number, link: number, ask: number): string => `${k}/${link}/${Math.floor(ask / 2 ** 40)}`
 
 /** An ask on its thread's list, kept for `#pastEnd`. */
@@ -1098,8 +1098,8 @@ const groupOf = (a: Ask): number => {
 }
 
 /**
- * The threads that can have sent a hand-off (spec/SHELL.md 2.15 item 3): a leader known (form 1),
- * the group's it names; a half of an open or of a fresh point (5, 6), group 1's; kind 10 gone (8),
+ * The threads that can have sent a hand-off (spec/SHELL.md 2.15): a leader known (form 1), the
+ * group's it names; a half of an open or of a fresh point (5, 6), group 1's; kind 10 gone (8),
  * group 0's; a lapse's (2, 7), either of `#sessions`' two. A group whose open is on no tape names
  * no thread, and then any can.
  */
@@ -1244,9 +1244,9 @@ const held = (tr: Trace, id: string, p: Placed, covers: readonly Subscription[])
 const covering = (sb: Subscription, p: Placed): boolean => sb.resource === p.resource && ((sb.selector === WHOLE && sb.group === (p.slot < SPLIT ? 0 : 1)) || (sb.selector === PARTITION && sb.part === p.part))
 
 /**
- * Hop 8 on a real run (spec/SHELL.md 2.9, "TEST-08's viewer on real dirs", pick 3): each client
- * link of any server life, but the links the write's copies came on, with a `SUB` that covers its
- * slot, and the `DELTA` or picture that holds the write there. A real run has no callback.
+ * Hop 8 on a real run (spec/SHELL.md 2.9): each client link of any server life, but the links the
+ * write's copies came on, with a `SUB` that covers its slot, and the `DELTA` or picture that holds
+ * the write there. A real run has no callback.
  */
 const secondReal = (tr: Trace, arrivals: readonly Arrival[], p: Placed | undefined): Path['second'] => {
   if (p === undefined) return []
@@ -1425,9 +1425,8 @@ export const sealLost = (tr: Trace, path: Path): SealLost | null => {
 export interface Counts { done: number, own: number, lease: number, forwards: number, shared: number, delta: number, lost: number, hands: number, parts: number }
 
 /**
- * TEST-08's check on one write answered `done` (2.10, as built at R7): its input, its sealed
- * batch, its record, its answer, each once, and its hops in time order. Gives the first check
- * it fails, or null.
+ * TEST-08's check on one write answered `done` (2.10): its input, its sealed batch, its record, its
+ * answer, each once, and its hops in time order. Gives the first check it fails, or null.
  */
 export const check = (tr: Trace, path: Path): string | null => {
   const { w } = path
@@ -1588,11 +1587,11 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
 export const readFolder = (sim: Sim, folder: string): Trace => new Trace(folder, worldSource(sim, folder, readTrace(folder).trace))
 
 /**
- * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.15, "As built at HT6:
- * the picks", 2): a folder `s<k>` a server; in it, a kernel thread by its life's epoch and its
- * number, `<E>-<k>.tape` and `<E>-<k>.sent`, or `<E>-<k>.gap` for one that gave no view; and a life
- * by its epoch, `<E>.lines`, or `<E>.gap`, `<E>.end` when its line view stops early, and
- * `<E>.threads`, how its groups sat on its threads (pick 15).
+ * A real run's folder, as `io`'s example `trace` writes it (spec/SHELL.md 2.15): a folder `s<k>` a
+ * server; in it, a kernel thread by its life's epoch and its number, `<E>-<k>.tape` and
+ * `<E>-<k>.sent`, or `<E>-<k>.gap` for one that gave no view; and a life by its epoch, `<E>.lines`,
+ * or `<E>.gap`, `<E>.end` when its line view stops early, and `<E>.threads`, how its groups sat on
+ * its threads.
  */
 export const readReal = (folder: string): Trace => {
   const servers: LifeIn[][] = []

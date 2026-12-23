@@ -31,7 +31,7 @@
 //! is checked before the messages are read, and the seal of a frame with no
 //! spliced part leaves out the same batches. A frame with spliced parts
 //! (`flow`'s, to a client) carries no Raft message: its seal covers every
-//! byte (spec/SHELL.md 3.2, as built at H4a).
+//! byte (spec/SHELL.md 3.2).
 //!
 //! **Writing.** [`begin`] clears the buffer and reserves the header;
 //! [`begin_message`] and [`end_message`] put each message in place, its

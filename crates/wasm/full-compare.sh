@@ -1,16 +1,13 @@
 #!/bin/sh
-# The native and WASM compare of the full-stack world (server/DESIGN.md 2.1,
-# as built at S4a and S4b): seeds 1 to COUNT of `base` and of `solo`, run by
-# the native runner (`sim-run full`), by the WASM build with the Rust driver
-# inside (`full.mjs ... seed`), by the WASM build driven one outside step at
-# a time from JavaScript (`full.mjs ... steps`) and by the world's runner
-# with the Rust stand-in clients (`world/run.ts --clients rust`), whose
-# servers' main threads make their calls through the line over WASM. Every
-# seed line must be the same four times, and no seed red. With readers on
-# (`--readers`), the native runner's lines and the world runner's must be
-# the same too. The steps run must also print `ok client calls`: the client
-# exports, checked on a `solo` seed of their own (full.mjs's
-# `clientCheck`), and `ok exports`: S4b's exports, each on a seed of its own
+# The native and WASM compare of the full-stack world (server/DESIGN.md 2.1 and S4b): seeds 1 to
+# COUNT of `base` and of `solo`, run by the native runner (`sim-run full`), by the WASM build with
+# the Rust driver inside (`full.mjs ... seed`), by the WASM build driven one outside step at a
+# time from JavaScript (`full.mjs ... steps`) and by the world's runner with the Rust stand-in
+# clients (`world/run.ts --clients rust`), whose servers' main threads make their calls through
+# the line over WASM. Every seed line must be the same four times, and no seed red. With readers
+# on (`--readers`), the native runner's lines and the world runner's must be the same too. The
+# steps run must also print `ok client calls`: the client exports, checked on a `solo` seed of
+# their own (full.mjs's `clientCheck`), and `ok exports`: S4b's exports, each on a seed of its own
 # (full.mjs's `exportCheck`). Since the recorder's step R4 the steps run
 # also reads each server's tapes and journal through `full_trace` on every
 # seed, and holds the trap table's fourth word to the journal's bytes.
@@ -44,7 +41,7 @@ cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGE
 cargo build -q --release --manifest-path "$ROOT/Cargo.toml" --target-dir "$TARGET" -p wasm --target $W32 || { echo "FAILED wasm full compare: the WASM build"; exit 1; }
 WASM="$TARGET/$W32/release/fero_sim.wasm"
 
-# One setting of a server's kernel threads (spec/SHELL.md 2.15, as built at HT3): every side under it.
+# One setting of a server's kernel threads (spec/SHELL.md 2.15): every side under it.
 want=$((2 * COUNT))
 side() {
   T=$1

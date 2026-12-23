@@ -1,5 +1,5 @@
-//! Node's Raft drive (spec/SHELL.md 2.6, as built at H4b): the only files
-//! of the kernel that name the `raft` crate (1.2).
+//! Node's Raft drive (spec/SHELL.md 2.6): the only files of the kernel
+//! that name the `raft` crate (1.2).
 //!
 //! Node keeps one copy a group ([`Consensus::Inside`]): a `RawNode` in
 //! etcd's async storage writes, over Node's storage type (`log.rs`). Node
@@ -32,17 +32,17 @@ use wire::tape::Group;
 use self::log::Log;
 use crate::input::Entry;
 
-/// Who drives the groups' Raft (spec/SHELL.md 2.6 and 5.1, as built at
-/// H4b): Node itself. 1a's door, `Outside`, where the world drove Raft and
-/// stepped its facts in (tape kind 18), went at H4c's step 4; the one form
-/// left keeps its name, so no caller of `NodeOpts` changed.
+/// Who drives the groups' Raft (spec/SHELL.md 2.6 and 5.1): Node itself.
+/// 1a's door, `Outside`, where the world drove Raft and stepped its facts
+/// in (tape kind 18), went at H4c's step 4; the one form left keeps its
+/// name, so no caller of `NodeOpts` changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consensus {
     /// Node's own copies, with their dials.
     Inside(Dials),
 }
 
-/// The dials of Node's own Raft (spec/SHELL.md 2.6, as built at H4b).
+/// The dials of Node's own Raft (spec/SHELL.md 2.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// A Raft tick's length in milliseconds of the steady clock: 50 in the
@@ -65,11 +65,11 @@ pub struct Dials {
     /// in milliseconds.
     pub ping_most_ms: u64,
     /// The number of the first row this Node hands out in this life, its
-    /// own numbers counting on from it (spec/SHELL.md 2.15, as built at
-    /// HT2, pick 1): under `Threads::One` the life's first chain number (1
-    /// for a new dir; a boot gives the next one, H6), so its own numbers
-    /// are its chain numbers; under `Threads::Group` 1, the journal thread
-    /// giving each row its chain number.
+    /// own numbers counting on from it (spec/SHELL.md 2.15): under
+    /// `Threads::One` the life's first chain number (1 for a new dir; a
+    /// boot gives the next one, H6), so its own numbers are its chain
+    /// numbers; under `Threads::Group` 1, the journal thread giving each
+    /// row its chain number.
     pub first_chain: u64,
     /// Whether the journal held rows at boot, which `first_chain` above 1
     /// told before HT2: under [`Dials::restore_at_open`], a life that
@@ -85,12 +85,12 @@ pub struct Dials {
     /// ([`Dials::held`]) restores each resource's copies from the journal at its
     /// open, as a reopen in one life does: on under the world, which has no
     /// boot before H6; off in the shell's first values, until H6's boot
-    /// sets it (spec/SHELL.md 5.1, "As built at H4c", and 7.2).
+    /// sets it (spec/SHELL.md 5.1, and 7.2).
     pub restore_at_open: bool,
     /// Whether Node pings every member link that is up, whether or not it
-    /// holds a group (`link-pings.1`; spec/SHELL.md 2.2, "As built at
-    /// H6"): on in the shell, so a member link does not fall silent before
-    /// the first open; off under the world, whose lines it would move.
+    /// holds a group (`link-pings.1`; spec/SHELL.md 2.2): on in the shell,
+    /// so a member link does not fall silent before the first open; off
+    /// under the world, whose lines it would move.
     pub ping_idle: bool,
 }
 
@@ -124,7 +124,7 @@ impl Default for Dials {
 const TURNS: u32 = 10;
 
 /// How many copies a turn holds before the next one takes any
-/// (spec/SHARED.md pick 26).
+/// (spec/SHELL.md 2.15).
 const TURN_FILL: u64 = 32;
 
 /// An election timeout, in Raft ticks; a heartbeat is one.
@@ -139,9 +139,8 @@ const MAX_SIZE_PER_MSG: u64 = 1 << 20;
 /// The most `APPEND`s in flight to one follower.
 const MAX_INFLIGHT_MSGS: i64 = 256;
 
-/// One row Node hands the journal (spec/SHELL.md 2.6, as built at H4b):
-/// its chain number, its group, and what it holds. Its bytes are the
-/// journal's (H3).
+/// One row Node hands the journal (spec/SHELL.md 2.6): its chain number,
+/// its group, and what it holds. Its bytes are the journal's (H3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     /// Its chain number.
@@ -181,14 +180,14 @@ pub enum RowBody {
     },
 }
 
-/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As built at
-/// H4c"): for each type 1 entry of the `APPEND`s of the frame `bytes`, in
-/// the frame's order, the next of `rows` that is that entry's row, of its
-/// group, index, term and batch, written into `list` as a read-back's
-/// chain numbers ([`wire::tape::put_chains`]'s form). How many, or 0 when
-/// an entry has no such row, or the frame holds no batch or does not read.
-/// With `only`, a rising list of places, the `APPEND`s among the messages
-/// it names alone (kind 25; spec/SHELL.md 2.15, as built at HT2, pick 7).
+/// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1): for each type 1
+/// entry of the `APPEND`s of the frame `bytes`, in the frame's order, the
+/// next of `rows` that is that entry's row, of its group, index, term and
+/// batch, written into `list` as a read-back's chain numbers
+/// ([`wire::tape::put_chains`]'s form). How many, or 0 when an entry has
+/// no such row, or the frame holds no batch or does not read. With `only`,
+/// a rising list of places, the `APPEND`s among the messages it names
+/// alone (kind 25; spec/SHELL.md 2.15).
 pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], only: Option<&[u8]>, list: &mut Vec<u8>) -> u64 {
     let Ok(f) = wire::frame::read(bytes, wire::frame::CAP) else { return 0 };
     let mut rest = rows.iter();
@@ -244,8 +243,8 @@ pub struct Back {
 }
 
 /// One copy of a group under `Inside`, as its Raft and Node know it
-/// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md 5.1,
-/// "As built at H4c").
+/// ([`crate::Node::copy`]): a view for tests and worlds (spec/SHELL.md
+/// 5.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopyView {
     /// Its Raft's term.
@@ -262,19 +261,19 @@ pub struct CopyView {
     pub told: (u64, Option<u32>),
 }
 
-/// A reopen's restore Node asks of the journal (spec/SHELL.md 2.6, "H4b's
-/// review fixes"): every row up to chain number `last`, the last Node
-/// handed out, read as boot reads, once the durable mark reaches it. The
-/// answer is tape kind 6's pieces, in chain order.
+/// A reopen's restore Node asks of the journal (spec/SHELL.md 2.6): every
+/// row up to chain number `last`, the last Node handed out, read as boot
+/// reads, once the durable mark reaches it. The answer is tape kind 6's
+/// pieces, in chain order.
 ///
-/// Under `Threads::Group` (spec/SHELL.md 2.15, as built at HT2, picks 4
-/// and 5) it names the one group of the resource the thread holds, and
-/// `last` is how many rows that group handed out in this life: the reader
-/// gives the group's rows to the chain number of its row `last`, in pieces
-/// that tile chain numbers. For a thread that holds one group that is the
-/// thread's own number of its last row; a thread that holds more numbers
-/// the others' rows too (spec/SHARED.md), and its caller asks the reader
-/// once every row the thread handed out before the restore is durable.
+/// Under `Threads::Group` (spec/SHELL.md 2.15) it names the one group of
+/// the resource the thread holds, and `last` is how many rows that group
+/// handed out in this life: the reader gives the group's rows to the chain
+/// number of its row `last`, in pieces that tile chain numbers. For a
+/// thread that holds one group that is the thread's own number of its last
+/// row; a thread that holds more numbers the others' rows too
+/// (spec/SHELL.md 2.15), and its caller asks the reader once every row the
+/// thread handed out before the restore is durable.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Restore {
     /// The resource whose copies the rows restore.
@@ -298,10 +297,10 @@ struct Restoring {
     next: Option<u64>,
     groups: [Replay; 2],
     /// Which groups this Node holds: both under `Threads::One`, one under
-    /// `Threads::Group` (spec/SHELL.md 2.15, as built at HT1).
+    /// `Threads::Group` (spec/SHELL.md 2.15).
     held: [bool; 2],
     /// Under `Threads::Group`, the group restored: `last` is then an own
-    /// number, and each piece holds that group's rows alone (HT2, pick 5).
+    /// number, and each piece holds that group's rows alone (HT2).
     group: Option<u16>,
 }
 
@@ -320,7 +319,7 @@ struct Replay {
 
 /// An entry a copy hands Node: its index, its term and its bytes, the
 /// entry's shared handle (none for an entry with no bytes), so no byte is
-/// copied (spec/SHELL.md 2.6, "Before H4c's switch", CP1's cuts).
+/// copied (spec/SHELL.md 2.6, CP1's cuts).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Owned {
     pub(crate) index: u64,
@@ -335,7 +334,7 @@ impl Owned {
     }
 
     /// The mark of the link's strict read its batch carries, if one was
-    /// made (a member's batch; spec/SHELL.md 2.6, "Before H4c's switch").
+    /// made (a member's batch; spec/SHELL.md 2.6).
     pub(crate) fn mark(&self) -> Option<wire::batch::Checked> {
         self.data.as_ref().and_then(verbs::mark)
     }
@@ -362,8 +361,7 @@ pub(crate) enum Said {
 
 /// With the tally, under `Inside`: one thing a step of Node did, in the
 /// order Node did it, for the world's `after-lapse` monitor (spec/SHELL.md
-/// 5.1, "Finishing H4c"). Kept only once the world asks
-/// ([`crate::Node::keep_done`]).
+/// 5.1). Kept only once the world asks ([`crate::Node::keep_done`]).
 #[cfg(feature = "tally")]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Done {
@@ -402,7 +400,7 @@ struct Copy {
     /// While it leads: each voter whose read-backs are pinned, by Raft
     /// id; the pin goes once its match passes the floor it was first asked
     /// at, or once Node has not seen it recently active for more than an
-    /// election timeout (spec/SHELL.md 2.6, "A pin's release, fixed").
+    /// election timeout (spec/SHELL.md 2.6).
     pins: BTreeMap<u64, Pin>,
     /// The Raft ticks Node has given this copy.
     ticks: u64,
@@ -451,13 +449,12 @@ pub(crate) struct Drive {
     ticked: Option<u64>,
     /// Which copies take their Raft tick in each of its turns, in key
     /// order: one turn under `Threads::One`, [`TURNS`] under
-    /// `Threads::Group` (spec/SHARED.md pick 26).
+    /// `Threads::Group` (spec/SHELL.md 2.15).
     turns: Vec<Vec<Key>>,
     /// How many turns have passed since `ticked`.
     passed: u64,
     /// How many entries it gave Node to apply, of every copy: a view
-    /// for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
-    /// round: the picks", item 5 (c)).
+    /// for a server's meter (spec/SHELL.md 2.15).
     given: u64,
     /// The next row's chain number.
     next: u64,
@@ -632,12 +629,12 @@ impl Drive {
     }
 
     /// The room of the drive's lists that go round, for CP1's check
-    /// through Raft (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's
-    /// switch"): what the copies said and its spare, the messages to peers
-    /// and their bytes, the rows, the answers held, the answers to applies
-    /// and their spare, the drain's lists, the read-backs and restores
-    /// asked, the kept `Ready`'s messages, entries and read states, and
-    /// each copy's list of batch sizes.
+    /// through Raft (`tests/alloc.rs`; spec/SHELL.md 2.6): what the copies
+    /// said and its spare, the messages to peers and their bytes, the
+    /// rows, the answers held, the answers to applies and their spare, the
+    /// drain's lists, the read-backs and restores asked, the kept
+    /// `Ready`'s messages, entries and read states, and each copy's list
+    /// of batch sizes.
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         let copies: u64 = self.copies.values().map(|c| c.log.room()).sum();
@@ -676,7 +673,7 @@ impl Drive {
     /// When Node's settle ends: the drive's lists must hold at least the
     /// room they held when it began. One that let a list go and made it
     /// again shows as less here, where `room` at two step ends shows the
-    /// same number each time (spec/SHELL.md 2.6, "Before H4c's switch").
+    /// same number each time (spec/SHELL.md 2.6).
     #[cfg(feature = "tally")]
     pub(crate) fn sample_end(&mut self) {
         if self.lists() < self.before {
@@ -737,11 +734,10 @@ impl Drive {
     /// (term 0, none) and the commit index (0).
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
-    /// its last piece (spec/SHELL.md 2.6, "H4b's review fixes"); so does
-    /// every resource, with [`Dials::restore_at_open`], in a life that
-    /// began on a journal holding rows (5.1, "As built at H4c").
-    /// Only `group` starts, under `Threads::Group`; both, under
-    /// `Threads::One`, which names none.
+    /// its last piece (spec/SHELL.md 2.6); so does every resource, with
+    /// [`Dials::restore_at_open`], in a life that began on a journal
+    /// holding rows (5.1). Only `group` starts, under `Threads::Group`;
+    /// both, under `Threads::One`, which names none.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
         let journal = self.dials.restore_at_open && self.dials.held;
@@ -835,7 +831,7 @@ impl Drive {
              2.6)",
         );
         // Under `Threads::Group` the restore's last is a group's own count, which
-        // no piece's chain number is held to (HT2, pick 5).
+        // no piece's chain number is held to (HT2).
         let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
         assert!(
             r.next.is_none_or(|n| n == first) && ends,
@@ -921,8 +917,8 @@ impl Drive {
     ///
     /// The first turn falls at each whole `tick_ms`, the others evenly
     /// between, so a thread's many copies do not all take their Raft tick
-    /// in one step, which every other input would wait for (spec/SHARED.md
-    /// picks 26 and 27).
+    /// in one step, which every other input would wait for (spec/SHELL.md
+    /// 2.15).
     pub(crate) fn tick(&mut self, now: u64) {
         let Some(last) = self.ticked else {
             self.ticked = Some(now);
@@ -1375,8 +1371,8 @@ impl Drive {
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");
         if let Some(first) = m.entries.first().map(pb::Entry::get_index) {
             // `journal.7`: a follower writes the cut row before the entries
-            // that replace its tail (spec/SHELL.md 2.5, "H3's review
-            // fixes"). Off, it goes after them.
+            // that replace its tail (spec/SHELL.md 2.5). Off, it goes
+            // after them.
             let cut = (first <= c.log.last()).then_some(first);
             let early = rule!("journal.7", true, off = false);
             if let Some(from) = cut.filter(|_| early) {
@@ -1431,8 +1427,7 @@ impl Drive {
 }
 
 /// With the tally, under `Inside`: what Node's steps did in their order,
-/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1, "Finishing
-/// H4c").
+/// for the world's `after-lapse` monitor (spec/SHELL.md 5.1).
 #[cfg(feature = "tally")]
 impl crate::Node {
     /// From now on, this life keeps what each step does, in order, for

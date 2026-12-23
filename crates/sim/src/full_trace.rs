@@ -1,12 +1,11 @@
 //! `tape-read`, the recorder's check of a seed's trace (spec/RECORDER.md
-//! 5.1, as built at R4): one server's tapes, a life each, and its stand-in
-//! journal, read whole and strictly from their bytes alone.
+//! 5.1): one server's tapes, a life each, and its stand-in journal, read
+//! whole and strictly from their bytes alone.
 //!
 //! It is one function on bytes, so the runner calls it through WASM on the
 //! bytes it read through `full_tape` and `full_journal`, and a test calls it
 //! natively on the world's own. What it holds, by the page's numbers, as
-//! read since H4c, with Raft inside Node (spec/SHELL.md 5.1, as built at
-//! H4c):
+//! read since H4c, with Raft inside Node (spec/SHELL.md 5.1):
 //! 1. each tape reads whole and strictly by `wire::tape::read`, with no torn
 //!    end;
 //! 2. each header names its life and the server's member id;
@@ -28,12 +27,11 @@
 //!    its pointer form (R12) puts back whole, each row it names holding the
 //!    entry it stands for.
 //!
-//! Since HT3 (spec/SHELL.md 2.15, as built at HT3, pick 11) a life has a
-//! tape for each of its kernel threads, each read alone by 1 to 4 and 6.
-//! Under `group` a thread's own row numbers, on its durable marks and its
-//! frames' pointer forms, count its groups' rows of the life from 1, and
-//! are read through that map; and kinds 23 to 25 are Node's, which under
-//! `one` it never writes.
+//! Since HT3 (spec/SHELL.md 2.15) a life has a tape for each of its kernel
+//! threads, each read alone by 1 to 4 and 6. Under `group` a thread's own
+//! row numbers, on its durable marks and its frames' pointer forms, count
+//! its groups' rows of the life from 1, and are read through that map; and
+//! kinds 23 to 25 are Node's, which under `one` it never writes.
 //!
 //! That a pointer names rows written before its event is the `journal`
 //! monitor's, at the door: a trace holds no time for a row.
@@ -536,9 +534,9 @@ mod tests {
         assert!(e.contains(&format!("server 0 life {lives}: the journal holds more segments")), "{e}");
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1, as built at H4c): every tape and
-    /// journal of `base`, `solo` and `crash` reads by `Inside`'s points,
-    /// boot pieces and crashes' losses among them.
+    /// Under `Inside` (spec/SHELL.md 5.1): every tape and journal of `base`,
+    /// `solo` and `crash` reads by `Inside`'s points, boot pieces and
+    /// crashes' losses among them.
     #[test]
     fn inside_every_tape_and_journal_reads_whole_and_strictly() {
         let (mut lives, mut rows, mut pointers) = (0, 0, 0);

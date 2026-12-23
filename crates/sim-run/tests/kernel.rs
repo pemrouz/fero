@@ -616,7 +616,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     ];
     // Stage L's ids: no world of the simulator feeds a lapse, so each is
     // pinned as turning no table red, and bites in a switched copy of
-    // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L, pick 7).
+    // `tests/lapse.rs` instead (the kernel's DESIGN 6, stage L).
     let unfed: [&str; 2] = ["client-sessions.5", "client-sessions.9"];
     // The full API's ids (spec/SURFACE.md 7.2 item 14): no world of the
     // simulator draws an op, a field's guard, a batch, a merge or a room
@@ -641,15 +641,15 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "judged-writes.5",
         "field-records.2",
     ];
-    // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md 2.6,
-    // "Before H4c's switch"): no world of the simulator fills a batch near
-    // 1 MiB, so it is pinned as turning no table red, and bites in a
-    // switched copy of `tests/raft_door.rs` instead (rows D27 to D29).
+    // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md
+    // 2.6): no world of the simulator fills a batch near 1 MiB, so it is
+    // pinned as turning no table red, and bites in a switched copy of
+    // `tests/raft_door.rs` instead (rows D27 to D29).
     let unfilled: [&str; 1] = ["links.4"];
-    // `journal.7`'s marker at Node's storage append (spec/SHELL.md 5.1, as
-    // built at H4c): no table of the simulator's drives Node's own Raft, so
-    // it is pinned as turning no table red, and bites in a switched copy
-    // of `tests/raft_door.rs` instead (row D26).
+    // `journal.7`'s marker at Node's storage append (spec/SHELL.md 5.1):
+    // no table of the simulator's drives Node's own Raft, so it is pinned
+    // as turning no table red, and bites in a switched copy of
+    // `tests/raft_door.rs` instead (row D26).
     let unstored: [&str; 1] = ["journal.7"];
     // Slice 2's kernel files, built beside step HT and not yet called by
     // Node (spec/HEAL.md 6): no world of the simulator reaches them, so

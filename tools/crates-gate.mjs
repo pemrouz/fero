@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The allow-list gate (spec/SHELL.md 5.4, gate 4; 1.1, "As built at H1"; V5-58).
+// The allow-list gate (spec/SHELL.md 5.4, gate 4; 1.1; V5-58).
 //
 //   node tools/crates-gate.mjs             check the repo; ends "ok crates-gate: ..."
 //   node tools/crates-gate.mjs --selftest  plant each break in a small graph; each must fail,

@@ -1,5 +1,5 @@
-//! The addon (spec/SHELL.md 2.8, "As built at H8"): the boundary between a
-//! server's JavaScript and its Rust. It gives four functions:
+//! The addon (spec/SHELL.md 2.8): the boundary between a server's
+//! JavaScript and its Rust. It gives four functions:
 //!
 //! - `start(settings, wake)`: the server, from one SHAPES 4 object of
 //!   `project`, `hosts`, `me` and `dir`, and the function the kernel
@@ -189,9 +189,9 @@ pub(crate) fn place(at: usize, len: usize, room: Option<(usize, usize)>) -> Plac
 }
 
 /// A line call's kind from the number JavaScript gave (spec/SHELL.md 2.8,
-/// "H8's review fixes", fix 5): a whole number from 0 to 255, read from
-/// its bits, so nothing is rounded or cut. A fraction, a number past 255,
-/// a negative one, an infinity and NaN give none; -0 is 0.
+/// fix 5): a whole number from 0 to 255, read from its bits, so nothing
+/// is rounded or cut. A fraction, a number past 255, a negative one, an
+/// infinity and NaN give none; -0 is 0.
 pub(crate) fn kind_of(n: f64) -> Option<u8> {
     let bits = n.to_bits();
     let (negative, exp, frac) = (bits >> 63 == 1, (bits >> 52) & 0x7ff, bits & ((1 << 52) - 1));
@@ -213,7 +213,7 @@ pub(crate) fn kind_of(n: f64) -> Option<u8> {
     u8::try_from(whole >> cut).ok()
 }
 
-/// One line call (pick 3) from the environment `env`: `LineStep`.
+/// One line call from the environment `env`: `LineStep`.
 ///
 /// # Errors
 /// No server runs, another environment started it, or `io` refused the
@@ -228,9 +228,8 @@ pub(crate) fn step(env: usize, kind: u8, input: &[u8], buf: Buf<'_>) -> Result<u
     Ok(n)
 }
 
-/// Stops the server cleanly (pick 6) for the environment that started
-/// it, then lets its wake go: whether the lock's release found its own
-/// record.
+/// Stops the server cleanly for the environment that started it, then
+/// lets its wake go: whether the lock's release found its own record.
 ///
 /// # Errors
 /// No server runs, or another environment started it.

@@ -195,11 +195,11 @@ fn each_group_has_a_key_of_its_own() {
     assert_ne!(life.group(&r1, 1).bytes(), Key::new([6; 16]).group(&r1, 1).bytes(), "another life, another key");
 }
 
-/// Kernel DESIGN 2.2, "HK's review fixes", fix 2: a group's key has two
-/// halves that differ, each made under the whole life's key, and each byte
-/// of the group's number counts. Whole-key compares passed a 64-bit key
-/// (both halves alike), a second half made under a zero key, and a group
-/// number cut to its low byte.
+/// Kernel DESIGN 2.2, fix 2: a group's key has two halves that differ,
+/// each made under the whole life's key, and each byte of the group's
+/// number counts. Whole-key compares passed a 64-bit key (both halves
+/// alike), a second half made under a zero key, and a group number cut to
+/// its low byte.
 #[test]
 fn a_groups_key_has_two_halves_that_differ_and_each_moves_with_the_life_and_the_group() {
     let half = |k: &Key, h: usize| -> [u8; 8] { k.bytes()[h * 8..h * 8 + 8].try_into().unwrap() };

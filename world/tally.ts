@@ -1,7 +1,7 @@
-// The slice's T4 tally (server/DESIGN.md 4.4; S8's picks 5 and 6): every switched id of 4.4's
-// first five rows, on its counting page, caught or not. An id's halves are its Rust half (a site
-// under crates/) and its TypeScript half (a site in client/ or server/), as rule-scan finds them;
-// an id is caught when every half is, and a half is caught by a named test or by a seed.
+// The slice's T4 tally (server/DESIGN.md 4.4): every switched id of 4.4's first five rows, on its
+// counting page, caught or not. An id's halves are its Rust half (a site under crates/) and its
+// TypeScript half (a site in client/ or server/), as rule-scan finds them; an id is caught when
+// every half is, and a half is caught by a named test or by a seed.
 //   A named test: a TypeScript half's line of tools/bite.mjs reads red; a Rust half's
 //   `*_off_bites` test in crates/kernel/tests passes, flow's `each_marker_bites` passes with the id in its list, or
 //   `sim-run kernel-events --off <id>` bites.

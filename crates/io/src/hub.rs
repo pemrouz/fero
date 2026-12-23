@@ -1,6 +1,5 @@
-//! The kernel threads under `group` (spec/SHELL.md 2.15 item 3; as built
-//! at HT4, picks 4, 6 and 12, and at HT5, picks 1 to 9): the line's hub on
-//! the calling thread, what makes a group's kernel thread, and the halt
+//! The kernel threads under `group` (spec/SHELL.md 2.15): the line's hub
+//! on the calling thread, what makes a group's kernel thread, and the halt
 //! they share.
 //!
 //! **The line.** Every call runs through `kernel::hub`'s `Line`, the same
@@ -22,14 +21,14 @@
 //!
 //! **The threads.** The front, thread 0, is made with the server; a thread
 //! a group at the first open of its resource in the life, kept for the
-//! life. Under `shared` (spec/SHARED.md) an open makes threads until there
-//! are T, and from then on its groups go to those. `kernel::hub::Seats`
-//! alone says where a group runs, under both. A new thread is told to each
-//! link thread, whose answers (each link up with its `HELLO`, each member
-//! link's last `PING` frame) go first on its line queue, to the journal,
-//! the reader, the tape writer and the lapses' relay (`lapse.rs`). An
-//! open's hand-offs are queued under the relay's lock, with form 4's lists
-//! read in the same hold.
+//! life. Under `shared` (spec/SHELL.md 2.15) an open makes threads until
+//! there are T, and from then on its groups go to those.
+//! `kernel::hub::Seats` alone says where a group runs, under both. A new
+//! thread is told to each link thread, whose answers (each link up with
+//! its `HELLO`, each member link's last `PING` frame) go first on its line
+//! queue, to the journal, the reader, the tape writer and the lapses'
+//! relay (`lapse.rs`). An open's hand-offs are queued under the relay's
+//! lock, with form 4's lists read in the same hold.
 //!
 //! **A fault here** (a take too small for its item, operands that do not
 //! read) is a kernel fault, as under `one`: it is caught, every kernel
@@ -37,13 +36,12 @@
 //! binary's panic hook lets a panic inside a call of the hub through
 //! ([`inside`]), and no other of the main thread's.
 //!
-//! **Root calls the front saw end** (spec/SHELL.md 2.15, "HT4's second fix
-//! round: the picks", item 6 (c)): the front tells the hub each link down
-//! it steps, with the count of records it had stepped then. A hand-in made
-//! while a root call is kept waits until the front has stepped the
-//! hand-in's record; then the root calls of each link whose down the front
-//! stepped before that record go, those brought up before the down alone,
-//! and their ends go to the front.
+//! **Root calls the front saw end** (spec/SHELL.md 2.15): the front tells
+//! the hub each link down it steps, with the count of records it had
+//! stepped then. A hand-in made while a root call is kept waits until the
+//! front has stepped the hand-in's record; then the root calls of each
+//! link whose down the front stepped before that record go, those brought
+//! up before the down alone, and their ends go to the front.
 
 use std::any::Any;
 use std::cell::Cell;
@@ -97,7 +95,7 @@ thread_local! {
 
 /// Whether this thread is inside a call of the hub: a panic there is caught
 /// and halts the process as a kernel fault, so the binary's panic hook lets
-/// it unwind (spec/SHELL.md 2.15, as built at HT5, pick 6).
+/// it unwind (spec/SHELL.md 2.15).
 #[must_use]
 pub fn inside() -> bool {
     INSIDE.get()
@@ -116,10 +114,10 @@ pub struct Env<'a> {
     pub links: &'a Links,
 }
 
-/// The halt the kernel threads share (pick 12): the server's halt, called
-/// once by the first thread that halts, after every other has handed its
-/// tape or the tape writer's dial ran out (`input-recorder.5`'s second
-/// site; off, at once).
+/// The halt the kernel threads share: the server's halt, called once by
+/// the first thread that halts, after every other has handed its tape or
+/// the tape writer's dial ran out (`input-recorder.5`'s second site; off,
+/// at once).
 pub struct Halter {
     real: Mutex<Box<dyn Fn(Halt) + Send>>,
     bells: Mutex<Vec<Bell>>,
@@ -179,7 +177,7 @@ impl Halter {
 }
 
 /// Each kernel thread's stats, for the front's look before it touches the
-/// lease (`dir-lease.7`'s off form, pick 16).
+/// lease (`dir-lease.7`'s off form).
 #[derive(Debug, Default)]
 pub struct Ticks {
     seen: Mutex<Vec<(Arc<Stats>, u64)>>,
@@ -387,10 +385,9 @@ fn named((id, g): ([u8; 16], u16)) -> String {
 }
 
 /// What the front tells the hub, so the hub forgets a link's root calls in
-/// the front's order (spec/SHELL.md 2.15, "HT4's second fix round: the
-/// picks", item 6 (c)): the count of line records (kind 24) it stepped,
-/// and at each link down it steps, the link and that count then. Here, not
-/// in the loop's file, which names no channel.
+/// the front's order (spec/SHELL.md 2.15): the count of line records (kind
+/// 24) it stepped, and at each link down it steps, the link and that count
+/// then. Here, not in the loop's file, which names no channel.
 #[derive(Debug)]
 pub struct Downs {
     stepped: Arc<AtomicU64>,
@@ -401,9 +398,9 @@ pub struct Downs {
 
 /// The records of line calls (kind 24) the hub left for the front's next
 /// pass, one after another in one buffer both reuse, so a record is a copy
-/// and no more on the calling thread (spec/SHELL.md 2.15, as built at HT5,
-/// pick 3). Its lock is held for one record's copy, or while the front looks
-/// at its queue once and takes the buffer.
+/// and no more on the calling thread (spec/SHELL.md 2.15). Its lock is
+/// held for one record's copy, or while the front looks at its queue once
+/// and takes the buffer.
 #[derive(Clone, Debug, Default)]
 pub struct Left(Arc<Mutex<Vec<u8>>>);
 
@@ -520,7 +517,7 @@ struct Kernels {
     threads: Vec<Kt>,
     /// Which thread each group of the life runs on.
     seats: Seats,
-    /// The first resource the life opened (spec/SHARED.md pick 30).
+    /// The first resource the life opened (spec/SHELL.md 2.15).
     first: Option<[u8; 16]>,
     /// The line queues of the threads made since the relay last took them.
     made: Vec<Lane<Lined>>,
@@ -534,8 +531,7 @@ struct Kernels {
     /// The memory a read's operands went in, back with its answer.
     operands: Vec<u8>,
     /// The line items given to the kernel threads, every one counted
-    /// (spec/SHELL.md 2.15, "HT4's second fix round: the picks", item 2's
-    /// check).
+    /// (spec/SHELL.md 2.15's check).
     given: AtomicU64,
     /// The line's records given to the front; 0 with `input-recorder.6`
     /// off.

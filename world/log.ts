@@ -1,9 +1,9 @@
 // The committed log of the full-stack world at a seed's end, and the plain fold over it (client
-// DESIGN 2.16 picks 3 and 4). The world gives each group's batches as server 0's copy applied
-// them (`full_log`), read after `finish`, when every copy holds the same rows. Each batch is
-// read strictly by the client's codec. Each record gets its group, its place in the group's
-// log, its batch's writer time, its slot (its key's, SHAPES 2) and its position: epoch 0, as
-// slice 1 raises no epoch (client DESIGN 2.9), and its slot sequence.
+// DESIGN 5.1). The world gives each group's batches as server 0's copy applied them
+// (`full_log`), read after `finish`, when every copy holds the same rows. Each batch is read
+// strictly by the client's codec. Each record gets its group, its place in the group's log, its
+// batch's writer time, its slot (its key's, SHAPES 2) and its position: epoch 0, as slice 1
+// raises no epoch (client DESIGN 2.9), and its slot sequence.
 //
 // The plain fold reads the changes the world's apps make and nothing else: a whole-row `set` or
 // a remove at a key of one step, since the deriver's R4b marked or not. Any other change throws,
@@ -36,7 +36,7 @@ export interface Rec {
   readonly row: string | null
   /** A change's value: the value set, or undefined for a remove; for a field write, the field's. */
   readonly value: unknown
-  /** A change's field steps: none for a whole row, one for a field write (`churn`, C9c's pick 7). */
+  /** A change's field steps: none for a whole row, one for a field write (`churn`). */
   readonly path: readonly string[]
   /** An outcome's refusal code, or null. */
   readonly refusal: number | null

@@ -1,55 +1,52 @@
-// The full-stack world's runner (server/DESIGN.md 2.1, as built at S4b, and 2.10, as built at
-// S5): the WASM build of the simulator, stepped one outside step at a time from here. Each
-// server life runs the product's main thread (server/main.ts) with its app code
-// (server-app.ts): its opens at its start, its turn at each wake, and every take read again
-// strictly by the world's own reader for the `turn` and `open` monitors. The clients are the
-// product client, each on its step object with its app, or with `--clients rust` the Rust
-// driver's scripted clients, whose seed lines must equal `sim-run full`'s.
+// The full-stack world's runner (server/DESIGN.md 2.1, and 2.10): the WASM build of the simulator,
+// stepped one outside step at a time from here. Each server life runs the product's main thread
+// (server/main.ts) with its app code (server-app.ts): its opens at its start, its turn at each
+// wake, and every take read again strictly by the world's own reader for the `turn` and `open`
+// monitors. The clients are the product client, each on its step object with its app, or with
+// `--clients rust` the Rust driver's scripted clients, whose seed lines must equal `sim-run
+// full`'s.
 //
 //   node world/run.ts [--config base[,solo]] [--seeds a..b] [--shard i/n] [--clients typescript|rust] [--readers]
 //                     [--threads one|group|shared2|shared3|shared4] [--every <n|off>] [--again] [--keep <dir>] [--digests]
 //                     [--history <dir>] [--reach]
 //       each seed's line, then `ok world: <config> seeds <a>..<b>, <n> green, <clients> clients`;
 //       a red seed stops its configuration: `FAIL world <config> seed <s> tick <t>: <text>`.
-//       `--threads` is how a server's groups sit on its kernel threads (spec/SHELL.md 2.15, as
-//       built at HT3): `group`, the default, a Node a group and the front; `one`, one Node.
-//       Every seed's tapes and journals are read after `finish` by `tape-read` and `tape-calls`
-//       (tape.ts; spec/RECORDER.md 5.1, as built at R4), and a red seed's trace is written to
-//       `--keep`'s folder or else target/world/. `--every` is the tapes' digest spacing, 1 unless
-//       given; `off` records nothing and reads no trace. `--again` is TEST-02's check (again.ts):
-//       each seed run twice with another between, and a second process whose lines and trace
-//       digests must be the same; it ends `..., again`. `--keep` writes every seed's trace, and
-//       `--digests` prints `trace <config> <seed> <digest>` after each seed's line.
-//       With the TypeScript clients, the client's monitors run at each seed's end (client DESIGN
-//       2.16): over the seed's history, each client's frames and each group's committed log.
-//       `--history <dir>` writes each seed's history there, `<config>-<seed>.jsonl`.
-//       Since C9a, Porcupine checks the seed's writes after them (porcupine.ts; client DESIGN
-//       2.18 pick 5), its time on the drain line beside the monitors'.
-//       Each prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5; C9a's
-//       pick 4) summed over its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`.
-//       And CL1 to CL3's counts (the client's 5.5; C9a): one frame a link a turn, each attempt
-//       encoded once, and one SUB a group, as checks of the seed; since C9c (its 2.21 picks 2
-//       and 3) CL3's lane() calls and commit objects a run and CL6's trips for a held row too,
-//       from the client's own counts. And CL5 (C9c's pick 9): no link's queue in `flow` past its
-//       cap, from `flow`'s own count; each prints `queue <config>: peak <n> bytes, ...`, and since
-//       V5-63 question 3 the pictures that waited for their link's room (the client's 2.10, "A
-//       picture across steps", pick 9): a `churn` run of 200 seeds or more with none fails.
-//       A configuration with a deriver prints `reach <config>: a <n>, ...`, the deriver page's 5.3
-//       counts summed over its seeds (R4c's pick 8); with `--reach`, a count its row needs at 0
-//       fails the run, `FAIL reach <config>: ...`.
-//       On `methods` with the TypeScript clients and tapes, the last monitor, `call-replay`,
-//       replays each method call of the seed alone (calls.ts; spec/RECORDER.md 2.8, as built at R9).
-//       Since S6 (server/DESIGN.md 2.8, as built at S6, picks 18 to 20), with the TypeScript
-//       clients each life's main thread has a maker of `data` sources (server/backing.ts), and on
-//       `text-key` each life reads its resources through `data`: the `outputs` monitor
-//       (outputs.ts) captures its views inside the server's step and checks them; a call 3 there is
-//       red, and on every other configuration a listened notice or a kind 8 item. It prints
-//       `outputs text-key: captures <n>, ...`; with `--reach`, states compared or kind 8 items at 0
-//       fail it, `FAIL outputs text-key: ...`.
-//       Since HT3 (its pick 13) each configuration prints two lines more on the error stream,
-//       summed over its seeds: `refused <config>: <name> <n>, ...`, the answers that carried each
-//       refusal code to a client or a server's own ask, and `handoffs <config>: 1 <n>, ..., 12 <n>`,
-//       each form of a hand-off between a server's kernel threads as a Node stepped it.
+//       `--threads` is how a server's groups sit on its kernel threads (spec/SHELL.md 2.15):
+//       `group`, the default, a Node a group and the front; `one`, one Node. Every seed's tapes and
+//       journals are read after `finish` by `tape-read` and `tape-calls` (tape.ts; spec/RECORDER.md
+//       5.1), and a red seed's trace is written to `--keep`'s folder or else target/world/.
+//       `--every` is the tapes' digest spacing, 1 unless given; `off` records nothing and reads no
+//       trace. `--again` is TEST-02's check (again.ts): each seed run twice with another between,
+//       and a second process whose lines and trace digests must be the same; it ends `..., again`.
+//       `--keep` writes every seed's trace, and `--digests` prints `trace <config> <seed> <digest>`
+//       after each seed's line. With the TypeScript clients, the client's monitors run at each
+//       seed's end (client DESIGN 5.1): over the seed's history, each client's frames and each
+//       group's committed log. `--history <dir>` writes each seed's history there,
+//       `<config>-<seed>.jsonl`. Since C9a, Porcupine checks the seed's writes after them
+//       (porcupine.ts; client DESIGN 5.5), its time on the drain line beside the monitors'. Each
+//       prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5) summed over
+//       its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`. And CL1 to CL3's
+//       counts (the client's 5.5; C9a): one frame a link a turn, each attempt encoded once, and one
+//       SUB a group, as checks of the seed; since C9c (its 2.21 picks 2 and 3) CL3's lane() calls
+//       and commit objects a run and CL6's trips for a held row too, from the client's own counts.
+//       And CL5 (C9c's pick 9): no link's queue in `flow` past its cap, from `flow`'s own count;
+//       each prints `queue <config>: peak <n> bytes, ...`, and since V5-63 question 3 the pictures
+//       that waited for their link's room (the client's 2.10, "A picture across steps"): a `churn`
+//       run of 200 seeds or more with none fails. A configuration with a deriver prints `reach
+//       <config>: a <n>, ...`, the deriver page's 5.3 counts summed over its seeds (R4c's pick 8);
+//       with `--reach`, a count its row needs at 0 fails the run, `FAIL reach <config>: ...`. On
+//       `methods` with the TypeScript clients and tapes, the last monitor, `call-replay`, replays
+//       each method call of the seed alone (calls.ts; spec/RECORDER.md 2.8). Since S6
+//       (server/DESIGN.md 2.8), with the TypeScript clients each life's main thread has a maker of
+//       `data` sources (server/backing.ts), and on `text-key` each life reads its resources through
+//       `data`: the `outputs` monitor (outputs.ts) captures its views inside the server's step and
+//       checks them; a call 3 there is red, and on every other configuration a listened notice or a
+//       kind 8 item. It prints `outputs text-key: captures <n>, ...`; with `--reach`, states
+//       compared or kind 8 items at 0 fail it, `FAIL outputs text-key: ...`. Since HT3 (its pick
+//       13) each configuration prints two lines more on the error stream, summed over its seeds:
+//       `refused <config>: <name> <n>, ...`, the answers that carried each refusal code to a client
+//       or a server's own ask, and `handoffs <config>: 1 <n>, ..., 12 <n>`, each form of a hand-off
+//       between a server's kernel threads as a Node stepped it.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
 //       that stays green runs again planted, and its two lines must be equal (`same-bytes`).
@@ -308,7 +305,7 @@ interface Counts {
   items: number, takeBytes: number, kinds: number[]
   /** Since S5c: fresh points asked, reached and not reached (server/DESIGN.md 2.13), and read states dropped as another life's, from the world's counts 7 to 10. */
   fresh: number[]
-  /** Since S5b: lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12, pick 13). */
+  /** Since S5b: lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12). */
   lapse: LapseCounts
   lease: LeaseCounts
   /** Since S5b: the steps client 0's stop passed over on `lapse`. */
@@ -379,7 +376,7 @@ export class Runner {
   reach: Reach | null = null
   /** CL5's count (C9c's pick 9): the most bytes any link's queue in `flow` held on the last seed. */
   peak = 0
-  /** The pictures that waited for their link's room in `flow` on the last seed (client DESIGN 2.10, "A picture across steps", pick 9). */
+  /** The pictures that waited for their link's room in `flow` on the last seed (client DESIGN 2.10, "A picture across steps"). */
   waited = 0
   /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
   rowMost = 0
@@ -482,15 +479,14 @@ export class Runner {
         rank = r
         if (it.kind === MORE) st.more = true
         if (it.kind === OPENED && it.number !== undefined) s.opened.add(it.number)
-        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8,
-        // as built at S6, pick 19): elsewhere nothing listens, so notices hold flags, row and
-        // version alone (5.4).
+        // A listened notice or a kind 8 item only where an app reads `data`, on `text-key` (2.8):
+        // elsewhere nothing listens, so notices hold flags, row and version alone (5.4).
         if (((it.kind === NOTICES && it.listened === true) || it.kind === AGAIN) && this.#config !== 'text-key' && !(this.#config === 'still' && this.#o.still.listen !== 'none')) {
           throw new Error(`a ${it.kind === AGAIN ? 'kind 8 item' : 'listened notice'} on ${this.#config}, where nothing listens`)
         }
         if ((it.kind === NOTICES || it.kind === AGAIN) && it.group !== undefined) {
           st.noticed.add(it.group.id)
-          // A run of one resource's notice items, as the main thread tells them: one commit (2.8, pick 8).
+          // A run of one resource's notice items, as the main thread tells them: one commit (2.8).
           if (st.lastRun !== it.group.id) st.runs++
           st.lastRun = it.group.id
         } else {
@@ -632,7 +628,7 @@ export class Runner {
     }
   }
 
-  /** A kept trace holds the seed's history beside its tapes (spec/RECORDER.md 2.10, as built at R7). */
+  /** A kept trace holds the seed's history beside its tapes (spec/RECORDER.md 2.10). */
   #withHistory(trace: SeedTrace | string | null): void {
     if (trace !== null && typeof trace !== 'string' && this.#o.clients === 'typescript') trace.history = this.#history.text()
   }
@@ -651,7 +647,7 @@ export class Runner {
     if (this.#o.clients === 'typescript') {
       if (E === null) throw new Error('world: the endpoints are not loaded')
       for (let c = 0; c < cfg.clients; c++) this.#endpoints.push(new E(this.sim, config, c, seed, this.#now, (p) => { this.#current = p }, this.#history, this.#o.still))
-      // On `churn`, row `p3` taken away while client 0's hold of it is away (client DESIGN 2.21).
+      // On `churn`, row `p3` taken away while client 0's hold of it is away (client DESIGN 5.4).
       if (config === 'churn') E.takeAway(this.#endpoints)
     }
     await this.#run()
@@ -691,7 +687,7 @@ export class Runner {
       seen += a.done
       p.app.tally(this.counts.tally)
       // CL2 (client DESIGN 5.5; C9a): each attempt, a write's or a call's, encoded once over all its copies;
-      // since C7 the lease's register and renews too, which no app made (client DESIGN 2.19 pick 10).
+      // since C7 the lease's register and renews too, which no app made (client DESIGN 5.1).
       const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
       // CL3's lane calls and commit objects a run, and CL6, from the client's own counts (C9c's picks 2 and 3).
@@ -742,8 +738,8 @@ export class Runner {
     // HT3's pick 13: the seed's refusals by code and its hand-offs by form.
     for (let k = 1; k < 256; k++) this.counts.refused[k] = (this.counts.refused[k] ?? 0) + this.sim.refused(k)
     for (let k = 1; k <= HAND_FORMS; k++) this.counts.hands[k] = (this.counts.hands[k] ?? 0) + this.sim.hand(k)
-    // CL5 (client DESIGN 5.5; 2.21, C9c's pick 9): no link's queue in `flow` held more than its
-    // cap, on any life of any server; the count is `flow`'s own, given out through the module.
+    // CL5 (client DESIGN 5.5; 2.21): no link's queue in `flow` held more than its cap, on any life
+    // of any server; the count is `flow`'s own, given out through the module.
     this.peak = c(11)
     this.waited = c(12)
     const cap = this.sim.flowDial(config, 2)
@@ -771,9 +767,9 @@ export class Runner {
   }
 
   /**
-   * The client's monitors at the seed's end (client DESIGN 2.16): each group's committed log,
-   * read after `finish`, the plain fold over it, and every monitor over the history and the
-   * frames. A red names the tick of the line it read, or the seed's last.
+   * The client's monitors at the seed's end (client DESIGN 5.1): each group's committed log, read
+   * after `finish`, the plain fold over it, and every monitor over the history and the frames. A
+   * red names the tick of the line it read, or the seed's last.
    */
   #monitors(config: ConfigName): void {
     const folds = this.#folds(config)
@@ -881,8 +877,8 @@ export class Runner {
 
   /**
    * Each resource's plain fold over its groups' logs as server 0 holds them now (client DESIGN
-   * 2.16 pick 3); a log that does not read is red. Read only once the world has settled, when
-   * every server is up, has opened every resource and holds each group at one index.
+   * 5.1); a log that does not read is red. Read only once the world has settled, when every server
+   * is up, has opened every resource and holds each group at one index.
    */
   #folds(config: ConfigName): Map<string, Fold> {
     const folds = new Map<string, Fold>()
@@ -1049,7 +1045,7 @@ export class Runner {
       // tells no more commits than its runs (a lean or passed-over run tells none).
       const st0 = this.#step as Step
       if (this.#outputs !== null && m.told - told > st0.runs) {
-        throw new Red(`tick ${this.#tick}`, `monitor: outputs: server ${at} told ${m.told - told} commits in a step whose takes held ${st0.runs} runs of notice items: a take told in parts (2.8, pick 8)`)
+        throw new Red(`tick ${this.#tick}`, `monitor: outputs: server ${at} told ${m.told - told} commits in a step whose takes held ${st0.runs} runs of notice items: a take told in parts (2.8)`)
       }
       if (this.#outputs !== null) this.#captured(s)
       if (this.#o.still.listen === 'late' && this.#config === 'still' && at === 0) this.#late(s)
@@ -1146,10 +1142,10 @@ export class Runner {
   }
 
   /**
-   * `--listen late` (the recorder's page 5.4, as built at R6): server 0's first step after every set
-   * of the seed has its answer builds the first view over `orders`' `data`, a listener's first
-   * picture; its next step builds the second, a full pass. The marks are the line calls the server
-   * had made before, between and after, for `pins.ts`.
+   * `--listen late` (the recorder's page 5.4): server 0's first step after every set of the seed
+   * has its answer builds the first view over `orders`' `data`, a listener's first picture; its
+   * next step builds the second, a full pass. The marks are the line calls the server had made
+   * before, between and after, for `pins.ts`.
    */
   #late(s: Server): void {
     const data = this.#pinData, listen = this.#listen, p = this.#endpoints[0]
@@ -1236,9 +1232,9 @@ const threadLines = (config: ConfigName, c: Counts, before: Counts): string => {
 const REACH_ROWS: Readonly<Partial<Record<ConfigName, keyof Reach | null>>> = { crash: 'f', two: null, behind: 'i', cut: 'g', 'cut-one': 'h' }
 
 /**
- * The client's reach counts of a run (its page's 5.5; C9a's pick 4), on the error stream; with
- * `--reach`, on `churn`, a count at 0 fails it, but (e), which waits on a link that holds back.
- * Gives whether it holds.
+ * The client's reach counts of a run (its page's 5.5), on the error stream; with `--reach`, on
+ * `churn`, a count at 0 fails it, but (e), which waits on a link that holds back. Gives whether it
+ * holds.
  */
 const clientReached = (config: ConfigName, sum: ClientReach, judge: boolean): boolean => {
   process.stderr.write(`client reach ${config}: ${(Object.keys(sum) as (keyof ClientReach)[]).map((k) => `${k} ${sum[k]}`).join(', ')}\n`)
@@ -1362,7 +1358,8 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     measure(config, times, performance.now() - started, r.counts, before)
     // CL5's count beside its cap (C9c's pick 9): the most any link's queue held, its seeds' most and median.
     process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${r.sim.flowDial(config, 2)}; a picture's row up to ${rowMost} bytes, part cap ${r.sim.flowDial(config, 1)}; pictures that waited for room ${waited}\n`)
-    // A picture across steps (client DESIGN 2.10, pick 9): `churn`'s cap holds a whole's second picture back, so its run counts one that waited.
+    // A picture across steps (client DESIGN 2.10): `churn`'s cap holds a whole's second picture
+    // back, so its run counts one that waited.
     if (config === 'churn' && !red && green >= 200 && waited === 0) {
       console.log(`FAIL world churn: no picture waited for its link's room in ${green} seeds`)
       red = true

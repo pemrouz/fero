@@ -1,4 +1,4 @@
-//! The lease table (spec/SHELL.md 5.3; 2.4, "As built at H2"): each row of
+//! The lease table (spec/SHELL.md 5.3; 2.4): each row of
 //! `tests/common/rows.rs` with every rule on. `tests/plants.rs` runs the
 //! same rows with each rule switched off in turn.
 

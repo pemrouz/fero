@@ -1,11 +1,11 @@
 // The line over the WASM build, in bytes (server/DESIGN.md 2.6, its step S1). Each call's input
-// is written by server/calls.ts, as the addon's line writes it (spec/SHELL.md 2.8, "As built at
-// H8", pick 11): the bytes SHAPES 10.1 draws for it ("The calls' inputs in bytes"), which are
-// also the body the tape records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22). It goes to
-// one step that takes a call in bytes: the WASM build's.
+// is written by server/calls.ts, as the addon's line writes it (spec/SHELL.md 2.8): the bytes
+// SHAPES 10.1 draws for it ("The calls' inputs in bytes"), which are also the body the tape
+// records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22). It goes to one step that takes a
+// call in bytes: the WASM build's.
 //
 // A call whose input cannot be written in 10.1's bytes is refused by the writer, before it is an
-// input, so the tape holds only calls its reader reads (spec/RECORDER.md 7.2 item 4). Here, on
+// input, so the tape holds only calls its reader reads (spec/RECORDER.md 2.1). Here, on
 // top, the input written is read as the tape's reader reads its event (world/bytes.ts, held to
 // wire's golden files), before the step. At R3 the line in Rust reads it too.
 import type { Line } from '../server/line.ts'

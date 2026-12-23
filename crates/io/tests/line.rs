@@ -1,6 +1,6 @@
-//! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): the
-//! settings read strictly, and one real server driven through `step` as
-//! the addon drives it, each call's input in SHAPES 10.1's bytes.
+//! The addon's safe half (spec/SHELL.md 2.8): the settings read strictly,
+//! and one real server driven through `step` as the addon drives it, each
+//! call's input in SHAPES 10.1's bytes.
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -127,10 +127,9 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
 /// One server, driven as the addon drives it: an open, takes in place
 /// and into a buffer of the caller's own, call 4 until both groups lead, a
 /// read, the refusals before an input, and a stop that frees the dir. As
-/// the product starts it, on shared threads (spec/SHELL.md 2.15, "HT5 on
-/// shared threads: the picks", 1), then on two shared ones, on a thread a
-/// group and on one kernel thread, one server after the other, since a
-/// process has one take room.
+/// the product starts it, on shared threads (spec/SHELL.md 2.15), then on
+/// two shared ones, on a thread a group and on one kernel thread, one
+/// server after the other, since a process has one take room.
 #[test]
 fn a_shell_opens_takes_reads_health_and_stops() {
     for threads in [None, Some(Threads::Shared(2)), Some(Threads::Group), Some(Threads::One)] {
@@ -245,8 +244,8 @@ fn drive(threads: Option<Threads>) {
     let kernels = if threads == Some(Threads::One) { 1 } else { 3 };
     assert!(ran.len() == kernels && ran.iter().all(|r| r.contains(&word)), "{kernels} files with{word}: {ran:?}");
     // The dir is free again: a second life starts on it, and takes into the
-    // process's one take room, where the first life's was (pick 4; H8's
-    // review, fix 2): a restart makes no second room.
+    // process's one take room, where the first life's was (H8's review,
+    // fix 2): a restart makes no second room.
     let mut again = start(s, Box::new(|| {})).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");

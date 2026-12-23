@@ -1,6 +1,6 @@
-// J11 (`world.2`; server/DESIGN.md 2.10, as built at S5): under a world the clocks and random
-// bytes every fero file reads are the world's, so a seed runs the same twice; live they are
-// the platform's. The marker sits in client/src/world.ts, the one file that reads them.
+// J11 (`world.2`; server/DESIGN.md 2.10): under a world the clocks and random bytes every
+// fero file reads are the world's, so a seed runs the same twice; live they are the
+// platform's. The marker sits in client/src/world.ts, the one file that reads them.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { install, mono, now, randomBytes, seeded, uninstall } from '../../client/src/world.ts'

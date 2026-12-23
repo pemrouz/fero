@@ -19,7 +19,7 @@
 //! **No count of pending records.** The model moves a key to its place at
 //! its first record applied and the place takes the key's log-end facts
 //! from then on, so the overlay keeps no count of the key's records still
-//! to apply (a builder's line in STATUS).
+//! to apply.
 //!
 //! **Ids a tail row names** (step B6). A leader's tail row names the
 //! overlay id its key had when judged. The key leaves at its first

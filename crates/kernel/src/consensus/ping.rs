@@ -1,5 +1,4 @@
-//! Pings between members (`link-pings.1`; spec/SHELL.md 2.6, as built at
-//! H4b).
+//! Pings between members (`link-pings.1`; spec/SHELL.md 2.6).
 //!
 //! A `PING` carries its sender's wall clock (SHAPES 7.3), the reading a
 //! leader's writer time is made from (`kernel/src/time.rs`). Node sends a
@@ -12,7 +11,7 @@
 //! reading exists before the first write, and the pings keep only member
 //! links, each forgotten when it goes down. Under `Threads::Group` that
 //! first `PING` is each thread's own, and after it the front alone pings,
-//! every `ping_ms` (spec/SHELL.md 2.15 item 3, "Pings"; HT3's pick 16).
+//! every `ping_ms` (spec/SHELL.md 2.15).
 
 use alloc::collections::BTreeMap;
 

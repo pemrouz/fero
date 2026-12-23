@@ -1,4 +1,4 @@
-//! The link threads (spec/SHELL.md 2.7, "As built at H5").
+//! The link threads (spec/SHELL.md 2.7).
 //!
 //! A server holds its links on 1, 2 or 4 link threads, each waiting in its
 //! own readiness loop (`mio`, epoll on Linux) and woken by a `mio` waker
@@ -114,10 +114,9 @@ pub struct Opts {
     /// A test's timing of each client ask inside the server
     /// ([`AskTimes`]); `None` in the product.
     pub asks: Option<Arc<AskTimes>>,
-    /// The test feature `tls-timing`'s keys (2.11, "`tls-timing`: the
-    /// picks"): each link taken answers as a TLS server and each member
-    /// dialled is a TLS client. `None` in the product, where every link is
-    /// the socket itself.
+    /// The test feature `tls-timing`'s keys (2.11): each link taken
+    /// answers as a TLS server and each member dialled is a TLS client.
+    /// `None` in the product, where every link is the socket itself.
     pub keys: Option<sock::Keys>,
 }
 
@@ -146,8 +145,8 @@ pub enum Arrived {
         link: u32,
     },
     /// Under `group`, a frame of which this thread takes the messages at
-    /// the places `list` names, a rising list (kind 25; spec/SHELL.md 2.15,
-    /// as built at HT4, pick 7).
+    /// the places `list` names, a rising list (kind 25; spec/SHELL.md
+    /// 2.15).
     Part {
         /// The link's number.
         link: u32,
@@ -157,11 +156,11 @@ pub enum Arrived {
         frame: Arc<[u8]>,
         /// The frame's parts, as this link thread read it: the thread's
         /// Node walks them and reads no frame again (`links.8`;
-        /// spec/SHELL.md 2.15, HT4's review fixes, pick 5).
+        /// spec/SHELL.md 2.15, HT4's review fixes).
         parts: Parts,
     },
     /// Under `group`, a hand-off's kind 23 body from a link thread: form 9,
-    /// a sub dropped (pick 9).
+    /// a sub dropped.
     Hand(Vec<u8>),
 }
 
@@ -374,7 +373,7 @@ impl ToLinks {
     }
 
     /// Another kernel thread's ends of the same queues, each with an
-    /// outbox of its own (spec/SHELL.md 2.15, as built at HT4, pick 3).
+    /// outbox of its own (spec/SHELL.md 2.15).
     #[must_use]
     pub fn another(&self) -> ToLinks {
         ToLinks { outs: self.outs.iter().map(PortOut::another).collect() }
@@ -487,10 +486,9 @@ impl Links {
         Links::start_with(opts, ups, false)
     }
 
-    /// [`Links::start`] under `group` (spec/SHELL.md 2.15, as built at
-    /// HT4, pick 7): each link thread routes what it reads by its copy of
-    /// the table, `ups` being the front's, and joins the frames queued on a
-    /// client link.
+    /// [`Links::start`] under `group` (spec/SHELL.md 2.15): each link
+    /// thread routes what it reads by its copy of the table, `ups` being
+    /// the front's, and joins the frames queued on a client link.
     ///
     /// # Errors
     /// As [`Links::start`].
@@ -506,11 +504,10 @@ impl Links {
     }
 
     /// The links' reads ended, before a stop ends the kernel threads
-    /// (spec/SHELL.md 2.15, "The clean stop: the picks", 1 and 2): every
-    /// frame a link thread cut is handed out to its last message, the
-    /// kernel threads running on meanwhile. Waited for at most the links'
-    /// silence, so a kernel thread that hangs holds no stop here. Whether
-    /// all was handed out.
+    /// (spec/SHELL.md 2.15): every frame a link thread cut is handed out
+    /// to its last message, the kernel threads running on meanwhile.
+    /// Waited for at most the links' silence, so a kernel thread that
+    /// hangs holds no stop here. Whether all was handed out.
     pub fn quiet(&self) -> bool {
         self.tell_by(|| Ctl::Quiet, clock::steady_ns().saturating_add(self.silence_ns)).is_some()
     }
@@ -673,16 +670,16 @@ impl Links {
 
     /// The outside asks marked `forbidden`, a write or a call in stream 0
     /// (SHELL 2.14), counted for tests and H11's sheet; Node judges each
-    /// from its parts (SHELL 2.2, "H6's review fixes").
+    /// from its parts (SHELL 2.2).
     #[must_use]
     pub fn forbidden(&self) -> u64 {
         self.counts.forbidden.load(Ordering::Relaxed)
     }
 
-    /// A test's switch (spec/SHELL.md 2.15, HT4's review fixes, pick 7):
-    /// while `on`, no link thread takes what the hub tells it, so a row
-    /// can see that call 8 returns only once every link thread holds the
-    /// table. Each thread is woken when the hold is let go.
+    /// A test's switch (spec/SHELL.md 2.15, HT4's review fixes): while
+    /// `on`, no link thread takes what the hub tells it, so a row can see
+    /// that call 8 returns only once every link thread holds the table.
+    /// Each thread is woken when the hold is let go.
     pub fn hold(&self, on: bool) {
         self.counts.hold.store(on, Ordering::Release);
         if !on {
@@ -787,7 +784,7 @@ struct Queued {
 }
 
 /// Under `group`, a frame held at a `SUB` whose number is live at another
-/// thread, until that thread's form 9 comes back (pick 9).
+/// thread, until that thread's form 9 comes back.
 #[derive(Debug)]
 struct Waiting {
     frame: Vec<u8>,
@@ -798,7 +795,7 @@ struct Waiting {
     sub: u64,
 }
 
-/// A link thread's routing under `group` (pick 7).
+/// A link thread's routing under `group`.
 #[derive(Debug)]
 struct Routing {
     router: Router,
@@ -838,12 +835,12 @@ struct Conn {
     /// `PING`s' places in it (kind 25).
     ping: Option<Arrived>,
     /// Under `group`, the ask number of the last call read on the link
-    /// (`links.3`'s second site, pick 8): on a client link one, by thread
-    /// 0; on a member link one for each of the peer's threads, by the
-    /// number's bits from 40, since each numbers its own forwards (HT4's
-    /// review fixes, pick 1).
+    /// (`links.3`'s second site): on a client link one, by thread 0; on a
+    /// member link one for each of the peer's threads, by the number's
+    /// bits from 40, since each numbers its own forwards (HT4's review
+    /// fixes).
     last_call: Vec<(u64, u64)>,
-    /// Under `group`, a frame held at a `SUB` (pick 9).
+    /// Under `group`, a frame held at a `SUB`.
     waiting: Option<Waiting>,
     /// The peer's kind, once its `HELLO` passed and its up was queued.
     up: Option<Role>,
@@ -981,8 +978,8 @@ impl Worker {
             let link = out.link();
             // Under `group`, form 9 back may route the frame that waits for
             // it, which needs the link out of the map; anything else is
-            // taken in place, no allocation under `one` (HT4's review fixes,
-            // pick 8).
+            // taken in place, no allocation under `one` (HT4's review
+            // fixes).
             if let Out::Dropped { sub, .. } = out {
                 let Some(mut c) = self.conns.remove(&link) else { continue };
                 if let Some(w) = c.waiting.take_if(|w| w.sub == sub) {
@@ -1229,7 +1226,7 @@ impl Worker {
                 // thread hears its down; the closer's changes nothing.
                 // What waits for the others goes up before it: they did not
                 // close the link, and one may hold a frame's other part
-                // (spec/SHELL.md 2.15, "The clean stop: the picks", 7).
+                // (spec/SHELL.md 2.15).
                 self.shut(&mut c);
                 self.post_sent(link, &mut c)?;
                 end = None;
@@ -1378,8 +1375,8 @@ impl Worker {
     /// A link's down, on every kernel thread's inbox; out of the router.
     /// Under `group`, first the rest of a frame that waits at a `SUB`,
     /// though its hand-off is not back: nothing more goes out on the link,
-    /// so no two subs of one number can be heard on it (spec/SHELL.md 2.15,
-    /// "The clean stop: the picks", 7).
+    /// so no two subs of one number can be heard on it (spec/SHELL.md
+    /// 2.15).
     fn downs(&mut self, link: u32, c: &mut Conn) {
         while let Some(w) = c.waiting.take() {
             self.route(link, c, w.frame, w.parts, w.at);
@@ -1395,12 +1392,11 @@ impl Worker {
         }
     }
 
-    /// Under `group`, a frame read on `link` routed by the table's copy
-    /// (pick 7), its messages from place `from` on: whole to its one
-    /// thread, or in part to each thread with its places (kind 25); a
-    /// `PING` to every thread. At a `SUB` whose number is live at another
-    /// thread, that thread is handed form 9 and the rest of the frame waits
-    /// (pick 9).
+    /// Under `group`, a frame read on `link` routed by the table's copy,
+    /// its messages from place `from` on: whole to its one thread, or in
+    /// part to each thread with its places (kind 25); a `PING` to every
+    /// thread. At a `SUB` whose number is live at another thread, that
+    /// thread is handed form 9 and the rest of the frame waits.
     fn route(&mut self, link: u32, c: &mut Conn, frame: Vec<u8>, parts: Parts, from: usize) {
         let Some(r) = self.routing.as_mut() else { return };
         let mut to: BTreeMap<u64, Vec<u64>> = BTreeMap::new();

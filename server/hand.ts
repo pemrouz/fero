@@ -1,6 +1,6 @@
-// A hand-in's writer (SHAPES 10.2; server/DESIGN.md 2.9, as built at S7, "In the main thread",
-// item 10): what one run hands down to the kernel in call 1, the twin of wire's `put_hand_in`
-// and `put_number`, held to wire's golden hand-in files by `test/hand.test.ts`.
+// A hand-in's writer (SHAPES 10.2; server/DESIGN.md 2.9): what one run hands down to the kernel
+// in call 1, the twin of wire's `put_hand_in` and `put_number`, held to wire's golden hand-in
+// files by `test/hand.test.ts`.
 //
 //   1  group        the resource id, 16 bytes, then the group as a u16
 //   2  link, ask    a u32, then a varint: the call this answers

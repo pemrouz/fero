@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The laptop's idle check and its Windows logger (spec/SHELL.md 5.5, "Part 1 as built").
+"""The laptop's idle check and its Windows logger (spec/SHELL.md 5.5).
 
   idle.py full                 wait until the laptop is idle: twelve samples 5 s apart, each with
                                WSL2's 1-minute load under 0.5 and Windows's processor time over
@@ -13,7 +13,7 @@ The clock is checked too: WSL2's steady and wall clocks against its raw counter,
 service adjusts, over each full check and over each step's whole span (log-start to log-stop).
 Either off by more than 0.1 % of the span, or 0.1 s when that is more, stops the step at once
 with "the clock is off", exit 75: a time service that speeds or steps the clock makes every time
-a run takes wrong (spec/SHELL.md 5.5, "Part 1 as built", the clock).
+a run takes wrong (spec/SHELL.md 5.5, the clock).
 
 Exit 0 when idle. When the wait runs out it writes $LAP_OUT/stopped (why, and the samples) and
 exits 75, so the step stops and part 1 can be started again. Every check adds one line to

@@ -1,7 +1,7 @@
-//! The full-stack world's exports (server/DESIGN.md 2.1, as built at S4a):
-//! what `world/run.ts` drives the world through. Plain numbers, and two
-//! buffers in the module's memory: one JavaScript writes (`full_in`) and
-//! one it reads (`full_out_ptr`, `full_out_len`).
+//! The full-stack world's exports (server/DESIGN.md 2.1): what `world/run.ts`
+//! drives the world through. Plain numbers, and two buffers in the module's
+//! memory: one JavaScript writes (`full_in`) and one it reads
+//! (`full_out_ptr`, `full_out_len`).
 //!
 //! - `full_begin(config, seed_lo, seed_hi)` begins a seed: 0 `base`, 1
 //!   `solo`, and since the deriver's R4b 2 `derive`, 3 `crash`, 4 `two`,
@@ -44,26 +44,26 @@
 //!   before the step under way, the end of the room kept for that step, and
 //!   since R4 the server's journal's cell), all zeros for a thread not made,
 //!   at one address for the instance, read after a trap with no call.
-//! - HT3's (spec/SHELL.md 2.15, as built at HT3): `full_threads(setting)`,
-//!   how a server's groups sit on its kernel threads in the seeds begun
-//!   after, in every world of the instance: 0 `one`, 1 `group`, which is
-//!   the module's own. `full_life_threads(server, life) -> n`: how many
-//!   threads the life made. `full_refused(code) -> n` and `full_hand(form)
+//! - HT3's (spec/SHELL.md 2.15): `full_threads(setting)`, how a server's
+//!   groups sit on its kernel threads in the seeds begun after, in every
+//!   world of the instance: 0 `one`, 1 `group`, which is the module's own.
+//!   `full_life_threads(server, life) -> n`: how many threads the life made.
+//!   `full_refused(code) -> n` and `full_hand(form)
 //!   -> n`: of the last seed, the answers a client link or a kind 9 item
 //!   carried with a refusal code, and the hand-offs of a form a Node
-//!   stepped (pick 13).
+//!   stepped.
 //!
-//! - S4b's (server/DESIGN.md 2.1, as built at S4b), each for every world of
-//!   the instance, made now or later: `rule_off(len)` switches one rule off
-//!   in the Rust half, its id the input buffer's UTF-8, armed before each
-//!   Node step; `rule_off(0)` switches every rule on. `full_readers(on)`
-//!   and `full_ring_cap(cap)`: the Rust driver's readers dial and `flow`'s
-//!   ring cap, for the seeds begun after. `full_heal_ticks(n)`: the heal's
-//!   calm ticks, for the seeds begun after. Since the client's C9c,
+//! - S4b's (server/DESIGN.md 2.1), each for every world of the instance, made
+//!   now or later: `rule_off(len)` switches one rule off in the Rust half,
+//!   its id the input buffer's UTF-8, armed before each Node step;
+//!   `rule_off(0)` switches every rule on. `full_readers(on)` and
+//!   `full_ring_cap(cap)`: the Rust driver's readers dial and `flow`'s ring
+//!   cap, for the seeds begun after. `full_heal_ticks(n)`: the heal's calm
+//!   ticks, for the seeds begun after. Since the client's C9c,
 //!   `full_flow_dial(config, which) -> bytes`: a configuration's `flow` dial, 0
 //!   the ring cap, 1 the part cap, 2 the link queue cap, 3 the frame
 //!   budget. Since HT3 under the setting of `full_threads`, which the queue
-//!   cap follows (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
+//!   cap follows (spec/SHELL.md 2.15, after its review, 8).
 //! - S4b's, for the seed under way: `full_reader_due(server, tick)` tells
 //!   `finish` what a driver in JavaScript did with a life's local readers:
 //!   the tick they fall due, or `0xffffffff` once made. `full_acked(len)`
@@ -71,31 +71,29 @@
 //!   the input buffer: each its resource's name (a text), its row key
 //!   (SHAPES 5.1's list) and its version (a position), back to back; bytes
 //!   that do not read so trap. `full_begin` forgets them.
-//! - The deriver's R4b (server/derive/DESIGN.md 6.4), for the seed under
-//!   way: `full_due(server, tick)`, the tick a main thread in JavaScript
-//!   asks to step at, or `0xffffffff` for none; phase 8 gives the server a
-//!   turn then, as for a wake. `full_woke(server) -> 1 | 0`: whether Node
-//!   woke the main thread for the turn just given, or it only fell due.
-//!   `full_begin`'s configurations are `FullConfig::ALL`'s, by index.
+//! - The deriver's R4b (server/derive/DESIGN.md 5.1), for the seed under way:
+//!   `full_due(server, tick)`, the tick a main thread in JavaScript asks to
+//!   step at, or `0xffffffff` for none; phase 8 gives the server a turn then,
+//!   as for a wake. `full_woke(server) -> 1 | 0`: whether Node woke the main
+//!   thread for the turn just given, or it only fell due. `full_begin`'s
+//!   configurations are `FullConfig::ALL`'s, by index.
 //!
-//! - R4's (spec/RECORDER.md 5.1, as built at R4): `full_journal(server) ->
-//!   len` puts the server's stand-in journal whole in the output buffer, in
-//!   SHAPES's bytes, one segment a life. `full_trace(server, lives, every,
-//!   threads, len) -> len` runs `tape-read` on the input buffer's first
-//!   `len` bytes, read as `lives` lives, each a `u32` count of tapes, one a
-//!   kernel thread, then each tape's `u32` length and its bytes, then the
-//!   journal, of a run under the setting `threads` (`full_threads`'s
-//!   number): 0 when green, with the trace digest, the rows and the pointers
-//!   checked, three `u64`s, in the output buffer; else the length of the red
-//!   text it puts there. It reads no world. `full_every(n)`: `every` for the
-//!   tapes begun after, in every world of the instance; 0 for a tape that
-//!   records nothing. The trap table is four `u64`s a server since R4: the
-//!   fourth is the address of two `u64`s, the journal's address and length,
-//!   kept up to date at each row.
+//! - R4's (spec/RECORDER.md 5.1): `full_journal(server) -> len` puts the
+//!   server's stand-in journal whole in the output buffer, in SHAPES's bytes,
+//!   one segment a life. `full_trace(server, lives, every, threads, len) ->
+//!   len` runs `tape-read` on the input buffer's first `len` bytes, read as
+//!   `lives` lives, each a `u32` count of tapes, one a kernel thread, then
+//!   each tape's `u32` length and its bytes, then the journal, of a run under
+//!   the setting `threads` (`full_threads`'s number): 0 when green, with the
+//!   trace digest, the rows and the pointers checked, three `u64`s, in the
+//!   output buffer; else the length of the red text it puts there. It reads
+//!   no world. `full_every(n)`: `every` for the tapes begun after, in every
+//!   world of the instance; 0 for a tape that records nothing. The trap table
+//!   is four `u64`s a server since R4: the fourth is the address of two
+//!   `u64`s, the journal's address and length, kept up to date at each row.
 //!
-//! - R5's (spec/RECORDER.md 2.7, as built at R5), in `replay.rs` beside
-//!   this file, on its buffers: `full_replay`, `full_replay_at` and
-//!   `full_rot`.
+//! - R5's (spec/RECORDER.md 2.7), in `replay.rs` beside this file, on its
+//!   buffers: `full_replay`, `full_replay_at` and `full_rot`.
 //!
 //! A panic traps as before, its text at `panic_ptr` and `panic_len`;
 //! after a trap the instance is spent.
@@ -231,7 +229,7 @@ fn with<T>(f: impl FnOnce(&mut Full) -> T) -> T {
 
 /// The input buffer's first `len` bytes, the output buffer and the rule
 /// switched off in the Rust half, for R5's exports in `replay.rs`
-/// (spec/RECORDER.md 2.7, as built at R5).
+/// (spec/RECORDER.md 2.7).
 pub(crate) fn with_io<T>(len: u32, g: impl FnOnce(&[u8], &mut Vec<u8>, Option<&'static str>) -> T) -> T {
     with(|f| {
         let bytes = f.input.get(..ix(len)).expect("full: the bytes are in the input buffer");
@@ -552,7 +550,7 @@ pub extern "C" fn full_hash_hi() -> u32 {
 /// 10 read states dropped as another life's; and since the client's C9c,
 /// 11, the most bytes any link's queue held in `flow` (CL5); and since
 /// V5-63 question 3, 12, the pictures that waited for their link's room
-/// (the client's page 2.10, "A picture across steps", pick 9).
+/// (the client's page 2.10, "A picture across steps").
 // SAFETY: the name `full_count` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -650,9 +648,9 @@ pub extern "C" fn full_tapes() -> *const u64 {
     })
 }
 
-// S4b's exports (server/DESIGN.md 2.1, as built at S4b). `rule_off` keeps
-// the name the server page's 4.1 gives it, the one export here that does
-// not start with `full_`; no other symbol of the module has it.
+// S4b's exports (server/DESIGN.md 2.1). `rule_off` keeps the name the server
+// page's 4.1 gives it, the one export here that does not start with `full_`;
+// no other symbol of the module has it.
 
 /// Switches one rule off in the Rust half, by its id in the input buffer's
 /// first `len` bytes, or every rule on when `len` is 0.
@@ -745,7 +743,7 @@ pub extern "C" fn full_reader_due(server: u32, tick: u32) {
 
 /// The tick a server's main thread in JavaScript asks to step at, or
 /// `0xffffffff` for none: phase 8 gives it a turn then (the deriver's page
-/// 6.4, R4b's pick 5).
+/// 5.1).
 // SAFETY: the name `full_due` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
@@ -778,7 +776,7 @@ pub extern "C" fn full_acked(len: u32) {
     });
 }
 
-// R4's exports (spec/RECORDER.md 5.1, as built at R4).
+// R4's exports (spec/RECORDER.md 5.1).
 
 /// A server's stand-in journal whole, in the output buffer; its length.
 // SAFETY: the name `full_journal` is unique in the module; see the note above.
@@ -838,8 +836,8 @@ pub extern "C" fn full_every(n: u32) {
 /// The committed log of one group of a resource, its name the input
 /// buffer's first `len` bytes (UTF-8), in the output buffer: the bytes of
 /// each entry of server 0's copy that holds a batch, from index 1 to its
-/// applied index, one after another (client DESIGN 2.16 pick 3). Gives the
-/// output's length. Read after `full_finish`; it changes nothing.
+/// applied index, one after another (client DESIGN 5.1). Gives the output's
+/// length. Read after `full_finish`; it changes nothing.
 // SAFETY: the name `full_log` is unique in the module; see the note above.
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]

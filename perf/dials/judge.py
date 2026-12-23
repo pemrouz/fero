@@ -1,4 +1,4 @@
-"""The dials' runs and their rule (spec/SHELL.md 5.5, "The dials: the picks").
+"""The dials' runs and their rule (spec/SHELL.md 5.5).
 
   python3 -I perf/dials/judge.py plan <dial>            the runs, one a line: <round> <value> <pin>
   python3 -I perf/dials/judge.py judge <dial> <folder>  each run's reading, then the verdict

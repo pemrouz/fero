@@ -1,6 +1,6 @@
 #!/bin/sh
-# Runs a pin in turns of forms (spec/SHELL.md 2.15 item 8, and 5.5, "The look
-# at a thread a group: what `perf/` reads, the picks"):
+# Runs a pin in turns of forms (spec/SHELL.md 2.15, and 5.5, "The look at a
+# thread a group: what `perf/` reads, the picks"):
 #
 #   sh perf/pins/turns.sh <out> <pin> <form>...
 #

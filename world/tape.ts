@@ -1,16 +1,16 @@
-// The recorder's side of the full-stack world's runner (spec/RECORDER.md 5.1, as built at R4).
+// The recorder's side of the full-stack world's runner (spec/RECORDER.md 5.1).
 //
 // The runner reads each server life's tapes out of the WASM build, one a kernel thread
-// (spec/SHELL.md 2.15, as built at HT3), through `full_tape` at the next life's start, and every
-// life's at the seed's end, and each server's stand-in journal through `full_journal`. After
-// `finish` every seed meets two checks, `tape-calls` first:
+// (spec/SHELL.md 2.15), through `full_tape` at the next life's start, and every life's at the
+// seed's end, and each server's stand-in journal through `full_journal`. After `finish` every
+// seed meets two checks, `tape-calls` first:
 //   - `tape-calls`: the line calls the runner made, by server and life, are the tape's call
 //     events (kinds 8, 11 to 15 and 19), or under `group` the front's records of them (kind 24),
 //     in order, byte for byte; it walks the events as they stand, so a call that is missing is
 //     named before the strict read finds the digest wrong;
 //   - `tape-read`: each server's tapes and journal read whole and strictly, by sim's own check
 //     (crates/sim/src/full_trace.rs) through `full_trace`.
-// Since R5 (spec/RECORDER.md 2.7, as built at R5) a third check runs on every seed, last:
+// Since R5 (spec/RECORDER.md 2.7) a third check runs on every seed, last:
 //   - `replay`: each server's tapes, fed to a fresh Node through `full_replay`, must replay the
 //     same, life by life; a fault where the run had none is red too, and the instance is made
 //     fresh.
@@ -43,7 +43,7 @@ const HAND = 23
 const GATHER = 12
 /** A line call's tape kind, by its call number (SHAPES 10.1), as the front's record names it. */
 const CALL_OF: Readonly<Record<number, number>> = { 1: 8, 2: 11, 3: 19, 4: 16, 5: 15, 6: 13, 7: 12, 8: 14, 9: 22 }
-/** The trap table's row: four u64 a kernel thread (RECORDER 2.5, as built at R4; HT3's pick 10). */
+/** The trap table's row: four u64 a kernel thread (RECORDER 2.5). */
 const TRAP_ROW = 4
 
 /**
@@ -54,7 +54,7 @@ export interface ServerTrace { tapes: Uint8Array[][], journal: Uint8Array }
 
 /**
  * A seed's trace: one entry a server, in server order, since R5 what its Node was made with, and
- * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10, as built at R7).
+ * since R7 the seed's history as `--history` writes it (spec/RECORDER.md 2.10).
  */
 export type SeedTrace = ServerTrace[] & { run?: RunInfo, history?: string }
 

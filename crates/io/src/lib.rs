@@ -13,14 +13,14 @@
 //! - `port`: the `Port` type, the kernel thread's two ends of a queue, with
 //!   no call that waits (SHELL 2.1).
 //!
-//! Step H2, the dir and its lease (SHELL 2.4, "As built at H2"):
+//! Step H2, the dir and its lease (SHELL 2.4):
 //! - `lease`: the dir's lock, its takeover and the lease thread that
 //!   touches it (`dir-lease.1` and `.3` to `.13`);
 //! - `dir`: the open of a dir, this life's own files and the retired
 //!   folders, each read only and never past its bound (`dir-lease.2`, `.14`
 //!   to `.18`).
 //!
-//! Step H3, the journal (SHELL 2.3 and 2.5, "As built at H3"):
+//! Step H3, the journal (SHELL 2.3 and 2.5):
 //! - `journal`: the journal thread, one stream a process, its rounds,
 //!   flushes and marks (`journal.1`, `.2`, `.6`, `.7`, `.12`);
 //! - `segment`: the segment maker, each segment made at full size before
@@ -29,14 +29,14 @@
 //!   in tape kind 6's pieces (`journal.3`, `.4`, `.5`, `.8`, `.16`, `.17`);
 //! - `reader`: the journal reader, which answers a reopen's restore.
 //!
-//! Step H5, the links (SHELL 2.7, "As built at H5"):
+//! Step H5, the links (SHELL 2.7):
 //! - `names`: the members' names off the `hosts` list, and who dials;
 //! - `link`: one link's reads, cut into whole frames, its `HELLO` checked
 //!   and each frame read into its parts (`links.2` to `.5`, `.7`);
 //! - `links`: the link threads, their readiness loops, the one port, the
 //!   dials, the writes and `Sent` (`links.6`).
 //!
-//! Step H6, the threads wired (SHELL 2.2, "As built at H6"):
+//! Step H6, the threads wired (SHELL 2.2):
 //! - `kthread`: the kernel thread's loop over Node, its one park, the
 //!   wake, the pauses and the counted block;
 //! - `server`: one server's threads put together, its line calls and the
@@ -48,23 +48,23 @@
 //! - `bin/bare.rs`, one server with a stand-in main thread, and
 //!   `bin/load.rs`.
 //!
-//! Step H7, the recorder in the shell (SHELL 2.9, "As built at H7"):
+//! Step H7, the recorder in the shell (SHELL 2.9):
 //! - `tape`: the tape writer thread, its files, roll and window, what each
 //!   life's Node was made with (`node-<E>`), and a dir read back as a
 //!   trace;
 //! - `kthread`'s hand-off to the writer and its catch of a kernel fault
 //!   (`input-recorder.5`); `server`'s panic hook.
 //!
-//! Before H8, the hop's cuts (SHELL 2.8, "The hop's cuts, before H8"):
+//! Before H8, the hop's cuts (SHELL 2.8):
 //! - `split`: where a line call's time goes, a test's switch of `bare`.
 //!
-//! Step H8, the addon (SHELL 2.8, "As built at H8"):
+//! Step H8, the addon (SHELL 2.8):
 //! - `line`: the addon's safe half: one server for a Node process, its
 //!   settings, each line call's input read into a call, and the take room
 //!   kept for the process beside a read room; `room`'s asked length and
 //!   kept memory; the wake a function (`kthread::Wake`).
 //!
-//! At H11, `tls-timing` (SHELL 2.11, "`tls-timing`: the picks"):
+//! At H11, `tls-timing` (SHELL 2.11):
 //! - `sock`: a link's socket, plain or, under the test feature
 //!   `tls-timing` alone, wrapped in `rustls`.
 //!
@@ -81,7 +81,7 @@
 //! - `wake`: the main thread's one wake until a take;
 //! - `port`'s `Lane`, a thread's line queue with its bell.
 //!
-//! Linux only (SHELL 0, pick 2): off Linux the crate is [`start`] and
+//! Linux only (SHELL 1.1): off Linux the crate is [`start`] and
 //! [`Refused`] alone, and each binary refuses `no-server-here`.
 //! `tests/rules.rs` is its wall.
 

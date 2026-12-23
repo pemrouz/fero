@@ -1,5 +1,5 @@
-//! `bare`: one server and a stand-in main thread (spec/SHELL.md 2.2, "As
-//! built at H6"), for `three.rs` and the thread hop (2.8).
+//! `bare`: one server and a stand-in main thread (spec/SHELL.md 2.2), for
+//! `three.rs` and the thread hop (2.8).
 //!
 //! `bare <dir> <hosts> <me> [<project> [<resource>]]`: `hosts` is the
 //! cluster's addresses with commas between, `me` this server's place
@@ -7,21 +7,20 @@
 //! the empty object until H8). The main thread opens the resource and,
 //! after each wake, takes until a take ends without kind 13 and hands in
 //! one write for each call taken; it never turns without a wake (SHELL
-//! 2.2, "H6's review fixes"). It prints, a line each: `dials threads <n>
-//! ready <bytes>` first, the link threads and the most bytes of committed
-//! entries a Raft `Ready` hands out that it runs with; `up <first chain>`
-//! once open; `lead <group> <term>` and `follow <group>
-//! <term>` when a copy starts or stops leading; `at <applied 0> <commit 0>
-//! <applied 1> <commit 1>` at most every 100 ms when one moved. It stops
-//! cleanly when its standard input ends, and prints `flow <batches>
-//! <parts> <walks>` (`flow`'s counts as the kernel thread's last tick saw
-//! them; 5.5, "PERF-11 on `bare` and `load`"), then `stopped <released>
-//! blocks <n> pauses <journal>/<links>/<reader>/<tape> tape-lost <bytes>`
-//! (5.5's counted block; the tape's bytes let go after a failed write,
-//! 2.9, "As built at H7"),
-//! with the hop's buckets first (`hop <count> <p50 ns> <p99 ns> <max ns>`,
-//! then `buckets <i>:<count> ...`, and the same of the hand-ins alone,
-//! `hands` and `hand-buckets`) when it timed them.
+//! 2.2). It prints, a line each: `dials threads <n> ready <bytes>` first,
+//! the link threads and the most bytes of committed entries a Raft `Ready`
+//! hands out that it runs with; `up <first chain>` once open; `lead
+//! <group> <term>` and `follow <group> <term>` when a copy starts or stops
+//! leading; `at <applied 0> <commit 0> <applied 1> <commit 1>` at most
+//! every 100 ms when one moved. It stops cleanly when its standard input
+//! ends, and prints `flow <batches> <parts> <walks>` (`flow`'s counts as
+//! the kernel thread's last tick saw them; 5.5, "PERF-11 on `bare` and
+//! `load`"), then `stopped <released> blocks <n> pauses
+//! <journal>/<links>/<reader>/<tape> tape-lost <bytes>` (5.5's counted
+//! block; the tape's bytes let go after a failed write, 2.9), with the
+//! hop's buckets first (`hop <count> <p50 ns> <p99 ns> <max ns>`, then
+//! `buckets <i>:<count> ...`, and the same of the hand-ins alone, `hands`
+//! and `hand-buckets`) when it timed them.
 //!
 //! Its test switches, read from the environment: `FERO_BARE_EARLY=1`, the
 //! plant of the shell's one duty (`Durable` as the rows go out);
@@ -31,62 +30,54 @@
 //! lease, `dir-lease.6`: up to 10 s with the shell's dials);
 //! `FERO_BARE_HOP=1`, each line call timed; `FERO_BARE_SPLIT=1`, with the
 //! hop's, each call's time split into its parts and each step timed by
-//! its input (spec/SHELL.md 2.8, "The hop's cuts, before H8"), printed
-//! after the hop's lines as `split <set> ...` for all calls (`all`), the
-//! p99 tail (`tail`) and the calls at or past 12 µs (`over`), each part's
-//! sum in ns, then `slow ...`, the ten slowest calls, and `steps <input>
-//! <count> <p50 ns> <p99 ns> <max ns>`; `FERO_BARE_LISTEN=1`, the
-//! listen call on, whole rows, for the hop's fourth case;
-//! `FERO_BARE_WAKE_US=<µs>`, the wake's window that long, 0 for none
-//! (2.8, "The hop's cuts, before H8", cut 3);
-//! `FERO_BARE_FAULT=<path>`, R11's plant (2.9, "As built at H7"): once
-//! that file is there, the main thread makes a fresh point of resource
-//! 1,000, never opened, which Node faults on, so the process writes its
-//! tape and aborts with `kernel fault: <text>`;
+//! its input (spec/SHELL.md 2.8), printed after the hop's lines as `split
+//! <set> ...` for all calls (`all`), the p99 tail (`tail`) and the calls
+//! at or past 12 µs (`over`), each part's sum in ns, then `slow ...`, the
+//! ten slowest calls, and `steps <input> <count> <p50 ns> <p99 ns> <max
+//! ns>`; `FERO_BARE_LISTEN=1`, the listen call on, whole rows, for the
+//! hop's fourth case; `FERO_BARE_WAKE_US=<µs>`, the wake's window that
+//! long, 0 for none (2.8); `FERO_BARE_FAULT=<path>`, R11's plant (2.9):
+//! once that file is there, the main thread makes a fresh point of
+//! resource 1,000, never opened, which Node faults on, so the process
+//! writes its tape and aborts with `kernel fault: <text>`;
 //! `FERO_BARE_FAULT_HUB=<path>`: once that file is there, the main thread
 //! hands in three bytes, no whole entry, which the line's hub faults on
-//! under `group`, on the main thread itself (2.15, as built at HT5, pick
-//! 6); `FERO_BARE_PANIC=<path>`:
-//! once that file is there, the main thread starts a thread that panics,
-//! and the shell's panic hook must abort the process; and
-//! `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there, the kernel
-//! thread panics at its next tick outside any step, which is a kernel
-//! fault as a step's is (2.9, "H7's review fixes");
-//! `FERO_BARE_TAPE=off`, RT1's switch: the kernel thread's tape
-//! records nothing (spec/SHELL.md 5.5, "RT1"); any other value is
-//! refused;
-//! `FERO_BARE_LEAD=<k>`, every group a copy gains handed to server `k` by
-//! the transfer's test setting (spec/SHELL.md 5.5, "The server pins");
-//! `FERO_BARE_ASKS=1`, each client ask timed inside the server from a line
-//! `time` on the standard input on (`io::timing`), and printed before the
-//! `stopped` line in the hop's form, `asks <count> <p50 ns> <p99 ns> <max
-//! ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets, then `ask-refused
-//! <n>`: only asks answered `done` are timed. It prints `timing` once a
-//! `time` line has started the count, so a client that waits for that
-//! line has every later ask timed (spec/SHELL.md 5.5, "The timing's
-//! start, said");
+//! under `group`, on the main thread itself (2.15);
+//! `FERO_BARE_PANIC=<path>`: once that file is there, the main thread
+//! starts a thread that panics, and the shell's panic hook must abort the
+//! process; and `FERO_BARE_PANIC_KERNEL=<path>`: once that file is there,
+//! the kernel thread panics at its next tick outside any step, which is a
+//! kernel fault as a step's is (2.9); `FERO_BARE_TAPE=off`, RT1's switch:
+//! the kernel thread's tape records nothing (spec/SHELL.md 5.5); any other
+//! value is refused; `FERO_BARE_LEAD=<k>`, every group a copy gains handed
+//! to server `k` by the transfer's test setting (spec/SHELL.md 5.5, "The
+//! server pins"); `FERO_BARE_ASKS=1`, each client ask timed inside the
+//! server from a line `time` on the standard input on (`io::timing`), and
+//! printed before the `stopped` line in the hop's form, `asks <count> <p50
+//! ns> <p99 ns> <max ns>` and `ask-buckets <i>:<count> ...`, 1 µs buckets,
+//! then `ask-refused <n>`: only asks answered `done` are timed. It prints
+//! `timing` once a `time` line has started the count, so a client that
+//! waits for that line has every later ask timed (spec/SHELL.md 5.5);
 //! `FERO_BARE_TLS=<dir>`, only in a build with the test feature
-//! `tls-timing` (spec/SHELL.md 2.11, "`tls-timing`: the picks"): every
-//! link under TLS, with the folder's `ca.pem`, `server.pem` and
-//! `server.key`; a build without the feature stops with status 2;
-//! `FERO_BARE_METER=1`, the meter (spec/SHELL.md 5.5, "PERF-09's look"):
-//! the kernel thread and the journal thread count where their time goes
-//! (`io::meter`), and each line `meter` on the standard input prints the
-//! counts so far as one line, `meter at=<steady ns> <name>=<count> ...`,
-//! then the published applied indexes and commits, `applied0=`,
-//! `commit0=`, `applied1=` and `commit1=`; without the switch a `meter`
-//! line prints nothing;
+//! `tls-timing` (spec/SHELL.md 2.11): every link under TLS, with the
+//! folder's `ca.pem`, `server.pem` and `server.key`; a build without the
+//! feature stops with status 2; `FERO_BARE_METER=1`, the meter
+//! (spec/SHELL.md 5.5, "PERF-09's look"): the kernel thread and the
+//! journal thread count where their time goes (`io::meter`), and each line
+//! `meter` on the standard input prints the counts so far as one line,
+//! `meter at=<steady ns> <name>=<count> ...`, then the published applied
+//! indexes and commits, `applied0=`, `commit0=`, `applied1=` and
+//! `commit1=`; without the switch a `meter` line prints nothing;
 //! `FERO_BARE_DIALS=<name>=<value>,...`, the dials' runs (spec/SHELL.md
-//! 5.5, "The dials: the picks"): `threads=<n>`, the link threads, 1, 2
-//! or 4, and `ready=<bytes>`, the most bytes of committed entries one Raft
-//! `Ready` hands out; any other name or value stops it with status 2;
-//! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15, as built at
-//! HT4, pick 1; spec/SHARED.md picks 24 and 32), where the groups run,
-//! `shared` when unset: every group on one kernel thread, a thread a group
-//! beside the front, or at most `FERO_BARE_CORES=<T>` threads that the
-//! groups share beside the front, one a processor this process may use
-//! when unset; any other value, a T under 2, or a T with `one` or `group`
-//! stops it with status 2.
+//! 5.5): `threads=<n>`, the link threads, 1, 2 or 4, and `ready=<bytes>`,
+//! the most bytes of committed entries one Raft `Ready` hands out; any
+//! other name or value stops it with status 2;
+//! `FERO_BARE_THREADS=one|group|shared` (spec/SHELL.md 2.15; spec/SHELL.md
+//! 2.15), where the groups run, `shared` when unset: every group on one
+//! kernel thread, a thread a group beside the front, or at most
+//! `FERO_BARE_CORES=<T>` threads that the groups share beside the front,
+//! one a processor this process may use when unset; any other value, a T
+//! under 2, or a T with `one` or `group` stops it with status 2.
 //! `FERO_BARE_MORE=<name>[,<name>...]` opens those resources too, after
 //! the first, in that order, under any setting.
 //! Under `group` and `shared` it prints `seats <number> <k> <k>` once a
@@ -101,8 +92,8 @@
 //! It installs the shell's panic hook: a panic on any thread but the
 //! kernel thread aborts the process.
 
-// Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
-// so the binary only refuses `no-server-here`.
+// Off Linux the crate is its start check alone (spec/SHELL.md 1.1), so the
+// binary only refuses `no-server-here`.
 #[cfg(not(target_os = "linux"))]
 fn main() {
     if let Err(r) = ::io::start::check() {
@@ -134,10 +125,9 @@ mod linux {
     use ::io::timing::AskTimes;
     use ::io::{journal, lease, links, sock, tape};
 
-    /// The split's lines (spec/SHELL.md 2.8, "The hop's cuts, before H8"):
-    /// the parts over all calls, the p99 tail (the calls at or past the
-    /// p99's bucket) and the calls at or past the room, 12 µs; the slowest
-    /// calls; each input's steps.
+    /// The split's lines (spec/SHELL.md 2.8): the parts over all calls,
+    /// the p99 tail (the calls at or past the p99's bucket) and the calls
+    /// at or past the room, 12 µs; the slowest calls; each input's steps.
     fn say_split(h: &Hop, sums: &Sums, views: &[::io::hub::View]) {
         let tail = h.quantile(990_000).saturating_sub(Hop::WIDTH);
         say(&sums.from(0).line("all"));
@@ -163,9 +153,9 @@ mod linux {
         std::env::var(name).ok().filter(|v| !v.is_empty())
     }
 
-    /// The dials' switch (spec/SHELL.md 5.5, "The dials: the picks"):
-    /// `threads=<n>` and `ready=<bytes>`, commas between, each at most
-    /// once, read over the given dials; anything else is a refusal's text.
+    /// The dials' switch (spec/SHELL.md 5.5): `threads=<n>` and
+    /// `ready=<bytes>`, commas between, each at most once, read over the
+    /// given dials; anything else is a refusal's text.
     fn dials(v: &str, links: &mut links::Dials, raft: &mut kernel::Dials) -> Result<(), String> {
         let (mut threads, mut ready) = (false, false);
         for part in v.split(',') {
@@ -288,8 +278,8 @@ mod linux {
                 std::process::exit(2)
             }
         }
-        // What the dials' runs read back (spec/SHELL.md 5.5, "The dials:
-        // the picks"): the values this server runs with, switch or none.
+        // What the dials' runs read back (spec/SHELL.md 5.5): the values
+        // this server runs with, switch or none.
         say(&format!("dials threads {} ready {}", link_dials.threads, raft.committed_per_ready));
         let opts = Opts {
             project,
@@ -403,18 +393,17 @@ mod linux {
         }
         say(&format!("up {}", s.first_chain()));
         // A take's room: the main thread's 1 MiB (server/main.ts). A reopen's
-        // notices past it come in parts (SHELL 2.8, "A resource's notices
-        // told in parts").
+        // notices past it come in parts (SHELL 2.8).
         let mut room = Room::new(1 << 20);
         let mut timed = hop.then(|| Hop { split: split.then(Box::default), ..Hop::default() });
         let mut leads = [false; 2];
         let mut at = [0u64; 4];
         let mut said_at = 0;
         while !stop.load(Ordering::Acquire) {
-            // A turn only after a wake (SHELL 2.2, "H6's review fixes"): the
-            // count is read before each park, so an unpark left by a line
-            // call's answer is no turn. The 100 ms is for the lines below
-            // and the stop, never a turn.
+            // A turn only after a wake (SHELL 2.2): the count is read
+            // before each park, so an unpark left by a line call's answer
+            // is no turn. The 100 ms is for the lines below and the stop,
+            // never a turn.
             let woke = s.wait_wake(Duration::from_millis(100));
             if fault.as_deref().is_some_and(Path::exists) {
                 // The plant, once: a call with no answer, since the
@@ -495,7 +484,7 @@ mod linux {
             say(&line);
             say(&format!("ask-refused {}", t.refusals()));
         }
-        // Each count summed over the kernel threads (pick 15).
+        // Each count summed over the kernel threads.
         let all = s.views();
         let sum = |f: &dyn Fn(&kthread::Stats) -> u64| all.iter().map(|v| f(&v.stats)).sum::<u64>();
         let flow: Vec<String> = (0..3).map(|i| sum(&|st| st.flow[i].load(Ordering::Acquire)).to_string()).collect();

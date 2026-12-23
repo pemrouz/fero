@@ -4,8 +4,8 @@
 //! A place is 128 bytes, two cache lines, held as sixteen `u64` words. In
 //! slice 1b each word becomes one a reader on another thread can read with
 //! no lock and no `unsafe` (ROWSTORE part 2); holding bytes here would hide
-//! that cost from slice 1a's pins (DESIGN 0, pick 10). The first five words
-//! are the row's facts:
+//! that cost from slice 1a's pins (DESIGN 2.3). The first five words are
+//! the row's facts:
 //!
 //! | Word | Holds |
 //! |---|---|

@@ -172,7 +172,7 @@ for (const threads of THREADS) test(`a tape cut after a digest, as a hard kill c
   const o = fromTrace('base-1-cut', new Sim(module), cut)
   // The cut tape still replays the same: the cut is a hard kill's, not a broken tape. But a world's
   // tapes lose no end, so with several threads the life's line view is red: a call's part is gone
-  // (spec/SHELL.md 2.15, "As built at HT6: the picks", 4).
+  // (spec/SHELL.md 2.15).
   const r = replayRun(o)
   if (threads === 'one') assert.equal(r.same, r.lives, r.lines.join('\n'))
   else {

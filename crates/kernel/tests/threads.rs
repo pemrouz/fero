@@ -1,9 +1,9 @@
-//! Node over a set of groups (spec/SHELL.md 2.15, as built at HT1): Nodes
-//! of one server under `Threads::Group`, each a kernel thread that holds one
-//! group of a resource, or none (the front, thread 0), each driving its own
-//! Raft through the harness of `tests/common/inside.rs`. Every hand-off
-//! between them (tape kind 23) is carried by hand, as `io` will carry it,
-//! and the hub's pure part (`kernel::hub`) merges and takes their gathers.
+//! Node over a set of groups (spec/SHELL.md 2.15): Nodes of one server
+//! under `Threads::Group`, each a kernel thread that holds one group of a
+//! resource, or none (the front, thread 0), each driving its own Raft
+//! through the harness of `tests/common/inside.rs`. Every hand-off between
+//! them (tape kind 23) is carried by hand, as `io` will carry it, and the
+//! hub's pure part (`kernel::hub`) merges and takes their gathers.
 //!
 //! - Row 1: a resource's two groups are never on one thread. Each Node
 //!   holds the one group its form 10 names; a second group of the resource
@@ -30,8 +30,8 @@
 //!   halves, one kind 12); 9 (a sub dropped with no `END`); kind 24 on the
 //!   front alone; kind 25 (a thread takes only the messages its list
 //!   names); and a forward's ask number tagged with its thread.
-//! - Who pings (as built at HT3, pick 16): each thread once at a member
-//!   link's up, then the front alone, every `ping_ms`.
+//! - Who pings: each thread once at a member link's up, then the front
+//!   alone, every `ping_ms`.
 //!
 //! `input-recorder.2`'s site at kind 25 and `client-sessions.5`'s at the
 //! lapse's two phases are each switched off in a copy of this binary,
@@ -537,8 +537,8 @@ impl T {
 /// `io` carries them.
 struct World {
     ts: Vec<T>,
-    /// Whether threads are shared (spec/SHARED.md): forms 2 and 7 go to
-    /// every thread but the sender.
+    /// Whether threads are shared (spec/SHELL.md 2.15): forms 2 and 7 go
+    /// to every thread but the sender.
     shared: bool,
 }
 
@@ -719,8 +719,8 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
         }
     }
     // The numbers every other way out gives are the same 2p + g numbers
-    // (HT1's review fixes, pick 8): form 1 by key, form 3's pass, and kind
-    // 8 after listening went off and on.
+    // (HT1's review fixes): form 1 by key, form 3's pass, and kind 8 after
+    // listening went off and on.
     for (t, g, told) in [(&mut a, 0u16, &na), (&mut b, 1, &nb)] {
         let p = part(g);
         let told: Vec<u64> = told.iter().map(|x| x.1).collect();
@@ -791,8 +791,7 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
 /// only after group 1's half (form 5); group 1's thread gives none, and
 /// hands up no kind 2 of the open before form 8, so no take carries a call
 /// before its resource's kind 10. At a reopen with rows in both groups,
-/// its row count is group 0's and group 1's together (HT1's review fixes,
-/// pick 8).
+/// its row count is group 0's and group 1's together (HT1's review fixes).
 #[test]
 fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     let (a, b) = two();
@@ -1070,14 +1069,14 @@ fn a_close_drops_a_fresh_point_s_halves() {
     a.done();
 }
 
-/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, as
-/// built at HT3, after its review, 1): group 1's thread applies a change
-/// and with it reaches a point, and is opened again over its rows. Neither
-/// half goes home before the gather that takes the change, since the main
-/// thread reads these rows as of it; with nothing waiting to be gathered a
-/// half goes at once. Red on HT1's code, which handed both at once, so that
-/// a take that gathered the home thread alone said "reached" or "open"
-/// while a read of group 1's rows missed them.
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, after
+/// its review, 1): group 1's thread applies a change and with it reaches a
+/// point, and is opened again over its rows. Neither half goes home before
+/// the gather that takes the change, since the main thread reads these
+/// rows as of it; with nothing waiting to be gathered a half goes at once.
+/// Red on HT1's code, which handed both at once, so that a take that
+/// gathered the home thread alone said "reached" or "open" while a read of
+/// group 1's rows missed them.
 #[test]
 fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     let (_, mut leads) = two();
@@ -1327,7 +1326,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
     b.done();
 }
 
-// Who pings (2.15 item 3, "Pings"; as built at HT3, pick 16).
+// Who pings (2.15 item 3, "Pings").
 
 /// Under `Threads::Group` each thread's first frame on a member link is a
 /// `PING`, and after it the front alone pings the link, every `ping_ms`,
@@ -1799,7 +1798,7 @@ fn client_sessions_5_off_at_the_two_phases_bites() {
     bites("client-sessions.5", "forms_2_3_4_and_7_a_lapse_in_two_phases");
 }
 
-// Shared threads (spec/SHARED.md): a thread holds groups of several
+// Shared threads (spec/SHELL.md 2.15): a thread holds groups of several
 // resources.
 
 /// `ORDERS` and `ITEMS` crossed on two threads: thread 1 holds group 0 of
@@ -2004,7 +2003,7 @@ fn s6_a_restore_counts_its_own_group_s_rows() {
     t.done();
 }
 
-// Row 13 (spec/SHELL.md 2.15, as built at HT2).
+// Row 13 (spec/SHELL.md 2.15).
 
 /// The journal thread's numbering as `io` gives it: each thread's rows,
 /// numbered by the thread from 1, given chain numbers in the order their
@@ -2058,15 +2057,15 @@ impl Stream {
     }
 }
 
-/// Row 13 (spec/SHELL.md 2.15 item 7; as built at HT2, picks 1 to 5): two
-/// threads of a resource number their rows from 1 each, the journal
-/// interleaving them in one chain; each takes its marks by its own
-/// numbers; closed and opened again, each asks a restore by its own last
-/// row and its group, and restores from pieces of its group's rows alone,
-/// named by their chain numbers, which tile the chain from 1. Each copy
-/// comes back as it was, and each thread's own numbers run on after it.
-/// Red on a build whose restore names no group, and on one that checks a
-/// piece's rows as under `one`, every chain number from its first.
+/// Row 13 (spec/SHELL.md 2.15): two threads of a resource number their
+/// rows from 1 each, the journal interleaving them in one chain; each
+/// takes its marks by its own numbers; closed and opened again, each asks
+/// a restore by its own last row and its group, and restores from pieces
+/// of its group's rows alone, named by their chain numbers, which tile the
+/// chain from 1. Each copy comes back as it was, and each thread's own
+/// numbers run on after it. Red on a build whose restore names no group,
+/// and on one that checks a piece's rows as under `one`, every chain
+/// number from its first.
 #[test]
 fn row_13_marks_and_restores_by_own_numbers() {
     let (mut a, mut b) = two();
@@ -2193,13 +2192,13 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     }
 }
 
-/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15, as built at
-/// HT2, pick 7): two follower threads take one leader frame in part, each
-/// the `APPEND` of its own group. Each tape puts the frame in its pointer
-/// form: the list, its own row of its batch by its own number, and the
-/// frame with that batch left out and the other group's batch still in,
-/// which `wire` puts back whole from the rows. Red with the other
-/// messages' batches left out too, and with `input-recorder.3` off.
+/// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): two follower
+/// threads take one leader frame in part, each the `APPEND` of its own
+/// group. Each tape puts the frame in its pointer form: the list, its own
+/// row of its batch by its own number, and the frame with that batch left
+/// out and the other group's batch still in, which `wire` puts back whole
+/// from the rows. Red with the other messages' batches left out too, and
+/// with `input-recorder.3` off.
 #[test]
 fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     // Two batches, one a group, as two leader threads made them.
@@ -2289,7 +2288,7 @@ fn crowd(n: u64) -> T {
     t
 }
 
-/// spec/SHARED.md's S9: a thread of 100 groups gives at most 32 of them
+/// spec/SHELL.md 2.15: a thread of 100 groups gives at most 32 of them
 /// their Raft tick in one of the shell's ticks, each one every 50 ms, and
 /// a thread of 32 gives all of them in the same one; the places a close
 /// leaves are taken by the next opens.
@@ -2354,7 +2353,7 @@ fn a_thread_of_many_groups_keeps_its_turns_level() {
     assert_eq!(steps, [41, 41, 41, 41, 40, 40, 40, 40, 40, 41]);
 }
 
-/// spec/SHARED.md's S10: a tick that comes late gives each copy the Raft
+/// spec/SHELL.md 2.15: a tick that comes late gives each copy the Raft
 /// ticks its turn came round for, at most ten, and the next ones fall on
 /// time.
 #[test]
@@ -2376,7 +2375,7 @@ fn a_late_tick_gives_each_copy_its_own_count() {
     assert_eq!(after, [32, 32, 4, 0, 0, 0, 0, 0, 0, 32]);
 }
 
-/// A step's cost beside quiet groups (spec/SHARED.md 4): one busy group
+/// A step's cost beside quiet groups (spec/SHELL.md 2.15): one busy group
 /// and `QUIET` others on one thread, each quiet one with `SUBS` live
 /// subscriptions of a client; 200 writes to the busy one and then 200
 /// ticks. It is not run in the suite: the page's reading counts the
@@ -2384,7 +2383,7 @@ fn a_late_tick_gives_each_copy_its_own_count() {
 /// callgrind, for a few values of `QUIET`. That no group is missed is
 /// checked at every step with the feature `tally` (`Node::none_missed`).
 #[test]
-#[ignore = "a reading, by callgrind (spec/SHARED.md 4)"]
+#[ignore = "a reading, by callgrind (spec/SHELL.md 2.15)"]
 fn a_step_s_cost_beside_quiet_groups() {
     let set = |name: &str| -> u64 { std::env::var(name).ok().and_then(|q| q.parse().ok()).unwrap_or(0) };
     let (quiet, subs) = (set("QUIET"), set("SUBS"));
@@ -2432,7 +2431,7 @@ fn cost_of_ticks(t: &mut T) {
     }
 }
 
-// The hub's `Line` (as built at HT3, pick 5).
+// The hub's `Line`.
 
 /// A server of three threads with its hub: the front made at once, a
 /// thread a group at the open, every hand-off carried after each call.
@@ -2713,8 +2712,8 @@ fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
 /// Call 6's form 5 through the hub: a name's marks on both groups, group
 /// 0's first, whole or not at all in every room. Red on a hub that takes a
 /// thread's 0 for no marks: in a room the other thread's marks fit, those
-/// come back as if they were every one (spec/SHELL.md 2.15, as built at
-/// HT3, after its review, 6).
+/// come back as if they were every one (spec/SHELL.md 2.15, after its
+/// review, 6).
 #[test]
 fn the_hub_s_marks_are_every_one_or_none() {
     const H: u64 = 0x2a;
@@ -2900,7 +2899,7 @@ fn the_hub_s_other_calls_reach_their_threads() {
     door.w.ts.iter().for_each(T::done);
 }
 
-/// The hub's line where groups share threads (spec/SHARED.md): three
+/// The hub's line where groups share threads (spec/SHELL.md 2.15): three
 /// resources on two threads, seated by the placer. Each opens once with
 /// both groups' rows; each read, and health, finds every group on its
 /// thread; a take has each resource's notices side by side; and a close
@@ -3011,7 +3010,7 @@ fn the_hub_s_line_over_threads_that_share_groups() {
     assert_eq!(line.router.threads(4), Some(seats[1]));
     assert_eq!(door.w.ts.len(), 3);
     // A close frees its groups' places: with `a` alone open, a new name's
-    // group 0 goes to the thread with no group 0 (spec/SHARED.md pick 3).
+    // group 0 goes to the thread with no group 0 (spec/SHELL.md 2.15).
     for number in [3, 4] {
         line.call(8, &[2, number], &mut [], &mut door);
     }

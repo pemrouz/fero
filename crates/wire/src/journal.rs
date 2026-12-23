@@ -1,7 +1,6 @@
 //! A journal segment and its rows (SHAPES 6.3, 6.6, 11.5): what a server's
 //! journal holds on disk, and, in slice 1a, the stand-in journal the world
-//! keeps for the recorder's pointers (`spec/RECORDER.md` 2.3, as built at
-//! R4).
+//! keeps for the recorder's pointers (`spec/RECORDER.md` 2.3).
 //!
 //! **A segment.** SHAPES 6.2's header, file kind 2, then the first row's
 //! chain number (`u64`), the "from the reserve" byte (0 or 1), then rows.

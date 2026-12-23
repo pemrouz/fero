@@ -1,5 +1,5 @@
 //! `io`'s wall: the rules the crate keeps, checked by reading its source
-//! (spec/SHELL.md 5.4, gate 3; 1.1, "As built at H1").
+//! (spec/SHELL.md 5.4, gate 3; 1.1).
 //!
 //! - no `unsafe`: the root says `#![forbid(unsafe_code)]`, and no file
 //!   names `unsafe` (the outside crates' own `unsafe` is theirs, on the
@@ -9,7 +9,7 @@
 //!   meets a reading the shell did not hand Node as a number;
 //!   the one path under `random/` another file may name is the boot id's
 //!   (`BOOT_ID`), an id fixed for the machine's boot, which the lock
-//!   record holds (SHELL 2.4, "As built at H2");
+//!   record holds (SHELL 2.4);
 //! - no thread waits inside a channel's own receive (SHELL 2.1): no file
 //!   names `recv`, `recv_timeout` or `recv_deadline`; a thread parks, or
 //!   waits in its readiness loop, and takes with `try_recv`;
@@ -18,8 +18,8 @@
 //!   blocking send and no channel type (`KTHREAD_WORDS`), so they reach
 //!   their queues only through the `Port` type and the kernel thread waits
 //!   in its one park alone;
-//! - no queue has capacity 0 (SHELL 2.2, "As built at H6"): no
-//!   `sync_channel(0)`, std's zero kind, which takes a lock on every call;
+//! - no queue has capacity 0 (SHELL 2.2): no `sync_channel(0)`, std's zero
+//!   kind, which takes a lock on every call;
 //! - nothing hides code from these scans: no `#[path]` and no `include!`,
 //!   `include_bytes!` or `include_str!`;
 //! - off Linux the crate is its start check alone: every module of the root
@@ -224,9 +224,8 @@ fn banned(files: &[(String, String)], words: &[&str], applies: impl Fn(&str) -> 
 }
 
 /// Whether `code` makes a channel of capacity 0, std's zero kind, which
-/// takes a lock on every call (SHELL 2.2, "As built at H6"): a
-/// `sync_channel` whose capacity is a literal 0, a turbofish or a suffix
-/// allowed.
+/// takes a lock on every call (SHELL 2.2): a `sync_channel` whose capacity
+/// is a literal 0, a turbofish or a suffix allowed.
 fn zero_queue(code: &str) -> bool {
     let word = "sync_channel";
     let b = code.as_bytes();

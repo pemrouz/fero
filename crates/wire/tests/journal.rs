@@ -1,5 +1,5 @@
 //! A journal segment and its rows (SHAPES 6.3 to 6.6, 11.5; `spec/RECORDER.md`
-//! 5.1, as built at R4).
+//! 5.1).
 //!
 //! **Golden files**, in `golden/` as `journal-*.txt` and `bad-journal-*.txt`,
 //! in `tests/golden.rs`'s form: the first line is `= ` and the case's meaning

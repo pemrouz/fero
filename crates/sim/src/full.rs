@@ -1,8 +1,8 @@
-//! The full-stack world (server/DESIGN.md 2.1, as built at S4a): each
-//! server runs the kernel's Node, with its groups and `flow`, and since
-//! slice 1b's H4c its own Raft copies (`Consensus::Inside`) over the
-//! world's disk ([`crate::full_disk`]); the network carries Node's frames
-//! between servers and to clients; a life's start, each server's turn and the
+//! The full-stack world (server/DESIGN.md 2.1): each server runs the
+//! kernel's Node, with its groups and `flow`, and since slice 1b's H4c its
+//! own Raft copies (`Consensus::Inside`) over the world's disk
+//! ([`crate::full_disk`]); the network carries Node's frames between
+//! servers and to clients; a life's start, each server's turn and the
 //! clients run outside ([`crate::exec::Outside`]), in JavaScript under
 //! WASM, or in the Rust driver of [`crate::full_client`] natively.
 //!
@@ -24,12 +24,13 @@
 //! delivered, and when its server is cut; each end still open is told. A
 //! message the chaos loses ends a client link at once; on a member link it
 //! goes again at its sender's next tick, as TCP sends a lost segment again,
-//! and the link stays up (spec/SHELL.md 5.1, "Finishing H4c"). When a server crashes, its client
-//! links end at once, but a peer hears of a member link's end only after
-//! `HALF_OPEN_TICKS`, as a keepalive would, unless a frame of its reaches
-//! the server restarted first, which ends it as a reset does. Member links:
-//! the lower server of a pair dials the higher at its tick, when both are
-//! up, neither is cut and its own end of the pair's link is not open.
+//! and the link stays up (spec/SHELL.md 5.1). When a server crashes, its
+//! client links end at once, but a peer hears of a member link's end only
+//! after `HALF_OPEN_TICKS`, as a keepalive would, unless a frame of its
+//! reaches the server restarted first, which ends it as a reset does.
+//! Member links: the lower server of a pair dials the higher at its tick,
+//! when both are up, neither is cut and its own end of the pair's link is
+//! not open.
 //!
 //! **Node's inputs** go through one queue a server, so a step's effects
 //! (the disk's marks and answers above all) are inputs of their own after
@@ -85,7 +86,7 @@ pub const MAX_SERVERS: u32 = 3;
 pub const TRAP_ROW: u32 = 4;
 
 /// The kernel threads a server may have in the trap table, and in a seed
-/// (spec/SHELL.md 2.15, as built at HT3, pick 10).
+/// (spec/SHELL.md 2.15).
 pub const TRAP_THREADS: u32 = 16;
 
 /// The first word of the trap row of `thread` of `server`.
@@ -107,22 +108,22 @@ const T_CALL: u8 = 0x63;
 const T_CLIENT_IN: u8 = 0x64;
 /// A client's dial, send or close: client, kind, link, digest.
 const T_CLIENT_OUT: u8 = 0x65;
-/// Under `Inside`, the world's disk (spec/SHELL.md 5.1, as built at H4c):
-/// a flush starts (server, the last chain number it covers, its ticks), a
-/// flush lands (server, that chain number), a restore is answered (server,
-/// its last chain number, its pieces), a read-back is answered (server,
-/// group, its first index, its entries).
+/// Under `Inside`, the world's disk (spec/SHELL.md 5.1): a flush starts
+/// (server, the last chain number it covers, its ticks), a flush lands
+/// (server, that chain number), a restore is answered (server, its last
+/// chain number, its pieces), a read-back is answered (server, group, its
+/// first index, its entries).
 const T_FLUSH: u8 = 0x68;
 const T_LANDED: u8 = 0x69;
 const T_RESTORE: u8 = 0x6a;
 const T_BACK: u8 = 0x6b;
 
 /// How long a Node's fresh point waits, in milliseconds: two election
-/// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13, as built at S5c).
+/// timeouts of 10 ticks of 1 ms (server/DESIGN.md 2.13).
 pub const FRESH_MS: u64 = 20;
 
 /// How long a lease in `#sessions` lasts past its writer time: the span the
-/// world's clients take (server/DESIGN.md 2.12, S5b's pick 4).
+/// world's clients take (server/DESIGN.md 2.12).
 pub const SESSION_MS: u64 = 1_500;
 
 /// How long a new leader of a `#sessions` group waits before its first
@@ -163,11 +164,11 @@ pub struct FullConfig {
     /// `flow`'s ring cap, in bytes, unless a dial sets another.
     pub ring_cap: u64,
     /// `flow`'s part cap, link queue cap and frame budget, in bytes (the
-    /// client's page 2.21, C9c's pick 9): its own but on `churn`.
+    /// client's page 5.5): its own but on `churn`.
     pub part_cap: u64,
     pub queue_cap: u64,
     /// The link queue cap of each kernel thread, when a server has several
-    /// (spec/SHELL.md 2.15, as built at HT3, after its review, 8).
+    /// (spec/SHELL.md 2.15, after its review, 8).
     pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
@@ -240,14 +241,14 @@ impl FullConfig {
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
-    /// (the deriver's page 6.4, R4b's pick 2). `base` keeps its lines, and
-    /// its planted copies (RP7, RP8) theirs.
+    /// (the deriver's page 5.1). `base` keeps its lines, and its planted
+    /// copies (RP7, RP8) theirs.
     pub const DERIVE: FullConfig = FullConfig { name: "derive", ..FullConfig::BASE };
 
     /// `crash`: `derive` with crashes three times as likely, so the
     /// deriver's server dies and comes back in nearly every seed (the
-    /// deriver's page, 5.1 and 6.4, R4b's pick 8). Its servers' lives run
-    /// the deriver only outside Rust.
+    /// deriver's page, 5.1 and 6.4). Its servers' lives run the deriver
+    /// only outside Rust.
     pub const CRASH: FullConfig =
         FullConfig { name: "crash", chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos }, ..FullConfig::BASE };
 
@@ -258,7 +259,7 @@ impl FullConfig {
     /// `behind`, `cut` and `cut-one`: `derive` with `flow`'s ring at 8 KB,
     /// where the deriver pauses past the ring outside Rust; in the two cut
     /// rows the runner has the world cut the source's log (the deriver's
-    /// page 5.1, R4c's picks 2 to 4).
+    /// page 5.1).
     pub const BEHIND: FullConfig = FullConfig { name: "behind", ring_cap: 8 << 10, ..FullConfig::BASE };
     /// See [`FullConfig::BEHIND`].
     pub const CUT: FullConfig = FullConfig { name: "cut", ring_cap: 8 << 10, ..FullConfig::BASE };
@@ -273,24 +274,22 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `methods` (server/DESIGN.md 2.9, as built at S7): `base`'s world
-    /// with no scripted frames, where the TypeScript clients call the
-    /// methods of `totals`. The Rust driver's clients make no call, so it
-    /// runs here as `base` would with no scripted frames.
+    /// `methods` (server/DESIGN.md 2.9): `base`'s world with no scripted
+    /// frames, where the TypeScript clients call the methods of `totals`.
+    /// The Rust driver's clients make no call, so it runs here as `base`
+    /// would with no scripted frames.
     pub const METHODS: FullConfig = FullConfig { name: "methods", scripted: false, ..FullConfig::BASE };
 
-    /// `churn` (the client's page 2.18; 2.21, C9c's pick 9 as amended):
-    /// `base`'s world with `flow`'s part cap at 24 bytes, above the world's
-    /// largest row and below two, so a picture of two rows or more comes in
-    /// parts and no row is cut, and its frame budget at 4 KiB, so each
-    /// whole picture, its place 8 KB, goes in a frame of its own; and a
-    /// 1 KB ring, about two batches, so a client away for longer takes a
-    /// picture again on its resume. Its queue cap is 12 KiB, above one
-    /// whole group's picture and below two, so a whole's second picture
-    /// waits for the first to be taken (the page's 2.10, "A picture across
-    /// steps", pick 9; before, a cap below two pictures held a whole for
-    /// ever, 7.2 item 22). Its TypeScript clients churn; the Rust driver's
-    /// clients run here as on `base`.
+    /// `churn` (the client's page 5.5; 2.21): `base`'s world with `flow`'s
+    /// part cap at 24 bytes, above the world's largest row and below two,
+    /// so a picture of two rows or more comes in parts and no row is cut,
+    /// and its frame budget at 4 KiB, so each whole picture, its place 8
+    /// KB, goes in a frame of its own; and a 1 KB ring, about two batches,
+    /// so a client away for longer takes a picture again on its resume. Its
+    /// queue cap is 12 KiB, above one whole group's picture and below two,
+    /// so a whole's second picture waits for the first to be taken (the
+    /// page's 2.10, "A picture across steps"). Its TypeScript clients
+    /// churn; the Rust driver's clients run here as on `base`.
     pub const CHURN: FullConfig = FullConfig {
         name: "churn",
         ring_cap: 1 << 10,
@@ -301,8 +300,8 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `still` (the recorder page 5.4, as built at R6): `base`'s three servers, one client, `orders`
-    /// alone and no chaos at all, for the recorder's counted pins.
+    /// `still` (the recorder page 5.4): `base`'s three servers, one client,
+    /// `orders` alone and no chaos at all, for the recorder's counted pins.
     pub const STILL: FullConfig = FullConfig {
         name: "still",
         clients: 1,
@@ -321,10 +320,9 @@ impl FullConfig {
         ..FullConfig::BASE
     };
 
-    /// `disk` (spec/SHELL.md 5.1, as built at H4c): `base`'s world, each
-    /// flush taking one of E-01's one-writer times, drawn, and crashes
-    /// three times as likely, as `crash`, so a crash often finds rows
-    /// written and not yet flushed.
+    /// `disk` (spec/SHELL.md 5.1): `base`'s world, each flush taking one of
+    /// E-01's one-writer times, drawn, and crashes three times as likely,
+    /// as `crash`, so a crash often finds rows written and not yet flushed.
     pub const DISK: FullConfig = FullConfig {
         name: "disk",
         chaos: Chaos { crash_per_1000: 60, ..FullConfig::BASE.chaos },
@@ -493,8 +491,8 @@ pub(crate) enum In {
 impl In {
     /// Whether it waits on a thread's returns, which a thread reads before
     /// its links' inboxes: the journal's and the reader's answers, and every
-    /// hand-off but form 9, which goes behind its link's frames (spec/SHELL.md
-    /// 2.15 item 3).
+    /// hand-off but form 9, which goes behind its link's frames
+    /// (spec/SHELL.md 2.15).
     pub(crate) fn returned(&self) -> bool {
         match self {
             In::Hand(body) => !matches!(threads::hand(body), wire::tape::Hand::Dropped { .. }),
@@ -504,9 +502,9 @@ impl In {
     }
 }
 
-/// One kernel thread of a server's life (spec/SHELL.md 2.15, as built at
-/// HT3, pick 1): its Node and what waits for it. Its number is its place in
-/// its server's list. Under `one` a server has thread 0 alone.
+/// One kernel thread of a server's life (spec/SHELL.md 2.15): its Node and
+/// what waits for it. Its number is its place in its server's list. Under
+/// `one` a server has thread 0 alone.
 #[derive(Debug)]
 pub(crate) struct Thr {
     pub(crate) node: Node,
@@ -533,7 +531,7 @@ struct Track {
     /// The groups it held in the life, in the order they opened.
     groups: Vec<Group>,
     /// The number of its first own row: the life's first chain number under
-    /// `one`, 1 under `group` (as built at HT2, pick 1).
+    /// `one`, 1 under `group`.
     first: u64,
     /// The chain number of each of its own rows, in order.
     chains: Vec<u64>,
@@ -579,14 +577,14 @@ pub(crate) struct Srv {
     upped: BTreeSet<u32>,
     pub(crate) woke: bool,
     /// The tick the main thread asked to step at, outside Rust: a
-    /// deriver's pause ends then (the deriver's page 6.4, R4b's pick 5).
+    /// deriver's pause ends then (the deriver's page 5.1).
     due: Option<u32>,
     /// Whether Node woke the main thread for the last turn phase 8 gave.
     turn_woke: bool,
     cut_until: u32,
     peers_until: u32,
     /// The draws made from this server's own stream this seed: which thread
-    /// steps next, and each hand-off's delay (pick 3).
+    /// steps next, and each hand-off's delay.
     pub(crate) draws: u64,
     /// What a server of several threads keeps beside them.
     pub(crate) hub: Hub,
@@ -634,7 +632,7 @@ pub struct Counters {
     /// pick 8).
     pub pasts: u64,
     /// Fresh points asked, and ended reached and not (server/DESIGN.md
-    /// 2.13, as built at S5c, pick 5).
+    /// 2.13).
     pub fresh_asked: u64,
     pub fresh_reached: u64,
     pub fresh_not: u64,
@@ -643,21 +641,20 @@ pub struct Counters {
     /// module's count 10.
     pub fresh_stale: u64,
     /// The most bytes any link's queue held in `flow`, over the lives
-    /// that ended (CL5; the client's page 2.21, C9c's pick 9).
+    /// that ended (CL5; the client's page 5.5).
     pub flow_peak: u64,
     /// The pictures that waited for their link's room at least once in
     /// `flow`, over the lives that ended (the client's page 2.10, "A
-    /// picture across steps", pick 9).
+    /// picture across steps").
     pub flow_waited: u64,
-    /// Under `Inside`, the disk's work (spec/SHELL.md 5.1, as built at
-    /// H4c): flushes started, rows a crash lost, restores and read-backs
-    /// answered.
+    /// Under `Inside`, the disk's work (spec/SHELL.md 5.1): flushes
+    /// started, rows a crash lost, restores and read-backs answered.
     pub flushes: u64,
     pub rows_lost: u64,
     pub restores: u64,
     pub backs: u64,
     /// Under `group`, the hand-offs of each form of kind 23 a Node stepped,
-    /// by the form's number (spec/SHELL.md 2.15, as built at HT3, pick 13).
+    /// by the form's number (spec/SHELL.md 2.15).
     pub hands: [u64; 13],
 }
 
@@ -693,7 +690,7 @@ pub struct FullWorld {
     /// Under `Inside`, each server's disk: its flushes and its log views.
     pub(crate) store: Vec<Store>,
     /// `durable`'s plant: the disk posts the durable mark as it writes the
-    /// rows, before the flush lands (spec/SHELL.md 5.1, as built at H4c).
+    /// rows, before the flush lands (spec/SHELL.md 5.1).
     early_mark: bool,
     /// Under `Inside`, a test's memory cap for Node's Raft, in place of the
     /// shell's: a small one makes the leaders ask read-backs.
@@ -724,7 +721,7 @@ pub struct FullWorld {
     /// once; its address never moves.
     trap: Vec<u64>,
     /// `every` for each tape begun from here; `None` records nothing
-    /// (`Tape::off`; spec/RECORDER.md 5.1, as built at R4).
+    /// (`Tape::off`; spec/RECORDER.md 5.1).
     every: Option<u32>,
     /// Each local reader in log mode (call 3), by its server and sub, for
     /// the `flow` monitor.
@@ -738,15 +735,14 @@ pub struct FullWorld {
     /// cleared, so a call's room costs nothing until it is filled.
     room: Vec<u8>,
     /// The fault seed's dial: one batch gone bad on a server's disk
-    /// (spec/RECORDER.md 2.7, as built at R5).
+    /// (spec/RECORDER.md 2.7).
     rot: Rot,
     /// The `fresh` monitor's record of each fresh point not yet ended, by
     /// its server and number: its resource's number, and a group the
-    /// highest commit index on any server's disk at the call (S5c, pick 5).
+    /// highest commit index on any server's disk at the call (S5c).
     fresh: BTreeMap<(u32, u64), (u64, [u64; 2])>,
     /// The member links' messages the chaos lost, each to go again at its
-    /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1,
-    /// "Finishing H4c").
+    /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1).
     again: Vec<(u32, u32, Msg)>,
 }
 
@@ -815,7 +811,7 @@ impl FullWorld {
 
     /// The pictures that waited for their link's room at least once this
     /// seed, over every life of every server, the lives still up among
-    /// them (the client's page 2.10, "A picture across steps", pick 9).
+    /// them (the client's page 2.10, "A picture across steps").
     #[must_use]
     pub fn flow_waited(&self) -> u64 {
         let up = self.servers.iter().flat_map(|s| &s.threads).map(|t| t.node.flow().counts().waited);
@@ -830,7 +826,7 @@ impl FullWorld {
 
     /// The heal's calm ticks, for the seeds to come: the TypeScript clients'
     /// resend span, 1 to 2 s, needs more than the Rust driver's 300
-    /// (server/DESIGN.md 2.1, as built at S4b, "The heal's length").
+    /// (server/DESIGN.md 2.1, "The heal's length").
     pub fn set_heal_ticks(&mut self, n: u32) {
         self.cfg.heal_ticks = n;
     }
@@ -860,7 +856,7 @@ impl FullWorld {
     }
 
     /// The server whose disk has one batch go bad in each seed to come, or
-    /// none: the fault seed's dial (spec/RECORDER.md 2.7, as built at R5).
+    /// none: the fault seed's dial (spec/RECORDER.md 2.7).
     pub fn set_rot(&mut self, server: Option<u32>) {
         self.rot.set(server);
     }
@@ -890,7 +886,7 @@ impl FullWorld {
 
     /// How a server lays its groups on kernel threads, in the seeds to come,
     /// with the configuration's queue cap for it
-    /// (spec/SHELL.md 2.15, as built at HT3, pick 1).
+    /// (spec/SHELL.md 2.15).
     pub fn set_threads(&mut self, setting: Setting) {
         self.next_setting = setting;
         self.dials.queue_cap = self.cfg.dials(setting).queue_cap;
@@ -925,7 +921,7 @@ impl FullWorld {
     }
 
     /// How many answers a client link or a kind 9 item carried with each
-    /// refusal code this seed (spec/SHELL.md 2.15, HT3's pick 13).
+    /// refusal code this seed (spec/SHELL.md 2.15).
     #[must_use]
     pub const fn refused(&self) -> &BTreeMap<u8, u64> {
         &self.monitor.refused
@@ -938,10 +934,10 @@ impl FullWorld {
     }
 
     /// `every` for each tape begun from here, `None` for a tape that
-    /// records nothing (spec/RECORDER.md 5.1, as built at R4). The
-    /// executive's trace moves with it only for `None`: it folds the
-    /// running digest, which folds every step whatever `every` is. The seed
-    /// line moves with it too, since R5: it folds the tapes (2.7).
+    /// records nothing (spec/RECORDER.md 5.1). The executive's trace moves
+    /// with it only for `None`: it folds the running digest, which folds
+    /// every step whatever `every` is. The seed line moves with it too,
+    /// since R5: it folds the tapes (2.7).
     pub fn set_every(&mut self, every: Option<u32>) {
         assert!(every != Some(0), "full: every is 1 or more, or None for no tape");
         self.every = every;
@@ -971,8 +967,7 @@ impl FullWorld {
 
     /// The tick a server's main thread asks to step at, outside Rust, or
     /// none: phase 8 gives it a turn at the first tick at or past it, then
-    /// forgets it, as a life's start does (the deriver's page 6.4, R4b's
-    /// pick 5).
+    /// forgets it, as a life's start does (the deriver's page 5.1).
     pub fn set_due(&mut self, server: u32, due: Option<u32>) {
         self.servers[ix(server)].due = due;
     }
@@ -1025,8 +1020,7 @@ impl FullWorld {
         s.life += 1;
         (s.life_seed, _) = life_seed_of(self.seed, server, s.life);
         // Under `Inside` a life starts one past the last row a flush
-        // covered: a crash lost the rest (spec/SHELL.md 5.1, as built at
-        // H4c).
+        // covered: a crash lost the rest (spec/SHELL.md 5.1).
         let first = self.store[ix(server)].durable() + 1;
         s.first = first;
         s.lives.push(Vec::new());
@@ -1068,7 +1062,7 @@ impl FullWorld {
             threads: self.setting.of(thread),
         });
         // What each step did in its order, for `after-lapse` (spec/SHELL.md
-        // 5.1, "Finishing H4c").
+        // 5.1).
         node.keep_done();
         s.threads.push(Thr {
             node,
@@ -1179,16 +1173,15 @@ impl FullWorld {
     }
 
     /// The `journal` monitor on a member frame's event, after its step and
-    /// its rows are written (R12; spec/SHELL.md 5.1, "As built at H4c"): in
-    /// its pointer form, the rows its list names are entry rows of the
-    /// server's journal, each of the group, index and term of the type 1
-    /// entry it stands for, and the frame put back from them is the frame
-    /// Node took. Each row it names was handed to Node by an input, so the
-    /// fault seed's rot never takes it (5.1, "The fault seed under
-    /// `Inside`", as narrowed at step 2's check). The rows are the
-    /// thread's own, and of a frame taken in part it names only the rows of
-    /// the messages on its list (spec/SHELL.md 2.15, as built at HT2, pick
-    /// 7).
+    /// its rows are written (R12; spec/SHELL.md 5.1): in its pointer form,
+    /// the rows its list names are entry rows of the server's journal, each
+    /// of the group, index and term of the type 1 entry it stands for, and
+    /// the frame put back from them is the frame Node took. Each row it
+    /// names was handed to Node by an input, so the fault seed's rot never
+    /// takes it (5.1, "The fault seed under `Inside`", as narrowed at step
+    /// 2's check). The rows are the thread's own, and of a frame taken in
+    /// part it names only the rows of the messages on its list
+    /// (spec/SHELL.md 2.15).
     fn pointed(&mut self, server: u32, thread: u32, at: u64, frame: &[u8]) {
         let track = &self.servers[ix(server)].lives.last().expect("a server up has a life")[ix(thread)];
         let mut r = wire::num::Reader::new(&track.tape.buf[ix64(at)..]);
@@ -1313,10 +1306,10 @@ impl FullWorld {
         self.counters.gains = self.monitor.leads_seen();
     }
 
-    /// `durable` (spec/SHELL.md 5.1, as built at H4c), under `Inside`: an
-    /// entry a copy applied, of group `key` at `index` in `term`, is in the
-    /// flushed log of a majority of the servers. Checked at each apply,
-    /// after each crash, and at the seed's end.
+    /// `durable` (spec/SHELL.md 5.1), under `Inside`: an entry a copy
+    /// applied, of group `key` at `index` in `term`, is in the flushed log
+    /// of a majority of the servers. Checked at each apply, after each
+    /// crash, and at the seed's end.
     ///
     /// # Panics
     /// `monitor: durable: ...` when it is not.
@@ -1351,18 +1344,18 @@ impl FullWorld {
 
     // ---- the world's disk, under `Inside` ----
 
-    /// What a step handed the disk (spec/SHELL.md 5.1, as built at H4c):
-    /// its rows written into the life's segment, a flush asked, its
-    /// read-backs answered from the rows written, and its restores waiting
-    /// for the mark; each answer into its thread's queue after the step.
+    /// What a step handed the disk (spec/SHELL.md 5.1): its rows written
+    /// into the life's segment, a flush asked, its read-backs answered from
+    /// the rows written, and its restores waiting for the mark; each answer
+    /// into its thread's queue after the step.
     fn disk_out(&mut self, server: u32, thread: u32, o: &mut NodeOut, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         let first = self.servers[k].first;
         let track = &mut self.servers[k].lives.last_mut().expect("a server up has a life")[ix(thread)];
         for row in &mut o.rows {
             // The journal gives the chain number; the thread's own rows
-            // count from its first (spec/SHELL.md 2.15, as built at HT2,
-            // picks 1 and 9; under `one` the two are the same).
+            // count from its first (spec/SHELL.md 2.15; under `one` the two
+            // are the same).
             let own = track.first + len64(&track.chains);
             assert!(
                 row.chain == own,
@@ -1382,7 +1375,7 @@ impl FullWorld {
             // or the last row the lives before left, for own row 0. A
             // thread that holds other resources' groups names how many
             // rows the group itself wrote, and the mark must reach the last
-            // row the thread wrote (spec/SHARED.md pick 9).
+            // row the thread wrote (spec/SHELL.md 2.15).
             let upto = if let Setting::Shared(_) = self.setting {
                 let of = Group { resource: r.resource, group: r.group.unwrap_or(u16::MAX) };
                 let its = |c: &&u64| self.journals[k].node_row(**c).is_some_and(|row| row.group == of);
@@ -1472,7 +1465,7 @@ impl FullWorld {
     /// answers them: every row from chain 1 to the restore's last, in kind
     /// 6's pieces, into its thread's queue. One that names its group (under
     /// `group`) is given that group's rows alone, in pieces that tile the
-    /// chain numbers (as built at HT2, pick 5).
+    /// chain numbers.
     fn serve_restores(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         let k = ix(server);
         for (thread, upto, r) in self.store[k].ready() {
@@ -1534,7 +1527,7 @@ impl FullWorld {
 
     /// Steps the server's Nodes through their queues and their log feeds
     /// until all are empty: while several threads have work, one of them is
-    /// drawn and steps once (spec/SHELL.md 2.15, as built at HT3, pick 3).
+    /// drawn and steps once (spec/SHELL.md 2.15).
     fn pump(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         while let Some(thread) = self.next_thread(server, &[]) {
             self.step_next(server, thread, out);
@@ -1545,7 +1538,7 @@ impl FullWorld {
     /// The pump after something came to a server or its line was called:
     /// with several threads, in half the draws they are left behind, what
     /// waits for them to be read later, by the server's next tick at the
-    /// latest (spec/SHELL.md 2.15, as built at HT3, after its review, 3).
+    /// latest (spec/SHELL.md 2.15, after its review, 3).
     fn pump_or_not(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.pump(server, out);
@@ -1737,7 +1730,7 @@ impl FullWorld {
 
     /// Sends again each message the chaos lost on a member link from
     /// `server`, in the order lost, with its delay and loss drawn again; one
-    /// whose link has ended is dropped (spec/SHELL.md 5.1, "Finishing H4c").
+    /// whose link has ended is dropped (spec/SHELL.md 5.1).
     fn send_again(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         if !self.again.iter().any(|(from, _, _)| *from == server) {
             return;
@@ -2071,8 +2064,8 @@ impl FullWorld {
     /// The `fresh` monitor at a call 9 of `server` on resource `number`:
     /// the resource's number, and for each of its groups the highest commit
     /// index on any server's disk, which a reached point's copy must have
-    /// applied (server/DESIGN.md 2.13, as built at S5c, pick 5). A resource
-    /// not open is Node's to refuse: it gives no groups.
+    /// applied (server/DESIGN.md 2.13). A resource not open is Node's to
+    /// refuse: it gives no groups.
     fn commits(&self, server: u32, number: u64) -> (u64, [u64; 2]) {
         let mut want = [0; 2];
         let Some(&id) = self.servers[ix(server)].numbers.get(&number) else { return (number, want) };
@@ -2294,8 +2287,7 @@ impl FullWorld {
     }
 
     /// The `world` monitor on a take's kind 2 item: a call comes up only
-    /// once its resource's kind 10 has (row 10 of spec/SHELL.md 2.15 item
-    /// 7).
+    /// once its resource's kind 10 has (row 10 of spec/SHELL.md 2.15).
     fn called(&mut self, server: u32, item: &[u8]) {
         let mut b = wire::num::Reader::new(item);
         let link = b.u32().expect("monitor: world: a kind 2 item names its link");
@@ -2441,10 +2433,11 @@ impl FullWorld {
     /// without that the heal could end before the turn that takes the
     /// life's kind 10 items (server/DESIGN.md 2.1, "No turn owed at the
     /// end"). Each group also has a copy that leads and has applied every
-    /// entry its log holds (spec/SHELL.md 5.1, as built at H4c): a copy that restarts knows only the commit its hard state
-    /// flushed, and an entry committed past it applies once a leader
-    /// commits one of its own term after it, so without that a lone copy
-    /// could end the seed below a write told `done`.
+    /// entry its log holds (spec/SHELL.md 5.1): a copy that restarts knows
+    /// only the commit its hard state flushed, and an entry committed past
+    /// it applies once a leader commits one of its own term after it, so
+    /// without that a lone copy could end the seed below a write told
+    /// `done`.
     #[must_use]
     pub fn unsettled(&self) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
@@ -2625,10 +2618,10 @@ impl FullWorld {
 
     /// The committed log of group `group` of resource `name`, as server 0's
     /// copy applied it, for the client's monitors at a seed's end (client
-    /// DESIGN 2.16 pick 3): the bytes of each entry that holds a batch,
-    /// from index 1 to the copy's applied index, one after another into
-    /// `out`, which is cleared first. Each batch starts with its own length
-    /// (SHAPES 5.3 field 1). It reads the world and changes nothing.
+    /// DESIGN 5.1): the bytes of each entry that holds a batch, from index
+    /// 1 to the copy's applied index, one after another into `out`, which
+    /// is cleared first. Each batch starts with its own length (SHAPES 5.3
+    /// field 1). It reads the world and changes nothing.
     ///
     /// # Errors
     /// What is missing, in words: server 0 down, the resource not open
@@ -2807,8 +2800,7 @@ pub fn member_id(server: u32) -> [u8; 16] {
 
 /// A server life's seed, from the run's seed, the server and the life, and
 /// the 16 bytes Node takes from it (`NodeOpts::seed`). The world's life
-/// start and a replay both make Node with it (spec/RECORDER.md 2.7, as
-/// built at R5).
+/// start and a replay both make Node with it (spec/RECORDER.md 2.7).
 #[must_use]
 pub fn life_seed_of(seed: u64, server: u32, life: u32) -> (u64, [u8; 16]) {
     let life_seed = mix(mix(seed ^ (u64::from(server) << 40)) ^ u64::from(life));
@@ -2843,10 +2835,9 @@ pub(crate) fn room_for(len: u64) -> u64 {
 /// tick of 1 ms, the world's tick, the shell's other first values, its
 /// first chain number one past the last row a flush covered, and its
 /// copies restored at their open when the journal holds rows
-/// (spec/SHELL.md 5.1, as built at H4c). Under `group` a thread's own rows
-/// count from 1 each life, `first_chain` telling only whether the journal
-/// held rows (spec/SHELL.md 2.15, as built at HT2, pick 1). A replay makes
-/// each life's so.
+/// (spec/SHELL.md 5.1). Under `group` a thread's own rows count from 1 each
+/// life, `first_chain` telling only whether the journal held rows
+/// (spec/SHELL.md 2.15). A replay makes each life's so.
 #[must_use]
 pub fn inside_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };
@@ -3006,16 +2997,15 @@ impl World for FullWorld {
         self.send_again(server, out);
         // A flush whose time has come lands before the `Tick`, and before
         // the `Sent`s, so the frames its answers send are counted
-        // (spec/SHELL.md 5.1, as built at H4c).
-        // With several threads it is told now in half the draws, else at the
-        // next tick or in a take before it.
+        // (spec/SHELL.md 5.1). With several threads it is told now in half
+        // the draws, else at the next tick or in a take before it.
         self.land_hands(server, out);
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.land(server, out);
         }
         self.pump(server, out);
         // Each thread its `Sent`s and its `Tick`, the threads in an order
-        // drawn (spec/SHELL.md 2.15, as built at HT3, pick 3).
+        // drawn (spec/SHELL.md 2.15).
         for thread in self.drawn_order(server) {
             self.monitor.sents(server, thread);
             let t = &mut self.servers[ix(server)].threads[ix(thread)];
@@ -3145,7 +3135,7 @@ impl World for FullWorld {
 
     /// On a member link a lost message goes again at its sender's next
     /// tick, and the link stays up; anything else lost is dropped as one
-    /// the network could not deliver (spec/SHELL.md 5.1, "Finishing H4c").
+    /// the network could not deliver (spec/SHELL.md 5.1).
     fn lost(&mut self, from: u32, to: u32, msg: Msg) {
         let (Msg::Dial { link } | Msg::Frame { link, .. } | Msg::Fin { link, .. }) = &msg;
         if self.links.get(link).is_some_and(|l| l.member) {

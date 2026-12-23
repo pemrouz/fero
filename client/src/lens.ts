@@ -11,9 +11,9 @@
 // the handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is
 // a method call (2.6), its first argument the method's and its second the call's options, which
 // the host checks (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
-// refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
-// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing. A hint a user
-// reads names no build step or slice: what is not built yet says so.
+// refusal at issue throws there and then. `String(lens)` and a template give the lens's path, its
+// resource's name first, dot-joined (API 3.4), and send nothing. A hint a user reads names no build
+// step or slice: what is not built yet says so.
 import { rule } from './rule.ts'
 import { refused } from './error.ts'
 

@@ -1,6 +1,5 @@
-//! R5's exports (spec/RECORDER.md 2.7, as built at R5): the replay of one
-//! server's tapes, and the fault seed's dial. Beside `full.rs`'s exports,
-//! on its buffers.
+//! R5's exports (spec/RECORDER.md 2.7): the replay of one server's tapes,
+//! and the fault seed's dial. Beside `full.rs`'s exports, on its buffers.
 //!
 //! - `full_replay(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, first, lives, len) -> len` replays the input buffer's first

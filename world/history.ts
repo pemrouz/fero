@@ -93,7 +93,7 @@ export interface WriteOp {
   reactions: number
 }
 
-/** One call the app made (client DESIGN 2.17 pick 2): a method on a row's path, or a root call. */
+/** One call the app made (client DESIGN 5.2): a method on a row's path, or a root call. */
 export interface CallOp {
   readonly process: number
   readonly resource: string

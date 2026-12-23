@@ -1,14 +1,14 @@
 //! The Rust driver of the full-stack world and its scripted client
-//! (server/DESIGN.md 2.1, as built at S4a): the stand-ins for
-//! `world/run.ts` and the TypeScript client until S4b. The driver takes
-//! each outside step through the same calls the WASM exports give: a life's
-//! start opens the configuration's resources (call 8), a turn takes into
-//! 1 MiB until a take gives 0 (call 2), and each client's delivery and tick
-//! run the scripted client, which dials, sends and closes through the
-//! world's client calls. At its tick a client first takes the events the
-//! world filed for it outside phase 4 (a down from a crash, a cut or a
-//! loss). With readers on (a test's dial), 20 ticks into each life each
-//! server takes a local reader for each group of `orders` (call 3).
+//! (server/DESIGN.md 2.1): the stand-ins for `world/run.ts` and the
+//! TypeScript client until S4b. The driver takes each outside step through
+//! the same calls the WASM exports give: a life's start opens the
+//! configuration's resources (call 8), a turn takes into 1 MiB until a take
+//! gives 0 (call 2), and each client's delivery and tick run the scripted
+//! client, which dials, sends and closes through the world's client calls.
+//! At its tick a client first takes the events the world filed for it
+//! outside phase 4 (a down from a crash, a cut or a loss). With readers on
+//! (a test's dial), 20 ticks into each life each server takes a local
+//! reader for each group of `orders` (call 3).
 //!
 //! **The scripted client** keeps one link to each server it uses and sends
 //! each write as an `ASK` with the resource check (field 3 zero): a
@@ -125,10 +125,10 @@ struct ClientLink {
 }
 
 /// Under a kernel thread a group, `base`'s scripted reuse of a sub number
-/// (spec/SHELL.md 2.15, HT3's pick 14): on a link of its own, a `SUB` 1 of
-/// `orders`' group 0 and, 5 to 40 ticks after, a `SUB` 1 of its group 1.
-/// The link stays open. A link that ends before the second goes starts it
-/// again, at the next server.
+/// (spec/SHELL.md 2.15): on a link of its own, a `SUB` 1 of `orders`' group
+/// 0 and, 5 to 40 ticks after, a `SUB` 1 of its group 1. The link stays
+/// open. A link that ends before the second goes starts it again, at the
+/// next server.
 #[derive(Clone, Copy, Debug)]
 struct Reuse {
     at: u32,
@@ -1047,12 +1047,11 @@ pub fn finish_trace(exec: &mut Exec<FullWorld>, d: &Driver) -> Outcome {
     exec.end()
 }
 
-/// The seed line's hash (spec/RECORDER.md 2.7, as built at R5): FNV-1a 64
-/// over the executive's trace hash, then each server's trace digest
-/// (FNV-1a 64 over its tapes in life order, a life's in its threads' order,
-/// then its journal), each eight
-/// bytes little end first, in server order. So a seed's line moves when a
-/// tape or a journal does, and with `every`.
+/// The seed line's hash (spec/RECORDER.md 2.7): FNV-1a 64 over the
+/// executive's trace hash, then each server's trace digest (FNV-1a 64 over
+/// its tapes in life order, a life's in its threads' order, then its
+/// journal), each eight bytes little end first, in server order. So a
+/// seed's line moves when a tape or a journal does, and with `every`.
 #[must_use]
 pub fn seed_hash(exec: u64, w: &FullWorld) -> u64 {
     let traces: Vec<(Vec<&[u8]>, &[u8])> =

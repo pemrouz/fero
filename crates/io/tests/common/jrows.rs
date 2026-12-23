@@ -1,8 +1,8 @@
 //! The rows of the journal table and the boot table (spec/SHELL.md 5.3;
-//! 2.5, "As built at H3"). Each row is a dir on a real temporary folder,
-//! one or more lives of one machine, each a `FaultDisk` process, its
-//! journal fed rows made by hand, then a planted crash, power cut or
-//! damage, a boot, and a compare.
+//! 2.5). Each row is a dir on a real temporary folder, one or more lives
+//! of one machine, each a `FaultDisk` process, its journal fed rows made
+//! by hand, then a planted crash, power cut or damage, a boot, and a
+//! compare.
 
 use std::fs;
 use std::io::Write;
@@ -56,9 +56,9 @@ pub const JOURNAL_ROWS: &[(&str, super::Row)] = &[
     ("two_threads_marks_cover_only_what_was_flushed", two_threads_marks_cover_only_what_was_flushed),
 ];
 
-/// The heavy rows: the power-cut sweep (SHELL 2.5, "H3's review fixes").
-/// `tests/journal.rs` runs them beside the journal table, and the bite runs
-/// them once with every rule on and then only for the ids that name them.
+/// The heavy rows: the power-cut sweep (SHELL 2.5). `tests/journal.rs`
+/// runs them beside the journal table, and the bite runs them once with
+/// every rule on and then only for the ids that name them.
 pub const HEAVY_ROWS: &[(&str, super::Row)] = &[("power_cut_at_every_call", power_cut_at_every_call)];
 
 /// The boot table: torn ends, ends from names, cut rows, taint, the
@@ -203,11 +203,11 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     Ok(())
 }
 
-/// A stop writes every row the journal was given (spec/SHELL.md 2.15, "The
-/// clean stop: the picks", 4): buffers of three segments' size queue behind
-/// a flush that the disk holds, the stop comes, the disk lets go, and the
-/// next life reads them all. Red before: the round under way ended and the
-/// queue went with the thread.
+/// A stop writes every row the journal was given (spec/SHELL.md 2.15):
+/// buffers of three segments' size queue behind a flush that the disk
+/// holds, the stop comes, the disk lets go, and the next life reads them
+/// all. Red before: the round under way ended and the queue went with the
+/// thread.
 fn a_stop_writes_every_row_it_was_given() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -275,14 +275,14 @@ fn own_marks(j: &Journal, want: &[(u64, u64)]) -> Result<Vec<::io::journal::Mark
     Err(format!("no marks reached {want:?}: {marks:?}"))
 }
 
-/// `.1`, its second site (spec/SHELL.md 2.15, as built at HT2, picks 2 and
-/// 3): two kernel threads, each numbering its own rows from 1. One
-/// thread's buffer, then the other's, then the first's again, all queued
-/// behind a flush: the journal gives their rows chain numbers in the order
-/// the buffers came, the next life reads them so, and each mark gives a
-/// thread the own number of its last row the stream's mark covers. Red
-/// with two threads' buffers given their chain numbers swapped, and with
-/// marks that give chain numbers for own ones.
+/// `.1`, its second site (spec/SHELL.md 2.15): two kernel threads, each
+/// numbering its own rows from 1. One thread's buffer, then the other's,
+/// then the first's again, all queued behind a flush: the journal gives
+/// their rows chain numbers in the order the buffers came, the next life
+/// reads them so, and each mark gives a thread the own number of its last
+/// row the stream's mark covers. Red with two threads' buffers given their
+/// chain numbers swapped, and with marks that give chain numbers for own
+/// ones.
 fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     use ::io::journal::Buffer;
     let mut m = Machine::new();
@@ -323,15 +323,15 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.2` for two threads (HT2's review fix 3; spec/SHELL.md 2.15, "HT2's
-/// review fixes: the picks", 3): rows of two threads queued while a flush
-/// runs, a round's cap cutting what the first rows leave, then a power cut
-/// at the next flush. A mark gives each thread the own number of its last
-/// row written before its flush began, so no thread's mark names a row
-/// past that flush's: thread 1's mark names only its rows flushed, and
-/// thread 2, whose rows all came after, gets none. Red with each thread's
-/// own number the last row queued (`.2` off), directly, by the marks that
-/// name rows no flush covered, not only by marks that stop.
+/// `.2` for two threads (HT2's review fix 3; spec/SHELL.md 2.15): rows of
+/// two threads queued while a flush runs, a round's cap cutting what the
+/// first rows leave, then a power cut at the next flush. A mark gives each
+/// thread the own number of its last row written before its flush began,
+/// so no thread's mark names a row past that flush's: thread 1's mark
+/// names only its rows flushed, and thread 2, whose rows all came after,
+/// gets none. Red with each thread's own number the last row queued (`.2`
+/// off), directly, by the marks that name rows no flush covered, not only
+/// by marks that stop.
 fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
     use ::io::journal::{Buffer, Said};
     let mut m = Machine::new();
@@ -1174,13 +1174,12 @@ fn sweep_life(m: &mut Machine, at: Option<At>) -> Result<Sent, String> {
     Ok(Sent { rows, most: marks.iter().max().copied().unwrap_or(0), calls })
 }
 
-/// The power-cut sweep (SHELL 2.5, "H3's review fixes"): the power cut
-/// before and after each call of the sweep's first life, from its
-/// journal's start to its stop, each once losing every change of a name no
-/// folder flush covered and once keeping the removals, and after each with
-/// a torn prefix. Each second life opens and boots, reads every row up to
-/// the highest mark, byte for byte, and reads only a prefix of the rows
-/// sent.
+/// The power-cut sweep (SHELL 2.5): the power cut before and after each
+/// call of the sweep's first life, from its journal's start to its stop,
+/// each once losing every change of a name no folder flush covered and
+/// once keeping the removals, and after each with a torn prefix. Each
+/// second life opens and boots, reads every row up to the highest mark,
+/// byte for byte, and reads only a prefix of the rows sent.
 fn power_cut_at_every_call() -> Result<(), String> {
     let calls = sweep_life(&mut Machine::new(), None)?.calls;
     let mut red = Vec::new();

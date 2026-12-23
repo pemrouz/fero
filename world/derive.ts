@@ -1,14 +1,14 @@
-// The deriver in the full-stack world (server/derive/DESIGN.md 6.4, R4b's picks): `fn`, the
-// record of what `fn` and its writes did, and the D-monitors over the committed logs.
+// The deriver in the full-stack world (server/derive/DESIGN.md 5.1, R4b's picks): `fn`, the record
+// of what `fn` and its writes did, and the D-monitors over the committed logs.
 //
-// `fn` (pick 3) reads `orders` and writes `totals`, under the one name `world`. Per record at row
-// `k`: a row whose key starts with `x` gives nothing; a whole-row set of `v` gives a marked set of
-// `o:k` to `v`, then of `s:k` to the record's sequence, and, when `v` is a multiple of 4, of `u:k`
+// `fn` reads `orders` and writes `totals`, under the one name `world`. Per record at row `k`: a
+// row whose key starts with `x` gives nothing; a whole-row set of `v` gives a marked set of `o:k`
+// to `v`, then of `s:k` to the record's sequence, and, when `v` is a multiple of 4, of `u:k`
 // guarded by the source record's own version; a remove gives a marked remove of `o:k`. Every
 // eighth record, by its sequence, waits for the server's next step first.
 //
-// The monitors (pick 7), at the seed's end: D-once, D-fold, D-answer, D-bare and D-done; the heal
-// waits on D-done's check (pick 6).
+// The monitors, at the seed's end: D-once, D-fold, D-answer, D-bare and D-done; the heal waits on
+// D-done's check.
 //
 // Since R4c (its picks 5 to 8): D-lost after every outside step, over the committed logs as the
 // copy with the highest commit holds them, read as they grow; D-stop at each `expired` stop;
@@ -273,7 +273,7 @@ export class Derivation {
 
   /**
    * A source slot's cursor, read as committed: the higher of the lowest mark's over its joined
-   * output slots and home, and the record its done stream names (R5, pick 2).
+   * output slots and home, and the record its done stream names (R5).
    */
   #lowOf(s: number): Low {
     const stream = sid(this.h, s)
@@ -526,9 +526,9 @@ export class Derivation {
   }
 
   /**
-   * The D-monitors at the seed's end (pick 7); a DeriveRed names the first that fails. `running`
-   * says whether a deriver of the last lives runs at the end: with none after an `expired` stop,
-   * D-fold and D-done do not hold (R4c's pick 6).
+   * The D-monitors at the seed's end; a DeriveRed names the first that fails. `running` says
+   * whether a deriver of the last lives runs at the end: with none after an `expired` stop, D-fold
+   * and D-done do not hold (R4c's pick 6).
    */
   check(source: Fold, target: Fold, groups: readonly Uint8Array[], running = true): void {
     const red = (text: string): never => { throw new DeriveRed(`monitor: ${text}`) }

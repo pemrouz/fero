@@ -1,32 +1,30 @@
-// The app code a world client runs (server/DESIGN.md 2.1, as built at S4b, "The app"): the Rust
-// scripted client's writes, made through the product client's API. At its first tick it opens
-// each resource of its configuration, its hosts the servers' addresses from its own index on.
-// Each tick before the heal, with a chance of 300 in 1,000, it makes a write: a resource and one
-// of six partitions drawn, skipped when that row has a write not yet answered; a whole-row set
-// of an integer below 1,000; with a version guard on one in five, the last version known of the
-// row, or the one before on one in ten of those. Client 0 also connects to `orders` whole once
-// its open resolves. Its draws come from a stream of its own, so they never move the client's
-// own seeded bytes.
+// The app code a world client runs (server/DESIGN.md 2.1, "The app"): the Rust scripted client's
+// writes, made through the product client's API. At its first tick it opens each resource of its
+// configuration, its hosts the servers' addresses from its own index on. Each tick before the heal,
+// with a chance of 300 in 1,000, it makes a write: a resource and one of six partitions drawn,
+// skipped when that row has a write not yet answered; a whole-row set of an integer below 1,000;
+// with a version guard on one in five, the last version known of the row, or the one before on one
+// in ten of those. Client 0 also connects to `orders` whole once its open resolves. Its draws come
+// from a stream of its own, so they never move the client's own seeded bytes.
 //
-// For the client's monitors (client DESIGN 2.16 picks 5, 6 and 8) the app also writes the seed's
-// history: each write with its attempt's stream, slot and number, read from the client's open
-// attempts as its handle is made, and its answer; client 0's callbacks, each with its rows,
-// diff, time and place; and a row read now and then, each tick before the heal with a chance of
-// 50 in 1,000 drawn from a stream of its own, one read at a time, each with the highest version
-// of its row the client had seen. M-inside and M-ryw run here, at each reaction.
+// For the client's monitors (client DESIGN 5.1) the app also writes the seed's history: each write
+// with its attempt's stream, slot and number, read from the client's open attempts as its handle is
+// made, and its answer; client 0's callbacks, each with its rows, diff, time and place; and a row
+// read now and then, each tick before the heal with a chance of 50 in 1,000 drawn from a stream of
+// its own, one read at a time, each with the highest version of its row the client had seen.
+// M-inside and M-ryw run here, at each reaction.
 //
-// On `methods` (server/DESIGN.md 2.9, as built at S7, S7a), each tick before the heal, with a
-// chance of 100 in 1,000 drawn from a stream of its own, it calls one of `totals`' three methods
-// on `totals.<p>`, `p` one of the six partitions, with a value below 1,000, skipped while its
-// last call on that row has not ended. `call-ends` reads each: a `stamp` or `twice` told done
-// gives its own path; a `boom` is never told done, and one told `threw` has the reason `boom`;
-// a `stamp` or `twice` is never told `threw` (since V5-55, a `twice` only with an `unknown`
-// error's message as its reason); and the heal waits for every call to end.
-// Since S7b (2.9, as built at S7b) it draws among six: `spread`, `chain` and `fan` too, `fan`
-// on the root with the partition its value names, v mod 6. A `spread` told done gives
-// `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of
-// the three is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan` whose
-// nested call's `unknown` it let through, with that error's message as its reason (V5-55), a
+// On `methods` (server/DESIGN.md 2.9, S7a), each tick before the heal, with a chance of 100 in
+// 1,000 drawn from a stream of its own, it calls one of `totals`' three methods on `totals.<p>`,
+// `p` one of the six partitions, with a value below 1,000, skipped while its last call on that row
+// has not ended. `call-ends` reads each: a `stamp` or `twice` told done gives its own path; a
+// `boom` is never told done, and one told `threw` has the reason `boom`; a `stamp` or `twice` is
+// never told `threw` (since V5-55, a `twice` only with an `unknown` error's message as its reason);
+// and the heal waits for every call to end. Since S7b (2.9) it draws among six: `spread`, `chain`
+// and `fan` too, `fan` on the root with the partition its value names, v mod 6. A `spread` told
+// done gives `{ at: its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`;
+// none of the three is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan`
+// whose nested call's `unknown` it let through, with that error's message as its reason (V5-55), a
 // `chain` also through its `relay`'s `threw`, whose reason it keeps (2.9, "A nested call's
 // reason, kept one level up"). Since the client's C8 (its page's
 // 2.17) each call is in the history too, with its attempt's stream, number and call id, and its end.
@@ -34,11 +32,11 @@
 // write drawn, with a chance of 150 in 1,000, a remove of the row in place of its set; and with a
 // chance of 300 in 1,000, a write to a row whose last write is not answered, in place of skipping it.
 // And client 0 holds row `p3` inside its whole once the whole has called, then, drawn, a second
-// whole link ended at its first call, then, drawn, ends its whole (`#hold`; C9a's pick 4); since C9c
-// (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1 ends its
-// row link and makes it again now and then. And since slice 1's end (its 2.21, "`subscribe.11`'s case,
-// drawn by design"; V5-61 item 4), row `p3` is taken away once while client 0's hold of it is
-// away (`TakeAway`): from then no app writes it, and client 1 removes it.
+// whole link ended at its first call, then, drawn, ends its whole (`#hold`); since C9c (its 2.21
+// picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1 ends its row link and
+// makes it again now and then. And since slice 1's end (its 2.21, "`subscribe.11`'s case, drawn by
+// design"; V5-61 item 4), row `p3` is taken away once while client 0's hold of it is away
+// (`TakeAway`): from then no app writes it, and client 1 removes it.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'
@@ -71,9 +69,9 @@ export class Draw {
 
 /**
  * On `churn`, `orders` row `p3` taken away once a seed while client 0's hold of it is away (the
- * client page's 2.21, "`subscribe.11`'s case, drawn by design"), shared by the seed's two apps.
- * `away` is client 0's endpoint's: its store holds `p3`, and the last `SUB` it sent that covers
- * `p3` ended by a lost link or a server's `retry`, `backpressure` or `moved`.
+ * client page's 5.4), shared by the seed's two apps. `away` is client 0's endpoint's: its store
+ * holds `p3`, and the last `SUB` it sent that covers `p3` ended by a lost link or a server's
+ * `retry`, `backpressure` or `moved`.
  */
 export class TakeAway {
   readonly away: () => boolean
@@ -167,8 +165,8 @@ const CALLED = 'totals'
 interface Called { readonly method: string, readonly part: number, readonly handle: { readonly settled: boolean }, read: boolean }
 
 /**
- * What `still` writes (the recorder's page 5.4, as built at R6): `sets` whole-row sets of `orders`,
- * one a tick, in turn over the rows `r0` to `r<rows - 1>`, each a text of exactly `bytes` bytes.
+ * What `still` writes (the recorder's page 5.4): `sets` whole-row sets of `orders`, one a tick, in
+ * turn over the rows `r0` to `r<rows - 1>`, each a text of exactly `bytes` bytes.
  */
 export interface Still { readonly sets: number, readonly rows: number, readonly bytes: number }
 
@@ -324,7 +322,7 @@ export class App {
       const fe = e as FeroError
       this.#history.answerCall(op, { ok: false, code: fe.code, outcome: fe.outcome })
       // The scenario calls only methods the table holds, with whole numbers: neither refusal is
-      // ever right here (2.9, as built at S7, "Monitors, S7a").
+      // ever right here (2.9).
       if (fe.code === 'no-such-method' || fe.code === 'bad-arg') this.fault ??= `${where} refused ${fe.code}`
       if (fe.code !== 'threw') return
       // A handler that awaits a nested call or a write and lets its `unknown` through ends its

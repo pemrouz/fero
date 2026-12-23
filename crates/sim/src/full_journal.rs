@@ -1,14 +1,14 @@
 //! The stand-in journal of the full-stack world (spec/RECORDER.md 2.3, and
-//! 5.1, as built at R4; server/DESIGN.md 2.1, as built at S4a).
+//! 5.1; server/DESIGN.md 2.1).
 //!
 //! Each server keeps one, across its crashes, as `io`'s journal does. It
 //! holds each row Node hands out, as `io`'s journal thread writes it
-//! (spec/SHELL.md 2.5 and 5.1, as built at H3 and H4c): its chain number,
-//! counted from 1, its group, and an entry, a hard state or a cut. A log
-//! read, a read-back, a boot piece and a frame in its pointer form name
-//! rows by chain number (SHAPES 10.4), so the tape holds a pointer, not the
-//! bytes. The world's `journal` monitor checks each log read's pointer it
-//! hands Node against the rows ([`Journal::names`]).
+//! (spec/SHELL.md 2.5 and 5.1 and H4c): its chain number, counted from 1,
+//! its group, and an entry, a hard state or a cut. A log read, a read-back,
+//! a boot piece and a frame in its pointer form name rows by chain number
+//! (SHAPES 10.4), so the tape holds a pointer, not the bytes. The world's
+//! `journal` monitor checks each log read's pointer it hands Node against
+//! the rows ([`Journal::names`]).
 //!
 //! Until H4c's step 4 the world's own Raft (`Outside`) wrote a row for each
 //! batch it saved and named a fact's batches by the first one's chain
@@ -26,12 +26,12 @@
 //! and its length, so a runner reads the journal after a trap (RECORDER
 //! 2.5).
 //!
-//! **A row gone bad** (since R5, the fault seed; RECORDER 2.7, as built at
-//! R5, and at H4c). [`Rot`], a dial of the world, flips the last byte of one
-//! batch's row, a byte of its checksum, as a disk whose bytes changed after
-//! the write: the first batch a restore of one server hands its Node to
-//! apply that no Node of the server read before, so the kernel faults
-//! naming `batch-checksum.1` and a replay of the trace faults there too.
+//! **A row gone bad** (since R5, the fault seed; RECORDER 2.7, and at H4c).
+//! [`Rot`], a dial of the world, flips the last byte of one batch's row, a
+//! byte of its checksum, as a disk whose bytes changed after the write: the
+//! first batch a restore of one server hands its Node to apply that no Node
+//! of the server read before, so the kernel faults naming
+//! `batch-checksum.1` and a replay of the trace faults there too.
 
 use crate::num::{addr, ix64, len64};
 use alloc::boxed::Box;
@@ -98,10 +98,10 @@ impl Journal {
 
     /// Begins a life's segment whose first chain number is `first`, at most
     /// one past the last row: under `Inside`, one past the last row a
-    /// flush covered (spec/SHELL.md 5.1, as built at H4c). The rows from
-    /// `first` on in the segments before are a crash's loss: no reader
-    /// takes them from here on, and the cut rows' offsets are worked out
-    /// again from the rows that stay.
+    /// flush covered (spec/SHELL.md 5.1). The rows from `first` on in the
+    /// segments before are a crash's loss: no reader takes them from here
+    /// on, and the cut rows' offsets are worked out again from the rows
+    /// that stay.
     ///
     /// # Panics
     /// When `first` is 0 or past one more than the last row.
@@ -140,15 +140,15 @@ impl Journal {
     }
 
     /// Writes one of Node's rows as `io`'s journal thread
-    /// writes it (spec/SHELL.md 2.5, as built at H3): an entry row whole, a
-    /// hard state as kind 2, and a cut as kind 3 with the last record
-    /// offset kept, worked out from the batches as `io`'s `Offsets` does,
-    /// in the world's own code (5.1, as built at H4c).
+    /// writes it (spec/SHELL.md 2.5): an entry row whole, a hard state as
+    /// kind 2, and a cut as kind 3 with the last record offset kept, worked
+    /// out from the batches as `io`'s `Offsets` does, in the world's own
+    /// code (5.1).
     ///
     /// The journal gives the row its chain number as it takes it, its next,
-    /// in the order rows come (spec/SHELL.md 2.15, as built at HT2, pick
-    /// 9), and gives that number back: under `one` a Node's own numbers
-    /// are its chain numbers, which the world checks.
+    /// in the order rows come (spec/SHELL.md 2.15), and gives that number
+    /// back: under `one` a Node's own numbers are its chain numbers, which
+    /// the world checks.
     pub fn put_node_row(&mut self, row: &kernel::Row) -> u64 {
         let chain = self.next();
         let row = &kernel::Row { chain, ..row.clone() };
@@ -361,7 +361,7 @@ pub fn node_row(raw: &[u8]) -> Option<kernel::Row> {
 /// One group's record offsets, for a cut row's field 1: the last offset
 /// through the entry at the group's commit (or the highest entry kept at
 /// or below it), and through each entry above it. The world's own form of
-/// `io`'s (spec/SHELL.md 2.5, as built at H3).
+/// `io`'s (spec/SHELL.md 2.5).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Kept {
     base: (u64, u64),
@@ -409,10 +409,10 @@ impl Offsets {
     }
 }
 
-/// The fault seed's dial (spec/RECORDER.md 2.7, as built at R5; under
-/// `Inside` since H4c, spec/SHELL.md 5.1): on one server, the first batch a
-/// restore hands its Node to apply that no Node of the server was handed
-/// before goes bad on the disk.
+/// The fault seed's dial (spec/RECORDER.md 2.7; under `Inside` since H4c,
+/// spec/SHELL.md 5.1): on one server, the first batch a restore hands its
+/// Node to apply that no Node of the server was handed before goes bad on
+/// the disk.
 #[derive(Debug, Default)]
 pub struct Rot {
     /// The server whose disk goes bad, if any; kept across seeds.
@@ -587,12 +587,12 @@ mod tests {
         b
     }
 
-    /// Under `Inside` (spec/SHELL.md 5.1, as built at H4c): Node's rows of
-    /// three kinds read back as Node's, a cut row's field 1 worked out from
-    /// the batches; a crash's loss: the next segment starts one past the
-    /// durable mark, a reader takes each segment only up to the next one's
-    /// first chain number less one, the lost rows' bytes stay, and the
-    /// offsets are worked out again from the rows that stay.
+    /// Under `Inside` (spec/SHELL.md 5.1): Node's rows of three kinds read
+    /// back as Node's, a cut row's field 1 worked out from the batches; a
+    /// crash's loss: the next segment starts one past the durable mark, a
+    /// reader takes each segment only up to the next one's first chain
+    /// number less one, the lost rows' bytes stay, and the offsets are
+    /// worked out again from the rows that stay.
     #[test]
     fn node_rows_and_a_crash_s_loss_read_as_io_reads_them() {
         use kernel::Row as NodeRow;

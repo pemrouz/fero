@@ -29,7 +29,7 @@
 //! In the gates (`cargo test --release`) it runs 40,000 rounds from a fixed
 //! seed, under a second. Once, at a step that changes a reader, it runs
 //! long: `WIRE_FUZZ_ROUNDS` sets the rounds and `WIRE_FUZZ_SEED` the seed,
-//! and STATUS keeps the run. Any input it finds that fails is a bug, fixed
+//! and the step's commit keeps the run. Any input it finds that fails is a bug, fixed
 //! with a test of its own that holds that input.
 
 extern crate alloc;
@@ -435,7 +435,7 @@ fn the_fuzz_loop() {
         check_frames(&noise, round, &mut seen);
         last = b;
     }
-    // The reading of the run, which a long run's line in STATUS keeps.
+    // The reading of the run, which a long run's commit keeps.
     #[allow(clippy::print_stdout)]
     {
         println!("fuzz: {rounds} rounds, {} reads taken, refused {:?}", seen.accepted, seen.refused);

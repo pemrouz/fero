@@ -1,10 +1,10 @@
 // The frames a world client sends and is handed, read apart from the client's own read, for
-// M-flow and M-time (client DESIGN 2.16 picks 6 and 7). The endpoint hands the watch each frame
-// on the client's own links: what the client sends after its step's drain, and what the world
-// hands it before the client reads it. The watch reads each with the client's codec and keeps,
-// per link and sub number, each `SUB` and `END` the client sends and each `SNAP`, `DELTA` and
-// `END` it is handed. A frame it cannot read is a fault of its own; the client reads the same
-// bytes and faults first on one it cannot read, so a fault here is the two reads parting.
+// M-flow and M-time (client DESIGN 5.1). The endpoint hands the watch each frame on the client's
+// own links: what the client sends after its step's drain, and what the world hands it before the
+// client reads it. The watch reads each with the client's codec and keeps, per link and sub
+// number, each `SUB` and `END` the client sends and each `SNAP`, `DELTA` and `END` it is handed. A
+// frame it cannot read is a fault of its own; the client reads the same bytes and faults first on
+// one it cannot read, so a fault here is the two reads parting.
 //
 // Since the client's C9b (its page's 2.20 pick 2) it also keeps each lease write, a write of its
 // stream's own row in `#sessions`: the tick it was made, its first copy's tick and the answer the
@@ -306,8 +306,8 @@ export class Watch {
         return
       }
       // The server's half of `subscribe.37` (client DESIGN 2.10, "Every message under the frame
-      // cap" (2); C9c's pick 9): a part's rows keep under the part cap, but one row alone, which
-      // a cut would make smaller only if its bytes are two or more (and the watch refuses a cut).
+      // cap" (2)): a part's rows keep under the part cap, but one row alone, which a cut would
+      // make smaller only if its bytes are two or more (and the watch refuses a cut).
       const sizes = s.rows.map(rowBytes)
       const bytes = sizes.reduce((a, b) => a + b.row, 0)
       for (const z of sizes) this.rowMost = Math.max(this.rowMost, z.row)
@@ -386,11 +386,11 @@ export class Watch {
 }
 
 /**
- * Whether this client's hold of row `key` is away (on `churn`, `TakeAway`; the client page's 2.21,
- * "`subscribe.11`'s case, drawn by design"): the last `SUB` it sent that covers the row, a whole's
- * of the row's group or the row's own, ended by its link's loss or by a server's `END retry`,
- * `backpressure` or `moved`, so the client sends it again after `AGAIN_MS`, with its cursor. A
- * resource has two groups in this world, split at half the slots; only `orders` has links.
+ * Whether this client's hold of row `key` is away (on `churn`, `TakeAway`; the client page's 5.4):
+ * the last `SUB` it sent that covers the row, a whole's of the row's group or the row's own, ended
+ * by its link's loss or by a server's `END retry`, `backpressure` or `moved`, so the client sends
+ * it again after `AGAIN_MS`, with its cursor. A resource has two groups in this world, split at
+ * half the slots; only `orders` has links.
  */
 export const awayOf = (w: Watch, key: string): boolean => {
   const group = slotOfText(key) >= SLOTS / 2 ? 1 : 0
@@ -400,12 +400,12 @@ export const awayOf = (w: Watch, key: string): boolean => {
 }
 
 /**
- * The client's reach counts on a seed's frames (client DESIGN 5.5; 2.18, C9a's pick 4): (a) an
- * `END retry`, where `subscribe.1`, `.2`, `.4`, `.5` and `.7` act; (b) a `SUB` with a cursor on
- * another link after an `END retry` of the same selection (`subscribe.18`, `.20`); (c) a
- * partition's `SUB` with a cursor after the client ended its whole of that group, the first since
- * (`selection.5`); (b)'s other link may be to the same server again, dialled anew; (d) a
- * picture in more than one part (`subscribe.37`); (e) an `END backpressure`.
+ * The client's reach counts on a seed's frames (client DESIGN 5.5; 2.18): (a) an `END retry`,
+ * where `subscribe.1`, `.2`, `.4`, `.5` and `.7` act; (b) a `SUB` with a cursor on another link
+ * after an `END retry` of the same selection (`subscribe.18`, `.20`); (c) a partition's `SUB` with
+ * a cursor after the client ended its whole of that group, the first since (`selection.5`); (b)'s
+ * other link may be to the same server again, dialled anew; (d) a picture in more than one part
+ * (`subscribe.37`); (e) an `END backpressure`.
  */
 /** `flow`'s own part cap, `flow::PART_CAP`: 1 MiB. */
 const PART_CAP = 1 << 20

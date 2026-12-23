@@ -1,6 +1,6 @@
-// The client's planted mistakes in the world (client DESIGN 5.4; 2.18, C9a's pick 3): each of its
-// 4.2's ids that has a seeded catch, switched off on its side, through the runner's `--plant`, on
-// its configurations in turn until one is red (`methods` alone for a call's ids, else `base`, then
+// The client's planted mistakes in the world (client DESIGN 5.4; 2.18): each of its 4.2's ids that
+// has a seeded catch, switched off on its side, through the runner's `--plant`, on its
+// configurations in turn until one is red (`methods` alone for a call's ids, else `base`, then
 // `churn`, then `solo`), seeds 1 to 20 each. A catch counts as the runner counts it: red on a seed
 // that is green with every rule on, by any check; the reading names the check, and 4.2's beside
 // it. The bar, fixed before the first run: at least 39 of 4.2's 62 sites caught by a seed.
@@ -12,13 +12,13 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { ROOT, modulePath } from './wasm.ts'
 
-/** A site: its id, the side its off form switches, 4.2's catch, and the reach count (5.5, pick 4) it waits on, if any. */
+/** A site: its id, the side its off form switches, 4.2's catch, and the reach count (5.5) it waits on, if any. */
 interface Site { id: string, side: 'ts' | 'rust' | 'both', catch: string, reach?: string }
 
 const ts = (id: string, c: string, reach?: string): Site => ({ id, side: 'ts', catch: c, ...(reach === undefined ? {} : { reach }) })
 const rust = (id: string, c: string, reach?: string): Site => ({ id, side: 'rust', catch: c, ...(reach === undefined ? {} : { reach }) })
 
-/** 4.2's ids with a seeded catch; `presence-rows.1` (M-lease) since C9b (client DESIGN 2.20 pick 4). */
+/** 4.2's ids with a seeded catch; `presence-rows.1` (M-lease) since C9b (client DESIGN 5.4). */
 export const SITES: readonly Site[] = [
   ts('write-surface.2', 'CL2'), ts('subscribe.25', 'M-ryw'), ts('write-surface.13', 'CL1'), ts('error-shape.1', 'M-inside'),
   ts('client-sessions.1', 'F-02'), ts('client-sessions.2', 'F-02'), ts('client-sessions.7', 'M-finish'),
