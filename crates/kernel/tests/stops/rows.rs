@@ -77,6 +77,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_yes_while_a_voter_left_lacks_the_commit", no_yes_while_a_voter_left_lacks_the_commit),
     ("no_yes_while_a_change_is_in_flight", no_yes_while_a_change_is_in_flight),
     ("no_yes_without_a_majority_of_the_voters_left", no_yes_without_a_majority_of_the_voters_left),
+    ("a_voter_that_says_retiring_is_not_counted_for_the_yes", a_voter_that_says_retiring_is_not_counted_for_the_yes),
     ("as_written_a_dead_voter_left_behind_holds_the_yes", as_written_a_dead_voter_left_behind_holds_the_yes),
     ("with_the_seam_on_a_dead_voter_left_behind_does_not", with_the_seam_on_a_dead_voter_left_behind_does_not),
     (
@@ -545,6 +546,31 @@ fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
     let (got, yes) = step_yes(&mut b);
     same("the yes", yes, None)?;
     same("the step", got, Got::Wait)
+}
+
+/// A voter that says retiring leaves too, so it is not counted for the
+/// yes's majority: `B` and `C` of three both retire, and neither has a
+/// yes, which would leave `A` one voter of three once both went. Of five,
+/// `A`, `D` and `E` stay, a majority, and `B` has its yes (G10's review:
+/// as first built, `B` and then `C` each had one).
+fn a_voter_that_says_retiring_is_not_counted_for_the_yes() -> Result<(), String> {
+    let w = three_no_spare().says(C, RETIRING);
+    let mut b = asked(&w, B, 0, dials(false));
+    let (got, yes) = step_yes(&mut b);
+    same("the yes, of three", yes, None)?;
+    same("the step, of three", got, Got::Wait)?;
+    let five = [A, B, C, D, E];
+    let w = W {
+        voters: five.to_vec(),
+        placement: five.to_vec(),
+        record: Some(updated(&five, &[], &five, 10)),
+        ..healthy()
+    }
+    .says(B, RETIRING)
+    .says(C, RETIRING);
+    let mut b = asked(&w, B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes, of five", yes, Some((B, 12)))
 }
 
 /// Five voters, `B` retiring with no spare, `E` not answering and behind

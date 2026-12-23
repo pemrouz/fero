@@ -1143,10 +1143,22 @@ impl Heal {
         if ask.answered {
             return None;
         }
-        // The voters but the leaver that answer now, this server counted.
-        let answering = v.iter().filter(|&&x| x != lv && (x == me || self.answers(f, x))).fold(0u64, |k, _| k + 1);
-        let majority = answering * 2 > n;
-        if !majority {
+        // The voters but the leaver that answer now, this server counted;
+        // and of those, the ones that do not say retiring, since a voter
+        // that leaves too is no voter left for the yes.
+        let (mut answering, mut staying) = (0u64, 0u64);
+        for &x in v.iter().filter(|&&x| x != lv) {
+            if x == me {
+                answering += 1;
+                staying += 1;
+            } else if self.answers(f, x) {
+                answering += 1;
+                if !self.retiring(f, x) {
+                    staying += 1;
+                }
+            }
+        }
+        if answering * 2 <= n {
             // `clean-stop.5`, the clean-stop model's `deadask`: only while
             // the ask waits unanswered, from `leave.ms` after it first came,
             // and while the leaver answers, so that it and this server are
@@ -1157,6 +1169,10 @@ impl Heal {
                     return Some(Out::Remove(d));
                 }
             }
+            *wait = true;
+            return None;
+        }
+        if staying * 2 <= n {
             *wait = true;
             return None;
         }
