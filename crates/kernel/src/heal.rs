@@ -541,6 +541,12 @@ impl Heal {
         self.rest = false;
     }
 
+    /// Whether this server's thread is short or low (HEAL 2.11), as Node
+    /// tells it at each change of the level.
+    pub fn short(&mut self, yes: bool) {
+        let _ = yes;
+    }
+
     /// Whether a step gave a transfer for the watchdog since the verdict
     /// last changed (health: the groups handed away).
     #[must_use]

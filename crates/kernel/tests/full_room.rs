@@ -58,7 +58,7 @@ fn a_short_group_s_refusals_take_no_room() {
     j.ask(&It::Merge("o", "f", 1));
     j.ask(&It::Set("a", 1));
     j.through();
-    j.short(true);
+    j.short(fulls::Level::Short);
     let sets = [It::Set("a", 2), It::Field("o", "f", 3), It::Add("o", "f", 1), It::Ttl("a", 4, 60_000)];
     let mut held = None;
     for round in 0..=100u64 {

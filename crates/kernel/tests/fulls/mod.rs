@@ -3,16 +3,20 @@
 //! else, so a planted mistake can be told by the rows it turns red
 //! (`tests/full.rs`).
 //!
-//! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed and
-//!   band, and one group that leads, judging each kind of write while its
-//!   flag says space is short and once it is freed, within one batch and
-//!   across batches.
+//! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed, its two
+//!   lines and their band, and one group that leads, judging each kind of
+//!   write and a call's take at each level and once it is freed, within
+//!   one batch and across batches; the level of `#sessions`, and the wait
+//!   `disk-full` names.
 //! - [`follow`]: a full follower on healing's worlds (`heals`): kept out
 //!   of "answers now", gone past `evict.after`, and a full leader.
-//! - [`props`]: plain property checks over drawn runs. A group told short
-//!   and freed at drawn times, fed writes of every kind, is held to a twin
-//!   fed only what it took; and healing's step on drawn worlds whose
-//!   machines say full and stop saying it never promotes a full follower.
+//! - [`away`]: a short leader on healing's worlds, handing its group to a
+//!   voter with room.
+//! - [`props`]: plain property checks over drawn runs. A group given drawn
+//!   levels, fed writes of every kind and calls, is held to a twin fed
+//!   only what it took; and healing's step on drawn worlds whose machines
+//!   say full and stop saying it, its own thread short at drawn times,
+//!   never promotes a full follower nor hands the group to one.
 //!
 //! A group here ([`J`]) leads in term 1 and has sealed once (so a write
 //! with a ttl has a writer time), every batch applied before the next ask:
@@ -20,10 +24,12 @@
 
 #![allow(dead_code)]
 
+pub mod away;
 pub mod follow;
 pub mod props;
 pub mod rows;
 
+pub use kernel::full::Level;
 use kernel::full::Space;
 use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{
@@ -63,9 +69,16 @@ pub const RESERVE: u64 = 1 << 20;
 pub const ROOM: u64 = 9 << 20;
 pub const THRESHOLD: u64 = RESERVE + ROOM;
 
-/// How far past the threshold free space comes before short goes (HEAL
+/// How far past its line free space comes before a level goes (HEAL
 /// 2.11: one batch's cap, 1 MiB), written out as [`DISK_FULL`] is.
 pub const BAND: u64 = 1 << 20;
+
+/// The small room above the threshold (HEAL 2.11: 1 MiB): short comes
+/// below the threshold plus it, low below the threshold.
+pub const SMALL: u64 = 1 << 20;
+
+/// The wait `disk-full`'s answer names (HEAL 2.11: 1,000 ms).
+pub const WAIT_MS: u64 = 1_000;
 
 /// A thread's space with the reserve and the room above, nothing posted.
 #[must_use]
@@ -282,9 +295,9 @@ impl J {
         self.g.step(&mut self.c, i, &mut self.fx);
     }
 
-    /// The group's flag: its thread's space is short, or not.
-    pub fn short(&mut self, short: bool) {
-        self.g.short(short);
+    /// The group's level, as its thread's space gives it.
+    pub fn short(&mut self, level: Level) {
+        self.g.short(level);
     }
 
     /// The answers the last step gave.
@@ -365,6 +378,12 @@ impl J {
     pub fn call(&mut self, row: &'static str) -> (Call, Vec<Said>) {
         let number = self.calls;
         self.calls += 1;
+        ((3, number), self.call_as(row, number))
+    }
+
+    /// A call as [`J::call`], numbered `number` in its stream, the number
+    /// before it 0: the answers at once.
+    pub fn call_as(&mut self, row: &'static str, number: u64) -> Vec<Said> {
         let part = format!("call-{number}");
         let mut key = Vec::new();
         put_steps(&mut key, &[Step::Text(&part), Step::Text(row)]);
@@ -372,7 +391,7 @@ impl J {
         let reply = Reply { link: 3, tag: 4, ask: number, session: 9 };
         let ask = CallAsk { reply, stream: CALLS, number, floor: 0, copy: 0, before: 0, rows };
         self.step(Input::Call(ask));
-        ((3, number), self.now())
+        self.now()
     }
 
     /// A call taken, its take record through, and the call handed up.

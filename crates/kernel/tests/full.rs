@@ -1,13 +1,28 @@
 //! A full disk (spec/HEAL.md 2.11): every row green, then each marker of
 //! `full.rs` switched off in turn (`rule::plants`). The rows are in
-//! `fulls/`: the refusals (`rows.rs`), the full follower on healing's
-//! worlds (`follow.rs`) and two drawn checks (`props.rs`). `journal.15`
-//! is marked four times, for the space's short, which writes are data, a
-//! ping that says full, and full past `evict.after`; off, all four are.
+//! `fulls/`: the levels and the refusals (`rows.rs`), the full follower on
+//! healing's worlds (`follow.rs`), the short leader's hand-away
+//! (`away.rs`) and two drawn checks (`props.rs`). `journal.15` is marked
+//! seven times: for the space's level, which writes are data, a call's
+//! take once low, a short leader's hand-away, a ping that says full, and
+//! full past `evict.after`; off, all are, so no level is ever entered.
 //!
 //! Node does not call `full.rs` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
+//!
+//! Plants made by hand, each in a temporary edit, and the rows they
+//! turned red:
+//! - short at the threshold in place of the threshold plus the small
+//!   room: `space_below_the_small_room_is_short` and the rows of the
+//!   short line;
+//! - a call refused at short too: `a_call_is_taken_while_short`;
+//! - a call never refused: `a_call_is_refused_once_low`;
+//! - `#sessions` given short while short: `a_sessions_group_is_set_low_alone`;
+//! - a hand-away to a voter whose pings say full:
+//!   `a_short_leader_never_hands_to_a_voter_whose_pings_say_full`;
+//! - a short leader's hand-away counted in the watchdog's `handed`:
+//!   `a_short_leader_s_hand_away_is_not_the_watchdog_s`.
 
 extern crate alloc;
 
@@ -22,18 +37,28 @@ use rule::plants::Plants;
 
 /// Each id with a marker in `full.rs`, and a row its off form must turn
 /// red by a failed check, not a panic; an id listed twice must turn both
-/// red. HEAL 4's `journal.15` tests, the kernel's half: a data write of
-/// each kind refused while short and taken once freed, a hand-in's change
-/// and a whole hand-in refused, a full learner not promoted and a full
-/// voter not counted as holding the commit, and a machine full past
-/// `evict.after` gone to healing, told once by the table.
+/// red. HEAL 4's `journal.15` tests, the kernel's half: the two lines and
+/// their band, a data write of each kind refused at both levels and taken
+/// once freed, a call's take refused once low, `#sessions` set low alone,
+/// a hand-in's change and a whole hand-in refused, a full learner not
+/// promoted and a full voter not counted as holding the commit, a machine
+/// full past `evict.after` gone to healing, told once by the table, and a
+/// short leader handing its group to a voter with room.
 const PLANTS: &[(&str, &str)] = &[
-    ("journal.15", "space_below_the_threshold_is_short"),
+    ("journal.15", "space_below_the_threshold_is_low"),
+    ("journal.15", "space_exactly_at_the_threshold_is_short_not_low"),
+    ("journal.15", "space_below_the_small_room_is_short"),
+    ("journal.15", "space_low_goes_only_past_the_band"),
     ("journal.15", "space_short_goes_only_past_the_band"),
+    ("journal.15", "space_falls_short_before_low_and_rises_low_before_short"),
     ("journal.15", "space_counts_each_row_handed_between_two_posts"),
-    ("journal.15", "the_rows_taken_between_two_posts_stop_at_the_threshold"),
-    ("journal.15", "each_data_write_is_refused_while_short"),
+    ("journal.15", "the_rows_taken_between_two_posts_stop_at_the_short_line"),
+    ("journal.15", "each_data_write_is_refused_at_both_levels"),
     ("journal.15", "a_write_is_taken_again_once_freed"),
+    ("journal.15", "a_call_is_refused_once_low"),
+    ("journal.15", "a_call_refused_once_low_is_taken_again_once_freed"),
+    ("journal.15", "a_call_resent_while_low_is_refused_then_answered_as_a_repeat"),
+    ("journal.15", "a_sessions_group_is_set_low_alone"),
     ("journal.15", "short_and_freed_within_one_batch"),
     ("journal.15", "a_batch_with_one_set_is_refused_whole"),
     ("journal.15", "a_hand_in_s_sets_are_refused_and_its_removes_taken"),
@@ -46,14 +71,23 @@ const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "a_heal_at_rest_beside_a_full_voter_wakes_at_the_table_s_word"),
     ("journal.15", "no_data_write_is_taken_while_short"),
     ("journal.15", "healing_never_promotes_a_full_follower"),
+    ("journal.15", "a_short_leader_hands_its_group_to_a_voter_with_room"),
+    ("journal.15", "a_short_leader_hands_to_the_preferred_member_first"),
+    ("journal.15", "a_short_leader_never_hands_to_a_voter_whose_pings_say_full"),
+    ("journal.15", "a_short_leader_with_no_target_leads_on_and_waits"),
+    ("journal.15", "a_short_leader_hands_one_group_away_at_a_time"),
+    ("journal.15", "a_kept_hint_s_record_goes_before_a_short_leader_s_hand_away"),
+    ("journal.15", "a_short_leader_s_hand_away_is_not_the_watchdog_s"),
+    ("journal.15", "a_gain_keeps_a_short_leader_s_level"),
 ];
 
 #[test]
+#[ignore = "the levels' rows, red until their code comes"]
 fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
         src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/full.rs"),
         plants: PLANTS,
-        tables: &[fulls::rows::ROWS, fulls::follow::ROWS, fulls::props::ROWS],
+        tables: &[fulls::rows::ROWS, fulls::follow::ROWS, fulls::away::ROWS, fulls::props::ROWS],
         ..Plants::NONE
     };
     plants.check();

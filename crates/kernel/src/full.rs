@@ -40,6 +40,41 @@ pub const DISK_FULL: u8 = 71;
 /// so free space that moves by less does not flip short.
 pub const BAND: u64 = 1 << 20;
 
+/// The small room kept above the threshold for the small writes short lets
+/// through, calls' takes and the writes of `#sessions` (HEAL 2.11): short
+/// comes below the threshold plus it, low below the threshold.
+pub const SMALL: u64 = 1 << 20;
+
+/// The wait `disk-full`'s answer names, in milliseconds (SHAPES 7.5 field
+/// 6; HEAL 2.11): a client waits it in full before it tries again.
+pub const AGAIN_MS: u64 = 1_000;
+
+/// A thread's level of free space, one byte (HEAL 2.11): room; short, data
+/// writes refused; low, calls' takes and `#sessions`' writes refused too.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Level {
+    #[default]
+    Room = 0,
+    Short = 1,
+    Low = 2,
+}
+
+impl Level {
+    /// The level Node sets a group of `#sessions` to.
+    #[must_use]
+    pub const fn sessions(self) -> Level {
+        self
+    }
+}
+
+/// The retry-after Node writes in an answer of `code` (SHAPES 7.5 field 6).
+#[must_use]
+pub const fn retry_after(code: u8) -> Option<u64> {
+    let _ = code;
+    None
+}
+
 /// A kernel thread's view of its disk's free space (HEAL 2.11).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Space {
@@ -89,10 +124,14 @@ impl Space {
         self.reckon()
     }
 
-    /// Whether space is short: data writes are refused.
+    /// Its level.
     #[must_use]
-    pub const fn short(&self) -> bool {
-        self.short
+    pub const fn level(&self) -> Level {
+        if self.short {
+            Level::Low
+        } else {
+            Level::Room
+        }
     }
 
     /// The free space short is judged on: the last posted, less the rows
@@ -121,10 +160,10 @@ impl Space {
 }
 
 impl Group {
-    /// Its thread's [`Space`] says space is short, or not: Node calls it
-    /// at each change, for every group of the thread.
-    pub fn short(&mut self, short: bool) {
-        self.open.short = short;
+    /// Its thread's [`Space`]'s level: Node calls it at each change, for
+    /// every group of the thread.
+    pub fn short(&mut self, level: Level) {
+        self.open.short = level != Level::Room;
     }
 }
 
