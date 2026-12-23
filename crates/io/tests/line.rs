@@ -256,6 +256,27 @@ fn drive(threads: Option<Threads>) {
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// A test build's dials (spec/SHELL.md 5.5, "The laptop's next sitting"):
+/// `FERO_PINS_DIALS` read as `bare` reads its own, refused as `bare`
+/// refuses it, and unset, no dial at all.
+#[cfg(feature = "pins")]
+#[test]
+fn the_pins_dials_read_as_bare_s_and_unset_are_none() {
+    use io::dials::Dials;
+    let read = |v: Option<&str>| {
+        let v = v.map(str::to_string);
+        Pins::read_from(&move |name| if name == "FERO_PINS_DIALS" { v.clone() } else { None })
+    };
+    assert_eq!(read(None).unwrap().dials, None, "no switch, no dial");
+    assert_eq!(read(None).unwrap(), Pins::default());
+    let spun = Dials { spin_ns: 0, wake_ns: 0, ..Dials::shell() };
+    assert_eq!(read(Some("spin=0,wake=0")).unwrap().dials, Some(spun));
+    for bad in ["spin=x", "tick=5", "threads=3", "spin=1,spin=1", ""] {
+        let e = read(Some(bad)).expect_err(bad);
+        assert_eq!(e.code, 120, "{bad}: config");
+    }
+}
+
 /// A test build's switches (spec/SHELL.md 5.5, "The rows on the addon"):
 /// all off in a build without the feature `pins`; and the report's lines,
 /// as `bare` says them, which the pins' runner reads.

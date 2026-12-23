@@ -25,7 +25,7 @@ DIALS = {
     'ready': (['code', '16384', '1048576'], ['perf09']),
 }
 
-DIALS_LINE = re.compile(r'^server (\d): dials threads (\d+) ready (\d+)$', re.M)
+DIALS_LINE = re.compile(r'^server (\d): dials threads (\d+) ready (\d+)(?: spin \d+ wake \d+)?$', re.M)
 STOPPED = re.compile(r'^server (\d): stopped (\S+) blocks (\S+) pauses (\S+) tape-lost (\S+)$', re.M)
 P09 = re.compile(r'^perf09: answered \d+ over seconds 3 to 13, (\d+) a second, from (\d+) of (\d+) sessions$', re.M)
 P09_HELD = re.compile(r'^held: (.*)$', re.M)
