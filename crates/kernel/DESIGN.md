@@ -701,7 +701,7 @@ The gates are rows of [tools/gates.mjs](../../tools/gates.mjs): the quick set be
 | 1 | `fmt`, `clippy`, `clippy-kernel` |
 | 2 | `test`, `test-kernel` |
 | 3 | `raft` |
-| 4 | `wasm`, `wasm-full` |
+| 4 | `wasm`, `wasm-trap`, `wasm-full` |
 | 5 | none: it was probe P2's world, which is gone |
 | 6, 10, 11 | none: run by hand, below |
 | 7 | `rule-scan`, `ledger` |
@@ -711,7 +711,7 @@ The gates are rows of [tools/gates.mjs](../../tools/gates.mjs): the quick set be
 
 The kernel has rows of its own in gates 1 and 2 because a workspace build turns `switch` and `tally` on for it: only a build of the kernel alone checks it without them (1.3). What the rows cannot say:
 
-- **Gate 4** shows that the kernel runs the same native and as WASM. After a change to `crates/wasm/compare.sh`, run its `selftest` and `trap` too: the trap must make the lines differ.
+- **Gate 4** shows that the kernel runs the same native and as WASM. `wasm-trap` plants a machine-sized number, and the lines must then differ, so the compare can fail. After a change to `crates/wasm/compare.sh`, run its `selftest` too.
 - **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the leader-path world's lines stay the same byte for byte, unless the commit says which move and why. The block is `sim-run lead <config> 1 50 --option <O>` for each of the 8 configurations with each of `kag-c0` and `ka-c0`, and with `--option kag-c0 --writes-only`: 24 runs, stdout and stderr, against a build of the commit before.
 - **Gate 9** runs on every change to `wire` or `kernel`. The run ends `FAIL kernel-vs-best` while any pin is over its bar, so it is read line by line (5.6, "How a run is read").
 - **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red.

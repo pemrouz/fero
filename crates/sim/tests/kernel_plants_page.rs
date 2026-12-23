@@ -17,7 +17,7 @@
 //! A second table, `KERNEL_PLANTS_CALLS`, holds the 34 rows of the record
 //! with calls. The design's 4.2 ("At D4") and the page's frame ("The frame
 //! of the kernel's record with calls", (b)) fix the seven rows that change
-//! or are new, before any run of them; the other 26 are stage B's. This
+//! or are new, before any run of them; the other 27 are stage B's. This
 //! test holds that table to both pages the same way.
 //!
 //! The client's and the world's plants (`PLANTS`) switch nothing in the
@@ -386,6 +386,43 @@ fn the_clients_and_the_worlds_plants_are_the_pages() {
         PlantRow { breaks: "stream-numbers.99", ..PLANTS[0] },
     ];
     assert_eq!(world_gaps(&page, &ledger, &wrong).len(), 2, "each is seen");
+}
+
+/// Each plant that the ledger's evidence names under models/leader-path, and
+/// that no row here shows for a rule the ledger names it for. A row is a
+/// plant's id and the rule it shows; one record is one line of the ledger.
+fn unshown(ledger: &str, rows: &[(&str, &str)]) -> Vec<String> {
+    let names = |line: &str, plant: &str| {
+        let parts = line.split("models/").skip(1).filter(|p| p.starts_with("leader-path"));
+        parts.flat_map(|p| p.split(|c: char| !c.is_ascii_alphanumeric())).any(|w| w == plant)
+    };
+    let mut plants: Vec<&str> = rows.iter().map(|r| r.0).collect();
+    plants.sort_unstable();
+    plants.dedup();
+    let mut out = Vec::new();
+    for plant in plants {
+        let shown: Vec<&str> = ledger
+            .lines()
+            .filter(|l| names(l, plant))
+            .filter_map(|l| l.split("\"id\":\"").nth(1)?.split('"').next())
+            .collect();
+        if !shown.is_empty() && !rows.iter().any(|r| r.0 == plant && shown.contains(&r.1)) {
+            out.push(format!("{plant}: the ledger shows {} by it, and no row does", shown.join(", ")));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_plant_in_the_ledgers_evidence_rides_a_row_of_that_rule() {
+    let ledger = read("../../spec/ledger.json");
+    let kernel = KERNEL_PLANTS_CALLS.iter().flat_map(|r| r.plants.iter().map(|p| (*p, r.id)));
+    let rows: Vec<(&str, &str)> = kernel.chain(PLANTS.iter().map(|r| (r.id, r.breaks))).collect();
+    assert_eq!(unshown(&ledger, &rows), Vec::<String>::new());
+    // G3 on a rule the ledger does not name it for, and s01 on another's.
+    let moved: Vec<(&str, &str)> =
+        rows.iter().map(|r| if ["G3", "s01"].contains(&r.0) { (r.0, "row-version.1") } else { *r }).collect();
+    assert_eq!(unshown(&ledger, &moved).len(), 2, "each is seen");
 }
 
 #[test]

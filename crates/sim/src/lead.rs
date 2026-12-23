@@ -4445,6 +4445,18 @@ mod tests {
         assert!(c.runs > 100 && c.hands > 100 && c.root_runs > 5 && c.nested_ok > 5, "{c:?}");
     }
 
+    /// `Config::ALL` leaves out the two configurations made for one plant
+    /// each. A seed panics at a monitor's word, so one of each with every
+    /// rule on is the lockstep on odd bytes and on lists.
+    #[test]
+    fn the_configurations_of_one_plant_run_clean() {
+        for cfg in [Config::BYTES, Config::SHAPES] {
+            let mut e = Exec::new(LeadWorld::<KernelPath>::new(cfg, StreamOption::Pick));
+            let _ = run_lead_seed(&mut e, 1);
+            assert!(e.world().counters.applied > 100, "{}: too little ran", cfg.name);
+        }
+    }
+
     #[test]
     #[should_panic(expected = "monitor: calls: server 0: call (9, 1) answered code 0 before every record")]
     fn the_calls_monitor_sees_an_ok_before_a_write_to_the_other_group_lands() {

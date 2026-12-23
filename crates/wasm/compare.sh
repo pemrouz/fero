@@ -15,7 +15,8 @@
 #
 #   SHARD  the shard of each configuration's seeds 1 to 1,000, as
 #          lead-sweep's --shard takes it. Default 0/10: 100 seeds a
-#          configuration, 800 in all.
+#          configuration, 800 in all. The trap shows in every seed, so its
+#          default is 0/100, 80 in all.
 #   WORK   where the seed lines go. Default a fresh temporary folder,
 #          removed at the end; a folder given is kept.
 #
@@ -25,7 +26,8 @@
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
-SHARD=${SHARD:-0/10}
+case "${1:-check}" in trap) few=0/100 ;; *) few=0/10 ;; esac
+SHARD=${SHARD:-$few}
 case "$SHARD" in *[!0-9/]*|/*|*/|*/*/*|'') echo "FAILED wasm compare: SHARD is i/n"; exit 1 ;; esac
 TARGET=${CARGO_TARGET_DIR:-$ROOT/target}
 if [ -z "${WORK:-}" ]; then
