@@ -702,7 +702,6 @@ fn as_written_a_dead_new_voter_behind_holds_the_leave_for_good() -> Result<(), S
 fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), String> {
     const ROUND: u64 = 2;
     let mut b = three_no_spare().build();
-    b.heal.stop_dials(dials(false));
     let mut going = Going::new();
     let (mut end, mut yeses) = (b.commit, 0u32);
     for k in 0..50 {
@@ -714,7 +713,7 @@ fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), Strin
         b.heal.answer(peer(B), end - 1, false, now);
         b.heal.answer(peer(C), end - 1, false, now);
         if going.ask(now, AGAIN) {
-            b.heal.leave(peer(B), now);
+            b.heal.leave(peer(B), now, &dials(false));
         }
         b.step(now);
         if let Some((_, index)) = b.heal.yes() {
@@ -734,7 +733,7 @@ fn a_yes_is_given_once_an_ask() -> Result<(), String> {
     same("the first yes", yes, Some((B, 12)))?;
     let (_, yes) = step_yes(&mut b);
     same("a second step", yes, None)?;
-    b.heal.leave(peer(B), NOW);
+    b.heal.leave(peer(B), NOW, &dials(false));
     let (_, yes) = step_yes(&mut b);
     same("a new ask", yes, Some((B, 12)))
 }
@@ -806,10 +805,9 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     }
     .says(D, RETIRING);
     let mut b = w.build();
-    b.heal.stop_dials(dials(false));
-    b.heal.leave(peer(D), NOW - LEAVE);
+    b.heal.leave(peer(D), NOW - LEAVE, &dials(false));
     same("the learner's ask", b.step(NOW), Got::Wait)?;
-    b.heal.leave(peer(B), NOW - LEAVE);
+    b.heal.leave(peer(B), NOW - LEAVE, &dials(false));
     same("the ask kept", b.heal.leaver().map(crate::heals::letter), Some(B))?;
     same("the voter's leave", b.step(NOW + 1), Got::Remove(C))
 }

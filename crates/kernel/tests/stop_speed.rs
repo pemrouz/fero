@@ -49,9 +49,10 @@
 //! check on 8 threads. A sweep by the voters' row numbers, which Node
 //! finds once at each config change (kept), against the same sweep by
 //! peer id (`stop::free`, `stop::keeps`), which looks each voter up in
-//! the table's tree: a drain's 4.0 to 4.1 ns a group against 9.2 to 9.5
-//! at 100 and 4,096 groups (about 57 % less), 9.4 against 12.0 ns at one;
-//! a leave's 2.4 to 2.6 against 5.0 to 5.1 (about half), the same at one.
+//! the table's tree: a drain's 3.8 to 4.1 ns a group against 9.0 to 9.5
+//! at 100 and 4,096 groups (about 57 % less), 8.9 to 9.4 against 11.7 to
+//! 12.0 ns at one; a leave's 2.4 to 2.7 against 4.8 to 5.1 (about half),
+//! the same at one, in two readings.
 //! Earlier pairs, kept in the history: the peer-id form with the
 //! leader's row found once against the form that found it twice, 16 to
 //! 22 % less a group; and `Going` with its ask's time `u64::MAX` before
@@ -61,14 +62,18 @@
 //! Read on this box, the box's swing about twice from one run to the next
 //! (each line's ratio to its yardstick holds better): each read of a
 //! group's gate 0.3 to 0.4 ns (a field read, half a list's index), its
-//! fold 0.7; the gate read again at a system record's apply 7.6 ns; the
-//! two guards 0.7 to 0.8 ns and a join's check 0.9; a thread's drain
-//! report 4.0 to 4.1 ns a group with its leader up (about 17 µs at 4,096
-//! groups), a leave's 2.4 to 2.6 (about 10 µs at 4,096); a stopping
-//! leader's step that hands its group over 41 to 42 ns a group at 1, 100
-//! and 4,096 groups on one table set (the first reading built a table set
-//! a group, and at 4,096 read 148 to 270 ns, the cache's misses, not the
-//! step); and a leader's yes 200 to 210 ns.
+//! fold 0.7 to 0.9; the gate read again at a system record's apply 7.6
+//! to 7.7 ns; the two guards 0.7 to 0.8 ns and a join's check 0.9; a
+//! thread's drain report 3.8 to 4.1 ns a group with its leader up (about
+//! 16 µs at 4,096 groups), a leave's 2.4 to 2.7 (about 11 µs at 4,096); a
+//! stopping leader's step that hands its group over 40 to 42 ns a group
+//! at 1, 100 and 4,096 groups on one table set (the first reading built a
+//! table set a group, and at 4,096 read 148 to 270 ns, the cache's
+//! misses, not the step); and a leader's yes 78 to 84 ns, the leaver's
+//! peer id found once (a reading that worked it out from the names in
+//! the timed loop read 200 to 210 ns, the harness's cost, not the step's).
+//! A group's `Heal` is 320 bytes, 16 less since the leave's dials come
+//! with each ask, one copy a thread.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test stop_speed -- --ignored --nocapture`.
@@ -93,6 +98,9 @@ use kernel::version::{self, Build, Gate, Held};
 /// machines' reach long, so each step may give the transfer again.
 const OPTS: Opts =
     Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
+
+/// The dials a leave's ask comes with.
+const DIALS: Dials = Dials { leave_ms: 20_000, by_answer: false };
 
 /// The kernel threads of the front's cases.
 const THREADS: u32 = 8;
@@ -333,7 +341,6 @@ fn stopping(w: &W, kind: Option<Kind>) -> Built {
     }
     heal.stopping(kind);
     heal.calls(false);
-    heal.stop_dials(Dials { leave_ms: 20_000, by_answer: false });
     b.heal = heal;
     b
 }
@@ -607,9 +614,12 @@ fn speed() {
     let steps = 200_000;
     let w = healthy().says(B, RETIRING);
     let mut b = stopping(&w, None);
-    b.heal.leave(peer(B), NOW);
+    b.heal.leave(peer(B), NOW, &DIALS);
     assert_eq!(step(&mut b, NOW), None, "the yes");
     assert_eq!(b.heal.yes(), Some((peer(B), 12)), "the yes names the commit");
+    // The leaver's peer id found once: the harness's `peer` works it out
+    // from the names each call, which costs about as much as the step.
+    let leaver = peer(B);
     read(
         "yes",
         1,
@@ -618,7 +628,7 @@ fn speed() {
             timed(steps, |_| {
                 // The leaver's ask again each time, which wants a new yes
                 // (another peer's would be dropped: only `B` retires).
-                b.heal.leave(peer(B), NOW);
+                b.heal.leave(black_box(leaver), NOW, &DIALS);
                 black_box(step(black_box(&mut b), black_box(NOW)));
                 black_box(b.heal.yes());
             })

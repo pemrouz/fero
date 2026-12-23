@@ -180,7 +180,6 @@ fn the_stop_and_the_versions_name_no_heap_word() {
             "pub fn folds(",
             "pub fn stopping(",
             "pub fn calls(",
-            "pub fn stop_dials(",
             "pub fn leave(",
             "pub fn yes(",
             "pub fn leaver(",
@@ -243,7 +242,6 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
         let now = NOW + k * WON;
         for ((w, kind, ask, want), b) in worlds.iter().zip(built.iter_mut()) {
             b.heal.lead(b.applied);
-            b.heal.stop_dials(Dials { leave_ms: LEAVE, by_answer: false });
             for &l in w.voters.iter().chain(&w.learners).filter(|&&l| l != w.me) {
                 let (matched, age) = w.answers.get(&l).copied().unwrap_or((w.commit, Some(0)));
                 if let Some(age) = age {
@@ -255,7 +253,7 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
                 b.heal.calls(false);
             }
             if let Some((l, age)) = ask {
-                b.heal.leave(peer(*l), now - age);
+                b.heal.leave(peer(*l), now - age, &Dials { leave_ms: LEAVE, by_answer: false });
             }
             let got = b.step(now);
             assert_eq!(&got, want, "round {k}: {w:?}");

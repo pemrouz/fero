@@ -47,8 +47,7 @@ pub fn stopping(w: &W, kind: Kind) -> Built {
 #[must_use]
 pub fn asked(w: &W, leaver: u8, age: u64, d: Dials) -> Built {
     let mut b = w.build();
-    b.heal.stop_dials(d);
-    b.heal.leave(peer(leaver), NOW - age);
+    b.heal.leave(peer(leaver), NOW - age, &d);
     b
 }
 

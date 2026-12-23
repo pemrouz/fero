@@ -195,7 +195,6 @@ impl World {
         grp.leader = Some(l);
         grp.heal = Heal::new(OPTS);
         grp.heal.lead(grp.log[usize::from(l)]);
-        grp.heal.stop_dials(dials(self.by_answer));
         grp.calls = false;
         if kind.is_some() {
             grp.heal.stopping(kind);
@@ -230,7 +229,6 @@ fn run(seed: u64) -> Result<(), String> {
         let leader = voters[usize::try_from(d.below(3)).unwrap()];
         let mut heal = Heal::new(OPTS);
         heal.lead(10);
-        heal.stop_dials(dials(w.by_answer));
         w.groups.push(Group {
             placement: voters.clone(),
             voters,
@@ -385,7 +383,7 @@ fn run(seed: u64) -> Result<(), String> {
                     && w.reach(s, l)
                     && w.stoppers[i].going[g].ask(now, crate::heals::AGAIN)
                 {
-                    w.groups[g].heal.leave(peer(s), now);
+                    w.groups[g].heal.leave(peer(s), now, &dials(w.by_answer));
                 }
             }
             // The leader's step on the world's facts.

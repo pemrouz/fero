@@ -1206,18 +1206,18 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   which look up no peer id; `writes`, whether a leader takes a write;
   and `Going`, a leaver's ask of the group's leader and the yes it
   takes, kept only while its log holds no more than the yes's index. In
-  `heal.rs`, a stopping leader hands each group over once its calls
-  end (`Heal::stopping`, `Heal::calls`), a leaving only voter promotes a
-  learner first, and a kept `LEAVE` ask (`Heal::leave`) gets a yes
-  (`Heal::yes`); every marker sits here. `tests/stop.rs` runs its rows
-  (`tests/stops/`, a drawn world of machines and groups through stops,
-  cut links and crashes among them), `tests/stop_plants.rs` switches
-  each of its eight marked ids off in turn and lists the clean-stop
-  model's fixes left out by hand, `tests/stop_room.rs` holds this file,
-  `version.rs` and the stop's sites in `heal.rs` to no heap word and,
-  with `tally`, warm heals' room through a stop, and
-  `tests/stop_speed.rs` is the timed reading of both files, ignored in
-  the suite.
+  `heal.rs`, a stopping leader hands each group over once its calls end
+  (`Heal::stopping`, `Heal::calls`), a leaving only voter promotes a
+  learner first, and a kept `LEAVE` ask (`Heal::leave`, with its
+  thread's dials) gets a yes (`Heal::yes`); every marker sits here.
+  `tests/stop.rs` runs its rows (`tests/stops/`, a drawn world of
+  machines and groups through stops, cut links and crashes among them),
+  `tests/stop_plants.rs` switches each of its eight marked ids off in
+  turn and lists the clean-stop model's fixes left out by hand,
+  `tests/stop_room.rs` holds this file, `version.rs` and the stop's
+  sites in `heal.rs` to no heap word and, with `tally`, warm heals' room
+  through a stop, and `tests/stop_speed.rs` is the timed reading of both
+  files, ignored in the suite.
 - `version.rs` (step G10's kernel half; HEAL 2.14): settings, versions
   and the fold version. `Build` is what this server's build speaks and
   runs. `Gate`, one a group, is read again at each change of what it

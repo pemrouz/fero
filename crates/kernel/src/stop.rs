@@ -40,7 +40,8 @@ pub enum Kind {
     Leave,
 }
 
-/// The dials of a leave at a group's leader, from Node.
+/// The dials of a leave at a group's leader, from Node: one copy a
+/// thread, handed in with each `LEAVE` ask (`Heal::leave`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// `leave.ms`: from a leave's first ask, how long its leader waits
@@ -51,9 +52,6 @@ pub struct Dials {
     /// on, over the voters left that answer now, a majority.
     pub by_answer: bool,
 }
-
-/// No leave's dials given: `leave.ms` never ends, the words as written.
-pub const DIALS: Dials = Dials { leave_ms: u64::MAX / 4, by_answer: false };
 
 /// What one kernel thread says of its part in a stop (kind 23's form 23).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

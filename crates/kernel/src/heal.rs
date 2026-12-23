@@ -366,8 +366,6 @@ pub struct Heal {
     stop: Option<stop::Kind>,
     /// Whether calls at the group still run at this copy.
     calls: bool,
-    /// A leave's dials.
-    dials: stop::Dials,
     /// A leaver's ask kept.
     leave: Option<Leave>,
     /// The yes the last step gave, until Node takes it.
@@ -378,13 +376,15 @@ pub struct Heal {
 #[derive(Clone, Copy, Debug)]
 struct Leave {
     peer: u64,
-    /// When its first ask came: `leave.ms` runs from it.
-    first: u64,
+    /// When `leave.ms` from its first ask ends.
+    due: u64,
     /// Whether this ask has its yes.
     answered: bool,
     /// Whether another leaver's ask takes its place: its leaver is none of
     /// the voters and its yes waits.
     yields: bool,
+    /// The owner's seam, from the dials its first ask came with.
+    by_answer: bool,
 }
 
 impl Heal {
@@ -411,7 +411,6 @@ impl Heal {
             handed: false,
             stop: None,
             calls: false,
-            dials: stop::DIALS,
             leave: None,
             yes: None,
         }
@@ -566,22 +565,22 @@ impl Heal {
         self.rest = false;
     }
 
-    /// The dials of a leave at this leader (HEAL 2.7): `leave.ms` and the
-    /// owner's seam.
-    pub fn stop_dials(&mut self, dials: stop::Dials) {
-        self.dials = dials;
-    }
-
-    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7).
-    /// One ask is kept at a time: another leaver's, while one waits
-    /// unanswered, is passed over, and its leaver asks again; but not
-    /// while the one kept is a non-voter's whose yes waits, since only a
-    /// voter's kept ask can bring a dead voter's removal.
-    pub fn leave(&mut self, peer: u64, now: u64) {
+    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
+    /// this server's `dials`: `leave.ms` and the owner's seam, one copy a
+    /// thread, which an ask kept takes from its first ask, so no heal
+    /// holds a copy of its own. One ask is kept at a time: another
+    /// leaver's, while one waits unanswered, is passed over, and its
+    /// leaver asks again; but not while the one kept is a non-voter's
+    /// whose yes waits, since only a voter's kept ask can bring a dead
+    /// voter's removal.
+    pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
             Some(l) if !l.answered && !l.yields => {}
-            _ => self.leave = Some(Leave { peer, first: now, answered: false, yields: false }),
+            _ => {
+                let due = now.saturating_add(dials.leave_ms);
+                self.leave = Some(Leave { peer, due, answered: false, yields: false, by_answer: dials.by_answer });
+            }
         }
         self.rest = false;
     }
@@ -1173,7 +1172,7 @@ impl Heal {
             // the ask waits unanswered, from `leave.ms` after it first came,
             // and while the leaver answers, so that it and this server are
             // a majority of the voters left.
-            let due = f.now >= ask.first.saturating_add(self.dials.leave_ms);
+            let due = f.now >= ask.due;
             if leaver_votes && self.answers(f, lv) && sites::removes_dead(due) {
                 if let Some(&d) = v.iter().find(|&&x| x != lv && x != me && !self.answers(f, x)) {
                     return Some(Out::Remove(d));
@@ -1202,7 +1201,7 @@ impl Heal {
         let mut all = true;
         let mut least = u64::MAX;
         for &x in v.iter().filter(|&&x| x != lv && x != me) {
-            if self.dials.by_answer && !self.answers(f, x) {
+            if ask.by_answer && !self.answers(f, x) {
                 continue;
             }
             match self.seats.iter().find(|s| s.peer == x) {
