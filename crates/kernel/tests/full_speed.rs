@@ -1,7 +1,7 @@
 //! A full disk's timed reading (spec/HEAL.md 2.11). The refusal sits on
-//! every group's write path (the kernel's DESIGN 5.6, PK1), so while space
-//! is not short it must cost one read of a field the door already has at
-//! hand and no heap. A reading, never a bar: every number it prints is
+//! every group's write path (the kernel's DESIGN 5.6, PK1), so while the
+//! group's level is room it must cost one read of a byte the door already
+//! has at hand and no heap. A reading, never a bar: every number it prints is
 //! provisional until the quiet machine reads it.
 //!
 //! The cases, printed in nanoseconds an ask. One group leads, its 4,096
@@ -11,6 +11,10 @@
 //! - `step`: the whole leader step, as `guard_time.rs` runs it: each ask
 //!   read by `wire`, judged, the batch sealed, appended, committed,
 //!   applied and taken;
+//! - `call`: 64 calls' takes a step (`Input::Call`), each on a partition
+//!   of its own, where a call is refused once low; the rest off the clock,
+//!   each call ended by a hand-in once its take has committed, its
+//!   yardstick the CRC-32 of its row steps;
 //! - `refused`: the same sets while the group is short, each refused
 //!   `disk-full` at the door;
 //! - `removes, short`: whole-row removes of rows not there while short,
@@ -29,19 +33,23 @@
 //! and tick, which read each machine's full time, are read by
 //! `members_speed.rs`.
 //!
-//! The reading on this box, twelve rounds (provisional; median ns, the
-//! median ratio to the yardstick beside it): `judge` 229.2 (12.73),
-//! `step` 483.8 (31.26), `refused` 57.0 (2.96), `removes, short` 261.6
-//! (20.55), `post` 3.5, `spent` 3.0.
+//! The reading on this box (provisional; median ns, the median ratio to
+//! the yardstick beside it), the write path twelve runs, each beside one
+//! of the kernel before the two levels in the order A B B A: `judge` 252.0
+//! (12.28; before, 12.28), `step` 633.8 (30.74; before, 30.68), `call`
+//! 363.6 (32.33; before, 31.92); the refusal's cases five runs:
+//! `refused` 61.7 (3.04), `removes, short` 260.4 (20.62), `post` 4.1,
+//! `spent` 3.7.
 
 extern crate alloc;
 
 use core::hint::black_box;
 use std::time::Instant;
 
-use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+use kernel::{Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
-use wire::change::{Step, Type};
+use wire::change::{put_steps, Step, Type};
+use wire::hand::{put_hand_in, Head, Outcome};
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
@@ -56,6 +64,8 @@ const K: u64 = 64;
 const STEPS: u64 = 256;
 /// The rows the sets write in turn.
 const ROWS: u64 = 4096;
+/// The calls' stream.
+const CALLS: u64 = 2;
 /// Runs warmed, then timed.
 const WARM: usize = 3;
 const TIMED: usize = 9;
@@ -85,6 +95,9 @@ struct Side {
     index: u64,
     row: u64,
     value: Vec<u8>,
+    /// The calls' next number and their floor.
+    call: u64,
+    call_floor: u64,
 }
 
 impl Side {
@@ -99,6 +112,8 @@ impl Side {
             index: 0,
             row: 0,
             value: enc(&user),
+            call: 1,
+            call_floor: 1,
         };
         s.g.step(&mut s.c, Input::Gained { term: 1, tail: &[] }, &mut s.fx);
         for _ in 0..ROWS / K {
@@ -126,6 +141,19 @@ impl Side {
                 let name = format!("gone{}", self.row);
                 self.row += 1;
                 write(&name, None)
+            })
+            .collect()
+    }
+
+    /// `K` calls' row keys, each on a partition of its own in turn.
+    fn calls(&mut self) -> Vec<Vec<u8>> {
+        (0..K)
+            .map(|_| {
+                let part = format!("call-{}", self.row % ROWS);
+                self.row += 1;
+                let mut key = Vec::new();
+                put_steps(&mut key, &[Step::Text(&part), Step::Text("c")]);
+                key
             })
             .collect()
     }
@@ -212,6 +240,47 @@ impl Side {
     }
 }
 
+impl Side {
+    /// The calls' steps alone on `keys`, each a call's take, the rest off
+    /// the clock: sealed, appended, committed, applied and taken, then each
+    /// call ended by a hand-in with no change. ns.
+    fn take(&mut self, keys: &[Vec<u8>]) -> u128 {
+        let calls: Vec<CallAsk<'_>> = keys
+            .iter()
+            .map(|k| {
+                let rows = Reader::new(k).steps().expect("a row key reads strictly");
+                let number = self.call;
+                self.call += 1;
+                let reply = Reply { link: 3, tag: 0, ask: number, session: 1 };
+                CallAsk { reply, stream: CALLS, number, floor: self.call_floor, copy: 0, before: 0, rows }
+            })
+            .collect();
+        let mut answered = 0;
+        let t = Instant::now();
+        for call in &calls {
+            self.g.step(&mut self.c, Input::Call(black_box(*call)), &mut self.fx);
+            answered += self.fx.answers.len();
+        }
+        let took = t.elapsed().as_nanos();
+        assert!(answered == 0 && self.fx.full.is_none(), "every call taken, its take answering nothing");
+        self.after();
+        assert_eq!(self.fx.calls.len(), calls.len(), "every call goes up");
+        let undefined = enc(&Value::Undefined);
+        let mut ended = 0;
+        for call in &calls {
+            let head = Head { resource: OPTS.resource, group: OPTS.group, link: 3, ask: call.reply.ask };
+            let mut bytes = Vec::new();
+            put_hand_in(&mut bytes, &head, Outcome::Ended(&undefined), 0);
+            self.g.step(&mut self.c, Input::HandIn(&bytes), &mut self.fx);
+            ended += self.fx.answers.iter().filter(|a| a.code == 0).count();
+        }
+        assert_eq!(ended, calls.len(), "every call ends at once, its take committed");
+        self.after();
+        self.call_floor = self.call;
+        took
+    }
+}
+
 /// One run of a case: `STEPS` steps, its asks made off the clock. Gives
 /// the case's ns and the yardstick's, run first over the same bytes.
 fn run(
@@ -282,6 +351,7 @@ fn the_write_path_times() {
     let mut s = Side::new();
     read("judge", &mut s, Side::sets, |s, b| s.judge(b, 0));
     read("step", &mut s, Side::sets, Side::whole);
+    read("call", &mut s, Side::calls, Side::take);
 }
 
 /// The refusal's own cases.
@@ -303,7 +373,7 @@ fn the_refusal_times() {
         changed += u64::from(space.post(black_box(if i % 2 == 0 { 0 } else { 1 << 30 }), 0));
     }
     let took = t.elapsed().as_nanos();
-    assert_eq!(changed, n, "each post moves short");
+    assert_eq!(changed, n, "each post moves the level");
     println!("post             {:>7} ns a post", shown(took * 10 / u128::from(n)));
     space.post(1 << 40, 0);
     let t = Instant::now();
@@ -311,6 +381,6 @@ fn the_refusal_times() {
         changed += u64::from(space.spent(black_box(100)));
     }
     let took = t.elapsed().as_nanos();
-    assert_eq!(changed, n, "no row handed moves short");
+    assert_eq!(changed, n, "no row handed moves the level");
     println!("spent            {:>7} ns a row", shown(took * 10 / u128::from(n)));
 }
