@@ -18,7 +18,7 @@
 //!
 //! It is pure state: free space and the time come in as numbers, so a life
 //! replays from its inputs. Node does not call it yet (HEAL 2.11, "What
-//! Node and `io` do").
+//! Node, `io` and `wire` do").
 
 use rule::rule;
 use wire::ask::Write;
