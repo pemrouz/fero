@@ -14,17 +14,18 @@ export class Routes {
   readonly #groupOf = new Uint16Array(SLOTS)
   readonly #groups = new Map<number, Group>()
 
-  constructor(check: CheckAnswer) { this.learn(check) }
-
-  /** Takes a check's answer: the layout, the members, and each leader hint it gives. */
-  learn(check: CheckAnswer): void {
+  /** Takes a check's answer: the layout, the members, and each leader hint it gives. Gives the groups with a new leader. */
+  learn(check: CheckAnswer): number[] {
+    const fresh: number[] = []
     for (const run of check.layout) this.#groupOf.fill(run.group, run.first, run.first + run.len)
     for (const g of check.groups) {
       const members = g.members.map((m) => m.address)
       const known = this.#groups.get(g.number)
       const hint = g.leader === NO_LEADER_HINT ? null : (members[g.leader] ?? null)
+      if (hint !== null && hint !== known?.leader) fresh.push(g.number)
       this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
     }
+    return fresh
   }
 
   /** The group that holds `slot`. */
@@ -49,12 +50,18 @@ export class Routes {
   /** Every address the layout names, in its order. */
   addresses(): string[] { return [...new Set([...this.#groups.values()].flatMap((g) => g.members))] }
 
-  /** `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`). */
-  moved(group: number, where: string): void {
+  /**
+   * `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`).
+   * Gives whether that is a new leader.
+   */
+  moved(group: number, where: string): boolean {
     const g = this.#groups.get(group)
-    if (g === undefined) return
+    if (g === undefined || g.leader === where) return false
     // Off, the same guess is tried again.
-    rule('route-smart.1', () => { g.leader = where })
+    return rule('route-smart.1', () => {
+      g.leader = where
+      return true
+    }, false)
   }
 
   /**

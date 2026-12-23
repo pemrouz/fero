@@ -1,0 +1,431 @@
+// The attempts under way (client DESIGN 2.4): each write, bare mark and call of this client not
+// ended, in the order made. An attempt is encoded at issue, then sent as copies, each with a
+// fresh head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
+// and the routing's in route.ts. A copy is put on its link inside the client's drain, and only on
+// a link that is up, so none waits on a link for its attempt to end before it.
+import { rule } from './rule.ts'
+import { type AskBody, type AskHead } from './codec/ask.ts'
+import { type Answer } from './codec/answer.ts'
+import { type Step } from './codec/change.ts'
+import { DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { VERSION } from './codec/frame.ts'
+import { versionText } from './codec/version.ts'
+import { acksOf } from './batch.ts'
+import { type Behind } from './behind.ts'
+import { CALL_MS, callTarget, pastDeadline, unknownIsFinal } from './call.ts'
+import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
+import { Ack, Handle } from './handle.ts'
+import { type Link, LinkFault, type Links } from './link.ts'
+import { type Holder, type Opens, type Resource, SESSIONS } from './opens.ts'
+import { Queue } from './queue.ts'
+import { NOT_NOW_MS, notNow } from './route.ts'
+import { AGAIN_MS, type Net, type Selections } from './select.ts'
+import { type Attempt, type Stream, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
+import { bodyOf, carriesOp } from './write.ts'
+
+/** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
+export const WRITE_MS = 10_000
+/**
+ * After `gap`, the writes go again this long after: at the client's next tick, never in the
+ * turn the answer came, so a server that answers `gap` at once meets one copy a tick.
+ */
+export const GAP_MS = 1
+
+/** Told when an attempt ends, after its handle: the lease's way to hear its own writes (2.7). */
+export type Told = (ok: boolean, value: unknown) => void
+
+/** What a verb asks to go: its checks made, its body encoded once. */
+export interface Ask {
+  readonly res: Resource
+  readonly holder: Holder | null
+  readonly kind: Attempt['kind']
+  readonly stream: Stream
+  /** Null for a root call, which takes no number. */
+  readonly slot: number | null
+  /** The caller's number, else the stream's next. */
+  readonly given?: bigint | undefined
+  readonly marked: boolean
+  readonly body: AskBody
+  readonly encode: Attempt['encode']
+  /** A call's path; none on a write. */
+  readonly rows?: readonly Step[]
+  readonly path?: readonly Step[]
+  readonly key: readonly string[]
+  readonly items?: readonly (readonly string[])[]
+  /** Called with the answer, after the handle. */
+  readonly told?: Told | undefined
+  /** Whether it waits in the queue of app writes (`write-surface.12`). */
+  readonly counted?: boolean
+}
+
+/** No step: the path of an attempt that is no call. */
+const NONE: readonly Step[] = []
+
+/** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
+const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
+
+/** The FeroError of an answer's refusal (`error-shape.1`). */
+const refusal = (a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error =>
+  fromWire(ans.code, {
+    outcome, resource: a.resource, key: keyOf(a), attempt: a.name,
+    ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
+    ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
+    ...(ans.reason === null ? {} : { reason: ans.reason }),
+  })
+
+/** The attempts not ended. */
+export class Attempts {
+  readonly #net: Net
+  readonly #links: Links
+  readonly #opens: Opens
+  readonly #reads: Selections
+  readonly #behind: Behind
+  /** The app's writes among them: each holds its bytes in `queued` until its end. */
+  readonly queue = new Queue()
+  /** On the line, how long a copy refused not now waits (2.4, "The wait after not now"). */
+  readonly #lineWait: number
+  #open: Attempt[] = []
+  /** The copies waiting out a not-now wait. */
+  readonly #notNow = new Set<Attempt>()
+
+  constructor(net: Net, links: Links, opens: Opens, reads: Selections, behind: Behind, lineWait: number) {
+    this.#net = net
+    this.#links = links
+    this.#opens = opens
+    this.#reads = reads
+    this.#behind = behind
+    this.#lineWait = lineWait
+  }
+
+  /** The attempts not ended, in the order made. */
+  get open(): readonly Attempt[] { return this.#open.filter((a) => a.state !== 'done') }
+
+  /** Whether app code waits on one: the lease's own writes in `#sessions` are no wait. */
+  waiting(): boolean { return this.#open.some((a) => a.state !== 'done' && a.resource !== SESSIONS) }
+
+  /** Whether one of them rides stream `s`. */
+  rides(s: Stream): boolean { return this.#open.some((a) => a.state !== 'done' && a.stream === s) }
+
+  /** Takes an ask's number and makes its attempt. Gives its handle. */
+  add(ask: Ask): Handle<unknown> {
+    const { res, stream, slot, given, body, told } = ask
+    // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
+    if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
+    let number = 0n
+    if (slot !== null) {
+      if (given === undefined) number = stream.take(res.name, slot)
+      else {
+        stream.give(res.name, slot, given)
+        number = given
+      }
+    }
+    const { now } = this.#net
+    const handle = new Handle<unknown>(res.name)
+    const call = ++stream.calls
+    const queued = ask.counted === true ? body.bytes.length : -1
+    this.#open.push({
+      kind: ask.kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
+      rows: ask.rows ?? NONE, path: ask.path ?? NONE, key: ask.key,
+      ...(ask.items === undefined ? {} : { items: ask.items }),
+      name: { stream: stream.id, call },
+      resource: res.name, holder: ask.holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      end: (ok, value) => {
+        handle.end(ok, value)
+        told?.(ok, value)
+      },
+    })
+    if (queued >= 0) this.queue.add(queued)
+    this.#net.poke()
+    return handle
+  }
+
+  // ---- Sending ----
+
+  /** Whether an attempt is due to go. */
+  due(): boolean { return this.#open.some((a) => this.#isDue(a)) }
+
+  #isDue(a: Attempt): boolean {
+    switch (a.state) {
+      case 'new': return true
+      case 'again': return a.at <= this.#net.now
+      // A write's copy out with no answer goes again after the resend span, once it left.
+      case 'out': return a.kind !== 'call' && a.left && a.at <= this.#net.now
+      default: return false
+    }
+  }
+
+  /** Puts a copy of each attempt that is due on its link. */
+  send(): void {
+    for (const a of this.#open) if (this.#isDue(a)) this.#send(a)
+    this.#open = this.#open.filter((a) => a.state !== 'done')
+  }
+
+  /**
+   * Puts one copy of `a` on the link its routing names, with a fresh head; or, while that link
+   * dials, leaves `a` waiting on it, with no copy put.
+   */
+  #send(a: Attempt): void {
+    const { now, span } = this.#net
+    const res = this.#opens.get(a.resource)
+    const routes = res?.routes ?? null
+    if (res === undefined || routes === null) return
+    const group = a.slot === null ? null : routes.groupOf(a.slot)
+    // Any server: a link that is up, else the resource's seeds, by turn.
+    const any = (): string => this.#links.anyUp() ?? res.seeds[a.turn % res.seeds.length] as string
+    const address = a.kind === 'call'
+      ? callTarget(group !== null, () => routes.target(group as number), any)
+      : routes.target(group as number)
+    const link = this.#links.to(address)
+    if (link.state !== 'up') {
+      a.state = 'wait'
+      a.wait = link.id
+      return
+    }
+    // A copy before this one may have been taken unless its answer said it was not.
+    if (a.copies > 0 && !a.clear) a.unsure = true
+    a.clear = false
+    const copy = a.copies++
+    const head: Omit<AskHead, 'ask'> = {
+      kind: a.kind === 'call' ? 'call' : 'write',
+      resource: res.id,
+      check: link.checked.has(res.name) ? null : { name: res.name, version: VERSION, incarnation: res.incarnation },
+      // Worked out again for each copy: a number can become a hole between two.
+      numbers: numbersOf(a),
+      copy,
+      // The call id, taken at issue: the same on every copy (SHAPES 7.5 field 19).
+      callId: a.call,
+      timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.made + CALL_MS - now)) : span,
+      stage: 0,
+      rows: a.rows.slice(),
+      path: a.path.slice(),
+    }
+    link.ask(head, bodyOf(a), { attempt: a, copy, left: false, hint: null })
+    link.checked.add(res.name)
+    a.state = 'out'
+    a.at = now + span
+  }
+
+  // ---- What moves them ----
+
+  /** The time moved: a call past its deadline ends, and so does a write that no copy of left in 10 s. */
+  tick(): void {
+    const { now } = this.#net
+    for (const a of this.#open) {
+      if (a.state === 'done') continue
+      if (a.kind === 'call') {
+        if (now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
+      } else if (!a.left && now - a.made >= WRITE_MS) {
+        this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
+      }
+    }
+  }
+
+  /** A link is up: what waits on it goes at the next drain. */
+  up(link: Link): void {
+    for (const a of this.#open) {
+      if (a.state !== 'wait' || a.wait !== link.id) continue
+      a.state = 'again'
+      a.at = this.#net.now
+      a.wait = null
+    }
+  }
+
+  /** When the earliest copy waiting out a not-now wait goes, or null. */
+  nextWait(): number | null {
+    let at: number | null = null
+    for (const a of this.#notNow) {
+      if (a.state !== 'again') this.#notNow.delete(a)
+      else if (at === null || a.at < at) at = a.at
+    }
+    return at
+  }
+
+  /** Every copy waiting out a not-now wait that `which` names goes at once. */
+  resend(which: (a: Attempt) => boolean = () => true): void {
+    let any = false
+    for (const a of this.#notNow) {
+      if (a.state === 'again' && !which(a)) continue
+      this.#notNow.delete(a)
+      if (a.state !== 'again') continue
+      a.at = this.#net.now
+      any = true
+    }
+    if (any) this.#net.poke()
+  }
+
+  /**
+   * `res`'s routes were read from a check's answer or a `moved`, and `fresh` are its groups with a
+   * new leader: a copy that waits out a not-now wait for one of them goes at once (2.4, "The wait
+   * after not now"). On the line the sign of a leader change is a kind 3 item, which calls `resend`.
+   */
+  learned(res: Resource, fresh: readonly number[]): void {
+    // An attempt made before its resource's routes waits for them, new: the lease's register, made
+    // beside `#sessions`' hint. It goes at the next drain.
+    if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#net.poke()
+    const routes = res.routes
+    if (this.#links.line !== null || routes === null || fresh.length === 0) return
+    this.resend((a) => a.resource === res.name && a.slot !== null && fresh.includes(routes.groupOf(a.slot)))
+  }
+
+  // ---- Reading ----
+
+  /**
+   * One answer to a copy of `a`, by 2.4's table. Only the latest copy's counts
+   * (`client-sessions.1`). A LinkFault leaves the copy out on the link, which is then lost.
+   */
+  answer(link: Link, a: Attempt, copy: number, ans: Answer): void {
+    // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
+    if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
+    if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
+    // A batch's done carries its list, one version an item, or a repeat's nothing (2.25).
+    const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
+    const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
+    if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
+    link.asks.delete(ans.ask)
+    const res = this.#opens.get(a.resource)
+    const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
+    // A position seen: a write's version, a refusal's current version (`positions.2`).
+    const seen = ans.code === DONE ? ans.version : ans.current
+    if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(this.#net, res).see(a.slot, seen)
+    if (a.state === 'done' || !isLatest(copy, a)) return
+    a.last = ans.code
+    const routes = res?.routes ?? null
+    const group = a.slot === null || routes === null ? null : routes.groupOf(a.slot)
+    const onLine = this.#links.line !== null
+    switch (ans.code) {
+      case DONE:
+        if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
+        else {
+          const at = ans.version
+          const version = at === null ? undefined : versionText(at.epoch, at.seq)
+          // An op's answer carries the number it made (field 10): `ack.value`. A batch's carries a
+          // list, an entry an item: its Acks, read above; one of one item is its write's.
+          const one = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
+          const ack = acks ?? (a.items === undefined ? one : [one])
+          // Under a selection here, its handle waits until the selection has its version. Off, it
+          // ends at the answer. A write's key rides in its body; its text names the row.
+          const wait = at === null || a.slot === null ? null : { res: a.resource, slot: a.slot, row: a.key[0] ?? null, at, go: () => { a.end(true, ack) } }
+          const waits = wait !== null && rule('subscribe.25', () => this.#behind.add(wait), false)
+          this.#end(a, true, ack, false, waits)
+        }
+        return
+      case GAP:
+        // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
+        a.clear = true
+        for (const b of [a, ...(a.kind === 'call' ? [] : gapAgain(a, this.#open))]) this.#again(b, GAP_MS)
+        return
+      case RETRY: case NO_LEADER:
+        if (notNow(routes, group, ans.code, NO_LEADER, link.address)) {
+          a.clear = true
+          // Its check named another leader: it goes there at once, as the copies already waiting do.
+          const found = !onLine && group !== null && fresh.includes(group) && routes?.leader(group) !== null
+          this.#again(a, ans.retryAfter ?? 0, !found)
+          return
+        }
+        break
+      case MOVED:
+        if (group !== null && ans.where !== null && res !== undefined && routes?.moved(group, ans.where) === true) this.learned(res, [group])
+        a.clear = true
+        // The line has no other server to go to: there it waits, as `retry` does.
+        this.#again(a, ans.retryAfter ?? 0, onLine)
+        return
+      case UNKNOWN:
+        // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
+        if (a.kind !== 'call') this.#again(a, 0, true)
+        else if (unknownIsFinal()) this.#end(a, false, refusal(a, ans, 'unknown'), true)
+        else this.#again(a, 0)
+        return
+      case WRONG_CLUSTER:
+        // A failed check: the ask went no further, so its number is a hole on any copy; but a copy
+        // before it may have been taken.
+        this.#end(a, false, refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
+        return
+    }
+    // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
+    // that adds no record (70 to 89, not now) answers a later one. `bad-shape` is logged on a
+    // resend, so it is final on any copy, as `conflict` is.
+    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
+    this.#end(a, false, refusal(a, ans, outcome), leftOut(copy, a, ans.code))
+  }
+
+  /**
+   * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
+   * refused `retry`, `no-leader` or `moved`, or a write's told `unknown` (`notNow`), which waits
+   * the line wait. Off the line such a copy told a retry after of 0, or `unknown`, waits
+   * `NOT_NOW_MS`, or less at a new leader (2.4).
+   */
+  #again(a: Attempt, ms: number, notNow = false): void {
+    if (a.state === 'done') return
+    this.#notNow.delete(a)
+    if (this.#links.line !== null) {
+      ms = notNow ? this.#lineWait : 0
+      if (ms > 0) this.#notNow.add(a)
+    } else if (notNow && ms === 0) {
+      ms = NOT_NOW_MS
+      this.#notNow.add(a)
+    }
+    a.state = 'again'
+    a.at = this.#net.now + ms
+    if (ms === 0) this.#net.poke()
+  }
+
+  /**
+   * Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log.
+   * `waits`: its handle is told later (`subscribe.25`).
+   */
+  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
+    if (a.state === 'done') return
+    a.state = 'done'
+    if (a.queued >= 0) {
+      this.queue.drop(a.queued)
+      a.queued = -1
+    }
+    // An old life's number is forgotten with its life: it settles nothing in the new one.
+    if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
+    if (!waits) a.end(ok, value)
+  }
+
+  /**
+   * Ends each attempt `which` names with no answer: outcome `unknown` once a copy of it left,
+   * `refused` before. A destroyed one's number is a hole; one whose stream ended is forgotten with it.
+   */
+  drop(which: (a: Attempt) => boolean, code: 'unknown' | 'destroyed', detail: string): void {
+    for (const a of this.#open) {
+      if (a.state === 'done' || !which(a)) continue
+      const error = new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail })
+      this.#end(a, false, error, code === 'destroyed')
+    }
+  }
+
+  /**
+   * `link` is lost (2.4's last row). What waited on it while it dialed goes again as it was, to
+   * the group's next guess, after 200 ms, no copy of it having been put. A write's copy out goes
+   * again at once to the group's next guess; a call's is final, `unknown`, and its number a hole
+   * (`stream-numbers.14`).
+   */
+  lost(link: Link): void {
+    for (const a of this.#open) {
+      if (a.state !== 'wait' || a.wait !== link.id) continue
+      a.wait = null
+      this.#elsewhere(a, link)
+      this.#again(a, AGAIN_MS)
+    }
+    for (const { attempt: a, copy } of link.asks.values()) {
+      if (a === null || a.state === 'done' || copy !== a.copies - 1) continue
+      this.#elsewhere(a, link)
+      if (a.kind === 'call' && unknownIsFinal()) {
+        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its link was lost after a copy left' }), true)
+      } else this.#again(a, 0)
+    }
+  }
+
+  /** `a`'s next copy does not go where `link` led: to the next guess at its group's leader, or a root call's next seed. */
+  #elsewhere(a: Attempt, link: Link): void {
+    if (a.slot === null) {
+      a.turn++
+      return
+    }
+    const routes = this.#opens.get(a.resource)?.routes ?? null
+    routes?.next(routes.groupOf(a.slot), link.address)
+  }
+}

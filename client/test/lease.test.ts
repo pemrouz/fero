@@ -5,7 +5,8 @@
 // `client-sessions.5`'s client half each turn a row red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Client, SESSIONS } from '../src/client.ts'
+import { Client } from '../src/client.ts'
+import { SESSIONS } from '../src/opens.ts'
 import { streamHex } from '../src/error.ts'
 import { SESSION_MS, leaseKey } from '../src/lease.ts'
 import { versionText } from '../src/codec/version.ts'

@@ -43,7 +43,8 @@ import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
-import type { Client, Resource } from '../client/src/client.ts'
+import type { Client } from '../client/src/client.ts'
+import type { Resource } from '../client/src/opens.ts'
 import type { Stream } from '../client/src/session.ts'
 
 /**

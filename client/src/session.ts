@@ -14,14 +14,14 @@
 //
 // Numbers are bigints here, so one code holds a session's (made here, from 1) and a caller's,
 // which may be marks past 2^53 (client DESIGN 3.3, C2m's picks). A plain stream's go out as
-// JavaScript numbers (client.ts).
+// JavaScript numbers (`numbersOf`).
 //
 // This file knows no link: it gives each copy's numbers and reads the rows of 2.4's table that
 // are a stream's, so a server's own asks can take the same code down the line (the server
-// page's S5a). The routing is client.ts's and route.ts's.
+// page's S5a). The routing is attempts.ts's and route.ts's.
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
-import { type AskBody } from './codec/ask.ts'
+import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
 import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
@@ -262,11 +262,11 @@ export class Streams {
     return old
   }
 
-  /** Lets go each past session that no attempt of `open` rides. */
-  letGo(open: readonly Attempt[]): void {
+  /** Lets go each past session that no open attempt rides. */
+  letGo(rides: (s: Stream) => boolean): void {
     if (this.#past.length === 0) return
     this.#past = this.#past.filter((s) => {
-      if (open.some((a) => a.stream === s)) return true
+      if (rides(s)) return true
       this.#ids.delete(s.id)
       return false
     })
@@ -284,7 +284,7 @@ export type AttemptState = 'new' | 'wait' | 'out' | 'again' | 'done'
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
- * sent as copies. client.ts drives it; the fields its routing and links need are its own.
+ * sent as copies. attempts.ts drives it; the fields its routing and links need are its own.
  */
 export interface Attempt {
   readonly kind: AttemptKind
@@ -345,6 +345,16 @@ export interface Attempt {
   turn: number
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void
+}
+
+/** A copy's stream and numbers (SHAPES 7.5 fields 5, 6, 7 and 10), as they stand when it is put. */
+export const numbersOf = (a: Attempt): AskNumbers => {
+  const s = a.stream
+  if (a.slot === null) return { stream: s.id, number: 0, floor: 0, before: 0 }
+  const floor = s.floor(a.resource, a.slot, a.number)
+  const before = s.before(a.resource, a.slot, a.number)
+  if (s.mark) return { mark: true, stream: s.id, number: a.number, floor, before }
+  return { stream: s.id, number: Number(a.number), floor: Number(floor), before: Number(before) }
 }
 
 /** Whether an answer names the attempt's latest copy, the only one taken (`client-sessions.1`). */

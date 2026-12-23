@@ -17,7 +17,8 @@
 // The open runs on a client: the one `useClient` names for the process, or the one its third
 // argument names. A live process makes its client in live.ts; the test world makes its own.
 import { rule } from './rule.ts'
-import { type Client, type OpenEvent, type Resource } from './client.ts'
+import { type Client } from './client.ts'
+import { type OpenEvent, type Resource } from './opens.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, ended } from './handle.ts'

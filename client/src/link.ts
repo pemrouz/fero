@@ -17,10 +17,11 @@ import { CAP, HEAD, VERSION, beginFrame, endMessage, readFrame, sealFrame, type 
 import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, putHello } from './codec/link.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
+import { type Hint } from './opens.ts'
 import { type Attempt } from './session.ts'
 
 /** What one ask on a link is: a copy of an attempt, or an open's hint. */
-export type Sent = { attempt: Attempt, copy: number, left: boolean, hint: null } | { attempt: null, copy: number, left: boolean, hint: object }
+export type Sent = { attempt: Attempt, copy: number, left: boolean, hint: null } | { attempt: null, copy: number, left: boolean, hint: Hint }
 
 /** A link's state: asked for and not up yet, up, or closed for good. */
 export type LinkState = 'dialing' | 'up' | 'closed'

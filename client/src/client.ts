@@ -17,137 +17,40 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
-import { type AskBody, type AskHead, type AskNumbers } from './codec/ask.ts'
-import { DONE, EMPTY, END_CODE, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, codeName } from './codec/code.ts'
-import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
+import { type AskBody } from './codec/ask.ts'
+import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
+import { type Answer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { Refused } from './codec/num.ts'
-import { ANSWER, DELTA, END, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END, HELLO, PING, SNAP, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
-import { versionText } from './codec/version.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
-import { NOT_NOW_MS, Routes, notNow } from './route.ts'
 import { Behind } from './behind.ts'
-import { Queue } from './queue.ts'
-import { type Attempt, Stream, Streams, gapAgain, isLatest, leftOut, neverLogged } from './session.ts'
+import { type Ask, Attempts, type Told } from './attempts.ts'
+import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './opens.ts'
+import { type Attempt, Stream, Streams } from './session.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, keyAtIssue } from './key.ts'
 import { stepBytes } from './size.ts'
-import { type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, type Item, optsOf } from './write.ts'
-import { acksOf, batchAtIssue } from './batch.ts'
+import { type Tally, encodeMark, encodeWrite, guardOf, hookOf, type Issued, type Item, optsOf } from './write.ts'
+import { batchAtIssue } from './batch.ts'
 import { changeAtIssue } from './op.ts'
 import { roomAtIssue } from './room.ts'
-import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
+import { callOpts, encodeCall } from './call.ts'
 import { isLens } from './lens.ts'
-import { AGAIN_MS, type Net, Selections } from './select.ts'
+import { type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { runSetFn, setFnOpts } from './setfn.ts'
-import { FeroError, NEVER_LEFT, fromWire, refused } from './error.ts'
-
-/** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
-export const WRITE_MS = 10_000
-/**
- * After `gap`, the writes go again this long after: at the client's next tick, never in the
- * turn the answer came, so a server that answers `gap` at once meets one copy a tick.
- */
-export const GAP_MS = 1
-/** The system resource whose hint rides beside a client's first open (2.2 step 4). */
-export const SESSIONS = '#sessions'
-
-const ZERO16 = new Uint8Array(16)
-
-/** What happens to an open as its hints are answered. */
-export type OpenEvent = { kind: 'reached' } | { kind: 'learned' } | { kind: 'failed', error: Error }
-
-/** Told when an attempt ends, after its handle: the lease's way to hear its own writes (2.19). */
-type Told = (ok: boolean, value: unknown) => void
-
-/** One resource this client has opened: its seeds, its check's answer and its routes. */
-export interface Resource {
-  readonly name: string
-  readonly seeds: readonly string[]
-  /** The resource id (SHAPES 7.5 field 3), from its check's answer. */
-  id: Uint8Array
-  /** Its home group's incarnation, from its check's answer: 0 until then. */
-  incarnation: number
-  routes: Routes | null
-  /** Its hint was answered. */
-  learned: boolean
-  /** Its open was told `learned` or `failed`. */
-  told: boolean
-  /** Its handles not destroyed: the resource ends at its last (`open.6`). */
-  handles: number
-  destroyed: boolean
-  /**
-   * Its method table's names, empty while none is known: a client's plain write and bare mark
-   * are refused `methods-only` while it is not (spec/SURFACE.md 5.10 pick 9). The open's answer
-   * fills it once A9 draws the table's bytes (`methods.6`).
-   */
-  methods: readonly string[]
-  readonly listeners: ((e: OpenEvent) => void)[]
-}
-
-/** One handle of a resource, as each open gives one: its destroy() closes it alone (`open.6`). */
-export interface Holder { readonly res: Resource, closed: boolean }
-
-/** The key an attempt's FeroError names: a batch's names none (spec/SURFACE.md 7.3 item 15). */
-const keyOf = (a: Attempt): readonly string[] | undefined => (a.items === undefined ? a.key : undefined)
+import { FeroError, refused } from './error.ts'
 
 /** The resource an issue names, and the handle that issued it, if one did. */
 const whose = (at: Resource | Holder): { res: Resource, holder: Holder | null } =>
   'res' in at ? { res: at.res, holder: at } : { res: at, holder: null }
-
-/**
- * One open's hint (2.2 step 3): an ASK of kind 5 with the resource check, to a seed. Its states
- * are an attempt's: made, waiting on a link that is dialing, out, to go again at `at`, done.
- */
-interface Hint {
-  readonly res: Resource
-  turn: number
-  copies: number
-  state: 'new' | 'wait' | 'out' | 'again' | 'done'
-  at: number
-  wait: number | null
-  /** Where a `moved` answer sent it, until that link is lost; else its seeds, by turn. */
-  to: string | null
-  /**
-   * A link's own hint, for a `SUB` that waits on that link for its resource's check (2.14
-   * pick 6): it goes on that link alone, its answer refuses no open, and it ends with the link.
-   */
-  fixed: Link | null
-}
-
-/** No step: the path of an attempt that is no call. */
-const NONE: readonly Step[] = []
-
-/** What a verb hands `#issue`: its checks made, its body encoded once. */
-interface Ask {
-  readonly res: Resource
-  readonly holder: Holder | null
-  readonly kind: Attempt['kind']
-  readonly stream: Stream
-  /** Null for a root call, which takes no number. */
-  readonly slot: number | null
-  /** The caller's number, else the stream's next. */
-  readonly given?: bigint | undefined
-  readonly marked: boolean
-  readonly body: AskBody
-  readonly encode: Attempt['encode']
-  /** A call's path; none on a write. */
-  readonly rows?: readonly Step[]
-  readonly path?: readonly Step[]
-  readonly key: readonly string[]
-  readonly items?: readonly (readonly string[])[]
-  /** Called with the answer, after the handle. */
-  readonly told?: Told | undefined
-  /** Whether it waits in the queue of app writes (`write-surface.12`). */
-  readonly counted?: boolean
-}
 
 /** What makes a client. */
 export interface ClientOptions {
@@ -202,22 +105,16 @@ export class Client {
   #woken = false
   #now: number
   readonly #links: Links
-  readonly #streams = new Streams(() => { this.#oldLives() })
-  readonly #resources = new Map<string, Resource>()
-  #hints: Hint[] = []
-  #open: Attempt[] = []
+  /** At a stream's new life its old life's open attempts end `unknown` (2.4): their numbers went with it. */
+  readonly #streams = new Streams(() => { this.#attempts.drop((a) => a.life !== a.stream.life, 'unknown', 'its stream began a new life') })
+  readonly #opens: Opens
+  readonly #attempts: Attempts
   /** The writes' answers and `set(fn)`s that wait for a selection here. */
   readonly #behind = new Behind(this.reads)
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
-  /** The app's writes not yet answered: each such attempt holds its bytes in `queued` until its end. */
-  readonly #queue = new Queue()
-  /** What the selections are given (select.ts). */
+  /** What its parts are given (select.ts). */
   readonly #net: Net
-  /** On the line, a copy refused `retry` or `no-leader` waits this long. */
-  readonly #lineWait: number
-  /** The copies waiting out a not-now wait: the line wait on the line, else `NOT_NOW_MS` (2.4). */
-  readonly #notNowWaits = new Set<Attempt>()
   /** The session's lease (2.7, 2.19); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
@@ -236,21 +133,25 @@ export class Client {
     this.span = 1000 + (((b[0] as number) | ((b[1] as number) << 8)) % 1001)
     const clock = (): number => this.#now
     const session = (): bigint => this.session.id
-    this.#net = {
+    const net: Net = {
       get now() { return clock() },
       get session() { return session() },
+      span: this.span,
       rt: this.rt,
       tally: this.folds,
       linkTo: (address) => this.#links.to(address),
       isUp: (address) => this.#links.isUp(address),
-      hint: (res, link) => { this.#linkHint(res, link) },
+      hint: (res, link) => { this.#opens.check(res, link) },
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
       moved: (res) => { this.#behind.moved(res) },
     }
-    this.#lineWait = opts.lineWait ?? 0
-    if (!(this.#lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
+    this.#net = net
+    const lineWait = opts.lineWait ?? 0
+    if (!(lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
+    this.#opens = new Opens(net, this.#links, this.reads, (res, fresh) => { this.#attempts.learned(res, fresh) })
+    this.#attempts = new Attempts(net, this.#links, this.#opens, this.reads, this.#behind, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
   }
@@ -277,7 +178,7 @@ export class Client {
   }
 
   /** The attempts not ended, in the order made. */
-  get open(): readonly Attempt[] { return this.#open.filter((a) => a.state !== 'done') }
+  get open(): readonly Attempt[] { return this.#attempts.open }
 
   // ---- The open (2.2) ----
 
@@ -286,12 +187,12 @@ export class Client {
    * `#sessions`' hint goes beside its own, to the same seed (2.2 step 4).
    */
   resource(name: string, seeds: readonly string[]): Resource {
-    const had = this.#resources.get(name)
-    if (had !== undefined && !had.destroyed) return had
-    const res = this.#register(name, seeds)
-    if (!this.#resources.has(SESSIONS)) {
-      this.#register(SESSIONS, seeds)
-      // The lease's register, beside `#sessions`' hint (2.19 pick 3).
+    const had = this.#opens.get(name)
+    if (had !== undefined) return had
+    const res = this.#opens.add(name, seeds)
+    if (this.#opens.get(SESSIONS) === undefined) {
+      this.#opens.add(SESSIONS, seeds)
+      // The lease's register, beside `#sessions`' hint (2.7).
       if (this.#lease !== null) this.#leaseRegister()
     }
     this.#poke()
@@ -299,91 +200,7 @@ export class Client {
   }
 
   /** `fn` is told as the open's hints are answered: at once, if its open has resolved. */
-  listen(res: Resource, fn: (e: OpenEvent) => void): void {
-    res.listeners.push(fn)
-    if (res.told && res.learned) fn({ kind: 'learned' })
-  }
-
-  #register(name: string, seeds: readonly string[]): Resource {
-    const res: Resource = { name, seeds: seeds.slice(), id: ZERO16, incarnation: 0, routes: null, learned: false, told: false, handles: 0, destroyed: false, methods: [], listeners: [] }
-    this.#resources.set(name, res)
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null, fixed: null })
-    return res
-  }
-
-  /** A hint with `res`'s check on `link` alone, unless one is out there (2.14 pick 6). */
-  #linkHint(res: Resource, link: Link): void {
-    if (this.#hints.some((h) => h.fixed === link && h.res === res && h.state !== 'done')) return
-    this.#hints.push({ res, turn: 0, copies: 0, state: 'new', at: this.#now, wait: null, to: null, fixed: link })
-    this.#poke()
-  }
-
-  #emit(res: Resource, e: OpenEvent): void {
-    if (res.told) return
-    if (e.kind !== 'reached') res.told = true
-    for (const fn of res.listeners) fn(e)
-  }
-
-  /** Tells each open whose hint and `#sessions`' are both answered (`open.2`'s half). */
-  #tellLearned(): void {
-    const sessions = this.#resources.get(SESSIONS)
-    if (sessions === undefined || !sessions.learned) return
-    for (const res of this.#resources.values()) if (res.learned && res.name !== SESSIONS) this.#emit(res, { kind: 'learned' })
-  }
-
-  /** Takes a check's answer: the resource id, its incarnation, the layout and the leaders. */
-  #learn(res: Resource, check: CheckAnswer): void {
-    res.id = check.resource
-    res.incarnation = check.incarnation
-    if (res.routes === null) {
-      res.routes = new Routes(check)
-      // An attempt made before its resource's routes waits for them, new: the lease's register,
-      // made beside `#sessions`' hint (2.19 pick 3), is the one so far. It goes at the next drain.
-      if (this.#open.some((a) => a.resource === res.name && a.state === 'new')) this.#poke()
-    } else {
-      const was = this.#leaders(res)
-      res.routes.learn(check)
-      this.#newLeader(res, was)
-    }
-  }
-
-  /** The leader of `a`'s group as `res`'s routes hold it now, or null. */
-  #heldLeader(res: Resource | undefined, a: Attempt): string | null {
-    const routes = res?.routes
-    return routes === undefined || routes === null || a.slot === null ? null : routes.leader(routes.groupOf(a.slot))
-  }
-
-  /** Off the line, while a copy waits out `NOT_NOW_MS`: each group's leader as `res`'s routes hold it. */
-  #leaders(res: Resource): Map<number, string | null> | null {
-    const routes = res.routes
-    if (this.#links.line !== null || routes === null || this.#notNowWaits.size === 0) return null
-    return new Map(routes.groups().map((g) => [g, routes.leader(g)]))
-  }
-
-  /**
-   * Off the line, each copy of `res` that waits out `NOT_NOW_MS` goes at once when its routes
-   * now know a leader of its group other than the one they held in `was` (2.4, "The wait after
-   * not now"): the client's sign of a leader change, as a kind 3 item is the line's.
-   */
-  #newLeader(res: Resource, was: Map<number, string | null> | null): void {
-    const routes = res.routes
-    if (was === null || routes === null) return
-    let any = false
-    for (const a of this.#notNowWaits) {
-      if (a.state !== 'again') {
-        this.#notNowWaits.delete(a)
-        continue
-      }
-      if (a.resource !== res.name || a.slot === null) continue
-      const group = routes.groupOf(a.slot)
-      const leader = routes.leader(group)
-      if (leader === null || leader === was.get(group)) continue
-      this.#notNowWaits.delete(a)
-      a.at = this.#now
-      any = true
-    }
-    if (any) this.#poke()
-  }
+  listen(res: Resource, fn: (e: OpenEvent) => void): void { this.#opens.listen(res, fn) }
 
   // ---- Issue (2.3, 2.6) ----
 
@@ -434,7 +251,7 @@ export class Client {
     if (hook !== null) return hook({ ...item, resource: name, body })
     // An app's write counts in the queue; a marked one, the lease's and the line's do not.
     const counted = !marked && this.#counts(res)
-    const full = counted ? this.#queue.full(name, key.text, body.bytes.length) : null
+    const full = counted ? this.#attempts.queue.full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     return this.#issue({ res, holder, kind: 'write', stream, slot, given: given?.number, marked, body, encode, key: key.text, told, counted })
@@ -478,7 +295,7 @@ export class Client {
     const body = encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
-    const full = counted ? this.#queue.full(name, key.text, body.bytes.length) : null
+    const full = counted ? this.#attempts.queue.full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     return this.#issue({ res, holder, kind: 'write', stream: this.session, slot, marked: false, body, encode, key: key.text, counted })
@@ -523,7 +340,7 @@ export class Client {
     // A full queue refuses it here, before its first read, with nothing sent and `fn` not called
     // (`write-surface.12`; spec/SURFACE.md 5.10 pick 8): its first write's bytes are not known
     // yet, so they count as none. Each of its writes is checked again as it is issued.
-    const full = this.#counts(res) ? this.#queue.full(name, key.text, 0) : null
+    const full = this.#counts(res) ? this.#attempts.queue.full(name, key.text, 0) : null
     if (full !== null) return full
     const rows = key.rows as string[]
     const path = key.path as string[]
@@ -600,7 +417,7 @@ export class Client {
     const body = b.body ?? encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
-    const full = counted ? this.#queue.full(name, undefined, body.bytes.length) : null
+    const full = counted ? this.#attempts.queue.full(name, undefined, body.bytes.length) : null
     if (full !== null) return full
     return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body, encode, key: first.key.text, items: b.items.map((i) => i.key.text), counted }) as Handle<Ack[]>
   }
@@ -681,41 +498,12 @@ export class Client {
     return this.#issue({ res, holder, kind: 'call', stream, slot, marked: false, body, encode, rows, path, key: text }) as Handle<unknown>
   }
 
-  /** Takes an ask's number and makes its attempt. Gives its handle. */
+  /** A checked ask goes: its number, its attempt, its handle. */
   #issue(ask: Ask): Handle<unknown> {
-    const { res, stream, slot, given, body, told } = ask
-    const counted = ask.counted === true
     // Another client's stream keeps its ids apart from that client's alone, and its new life
     // would end none of this client's attempts: refused here, before any state changes.
-    if (!this.#streams.has(stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
-    // A call id is a JavaScript number, so a life's ids end below 2^53: refused here, never in a drain.
-    if (stream.calls >= 2 ** 53 - 1) throw new RangeError('fero: a stream\'s call ids end below 2^53 in one life; a caller\'s stream takes a new life')
-    let number = 0n
-    if (slot !== null) {
-      if (given === undefined) number = stream.take(res.name, slot)
-      else {
-        stream.give(res.name, slot, given)
-        number = given
-      }
-    }
-    const handle = new Handle<unknown>(res.name)
-    const call = ++stream.calls
-    const a: Attempt = {
-      kind: ask.kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
-      rows: ask.rows ?? NONE, path: ask.path ?? NONE, key: ask.key,
-      ...(ask.items === undefined ? {} : { items: ask.items }),
-      name: { stream: stream.id, call },
-      resource: res.name, holder: ask.holder, made: this.#now, queued: counted ? body.bytes.length : -1, copies: 0, state: 'new', at: this.#now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
-      end: (ok, value) => {
-        handle.end(ok, value)
-        told?.(ok, value)
-      },
-    }
-    this.#open.push(a)
-    // An app's write waits in the queue until its answer (`write-surface.12`).
-    if (counted) this.#queue.add(body.bytes.length)
-    this.#poke()
-    return handle
+    if (!this.#streams.has(ask.stream)) throw new RangeError('fero: a stream this client did not make; take one from its stream()')
+    return this.#attempts.add(ask)
   }
 
   /**
@@ -764,17 +552,6 @@ export class Client {
    */
   stream(id: bigint, given = true): Stream { return this.#streams.add(new Stream(id, given)) }
 
-  /**
-   * Ends each open attempt of a stream's old life `unknown` (2.7), outcome `unknown` once a copy
-   * left and `refused` before. Its number is the old life's, forgotten, so it is no hole.
-   */
-  #oldLives(): void {
-    for (const a of this.#open) {
-      if (a.state === 'done' || a.life === a.stream.life) continue
-      this.#drop(a, 'unknown', 'its stream began a new life', false)
-    }
-  }
-
   // ---- The lease (2.7, 2.19) ----
 
   /**
@@ -796,7 +573,7 @@ export class Client {
    */
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
-    const sessions = this.#resources.get(SESSIONS)
+    const sessions = this.#opens.get(SESSIONS)
     if (sessions === undefined) {
       lease.failed(this.#now)
       return
@@ -831,12 +608,7 @@ export class Client {
   #lapse(): void {
     const old = this.#streams.renew()
     // Off, each open attempt of the old session ends `unknown`, as before V5-54.
-    if (!rule('client-sessions.5', () => true, false)) {
-      for (const a of this.#open) {
-        if (a.state === 'done' || a.stream !== old) continue
-        this.#drop(a, 'unknown', 'its session lapsed', false)
-      }
-    }
+    if (!rule('client-sessions.5', () => true, false)) this.#attempts.drop((a) => a.stream === old, 'unknown', 'its session lapsed')
     this.#leaseRegister()
   }
 
@@ -856,10 +628,7 @@ export class Client {
   answerDestroyed(h: Holder): void {
     if (h.closed) return
     const last = h.res.handles <= 1
-    for (const a of this.#open) {
-      if (a.state === 'done' || !(a.holder === h || (last && a.resource === h.res.name))) continue
-      this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
-    }
+    this.#attempts.drop((a) => a.holder === h || (last && a.resource === h.res.name), 'destroyed', 'destroy() while it was in flight')
     this.#behind.stop(h, last)
   }
 
@@ -884,21 +653,12 @@ export class Client {
   destroy(res: Resource): boolean {
     if (res.destroyed) return false
     this.reads.destroyed(this.#net, res)
-    res.destroyed = true
-    this.#resources.delete(res.name)
-    this.#hints = this.#hints.filter((h) => h.res !== res)
-    this.#emit(res, { kind: 'failed', error: refused('destroyed', res.name, { detail: 'destroy() before the open resolved' }) })
-    if ([...this.#resources.keys()].every((n) => n === SESSIONS)) {
-      this.#resources.delete(SESSIONS)
-      // The lease stops with `#sessions` (2.19 pick 9); the next first open starts it again, for
-      // a new session. A lease write still out ends `destroyed`, as an app's does at its
-      // resource's last handle, since its links go now.
+    if (this.#opens.end(res)) {
+      // The lease stops with `#sessions` (2.7); the next first open starts it again, for a new
+      // session. A lease write still out ends `destroyed`, as an app's does at its resource's last
+      // handle, since its links go now.
       this.#lease?.stop()
-      for (const a of this.#open) {
-        if (a.state === 'done' || a.resource !== SESSIONS) continue
-        this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
-      }
-      this.#hints = []
+      this.#attempts.drop((a) => a.resource === SESSIONS, 'destroyed', 'destroy() while it was in flight')
       this.#links.closeAll()
       this.#poke()
     }
@@ -912,12 +672,8 @@ export class Client {
     const link = this.#links.get(id)
     if (link === undefined || link.state !== 'dialing') return
     link.state = 'up'
-    for (const x of [...this.#hints, ...this.#open]) {
-      if (x.state !== 'wait' || x.wait !== id) continue
-      x.state = 'again'
-      x.at = this.#now
-      x.wait = null
-    }
+    this.#opens.up(link)
+    this.#attempts.up(link)
     this.#poke()
   }
 
@@ -949,8 +705,7 @@ export class Client {
    * holds its process while it is true (spec/SHELL.md 2.12). It changes nothing.
    */
   waits(): boolean {
-    for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
-    for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
+    if (this.#opens.waiting() || this.#attempts.waiting()) return true
     return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
 
@@ -959,29 +714,16 @@ export class Client {
    * client only on a wake ticks it then too (the server page's 2.12).
    */
   due(): number | null {
-    let at = this.#lease?.due ?? null
-    // The earliest copy waiting out a not-now wait (2.4).
-    for (const a of this.#notNowWaits) {
-      if (a.state !== 'again') this.#notNowWaits.delete(a)
-      else if (at === null || a.at < at) at = a.at
-    }
-    return at
+    const renew = this.#lease?.due ?? null
+    const wait = this.#attempts.nextWait()
+    return renew === null || wait === null ? renew ?? wait : Math.min(renew, wait)
   }
 
   /**
    * On the line, every copy waiting out its line wait goes at once: the main thread saw a
    * leader change (a take's kind 3 item), so the wait's reason may have passed.
    */
-  resend(): void {
-    let any = false
-    for (const a of this.#notNowWaits) {
-      if (a.state !== 'again') continue
-      a.at = this.#now
-      any = true
-    }
-    this.#notNowWaits.clear()
-    if (any) this.#poke()
-  }
+  resend(): void { this.#attempts.resend() }
 
   /** The client's time moves to `now`: deadlines pass, and what is due asks for a drain. */
   tick(now: number): void {
@@ -992,33 +734,13 @@ export class Client {
       if (due.version === null) this.#leaseRegister()
       else this.#leaseWrite(due)
     }
-    for (const a of this.#open) {
-      if (a.state === 'done') continue
-      if (a.kind === 'call') {
-        if (this.#now - a.made >= CALL_MS) this.#end(a, false, pastDeadline(a), true)
-      } else if (!a.left && this.#now - a.made >= WRITE_MS) {
-        this.#end(a, false, refused('timeout', a.resource, { key: keyOf(a), attempt: a.name, hint: NEVER_LEFT, detail: 'never sent within 10 s' }), true)
-      }
-    }
+    this.#attempts.tick()
     if (this.#due()) this.#poke()
   }
 
   /** Whether a hint, an attempt or a subscription is due to go. */
   #due(): boolean {
-    return this.#hints.some((h) => this.#hintDue(h)) || this.#open.some((a) => this.#attemptDue(a)) || this.reads.due(this.#now)
-  }
-
-  /** A hint is due when new, when its wait has passed, or when its copy out had no answer in the resend span. */
-  #hintDue(h: Hint): boolean { return h.state === 'new' || ((h.state === 'again' || h.state === 'out') && h.at <= this.#now) }
-
-  #attemptDue(a: Attempt): boolean {
-    switch (a.state) {
-      case 'new': return true
-      case 'again': return a.at <= this.#now
-      // A write's copy out with no answer goes again after the resend span, once it left.
-      case 'out': return a.kind !== 'call' && a.left && a.at <= this.#now
-      default: return false
-    }
+    return this.#opens.due() || this.#attempts.due() || this.reads.due(this.#now)
   }
 
   /** Asks the driver for a drain, once until it comes. */
@@ -1036,93 +758,12 @@ export class Client {
   drain(): Drained {
     this.#woken = false
     this.reads.send(this.#net)
-    for (const h of this.#hints) if (this.#hintDue(h)) this.#sendHint(h)
-    for (const a of this.#open) if (this.#attemptDue(a)) this.#send(a)
-    this.#hints = this.#hints.filter((h) => h.state !== 'done')
-    this.#open = this.#open.filter((a) => a.state !== 'done')
-    this.#streams.letGo(this.#open)
+    this.#opens.send()
+    this.#attempts.send()
+    this.#streams.letGo((s) => this.#attempts.rides(s))
     const out = this.#links.drain()
     this.tally.frames += out.frames.length
     return out
-  }
-
-  // ---- Sending ----
-
-  #sendHint(h: Hint): void {
-    const res = h.res
-    if (h.fixed !== null && h.fixed.state === 'closed') {
-      h.state = 'done'
-      return
-    }
-    const link = h.fixed ?? this.#links.to(h.to ?? res.seeds[h.turn % res.seeds.length] as string)
-    if (link.state !== 'up') {
-      h.state = 'wait'
-      h.wait = link.id
-      return
-    }
-    const head: Omit<AskHead, 'ask'> = {
-      kind: 'hint', resource: ZERO16, check: { name: res.name, version: VERSION, incarnation: 0 },
-      numbers: { stream: this.session.id, number: 0, floor: 0, before: 0 },
-      copy: h.copies++, callId: 0, timeLeft: this.span, stage: 0, rows: [], path: [],
-    }
-    link.ask(head, null, { attempt: null, copy: head.copy, left: false, hint: h })
-    link.checked.add(res.name)
-    h.state = 'out'
-    // With no answer in the resend span, field 9's, it goes again.
-    h.at = this.#now + this.span
-  }
-
-  /**
-   * Puts one copy of `a` on the link its routing names, with a fresh head; or, while that link
-   * dials, leaves `a` waiting on it, with no copy put.
-   */
-  #send(a: Attempt): void {
-    const res = this.#resources.get(a.resource)
-    if (res === undefined || res.routes === null) return
-    const routes = res.routes
-    const group = a.slot === null ? null : routes.groupOf(a.slot)
-    // Any server: a link that is up, else the resource's seeds, by turn.
-    const any = (): string => this.#links.anyUp() ?? res.seeds[a.turn % res.seeds.length] as string
-    const address = a.kind === 'call'
-      ? callTarget(group !== null, () => routes.target(group as number), any)
-      : routes.target(group as number)
-    const link = this.#links.to(address)
-    if (link.state !== 'up') {
-      a.state = 'wait'
-      a.wait = link.id
-      return
-    }
-    // A copy before this one may have been taken unless its answer said it was not.
-    if (a.copies > 0 && !a.clear) a.unsure = true
-    a.clear = false
-    const copy = a.copies++
-    const head: Omit<AskHead, 'ask'> = {
-      kind: a.kind === 'call' ? 'call' : 'write',
-      resource: res.id,
-      check: link.checked.has(res.name) ? null : { name: res.name, version: VERSION, incarnation: res.incarnation },
-      numbers: this.#numbers(a),
-      copy,
-      // The call id, taken at issue: the same on every copy (SHAPES 7.5 field 19).
-      callId: a.call,
-      timeLeft: a.kind === 'call' ? Math.max(0, Math.floor(a.made + CALL_MS - this.#now)) : this.span,
-      stage: 0,
-      rows: a.rows.slice(),
-      path: a.path.slice(),
-    }
-    link.ask(head, bodyOf(a), { attempt: a, copy, left: false, hint: null })
-    link.checked.add(res.name)
-    a.state = 'out'
-    a.at = this.#now + this.span
-  }
-
-  /** A copy's stream and numbers (fields 5, 6, 7 and 10), worked out again for each copy. */
-  #numbers(a: Attempt): AskNumbers {
-    const s = a.stream
-    if (a.slot === null) return { stream: s.id, number: 0, floor: 0, before: 0 }
-    const floor = s.floor(a.resource, a.slot, a.number)
-    const before = s.before(a.resource, a.slot, a.number)
-    if (s.mark) return { mark: true, stream: s.id, number: a.number, floor, before }
-    return { stream: s.id, number: Number(a.number), floor: Number(floor), before: Number(before) }
   }
 
   // ---- Reading ----
@@ -1136,7 +777,7 @@ export class Client {
         if (h.project !== this.project) throw new LinkFault(`a HELLO of the project ${h.project}`)
         if (h.role !== 'member') throw new LinkFault('a HELLO of a client')
         link.peer = h
-        for (const s of link.asks.values()) if (s.hint !== null) this.#emit((s.hint as Hint).res, { kind: 'reached' })
+        this.#opens.reached(link)
         return
       }
       case ANSWER:
@@ -1165,254 +806,15 @@ export class Client {
     // A group with no member could take no ask: a layout that names one is a fault, never learned.
     const empty = ans.check?.groups.find((g) => g.members.length === 0)
     if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)
-    if (sent.attempt === null) {
-      if (ans.code === DONE && ans.check === null) throw new LinkFault('a hint\'s done with no check')
-      // Of fero's own codes (block 140) a hint takes no-leader, retry and moved: any other is a
-      // fault, so none ends an open (pick 20).
-      if (ans.code >= NO_LEADER && ans.code !== NO_LEADER && ans.code !== RETRY && ans.code !== MOVED) {
-        throw new LinkFault(`a hint answered ${codeName(ans.code) ?? ans.code}`)
-      }
-      link.asks.delete(ans.ask)
-      this.#hintAnswer(link, sent.hint as Hint, ans)
-      return
-    }
-    const a = sent.attempt
-    // A version rides a done answer to a write, but for a skipped one and a bare mark's (SHAPES 7.5 field 4).
-    if (ans.code === DONE && a.kind === 'write' && ans.version === null && !ans.skipped) throw new LinkFault('a write\'s done with no version')
-    if (ans.code === DONE && a.kind === 'mark' && ans.version !== null) throw new LinkFault('a bare mark\'s done with a version')
-    // A batch's done carries its list, one version an item, or a repeat's nothing (spec/SURFACE.md 5.8 pick 2).
-    const many = ans.code === DONE && a.items !== undefined && a.items.length > 1 ? a.items : null
-    const acks = many === null ? null : acksOf(many, ans.result, (key, v, result) => new Ack(key, v, false, a.name, result))
-    if (many !== null && acks === null) throw new LinkFault('a batch\'s done whose list is not one version an item')
-    link.asks.delete(ans.ask)
-    const res = this.#resources.get(a.resource)
-    // The leader this copy's group had before the answer's check is learned: a copy refused not
-    // now with a check that names another goes at once (2.4), as the copies already waiting do.
-    const held = this.#heldLeader(res, a)
-    if (ans.check !== null && res !== undefined) {
-      this.#learn(res, ans.check)
-      link.known.add(res.name)
-    }
-    // A position seen: a write's version, a refusal's current version (2.14 pick 11).
-    const seen = ans.code === DONE ? ans.version : ans.current
-    if (seen !== null && res !== undefined && a.slot !== null) this.reads.positions(this.#net, res).see(a.slot, seen)
-    if (a.state === 'done' || !isLatest(sent.copy, a)) return
-    a.last = ans.code
-    const group = a.slot === null || res === undefined || res.routes === null ? null : res.routes.groupOf(a.slot)
-    switch (ans.code) {
-      case DONE:
-        if (a.kind === 'call') this.#end(a, true, ans.result?.value, false)
-        else {
-          const version = ans.version === null ? undefined : versionText(ans.version.epoch, ans.version.seq)
-          // An op's answer carries the number it made (field 10): `ack.value` (spec/SURFACE.md 5.6 pick 12).
-          // A batch's carries a list, an entry an item: its Acks, read above; one of one item is its write's.
-          const one = new Ack(a.key, version, ans.skipped, a.name, carriesOp(a.body) ? ans.result : null)
-          const ack = acks ?? (a.items === undefined ? one : [one])
-          const at = ans.version
-          // Under a selection here, it waits until the selection has its version (`subscribe.25`).
-          // Off, it resolves at its answer.
-          // A write's key rides in its body; its text names the row.
-          const wait = at === null || a.slot === null ? null : { res: a.resource, slot: a.slot, row: a.key[0] ?? null, at, go: () => { a.end(true, ack) } }
-          const waits = wait !== null && rule('subscribe.25', () => this.#behind.add(wait), false)
-          this.#end(a, true, ack, false, waits)
-        }
-        return
-      case GAP: {
-        // Again at once; a write with every lower open write of its stream, in order (`stream-numbers.6`).
-        a.clear = true
-        const more = a.kind === 'call' ? [] : gapAgain(a, this.#open)
-        for (const b of [a, ...more]) this.#again(b, GAP_MS)
-        return
-      }
-      case RETRY: case NO_LEADER:
-        if (notNow(res?.routes ?? null, group, ans.code, NO_LEADER, link.address)) {
-          a.clear = true
-          const now = group === null || res?.routes == null ? null : res.routes.leader(group)
-          const learned = ans.check !== null && this.#links.line === null && now !== null && now !== held
-          this.#again(a, ans.retryAfter ?? 0, !learned)
-          return
-        }
-        break
-      case MOVED:
-        if (group !== null && ans.where !== null && res !== undefined) {
-          const was = this.#leaders(res)
-          res.routes?.moved(group, ans.where)
-          this.#newLeader(res, was)
-        }
-        a.clear = true
-        // The line has no other server to go to: there it waits, as `retry` does (pick 13).
-        this.#again(a, ans.retryAfter ?? 0, this.#links.line !== null)
-        return
-      case UNKNOWN:
-        // A write goes again as one refused `retry` does (2.4, "The wait after `unknown`").
-        if (a.kind !== 'call') {
-          this.#again(a, 0, true)
-          return
-        }
-        if (unknownIsFinal()) {
-          this.#end(a, false, this.#refusal(a, ans, 'unknown'), true)
-          return
-        }
-        this.#again(a, 0)
-        return
-      case WRONG_CLUSTER:
-        // A failed check: the ask went no further, so its number is a hole on any copy (pick 9);
-        // but a copy before it may have been taken (pick 17).
-        this.#end(a, false, this.#refusal(a, ans, a.unsure ? 'unknown' : 'refused'), true)
-        return
-    }
-    // Another refusal: block 90's codes may have committed; so may an earlier copy, when a refusal
-    // that adds no record (70 to 89, not now) answers a later one (pick 17). `bad-shape` is logged
-    // on a resend since V5-50, so it is final on any copy, as `conflict` is.
-    const outcome = (ans.code >= 90 && ans.code < 100) || (a.unsure && neverLogged(ans.code)) ? 'unknown' : 'refused'
-    this.#end(a, false, this.#refusal(a, ans, outcome), leftOut(sent.copy, a, ans.code))
+    if (sent.attempt === null) this.#opens.answer(link, sent.hint, ans)
+    else this.#attempts.answer(link, sent.attempt, sent.copy, ans)
   }
 
-  /** The FeroError of an answer's refusal (`error-shape.1`). */
-  #refusal(a: Attempt, ans: Answer, outcome: 'refused' | 'unknown'): Error {
-    return fromWire(ans.code, {
-      outcome, resource: a.resource, key: keyOf(a), attempt: a.name,
-      ...(ans.retryAfter === null ? {} : { retryAfter: ans.retryAfter }),
-      ...(ans.current === null ? {} : { current: versionText(ans.current.epoch, ans.current.seq) }),
-      ...(ans.reason === null ? {} : { reason: ans.reason }),
-    })
-  }
-
-  #hintAnswer(link: Link, h: Hint, ans: Answer): void {
-    if (h.state === 'done') return
-    const res = h.res
-    if (ans.code === DONE && ans.check !== null) {
-      h.state = 'done'
-      this.#learn(res, ans.check)
-      link.known.add(res.name)
-      res.learned = true
-      this.#tellLearned()
-      // A SUB that waited for this check may go.
-      if (this.reads.due(this.#now)) this.#poke()
-      return
-    }
-    if (h.fixed !== null) {
-      // A link's own hint: again on that link, or, refused, each subscription waiting on it stops.
-      if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
-        h.state = 'again'
-        h.at = this.#now + Math.max(ans.retryAfter ?? 0, AGAIN_MS)
-        return
-      }
-      h.state = 'done'
-      this.reads.refusedCheck(this.#net, res, link, ans.code)
-      return
-    }
-    if (ans.code === RETRY || ans.code === NO_LEADER || ans.code === MOVED || (ans.code >= 70 && ans.code < 90)) {
-      // A moved names who answers the check: the hint goes there next.
-      if (ans.code === MOVED && ans.where !== null) h.to = ans.where
-      h.state = 'again'
-      h.at = this.#now + (ans.retryAfter ?? 0)
-      if (h.at <= this.#now) this.#poke()
-      return
-    }
-    h.state = 'done'
-    const error = fromWire(ans.code, { outcome: 'refused', resource: res.name, detail: 'the open\'s check' })
-    // A failed open is forgotten, so a later open of the name starts again. #sessions' failure
-    // fails every open that waits on it.
-    for (const r of [...this.#resources.values()]) {
-      if (r !== res && !(res.name === SESSIONS && !r.told)) continue
-      this.#resources.delete(r.name)
-      this.#hints = this.#hints.filter((x) => x.res !== r)
-      if (r.name !== SESSIONS) this.#emit(r, { kind: 'failed', error })
-    }
-  }
-
-  /**
-   * `a` goes again after `ms`; on the line at once, in the turn that took its answer, but a copy
-   * refused `retry`, `no-leader` or `moved`, or a write's told `unknown` (`notNow`), which waits
-   * the line wait (pick 13). Off the line such a copy told a retry after of 0, or `unknown`, waits
-   * `NOT_NOW_MS`, or less at a new leader (2.4).
-   */
-  #again(a: Attempt, ms: number, notNow = false): void {
-    if (a.state === 'done') return
-    this.#notNowWaits.delete(a)
-    if (this.#links.line !== null) {
-      ms = notNow ? this.#lineWait : 0
-      if (ms > 0) this.#notNowWaits.add(a)
-    } else if (notNow && ms === 0) {
-      ms = NOT_NOW_MS
-      this.#notNowWaits.add(a)
-    }
-    a.state = 'again'
-    a.at = this.#now + ms
-    if (ms === 0) this.#poke()
-  }
-
-  /**
-   * Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log.
-   * `waits`: its handle is told later (`subscribe.25`).
-   */
-  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
-    if (a.state === 'done') return
-    a.state = 'done'
-    if (a.queued >= 0) {
-      this.#queue.drop(a.queued)
-      a.queued = -1
-    }
-    // An old life's number is forgotten with its life: it settles nothing in the new one.
-    if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
-    if (!waits) a.end(ok, value)
-  }
-
-  /** Ends `a` with no answer: outcome `unknown` once a copy of it left, `refused` before. */
-  #drop(a: Attempt, code: 'unknown' | 'destroyed', detail: string, hole: boolean): void {
-    this.#end(a, false, new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail }), hole)
-  }
-
-  /**
-   * A link is lost (2.4's last row; pick 8). A hint goes to the next seed after 200 ms. What
-   * waited on the link while it dialed goes again as it was, to the group's next guess, after
-   * 200 ms too, no copy of it having been put. A write's copy out goes again at once to the group's next guess; a
-   * call's is final, `unknown`, and its number a hole (`stream-numbers.14`).
-   */
+  /** A link is lost: its hints, its copies and its subscriptions go elsewhere. */
   #lose(link: Link): void {
     this.#links.drop(link)
-    for (const h of this.#hints) {
-      if (h.fixed === link) {
-        h.state = 'done'
-        continue
-      }
-      if (h.state !== 'wait' || h.wait !== link.id) continue
-      h.state = 'again'
-      h.wait = null
-      h.to = null
-      h.turn++
-      h.at = this.#now + AGAIN_MS
-    }
-    for (const a of this.#open) {
-      if (a.state !== 'wait' || a.wait !== link.id) continue
-      a.wait = null
-      const routes = this.#resources.get(a.resource)?.routes ?? null
-      if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
-      if (a.slot === null) a.turn++
-      this.#again(a, AGAIN_MS)
-    }
-    for (const sent of link.asks.values()) {
-      if (sent.attempt === null) {
-        const h = sent.hint as Hint
-        if (h.state !== 'out') continue
-        h.state = 'again'
-        h.to = null
-        h.turn++
-        h.at = this.#now + AGAIN_MS
-        continue
-      }
-      const a = sent.attempt
-      if (a.state === 'done' || sent.copy !== a.copies - 1) continue
-      const res = this.#resources.get(a.resource)
-      const routes = res?.routes ?? null
-      if (a.slot !== null && routes !== null) routes.next(routes.groupOf(a.slot), link.address)
-      if (a.slot === null) a.turn++
-      if (a.kind !== 'call') this.#again(a, 0)
-      else if (unknownIsFinal()) {
-        this.#end(a, false, new FeroError({ code: 'unknown', outcome: 'unknown', resource: a.resource, key: keyOf(a), attempt: a.name, detail: 'its link was lost after a copy left' }), true)
-      } else this.#again(a, 0)
-    }
+    this.#opens.lost(link)
+    this.#attempts.lost(link)
     link.asks.clear()
     this.reads.lost(this.#net, link)
     if (this.#due()) this.#poke()

@@ -4,7 +4,8 @@
 // call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { GAP_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { SESSIONS, type Resource } from '../src/opens.ts'
+import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { AGAIN_MS } from '../src/select.ts'
 import { CALL_MS } from '../src/call.ts'

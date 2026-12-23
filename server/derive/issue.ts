@@ -29,7 +29,8 @@
 // it, it prints one line. Any other failure ends the life, so the record runs again from the
 // marks and no output is lost.
 import { rule } from '../../client/src/rule.ts'
-import { type Client, type Resource } from '../../client/src/client.ts'
+import { type Client } from '../../client/src/client.ts'
+import { type Resource } from '../../client/src/opens.ts'
 import { type Stream } from '../../client/src/session.ts'
 import { type Ack, Handle } from '../../client/src/handle.ts'
 import { type Issued } from '../../client/src/write.ts'

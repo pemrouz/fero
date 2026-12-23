@@ -39,7 +39,7 @@ import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, 
 import { type Callback, type Handle, type Holder, Link } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
-import { type Resource } from './client.ts'
+import { type Resource } from './opens.ts'
 
 /**
  * The wait before another try: of a subscription sent away, of a hint whose link is lost, of an
@@ -49,9 +49,12 @@ export const AGAIN_MS = 200
 
 const ZERO: Parts = { epoch: 0, seq: 0 }
 
-/** What the client gives its selections. */
+/** What the client gives its parts: its selections, its opens (opens.ts) and its attempts (attempts.ts). */
 export interface Net {
+  /** The client's time, its last tick's. */
   readonly now: number
+  /** The resend span: how long an ask waits for its answer before it goes again (2.4). */
+  readonly span: number
   /** The session's id: it turns the order of a group's members (2.8). */
   readonly session: bigint
   readonly rt: Rt
@@ -62,6 +65,7 @@ export interface Net {
   isUp(address: string): boolean
   /** A hint with `res`'s check on `link`, unless one is out there (2.2). */
   hint(res: Resource, link: Wire): void
+  /** Asks the driver for a drain. */
   poke(): void
   /** A link's fault, or a named fault (link -1). */
   fault(link: number, e: unknown): void

@@ -24,7 +24,8 @@
 // runs a method.
 import { Run, type Handler, type Own, type Place } from '../server/run.ts'
 import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readItems } from '../server/items.ts'
-import type { Client, Resource } from '../client/src/client.ts'
+import type { Client } from '../client/src/client.ts'
+import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
 import type { Stream } from '../client/src/session.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'

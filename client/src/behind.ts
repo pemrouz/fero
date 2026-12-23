@@ -5,7 +5,7 @@
 import { type Parts } from './codec/version.ts'
 import { refused } from './error.ts'
 import { atOrPast } from './positions.ts'
-import { type Holder } from './client.ts'
+import { type Holder } from './opens.ts'
 import { type Selections } from './select.ts'
 
 /** One wait: the row, and the position its selection must reach. */
