@@ -141,7 +141,7 @@ fn a_removed_row_is_cut_as_an_absent_row() -> Result<(), String> {
     let x = rows.iter().find(|r| r.0 == key("a", "x")).ok_or("a removed row is not in the cut")?;
     same("the removed row", (x.1, x.2.is_empty()), (Version::new(0, 4).unwrap_or(Version::ZERO), true))?;
     let y = rows.iter().find(|r| r.0 == key("a", "y")).ok_or("a row set again is not in the cut")?;
-    same("the row set again's value", y.2.clone(), bytes(&Value::Int(9)))
+    same("the row set again's value", y.2.clone(), enc(&Value::Int(9)))
 }
 
 fn long_rows_are_cut_whole() -> Result<(), String> {

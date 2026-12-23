@@ -19,14 +19,16 @@ use kernel::index::Key;
 use kernel::snap::{Cut, Load, Piece, Size};
 use kernel::{Answer, Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
 pub use rule::plants::{hold, same, Table};
-use wire::ask::{put_ask_write, AskParts, Guard, Item};
-use wire::change::{put_steps, Step, Type};
+use wire::ask::{AskParts, Item};
 use wire::file::Header;
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::snapshot::{put_snapshot, read, Row, Snapshot};
 use wire::tape;
-use wire::value::{put_value, Value};
+use wire::value::Value;
 use wire::{Keys, Reader, Version};
+
+use crate::common::ask;
+pub use crate::common::ask::{enc, key};
 
 /// The group the rows cut: one group alone, holding every slot.
 pub const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 1, slots: 4096, held: (0, 4096), key: Key::FIXED };
@@ -72,13 +74,17 @@ impl W {
     pub fn key(&self) -> Vec<u8> {
         key(&self.part, &self.row)
     }
-}
 
-/// A row key's list of two text steps.
-pub fn key(part: &str, row: &str) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_steps(&mut out, &[Step::Text(part), Step::Text(row)]);
-    out
+    /// Its write's bytes, as an ask holds them.
+    fn bytes(&self) -> Vec<u8> {
+        let write = match &self.op {
+            Op::Set(v) => ask::set(&self.row, &[], v.clone()),
+            Op::Remove => ask::remove(&self.row, &[]),
+            Op::Field(f, v) => ask::set(&self.row, &[f], v.clone()),
+            Op::Deep(f, g, v) => ask::set(&self.row, &[f, g], v.clone()),
+        };
+        write.part(&*self.part).bytes()
+    }
 }
 
 /// A row key's slot, as SHAPES 9 orders rows: its partition's.
@@ -86,13 +92,6 @@ pub fn slot(key: &[u8]) -> u16 {
     let steps = Reader::new(key).steps().expect("a row key reads");
     let payload = steps.payload().expect("a row key has a partition");
     slot_of(payload, SLOT_MASK)
-}
-
-/// A value's bytes.
-pub fn bytes(v: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, v);
-    out
 }
 
 /// One copy of the group: its state, its chunks, its effects and the log
@@ -156,40 +155,7 @@ impl Copy {
 
     /// Judges `ws` in one step: the answers that went at once.
     pub fn judge(&mut self, ws: &[W]) -> Vec<Answer> {
-        let all: Vec<Vec<u8>> = ws
-            .iter()
-            .map(|w| {
-                let rows = [Step::Text(&w.part), Step::Text(&w.row)];
-                let mut out = Vec::new();
-                match &w.op {
-                    Op::Set(v) => put_ask_write(&mut out, Type::Update, &rows, &[], None, Some(&bytes(v)), Guard::None),
-                    Op::Remove => put_ask_write(&mut out, Type::Remove, &rows, &[], None, None, Guard::None),
-                    Op::Field(f, v) => {
-                        put_ask_write(
-                            &mut out,
-                            Type::Update,
-                            &rows,
-                            &[Step::Text(f)],
-                            None,
-                            Some(&bytes(v)),
-                            Guard::None,
-                        );
-                    }
-                    Op::Deep(f, g, v) => {
-                        put_ask_write(
-                            &mut out,
-                            Type::Update,
-                            &rows,
-                            &[Step::Text(f), Step::Text(g)],
-                            None,
-                            Some(&bytes(v)),
-                            Guard::None,
-                        );
-                    }
-                }
-                out
-            })
-            .collect();
+        let all: Vec<Vec<u8>> = ws.iter().map(W::bytes).collect();
         let mut keys = Keys::new();
         let list: Vec<Ask<'_>> = ws
             .iter()
@@ -215,8 +181,7 @@ impl Copy {
     /// Judges a call of `stream`'s `number` to row `row` of partition
     /// `part`, its `copy`th copy: the answers that went at once.
     pub fn call(&mut self, part: &str, row: &str, stream: u64, number: u64, copy: u64) -> Vec<Answer> {
-        let mut rows = Vec::new();
-        put_steps(&mut rows, &[Step::Text(part), Step::Text(row)]);
+        let rows = key(part, row);
         let ask = CallAsk {
             reply: Reply { link: 3, tag: 4, ask: number, session: stream },
             stream,
