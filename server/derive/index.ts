@@ -6,9 +6,8 @@
 //                                       (config)
 //
 // The source and the target are server handles this process opened (`fero(name, { server:
-// true })`). `#groups` is opened as a system resource, as `#sessions` is until the server's S5b.
-// Each apply there makes a notice, which wakes the main thread whether or not something listens,
-// so the deriver does not listen (pick 5, amended before R4b).
+// true })`). `#groups` is opened as a system resource. Each apply there makes a notice, which
+// wakes the main thread whether or not something listens, so the deriver does not listen.
 import { currentMain } from '../main.ts'
 import { serverName } from '../open.ts'
 import { GROUPS } from '../../client/src/key.ts'

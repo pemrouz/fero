@@ -37,7 +37,7 @@ import { mergeAtIssue, opAtIssue, ttlOnMerge } from './op.ts'
 import { roomAtIssue } from './room.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
-import { type Net, Selections } from './select.ts'
+import { AGAIN_MS, type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
 import { atOrPast } from './positions.ts'
@@ -49,12 +49,6 @@ import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN,
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4; E15). */
 export const WRITE_MS = 10_000
-/**
- * A hint whose link is lost, and an attempt or a hint whose link's dial failed, go to the next
- * guess after this long (picks 5 and 8; a dial), so a server that refuses every dial meets one
- * dial a wait, never a storm of them with the clock still.
- */
-export const AGAIN_MS = 200
 /**
  * After `gap`, the writes go again this long after: at the client's next tick, never in the
  * turn the answer came (pick 8), so a server that answers `gap` at once meets one copy a tick.
@@ -262,7 +256,7 @@ export class Client {
   readonly #lineWait: number
   /** The copies waiting out a not-now wait: the line wait on the line, else `NOT_NOW_MS` (2.4). */
   readonly #notNowWaits = new Set<Attempt>()
-  /** The session's lease (2.7, 2.19); null on the line, which has none until S5b (pick 8). */
+  /** The session's lease (2.7, 2.19); null on the line unless its maker asked for one. */
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0

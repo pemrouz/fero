@@ -1,8 +1,8 @@
 // The main thread (server/DESIGN.md 2.7; 2.10, as built at S5): one a server life. It waits for
 // its wake and never polls (`main-wake.1`): woken, it takes until a take ends without kind 13
-// (SHAPES 10.3; since H4c), hands each item on in the order it came, and at the step's end hands its writes down in one
-// crossing. The shell makes it with the founding the server runs and names it with useMain; in
-// slice 1a the shell is a test world's runner, which steps each server life itself.
+// (SHAPES 10.3), hands each item on in the order it came, and at the step's end hands its writes
+// down in one crossing. The shell makes it with the founding the server runs and names it with
+// useMain: shell.ts in a live process, the runner in a test world.
 //
 //   turn()    only from a wake: take into the room until a take ends without kind 13, each item
 //             handed on
@@ -236,10 +236,6 @@ export class Main {
   turn(): void { this.#takeAll() }
 
   /**
-   * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
-   * left own asks; the main thread then waits for its wake.
-   */
-  /**
    * A step's start, before its turn: each ticker ticked with the step's time. A tick that moved
    * something, a deriver's pause ended, may have left app code a reaction to run in the step.
    */
@@ -271,6 +267,10 @@ export class Main {
     return at
   }
 
+  /**
+   * The step's end: the client's tick and, when it asked, its drain; one hand-in when the step
+   * left own asks; the main thread then waits for its wake.
+   */
   finish(): void {
     // Each run's entries first, in the order the runs started; the own asks after.
     let entries = 0

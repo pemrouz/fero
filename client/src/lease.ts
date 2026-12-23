@@ -8,6 +8,7 @@
 // it goes on a span later (C7's review). The lease holds no clock and sends nothing: the
 // client asks it what to write, at its first open and at each tick, and tells it each answer.
 import { rule } from './rule.ts'
+import { streamHex } from './error.ts'
 
 /** `session.ms`'s default: a lease lapses 10 s after the writer time of its last renew (API 9). */
 export const SESSION_MS = 10_000
@@ -102,4 +103,4 @@ export class Lease {
 }
 
 /** The lease row's key: the session's id in 16 hex digits, as SHAPES 2 writes a stream. */
-export const leaseKey = (id: bigint): string => id.toString(16).padStart(16, '0')
+export const leaseKey = streamHex

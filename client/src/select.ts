@@ -40,7 +40,10 @@ import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersio
 import { codeName, fromWire, refused } from './error.ts'
 import { type Resource } from './client.ts'
 
-/** A subscription sent away goes again this long after (pick 9: the wait C4's pick 5 gives a failed dial). */
+/**
+ * The wait before another try: of a subscription sent away, of a hint whose link is lost, of an
+ * attempt or a hint whose dial failed. So a server that refuses every dial meets one dial a wait.
+ */
 export const AGAIN_MS = 200
 
 const ZERO: Parts = { epoch: 0, seq: 0 }

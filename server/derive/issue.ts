@@ -80,14 +80,14 @@ export const partitionOf = (target: string, h: bigint): string => `${target}/${h
 /** A joined-slot row's key in its partition. */
 export const joinRow = (s: number, o: number): string => `j:${s}:${o}`
 
-/**
- * The streams of one reader in one process, one per source slot, made at their first use and
- * kept across its lives (pick 4 of 6.1). Each new issuer starts each kept stream again under
- * its own id, so its first ask to each slot names 0 before it (`stream-numbers.3`).
- */
 /** Each client's streams, by name part (`Streams.of`). */
 const held = new WeakMap<Client, Map<bigint, Streams>>()
 
+/**
+ * The streams of one reader in one process, one per source slot, made at their first use and
+ * kept across its lives. Each new issuer starts each kept stream again under its own id, so its
+ * first ask to each slot names 0 before it (`stream-numbers.3`).
+ */
 export class Streams {
   readonly h: bigint
   readonly #client: Client

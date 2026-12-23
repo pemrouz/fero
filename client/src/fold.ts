@@ -84,7 +84,6 @@ export const storedAt = (store: Store, key: string): Parts | undefined => {
   return v === undefined ? undefined : partsOf(v)
 }
 
-/** The counts the pins read: `lane()` calls and commit objects made. */
 /**
  * The selections' counts for CL3 and CL6 (5.5; C9c's picks 2 and 3): `lane()` calls, and the
  * runs folded, one for each write with records; commit objects made; in `deliver`, the calls

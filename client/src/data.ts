@@ -13,13 +13,10 @@
 // version from the version column, never from the row (`data-store.2`). A commit's changed rows
 // and their versions come from `data`'s own diff, through one function sink on the source
 // (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
-import { $, HOT, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
+import { $, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
-
-/** The type codes `lane()` reads (`data`'s HOT, fero's change types 0 to 2). */
-export const TYPES: readonly number[] = [HOT.update, HOT.insert, HOT.remove]
 
 /** A process's own `data` Runtime: a store on it commits on it, never on `data`'s default. */
 export type Rt = Runtime
