@@ -233,7 +233,7 @@ test('the store is written only by fold.ts (write-surface.10)', () => {
   }
 })
 
-// ---- C5's review: what its two reviews found, each test red on the code before its fix ----
+// ---- Faults once made, each held by a test ----
 
 test('a read of the store makes no data handle: one kept per key ever read would grow without end; two reads give one object (data-store.5)', async () => {
   const { runtime, store } = await import('../src/data.ts')
@@ -417,7 +417,7 @@ test('C4: a fresh picture\'s commit on a ready partition\'s link: c.version is t
   assert.equal(s.faults.length, 0)
 })
 
-test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, the diff\'s half)', async () => {
+test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last record data refuses names none of its own (data-sink.4; spec/SURFACE.md 5.5, "A diff entry\'s version")', async () => {
   const { s, f } = await ready()
   const k = keeper()
   f.data[K].connect(k.fn)
@@ -440,7 +440,7 @@ test('C7: an entry\'s version is data\'s, the row\'s after the commit: a last re
   assert.equal(await f.data[K].get({ version: true }), undefined)
 })
 
-// ---- The review of the pin's move: each test red on the code before its fix ----
+// ---- An entry's version, from `data`'s diff ----
 
 test('a run whose writes on a row cancel out gives its entry and c.version the row\'s version after the run, as get({ version: true }) does (data-sink.4)', async () => {
   const { s, f } = await ready()

@@ -116,8 +116,8 @@ fn expiries(batch: &[u8]) -> Vec<Option<wire::record::Reason>> {
 }
 
 /// A row with a ttl in a group that takes no other write goes once its
-/// end passes, at a tick and nothing else (spec/SURFACE.md 5.13, "Found on
-/// v5"; 7.2 item 31). An expiry record is made at a seal, and a step's
+/// end passes, at a tick and nothing else (spec/SURFACE.md 5.13, "A quiet
+/// group"; 7.2 item 31). An expiry record is made at a seal, and a step's
 /// end seals only the groups the step touched (spec/SHELL.md 2.15), so
 /// before the fix a tick made no batch, and the row stayed for ever.
 #[test]
@@ -150,7 +150,7 @@ fn n_route_a_quiet_group_s_row_goes_at_a_tick_past_its_end() {
 
 /// A follower that gains builds its heap of ends from the rows it applied,
 /// and so owes Node its earliest end as a wake (spec/SURFACE.md 5.13,
-/// "Found on v5"): a row with a ttl it applied from its leader goes at the
+/// "A quiet group"): a row with a ttl it applied from its leader goes at the
 /// first tick past its end once it leads, with no write.
 #[test]
 fn n_route_a_follower_s_row_goes_once_it_leads() {
@@ -179,7 +179,7 @@ fn n_route_a_follower_s_row_goes_once_it_leads() {
 
 /// A copy that leads again builds its heap of ends from the rows it holds,
 /// and so owes Node its earliest end as a wake (spec/SURFACE.md 5.13,
-/// "Found on v5"): a row with a ttl set in its first term goes at the
+/// "A quiet group"): a row with a ttl set in its first term goes at the
 /// first tick past its end once it leads again, with no write.
 #[test]
 fn n_route_a_row_s_end_wakes_a_copy_that_leads_again() {
@@ -204,7 +204,7 @@ fn n_route_a_row_s_end_wakes_a_copy_that_leads_again() {
 }
 
 /// The wakes over two groups, a row written again with no ttl, and the
-/// heap made again (spec/SURFACE.md 5.13, "Found on v5"): each group's
+/// heap made again (spec/SURFACE.md 5.13, "A quiet group"): each group's
 /// rows go at the first tick past their end, a wake whose end went makes
 /// no batch, and 65 wakes each below the last, one past the heap's first
 /// room of 64, so the last seal makes it again, all still go, each at the
@@ -337,14 +337,14 @@ fn n_refuse_the_judge_s_refusals_go_out() {
     t.done();
 }
 
-/// Since V5-50 the kernel answers a field write below bytes `bad-shape`
-/// itself, and Node sends it as it is. The kernel's `LEFT_OUT` is never
-/// logged, and the client reads `bad-shape` as logged on a resend and on a
-/// marked write, so Node sends `bad-shape` for it on a session's first
-/// send only, and no answer to a resend's or a marked write's
-/// (server/DESIGN.md 2.5, "After the owner's answer"). Since stage M's M2
-/// the judge takes a marked write as any write, so the marked write here
-/// is one slice 1 leaves out, by its guard, as the session's are.
+/// The kernel answers a field write below bytes `bad-shape` itself, and
+/// Node sends it as it is. The kernel's `LEFT_OUT` is never logged, and the
+/// client reads `bad-shape` as logged on a resend and on a marked write, so
+/// Node sends `bad-shape` for it on a session's first send only, and no
+/// answer to a resend's or a marked write's (server/DESIGN.md 2.5, "After
+/// the owner's answer"). The judge takes a marked write as any write, so
+/// the marked write here is one the judge leaves out, by its guard, as the
+/// session's are.
 #[test]
 fn n_refuse_bad_shape_below_bytes_goes_out_and_left_out_only_on_a_first_send() {
     let mut t = T::cluster();

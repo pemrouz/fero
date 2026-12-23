@@ -47,7 +47,8 @@ import type { Stream } from '../client/src/stream.ts'
 
 /**
  * The hint of a handler's room write on a room of its own group, refused while nothing orders a
- * handler's writes (spec/SURFACE.md 5.9, item 4; 7.3 item 21, the owner's to reword).
+ * handler's writes (spec/SURFACE.md 5.9, the client's room forms, item 4; 7.3 item 21, the owner's
+ * to reword).
  */
 export const ROOM_OWN = 'Write this room from a client, or from a handler of another group: in a handler of its own group a room write is not built yet.'
 

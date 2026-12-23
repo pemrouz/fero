@@ -1,8 +1,7 @@
 //! A value (SHAPES 4): every tag written and read back, each refusal by
-//! name, the walk one level at a time, `equals` (E1, E2 and E4 since it was
-//! made fast, spec/SURFACE.md 5.11, and E5 and E6, its room, since its
-//! review; E3 is `src/value.rs`'s unit test), and seeded random values read
-//! strictly, in their one legal form.
+//! name, the walk one level at a time, `equals` (spec/SURFACE.md 5.11: E1,
+//! E2 and E4, and E5 and E6, its room; E3 is `src/value.rs`'s unit test),
+//! and seeded random values read strictly, in their one legal form.
 
 use wire::num::put_varint;
 use wire::value::{by_value, depth, equals, equals_in, part, put_value, Part, Value, DEPTH_MAX, NAN};
@@ -590,15 +589,14 @@ fn equals_agrees_with_a_reference_on_wide_shuffled_values() {
     assert!(equal > 800 && unequal > 500, "{equal} equal, {unequal} unequal");
 }
 
-/// The review of steps A2 and A3 timed `equals` at 3.08 s for one row of
-/// 30,000 keys in reversed order, where the strict read of it took 2.6 ms:
-/// each key out of step was looked up one by one. A relative pin: rounds
-/// of each, in turn, the best of each taken; a bar that bites on any
-/// machine, with room for a busy one. It runs at each width from 17 keys,
-/// the first that `equals` looks up sorted, to 10,000, with enough calls in
-/// each timed block that the clock's step does not count. The bench
-/// `perf/kernel-vs-best` reads the same widths round by round, the strict
-/// read with a warm room.
+/// With each key out of step looked up one by one, `equals` took 3.08 s for
+/// one row of 30,000 keys in reversed order, where the strict read of it
+/// took 2.6 ms. A relative pin: rounds of each, in turn, the best of each
+/// taken; a bar that bites on any machine, with room for a busy one. It
+/// runs at each width from 17 keys, the first that `equals` looks up
+/// sorted, to 10,000, with enough calls in each timed block that the
+/// clock's step does not count. The bench `perf/kernel-vs-best` reads the
+/// same widths round by round, the strict read with a warm room.
 #[test]
 fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
     use core::time::Duration;
@@ -628,8 +626,8 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
     }
 }
 
-// `equals` made fast (spec/SURFACE.md 5.11, the speed work's frame, item 7):
-// E1 to E4, written before its code.
+// `equals` (spec/SURFACE.md 5.11, "The tests of the compare"): E1, E2 and
+// E4 to E6; E3 is `src/value.rs`'s unit test.
 
 /// E1: on seeded deep values, `equals` and `equals_in` with one room kept
 /// across every pair agree with each other and with the reference, both
@@ -704,15 +702,15 @@ fn e2_a_warm_room_keeps_its_block() {
     }
 }
 
-/// E5 (spec/SURFACE.md 5.11, "Fixed at `equals`' review"): the room keeps
-/// a member for each key of an object out of step, and none for an
-/// array's items, which are in order and are walked in `b` in step. So
-/// `{a:1, b:[null, ...]}` against the same value with its two keys the
-/// other way round leaves the room small at 1 MiB and at 4 MiB of nulls,
-/// where a member an item took 48 bytes for each null. And arrays below a
-/// key out of step, of objects out of order among them, at any depth, give
-/// the reference's answer: the same value, an item changed, two items
-/// swapped, an object's value changed inside an item.
+/// E5 (spec/SURFACE.md 5.11, "The room"): the room keeps a member for each
+/// key of an object out of step, and none for an array's items, which are
+/// in order and are walked in `b` in step. So `{a:1, b:[null, ...]}`
+/// against the same value with its two keys the other way round leaves the
+/// room small at 1 MiB and at 4 MiB of nulls, where a member an item took
+/// 48 bytes for each null. And arrays below a key out of step, of objects
+/// out of order among them, at any depth, give the reference's answer: the
+/// same value, an item changed, two items swapped, an object's value
+/// changed inside an item.
 #[test]
 fn e5_the_room_keeps_no_member_for_an_arrays_items() {
     for n in [1u32 << 20, 1 << 22] {
@@ -750,10 +748,10 @@ fn e5_the_room_keeps_no_member_for_an_arrays_items() {
     }
 }
 
-/// E6 (spec/SURFACE.md 5.11, "Fixed at `equals`' review"): the caller
-/// gives the compare's blocks back past a size, looked at only when they
-/// grew since its last call: grown by the members, by the order alone (the
-/// members as large already), or not at all.
+/// E6 (spec/SURFACE.md 5.11, "The room"): the caller gives the compare's
+/// blocks back past a size, looked at only when they grew since its last
+/// call: grown by the members, by the order alone (the members as large
+/// already), or not at all.
 #[test]
 fn e6_the_room_gives_its_blocks_back_past_a_size_once_they_grow() {
     let pair = |v: &Value| match v {

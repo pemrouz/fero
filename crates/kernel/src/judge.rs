@@ -11,24 +11,23 @@
 //! CP3).
 //!
 //! **The order**, for each ask in turn:
-//! 1. the stream: an ask at or below its stream's mark at the log end is
-//!    a repeat, answered from its kept answer and never judged again
-//!    (`stream-numbers.4`, `.7`, `.8`); then, since stage L, one of a
-//!    session that lapsed (`client-sessions.5`, `lapse.rs`): the first of a
-//!    session fed and not yet ended ends it, a refusal `lapsed` logged on a
-//!    first send too, and each later one is refused `lapsed` with no
-//!    record, resting on the log end (`client-sessions.9`); then one whose
-//!    number before is above the mark is refused `gap` at once
-//!    (`stream-numbers.6`);
-//! 2. what slice 1 leaves out, refused at once with [`LEFT_OUT`]: a count
-//!    of items not 1, a bit 6 that does not match the stream's bit 63, a
-//!    guard past `version` (but, since AV, a whole row's `absent` and
-//!    `present`), an insert or an order step, a write that would
-//!    nest past 60, whatever its path names; then a path that names
-//!    `__proto__`, refused `bad-key` from the path alone (`shape-rule.2`,
-//!    V5-59), a final refusal; then a field path naming one of the other
-//!    eleven names a JavaScript value inherits, left out too. A left-out
-//!    ask changes nothing, not even the mark;
+//! 1. the stream: an ask at or below its stream's mark at the log end is a
+//!    repeat, answered from its kept answer and never judged again
+//!    (`stream-numbers.4`, `.7`, `.8`); then one of a session that lapsed
+//!    (`client-sessions.5`, `lapse.rs`): the first of a session fed and not
+//!    yet ended ends it, a refusal `lapsed` logged on a first send too, and
+//!    each later one is refused `lapsed` with no record, resting on the log
+//!    end (`client-sessions.9`); then one whose number before is above the
+//!    mark is refused `gap` at once (`stream-numbers.6`);
+//! 2. what is not built yet, refused at once with [`LEFT_OUT`]: a count of
+//!    items not 1 on a single write, a bit 6 that does not match the
+//!    stream's bit 63, a `lock` guard, an op whose operand or bound is not
+//!    a number, a touch with no ttl, an insert or an order step, a write
+//!    that would nest past 60, whatever its path names; then a path that
+//!    names `__proto__`, refused `bad-key` from the path alone
+//!    (`shape-rule.2`, V5-59), a final refusal; then a field path naming one
+//!    of the other eleven names a JavaScript value inherits, left out too. A
+//!    left-out ask changes nothing, not even the mark;
 //! 3. the shape checks: a field write whose path steps below bytes by a
 //!    name that is not an index or `length` at the log end is refused
 //!    `bad-shape` (`shape-rule.3`, V5-50); then `shape-rule.2`'s walk of a
@@ -38,11 +37,10 @@
 //!    remove of an array's own item or `length` `sparse-hole`; then a field
 //!    write to a row not there at the log end is refused `absent-row`
 //!    (`judged-writes.6`);
-//! 4. the version guard against the log-end version, else (0, 0)
-//!    (`judged-writes.1`); since AV (spec/SURFACE.md 5.5) a whole row's
-//!    `absent` and `present` against the row's presence at the log end,
-//!    under the same id; a failed one is refused `conflict` with the
-//!    version the row holds;
+//! 4. the guard at the log end (`judged-writes.1`): the row's version,
+//!    else (0, 0); `absent` and `present` on the row (spec/SURFACE.md 5.5)
+//!    or the field (5.6); `equals` (5.11); `expired` (5.13). A failed one
+//!    is refused `conflict` with the version the row holds;
 //! 5. a remove of nothing: a record with no change, answered done with the
 //!    row's version as it stands (`judged-writes.4`);
 //! 6. the take: the record into the open batch, the log-end facts set on
@@ -69,19 +67,18 @@
 //! `moved` at once, as a write is (`slot-table.1`).
 //!
 //! **A final refusal** (`client-sessions.7`: `conflict`, `absent-row`,
-//! `bad-shape`, and since V5-59 `bad-key` and `sparse-hole`; and since stage L `lapsed`, whose first refusal of a
-//! session is that session's end and is logged on a first send too, as
-//! step 1 says): a first send's leaves no
-//! record, and its answer rests on the log end it was judged on (DESIGN
-//! 2.5): the open batch if it holds records, else the newest batch not yet
-//! committed, else it goes at once; a resend's is logged as an outcome
-//! record. A deriver's marked write refused on the row is logged on every
-//! copy, its first send too, so it raises the mark (`srchi-marks.6`; the
-//! deriver's design, 2.9). A `skipped` rests the same way. Each record
-//! taken pushes a tail row, whose answer waits for its batch's commit
-//! (`tail.rs`), and its kept answer names that batch until the commit
-//! names its entry. A repeat whose kept answer has not committed waits on
-//! it (`stream-numbers.8`).
+//! `bad-shape`, `bad-key`, `sparse-hole`; and `lapsed`, whose first refusal
+//! of a session is that session's end and is logged on a first send too, as
+//! step 1 says): a first send's leaves no record, and its answer rests on
+//! the log end it was judged on (DESIGN 2.5): the open batch if it holds
+//! records, else the newest batch not yet committed, else it goes at once;
+//! a resend's is logged as an outcome record. A deriver's marked write
+//! refused on the row is logged on every copy, its first send too, so it
+//! raises the mark (`srchi-marks.6`; the deriver's design, 2.9). A
+//! `skipped` rests the same way. Each record taken pushes a tail row, whose
+//! answer waits for its batch's commit (`tail.rs`), and its kept answer
+//! names that batch until the commit names its entry. A repeat whose kept
+//! answer has not committed waits on it (`stream-numbers.8`).
 use rule::rule;
 use wire::answer::LAPSED;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
@@ -516,7 +513,7 @@ impl Group {
             return;
         }
         // A merge as a batch's item or a whole hand-in's change is not
-        // built: left out (spec/SURFACE.md 5.9, what changed, item 1).
+        // built: left out (spec/SURFACE.md 5.9, merges, item 1).
         if B && w.op == Some(Op::Merge) {
             self.out::<B>(ask, mark, fx);
             return;
@@ -634,7 +631,7 @@ impl Group {
                 }
                 g != end.version
             }
-            // A row's `absent` and `present` (spec/SURFACE.md 5.5, AV),
+            // A row's `absent` and `present` (spec/SURFACE.md 5.5),
             // tested on the row's presence at the log end, not on its
             // version: a removed row is not there, though its version is
             // not (0, 0).
@@ -1235,12 +1232,12 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
     key_of(&asks[ix(place)]).unwrap_or_default()
 }
 
-/// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
-/// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
-/// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
-/// Of the guards, `lock` is left out: its bytes and state come with the
-/// fences (spec/SURFACE.md 5.11, what waits, item 1). An op whose operand
-/// or a bound is not a number is left out (item 6 there), and a touch with
+/// Whether `p`'s write `w` is left out by anything but a name of its path:
+/// the judge refuses it by [`LEFT_OUT`] before it looks at the path's names
+/// or the row, so `bad-key` never wins over it (DESIGN 2.5). Of the guards,
+/// `lock` is left out: its bytes and state come with the fences
+/// (spec/SURFACE.md 5.11, what waits, item 1). An op whose operand or a
+/// bound is not a number is left out (5.6, held back 6), and a touch with
 /// no ttl (5.13 pick 7). A path naming one of the other eleven inherited
 /// names is left out after `bad-key`, by the caller. A deriver's marked
 /// write is judged as any write, but a bit 6 that does not match the
@@ -1281,7 +1278,7 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Bounded { min, max } => bound(min) && bound(max),
         Op::Add | Op::Max | Op::Min => true,
         // A merge: on a row, its operand an object with a key
-        // (spec/SURFACE.md 5.9, what changed, items 1 and 2). One on a
+        // (spec/SURFACE.md 5.9, merges, items 1 and 2). One on a
         // field with a ttl is judged on, to be refused `field-ttl` from the
         // ask alone, as any field write with one (5.13 pick 9).
         Op::Merge => {

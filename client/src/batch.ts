@@ -80,7 +80,7 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
   }
   const w = changeAtIssue(resource, steps, type, value, undefined)
   if (w instanceof FeroError) return w
-  // A merge as an item is not built yet (spec/SURFACE.md 5.9, what changed, item 1).
+  // A merge as an item is not built yet (spec/SURFACE.md 5.9, merges, item 1).
   if (w.op?.kind === 'merge') return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
   const { key } = w
   // A field item's ttl or while is field-ttl before it is looked at as not built (pick 10).

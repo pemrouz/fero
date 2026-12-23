@@ -10,13 +10,12 @@
 //!   the log end with no record, a resend's logged as a record;
 //! - a remove of nothing: a record with no change, answered with the row's
 //!   version;
-//! - since AV (spec/SURFACE.md 5.5), a whole row's `absent` and
-//!   `present`, judged on the row's presence at the log end;
-//! - what slice 1 leaves out, refused at once by the internal code and
-//!   changing nothing: a count above 1, a mark, the guards past `version`
-//!   but a whole row's `absent` and `present`, an insert, an order step, a
-//!   name every JavaScript value inherits, and a write that would nest
-//!   past 60;
+//! - a whole row's `absent` and `present` (spec/SURFACE.md 5.5), judged on
+//!   the row's presence at the log end;
+//! - what is not built yet, refused at once by the internal code and
+//!   changing nothing: a count above 1, a mark, the `lock` guard, an
+//!   insert, an order step, a name every JavaScript value inherits, and a
+//!   write that would nest past 60;
 //! - floats, arrays and bytes taken at any depth;
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
@@ -364,14 +363,13 @@ fn a_count_above_1_and_a_mark_are_left_out() {
     left_out(&[set("x", &[], Value::Int(2), 2).count(0)]);
 }
 
-/// Since stage M's M2 a deriver's write is judged as any write: marked as
-/// the law asks, bit 6 on a bit-63 stream, it is taken, and its record
-/// carries bit 6 and the reader's stream. One whose bit 6 does not match
-/// its stream's bit 63 is left out, as the whole ask's read refuses it
-/// (`check_mark`): the record writers set bit 6 from the stream, so an
-/// unmarked write on a deriver's stream would make a record with bit 6
-/// (the deriver's design, 2.9). A marked write on a plain stream is left
-/// out above.
+/// A deriver's write is judged as any write: marked as the law asks, bit 6
+/// on a bit-63 stream, it is taken, and its record carries bit 6 and the
+/// reader's stream. One whose bit 6 does not match its stream's bit 63 is
+/// left out, as the whole ask's read refuses it (`check_mark`): the record
+/// writers set bit 6 from the stream, so an unmarked write on a deriver's
+/// stream would make a record with bit 6 (the deriver's design, 2.9). A
+/// marked write on a plain stream is left out above.
 #[test]
 fn a_deriver_s_marked_write_is_taken_and_an_unmarked_one_left_out() {
     left_out(&[set("x", &[], Value::Int(2), 1).stream(DERIVER)]);
@@ -494,7 +492,7 @@ fn a_marked_write_below_bytes_is_refused_bad_shape_and_logged_on_its_first_send(
 /// slot 4,096 or past it is left out before its stream is found, so it
 /// puts no record that no copy can read (`BadSlot`); one to slot 4,095 is
 /// taken, and its sealed batch applies on a follower from its bytes (the
-/// deriver's design, 2.9, call 2, since stage M's review).
+/// deriver's design, 2.9, call 2).
 #[test]
 fn a_bare_mark_past_the_slots_wire_reads_is_left_out_in_a_wide_group() {
     let wide = GroupOpts { slots: 8192, held: (0, 8192), ..OPTS };
@@ -578,13 +576,10 @@ fn a_bare_mark_in_a_step_that_grows_a_table_leaves_each_key_counted_once() {
     assert_eq!(j.waiting().len(), 10, "every ask taken");
 }
 
-/// K4 (spec/SURFACE.md 5.5): `lock` stays left out on a whole row and on
-/// a field, until A3's fences. Before AV every guard past `version` was
-/// left out on a whole row too; until A2, `absent` and `present` on a field
-/// (`field-guards.1`, judged since in `tests/values.rs`, V1 and V2); until
-/// A2's last step (SURFACE 5.11), `equals` on both (judged since in
-/// `tests/values.rs`, Q1 to Q4); until A3's first part (5.13 pick 13),
-/// `expired` on both (judged since in `tests/ttl.rs`, L9).
+/// K4 (spec/SURFACE.md 5.5): `lock` is left out on a whole row and on a
+/// field, until fences are built (2.1). A field's `absent` and `present`
+/// and both `equals` are judged in `tests/values.rs` (V1, V2, Q1 to Q4),
+/// both `expired` in `tests/ttl.rs` (L9).
 #[test]
 fn lock_an_insert_and_an_order_step_are_left_out() {
     let mut asks: Vec<Ask> = vec![set("x", &[], Value::Int(2), 2).guard(G::Lock)];
@@ -725,14 +720,11 @@ fn a_name_every_value_inherits_is_left_out_on_any_step() {
     ]);
 }
 
-/// A left-out ask stays left out whatever its path (DESIGN 2.5,
-/// `shape-rule.2`'s frame, as corrected at SR2b's review): `bad-key` is
+/// A left-out ask stays left out whatever its path (DESIGN 2.5): `bad-key` is
 /// read after the left-out checks that read no name of the path, so an ask
 /// left out by its count, its bit 6, its guard, an insert, an order step
 /// or its depth is left out with a path that names `__proto__` too, on a
 /// first send and on a resend, and changes nothing, not even the mark.
-/// Before the fix, `bad-key` came first: such an ask was refused and
-/// logged, and a marked one raised its stream's mark.
 #[test]
 fn a_left_out_ask_stays_left_out_whatever_its_path() {
     let paths: [&[&'static str]; 3] = [&["__proto__"], &["toString", "__proto__"], &["b", "__proto__"]];
@@ -748,9 +740,8 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             ask::ask("x", path, What::At(Value::Int(2))).numbered(2),
             set("x", path, nested(DEPTH_MAX), 2),
         ];
-        // The guard still left out, `lock`: `absent`, `present` and
-        // `equals` are judged on a field too, and `expired` since A3's
-        // first part, so `bad-key` wins over them.
+        // The one guard left out. `bad-key` wins over the others, which
+        // are judged.
         asks.push(set("x", path, Value::Int(2), 2).guard(G::Lock));
         left_out(&asks);
     }
@@ -940,9 +931,9 @@ fn a_gain_folds_bytes_judged_in_the_tail() {
 }
 
 /// A drop lets the dropped batch's records leave the bytes log, and its
-/// fold of the tail logs the rest again (DESIGN 2.5, 2.7; found at B11b's
-/// review): a record of the dropped batch that stayed would make the judge
-/// read bytes the log end no longer holds, and leave out a legal write.
+/// fold of the tail logs the rest again (DESIGN 2.5, 2.7): a record of the
+/// dropped batch that stayed would make the judge read bytes the log end no
+/// longer holds, and leave out a legal write.
 #[test]
 fn a_drop_lets_the_dropped_batchs_bytes_go() {
     let mut j = Bench::lead(1);
@@ -1390,11 +1381,10 @@ mod counted {
         assert_eq!(j.waiting().len(), 6, "every ask taken");
     }
 
-    /// The walk's memory is bounded (DESIGN 2.5, as the bytes log's was
-    /// since B11b's review, the bytes log gone at SR2b): while one record
-    /// of a key with bytes always waits unapplied, the walk's index is
-    /// made again at each apply in the room it had, and its kept folds'
-    /// buffers are used again. So its room stays flat over a long run.
+    /// The walk's memory is bounded (DESIGN 2.5): while one record of a key
+    /// with bytes always waits unapplied, the walk's index is made again at
+    /// each apply in the room it had, and its kept folds' buffers are used
+    /// again. So its room stays flat over a long run.
     #[test]
     fn the_walks_room_stays_flat_while_a_record_always_waits() {
         let mut j = Bench::lead(1);
@@ -1425,12 +1415,12 @@ mod counted {
     }
 
     /// The bound on a check's cost on a key with bytes (DESIGN 2.5, "the
-    /// bound"; found at B11b's review, held by the walk since SR2b): the
-    /// walk keeps each read key's folded value, so n field writes to one
-    /// key with bytes, judged before an apply, fold each record once, not
-    /// each record again at every check (about n x n / 2 folds, each a
-    /// copy of the row), and each tail row is indexed once. After an apply
-    /// the kept values go, and a key is folded in full once more.
+    /// bound"): the walk keeps each read key's folded value, so n field
+    /// writes to one key with bytes, judged before an apply, fold each
+    /// record once, not each record again at every check (about n x n / 2
+    /// folds, each a copy of the row), and each tail row is indexed once.
+    /// After an apply the kept values go, and a key is folded in full once
+    /// more.
     #[test]
     fn a_check_on_a_key_with_bytes_folds_each_record_once() {
         let n = 400_u64;
@@ -1461,13 +1451,13 @@ mod counted {
         rests(&j, refused(1, BAD_SHAPE));
     }
 
-    /// The walk's work under apply lag (DESIGN 2.5; SR2b's review): with
-    /// the apply `lag` batches of 100 field writes behind the judge, each
-    /// write walking its key past its applied version, the index puts each
-    /// tail row in once and lets it go once, its cursor passes each batch
-    /// once, and each record is folded once, whatever the lag. Counted,
-    /// not timed. Made again at each apply, as SR2b built it, the index
-    /// and the folds cost a row about half the lag in batches.
+    /// The walk's work under apply lag (DESIGN 2.5): with the apply `lag`
+    /// batches of 100 field writes behind the judge, each write walking its
+    /// key past its applied version, the index puts each tail row in once
+    /// and lets it go once, its cursor passes each batch once, and each
+    /// record is folded once, whatever the lag. Counted, not timed. Made
+    /// again at each apply, the index and the folds would cost a row about
+    /// half the lag in batches.
     #[test]
     fn the_walk_costs_each_tail_row_the_same_whatever_the_apply_lag() {
         const KEYS: u64 = 100;
@@ -1945,9 +1935,8 @@ fn a_walk_that_needs_a_batch_the_door_does_not_give_panics() {
 /// batch 1; in batch 2 its field `a` is set to a number and its field `c`
 /// written, a walk that indexes both rows by the overlay id. Once batch 1
 /// applies, `y` has its place, and a write below the number is refused;
-/// once batch 2 applies too, still. (The review of SR2b found no kernel
-/// row for such a move: keyed by the overlay id alone, the walk read the
-/// applied value and took the write.)
+/// once batch 2 applies too, still. Keyed by the overlay id alone, the walk
+/// would read the applied value and take the write.
 #[test]
 fn an_overlay_key_moved_to_its_place_keeps_its_later_rows() {
     let mut j = Bench::lead(1);
@@ -2076,16 +2065,15 @@ fn kind_value(rnd: &mut impl FnMut(u64) -> u64, deep: u32) -> Value {
 /// booleans, arrays, objects and bytes as values at any depth, and field
 /// writes and field removes of up to three steps among `a`, `b`, `0`, `1`,
 /// `2`, `length`, `__proto__` and `toString`; it seals, places, appends,
-/// commits and applies at random points, so a key's records sit in the
-/// open batch, in a batch sealed and waiting for its place, and in batches
-/// appended and not applied, all read through the door. Since SR2b's
-/// review it also draws a drop of the batch that waits and a loss with a
-/// gain in the next term, which folds the entries appended (the review's
-/// extension, folded in here), so the index is made again at cuts as well
-/// as let go one row at a time at applies. Beside it the test keeps each
-/// batch's records and the rows applied, and folds the full log-end value
-/// of each row from them, every record taken folded by `wire::edit` in
-/// order; it answers each ask by its own walk of that value as a tree
+/// commits and applies at random points, so a key's records sit in the open
+/// batch, in a batch sealed and waiting for its place, and in batches
+/// appended and not applied, all read through the door. It also draws a
+/// drop of the batch that waits and a loss with a gain in the next term,
+/// which folds the entries appended, so the index is made again at cuts as
+/// well as let go one row at a time at applies. Beside it the test keeps
+/// each batch's records and the rows applied, and folds the full log-end
+/// value of each row from them, every record taken folded by `wire::edit`
+/// in order; it answers each ask by its own walk of that value as a tree
 /// (`model_answer`): every answer the judge gives must be the model's, a
 /// take or the refusal's code. Once every batch has applied, the rows the
 /// kernel holds are the model's. `JUDGE_SEEDS` sets the runs, 300 in the

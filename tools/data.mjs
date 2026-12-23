@@ -10,7 +10,7 @@
 // through the link, in a fresh Node process, must load and export that id (so a module missing
 // from dist/, or an entry that does not load, fails). A hand edit inside dist/ that still loads
 // is not caught: that needs `data`'s build to write a list of its files' hashes
-// (spec/SURFACE.md 7.2).
+// (spec/SURFACE.md 7.2 item 32).
 //
 // The checkout is DATA_DIR, or `data` next to this repo. It must be a clean git checkout of
 // pemrouz/data at PIN, below. The tool runs data's own build (`node build.mjs`, which writes the

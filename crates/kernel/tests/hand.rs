@@ -31,14 +31,14 @@
 //!   with one link and one ask number;
 //! - with the `tally` feature, the judgements, and the room of the values
 //!   kept for ends that wait, which is used again;
-//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard, and
-//!   (since its review) in a hand-in taken whole, where it reads the
-//!   changes before it and one that fails puts the whole back;
+//! - Q4 (spec/SURFACE.md 5.11): a handed-in change's `equals` guard, and in
+//!   a hand-in taken whole, where it reads the changes before it and one
+//!   that fails puts the whole back;
 //! - B7 (spec/SURFACE.md 5.8): a hand-in taken whole (`writer-judging.6`),
 //!   all or none, never split, and that id switched off in a copy of this
 //!   binary turning it red; each of its changes answered `unknown` at a
 //!   drop, a loss and when it is late, but only the refused change of one
-//!   put back (since the batches' review).
+//!   put back.
 
 use kernel::judge::{CROSS_PARTITION, FORBIDDEN, LEFT_OUT, TOO_LARGE};
 use kernel::{EndItem, GroupOpts, Input, Reply};
@@ -396,11 +396,11 @@ fn a_handed_in_ops_answer_carries_its_result() {
     assert_eq!(f.rows(), t.rows(), "a copy that follows applies the plain sets");
 }
 
-/// A handed-in merge (spec/SURFACE.md 5.9, what changed, items 1 and 5):
-/// on a row not there, the whole row; on an object, a field set a key, all
-/// numbered by the slot's next sequence, its first record's, and answered
-/// once, on its last record, with no value. As a whole hand-in's change it
-/// is not built: left out, and nothing of the hand-in is logged.
+/// A handed-in merge (spec/SURFACE.md 5.9, merges, items 1 and 5): on a row
+/// not there, the whole row; on an object, a field set a key, all numbered
+/// by the slot's next sequence, its first record's, and answered once, on
+/// its last record, with no value. As a whole hand-in's change it is not
+/// built: left out, and nothing of the hand-in is logged.
 #[test]
 fn a_handed_in_merge_is_a_field_record_a_key_numbered_by_its_first() {
     let mut t = lead(2);
@@ -1308,12 +1308,11 @@ fn b7_a_whole_hand_ins_equals_guard_reads_its_own_changes() {
     assert_eq!(t.rows(), [(key(P, "a"), 4, enc(&Value::Int(8)))]);
 }
 
-/// B7, the review of A2's batches: a whole hand-in whose changes are not
-/// committed has EACH change answered `unknown`, each named by its number
-/// in the run, not only the first, on a drop of the batch that holds them
-/// (`writer-judging.11`), on a loss, and when it is late
-/// (`stream-numbers.13`). The run that handed it in must wait for every
-/// one of those answers (server/run.ts).
+/// B7: a whole hand-in whose changes are not committed has EACH change
+/// answered `unknown`, each named by its number in the run, not only the
+/// first, on a drop of the batch that holds them (`writer-judging.11`), on
+/// a loss, and when it is late (`stream-numbers.13`). The run that handed
+/// it in must wait for every one of those answers (server/run.ts).
 #[test]
 fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
     let unknown = |call: Call| refused(call, UNKNOWN);
@@ -1361,13 +1360,13 @@ fn b7_each_change_of_a_whole_hand_in_is_unknown_on_a_drop_a_loss_and_late() {
     }
 }
 
-/// B7, the review of A2's batches: a whole hand-in that could never fit
-/// an empty batch is refused `too-large` whole (spec/SURFACE.md 5.8 pick
-/// 6) also while the batch before waits for its place and the open batch
-/// holds records, where the cap's check says "wait", not "never". It was
-/// judged past the cap there: an open batch of four records past 1 MiB.
-/// Its first change is answered, resting on the log end; nothing of it is
-/// judged, and the step does not stop.
+/// B7: a whole hand-in that could never fit an empty batch is refused
+/// `too-large` whole (spec/SURFACE.md 5.8 pick 6) also while the batch
+/// before waits for its place and the open batch holds records, where the
+/// cap's check says "wait", not "never". It was judged past the cap there:
+/// an open batch of four records past 1 MiB. Its first change is answered,
+/// resting on the log end; nothing of it is judged, and the step does not
+/// stop.
 #[test]
 fn b7_a_whole_hand_in_past_any_batch_is_too_large_while_the_batch_before_waits() {
     const KIB_400: usize = 400 << 10;

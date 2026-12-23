@@ -1,11 +1,10 @@
-//! Batches (spec/SURFACE.md 5.8, "The tests, written before the code", B1
-//! to B6 and B8; B7, the whole hand-in, is in `tests/hand.rs`), through
-//! the door:
+//! Batches (spec/SURFACE.md 5.8, "The tests", B1 to B6 and B8; B7, the
+//! whole hand-in, is in `tests/hand.rs`), through the door:
 //!
 //! - B1: all or none: a batch of three whose third item is refused, once
-//!   for each refusal, leaves nothing (`writer-judging.6`); and, since the
-//!   batches' review, the put back restores the facts last first, an
-//!   overlay key's facts, and has the walk's index of the tail made again;
+//!   for each refusal, leaves nothing (`writer-judging.6`); the put back
+//!   restores the facts last first, an overlay key's facts, and has the
+//!   walk's index of the tail made again;
 //! - B2: order: each item reads the log end with the items before it;
 //! - B3: the answer: one, at the commit, with the last version and one
 //!   entry an item, an op's with its result; a resend is a repeat;
@@ -15,7 +14,7 @@
 //! - B6: `cross-partition` at the judge, and what is left out;
 //! - Q4 (spec/SURFACE.md 5.11): an `equals` guard on a batch's item;
 //! - the waiting lists' buffer keeps its room while the commit lags the
-//!   judging (with `tally`, since the batches' review);
+//!   judging (with `tally`);
 //! - B8: `writer-judging.6` and `writer-judging.11`, each switched off in a
 //!   copy of this binary, turn their tests red.
 //!
@@ -135,12 +134,12 @@ fn b1_a_batch_whose_third_item_is_refused_leaves_nothing() {
     }
 }
 
-/// B1, the put back's order (the review of A2's batches): two items that
-/// change one key write down its facts twice, each as it was before that
-/// item, so the put back must restore them last first. Two adds on `n`
-/// and a third item refused: `n`'s version must be the one it had before
-/// the batch, 1, so a `version` guard of 1 passes. Restored first to
-/// last, it would be the one the first add gave, 4.
+/// B1, the put back's order: two items that change one key write down its
+/// facts twice, each as it was before that item, so the put back must
+/// restore them last first. Two adds on `n` and a third item refused: `n`'s
+/// version must be the one it had before the batch, 1, so a `version` guard
+/// of 1 passes. Restored first to last, it would be the one the first add
+/// gave, 4.
 #[test]
 fn b1_the_put_back_restores_each_fact_last_first() {
     let mut j = ready(false);
@@ -150,12 +149,12 @@ fn b1_the_put_back_restores_each_fact_last_first() {
     assert_eq!(j.answer(a).code, 0, "n's version is 1 again");
 }
 
-/// B1, an overlay key's facts (the review of A2's batches): a key judged
-/// and not yet applied sits in the overlay, and an item that changes it
-/// writes down its overlay facts, which the put back restores. `w` is set
-/// in the open batch (version 4); a batch removes it and is refused by a
-/// stale guard on `o`. `w` must be there at version 4 again: a `version`
-/// guard of 4 on it passes, and a `present` guard too.
+/// B1, an overlay key's facts: a key judged and not yet applied sits in the
+/// overlay, and an item that changes it writes down its overlay facts,
+/// which the put back restores. `w` is set in the open batch (version 4); a
+/// batch removes it and is refused by a stale guard on `o`. `w` must be
+/// there at version 4 again: a `version` guard of 4 on it passes, and a
+/// `present` guard too.
 #[test]
 fn b1_the_put_back_restores_an_overlay_keys_facts() {
     let mut j = ready(false);
@@ -169,13 +168,13 @@ fn b1_the_put_back_restores_an_overlay_keys_facts() {
     assert_eq!(j.answer(a).code, 0, "w is there");
 }
 
-/// B1, the walk's index of the tail (the review of A2's batches): the put
-/// back takes the batch's tail rows away, so the walk's index of the tail
-/// must be made again (`Tail::cuts`), or a later read of the key folds a
-/// record that is gone. `k` is `{a: 1}` in the open batch; a batch sets
-/// `k.b` and `k.c` and is refused by a stale guard; then `z` and `k.d`
-/// are set, taking the places in the order judged those rows had. `k.b`
-/// must not be there: a field `absent` guard on it passes.
+/// B1, the walk's index of the tail: the put back takes the batch's tail
+/// rows away, so the walk's index of the tail must be made again
+/// (`Tail::cuts`), or a later read of the key folds a record that is gone.
+/// `k` is `{a: 1}` in the open batch; a batch sets `k.b` and `k.c` and is
+/// refused by a stale guard; then `z` and `k.d` are set, taking the places
+/// in the order judged those rows had. `k.b` must not be there: a field
+/// `absent` guard on it passes.
 #[test]
 fn b1_the_put_back_makes_the_walks_index_of_the_tail_again() {
     let mut j = ready(false);
@@ -346,12 +345,11 @@ fn b6_two_partitions_are_refused_and_a_short_count_or_a_mark_left_out() {
     assert_eq!(j.count(), 0);
 }
 
-/// The review of A2's batches: the lists of client batches' answers wait
-/// in one buffer until each answer goes. With the commit one batch behind
-/// the judging, as in a pipeline, a list always waits, and the buffer must
-/// still keep only what waits: the tail's room is the same round after
-/// round. Before the fix it was emptied only when no list waited, so it
-/// grew with every batch (about 16 bytes an item kept for ever).
+/// The lists of client batches' answers wait in one buffer until each
+/// answer goes. With the commit one batch behind the judging, as in a
+/// pipeline, a list always waits, and the buffer must still keep only what
+/// waits: the tail's room is the same round after round. Emptied only when
+/// no list waits, it would grow with every batch.
 #[cfg(feature = "tally")]
 #[test]
 fn the_waiting_lists_keep_their_room_while_the_commit_lags_the_judging() {

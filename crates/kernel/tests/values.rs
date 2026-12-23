@@ -1,6 +1,5 @@
 //! The value at the log end, read for every check (spec/SURFACE.md 5.6,
-//! A2's frame, "The tests, written before the code", V1 to V11), through
-//! the door:
+//! "The tests", V1 to V11), through the door:
 //!
 //! - V1, V2: a field's `absent` and `present` (`field-guards.1`), read on
 //!   the field at the log end, wherever its records sit, and on a row not
@@ -22,8 +21,8 @@
 //!   `equals` guard on a row and on a field at the log end, on a row not
 //!   there, and every way a write comes (a batch's item in
 //!   `tests/batches.rs`, a hand-in's change in `tests/hand.rs`);
-//! - since A2's review: a deriver's marked op, its record and its
-//!   refusal at a bound (`srchi-marks.6`).
+//! - a deriver's marked op, its record and its refusal at a bound
+//!   (`srchi-marks.6`).
 //!
 //! Every ask is in stream 1, numbered from 1 by the bench (a deriver's
 //! in its reader's stream, numbered by its test), with the number before
@@ -298,7 +297,7 @@ fn v5_a_bound_crossed_is_a_final_conflict() {
     let n = j.ask(op("nan", &[], O::Bounded(lo.clone(), Some(Value::Int(1))), Value::Int(1)));
     assert_eq!(j.answer(n), done(n, 5), "a NaN sum crosses none");
     // A `NaN` sum with a `min` above the `max`: the stricter reading wins,
-    // and every sum is refused (A2's pick 4, as amended at its review).
+    // and every sum is refused (spec/SURFACE.md 5.6 pick 4).
     let n = j.ask(op("nan", &[], O::Bounded(Some(Value::Int(10)), Some(Value::Int(1))), Value::Int(1)));
     assert_eq!(j.answer(n), conflict(n, 5), "min above max refuses a NaN sum too");
     let n = j.ask(op("s", &[], O::Bounded(Some(float(f64::NAN)), None), Value::Int(-100)));
@@ -342,8 +341,7 @@ fn v6_an_op_on_what_is_not_a_number_is_conflict() {
 /// as numbers, are not numbers to an op: `conflict` with the row's
 /// version, as on bytes. An op at a text's `length` or unit, or at an
 /// array's `length`, is refused `bad-shape` by `shape-rule.2` before it
-/// reads anything (A2's "decided while building", item 1, as corrected at
-/// its review).
+/// reads anything (spec/SURFACE.md 5.6 pick 6).
 #[test]
 fn v6_an_op_on_a_part_of_bytes_is_conflict_and_on_a_text_or_an_arrays_length_bad_shape() {
     let mut j = Bench::lead(1);
@@ -554,11 +552,8 @@ fn an_ops_result_waits_through_a_drop_of_a_later_batch() {
 
 /// V10: still left out, changing nothing: `lock`, an op with a text or
 /// another operand or bound that is not a number, and an op on an insert.
-/// `equals` is no longer among them (spec/SURFACE.md 5.11), nor `expired`
-/// since A3's first part (5.13 pick 13), whose field write here is now a
-/// field remove's `lock`.
 #[test]
-fn v10_what_a2_holds_back_stays_left_out() {
+fn v10_what_is_not_built_yet_is_left_out() {
     let mut j = Bench::lead(1);
     j.ask(set("x", &[], obj(&[("a", Value::Int(1))])));
     let end = j.end_seq("x");

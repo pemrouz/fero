@@ -85,8 +85,7 @@ pub(crate) fn write_most(w: &Write<'_>) -> u64 {
 }
 
 /// The bytes a merge's field set adds past its key's own value bytes: its
-/// path's count and its step's tag (spec/SURFACE.md 5.9, what changed,
-/// item 3).
+/// path's count and its step's tag (spec/SURFACE.md 5.9, merges, item 3).
 const FIELD_MORE: u64 = 2;
 
 /// [`write_most`] of a merge: a record's most and its change's bytes, for

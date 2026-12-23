@@ -143,7 +143,7 @@ impl Group {
 
     /// Whether Node is owed this group's earliest end as its wake, so a
     /// group that takes no write still seals once a row's end passes
-    /// (spec/SURFACE.md 5.13, "Found on v5"; `expiry.rs`). A group whose
+    /// (spec/SURFACE.md 5.13, "A quiet group"; `expiry.rs`). A group whose
     /// rows have no end never owes one.
     #[inline]
     #[must_use]

@@ -337,8 +337,8 @@ struct Ask<'a> {
     bare: Option<u16>,
     /// How many items the ask says it holds.
     count: u64,
-    /// A `lock` guard in place of the version guard: slice 4 leaves it out
-    /// until A3.
+    /// A `lock` guard in place of the version guard: left out until fences are
+    /// built (spec/SURFACE.md 2.1).
     lock: bool,
 }
 

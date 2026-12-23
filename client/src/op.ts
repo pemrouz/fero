@@ -163,7 +163,7 @@ export const changeAtIssue = (resource: string, steps: readonly unknown[], type:
   const set = made === null ? value : made.operand
   const key = keyAtIssue(resource, steps, { type, value: set })
   if (key instanceof FeroError) return key
-  // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
+  // A merge on a row's lens only (spec/SURFACE.md 5.9, merges, item 1).
   if (made?.op.kind === 'merge' && key.path.length > 0) {
     return refused('bad-arg', resource, { detail: 'op.merge on a field', hint: 'Merge into a row: set(op.merge(fields)) on the row\'s lens.' })
   }

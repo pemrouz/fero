@@ -153,7 +153,7 @@ impl Group {
         let quick = len64(writes.bytes()) + writes.left() * (RECORD_MOST + OP_MORE + TTL_MORE);
         // A merge makes a record a key of its operand, more than its bytes
         // say, so a hand-in that holds one is reckoned change by change
-        // (spec/SURFACE.md 5.9, what changed, item 3).
+        // (spec/SURFACE.md 5.9, merges, item 3).
         let (fit, most) = match self.fit(quick) {
             Fit::Fits if !h.merges() => (Fit::Fits, quick),
             _ => {

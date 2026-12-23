@@ -1,6 +1,6 @@
-//! A row's ttl and its expiry (spec/SURFACE.md 5.13, "The tests, written
-//! before the code", L1 to L14), through the door, on a leader and a
-//! follower that applies the leader's batches from their bytes:
+//! A row's ttl and its expiry (spec/SURFACE.md 5.13, "Tests", L1 to L14),
+//! through the door, on a leader and a follower that applies the leader's
+//! batches from their bytes:
 //!
 //! - L1: a set with a ttl logs its end, W + ttl, and a follower holds it;
 //! - L2: a row goes at the first seal past its end, by an expiry in the

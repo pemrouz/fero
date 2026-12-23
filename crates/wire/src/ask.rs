@@ -123,15 +123,16 @@ pub enum Guard<'a> {
     /// A removed row is not there, but its version is its remove's, not
     /// (0, 0) (`judged-writes.4`): `Absent` is the guard for "not there".
     Version(Version),
-    /// 2: the value at the key is these bytes. Slice 4.
+    /// 2: the value at the path is these bytes.
     Equals(&'a [u8]),
-    /// 3: the key holds nothing. Slice 4; judged on a whole row since AV.
+    /// 3: the path, a row's or a field's, holds nothing.
     Absent,
-    /// 4: the key holds something. Slice 4; judged on a whole row since AV.
+    /// 4: the path holds something.
     Present,
-    /// 5: the write is under this lock, at this token. Slice 4.
+    /// 5: the write is under this lock, at this token. Not judged yet: it
+    /// comes with the fences (spec/SURFACE.md 2.1).
     Lock(&'a str, Version),
-    /// 6: the row's time has passed. Slice 4.
+    /// 6: the row's time has passed.
     Expired,
 }
 

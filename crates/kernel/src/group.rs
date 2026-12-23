@@ -150,7 +150,7 @@ impl Group {
         }
     }
 
-    /// For timing only (spec/SURFACE.md 5.6, the overlay's build): with
+    /// For timing only (spec/SURFACE.md 5.6, "The overlay"): with
     /// `on`, every write the judge takes is entered at once in the pending
     /// value of its row, so a check finds the value made and walks
     /// nothing; off, as the judge ships, a row's value is made at the next

@@ -540,7 +540,7 @@ pub struct Node {
     /// pushes its earliest end, and each step's end, before its seals,
     /// notes touched each resource whose wake is below its writer time, so
     /// a group that takes no write still seals, and its rows expire, once
-    /// an end passes (spec/SURFACE.md 5.13, "Found on v5"). A wake whose
+    /// an end passes (spec/SURFACE.md 5.13, "A quiet group"). A wake whose
     /// end moved costs one empty seal. Past `wakes_room` pairs, the heap
     /// keeps each resource's least alone.
     pub(crate) wakes: BinaryHeap<core::cmp::Reverse<(u64, u64)>>,
@@ -975,7 +975,7 @@ impl Node {
 
     /// Notes touched each resource whose wake is below `clock`, the step's
     /// writer time, so the step's end seals its groups and makes their
-    /// expiry records (spec/SURFACE.md 5.13, "Found on v5"). The wake goes,
+    /// expiry records (spec/SURFACE.md 5.13, "A quiet group"). The wake goes,
     /// and each group's seal owes the earliest end it leaves as its next
     /// one. A resource closed since is passed over.
     #[inline]

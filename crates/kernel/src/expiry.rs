@@ -89,7 +89,7 @@ pub(crate) struct Expiry {
     /// Whether Node is owed this group's earliest end as its wake: set when
     /// an end goes below every end the heap holds, when the heap is built,
     /// and by Node when the group's wake passes ([`Expiry::take_wake`];
-    /// spec/SURFACE.md 5.13, "Found on v5"). A plain write never sets it,
+    /// spec/SURFACE.md 5.13, "A quiet group"). A plain write never sets it,
     /// and it sits in the struct's spare room, so its size is as before.
     owes: bool,
     /// W: the largest writer time of the leader's seals in its term, the

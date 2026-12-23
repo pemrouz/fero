@@ -1,8 +1,8 @@
-//! What a ttl costs (spec/SURFACE.md 5.13, "The speed lines", written
-//! before its code): a write with a ttl, a touch and an expiry, against a
-//! plain write and a plain whole remove, through the kernel's whole leader
-//! step. A count, a time and the end tables' bytes; the check lines are
-//! read from the counts by hand.
+//! What a ttl costs (spec/SURFACE.md 5.13, "What a ttl costs"): a write
+//! with a ttl, a touch and an expiry, against a plain write and a plain
+//! whole remove, through the kernel's whole leader step. A count, a time
+//! and the end tables' bytes; the check lines are read from the counts by
+//! hand.
 //!
 //! Ignored in the suite. Run it alone, under the box's timing lock:
 //!
