@@ -4,7 +4,7 @@
 //!
 //! The switch is one number for the whole process, so this binary has one
 //! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
-//! prints the rows each id turns red, `LATER`'s ids too. The heavy rows,
+//! prints the rows each id turns red. The heavy rows,
 //! the power-cut sweep, run once with every rule on, then only for the ids
 //! that name them (SHELL 2.5); so do the links table's rows on sockets
 //! (SHELL 2.7) and the rows on one server's threads (2.2), each table
@@ -101,10 +101,6 @@ const PLANTS: &[(&str, &str)] = &[
     ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
 ];
 
-/// Ids with a marker whose bite comes at a later step, with that step;
-/// none since H6 gave `dir-lease.7` its kernel thread to touch from.
-const LATER: &[(&str, &str)] = &[];
-
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
 /// the switch is one number for the process, so it reaches the kernel's
 /// markers here too (SHELL 2.2). Kept apart, since
@@ -148,7 +144,7 @@ fn each_marker_bites() {
     assert_eq!(red(&HEAVY), Vec::<&str>::new(), "red with every rule on");
     let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
     let mut missed = Vec::new();
-    for &(id, row) in PLANTS.iter().chain(KERNEL_PLANTS).chain(if show { LATER } else { &[] }) {
+    for &(id, row) in PLANTS.iter().chain(KERNEL_PLANTS) {
         rule::switch_off(id);
         // A heavy table runs only for the id that names a row of it, or
         // each, to show what goes red.
@@ -161,9 +157,6 @@ fn each_marker_bites() {
         if show {
             // Shown on request: which rows each id's off form turns red.
             let _ = writeln!(std::io::stderr(), "{id} off: {red:?}");
-        }
-        if LATER.iter().any(|(l, _)| *l == id) {
-            continue;
         }
         if !red.contains(&row) {
             missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
@@ -197,6 +190,6 @@ fn every_marker_has_a_plant() {
     }
     let mut ids = BTreeSet::new();
     walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut ids);
-    let listed: BTreeSet<String> = PLANTS.iter().chain(LATER).map(|(id, _)| id.to_string()).collect();
+    let listed: BTreeSet<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
     assert_eq!(ids, listed);
 }

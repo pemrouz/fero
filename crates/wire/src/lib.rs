@@ -203,8 +203,7 @@ pub enum Refused {
     /// (7.2).
     BadVerb,
     /// A message whose verb SHAPES 11.1 lists but this crate does not read
-    /// yet: `DOOR` and `DIAG` (slice 7), the Raft family, whose links come
-    /// in slice 1b, and `CREDIT` (slice 4).
+    /// yet: `DOOR`, `DIAG`, `CREDIT` and those of a healing group.
     VerbNotYet,
     /// A message with a flag bit its verb does not name (SHAPES 7.2 field
     /// 2, `links.3`), or flags that do not fit together: an `ANSWER`'s

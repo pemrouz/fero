@@ -166,8 +166,9 @@ use std::time::Instant;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: sim-run seeds|fresh <start> <count>\n       sim-run time <start> <count> <reps>\n       \
-         sim-run lead <config> <start> <count> --option <O>"
+        "usage: sim-run <mode> ..., a mode being lead, lead-plants, lead-scripts, lead-scripts-read, lead-path,\n\
+         lead-sweep, lead-cover, lead-dial, kernel-events or full; the head of crates/sim-run/src/main.rs has each one's\n\
+         arguments"
     );
     ExitCode::from(2)
 }
