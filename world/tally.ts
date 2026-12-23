@@ -3,8 +3,8 @@
 // TypeScript half (a site in client/ or server/), as rule-scan finds them; an id is caught when
 // every half is, and a half is caught by a named test or by a seed.
 //   A named test: a TypeScript half's line of tools/bite.mjs reads red; a Rust half's
-//   `*_off_bites` test in crates/kernel/tests passes, flow's `tests/plants.rs` passes with the id in its list, or
-//   `sim-run kernel-events --off <id>` bites.
+//   `*_off_bites` test in crates/kernel/tests passes, flow's or io's `tests/plants.rs` passes with
+//   the id in its list, or `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's 33 by
 //   `sim-run lead-plants --option kag-c0`, in its own leader-path world.
@@ -12,7 +12,7 @@
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
 //   node world/tally.ts [--out <dir>] [--jobs 2] [--tables] [--resume]
-//       a line an id, a line a page, then `ok tally: <n> of 137 caught, bar 117, ...` or
+//       a line an id, a line a page, then `ok tally: <n> of 138 caught, bar 118, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
 //       `--tables` runs no world plant: the named tests and the kernel's lead-plants alone.
 import { spawn } from 'node:child_process'
@@ -41,9 +41,9 @@ const PAGES: readonly { page: string, ids: readonly string[], switched: number, 
     ...range('stream-numbers', [1, 2, 3, 14]), 'subscribe.*', 'whole-hold.1', ...range('write-surface', [1, 2, 3, 10, 13])] },
   { page: 'deriver', switched: 17, bar: 15, ids: [
     ...range('derive-loop', [1, 2, 3, 4, 5, 6, 7, 8, 9]), ...range('joined-slots', [1, 2]), ...range('srchi-marks', [6, 9, 10, 11, 12, 14])] },
-  { page: 'recorder', switched: 4, bar: 4, ids: range('input-recorder', [1, 2, 3, 5, 6]) },
+  { page: 'recorder', switched: 5, bar: 5, ids: range('input-recorder', [1, 2, 3, 5, 6]) },
 ]
-const SLICE = { all: 137, bar: 117 }
+const SLICE = { all: 138, bar: 118 }
 
 /** Ids 4.4 counts as switched though no site holds them, with the reason. */
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
@@ -136,7 +136,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const tsRed = new Map<string, string>()
   const biteText = await cached(out, 'bite', () => exec(node, ['tools/bite.mjs']))
   for (const m of biteText.matchAll(/^\s+(\S+)\s+red: /gm)) tsRed.set(m[1] as string, 'tools/bite.mjs')
-  // The Rust bites: each `*_off_bites` test of the kernel's and the ids it names; then flow's list.
+  // The Rust bites: each `*_off_bites` test of the kernel's and the ids it names; then flow's list and io's.
   const rsRed = new Map<string, string>()
   const testDir = path.join(ROOT, 'crates', 'kernel', 'tests')
   const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && readFileSync(path.join(testDir, f), 'utf8').includes('_off_bites()')).map((f) => f.slice(0, -3))
@@ -148,10 +148,11 @@ const main = async (argv: readonly string[]): Promise<number> => {
       for (const b of (m[2] as string).matchAll(/bites(?:_saying|_each)?\(\s*"([a-z-]+\.\d+)"/g)) rsRed.set(b[1] as string, `${t}.rs ${m[1]}`)
     }
   }
-  const flowText = await cached(out, 'cargo-flow-plants', () => exec('cargo', ['test', '--release', '-j', '2', '-p', 'flow', '--test', 'plants']))
-  if (/^exit 0/.test(flowText)) {
-    const src = readFileSync(path.join(ROOT, 'crates', 'flow', 'tests', 'plants.rs'), 'utf8')
-    for (const m of src.matchAll(/\("([a-z-]+\.\d+)", "\w+"\)/g)) if (!rsRed.has(m[1] as string)) rsRed.set(m[1] as string, 'flow plants.rs')
+  for (const c of ['flow', 'io']) {
+    const plants = await cached(out, `cargo-${c}-plants`, () => exec('cargo', ['test', '--release', '-j', '2', '-p', c, '--test', 'plants']))
+    if (!/^exit 0/.test(plants)) continue
+    const src = readFileSync(path.join(ROOT, 'crates', c, 'tests', 'plants.rs'), 'utf8')
+    for (const m of src.matchAll(/\("([a-z-]+\.\d+)", "\w+"\)/g)) if (!rsRed.has(m[1] as string)) rsRed.set(m[1] as string, `${c} plants.rs`)
   }
   // The kernel's event tables, for each Rust half with no table yet.
   for (const [id, h] of halves) {
