@@ -35,7 +35,7 @@ export const WORLDS: Readonly<Record<string, World>> = {
   still: { ...BASE, name: 'still', clients: 1, resources: ['orders'], chaos: { ...BASE.chaos, ticks: 16_000, crash_per_1000: 0, cut_per_1000: 0, loss_per_1000: 0, client_loss_per_1000: 0, delay_min: 1, delay_span: 1 }, scripted: false },
   disk: { ...BASE, name: 'disk', chaos: { ...BASE.chaos, crash_per_1000: 60 }, e01: true },
 }
-/** The heal's most calm ticks with the TypeScript clients (world/run.ts; the test holds them to it). */
+/** The heal's most calm ticks with the TypeScript clients (world/runner.ts; the test holds them to it). */
 export const HEAL = { typescript: 4300, methods: 10_300 }
 
 /** What each configuration does, in words written from the world's code (pick 6; no test holds them). */

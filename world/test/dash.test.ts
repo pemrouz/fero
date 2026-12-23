@@ -185,13 +185,13 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
   return { all: [...all.matchAll(/"([^"]+)"/g)].map((x) => x[1] as string), worlds }
 }
 
-test('the copy of FullConfig is full.rs\'s, field for field, and the heal is run.ts\'s', () => {
+test('the copy of FullConfig is full.rs\'s, field for field, and the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
   assert.equal(rust.all.length, 12)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
   for (const c of CONFIGS) assert.ok(WORLDS[CONFIG[c].world ?? c] !== undefined, `configuration ${c} has a world`)
-  const runTs = readFileSync(path.join(ROOT, 'world', 'run.ts'), 'utf8')
-  const heal = (name: string): number => Number(new RegExp(`^const ${name} = ([\\d_]+)$`, 'm').exec(runTs)?.[1]?.replace(/_/g, ''))
+  const runner = readFileSync(path.join(ROOT, 'world', 'runner.ts'), 'utf8')
+  const heal = (name: string): number => Number(new RegExp(`^const ${name} = ([\\d_]+)$`, 'm').exec(runner)?.[1]?.replace(/_/g, ''))
   assert.deepEqual(HEAL, { typescript: heal('HEAL_TICKS'), methods: heal('METHODS_HEAL_TICKS') })
 })
