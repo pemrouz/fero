@@ -59,7 +59,7 @@ const DOES: Record<ConfigName, string> = {
   'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
   grow: '`base` with no scripted frames, but only machine 0 starts at tick 0: machine 1 first starts at a tick from 20 to 119, machine 2 at one from 140 to 239, each with an empty dir. Red until the group grows as its machines come (spec/HEAL.md 5.1).',
   heal: '`base` with no scripted frames on four machines, one of them killed for good at a tick from 100 to 299. Red until the group heals to three voters, none of them the dead machine.',
-  wipe: '`base` with no scripted frames, three names on four machines: one of the first three is killed for good at a tick from 100 to 299, and 3 to 12 ticks later the fourth starts under its name and address with an empty dir. Red until a wiped dir comes back as a new peer.',
+  wipe: '`base` with no scripted frames, three names on four machines: one of the first three is killed for good at a tick from 100 to 299, and 3 to 12 ticks later the fourth starts under its name and address with an empty dir. Red until the wiped dir comes back as a new peer and the group heals the dead peer out.',
 }
 /** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`
