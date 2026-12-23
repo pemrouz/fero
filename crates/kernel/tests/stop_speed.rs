@@ -23,6 +23,9 @@
 //! - `leave sweep`: a thread's report in a leave: each group's `Going`
 //!   read (`Going::kept`), half done, and `stop::keeps_rows` on each not
 //!   done, then `Stop::told` and `Stop::exit`;
+//! - `hold`: a held copy's look at an append offered past its log's end
+//!   (`Going::takes`), the commit index moving at each, as under steady
+//!   writes;
 //! - `hand over`: a stopping leader's step that hands its group to a
 //!   voter, one heal a group, every group on one table set, as a thread's
 //!   groups share this server's tables, the heal's `won` 2 ms and its
@@ -73,7 +76,12 @@
 //! peer id found once (a reading that worked it out from the names in
 //! the timed loop read 200 to 210 ns, the harness's cost, not the step's).
 //! A group's `Heal` is 320 bytes, 16 less since the leave's dials come
-//! with each ask, one copy a thread.
+//! with each ask, one copy a thread. A held copy's look at an append 2.8
+//! ns, about 2.5 times its yardstick, once an append on a leaving copy
+//! only. `Going` is 56 bytes with its hold, 32 without: a leave's sweep
+//! read 5.1 and 3.0 ns a group at 100 and 4,096 groups against 5.4 and
+//! 6.9 without, on a box busy with another run, so the same within the
+//! swing.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test stop_speed -- --ignored --nocapture`.
@@ -576,6 +584,29 @@ fn speed() {
             || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut by_peer, &mut pfront, NOW, false)))),
             word(inputs, n),
         );
+
+        // A held copy's look at an append offered past its log's end, the
+        // commit index moving at each, as under steady writes (HEAL 2.7).
+        if n == 1 {
+            let steps = 2_000_000;
+            let mut held = Going::new();
+            held.yes(9, 10);
+            assert!(held.holds(), "a dropped yes holds");
+            let mut c = 10;
+            read(
+                "hold",
+                1,
+                steps,
+                || {
+                    timed(steps, |_| {
+                        c += 1;
+                        consume(black_box(held.takes(black_box(NOW), 1_000, black_box(c), c + 1)));
+                    })
+                },
+                word(steps, 1),
+            );
+            assert!(held.holds(), "the hold kept while the commit moves");
+        }
 
         // The hand-over: one heal a group, every group on one table set,
         // as one thread's groups share this server's tables.

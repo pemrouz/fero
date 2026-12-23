@@ -53,6 +53,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_leaver_asks_once_and_again_after_its_time", a_leaver_asks_once_and_again_after_its_time),
     ("a_yes_at_or_above_its_log_end_ends_the_group", a_yes_at_or_above_its_log_end_ends_the_group),
     ("a_yes_below_its_log_end_is_dropped_and_it_asks_again", a_yes_below_its_log_end_is_dropped_and_it_asks_again),
+    ("a_copy_that_dropped_no_yes_takes_every_append", a_copy_that_dropped_no_yes_takes_every_append),
+    ("a_held_copy_holds_while_the_group_commits_a_yes_taken", a_held_copy_holds_while_the_group_commits_a_yes_taken),
+    ("a_held_copy_offered_committed_entries_starts_no_wait", a_held_copy_offered_committed_entries_starts_no_wait),
+    (
+        "a_held_copy_takes_again_once_the_commit_stands_still_for_again_ms",
+        a_held_copy_takes_again_once_the_commit_stands_still_for_again_ms,
+    ),
     ("a_done_group_whose_log_grows_past_the_yes_asks_again", a_done_group_whose_log_grows_past_the_yes_asks_again),
     ("a_stopping_leader_hands_the_group_to_a_caught_up_voter", a_stopping_leader_hands_the_group_to_a_caught_up_voter),
     (
@@ -86,8 +93,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_dead_new_voter_behind_holds_no_leave", a_dead_new_voter_behind_holds_no_leave),
     ("a_yes_is_given_once_an_ask", a_yes_is_given_once_an_ask),
     (
-        "under_steady_writes_a_voter_that_leaves_drops_every_yes",
-        under_steady_writes_a_voter_that_leaves_drops_every_yes,
+        "under_steady_writes_a_voter_that_leaves_holds_and_is_done",
+        under_steady_writes_a_voter_that_leaves_holds_and_is_done,
     ),
     ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
     (
@@ -406,6 +413,67 @@ fn a_yes_below_its_log_end_is_dropped_and_it_asks_again() -> Result<(), String> 
     hold(g.ask(T + 1, AGAIN), "no ask again at once after a dropped yes")
 }
 
+/// A copy that dropped no yes takes every append (HEAL 2.7).
+fn a_copy_that_dropped_no_yes_takes_every_append() -> Result<(), String> {
+    let mut g = Going::new();
+    hold(g.takes(T, AGAIN, 0, 100), "a copy not asking took no append")?;
+    g.ask(T, AGAIN);
+    hold(g.yes(12, 12), "a yes at the log end not taken")?;
+    hold(g.takes(T + 10 * AGAIN, AGAIN, 12, 13), "a copy done with no yes dropped took no append")?;
+    hold(!g.holds(), "a hold with no yes dropped")
+}
+
+/// `clean-stop.2`: a held copy takes no entry past its log's end, and
+/// neither a yes taken (the model's `s-liftyes`) nor time while the group
+/// commits without it ends the hold: each newer commit index starts the
+/// wait again.
+fn a_held_copy_holds_while_the_group_commits_a_yes_taken() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(!g.yes(11, 12), "a yes below the log end taken")?;
+    hold(g.holds(), "no hold after a dropped yes")?;
+    hold(g.ask(T, AGAIN), "no ask again at once")?;
+    hold(g.yes(12, 12), "a yes at the log end not taken")?;
+    for k in 0..10 {
+        let now = T + k * AGAIN / 2;
+        hold(!g.takes(now, AGAIN, 12 + k, 13 + k), "a held copy took an entry while the group commits")?;
+    }
+    hold(g.holds() && g.done(), "the hold or the yes lost")
+}
+
+/// An append whose entries are all committed starts no wait: the group
+/// commits without the copy. The wait starts at the first that offers an
+/// entry past the commit index.
+fn a_held_copy_offered_committed_entries_starts_no_wait() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    g.yes(11, 12);
+    hold(!g.takes(T, AGAIN, 14, 14), "a held copy took committed entries")?;
+    hold(!g.takes(T + 2 * AGAIN, AGAIN, 14, 14), "a held copy took committed entries past again.ms")?;
+    hold(!g.takes(T + 2 * AGAIN, AGAIN, 14, 15), "a held copy took an entry with no wait")?;
+    hold(!g.takes(T + 3 * AGAIN - 1, AGAIN, 14, 15), "a held copy took an entry before again.ms")?;
+    hold(g.takes(T + 3 * AGAIN, AGAIN, 14, 15), "no entry taken at again.ms")
+}
+
+/// `clean-stop.2`, the model's `AgainMs`: a held copy whose group cannot
+/// commit without it, the commit index standing still while an append
+/// offers an entry past it, takes the entries once that has lasted
+/// `again.ms`; its log then past the next yes, it drops it and holds
+/// again.
+fn a_held_copy_takes_again_once_the_commit_stands_still_for_again_ms() -> Result<(), String> {
+    let mut g = Going::new();
+    g.ask(T, AGAIN);
+    hold(!g.yes(11, 12), "a yes below the log end taken")?;
+    hold(!g.takes(T, AGAIN, 12, 13), "a held copy took an entry")?;
+    hold(!g.takes(T + AGAIN - 1, AGAIN, 12, 14), "a held copy took an entry before again.ms")?;
+    hold(g.takes(T + AGAIN, AGAIN, 12, 14), "no entry taken once the commit stood still for again.ms")?;
+    hold(!g.holds(), "the hold kept past its end")?;
+    hold(g.takes(T + AGAIN + 1, AGAIN, 14, 15), "an append refused once the hold ended")?;
+    g.ask(T + AGAIN + 1, AGAIN);
+    hold(!g.yes(13, 15), "a yes below the log end taken")?;
+    hold(g.holds(), "no hold after the second dropped yes")
+}
+
 /// `clean-stop.7`: the watchdog's pick (HEAL 2.8): the preferred member is
 /// this server, so the voter with the highest match, the lower peer first.
 fn a_stopping_leader_hands_the_group_to_a_caught_up_voter() -> Result<(), String> {
@@ -672,24 +740,31 @@ fn a_dead_new_voter_behind_holds_no_leave() -> Result<(), String> {
     same("the yes", yes, Some((B, 12)))
 }
 
-/// HEAL 7.2 item 15, open: under a write each round trip, the voters'
-/// answers trail the leader's appends by one, so each yes names an index
-/// below the leaving voter's own log end, which took the newest append:
-/// it drops every yes and asks again for as long as the writes go on.
-/// The row holds what is built, the case the page leaves open, for 50
-/// rounds of 2 ms.
-fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), String> {
+/// `clean-stop.2`, the clean-stop model's third reading: under a write
+/// each round trip, the voters' answers trail the leader's appends by
+/// one, so the first yes names an index below the leaving voter's own log
+/// end, which took the newest append. It drops that yes and its copy
+/// holds, taking no entry past its log's end, so the next yes names that
+/// end, and the group stays done while the commit moves on without it.
+/// Without the hold it drops every yes, 50 rounds of 2 ms.
+fn under_steady_writes_a_voter_that_leaves_holds_and_is_done() -> Result<(), String> {
     const ROUND: u64 = 2;
     let mut b = three_no_spare().build();
     let mut going = Going::new();
-    let (mut end, mut yeses) = (b.commit, 0u32);
+    let (mut end, mut mine, mut yeses) = (b.commit, b.commit, 0u32);
+    let first = b.commit + 1;
     for k in 0..50 {
         let now = NOW + k * ROUND;
-        // A write appended; `B` holds it, the answers name the one before.
+        // A write appended; `C` takes it, `B` only as its hold says, and
+        // the answers name the one before.
         end += 1;
         b.commit = end - 1;
         b.applied = b.commit;
-        b.heal.answer(peer(B), end - 1, false, now);
+        if going.takes(now, AGAIN, b.commit, end) {
+            mine = end;
+        }
+        going.kept(mine);
+        b.heal.answer(peer(B), mine.min(end - 1), false, now);
         b.heal.answer(peer(C), end - 1, false, now);
         if going.ask(now, AGAIN) {
             b.heal.leave(peer(B), now, &DIALS);
@@ -698,12 +773,13 @@ fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), Strin
         if let Some((_, index)) = b.heal.yes() {
             yeses += 1;
             same("the yes's index", index, end - 1)?;
-            hold(!going.yes(index, end), "a yes below the leaver's log end taken")?;
+            going.yes(index, mine);
         }
     }
-    same("the yeses", yeses, 50)?;
-    same("those dropped", going.dropped(), 50)?;
-    hold(!going.done(), "the group done under steady writes")
+    same("the yeses", yeses, 2)?;
+    same("those dropped", going.dropped(), 1)?;
+    same("the leaver's log end", mine, first)?;
+    hold(going.done() && going.holds(), "the group not done, or not held, under steady writes")
 }
 
 fn a_yes_is_given_once_an_ask() -> Result<(), String> {
