@@ -5,7 +5,7 @@ use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
 use super::{asked, dials, hold, same, step_yes, stopping, Row, LEAVE};
-use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, NOW, UP, W};
+use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
 pub const ROWS: &[(&str, Row)] = &[
     ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
@@ -75,6 +75,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_leader_removes_a_retiring_leaver_from_two_voters", the_leader_removes_a_retiring_leaver_from_two_voters),
     ("a_leave_with_no_spare_gets_its_yes_and_stays_a_voter", a_leave_with_no_spare_gets_its_yes_and_stays_a_voter),
     ("a_leave_waits_while_a_spare_can_take_its_place", a_leave_waits_while_a_spare_can_take_its_place),
+    ("a_placed_spare_that_cannot_be_reached_holds_no_leave", a_placed_spare_that_cannot_be_reached_holds_no_leave),
     ("a_leaver_out_of_the_config_gets_its_yes", a_leaver_out_of_the_config_gets_its_yes),
     ("the_yes_names_the_least_index_the_voters_left_hold", the_yes_names_the_least_index_the_voters_left_hold),
     ("no_yes_while_a_voter_left_lacks_the_commit", no_yes_while_a_voter_left_lacks_the_commit),
@@ -540,6 +541,33 @@ fn a_leave_waits_while_a_spare_can_take_its_place() -> Result<(), String> {
     let (got, yes) = step_yes(&mut b);
     same("the yes", yes, None)?;
     hold(matches!(got, Got::Place(_)), &format!("the step gave {got:?}, not the spare's place"))
+}
+
+/// The clean-stop model's `Heals` reads `Ans(l, s)`: a placed spare
+/// counts only while it can be reached. `D`, placed in `B`'s stead and
+/// added as a learner, has gone down without a word (a server that left
+/// before a ping said so is one), so it cannot take `B`'s place and the
+/// yes comes (G10's review, found by the drawn world: as first built, the
+/// leave waited on `D` until `evict.after`).
+fn a_placed_spare_that_cannot_be_reached_holds_no_leave() -> Result<(), String> {
+    let w = W {
+        learners: vec![D],
+        placement: vec![A, C, D],
+        record: Some(updated(&[A, B, C], &[D], &[A, C, D], 10)),
+        ..three_no_spare()
+    }
+    .with(D, M { st: St::Down(10), ..UP })
+    .answer(D, 0, None);
+    let mut b = asked(&w, B, 0, dials(false));
+    let mut yes = None;
+    for k in 0..3 {
+        b.step(NOW + k);
+        yes = yes.or(b.heal.yes().map(|(p, i)| (crate::heals::letter(p), i)));
+    }
+    same("the yes", yes, Some((B, 12)))?;
+    let mut b = asked(&w.answer(D, 12, Some(0)), B, 0, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("a learner that answers", yes, None)
 }
 
 fn a_leaver_out_of_the_config_gets_its_yes() -> Result<(), String> {

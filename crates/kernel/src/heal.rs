@@ -1213,11 +1213,17 @@ impl Heal {
     }
 
     /// Whether a spare can take leaver `lv`'s place (`clean-stop.1`): a
-    /// placed machine outside the voters that is not leaving, or a pick.
+    /// placed machine outside the voters that is not leaving and can be
+    /// reached, answering now as a learner or its link up (the clean-stop
+    /// model's `Heals` reads `Ans(l, s)`), or a pick.
     fn can_replace(&self, f: &Facts<'_>, lv: u64, allowed: &[u8]) -> bool {
         let p = f.own.placement();
-        p.iter().any(|&x| x != lv && !voter(f, x) && row(f, x).is_some() && !self.leaving(f, x, allowed))
-            || self.pick(f, p, allowed).is_some()
+        p.iter().any(|&x| {
+            x != lv
+                && !voter(f, x)
+                && row(f, x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
+                && !self.leaving(f, x, allowed)
+        }) || self.pick(f, p, allowed).is_some()
     }
 
     /// A lead hint's transfer, once the home table names its machine, else
