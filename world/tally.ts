@@ -12,11 +12,11 @@
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
 //
 //   node world/tally.ts [--out <dir>] [--jobs 2] [--tables] [--resume]
-//       a line an id, a line a page, then `ok tally: <n> of 136 caught, bar 116, ...` or
+//       a line an id, a line a page, then `ok tally: <n> of 137 caught, bar 117, ...` or
 //       `FAIL tally: ...`, and the client's sites caught by a seed against its own bar (39 of 62).
 //       `--tables` runs no world plant: the named tests and the kernel's lead-plants alone.
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { ROOT, modulePath } from './wasm.ts'
 import { SITES, configsOf } from './plants.ts'
@@ -25,9 +25,9 @@ const range = (stem: string, ns: readonly number[]): string[] => ns.map((n) => `
 
 /** 4.4's first five rows: each page's ids, and its bar (85 % of its switched ids, rounded up). */
 const PAGES: readonly { page: string, ids: readonly string[], switched: number, bar: number }[] = [
-  { page: 'kernel', switched: 33, bar: 29, ids: [
+  { page: 'kernel', switched: 34, bar: 29, ids: [
     'batch-checksum.1', 'client-sessions.7', ...range('fold-all', [1, 2, 3]), ...range('judged-writes', [1, 4, 6]), 'record-key.1',
-    ...range('row-store', [1, 2, 3, 4, 9]), 'row-version.1', 'shape-rule.3', 'slot-sequence.1', ...range('slot-table', [1, 2]),
+    ...range('row-store', [1, 2, 3, 4, 9]), 'row-version.1', ...range('shape-rule', [2, 3]), 'slot-sequence.1', ...range('slot-table', [1, 2]),
     ...range('stream-numbers', [4, 5, 6, 7, 8, 9, 12, 13, 16]), ...range('writer-judging', [1, 2, 3, 4, 5, 7, 9, 10, 11]), 'writer-time.3',
     'raft-leader-transfer.2', 'writer-time.1', 'writer-time.2'] },
   { page: 'server', switched: 26, bar: 23, ids: [
@@ -43,7 +43,7 @@ const PAGES: readonly { page: string, ids: readonly string[], switched: number, 
     ...range('derive-loop', [1, 2, 3, 4, 5, 6, 7, 8, 9]), ...range('joined-slots', [1, 2]), ...range('srchi-marks', [6, 9, 10, 11, 12, 14])] },
   { page: 'recorder', switched: 4, bar: 4, ids: range('input-recorder', [1, 2, 3, 5, 6]) },
 ]
-const SLICE = { all: 136, bar: 116 }
+const SLICE = { all: 137, bar: 117 }
 
 /** Ids 4.4 counts as switched though no site holds them, with the reason. */
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
@@ -136,15 +136,16 @@ const main = async (argv: readonly string[]): Promise<number> => {
   const tsRed = new Map<string, string>()
   const biteText = await cached(out, 'bite', () => exec(node, ['tools/bite.mjs']))
   for (const m of biteText.matchAll(/^\s+(\S+)\s+red: /gm)) tsRed.set(m[1] as string, 'tools/bite.mjs')
-  // The Rust bites: each `*_off_bites` test and the ids it names; then flow's list.
+  // The Rust bites: each `*_off_bites` test of the kernel's and the ids it names; then flow's list.
   const rsRed = new Map<string, string>()
-  const kernelTests = ['node', 'sessions', 'tape', 'lapse']
+  const testDir = path.join(ROOT, 'crates', 'kernel', 'tests')
+  const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && readFileSync(path.join(testDir, f), 'utf8').includes('_off_bites()')).map((f) => f.slice(0, -3))
   const offBites = await cached(out, 'cargo-off-bites', () => exec('cargo', ['test', '--release', '-j', '2', '-p', 'kernel', '--features', 'switch', ...kernelTests.flatMap((t) => ['--test', t]), '--', '_off_bites']))
   for (const t of kernelTests) {
-    const src = readFileSync(path.join(ROOT, 'crates', 'kernel', 'tests', `${t}.rs`), 'utf8')
+    const src = readFileSync(path.join(testDir, `${t}.rs`), 'utf8')
     for (const m of src.matchAll(/fn (\w+_off_bites)\(\)([\s\S]*?)(?=\nfn |\n#\[test\]|$)/g)) {
       if (!new RegExp(`^test ${m[1]} \\.\\.\\. ok$`, 'm').test(offBites)) continue
-      for (const b of (m[2] as string).matchAll(/bites(?:_saying)?\(\s*"([a-z-]+\.\d+)"/g)) rsRed.set(b[1] as string, `${t}.rs ${m[1]}`)
+      for (const b of (m[2] as string).matchAll(/bites(?:_saying|_each)?\(\s*"([a-z-]+\.\d+)"/g)) rsRed.set(b[1] as string, `${t}.rs ${m[1]}`)
     }
   }
   const flowText = await cached(out, 'cargo-flow-plants', () => exec('cargo', ['test', '--release', '-j', '2', '-p', 'flow', '--test', 'plants']))

@@ -757,13 +757,13 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 
 | Page | Ids | Switched | Caught |
 |---|---|---|---|
-| [the kernel's](../crates/kernel/DESIGN.md) | 41 | 33 | 33 |
+| [the kernel's](../crates/kernel/DESIGN.md) | 41 | 34 | 34 |
 | this one | 30 | 26 | 25 |
 | [the client's](../client/DESIGN.md) | 67 | 56 | 56 |
 | [the deriver's](derive/DESIGN.md) | 17 | 17 | 17 |
 | [the recorder's](../spec/RECORDER.md) | 5 | 4 | 4 |
 
-The bar is 85 % of all 136 (116) and of each page's own. 135 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests. The kernel's `shape-rule.2` has a switch and is not counted yet (7.2).
+The bar is 85 % of all 137 (117) and of each page's own. 136 are caught, 98 by seeds alone; `world.5` is not. The slice's other ids are held elsewhere: `data`'s 11 by its suite, the shell's 36 by SHELL 4, the Raft port's 70 by etcd's tests.
 
 ## 5. Tests
 
@@ -883,7 +883,6 @@ What this page designs is built, but for:
 - **Chaos is shorter than the resend span.** A seed has 400 ticks of chaos, and a client resends after 1 to 2 s, so most resends come in the calm heal: up to 4,300 ticks, and 10,300 on `methods`, whose calls may wait out their 10 s deadline. A dial for the deadline would shorten it.
 - **Holes in the committed log.** The runner checks that each group's log chains, that writer time never falls and that numbers rise in a stream (5.2). It does not check two things the leader-path model does: that a skipped number is a hole its writer made, and that a slot leader's stream 0 holds each record's own position.
 - **A right `churn` seed can end red.** The runner wants at least one answered write handed to `finish`. The writes on rows later removed are left out (`keepOf`, `world/app.ts`), so a seed whose every `done` write is on such a row is red with nothing wrong. Closed when `churn` draws one write that is kept, or when the check counts the ones left out.
-- **A switched id the tally leaves out.** `shape-rule.2` is slice 1's and has a switch, and `world/tally.ts` does not list it. Closed by adding it to `PAGES` (4.4), with the slice's count.
 - **A server's own write told `lapsed`.** The world counts it as ended and does not look for it in its group's log, as it does for a client's.
 - **A model bound owed.** No model runs this case: a resend refused outside the log and told `unknown`, while an earlier copy of the same ask is in flight, and the hole that follows (2.5; [models/leader-path](../models/leader-path/README.md)). It is due before a leader answers any not-now code (70 to 89).
 
