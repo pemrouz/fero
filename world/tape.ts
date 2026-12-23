@@ -480,10 +480,9 @@ export const tapeCalls = (server: number, tapes: readonly (readonly Uint8Array[]
 }
 
 /** RC3's line, on the error stream: a configuration's trace counts a seed, beside the drain line. */
-export const tapeLine = (config: string, c: TapeCounts, before: TapeCounts): string => {
-  const n = c.seeds - before.seeds
-  const per = (k: keyof TapeCounts): string => (n === 0 ? '0' : ((c[k] - before[k]) / n).toFixed(1))
-  return `tape ${config}: ${n} seeds read; a seed: line calls ${per('calls')}, call events ${per('callEvents')}, ` +
+export const tapeLine = (config: string, c: TapeCounts): string => {
+  const per = (k: keyof TapeCounts): string => (c.seeds === 0 ? '0' : (c[k] / c.seeds).toFixed(1))
+  return `tape ${config}: ${c.seeds} seeds read; a seed: line calls ${per('calls')}, call events ${per('callEvents')}, ` +
     `tape events ${per('events')} (${per('tapeBytes')} bytes), journal rows ${per('rows')} (${per('journalBytes')} bytes), pointers ${per('pointers')}\n` +
     `replay ${config}: a seed: ${per('replays')} tapes, ${per('replayInputs')} inputs, ${per('replayMs')} ms (provisional)\n`
 }

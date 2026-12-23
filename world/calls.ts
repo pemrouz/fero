@@ -655,8 +655,7 @@ export class CallReplay {
 }
 
 /** R9's line, on the error stream beside R5's: a configuration's calls replayed a seed, and their time. */
-export const callsLine = (config: string, c: CallCounts, before: CallCounts): string => {
-  const n = c.seeds - before.seeds
-  const per = (k: keyof CallCounts): string => (n === 0 ? '0' : ((c[k] - before[k]) / n).toFixed(1))
-  return `call-replay ${config}: ${n} seeds; a seed: ${per('calls')} calls, ${per('entries')} hand-ins, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
+export const callsLine = (config: string, c: CallCounts): string => {
+  const per = (k: keyof CallCounts): string => (c.seeds === 0 ? '0' : (c[k] / c.seeds).toFixed(1))
+  return `call-replay ${config}: ${c.seeds} seeds; a seed: ${per('calls')} calls, ${per('entries')} hand-ins, ${per('asks')} own asks, ${per('ms')} ms (provisional)\n`
 }
