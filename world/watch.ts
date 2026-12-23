@@ -67,8 +67,8 @@ export interface CallTrips {
   /** Whether it is a call on a row's path, not on the root. */
   readonly path: boolean
   /**
-   * Each `ASK` copy the client sent: its link, its ask number there and the tick; and, since C9c's
-   * pick 5, the server its link goes to and the one the client's routes named for it as it went.
+   * Each `ASK` copy the client sent: its link, its ask number there and the tick; and the
+   * server its link goes to and the one the client's routes named for it as it went.
    */
   readonly copies: { link: number, ask: number, at: number, to: string | null, target: string | null }[]
   /** The first `ANSWER` handed to any of its copies: its code and tick. */
@@ -88,7 +88,7 @@ export interface LeaseTrip {
   /**
    * The answer the client took: the first handed to the copy that was then its latest whose code
    * ends a write (below block 140's, which send it again; `client-sessions.1` drops an older
-   * copy's). Since C9b's review: the first answer to any copy is often an early copy's `no-leader`.
+   * copy's). The first answer to any copy is often an early copy's `no-leader`.
    */
   taken: { code: number, at: number } | null
 }

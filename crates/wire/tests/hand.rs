@@ -580,8 +580,8 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         bad[at_kind] = kind;
         cases.push((bad, why));
     }
-    // More flags no field is drawn for: since slice 4's A3 bit 0 is a ttl,
-    // so the more-flags byte is put in by hand.
+    // More flags no field is drawn for. Bit 0 is a ttl, so the more-flags
+    // byte is put in by hand.
     for (kind, more) in [(0x80u8, 0x02u8), (0x80, 0x04), (0x80, 0x41), (0xc0, 0x02)] {
         let mut bad = ok.clone();
         bad[at_kind] |= kind;

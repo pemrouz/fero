@@ -20,22 +20,20 @@
 //!   `tick`, a tick of an opener that looks across boxes.
 //!
 //! The yardsticks. For an entry with no seed, `wire`'s read of the same
-//! entry's records, one at a time, each as a system record or a record:
-//! the same bytes walked once. For an entry with the seed and an opening,
-//! whose seed rows are copied, not read, a copy of the same bytes into the
-//! same buffer, record by record: a strict read does other work than the
-//! case *(since G5's founding review, which found the read the wrong
-//! yardstick there)*. For the check, the entries it measures: the first
-//! entry and every opening of the same founding. For the seed's index,
-//! `wire`'s read of the seed, which the index does too. For the born check
-//! and the opener, a check has no
-//! read to stand beside it, so its yardstick is the floor of a lookup: one
-//! index into a plain list a call. Each run of a case is timed right after
-//! a run of its yardstick, so a swing of the shared box moves both, and
-//! the line prints the median of 5 of each and the median of the 5
-//! ratios. Before the 5, the case and the yardstick run in turn until the
-//! case's time holds within 5 % from one run to the next (at most 30
-//! runs). Inputs go through `black_box`, so none is worked out ahead.
+//! entry's records, one at a time, each as a system record or a record: the
+//! same bytes walked once. For an entry with the seed and an opening, whose
+//! seed rows are copied, not read, a copy of the same bytes into the same
+//! buffer, record by record: a strict read does other work than the case.
+//! For the check, the entries it measures: the first entry and every
+//! opening of the same founding. For the seed's index, `wire`'s read of the
+//! seed, which the index does too. For the born check and the opener, a
+//! check has no read to stand beside it, so its yardstick is the floor of a
+//! lookup: one index into a plain list a call. Each run of a case is timed
+//! right after a run of its yardstick, so a swing of the shared box moves
+//! both, and the line prints the median of 5 of each and the median of the
+//! 5 ratios. Before the 5, the case and the yardstick run in turn until the
+//! case's time holds within 5 % from one run to the next (at most 30 runs).
+//! Inputs go through `black_box`, so none is worked out ahead.
 //!
 //! With the `tally` feature the seed lines print the room its index holds
 //! (`Seed::room`).

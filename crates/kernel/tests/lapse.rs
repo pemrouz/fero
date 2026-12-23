@@ -115,7 +115,7 @@ fn a_fed_sessions_first_send_ends_it_logged_with_its_answer_at_the_commit() {
     assert_eq!(t.waiting(), [lapsed(&a)]);
     assert_eq!(t.count(), 1, "a first send's end is logged");
     assert!(matches!(t.mark(S), None | Some(0)), "the end raises no mark");
-    // The judgement names the mark as it stands (found at L1's review).
+    // The judgement names the mark as it stands.
     #[cfg(feature = "tally")]
     assert_eq!(t.fx.judged.iter().map(|j| j.mark).collect::<Vec<_>>(), [0]);
     let data = t.seal();
@@ -204,7 +204,7 @@ fn a_feed_of_a_deriver_readers_stream_panics() {
 }
 
 /// The slot leader's own stream, in which a handler's writes go, has no
-/// lease either (L1's pick 2; found at L1's review).
+/// lease either (L1's pick 2).
 #[test]
 #[should_panic(expected = "the slot leader's own, which has no lease")]
 fn a_feed_of_the_slot_leaders_own_stream_panics() {

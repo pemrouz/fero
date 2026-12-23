@@ -83,7 +83,7 @@ mod tests {
         // E13's dated line: a hunt skips at most as many seeds as it may
         // try. Before, a skipped seed counted toward nothing, so a hunt
         // whose every seed was red with the plant and red without it never
-        // ended: a review saw `lead-plants` run 17 minutes on such a case.
+        // ended.
         let mut runs = 0;
         let c = first_catch(5, |seed, _| {
             runs += 1;

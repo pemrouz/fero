@@ -263,13 +263,12 @@ fn an_ask_is_kept_at_most_half_of_won() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's case: `B` is granted its place at `NOW - 5`, its
-/// `TRANSFER` reaches the leader at `NOW` while a change is in flight, and
-/// each frame takes 5 ms. Whenever the change applies, a hand-back the
-/// leader then gives must reach `B` while it still holds its place, so
-/// its `TIMEOUT-NOW` is taken; one that reaches `B` after it gave its
-/// place up `won` after its grant is dropped, and the group refuses
-/// writes until Raft's abort.
+/// `B` is granted its place at `NOW - 5`, its `TRANSFER` reaches the leader
+/// at `NOW` while a change is in flight, and each frame takes 5 ms.
+/// Whenever the change applies, a hand-back the leader then gives must
+/// reach `B` while it still holds its place, so its `TIMEOUT-NOW` is taken;
+/// one that reaches `B` after it gave its place up `won` after its grant is
+/// dropped, and the group refuses writes until Raft's abort.
 fn a_hand_back_never_reaches_its_asker_after_it_gave_its_place_up() -> Result<(), String> {
     let d = 5;
     let grant = NOW - d;
@@ -444,11 +443,11 @@ fn a_lead_hints_record_waits_for_the_groups_record() -> Result<(), String> {
     expect(&W { record: None, lead_hint: Some(C), ..healthy() }, Got::Wait)
 }
 
-/// The review's case: the record names `A`, `B`, `C`, with `C` preferred
-/// by a hint's record, and the leader still keeps the hint naming `C`,
-/// which retires; healing has moved the group to `A`, `B`, `D`. The
-/// update's apply picks `A` again (`handback.5`); the hint's record must
-/// not make `C` preferred again, and the step rests.
+/// The record names `A`, `B`, `C`, with `C` preferred by a hint's record,
+/// and the leader still keeps the hint naming `C`, which retires; healing
+/// has moved the group to `A`, `B`, `D`. The update's apply picks `A` again
+/// (`handback.5`); the hint's record must not make `C` preferred again, and
+/// the step rests.
 fn a_kept_lead_hint_does_not_undo_the_home_groups_pick_again() -> Result<(), String> {
     let w = W {
         voters: vec![A, B, D],

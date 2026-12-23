@@ -83,7 +83,7 @@ const readAs = (form: string, b: Uint8Array): ((w: Writer) => void) => {
 
 test('every changed link form is refused by name or reads in its one legal form', () => {
   const files = readdirSync(GOLDEN).filter((f) => /^(frame|msg|cursor)-.*\.txt$/.test(f)).sort()
-  // 57 at W1's reviewed end: 2 cursors, 3 frames and 52 messages.
+  // At least 2 cursors, 3 frames and 52 messages.
   assert.ok(files.length >= 57, `only ${files.length} good link files, of 57 at least`)
   const next = lcg(19)
   let refused = 0

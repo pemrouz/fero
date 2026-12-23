@@ -168,7 +168,7 @@ impl Links {
 
     /// Node's hold of a picture that waits keeps `bytes` of copies of rows
     /// changed since its start, as Node counts them (client DESIGN 2.10,
-    /// "A picture across steps", pick 2 as amended): they count in its
+    /// "A picture across steps", pick 2): they count in its
     /// link's held bytes against the cap, apart as not on their way.
     /// Copies that would take the link past its cap cut it, as any item
     /// does (`subscribe.31`). It gives whether the subscription still waits

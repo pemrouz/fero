@@ -164,7 +164,7 @@ test('a conflict on an app\'s write is no lapse (2.19 pick 6)', async () => {
   assert.equal(leaseAsks(s).length, 1)
 })
 
-test('a register ended with no done is followed, a span later, by a new session\'s register (C7\'s review)', async () => {
+test('a register ended with no done is followed, a span later, by a new session\'s register', async () => {
   const s = new Script({ lease: true, sessionMs: 3_000 })
   s.auto.writes = false
   await opened(s)
@@ -182,7 +182,7 @@ test('a register ended with no done is followed, a span later, by a new session\
   assert.equal(s.client.leaseWrites, 2)
 })
 
-test('a renew ended by a not-now code goes on a span later, the count plus 1, with the same guard (C7\'s review)', async () => {
+test('a renew ended by a not-now code goes on a span later, the count plus 1, with the same guard', async () => {
   const { s } = await leased(3_000)
   s.auto.writes = false
   const id = s.client.session.id
@@ -220,7 +220,7 @@ test('a renew answered unknown, gap or retry goes again as the same attempt, and
   assert.deepEqual([leaseAsks(s).length, leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [n + 1, 2, versionText(0, 50)])
 })
 
-test('a destroy stops the lease and ends a renew out; the next first open registers a new session (2.19 pick 9; C7\'s review)', async () => {
+test('a destroy stops the lease and ends a renew out; the next first open registers a new session (2.19 pick 9)', async () => {
   const { s, f } = await leased(3_000)
   s.auto.writes = false
   const id = s.client.session.id
@@ -246,7 +246,7 @@ test('a destroy stops the lease and ends a renew out; the next first open regist
   assert.deepEqual([reg.key, reg.value, reg.version, reg.stream], [leaseKey(s.client.session.id), 0, null, s.client.session.id])
 })
 
-test('session.ms is a whole number of at least 3 (C7\'s review)', () => {
+test('session.ms is a whole number of at least 3', () => {
   for (const sessionMs of [0, 2, 2.5, Number.NaN, -3]) assert.throws(() => new Script({ lease: true, sessionMs }), RangeError)
   assert.doesNotThrow(() => new Script({ lease: true, sessionMs: 3 }))
 })

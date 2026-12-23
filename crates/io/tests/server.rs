@@ -470,7 +470,7 @@ fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
         let halts: Halts = Arc::default();
         // No thread to wake: the only unpark this caller gets is a call's
         // answer, so nothing else rescues a wait that never looks again
-        // (the review's plant P9': a park of an hour).
+        // (plant: a park of an hour).
         let mut o = opts(&dir, &hosts, 0, &halts);
         o.wake = None;
         let s = led(o);
@@ -604,15 +604,15 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     assert!(s.stop());
 }
 
-/// The tape's back-pressure at the loop (spec/SHELL.md 2.9; the review's
-/// plants P6 and P7). The tape writer's write is held, its queue is two
-/// buffers and the outbox's cap 16 KiB, a buffer is handed at 8 KiB:
-/// `load`'s asks fill them, the ask inbox pauses, the pause is counted
-/// under the tape (the fourth number), and while it holds no ask is taken.
-/// The writer goes on: the pause ends and the tape's outbox is empty within
-/// 2 s with no ask stepped, since only the loop's own pass tries the outbox
-/// then (2 s of ticks' events are far under 8 KiB and no buffer is handed by
-/// its age here, so no step hands a buffer and no send flushes it).
+/// The tape's back-pressure at the loop (spec/SHELL.md 2.9). The tape
+/// writer's write is held, its queue is two buffers and the outbox's cap 16
+/// KiB, a buffer is handed at 8 KiB: `load`'s asks fill them, the ask inbox
+/// pauses, the pause is counted under the tape (the fourth number), and
+/// while it holds no ask is taken. The writer goes on: the pause ends and
+/// the tape's outbox is empty within 2 s with no ask stepped, since only
+/// the loop's own pass tries the outbox then (2 s of ticks' events are far
+/// under 8 KiB and no buffer is handed by its age here, so no step hands a
+/// buffer and no send flushes it).
 #[test]
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
@@ -721,11 +721,11 @@ fn stopping_with_a_held_writer(
     (stats, folder, epoch, pause, stopper, dir)
 }
 
-/// The clean stop waits for the writer (the review's plant P14): while the
-/// writer's first write is held, the kernel thread's stop is not over; once
-/// the writer is let go, it is over only after the tape's last digest is on
-/// disk. A stop that waited for the outbox alone ends at once, the writer
-/// still held, and the row is red.
+/// The clean stop waits for the writer: while the writer's first write is
+/// held, the kernel thread's stop is not over; once the writer is let go,
+/// it is over only after the tape's last digest is on disk. A stop that
+/// waited for the outbox alone ends at once, the writer still held, and the
+/// row is red.
 #[test]
 fn a_clean_stop_waits_for_the_tape_writer() {
     let (stats, folder, epoch, pause, stopper, _dir) = stopping_with_a_held_writer(20_000_000_000);
@@ -808,11 +808,11 @@ fn a_halt_that_is_no_clean_stop_counts_the_tape_it_drops() {
     assert!(common::srows::tape_events(s.folder(), s.epoch()).is_none(), "a tape was written");
 }
 
-/// `node-<E>` holds each option the Node was made from (SHELL 2.9; the
-/// review's plant P11, `fresh_ms` written as the election timeout, which a
-/// replay could not see since it reads what was written): a server whose
-/// dials are all away from their defaults, its record read back field by
-/// field. The election timeout is ten ticks and `fresh_ms` twice that.
+/// `node-<E>` holds each option the Node was made from (SHELL 2.9; plant:
+/// `fresh_ms` written as the election timeout, which a replay could not see
+/// since it reads what was written): a server whose dials are all away from
+/// their defaults, its record read back field by field. The election
+/// timeout is ten ticks and `fresh_ms` twice that.
 #[test]
 fn node_e_holds_each_option_it_was_made_from() {
     let (dr, df) = (kernel::Dials::default(), kernel::flow::Dials::default());
@@ -949,12 +949,11 @@ fn a_made_record_keeps_any_project_name() {
     assert_eq!(Made::parse(&line), Ok(m));
 }
 
-/// The review's plant H (spec/SHELL.md 2.2): the loop looks at the line
-/// after each input, so a line call waits at most a step or so behind the
-/// inputs. Under `load`'s flood, one ask a frame, a call each millisecond
-/// for 2 s waits at most 64 steps, the returns of a pass among them,
-/// counted from the loop's last look that found no call; and at least 1,000
-/// asks are taken in those 2 s.
+/// SHELL.md 2.2: the loop looks at the line after each input, so a line
+/// call waits at most a step or so behind the inputs. Under `load`'s flood,
+/// one ask a frame, a call each millisecond for 2 s waits at most 64 steps,
+/// the returns of a pass among them, counted from the loop's last look that
+/// found no call; and at least 1,000 asks are taken in those 2 s.
 #[test]
 fn a_line_call_waits_one_step_behind_inputs() {
     let dir = Scratch::new();
@@ -990,12 +989,11 @@ fn a_line_call_waits_one_step_behind_inputs() {
     assert!(s.stop());
 }
 
-/// The review's plant J: a restore held for the durable mark goes to the
-/// reader once the mark reaches its last row. Writes, then a close and an
-/// open in one life: the restore's last row, a hard state that only moves
-/// the commit, asked no flush, so the restore is held for the empty
-/// buffer's flush, whose mark is that row; the open leads again in a later
-/// term within 10 s.
+/// A restore held for the durable mark goes to the reader once the mark
+/// reaches its last row. Writes, then a close and an open in one life: the
+/// restore's last row, a hard state that only moves the commit, asked no
+/// flush, so the restore is held for the empty buffer's flush, whose mark
+/// is that row; the open leads again in a later term within 10 s.
 #[test]
 fn a_reopen_restores_at_the_mark_its_flush_gives() {
     let dir = Scratch::new();
@@ -1026,11 +1024,10 @@ fn a_reopen_restores_at_the_mark_its_flush_gives() {
     assert!(s.stop());
 }
 
-/// The review's plant P2: an idle loop gives a wake at once; only a busy
-/// one keeps the wake's gap. With a gap of 500 ms, three times: a raw
-/// client's call brings a wake, the turn hands in its end and its write,
-/// and the write's answer (kind 9) brings the next wake within 150 ms of
-/// the first.
+/// An idle loop gives a wake at once; only a busy one keeps the wake's gap.
+/// With a gap of 500 ms, three times: a raw client's call brings a wake,
+/// the turn hands in its end and its write, and the write's answer (kind 9)
+/// brings the next wake within 150 ms of the first.
 #[test]
 fn an_idle_wake_is_given_at_once() {
     let dir = Scratch::new();
@@ -1067,12 +1064,12 @@ fn an_idle_wake_is_given_at_once() {
     assert!(s.stop());
 }
 
-/// The review's plant Y: a read-back is stepped from the first index the
-/// reader read, which a read past a mebibyte moves on from the first
-/// asked. Three servers, a memory cap of 256 KiB, both leaders on server
-/// 0; server 2 stopped while `load` writes about 4 MiB; started again, it
-/// reaches the leader's commit within 30 s through read-backs (the leader
-/// asked at least one), and no server halts.
+/// A read-back is stepped from the first index the reader read, which a
+/// read past a mebibyte moves on from the first asked. Three servers, a
+/// memory cap of 256 KiB, both leaders on server 0; server 2 stopped while
+/// `load` writes about 4 MiB; started again, it reaches the leader's commit
+/// within 30 s through read-backs (the leader asked at least one), and no
+/// server halts.
 ///
 /// This row found a bug Node has since fixed (spec/SHELL.md 2.6): the
 /// leader let a read-back's pin go whenever Raft's `recent_active` was off

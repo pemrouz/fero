@@ -41,28 +41,24 @@
 //! `black_box`, so none is worked out ahead, and each case is its own
 //! inlined loop, never a call through a function pointer.
 //!
-//! The faster form tried for the judge, and kept: the verdict held in
-//! `due` (`u64::MAX - 1` while stalled, a time no tick reaches) and the
-//! last take `u64::MAX` before the first, in place of a `bool` and an
-//! `Option` (`Plain` below, the first form): 32 bytes in place of 48,
-//! each with its count of changes since the step's review (24 and 40
-//! before), and a take that reads one field and writes two. Read in
-//! pairs, the order changed every round (since the step's review: before,
-//! the kept form always ran first and warming stopped after 3 runs), the
-//! take took 1.1 to 1.2 ns, 2.75 to 3.0 times a list's index, against 1.4
-//! to 1.5, 3.5 to 3.75 times; the tick 0.5 against 0.5 to 0.6; another
-//! call and the wait the same (0.5 to 0.7 ns); but the round 1.2 to 1.4
-//! ns against 1.1 to 1.2. The round's loss is the kept form's guard at the
-//! clock's far end in `Watch::woke` (a wait's end held below the stalled
-//! mark), which the first form does not need: with the guard taken out,
-//! tried and not kept, the round is the same as the first form's; with
-//! the guard as a wrapping add and a compare it still loses. The take is
-//! the line call every turn of a busy main thread makes, and the tick
-//! comes every 5 ms, so the kept form stays.
+//! The faster form tried for the judge, and kept: the verdict held in `due`
+//! (`u64::MAX - 1` while stalled, a time no tick reaches) and the last take
+//! `u64::MAX` before the first, in place of a `bool` and an `Option`
+//! (`Plain` below, the first form): 32 bytes in place of 48, each with its
+//! count of changes, and a take that reads one field and writes two. Read
+//! in pairs, the order changed every round, the take took 1.1 to 1.2 ns,
+//! 2.75 to 3.0 times a list's index, against 1.4 to 1.5, 3.5 to 3.75 times;
+//! the tick 0.5 against 0.5 to 0.6; another call and the wait the same (0.5
+//! to 0.7 ns); but the round 1.2 to 1.4 ns against 1.1 to 1.2. The round's
+//! loss is the kept form's guard at the clock's far end in `Watch::woke` (a
+//! wait's end held below the stalled mark), which the first form does not
+//! need: with the guard taken out, tried and not kept, the round is the
+//! same as the first form's; with the guard as a wrapping add and a compare
+//! it still loses. The take is the line call every turn of a busy main
+//! thread makes, and the tick comes every 5 ms, so the kept form stays.
 //!
 //! A thread's check is 0.3 ns, 0.75 times a list's index, for each of the
-//! five reads (since the step's review: the first reading timed a 4-way
-//! `match` beside the read, 0.7 ns).
+//! five reads.
 //!
 //! Read on this box: a leader's tick at rest 1.7 to 1.9 ns (4.25 to 4.5
 //! times a list's index); a stalled leader's tick that hands the group
@@ -76,16 +72,15 @@
 //! case: but at rest Node calls `Heal::tick`, which gives nothing at
 //! once.)
 //!
-//! The walk for a target with none to find (since the step's review)
-//! reads each seat's own fields first, its answer's time, its match and
-//! its stalled flag, and the config and the machine's row only for a seat
-//! that passes them; it searched the seats twice more for each seat
-//! before. Read with the old walk in turn, the tick with no target took
-//! 48 to 52 ns, 119 to 130 times a list's index, against 60 to 61 ns, 150
-//! to 154 times; the hand-away and the tick that waits the same within
-//! the swing. Tried and not kept: a target's two checks the other way
-//! round (its answer before its row), the same within the swing on every
-//! case.
+//! The walk for a target with none to find reads each seat's own fields
+//! first, its answer's time, its match and its stalled flag, and the config
+//! and the machine's row only for a seat that passes them; it searched the
+//! seats twice more for each seat before. Read with the old walk in turn,
+//! the tick with no target took 48 to 52 ns, 119 to 130 times a list's
+//! index, against 60 to 61 ns, 150 to 154 times; the hand-away and the tick
+//! that waits the same within the swing. Tried and not kept: a target's two
+//! checks the other way round (its answer before its row), the same within
+//! the swing on every case.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test watch_speed -- --ignored --nocapture`.

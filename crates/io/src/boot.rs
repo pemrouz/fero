@@ -554,8 +554,8 @@ mod tests {
         assert!(rows_past(&cut_short, 10, &[]).is_empty(), "a row cut short does not read whole");
     }
 
-    /// The review's P17 (SHELL 2.5): rows whose bodies fill a piece's cap
-    /// exactly go in one piece.
+    /// SHELL 2.5: rows whose bodies fill a piece's cap exactly go in one
+    /// piece.
     #[test]
     fn pieces_fill_to_their_cap() {
         // Bodies of 1,000 bytes: the entry's 17 and a batch of 983.

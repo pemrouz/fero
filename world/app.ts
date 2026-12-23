@@ -1,41 +1,35 @@
 // The app code a world client runs (server/DESIGN.md 2.1, "The app"): the Rust scripted client's
 // writes, made through the product client's API. At its first tick it opens each resource of its
-// configuration, its hosts the servers' addresses from its own index on. Each tick before the heal,
-// with a chance of 300 in 1,000, it makes a write: a resource and one of six partitions drawn,
-// skipped when that row has a write not yet answered; a whole-row set of an integer below 1,000;
-// with a version guard on one in five, the last version known of the row, or the one before on one
-// in ten of those. Client 0 also connects to `orders` whole once its open resolves. Its draws come
-// from a stream of its own, so they never move the client's own seeded bytes.
+// configuration, its hosts the servers' addresses from its own index on. Client 0 also connects to
+// `orders` whole once its open resolves.
 //
-// For the client's monitors (client DESIGN 5.1) the app also writes the seed's history: each write
-// with its attempt's stream, slot and number, read from the client's open attempts as its handle is
-// made, and its answer; client 0's callbacks, each with its rows, diff, time and place; and a row
-// read now and then, each tick before the heal with a chance of 50 in 1,000 drawn from a stream of
-// its own, one read at a time, each with the highest version of its row the client had seen.
-// M-inside and M-ryw run here, at each reaction.
+// **The draws**, each tick before the heal, each kind from a stream of its own, so none moves the
+// client's own seeded bytes. A row or a call whose last write or call has not ended is skipped.
+// - A write, with a chance of 300 in 1,000: a resource and one of six partitions drawn; a whole-row
+//   set of an integer below 1,000; with a version guard on one in five, the last version known of
+//   the row, or the one before on one in ten of those.
+// - A row read, with a chance of 50 in 1,000, one at a time, each with the highest version of its
+//   row the client had seen.
+// - On `methods` (server/DESIGN.md 2.9), a call, with a chance of 100 in 1,000: one of `totals`' six
+//   methods with a value below 1,000, on `totals.<p>`, `p` one of the six partitions, but `fan` on
+//   the root, with the partition its value names, v mod 6. The heal waits for every call to end.
+// - On `churn` (client DESIGN 5.1), at each write drawn: with a chance of 150 in 1,000 a remove of
+//   the row in place of its set; with a chance of 300 in 1,000 a write to a row whose last write is
+//   not answered, in place of skipping it.
 //
-// On `methods` (server/DESIGN.md 2.9), each tick before the heal, with a chance of 100 in 1,000
-// drawn from a stream of its own, it calls one of `totals`' three methods on `totals.<p>`, `p` one
-// of the six partitions, with a value below 1,000, skipped while its last call on that row has not
-// ended. `call-ends` reads each: a `stamp` or `twice` told done gives its own path; a `boom` is
-// never told done, and one told `threw` has the reason `boom`; a `stamp` or `twice` is never told
-// `threw` (since V5-55, a `twice` only with an `unknown` error's message as its reason); and the
-// heal waits for every call to end. It draws among six (2.9): `spread`, `chain` and `fan` too,
-// `fan` on the root with the partition its value names, v mod 6. A `spread` told done gives `{ at:
-// its own path, ended: true }`, a `chain` its own path and a `fan` `totals.<p>`; none of the three
-// is told `no-such-method` or `bad-arg`, nor `threw` but a `chain` or a `fan` whose nested call's
-// `unknown` it let through, with that error's message as its reason (V5-55), a `chain` also through
-// its `relay`'s `threw`, whose reason it keeps (2.9, "A nested call's reason, kept one level up").
-// Each call is in the history too (the client page's 2.17), with its attempt's stream, number and
-// call id, and its end. On `churn` (the client's C9a, its page's 2.18 pick 2), from a fourth stream
-// of its own: at each write drawn, with a chance of 150 in 1,000, a remove of the row in place of
-// its set; and with a chance of 300 in 1,000, a write to a row whose last write is not answered, in
-// place of skipping it. And client 0 holds row `p3` inside its whole once the whole has called,
-// then, drawn, a second whole link ended at its first call, then, drawn, ends its whole (`#hold`);
-// since C9c (its 2.21 picks 2 and 8) client 0 also holds a second link on row `p3`, and client 1
-// ends its row link and makes it again now and then. And since slice 1's end (its 2.21,
-// "`subscribe.11`'s case, drawn by design"; V5-61 item 4), row `p3` is taken away once while client
-// 0's hold of it is away (`TakeAway`): from then no app writes it, and client 1 removes it.
+// **What `churn` does by design.** Client 0 holds row `p3` inside its whole once the whole has
+// called, then, drawn, a second whole link ended at its first call, then, drawn, ends its whole
+// (`#hold`); it also holds a second link on row `p3`. Client 1 ends its row link and makes it again
+// now and then. And row `p3` is taken away once while client 0's hold of it is away (`TakeAway`;
+// `subscribe.11`): from then no app writes it, and client 1 removes it.
+//
+// **`call-ends`** holds each call to what its method may give: its value, and the code and reason of
+// a refusal. The checks are where the call is made (`#call`).
+//
+// **The history** (client DESIGN 5.1). For the client's monitors the app writes down each write and
+// each call with its attempt's stream, slot and number, read from the client's open attempts as its
+// handle is made, and its answer; client 0's callbacks, each with its rows, diff, time and place;
+// and each row read. M-inside and M-ryw run here, at each reaction.
 import { type Opened, open } from '../client/src/index.ts'
 import { type Client } from '../client/src/client.ts'
 import { FeroError } from '../client/src/error.ts'

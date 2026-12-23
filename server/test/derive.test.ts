@@ -231,8 +231,8 @@ test('derive() refuses what is not a server handle, and a life with no client; i
     await run.stop()
     await two.stop()
     await settle()
-    // A notice wakes the main thread whether or not something listens, so no deriver listens
-    // (amended before R4b): a listen would make each notice carry its row's bytes.
+    // A notice wakes the main thread whether or not something listens, so no deriver listens:
+    // a listen would make each notice carry its row's bytes.
     assert.deepEqual(line.calls.filter((c) => c.call === 'listen'), [])
   })
   await withMain(async (line, m) => {
@@ -431,8 +431,8 @@ test('the deriver holds the source and the target: an app that destroys its hand
   })
 })
 
-// R4c's review, point 3: a name's streams are kept per client, so one runner of a name at a time.
-test('derive() refuses a name that already derives on the main thread, until its runner has stopped (R4c\'s review)', async () => {
+// A name's streams are kept per client, so one runner of a name at a time.
+test('derive() refuses a name that already derives on the main thread, until its runner has stopped', async () => {
   await withMain(async (line, m) => {
     const orders = await handle(line, m, 'orders', 1)
     const totals = await handle(line, m, 'totals', 2)

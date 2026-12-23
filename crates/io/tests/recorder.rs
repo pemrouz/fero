@@ -651,10 +651,10 @@ fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::Ex
     (status.unwrap(), p.errs())
 }
 
-/// The panic hook in a real process (the review's plant P8): a panic on a
-/// thread that is not the kernel thread ends the process by `SIGABRT`, with
-/// the panic's text on its error stream. With the hook never aborting, the
-/// process goes on and the row is red.
+/// The panic hook in a real process: a panic on a thread that is not the
+/// kernel thread ends the process by `SIGABRT`, with the panic's text on
+/// its error stream. With the hook never aborting, the process goes on and
+/// the row is red.
 #[test]
 fn a_panic_on_another_thread_aborts_the_process() {
     use std::os::unix::process::ExitStatusExt;

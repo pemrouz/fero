@@ -479,9 +479,7 @@ test('every golden file of a form the codec builds encodes to its bytes, decodes
   assert.deepEqual(faults, [], `${faults.length} golden files fail`)
   for (const name of PAST_SAFE) assert.ok(checked.includes(name), `${name}: listed as past 2^53, but no such file was checked`)
   assert.ok(checked.length >= BUILT_AT_LEAST, `only ${checked.length} files checked, of ${BUILT_AT_LEAST} at least`)
-  // Since M1, 19 files hold a mark or name one; every one is checked (C2m). W1's reviewed end
-  // adds six: an ask's bare mark and marked write, their two mismatches, a DELTA's run with a
-  // bare mark, and a bare mark with an early stage.
+  // Every file that holds a mark or names one is checked (C2m).
   assert.ok(marks.length >= 25, `only ${marks.length} files with a mark checked, of 25 at least`)
   const formsChecked = new Set(checkedForms)
   for (const form of Object.keys(FORMS)) assert.ok(formsChecked.has(form), `no file of form ${form} was checked`)

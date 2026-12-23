@@ -41,11 +41,9 @@
 //! - `hint`: that group with a lead hint naming voter 2, giving the hint's
 //!   record, the clock a dial's time on each time;
 //! - `hint go`: a group whose record names voter 2, its lead hint taken
-//!   before each step, giving the transfer at once.
-//!   After each change, `Heal::dropped`, so the next step gives it again;
-//!   after the timed runs, one more step must give the case's change.
-//!   (Before G8's review fixes the clock did not move after the first
-//!   update, so `update` timed the step that waits on its ask.)
+//!   before each step, giving the transfer at once. After each change,
+//!   `Heal::dropped`, so the next step gives it again; after the timed
+//!   runs, one more step must give the case's change.
 //!
 //! The yardsticks. A tick at rest has nothing to stand beside it but the
 //! floor of a step: one index into a plain list of words. A step reads the

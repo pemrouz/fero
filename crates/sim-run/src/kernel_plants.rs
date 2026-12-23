@@ -547,11 +547,11 @@ mod tests {
     #[test]
     fn a_plant_of_the_worlds_caught_outside_its_row_is_not_caught() {
         // A catch counts only by a monitor of the plant's own row on the
-        // page, in its seeds and in each of its scripts. A review took the
-        // check out of the seeds' half and every test passed: no test had
-        // a catch outside a row. First s13's row as the page has it. Then
-        // the same plant under a row that names another monitor than the
-        // one that catches it: its seeds alone, then its script alone.
+        // page, in its seeds and in each of its scripts. Once, a plant took
+        // the check out of the seeds' half and every test passed: no test
+        // had a catch outside a row. First s13's row as the page has it.
+        // Then the same plant under a row that names another monitor than
+        // the one that catches it: its seeds alone, then its script alone.
         let s13 = *PLANTS.iter().find(|r| r.id == "s13").unwrap();
         let heal = Config::BASE.heal_ticks;
         let (good, line) = world_plant(&s13, StreamOption::Pick, 3, heal);

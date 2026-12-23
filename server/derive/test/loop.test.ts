@@ -405,8 +405,7 @@ test('stop() ends the life, or the pause, starts none and resolves; the old issu
   assert.equal(p.loop.counts.lives, 1)
 })
 
-// R3's review (6.3's amendment): each test below fails on the loop's first build, or with a
-// mistake planted in it that no test above caught.
+// Each test below fails with a mistake planted in the loop that no test above catches (6.3).
 
 /** A handle's refusal code, or `done`. */
 const codeOf = async (p: PromiseLike<unknown>): Promise<string> => {
@@ -695,7 +694,7 @@ test('expired: a fresh point not reached ends the life as a failure: a pause, th
   await w.loop.stop()
 })
 
-test('expired: a fresh point the main thread refuses to ask ends the life as a failure too (R5\'s review)', async () => {
+test('expired: a fresh point the main thread refuses to ask ends the life as a failure too', async () => {
   const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
   w.g.points.push(() => { throw new Error('the resource is not open') })
@@ -710,7 +709,7 @@ test('expired: a fresh point the main thread refuses to ask ends the life as a f
   await w.loop.stop()
 })
 
-test('expired: stop() while a fresh point is awaited ends the loop at once, with no stop for good (R5\'s review)', async () => {
+test('expired: stop() while a fresh point is awaited ends the loop at once, with no stop for good', async () => {
   const w = await world(() => undefined, { before: (b) => { ranTo(b.g, SA0, 2) } })
   await go(w, 6)
   w.g.points.push(() => new Promise<boolean>(() => undefined))

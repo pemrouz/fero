@@ -383,9 +383,9 @@ mod tests {
         assert_eq!(taker.join().unwrap(), item(9, 3));
     }
 
-    /// The review's plant M (SHELL 2.2): a flush that moves the outbox's
-    /// items into the queue wakes the taker, which parks on an empty queue
-    /// 5 s at a time; it has them within 1 s.
+    /// SHELL 2.2: a flush that moves the outbox's items into the queue
+    /// wakes the taker, which parks on an empty queue 5 s at a time; it has
+    /// them within 1 s.
     #[test]
     fn a_flush_that_moves_items_wakes_the_taker() {
         // The clock is read through `clock.rs`, as everywhere in the crate.

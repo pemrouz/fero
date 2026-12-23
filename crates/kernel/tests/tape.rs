@@ -346,7 +346,7 @@ impl T {
     }
 }
 
-/// Seven inputs with effects of every kind Node has at S3a: a link up, a
+/// Seven inputs with effects of the first kinds Node had: a link up, a
 /// link closed for another project, one closed for a frame that does not
 /// read, a drain, a tick.
 fn seven() -> Vec<(u32, Vec<u8>, u32)> {
@@ -661,11 +661,11 @@ fn rp4_input_recorder_6_off_bites() {
     bites_saying("input-recorder.6", "each_input_goes_on_the_tape_as_its_golden_file", says);
 }
 
-/// A row of S3's review: the digest of steps that send a frame, hand out
-/// a batch and fill a take's buffer, against this file's own hash; the
-/// seven inputs above have none of the three. A batch
-/// sealed takes its place in its step: it goes out as its entry row, which
-/// the digest folds, and no proposal is left at the step's end.
+/// The digest of steps that send a frame, hand out a batch and fill a
+/// take's buffer, against this file's own hash; the seven inputs above have
+/// none of the three. A batch sealed takes its place in its step: it goes
+/// out as its entry row, which the digest folds, and no proposal is left at
+/// the step's end.
 #[test]
 fn the_digest_folds_frames_rows_and_filled_bytes() {
     use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Check, Guard, NO_PATH};
@@ -720,12 +720,11 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
     assert_eq!(t.tape.digest(), t.hash.0, "a take's bytes");
 }
 
-/// A row of S5c's review: the digest of a step that asks a fresh point's
-/// read indexes (server/DESIGN.md 2.13), against this file's own hash.
-/// Each goes into its copy in its step, so none is left at
-/// the step's end: the copy that leads group 0 sends its heartbeat, and
-/// group 1's follower its read index to the leader known, each a frame the
-/// digest folds.
+/// The digest of a step that asks a fresh point's read indexes
+/// (server/DESIGN.md 2.13), against this file's own hash. Each goes into
+/// its copy in its step, so none is left at the step's end: the copy that
+/// leads group 0 sends its heartbeat, and group 1's follower its read index
+/// to the leader known, each a frame the digest folds.
 #[test]
 fn the_digest_folds_a_fresh_points_read_indexes() {
     let mut t = T::new(1);

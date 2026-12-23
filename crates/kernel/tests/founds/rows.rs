@@ -824,10 +824,9 @@ fn the_check_and_the_entries_agree() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's state, and others like it: an opener on one box with the
-/// check's answer founds only a founding whose first entry and every
-/// opening are made, so the store never holds a name that never opens
-/// whole.
+/// An opener on one box with the check's answer founds only a founding
+/// whose first entry and every opening are made, so the store never holds a
+/// name that never opens whole.
 fn no_name_is_stored_that_cannot_be_founded() -> Result<(), String> {
     for (groups, n, slot) in [(2, 11, 3_000), (2, 11, 5), (1, 11, 9), (3, 12, 4_000), (2, 10, 3_000)] {
         let rows = big(n, slot);

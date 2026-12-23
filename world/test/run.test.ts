@@ -95,11 +95,10 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
 })
 
 test('crash seed 5: points are reached across crashes, and a read state of another life is no input', async () => {
-  // S5c's review: points are numbered from 1 in each life and the network carries Raft's
-  // messages across a crash, so an answer to the last life's point 1 could reach this life's.
-  // Each read index's context carries its life, and another life's is dropped. Node's own
-  // Raft drops it (the raft-door table's D24), so no count of the world's sees it, and count 10
-  // stays 0.
+  // Points are numbered from 1 in each life and the network carries Raft's messages across a crash,
+  // so an answer to the last life's point 1 could reach this life's. Each read index's context
+  // carries its life, and another life's is dropped. Node's own Raft drops it (the raft-door
+  // table's D24), so no count of the world's sees it, and count 10 stays 0.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()

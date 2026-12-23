@@ -59,25 +59,22 @@
 //!
 //! **Runs** (spec/SURFACE.md 5.14). A merge writes a run: two or more
 //! records in a row in one entry, each a field set one text step deep, on
-//! one row that is there. While nothing listens, the apply folds the run's
-//! sets into the row in one pass (`wire::edit::set_each`, `fold_run`),
-//! which reads the row once and writes it once, then gives each record in
-//! turn what its own fold gives beside the row: its slot's sequence, its
-//! number in its stream, its version, its bytes flag, its log-end facts
-//! and its lean notice, from what its set did. While something listens,
-//! each notice carries its row after its own record, so each record is
-//! folded alone. Runs are looked for only in a batch that may hold one:
-//! from tail rows, one a merge was judged into (`Tail::may_run`); from
-//! bytes, one with two records in a row on one key, seen by a pass over
-//! the keys' hashes once the first pass has hashed them. Every other
-//! batch, and every batch while something listens, walks a loop with no
-//! look for a run (its `RUNS` is false). In a loop that looks, a record
-//! pays one test, its path's step count, on a row on a place, and from
-//! bytes the next record's key hash too; the rest is away from the loop,
-//! in cold code. From bytes, a run's
+//! one row that is there. The apply folds the run's sets into the row in
+//! one pass (`wire::edit::set_each`, `fold_run`), which reads the row once
+//! and writes it once, then gives each record in turn what its own fold
+//! gives beside the row: its slot's sequence, its number in its stream, its
+//! version, its bytes flag, its log-end facts and its part of the row's
+//! notice, from what its set did. Runs are looked for only in a batch that
+//! may hold one: from tail rows, one a merge was judged into
+//! (`Tail::may_run`); from bytes, one with two records in a row on one key,
+//! seen by a pass over the keys' hashes once the first pass has hashed
+//! them. Every other batch walks a loop with no look for a run (its `RUNS`
+//! is false). In a loop that looks, a record pays one test, its path's step
+//! count, on a row on a place, and from bytes the next record's key hash
+//! too; the rest is away from the loop, in cold code. From bytes, a run's
 //! later records are read once, as the pass takes their sets, and are not
-//! looked up in the key index; from tail rows each later row's path is
-//! read once.
+//! looked up in the key index; from tail rows each later row's path is read
+//! once.
 //!
 //! **Notices.** Each record that moved a row's version folds into its
 //! row's one notice in the open window (spec/SURFACE.md 5.15): the change's

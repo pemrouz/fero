@@ -285,9 +285,9 @@ fn the_cut_holds_the_writer_time() -> Result<(), String> {
     same("the writer time", Some(s.writer_time), time)
 }
 
-/// Since G2's review: a group of `#sessions` carries what Node keeps of
-/// it from its log, the sessions it lapsed and each lease's writer time,
-/// which Node hands the cut at its open (SHAPES 9 field 8, tables 6 and 7).
+/// A group of `#sessions` carries what Node keeps of it from its log, the
+/// sessions it lapsed and each lease's writer time, which Node hands the
+/// cut at its open (SHAPES 9 field 8, tables 6 and 7).
 fn the_cut_holds_a_sessions_groups_lapses_and_lease_times() -> Result<(), String> {
     let (_, f) = both(32, 20);
     let mut cut = Cut::open(&f.g);
@@ -450,8 +450,7 @@ fn script_write(l: &mut Copy, ws: &[W], cut: &mut Cut) {
 }
 
 /// A piece whose bytes are 0 still takes a row a step, as one of 1 byte
-/// does, so a cut and a load in such pieces end. Found at G2's review:
-/// neither ever did.
+/// does, so a cut and a load in such pieces end.
 fn a_piece_of_no_bytes_still_takes_a_row() -> Result<(), String> {
     let (_, f) = both(34, 30);
     let size = Size { rows: 4, bytes: 0, places: 4, keys: u32::MAX };
@@ -474,7 +473,7 @@ fn a_piece_of_no_bytes_still_takes_a_row() -> Result<(), String> {
 
 /// A walk ends at its key bytes as well as at its places, since a key may
 /// be 16 MiB: with a cap of one byte, each walk takes one place, and the
-/// cut is the same. Since G2's review: a walk was bounded by places alone.
+/// cut is the same.
 fn a_walk_ends_at_its_key_bytes() -> Result<(), String> {
     let (_, f) = both(36, 40);
     let places = f.g.key_index().len();
@@ -501,7 +500,6 @@ fn a_walk_ends_at_its_key_bytes() -> Result<(), String> {
 /// Node hands the cut every entry before the group applies it. A piece
 /// after an entry the cut was not handed panics, and so does a keep of
 /// the entry after one it missed: the cut would be wrong with no sign.
-/// Found at G2's review: neither did.
 fn a_cut_that_missed_an_entry_panics() -> Result<(), String> {
     let (l, _) = both(35, 40);
     let mid = l.last() / 2;
@@ -656,8 +654,7 @@ fn a_loaded_copy_reads_its_rows_after_a_take() -> Result<(), String> {
 
 /// A call's kept answer crosses a load whole: a copy of a logged call is
 /// answered by a loaded copy as by the copy that applied the log,
-/// `skipped`, since a call's answer is its run's. Since G2's review: the
-/// cut could drop a kept answer's `skipped` with no row red.
+/// `skipped`, since a call's answer is its run's.
 fn a_calls_kept_answer_crosses_a_load() -> Result<(), String> {
     let mut l = Copy::leader(&OPTS);
     let at_once = l.call("c", "x", 14, 1, 0);
@@ -679,9 +676,7 @@ fn a_calls_kept_answer_crosses_a_load() -> Result<(), String> {
 
 /// A loaded copy knows which rows hold bytes, as the copy that applied
 /// their writes does: a field write below a bytes field is refused
-/// `bad-shape` by both when they lead (`shape-rule.3`). Since G2's
-/// review: the load could take every row as holding no bytes with no row
-/// red.
+/// `bad-shape` by both when they lead (`shape-rule.3`).
 fn a_loaded_leader_refuses_a_field_write_below_bytes() -> Result<(), String> {
     let mut l = Copy::leader(&OPTS);
     let w = |op, number| W { part: "b".into(), row: "x".into(), op, stream: 13, number, before: number - 1, copy: 0 };
@@ -699,11 +694,11 @@ fn a_loaded_leader_refuses_a_field_write_below_bytes() -> Result<(), String> {
     same("the loaded copy's answer and the full copy's", said[0].clone(), said[1].clone())
 }
 
-/// Found at G2's review: a remove that took a row out leaves its place
-/// with the remove's version, and a later remove of the key finds nothing
-/// and answers that version (`judged-writes.4`). A copy loaded from a cut
-/// that left the place out answered version 0, kept that, and cut other
-/// bytes than a copy that replayed the log.
+/// A remove that took a row out leaves its place with the remove's version,
+/// and a later remove of the key finds nothing and answers that version
+/// (`judged-writes.4`). A copy loaded from a cut that left the place out
+/// answered version 0, kept that, and cut other bytes than a copy that
+/// replayed the log.
 fn a_remove_of_a_removed_row_after_a_load_answers_and_cuts_as_before() -> Result<(), String> {
     let mut l = Copy::leader(&OPTS);
     let w = |op, number| W { part: "a".into(), row: "x".into(), op, stream: 11, number, before: number - 1, copy: 0 };

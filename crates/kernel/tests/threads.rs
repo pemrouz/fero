@@ -956,13 +956,13 @@ fn a_close_drops_a_fresh_point_s_halves() {
     a.done();
 }
 
-/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15, after
-/// its review, 1): group 1's thread applies a change and with it reaches a
-/// point, and is opened again over its rows. Neither half goes home before
-/// the gather that takes the change, since the main thread reads these
-/// rows as of it; with nothing waiting to be gathered a half goes at once.
-/// Handed both at once, a take that gathered the home thread alone would
-/// say "reached" or "open" while a read of group 1's rows missed them.
+/// Forms 5 and 6 behind the rows they speak of (spec/SHELL.md 2.15): group
+/// 1's thread applies a change and with it reaches a point, and is opened
+/// again over its rows. Neither half goes home before the gather that takes
+/// the change, since the main thread reads these rows as of it; with
+/// nothing waiting to be gathered a half goes at once. Handed both at once,
+/// a take that gathered the home thread alone would say "reached" or "open"
+/// while a read of group 1's rows missed them.
 #[test]
 fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     let (_, mut leads) = two();
@@ -2595,8 +2595,7 @@ fn the_hub_s_reads_put_both_groups_answers_back_as_one() {
 /// Call 6's form 5 through the hub: a name's marks on both groups, group
 /// 0's first, whole or not at all in every room. Red on a hub that takes a
 /// thread's 0 for no marks: in a room the other thread's marks fit, those
-/// come back as if they were every one (spec/SHELL.md 2.15, after its
-/// review, 6).
+/// come back as if they were every one (spec/SHELL.md 2.15).
 #[test]
 fn the_hub_s_marks_are_every_one_or_none() {
     const H: u64 = 0x2a;

@@ -237,7 +237,7 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
     return e
   }
   const getter = Object.defineProperty({}, 'version', { get: () => true, enumerable: true })
-  // Not a plain object, or a version hidden: each looks like { version: true } and is not it (AV's review).
+  // Not a plain object, or a version hidden: each looks like { version: true } and is not it.
   const inherits = Object.create({ fresh: true }, { version: { value: true, enumerable: true } })
   const hidden = Object.defineProperty({}, 'version', { value: true })
   const made = new (class Opts { version = true })()
@@ -252,7 +252,7 @@ test('C3: get()\'s other arguments, and { version: true } on the root, are bad-a
   const root = await fails(f.data.get({ version: true }))
   assert.equal(root.code, 'bad-arg')
   assert.match(root.hint, /a row's lens/)
-  // Not built yet on the root, in 2.11's words: the hint makes no rule of it (AV's review).
+  // Not built yet on the root, in 2.11's words: the hint makes no rule of it.
   assert.match(root.hint, /on the root it is not built yet\.$/)
   assert.doesNotMatch(root.hint, /has none/)
   assert.equal(s.subs.length, subs, 'no SUB')

@@ -701,7 +701,7 @@ test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes t
   red(removes([0, 0], undefined, [...G0, { time: 1030, records: [nothing(1, S3, 1, 'p4')] }]), 'F-02', /row p4 of absent told done/)
   // A read from that floor that gives a value no version of p4 holds.
   red(removes([0, 0], 5), 'M-mono', /read of orders row p4 gave 5/)
-  // C9a's review: a record with no change for a row that was there (set to 5 at sequence 1).
+  // A record with no change for a row that was there (set to 5 at sequence 1).
   const S4 = 0x0444_4444_4444n
   red(removes([1, 1], undefined, [...G0, { time: 1030, records: [change(1, S4, 1, 'p4', 5), nothing(2, S3, 1, 'p4'), nothing(3, S3, 2, 'p4')] }]), 'F-02', /row p4 of absent told done at .*, where the log holds a change of row p4 to 5/)
   // A remove told refused whose attempt has its record with no change.
@@ -758,8 +758,8 @@ test('taken: a write told done by an older copy\'s answer is red; by its latest 
   // The latest copy's done came at 3 and the history's at 3: green; its done only at 4, after the history's: red.
   const late = (w: Watch, h: History): void => { copies(10)(w, h); h.at = 4; w.handed(5, frame(writeAnswer(11))) }
   red(seed({ frames: late }), 'taken', /told done at 3/)
-  // C9c's review: an answer other than `done` waits for nothing, so it is held to its copy's tick.
-  // Write p3 to 5 again (stream S1, number 9), ask 12, refused `bad-shape` at 5, told at 5 or 6.
+  // An answer other than `done` waits for nothing, so it is held to its copy's tick. Write p3 to 5
+  // again (stream S1, number 9), ask 12, refused `bad-shape` at 5, told at 5 or 6.
   const refused = (told: number) => (w: Watch, h: History): void => {
     seedFrames(w, h)
     h.at = 4
@@ -833,7 +833,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 36; w.handed(1, frame(end(4, 142))); h.at = 37; w.sent(1, frame(sub(3, 0, [at(P3, 2)])))
   })
   notRed(seed({ frames: twice }), 'M-move', 'a record the client may have cleared')
-  // C9c's pick 6 as amended: a lost link and END backpressure leave the server as END retry does.
+  // A lost link and END backpressure leave the server as END retry does.
   const lostBack = (address: string, members: number) => after((w, h) => {
     w.members = members
     w.addresses.set(3, address)
@@ -843,11 +843,11 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   red(seed({ frames: lostBack('a', 3) }), 'M-move', /sub 3 went back to a, whose link it lost under sub 1, while 2 member\(s\) were not left/)
   notRed(seed({ frames: lostBack('b', 3) }), 'M-move', 'a lost link, then another server')
   notRed(seed({ frames: lostBack('a', 1) }), 'M-move', 'a lost link with one member')
-  // C9c's review: client 1 ends its row link and connects it again in one tick, so the app's end
-  // and the new selection's first SUB share a tick. Placed by tick, the end began a new selection
-  // at the next SUB too: green here only by the bound it lost, and here red only once placed among
-  // the SUBs. (1) A correct client told retry three times goes back to the last server once it has
-  // left all three.
+  // Client 1 ends its row link and connects it again in one tick, so the app's end and the new
+  // selection's first SUB share a tick. Placed by tick, the end began a new selection at the next
+  // SUB too: green here only by the bound it lost, and here red only once placed among the SUBs.
+  // (1) A correct client told retry three times goes back to the last server once it has left all
+  // three.
   const cycled = after((w, h) => {
     w.addresses.set(3, 'c')
     h.at = 30
@@ -873,7 +873,8 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 40; w.sent(4, frame(end(6, END_CODE)))
   })
   red(seed({ frames: cycledBack }), 'M-move', /sub 6 went back to a, whose link it lost under sub 5, while 2 member\(s\) were not left/)
-  // (`.20`, C9c's review) A subscription that carried a cursor and had nothing yet, sent away: the next SUB keeps a cursor.
+  // (`.20`) A subscription that carried a cursor and had nothing yet, sent away: the next SUB keeps
+  // a cursor.
   const carried = after((w, h) => {
     h.at = 30; w.handed(1, frame(end(1, 142)))
     h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))

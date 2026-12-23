@@ -307,8 +307,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
         "VecDeque",
         2,
         "brought in, and the index's links: beside each row it holds, the row before of its key, its key's code \
-         and its batch's number, pushed at the back as a row is indexed and let go at the front as it is applied \
-         (since SR2b's review): numbers, no change's bytes",
+         and its batch's number, pushed at the back as a row is indexed and let go at the front as it is applied: \
+         numbers, no change's bytes",
     ),
     (
         "shape.rs",

@@ -187,8 +187,8 @@ fn n_fresh_a_close_drops_its_points_with_no_item() {
 
 #[test]
 fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
-    // A row of S5c's review: a point that ended before the close, its item
-    // not yet gathered, goes with the close too (SHAPES 10.3, kind 12).
+    // A point that ended before the close, its item not yet gathered, goes
+    // with the close too (SHAPES 10.3, kind 12).
     let mut t = T::cluster();
     t.peer_leads(0);
     assert_eq!(t.fresh(), (1, vec![]), "group 1 knows no leader: the point ends at once");
@@ -199,8 +199,8 @@ fn n_fresh_a_close_drops_a_point_ended_but_not_yet_taken() {
 
 #[test]
 fn n_fresh_a_point_on_a_leader_is_reached() {
-    // A row of S5c's review: a copy that leads both groups asks its own read
-    // index, and is reached once Raft gives it.
+    // A copy that leads both groups asks its own read index, and is reached
+    // once Raft gives it.
     let mut t = T::cluster();
     t.gain(0, 1);
     t.gain(1, 1);

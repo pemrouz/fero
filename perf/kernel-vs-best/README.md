@@ -7,7 +7,7 @@ This bench times the kernel ([crates/kernel](../../crates/kernel/README.md)) aga
 | `run.sh` | one stamped run: commit, toolchain, way of building, `calls.mjs`, start time, builds on the box, then the bench |
 | `src/main.rs` | the store frame (PK8), `equals`, the counted lines, the bars, `count` |
 | `src/step.rs` | the frames of PK1 to PK6: each side's step and client, the checks, the clock check |
-| `src/equals_cases.rs` | `equals`' nine cases, a copy of the makers in `crates/wire/tests/equals_common/mod.rs` |
+| `src/equals_cases.rs` | `equals`' nine cases, a copy of the makers in `crates/wire/tests/equals_common/shared.rs` |
 | `bytes/` | the crate `place-bytes`: the kernel's place written as bytes, line for line after `place.rs` and `chunks.rs`, for PK8 only |
 | `best/` | best's Rust core. Its code does not change: a change there moves every bar |
 | `calls.mjs`, `plants.mjs` | the checks of the bench itself (last section) |

@@ -46,9 +46,7 @@ const STREAM_WAYS: [(&str, &str, &str); 12] = [
 /// Each function of `streams.rs` that names a field of `STREAM_FIELDS`
 /// and counts nothing, with why it hands out no stream's layers. Any other
 /// such function turns the scan red, so a new way to a stream's layers
-/// that counts nothing is seen, as `each` was not until the review of step
-/// B9a's cuts, and a `layer_of` planted at the check of that review's
-/// fixes was not either.
+/// that counts nothing is seen.
 const STREAM_UNCOUNTED: [(&str, &str, &str); 9] = [
     ("SpillOf", "get", "a layer's spill, reached only through a `SpillOf`, which only a counted way makes"),
     ("SpillAt", "get", "a layer's spill, reached only through a `SpillAt`, which only a counted way makes"),
@@ -233,10 +231,8 @@ fn every_way_to_a_streams_layers_counts_it() {
 #[test]
 fn the_stream_ways_scan_can_fail() {
     // A way to a stream's layers that counts nothing passes PK7's tests
-    // when no test calls it: `each` did until the review of step B9a's
-    // cuts, and a `layer_of`, planted at the check of that review's fixes
-    // and walked at the loss, passed PK7's test and the unit test that
-    // takes each listed way. The scan must see each plant; the same text
+    // when no test calls it: so did `each` once, and so would a `layer_of`
+    // walked at the loss. The scan must see each plant; the same text
     // in a comment, a string or a unit test module, it must not.
     let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/streams.rs")).unwrap();
     let planted = |from: &str, to: &str| {
@@ -249,9 +245,9 @@ fn the_stream_ways_scan_can_fail() {
                     match side {\n            Side::End => &s.end,\n            Side::Applied => &s.applied,\n        }\n    }";
     let each = "        self.hand(1);\n        let (s, spill) = (&self.list[ix(id)], SpillAt { spills: &self.spills, id, side });\n        let l = ";
     let bad = [
-        // `each` as it stood before the review of B9a's cuts.
+        // `each` with its count taken out.
         planted(each, &each.replacen("        self.hand(1);\n", "", 1)),
-        // The check's plant.
+        // A `layer_of`.
         planted(walk, &format!("    {layer_of}\n\n{walk}")),
         // A free function, a spill handed out, and a way with no count.
         planted(free, &format!("pub(crate) fn first(s: &Streams) -> Option<&Stream> {{\n    s.list.first()\n}}\n\n{free}")),

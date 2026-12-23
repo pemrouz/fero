@@ -340,14 +340,14 @@ fn three_resources(j: &Journal, r: &mut Rows, n: usize) -> (Vec<Row>, u64) {
     (rows, *marks.last().unwrap())
 }
 
-/// The review's P15, P16 and P27 (spec/SHELL.md 2.5): Node asks a restore
-/// up to the last chain number it handed out for one resource, which in
-/// real use sits below later rows of other resources. Rows of three
-/// resources across segment ends, in the life before and in this life;
-/// restores whose last sits inside a retired segment with rows after it,
-/// at this life's first chain number, inside one of this life's segments
-/// that is not its last, and at the first row of one of this life's later
-/// segments: each gives exactly the rows up to its last.
+/// SHELL.md 2.5: Node asks a restore up to the last chain number it handed
+/// out for one resource, which in real use sits below later rows of other
+/// resources. Rows of three resources across segment ends, in the life
+/// before and in this life; restores whose last sits inside a retired
+/// segment with rows after it, at this life's first chain number, inside
+/// one of this life's segments that is not its last, and at the first row
+/// of one of this life's later segments: each gives exactly the rows up to
+/// its last.
 #[test]
 fn a_restore_reads_only_to_its_last() {
     let mut m = Machine::new();

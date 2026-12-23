@@ -873,7 +873,7 @@ fn the_plants_with_calls_run_a_row_and_the_worlds_plant_and_count_both() {
 fn the_control_flag_goes_with_the_control_option_and_only_with_it() {
     // `--control` says a sweep or a cover is the control's: the sweep's
     // lines and the cover's checks differ for it. The flag and the option
-    // must agree, or nothing runs. A review took the check out of
+    // must agree, or nothing runs. A plant took the check out of
     // `lead-sweep` and every test passed: no test gave one without the
     // other. Each mode, each way round.
     for mode in ["lead-sweep", "lead-cover"] {
@@ -920,7 +920,7 @@ fn the_control_runs_the_clients_two_plants_and_no_kernel_plant() {
 #[test]
 fn a_plant_of_the_clients_or_the_worlds_that_is_not_caught_fails_the_plants_run() {
     // The run's last line counts two things: the rule ids' rows, and the
-    // client's and the world's plants. A review dropped the second from
+    // client's and the world's plants. A plant dropped the second from
     // the verdict and every test passed: no test missed one of those
     // plants. With a heal of one calm tick every seed is red without the
     // plant too, so the hunt skips its seeds and ends with nothing
@@ -1175,8 +1175,7 @@ fn the_cover_with_calls_reads_31_minima() {
 
 #[test]
 fn a_cover_fails_on_a_shard_of_another_option_and_on_an_order_break_of_an_option_under_test() {
-    // The frame's (n). A review covered the control's shards with
-    // `--option kag-c0`, and the sweep's line read `ok`.
+    // The control's shards covered with `--option kag-c0` must not read `ok`.
     let sweep = |o: &str, more: &[&str]| {
         let mut a = vec!["lead-sweep", "--option", o, "--configs", "calls", "--count", "3"];
         a.extend(more);

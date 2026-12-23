@@ -1069,7 +1069,7 @@ The twelve gates of the project's instructions run as before, on every change. S
 | Step | What | What turns green | Size *(a guess, lines with tests)* | Waits on |
 |---|---|---|---|---|
 | G0 | SHAPES's draft edits (section 3); section 4's table; the other pages' edits this page makes (7.4) | `ledger-gate`; `rule-scan` | pages | |
-| GC | The markers of `subscribe.21` and `.22` in `client/` and `server/derive/`, whose behaviour slice 1's code already holds (section 4) | the client's bite and the deriver's bite (`client/test/bite.ts`, `server/test/derive-bite.ts`), each red with either id switched off | 100 | |
+| GC | The markers of `subscribe.21` and `.22` in `client/` and `server/derive/`, whose behaviour slice 1's code already holds (section 4) | `tools/bite.mjs`, whose client and deriver tables are each red with either id switched off | 100 | |
 | GM | The mutant script and its self test; the models of 5.2, each with its reading written first | each model's reading | models | |
 | GW | The bytes of section 3 in `wire`, as G0 draws them, each with golden files by hand and its decode refusals | `wire`'s golden tests; `codec-guard` | 2,000 | G0 |
 | G1 | The world's frame: machines as a changing set; the new configurations and monitors written, each red on its plant | the monitors' plants red; every slice-1 configuration still green | 1,500 | G0; HT's step 4 |

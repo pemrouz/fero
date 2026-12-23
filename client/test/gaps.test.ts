@@ -1,6 +1,6 @@
-// What C4's second review found no test for (client DESIGN 2.3): the dials against the page's
-// values, the code table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the
-// links, the opens and a few small points. Each test goes red on the mistake it names.
+// Facts no other test holds (client DESIGN 2.3): the dials against the page's values, the code
+// table against SHAPES 11.7, the outcomes, the holes, the checks at issue, the links, the opens and
+// a few small points. Each test goes red on the mistake it names.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -334,7 +334,7 @@ test('a copy\'s bytes are the bytes made at issue: a value changed after issue d
   assert.deepEqual((s.kind('write').at(-1)!.ask.item as Any).write.change.value, { n: 1, list: [1, 2] })
 })
 
-// ---- What the second review's planted mistakes passed ----
+// ---- Planted mistakes the tests above pass ----
 
 test('a root call goes to a server whose link is up before it dials a seed', async () => {
   const { s, f } = await manual()

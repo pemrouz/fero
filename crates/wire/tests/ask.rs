@@ -226,9 +226,9 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         bad[0] = kind;
         cases.push((bad, why));
     }
-    // More flags no field is drawn for, and since slice 4's A3 a ttl on an
-    // insert or a remove (`tests/ttl.rs` holds the rest). The byte after
-    // the kind byte is the more-flags byte.
+    // More flags no field is drawn for, and a ttl on an insert or a remove
+    // (`tests/ttl.rs` holds the rest). The byte after the kind byte is the
+    // more-flags byte.
     for (kind, more, why) in [
         (0x80, 0x02, Refused::BadKind),
         (0x80, 0x04, Refused::BadKind),

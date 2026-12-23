@@ -1037,9 +1037,8 @@ fn client_up(side: &mut Side) -> Result<(TcpStream, u32), String> {
     Ok((c, link))
 }
 
-/// The review's plant D (SHELL 2.2): `Sent` counts what the socket took,
-/// so a 4 MiB frame that a slow client reads in many pieces sums to its
-/// length exactly.
+/// SHELL 2.2: `Sent` counts what the socket took, so a 4 MiB frame that a
+/// slow client reads in many pieces sums to its length exactly.
 fn sent_counts_only_what_the_socket_took() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;
@@ -1062,9 +1061,9 @@ fn sent_counts_only_what_the_socket_took() -> Result<(), String> {
     side.stop()
 }
 
-/// The review's plant E: a link whose items wait for room on its inbox is
-/// not read, so TCP holds its peer back. With the inbox full and never
-/// taken, a client writing 64 MiB of frames stalls before 32 MiB.
+/// A link whose items wait for room on its inbox is not read, so TCP holds
+/// its peer back. With the inbox full and never taken, a client writing 64
+/// MiB of frames stalls before 32 MiB.
 fn a_link_waiting_for_its_inbox_is_not_read() -> Result<(), String> {
     use std::sync::atomic::{AtomicU64, Ordering};
     let hosts = ports(1);
@@ -1110,8 +1109,8 @@ fn a_link_waiting_for_its_inbox_is_not_read() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's plant F: a member link whose frames wait for a full inbox
-/// falls silent and is closed; its down comes after every frame held.
+/// A member link whose frames wait for a full inbox falls silent and is
+/// closed; its down comes after every frame held.
 fn a_link_closed_while_frames_wait_goes_down_after_them() -> Result<(), String> {
     let (hosts, lo, other) = dialler();
     let mut side = Side::start(&hosts, lo, DIALS, 4)?;
@@ -1143,9 +1142,9 @@ fn a_link_closed_while_frames_wait_goes_down_after_them() -> Result<(), String> 
     side.stop()
 }
 
-/// The review's plant G: a read cut short by the pass's budget goes on at
-/// once, with no new readiness from the socket. With 64 KiB a pass, a
-/// client's 1 MiB of frames, sent and then nothing, all come within 2 s.
+/// A read cut short by the pass's budget goes on at once, with no new
+/// readiness from the socket. With 64 KiB a pass, a client's 1 MiB of
+/// frames, sent and then nothing, all come within 2 s.
 fn a_read_cut_by_its_budget_goes_on_at_once() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, Dials { read: 64 << 10, pass: 64 << 10, ..QUIET }, 1024)?;

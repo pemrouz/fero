@@ -256,7 +256,7 @@ test('changes: each key writer leaves the writer as it was when it refuses, and 
 })
 
 test('records: kinds 4 and 7 and change type 3 must be understood, in wire\'s order', () => {
-  // Kind 3 is an expiry since slice 4's A3, read as a remove with its reason.
+  // Kind 3 is an expiry, read as a remove with its reason.
   for (const kind of [0x10, 0x1c, 0x03, 0x07, 0x0f, 0x17]) readRefuses(bytes('03' + hex(Uint8Array.of(kind)) + '0000'), readRecord, 'MustUnderstand')
   // An outcome with change type 3: the type is read first, as wire reads it.
   readRefuses(bytes('03' + '07' + '0000'), readRecord, 'MustUnderstand')

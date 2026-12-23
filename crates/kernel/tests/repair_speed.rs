@@ -41,7 +41,7 @@
 //! the time two clock reads take, then every copy put back, untimed. A
 //! round holds at least 64 copies, so the 1-copy line reads 64 (and says
 //! so): the two clock reads stand beside 64 calls or more, never beside
-//! one, as they did before G13's review.
+//! one.
 //!
 //! The faster forms tried, each timed against the form before it in turn
 //! on this box, and kept, as each won:
@@ -62,19 +62,18 @@
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --features tally --test repair_speed -- --ignored --nocapture`.
 //!
-//! As read on the cloud box, 2026-12-22, after G13's review, two runs:
-//! `votes`, `tick`, `takes`, `appended`, `cut` and `marked` 0.6 to 2.2 ns,
-//! 0.9 to 1.5 times the floor beside them; `look` 10 to 14 ns, 0.35 to
-//! 0.48 of a `REPAIR`'s read; `asked` 4 to 6 ns, 0.14 to 0.17 of it;
-//! `repaired` 22 to 25 ns, 1.14 to 1.28 times the batch's check; `flushed`
-//! 6 to 7 ns, 9 to 12 times the floor in rounds; no room grown. The box
-//! runs at two speeds from run to run (the batch's check 19 or 28 ns), so
-//! a change is read beside the form before it, run in turn: `repaired` and
-//! `flushed` searching the marks once, not twice, read 1.15 to 1.27 times
-//! the check (one run 1.46) against 1.14 to 1.32, and `flushed` 6.0 to
-//! 7.0 ns against 6.6 at the faster speed and 9.9 to 13.2 against 9.8 to
-//! 14.5 at the slower: no gain the box can read, with one mark held, and
-//! the simpler form is kept.
+//! As read on the cloud box, two runs: `votes`, `tick`, `takes`,
+//! `appended`, `cut` and `marked` 0.6 to 2.2 ns, 0.9 to 1.5 times the floor
+//! beside them; `look` 10 to 14 ns, 0.35 to 0.48 of a `REPAIR`'s read;
+//! `asked` 4 to 6 ns, 0.14 to 0.17 of it; `repaired` 22 to 25 ns, 1.14 to
+//! 1.28 times the batch's check; `flushed` 6 to 7 ns, 9 to 12 times the
+//! floor in rounds; no room grown. The box runs at two speeds from run to
+//! run (the batch's check 19 or 28 ns), so a change is read beside the form
+//! before it, run in turn: `repaired` and `flushed` searching the marks
+//! once, not twice, read 1.15 to 1.27 times the check (one run 1.46)
+//! against 1.14 to 1.32, and `flushed` 6.0 to 7.0 ns against 6.6 at the
+//! faster speed and 9.9 to 13.2 against 9.8 to 14.5 at the slower: no gain
+//! the box can read, with one mark held, and the simpler form is kept.
 
 #![allow(clippy::print_stdout)]
 

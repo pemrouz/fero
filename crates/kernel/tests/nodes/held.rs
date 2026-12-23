@@ -469,11 +469,10 @@ fn n_held_pictures_take_turns_at_the_bound() {
 }
 
 /// The copies' bound (the client page's 2.10, "A picture across steps",
-/// pick 2 as amended at the step's review): a hold's copies count in its
-/// link's held bytes against the queue cap. A storm of writes under a
-/// picture whose link the network never takes from ends that link
-/// `backpressure`, as any slow link, and the hold and its copies go with
-/// it.
+/// pick 2): a hold's copies count in its link's held bytes against the
+/// queue cap. A storm of writes under a picture whose link the network
+/// never takes from ends that link `backpressure`, as any slow link, and
+/// the hold and its copies go with it.
 #[test]
 fn n_held_a_write_storm_on_a_stalled_link_ends_backpressure() {
     let cap = 16 << 10;
@@ -506,12 +505,12 @@ fn n_held_a_write_storm_on_a_stalled_link_ends_backpressure() {
 }
 
 /// A walk stopped at the step's bound asks for a step at once (the client
-/// page's 2.10, "A picture across steps", pick 7 as amended at the review
-/// fixes): `walk_owed` holds after each step whose walk reached the bound
-/// while a picture is still held, and the shell then steps a `Tick`. Here
-/// nothing else comes: the network takes no byte, so each step is a
-/// `Tick`, and the picture, under the queue cap, is whole once the view
-/// lets go. A picture that waits for room asks for no step.
+/// page's 2.10, "A picture across steps", pick 7): `walk_owed` holds after
+/// each step whose walk reached the bound while a picture is still held,
+/// and the shell then steps a `Tick`. Here nothing else comes: the network
+/// takes no byte, so each step is a `Tick`, and the picture, under the
+/// queue cap, is whole once the view lets go. A picture that waits for room
+/// asks for no step.
 #[test]
 fn n_held_a_walk_stopped_at_the_bound_asks_for_a_step() {
     let mut t = T::dialed(DIALS);

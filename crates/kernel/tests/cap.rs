@@ -19,11 +19,11 @@
 //!   is judged write by write and stops before the first that does not
 //!   fit, its outcome not read; while the batch before waits it is judged
 //!   past the cap;
-//! - since A2's review, a handed-in op is reckoned at its change and 8
-//!   bytes more (`writer-judging.8`), first by the hand-in's bytes and
-//!   write by write past one batch; and an op whose ask could never fit
-//!   any batch, judged while the batch before waits, is refused
-//!   `too-large` by the check of its record.
+//! - a handed-in op is reckoned at its change and 8 bytes more
+//!   (`writer-judging.8`), first by the hand-in's bytes and write by write
+//!   past one batch; and an op whose ask could never fit any batch, judged
+//!   while the batch before waits, is refused `too-large` by the check of
+//!   its record.
 
 use kernel::Input;
 use wire::code::{RETRY, TOO_LARGE};

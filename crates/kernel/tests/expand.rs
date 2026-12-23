@@ -1,11 +1,11 @@
 //! Writes the leader expands into records of their own (spec/SURFACE.md
-//! 5.9, "The tests, written before the code"), through the door:
+//! 5.9, "The tests"), through the door:
 //!
 //! - M1: a merge (`field-records.1`): on a row that is an object, one
 //!   field set a key of its operand, in its order, in one entry, all or
 //!   none; on a missing row, the whole row; on a number, `conflict`; its
 //!   size reckoned per key; its `equals` guard judged once, on the whole
-//!   row (since the `equals` step's review);
+//!   row;
 //! - R1 to R4 and R6: room writes (`room-write.1`, `.2`): `room.set`
 //!   sets each row given and removes each other row the room holds at the
 //!   log end, `room.remove()` removes them all, all or none, in one entry,
@@ -13,12 +13,11 @@
 //! - gate 10: `field-records.1` switched off in a copy of this binary
 //!   turns M1 red, `room-write.1` R1 and R2, and `room-write.2` R4; and
 //!   `writer-judging.6` R3, `writer-judging.11` R6;
-//! - and, since the step's review, a test for each planted wrong form the
-//!   others let pass: a row removed at the log end is not held, from a
-//!   place or from the overlay, and a room's row is a key of exactly two
-//!   steps (R2); a `room.set` is reckoned by its records (R4); a merge on
-//!   an array, null or a text is `conflict` (M1); and a resent merge or
-//!   room write is a repeat.
+//! - and a test for each planted wrong form the others let pass: a row
+//!   removed at the log end is not held, from a place or from the overlay,
+//!   and a room's row is a key of exactly two steps (R2); a `room.set` is
+//!   reckoned by its records (R4); a merge on an array, null or a text is
+//!   `conflict` (M1); and a resent merge or room write is a repeat.
 //!
 //! - S1 and S2 (spec/SURFACE.md 5.12, item 1): a merge's sets are
 //!   judged on the merge's one read of its row, the next read folds them
@@ -467,9 +466,8 @@ fn r6_a_dropped_room_write_leaves_none_of_its_records() {
 }
 
 /// R2: a row applied, then removed in the open batch, is not held at the
-/// log end, though it is still applied: `room.remove()` makes no record
-/// for it (fixed at the review: plant the place's applied presence read
-/// in place of its log end's).
+/// log end, though it is still applied: `room.remove()` makes no record for
+/// it (plant: the place's applied presence read in place of its log end's).
 #[test]
 fn r2_a_row_removed_in_the_open_batch_is_not_held() {
     let mut j = ready();
@@ -481,8 +479,8 @@ fn r2_a_row_removed_in_the_open_batch_is_not_held() {
 
 /// R2: a row an earlier ask set and a later one removed, both in the open
 /// batch, is in the overlay and not there at the log end: `room.remove()`
-/// makes no record for it, so it logs one outcome record (fixed at the
-/// review: plant the overlay's presence passed over).
+/// makes no record for it, so it logs one outcome record (plant: the
+/// overlay's presence passed over).
 #[test]
 fn r2_a_row_set_then_removed_in_the_open_batch_is_not_held() {
     let mut j = Bench::lead(1);
@@ -496,8 +494,8 @@ fn r2_a_row_set_then_removed_in_the_open_batch_is_not_held() {
 
 /// R2: a room's rows are the keys of exactly two steps whose first is the
 /// room's: the room's own key, one of three steps and one of another
-/// partition whose step begins with the room's stay (fixed at the review:
-/// plant the count of two steps not checked).
+/// partition whose step begins with the room's stay (plant: the count of
+/// two steps not checked).
 #[test]
 fn r2_only_a_key_of_two_steps_is_a_row_of_the_room() {
     let mut j = Bench::lead(1);
@@ -512,10 +510,9 @@ fn r2_only_a_key_of_two_steps_is_a_row_of_the_room() {
 }
 
 /// R4: a `room.set` whose rows fit what is left of the batch by their
-/// bytes, but not by the records they make, stops the step with nothing
-/// of it judged, and the open batch stays within its cap (fixed at the
-/// review: plant the sets reckoned at one record's most and the change's
-/// bytes).
+/// bytes, but not by the records they make, stops the step with nothing of
+/// it judged, and the open batch stays within its cap (plant: the sets
+/// reckoned at one record's most and the change's bytes).
 #[test]
 fn r4_a_room_set_is_reckoned_by_its_records() {
     let mut j = Bench::lead(1);
@@ -528,10 +525,9 @@ fn r4_a_room_set_is_reckoned_by_its_records() {
     assert!(j.g.open().0.len() <= 1 << 20, "the open batch within its cap");
 }
 
-/// A resend of a room write taken, and of a merge taken, before the
-/// commit is a repeat: no record more, and the answer the first's (fixed
-/// at the review: plant the stream left unnoted at a merge's or a room
-/// write's end).
+/// A resend of a room write taken, and of a merge taken, before the commit
+/// is a repeat: no record more, and the answer the first's (plant: the
+/// stream left unnoted at a merge's or a room write's end).
 #[test]
 fn a_resent_room_write_or_merge_is_a_repeat() {
     let mut j = ready();
@@ -550,9 +546,8 @@ fn a_resent_room_write_or_merge_is_a_repeat() {
     assert_eq!(sent.iter().rfind(|a| a.ask == m), Some(&done(m, 6)));
 }
 
-/// M1: a merge on a row that is an array, null or a text is `conflict`
-/// with the row's version, nothing logged (fixed at the review: plant
-/// `conflict` only on a number).
+/// M1: a merge on a row that is an array, null or a text is `conflict` with
+/// the row's version, nothing logged (plant: `conflict` only on a number).
 #[test]
 fn m1_a_merge_on_an_array_null_or_text_is_conflict() {
     let mut j = Bench::lead(1);
@@ -588,8 +583,8 @@ fn m1_a_merge_reads_its_row_at_the_log_end() {
 /// known to: a field write below those bytes by a name, in the open batch
 /// after it, is refused `bad-shape` (`shape-rule.3`), its value read
 /// through the tail. Each set's value is the ask's own bytes, given apart
-/// from its key, so whether it holds bytes is read from it (fixed at the
-/// review, with the one copy of CP2: plant the flag false).
+/// from its key, so whether it holds bytes is read from it (plant:
+/// the flag false).
 #[test]
 fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
     let blob = obj(&[("b", Value::Bytes(vec![1, 2, 3]))]);
@@ -817,10 +812,9 @@ fn last(j: &Bench) -> Option<(Vec<String>, Option<Vec<u8>>)> {
 /// S2: the record right after a run, in the same fold, is folded too: a
 /// whole-row set the walk meets after the merge's run, with no read
 /// between (the write before the merge keeps a fold, so the next read
-/// folds the run and the set from it). Fixed at the speed items' review:
-/// planted, the walk skipping the record after a run
-/// (`i = i.saturating_sub(m)` in `Walk::fold`) turns it red, where the
-/// suite was green on it.
+/// folds the run and the set from it). The only test that turns red when the
+/// walk skips the record after a run (`i = i.saturating_sub(m)` in
+/// `Walk::fold`).
 #[test]
 fn s2_a_whole_row_set_right_after_a_run_is_folded() {
     let mut j = Bench::lead(1);
@@ -876,11 +870,10 @@ fn s2_past_a_cut_a_field_remove_right_after_a_run_is_folded() {
 
 /// S2: a set at a number step is never a run's name, though its step is
 /// one step deep: the walk folds it by `set_at`, as field `0`, and the
-/// sets after it as a run. Past a cut, so one walk folds the three. Fixed
-/// at the speed items' review: planted, the walk reading the step's
-/// number as a text's length (the step's tag not checked), so field `0`
-/// is written as a field named by the empty text, turns it red, where the
-/// suite was green on it.
+/// sets after it as a run. Past a cut, so one walk folds the three. The
+/// only test that turns red when the walk reads the step's number as a
+/// text's length (the step's tag not checked), so field `0` is written as
+/// a field named by the empty text.
 #[test]
 fn s2_a_number_step_is_never_a_run_s_name() {
     let mut j = Bench::lead(1);

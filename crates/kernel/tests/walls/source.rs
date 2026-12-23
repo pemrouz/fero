@@ -613,7 +613,7 @@ fn the_kernel_scan_can_fail() {
 /// word (`raft-config.15`, `raft-snapshot.4`) passes in any kernel file;
 /// the port itself stays named only in Node's Raft drive, in every form a
 /// file could name it, and the ways a string becomes code or a file stay
-/// banned by their own words (G4's review, point 5).
+/// banned by their own words.
 #[test]
 fn a_marker_may_name_the_ports_word_and_the_port_stays_walled() {
     for fine in [

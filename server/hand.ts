@@ -7,7 +7,7 @@
 //   3  outcome      u8: 0 the handler goes on, 1 it ended, 2 the app code refused; bit 7, taken whole
 //   4  code         u8, only after outcome 2
 //   5  value        the return value after outcome 1, the reason after outcome 2
-//   7  checks       a varint count, only with bit 7: 0 until slice 4's A9 draws the kinds
+//   7  checks       a varint count, only with bit 7: 0 until methods that act alone draw the kinds
 //   6  changes      a varint count, then each change: its number in the run, then its write
 //
 // **Taken whole** (spec/SURFACE.md 5.8 picks 7 and 11): a handler's batch goes down as a hand-in

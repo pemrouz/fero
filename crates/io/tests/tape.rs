@@ -302,9 +302,9 @@ fn dir_of(o: &Opened) -> &Path {
     o.life.folder().parent().unwrap()
 }
 
-/// The trace's reader checks the files follow one another (the review's
-/// plant P13): a hole between two tape files, where a file is gone, is
-/// refused, by the event number the missing file should have begun at.
+/// The trace's reader checks the files follow one another: a hole between
+/// two tape files, where a file is gone, is refused, by the event number
+/// the missing file should have begun at.
 #[test]
 fn a_hole_between_two_tape_files_is_refused() {
     let (_m, o, _all) = rolled(Dials { hand: 1, roll: 1_000, window: 1 << 20, ..Dials::SHELL });
@@ -404,10 +404,9 @@ fn hands_by_age_make_no_new_buffer() {
     w.stop();
 }
 
-/// A file rolls when it holds the roll size exactly (the review's plant
-/// P1, `>` for `>=`): a buffer that fills the file to the byte, then one
-/// more, which must begin a second file; a buffer one byte short of the
-/// roll size does not.
+/// A file rolls when it holds the roll size exactly (plant: `>` for `>=`):
+/// a buffer that fills the file to the byte, then one more, which must
+/// begin a second file; a buffer one byte short of the roll size does not.
 #[test]
 fn a_file_at_exactly_the_roll_size_rolls() {
     let head = u64::from(wire::file::HEADER);
@@ -428,8 +427,8 @@ fn a_file_at_exactly_the_roll_size_rolls() {
     );
 }
 
-/// A buffer is handed when it holds the dial's bytes exactly (the review's
-/// plant P22), and one byte under stays.
+/// A buffer is handed when it holds the dial's bytes exactly, and one byte
+/// under stays.
 #[test]
 fn a_buffer_is_handed_at_the_dial_exactly() {
     let hand = 10 * tick();
