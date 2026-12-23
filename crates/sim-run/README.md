@@ -6,7 +6,11 @@ The native runner of the simulator: seeds in, a line a seed out. It is a command
 
 | File | What it holds |
 |---|---|
-| `src/main.rs` | every mode. Its head says what each `lead*` and `kernel*` mode checks, its flags, and what its lines mean |
+| `src/main.rs` | the list of modes with their arguments, and the flags several of them take |
+| `src/args.rs` | how those flags are read, which path a run is on, and how a panic is reported |
+| `src/sweep.rs`, `cover.rs` | `lead` and `lead-sweep`; `lead-cover`, which reads a sweep's files back |
+| `src/plants.rs`, `kernel_plants.rs` | `lead-plants` on the model's path; on the kernel's, with `kernel-plant` |
+| `src/scripts.rs`, `checks.rs`, `full.rs` | the scripts; `lead-path`, `lead-dial` and `kernel-events`; `full` |
 | `tests/kernel.rs` | the modes run as processes |
 
 ## Modes
@@ -60,7 +64,7 @@ The whole record, shards and all, is [models/leader-path/run.sh](../../models/le
 
 `cargo test --release -p sim-run`
 
-- Unit tests in `src/main.rs`: how shard files are read and summed, and what makes a cover fail; what counts as a catch, a miss and "not reached"; which plants, paths and options each mode refuses.
+- Unit tests at the end of each file: how shard files are read and summed, and what makes a cover fail; what counts as a catch, a miss and "not reached"; which plants, paths and options each mode refuses.
 - `tests/kernel.rs`: each mode in a process of its own, since the rule switch is one for a whole process. It pins the event tables each kernel rule turns red, so a new marker with no list there is red, and that a plant's part counts as caught only when its own process reached the marker.
 
 ## Walls

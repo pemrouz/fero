@@ -34,7 +34,6 @@
     "crates/kernel/tests/rules.rs": 2650,
     "crates/kernel/tests/threads.rs": 3050,
     "crates/raft/src/raft.rs": 2650,
-    "crates/sim-run/src/main.rs": 3300,
     "crates/sim-run/tests/kernel.rs": 1900,
     "crates/sim/src/exec.rs": 1550,
     "crates/sim/src/full.rs": 3650,
