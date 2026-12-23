@@ -29,22 +29,18 @@
 //! - with the `switch` feature, the rule switched off takes the ask.
 
 use kernel::judge::LEFT_OUT;
-use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+use kernel::{Answer, Input, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::bites_saying;
-use wire::ask::{put_ask_write, Guard};
-use wire::change::{put_steps, Step, Type, STEP_MAX};
+use wire::change::{Step, STEP_MAX};
 use wire::code::{GAP, RETRY, UNKNOWN};
-use wire::hand::{put_hand_in, put_number, Head, Outcome};
+use wire::hand::Outcome;
 use wire::slot::slot_of;
-use wire::value::{put_value, Value};
-use wire::{Keys, Reader};
+use wire::value::Value;
 
 mod common;
-use common::group;
-
-const OPTS: GroupOpts =
-    GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
+use common::ask::{ask, enc, Ask, What};
+use common::bench::{hand_in, head, Bench, Said};
 
 /// The partition most asks here are on.
 const P: Step<'static> = Step::Text("p");
@@ -82,170 +78,59 @@ fn far() -> Step<'static> {
         .expect("a partition of the other slot")
 }
 
-/// One ask from outside: a whole-row set of 7, or a call, on the row
-/// `[part, row]`, with its stream, its number, the number before and its
-/// copy. Its reply token names the stream and the number in its ask
-/// number and the copy in its link, so two asks are told apart.
-#[derive(Clone, Copy, Debug)]
-struct A {
-    call: bool,
-    stream: u64,
-    number: u64,
-    before: u64,
-    copy: u64,
-    part: Step<'static>,
-    row: &'static str,
-    count: u64,
+/// Ask `number` of writer `stream`, right after `number - 1`, on the row
+/// `[part, row]`. Its reply token names the stream too, so two asks are
+/// told apart.
+fn asked(stream: u64, number: u64, part: Step<'static>, row: &str, what: What) -> Ask {
+    let a = ask(row, &[], what).part(part).stream(stream).numbered(number);
+    Ask { token: Some((3, stream * 100 + number)), ..a }
 }
 
-/// Writer `stream`'s write numbered `number`, right after `number - 1`,
-/// to the row `x` of `part`.
-fn write(stream: u64, number: u64, part: Step<'static>) -> A {
-    A { call: false, stream, number, before: number - 1, copy: 0, part, row: "x", count: 1 }
+/// Writer `stream`'s write numbered `number`, a set of the row `x` of
+/// `part`.
+fn write(stream: u64, number: u64, part: Step<'static>) -> Ask {
+    asked(stream, number, part, "x", What::Set(Value::Int(7)))
 }
 
-/// Writer `stream`'s call numbered `number`, right after `number - 1`, on
-/// the row `c` of `part`.
-fn call(stream: u64, number: u64, part: Step<'static>) -> A {
-    A { call: true, row: "c", ..write(stream, number, part) }
+/// Writer `stream`'s call numbered `number`, on the row `c` of `part`.
+fn call(stream: u64, number: u64, part: Step<'static>) -> Ask {
+    asked(stream, number, part, "c", What::Call)
 }
 
-impl A {
-    fn copy(self, copy: u64) -> A {
-        A { copy, ..self }
-    }
-    fn before(self, before: u64) -> A {
-        A { before, ..self }
-    }
-    fn reply(&self) -> Reply {
-        let link = 10 + u32::try_from(self.copy).unwrap();
-        Reply { link, tag: 4, ask: self.stream * 100 + self.number, session: 9 }
-    }
-    /// The call's name, as a hand-in gives it: its token's link and ask
-    /// number.
-    fn name(&self) -> (u32, u64) {
-        (self.reply().link, self.reply().ask)
+/// The answer of the call `a` by `code`: 0 with the value its handler
+/// ended with ([`Bench::hand`]).
+fn ended(a: &Ask, code: u8) -> Said {
+    if code == 0 {
+        a.refused(0).with(&Value::Int(1))
+    } else {
+        a.refused(code)
     }
 }
 
-/// An answer, as a test reads it: the link and the ask number of its
-/// reply token, its copy, its code and its version's sequence.
-type Said = (u32, u64, u64, u8, Option<u64>);
-
-fn said(a: &Answer) -> Said {
-    (a.reply.link, a.reply.ask, a.copy, a.code, a.version.map(|v| v.seq()))
+/// A new copy that leads in `term`, with nothing to fold. No ask here
+/// reads a batch held, so none is given at the door.
+fn lead(term: u64) -> Bench {
+    let mut t = Bench { door: false, ..Bench::follower() };
+    t.gain(term);
+    t
 }
 
-/// The answer `code` to `a`, with no version.
-fn refused(a: A, code: u8) -> Said {
-    (a.reply().link, a.reply().ask, a.copy, code, None)
-}
-
-/// Done at the version of sequence `seq`, to `a`.
-fn done(a: A, seq: u64) -> Said {
-    (a.reply().link, a.reply().ask, a.copy, 0, Some(seq))
-}
-
-/// The answer of `a`, a call, by `code`: to the copy taken.
-fn ended(a: A, code: u8) -> Said {
-    refused(a, code)
-}
-
-fn bytes(value: &Value) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_value(&mut out, value);
-    out
-}
-
-/// A hand-in of the call `call`: `sets` whole-row sets on rows of `part`,
-/// numbered in the run from `first`, and whether the handler ends.
-fn hand_bytes(call: A, first: u64, part: Step<'static>, sets: &[&str], ends: bool) -> Vec<u8> {
-    let (link, ask) = call.name();
-    let head = Head { resource: OPTS.resource, group: OPTS.group, link, ask };
-    let value = bytes(&Value::Int(1));
-    let outcome = if ends { Outcome::Ended(&value) } else { Outcome::Goes };
-    let mut out = Vec::new();
-    put_hand_in(&mut out, &head, outcome, u64::try_from(sets.len()).unwrap());
-    for (row, number) in sets.iter().zip(first..) {
-        put_number(&mut out, number);
-        put_ask_write(&mut out, Type::Update, &[part, Step::Text(row)], &[], None, Some(&value), Guard::None);
-    }
-    out
-}
-
-/// One group on one copy, and every entry it appended.
-struct T {
-    g: Group,
-    c: Chunks,
-    fx: Effects,
-    term: Option<u64>,
-    log: Vec<(u64, u64, Vec<u8>)>,
-}
-
-impl T {
-    /// A new copy that leads in `term`, with nothing to fold.
-    fn new(term: u64) -> T {
-        let mut t = T { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new() };
-        t.gain(term, &[]);
-        t
-    }
-
-    fn step(&mut self, i: Input<'_>) {
-        self.g.step(&mut self.c, i, &mut self.fx);
-    }
-
-    /// Gives one ask through the door, a write by `Asks` and a call by
-    /// `Call`: the answers that go at once.
-    fn ask(&mut self, a: A) -> Vec<Said> {
-        if a.call {
-            let mut rows = Vec::new();
-            put_steps(&mut rows, &[a.part, Step::Text(a.row)]);
-            let rows = Reader::new(&rows).steps().expect("a test's row key reads strictly");
-            let ask = CallAsk {
-                reply: a.reply(),
-                stream: a.stream,
-                number: a.number,
-                floor: 0,
-                copy: a.copy,
-                before: a.before,
-                rows,
-            };
-            self.step(Input::Call(ask));
-            return self.now();
-        }
-        let value = bytes(&Value::Int(7));
-        let mut item = Vec::new();
-        put_ask_write(&mut item, Type::Update, &[a.part, Step::Text(a.row)], &[], None, Some(&value), Guard::None);
-        let mut keys = Keys::new();
-        let write = Reader::new(&item).ask_write(&mut keys).expect("a test's write reads strictly");
-        let parts = wire::ask::AskParts {
-            stream: a.stream,
-            number: a.number,
-            floor: 0,
-            copy: a.copy,
-            before: a.before,
-            count: a.count,
-            item: wire::ask::Item::Write(write),
-        };
-        self.step(Input::Asks(&[kernel::Ask { reply: a.reply(), parts }]));
-        self.now()
-    }
-
+impl Bench {
     /// The ask, which must be taken: a write waits for its record, and a
     /// call's take answers nothing.
-    fn taken(&mut self, a: A) {
-        let before = self.g.open().1;
-        assert_eq!(self.ask(a), [], "{a:?} is taken, and answers nothing yet");
-        assert_eq!(self.g.open().1, before + 1, "{a:?} leaves one record");
+    fn taken(&mut self, a: &Ask) {
+        let before = self.count();
+        assert_eq!(self.judge(a), [], "{a:?} is taken, and answers nothing yet");
+        assert_eq!(self.count(), before + 1, "{a:?} leaves one record");
     }
 
     /// The ask, which must be refused `retry`, at once, leaving the door's
     /// whole state as it was, and with the tally the running calls' room.
-    fn behind(&mut self, a: A) {
+    fn behind(&mut self, a: &Ask) {
         let stood = self.stand();
         #[cfg(feature = "tally")]
         let room = self.g.room().calls;
-        assert_eq!(self.ask(a), [refused(a, RETRY)], "{a:?} is behind a live call");
+        assert_eq!(self.judge(a), [a.refused(RETRY)], "{a:?} is behind a live call");
         assert_eq!(self.stand(), stood, "{a:?}, refused, changes nothing");
         #[cfg(feature = "tally")]
         assert_eq!(self.g.room().calls, room, "{a:?}, refused, takes no room of the running calls");
@@ -256,11 +141,11 @@ impl T {
     /// The log-end mark of the ask's stream in its partition's slot, 0 when
     /// the stream has none.
     #[cfg(feature = "tally")]
-    fn mark_of(&self, a: A) -> u64 {
+    fn mark_of(&self, a: &Ask) -> u64 {
         let mut mark = 0;
         self.g.log_end(&self.c, &mut |e| {
             if let kernel::EndItem::Mark { slot: at, stream, mark: m } = e {
-                if at == u32::from(slot(a.part)) && stream == a.stream {
+                if at == u32::from(slot(a.key[0].step())) && stream == a.stream {
                     mark = m;
                 }
             }
@@ -269,82 +154,26 @@ impl T {
     }
 
     /// A hand-in of `call`, with whole-row sets on `sets` of `part`
-    /// numbered from `first`: the answers at once.
-    fn hand(&mut self, call: A, first: u64, part: Step<'static>, sets: &[&str], ends: bool) -> Vec<Said> {
-        let bytes = hand_bytes(call, first, part, sets, ends);
-        self.step(Input::HandIn(&bytes));
+    /// numbered in the run from `first`, and whether the handler ends: the
+    /// answers at once.
+    fn hand(&mut self, call: &Ask, first: u64, part: Step<'static>, sets: &[&str], ends: bool) -> Vec<Said> {
+        let value = enc(&Value::Int(1));
+        let outcome = if ends { Outcome::Ended(&value) } else { Outcome::Goes };
+        let set = |(row, number): (&&str, u64)| ask(row, &[], What::Set(Value::Int(1))).part(part).numbered(number);
+        let changes: Vec<Ask> = sets.iter().zip(first..).map(set).collect();
+        self.step(Input::HandIn(&hand_in(&head(call.name()), outcome, false, &changes)));
         self.now()
     }
 
     /// The handler of `call` ends, with no change.
-    fn end(&mut self, call: A) -> Vec<Said> {
+    fn ends(&mut self, call: &Ask) -> Vec<Said> {
         self.hand(call, 1, P, &[], true)
-    }
-
-    fn now(&self) -> Vec<Said> {
-        self.fx.answers.iter().map(said).collect()
-    }
-
-    /// The open batch sealed and appended as the next entry: its index.
-    fn seal_append(&mut self) -> u64 {
-        self.step(Input::Seal { clock: 50 });
-        let data = core::mem::take(&mut self.fx.batch);
-        assert!(!data.is_empty(), "a test seals a batch that holds records");
-        let index = self.log.last().map_or(1, |e| e.0 + 1);
-        let term = self.term.expect("a copy that appends leads");
-        self.step(Input::Appended { index, term });
-        self.log.push((index, term, data));
-        index
-    }
-
-    fn commit(&mut self, index: u64) -> Vec<Said> {
-        self.step(Input::Committed { index });
-        self.now()
-    }
-
-    /// The open batch sealed, appended, committed and applied: the answers
-    /// its commit sent.
-    fn through(&mut self) -> Vec<Said> {
-        let index = self.seal_append();
-        let sent = self.commit(index);
-        let (i, term, data) = self.log.last().unwrap().clone();
-        self.step(Input::Apply(Entry { index: i, term, data: &data }));
-        sent
-    }
-
-    /// The entries past what the copy applied, as a gain or a drop takes
-    /// them.
-    fn tail(&self) -> Vec<(u64, u64, Vec<u8>)> {
-        let applied = self.g.applied();
-        self.log.iter().filter(|e| e.0 > applied).cloned().collect()
-    }
-
-    fn gain(&mut self, term: u64, tail: &[(u64, u64, Vec<u8>)]) {
-        let tail: Vec<Entry<'_>> = tail.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
-        self.g.step(&mut self.c, Input::Gained { term, tail: &tail }, &mut self.fx);
-        self.term = Some(term);
-    }
-
-    fn lose(&mut self) -> Vec<Said> {
-        self.step(Input::Lost);
-        self.term = None;
-        self.now()
     }
 
     /// The open batch sealed, and Raft drops it: the answers.
     fn seal_drop(&mut self) -> Vec<Said> {
-        self.step(Input::Seal { clock: 50 });
-        assert!(!self.fx.batch.is_empty(), "a test drops a batch that holds records");
-        let tail = self.tail();
-        let tail: Vec<Entry<'_>> = tail.iter().map(|e| Entry { index: e.0, term: e.1, data: &e.2 }).collect();
-        self.g.step(&mut self.c, Input::Dropped { target: Some(2), tail: &tail }, &mut self.fx);
-        self.now()
-    }
-
-    /// A take: the calls it hands up, each by its name.
-    fn take(&mut self) -> Vec<(u32, u64)> {
-        self.step(Input::Take);
-        self.fx.calls.iter().map(|c| (c.reply.link, c.reply.ask)).collect()
+        assert!(!self.seal().is_empty(), "a test drops a batch that holds records");
+        self.drop_batch(Some(2))
     }
 
     /// Everything the door shows of the group's state: the whole log end,
@@ -362,44 +191,44 @@ impl T {
         out.push(format!("applied {}", self.g.applied()));
         out
     }
-
-    /// What the last step judged, when the tally is built: the verdict,
-    /// the sequence it was stamped with, and the mark.
-    #[cfg(feature = "tally")]
-    fn judged(&self) -> Vec<(kernel::Verdict, Option<u64>, u64)> {
-        self.fx.judged.iter().map(|j| (j.verdict, j.stamped.map(|v| v.seq()), j.mark)).collect()
-    }
 }
 
 #[test]
 fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     // Writer 1 writes to p, then calls on p: the call is taken and runs.
-    t.taken(write(1, 1, P));
+    t.taken(&write(1, 1, P));
     let running = call(1, 2, P);
-    t.taken(running);
+    t.taken(&running);
     let stood = t.stand();
     // Its next write to p: `retry`, at once, with nothing but the code.
     let w = write(1, 3, P);
-    assert_eq!(t.ask(w), [refused(w, RETRY)], "stream-numbers.16: a write behind a live call is refused retry");
+    assert_eq!(t.judge(&w), [w.refused(RETRY)], "stream-numbers.16: a write behind a live call is refused retry");
     let a = t.fx.answers[0];
-    let want =
-        Answer { reply: w.reply(), copy: 0, code: RETRY, version: None, current: None, skipped: false, server: None };
+    let want = Answer {
+        reply: Reply { link: 3, tag: 4, ask: 103, session: 1 },
+        copy: 0,
+        code: RETRY,
+        version: None,
+        current: None,
+        skipped: false,
+        server: None,
+    };
     assert_eq!(format!("{a:?}"), format!("{want:?}"), "the whole answer: the ask's token and copy, and the code alone");
     #[cfg(feature = "tally")]
     assert_eq!(t.judged(), [(kernel::Verdict::Retry, None, 2)], "judged retry, no stamp, the mark as it stands");
     assert_eq!(t.stand(), stood, "the refused write changes nothing");
     // Its next call on p: the same, and no run is made.
     let c = call(1, 3, P);
-    assert_eq!(t.ask(c), [refused(c, RETRY)], "a call behind a live call is refused retry");
+    assert_eq!(t.judge(&c), [c.refused(RETRY)], "a call behind a live call is refused retry");
     #[cfg(feature = "tally")]
     assert_eq!(t.judged(), [(kernel::Verdict::Retry, None, 2)]);
     assert_eq!(t.stand(), stood, "the refused call changes nothing");
     assert_eq!(t.take(), [running.name()], "the take hands up the call that runs, and not the one refused");
     // Nothing of either waits: the commit answers the first write alone,
     // and a loss the one call that runs.
-    assert_eq!(t.through(), [done(write(1, 1, P), 1)]);
-    assert_eq!(t.lose(), [ended(running, UNKNOWN)], "one call runs: the refused call made no run");
+    assert_eq!(t.through(), [write(1, 1, P).done(1)]);
+    assert_eq!(t.lose(), [ended(&running, UNKNOWN)], "one call runs: the refused call made no run");
 }
 
 /// Gate 10 (DESIGN 5.4): the test above goes red where the write must be
@@ -413,75 +242,75 @@ fn stream_numbers_16_switched_off_bites() {
 
 #[test]
 fn a_copy_of_a_refused_ask_is_judged_afresh() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let running = call(1, 1, P);
-    t.taken(running);
+    t.taken(&running);
     assert_eq!(t.through(), [], "the take record commits, and answers nothing");
     assert_eq!(t.take(), [running.name()]);
     let (w, c) = (write(1, 2, P), call(1, 2, P));
     // Each copy is refused again, to its own token and copy number, and
     // nothing is kept for the number.
     for copy in [0, 1, 7] {
-        t.behind(w.copy(copy));
-        t.behind(c.copy(copy));
+        t.behind(&w.copy(copy));
+        t.behind(&c.copy(copy));
     }
     // The handler ends, its take record long committed: the call is
     // answered and leaves. The next copy is judged by the steps below.
-    assert_eq!(t.end(running), [ended(running, 0)]);
-    t.taken(w.copy(8));
+    assert_eq!(t.ends(&running), [ended(&running, 0)]);
+    t.taken(&w.copy(8));
     // The number is now at the mark: a copy of the call that shared it is
     // a repeat of the write, which waits for the write's record.
-    assert_eq!(t.ask(c.copy(8)), [], "a repeat: its answer waits");
+    assert_eq!(t.judge(&c.copy(8)), [], "a repeat: its answer waits");
     #[cfg(feature = "tally")]
     assert_eq!(t.judged(), [(kernel::Verdict::Repeat, None, 2)]);
 }
 
 #[test]
 fn a_run_is_live_until_its_handler_ends_and_not_until_its_answer_leaves() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let running = call(1, 1, P);
-    t.taken(running);
+    t.taken(&running);
     let w = write(1, 2, P);
-    t.behind(w);
+    t.behind(&w);
     // The take record commits, the call goes up, its handler hands in a
     // write and goes on: live through each.
     assert_eq!(t.through(), []);
-    t.behind(w.copy(1));
+    t.behind(&w.copy(1));
     assert_eq!(t.take(), [running.name()]);
-    t.behind(w.copy(2));
-    assert_eq!(t.hand(running, 1, P, &["h"], false), [], "the handed-in write waits for its record");
-    t.behind(w.copy(3));
+    t.behind(&w.copy(2));
+    assert_eq!(t.hand(&running, 1, P, &["h"], false), [], "the handed-in write waits for its record");
+    t.behind(&w.copy(3));
     // The handler ends with one more write, so the call's answer waits
     // for that record: the run is not live from here.
-    assert_eq!(t.hand(running, 2, P, &["i"], true), [], "the end waits for the run's records");
-    t.taken(w.copy(4));
+    assert_eq!(t.hand(&running, 2, P, &["i"], true), [], "the end waits for the run's records");
+    t.taken(&w.copy(4));
     // The commit sends the handed-in writes' answers, the write's, then
     // the call's.
     let sent = t.through();
     assert_eq!(sent.len(), 4);
-    assert_eq!(sent[2..], [done(w.copy(4), 4), ended(running, 0)]);
+    assert_eq!(sent[2..], [w.copy(4).done(4), ended(&running, 0)]);
 }
 
 #[test]
 fn another_writer_and_another_partition_are_not_behind() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let (twin, far) = (twin(), far());
     assert!(slot(twin) == slot(P) && slot(far) != slot(P) && twin != P);
-    t.taken(call(1, 1, P));
+    t.taken(&call(1, 1, P));
     // Another writer to the partition.
-    t.taken(write(2, 1, P));
-    t.taken(call(3, 1, P));
+    t.taken(&write(2, 1, P));
+    t.taken(&call(3, 1, P));
     // The writer to another partition of the slot, which shares the
     // stream's numbers, and to a partition of the other slot.
-    t.taken(write(1, 2, twin));
-    t.taken(write(1, 1, far));
-    t.taken(call(1, 2, far));
+    t.taken(&write(1, 2, twin));
+    t.taken(&write(1, 1, far));
+    t.taken(&call(1, 2, far));
     // Still behind on its own partition; and now on the other slot's too.
-    t.behind(write(1, 3, P));
-    t.behind(call(1, 3, P));
-    t.behind(write(1, 3, far));
+    t.behind(&write(1, 3, P));
+    t.behind(&call(1, 3, P));
+    t.behind(&write(1, 3, far));
     // A row of the partition is the partition: another row is behind.
-    t.behind(A { row: "another-row", ..write(1, 3, P) });
+    t.behind(&asked(1, 3, P, "another-row", What::Set(Value::Int(7))));
 }
 
 #[test]
@@ -490,32 +319,32 @@ fn a_partition_is_named_by_its_steps_tag_and_all_of_its_payload() {
     // a slot and the stream's numbers there: they are two partitions.
     let (text, number) = (Step::Text("\u{5}"), Step::Number(5));
     assert_eq!(payload(text), payload(number));
-    let mut t = T::new(2);
-    t.taken(call(1, 1, text));
-    t.taken(write(1, 2, number));
-    t.behind(write(1, 3, text));
-    t.taken(call(1, 3, number));
-    t.behind(write(1, 4, number));
+    let mut t = lead(2);
+    t.taken(&call(1, 1, text));
+    t.taken(&write(1, 2, number));
+    t.behind(&write(1, 3, text));
+    t.taken(&call(1, 3, number));
+    t.behind(&write(1, 4, number));
     // The same for the smallest and the largest number of one byte, the
     // only numbers whose bytes are a text's.
     for (stream, n) in (2..).zip([0u8, 127]) {
         let as_text: &'static str = Box::leak(char::from(n).to_string().into_boxed_str());
         let (text, number) = (Step::Text(as_text), Step::Number(u64::from(n)));
         assert_eq!(payload(text), payload(number));
-        let mut t = T::new(2);
-        t.taken(call(stream, 1, number));
-        t.taken(write(stream, 2, text));
-        t.behind(write(stream, 3, number));
+        let mut t = lead(2);
+        t.taken(&call(stream, 1, number));
+        t.taken(&write(stream, 2, text));
+        t.behind(&write(stream, 3, number));
     }
     // The largest number a step holds, of eight bytes, and one that
     // differs from it in the last byte alone.
     let (big, near) = (Step::Number(STEP_MAX), Step::Number(STEP_MAX ^ (1 << 52)));
     assert_eq!(payload(big)[..7], payload(near)[..7]);
-    let mut t = T::new(2);
-    t.taken(call(1, 1, big));
+    let mut t = lead(2);
+    t.taken(&call(1, 1, big));
     let same_slot = slot(big) == slot(near);
-    t.taken(write(1, if same_slot { 2 } else { 1 }, near));
-    t.behind(write(1, if same_slot { 3 } else { 2 }, big));
+    t.taken(&write(1, if same_slot { 2 } else { 1 }, near));
+    t.behind(&write(1, if same_slot { 3 } else { 2 }, big));
     // A name that starts another, in each order; the empty name; and a
     // long name that differs in its last byte. Each writer has a stream
     // of its own here, since the names fall in either slot.
@@ -524,32 +353,32 @@ fn a_partition_is_named_by_its_steps_tag_and_all_of_its_payload() {
     let long_b: &'static str = Box::leak(format!("{long}b").into_boxed_str());
     let pairs = [("ab", "abc"), ("abc", "ab"), ("", "a"), ("a", ""), (long_a, long_b)];
     for (stream, (live, other)) in (1..).zip(pairs) {
-        let mut t = T::new(2);
-        t.taken(call(stream, 1, Step::Text(live)));
+        let mut t = lead(2);
+        t.taken(&call(stream, 1, Step::Text(live)));
         // The other name: taken, unless it falls in the other slot, where
         // the stream starts at 1 again.
         let same_slot = slot(Step::Text(live)) == slot(Step::Text(other));
-        t.taken(write(stream, if same_slot { 2 } else { 1 }, Step::Text(other)));
+        t.taken(&write(stream, if same_slot { 2 } else { 1 }, Step::Text(other)));
         let next = if same_slot { 3 } else { 2 };
-        t.behind(write(stream, next, Step::Text(live)));
+        t.behind(&write(stream, next, Step::Text(live)));
     }
 }
 
 /// Three calls of writer 1 ran on `parts`, numbered 1 to 3, and the one
 /// on `parts[gone]` left: the writer's next ask is behind on each of the
 /// other two, and then taken on the one whose run left.
-fn stays_and_gone(t: &mut T, parts: &[Step<'static>; 3], gone: usize) {
+fn stays_and_gone(t: &mut Bench, parts: &[Step<'static>; 3], gone: usize) {
     for (k, part) in parts.iter().enumerate() {
         if k != gone {
-            t.behind(write(1, 4, *part));
-            t.behind(call(1, 4, *part));
+            t.behind(&write(1, 4, *part));
+            t.behind(&call(1, 4, *part));
         }
     }
-    t.taken(write(1, 4, parts[gone]));
+    t.taken(&write(1, 4, parts[gone]));
     // The stream's mark moved; the two that stay still hold theirs.
     for (k, part) in parts.iter().enumerate() {
         if k != gone {
-            t.behind(write(1, 5, *part));
+            t.behind(&write(1, 5, *part));
         }
     }
 }
@@ -569,121 +398,120 @@ fn each_run_holds_its_own_partition_when_another_leaves() {
     assert!(parts[0] != parts[1] && parts[1] != parts[2]);
     for leaves in 0..3 {
         // By its end, its take record committed: answered at once.
-        let mut t = T::new(2);
+        let mut t = lead(2);
         let calls = [call(1, 1, parts[0]), call(1, 2, parts[1]), call(1, 3, parts[2])];
-        for c in calls {
+        for c in &calls {
             t.taken(c);
         }
         assert_eq!(t.through(), []);
-        assert_eq!(t.end(calls[leaves]), [ended(calls[leaves], 0)]);
+        assert_eq!(t.ends(&calls[leaves]), [ended(&calls[leaves], 0)]);
         stays_and_gone(&mut t, &parts, leaves);
         // By a commit that answers its end, which waited.
-        let mut t = T::new(2);
-        for c in calls {
+        let mut t = lead(2);
+        for c in &calls {
             t.taken(c);
         }
-        assert_eq!(t.end(calls[leaves]), [], "the end waits for the take record");
-        assert_eq!(t.through(), [ended(calls[leaves], 0)]);
+        assert_eq!(t.ends(&calls[leaves]), [], "the end waits for the take record");
+        assert_eq!(t.through(), [ended(&calls[leaves], 0)]);
         stays_and_gone(&mut t, &parts, leaves);
         // By a drop of the batch that holds its take record: the calls
         // before it were appended and stay, and it and those after go.
-        let mut t = T::new(2);
+        let mut t = lead(2);
         for c in &calls[..leaves] {
-            t.taken(*c);
+            t.taken(c);
         }
         if leaves > 0 {
-            t.seal_append();
+            t.append();
         }
         for c in &calls[leaves..] {
-            t.taken(*c);
+            t.taken(c);
         }
-        let gone: Vec<Said> = calls[leaves..].iter().map(|c| ended(*c, UNKNOWN)).collect();
+        let gone: Vec<Said> = calls[leaves..].iter().map(|c| ended(c, UNKNOWN)).collect();
         assert_eq!(t.seal_drop(), gone);
         let next = u64::try_from(leaves).unwrap() + 1;
         for (k, part) in parts.iter().enumerate() {
             if k < leaves {
-                t.behind(write(1, next, *part));
+                t.behind(&write(1, next, *part));
             }
         }
         // The first partition whose run went takes the writer's next
         // number; the mark moved, so the others are asked no more here.
-        t.taken(write(1, next, parts[leaves]));
+        t.taken(&write(1, next, parts[leaves]));
     }
 }
 
 #[test]
 fn a_run_gone_at_a_loss_makes_nothing_wait_and_a_call_of_an_earlier_term_is_not_live() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let running = call(1, 1, P);
-    t.taken(running);
-    t.seal_append();
+    t.taken(&running);
+    t.append();
     let w = write(1, 2, P);
-    t.behind(w);
+    t.behind(&w);
     // The loss answers the call; the retry left nothing to answer.
-    assert_eq!(t.lose(), [ended(running, UNKNOWN)]);
+    assert_eq!(t.lose(), [ended(&running, UNKNOWN)]);
     // The copy gains again with the take record in its tail: the fold
     // puts the call's number at the mark and makes no run. The take
     // record has not committed in this term, and no end ever came.
-    let tail = t.tail();
-    t.gain(3, &tail);
+    t.gain(3);
     assert!(t.take().is_empty(), "no call runs in the new term");
-    t.taken(w.copy(1));
+    t.taken(&w.copy(1));
     // The rule holds in the new term: a call taken there is live there.
     let again = call(1, 3, P);
-    t.taken(again);
-    t.behind(write(1, 4, P));
-    assert_eq!(t.lose(), [refused(w.copy(1), UNKNOWN), ended(again, UNKNOWN)]);
+    t.taken(&again);
+    t.behind(&write(1, 4, P));
+    assert_eq!(t.lose(), [w.copy(1).refused(UNKNOWN), ended(&again, UNKNOWN)]);
 }
 
 #[test]
 fn a_run_gone_at_a_drop_makes_nothing_wait_and_one_that_stays_does() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     // Writer 1's call is in an entry appended; writer 2's is in the batch
     // sealed after it, which Raft drops.
     let stays = call(1, 1, P);
-    t.taken(stays);
-    t.seal_append();
+    t.taken(&stays);
+    t.append();
     let gone = call(2, 1, P);
-    t.taken(gone);
+    t.taken(&gone);
     let (w1, w2) = (write(1, 2, P), write(2, 2, P));
-    t.behind(w1);
-    t.behind(w2);
-    assert_eq!(t.seal_drop(), [ended(gone, UNKNOWN)], "the drop answers the call, and no ask that was refused");
+    t.behind(&w1);
+    t.behind(&w2);
+    assert_eq!(t.seal_drop(), [ended(&gone, UNKNOWN)], "the drop answers the call, and no ask that was refused");
     // Writer 1's run stays, live. Writer 2's left, and its call's number
     // is a hole: its write names the number before the call's
     // (`stream-numbers.14`), and is taken.
-    t.behind(w1.copy(1));
-    t.taken(w2.copy(1).before(0));
+    t.behind(&w1.copy(1));
+    t.taken(&w2.copy(1).before(0));
     assert_eq!(t.take(), [stays.name()]);
 }
 
 #[test]
 fn a_repeat_and_a_gap_are_answered_before_the_check_for_a_live_run() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let first = write(1, 1, P);
-    t.taken(first);
-    assert_eq!(t.through(), [done(first, 1)]);
-    t.taken(call(1, 2, P));
+    t.taken(&first);
+    assert_eq!(t.through(), [first.done(1)]);
+    t.taken(&call(1, 2, P));
     // A copy of the write, at or below the mark: its kept answer.
-    assert_eq!(t.ask(first.copy(1)), [done(first.copy(1), 1)], "a repeat, not retry");
+    assert_eq!(t.judge(&first.copy(1)), [first.copy(1).done(1)], "a repeat, not retry");
     // A number whose number before is above the mark: `gap`.
     let far_on = write(1, 5, P);
-    assert_eq!(t.ask(far_on), [refused(far_on, GAP)], "a gap, not retry");
+    assert_eq!(t.judge(&far_on), [far_on.refused(GAP)], "a gap, not retry");
     // Right after the mark: behind the call.
-    t.behind(write(1, 3, P));
+    t.behind(&write(1, 3, P));
 }
 
 #[test]
 fn an_ask_slice_1_leaves_out_is_refused_retry_first_and_left_out_once_the_run_ended() {
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let running = call(1, 1, P);
-    t.taken(running);
+    t.taken(&running);
     assert_eq!(t.through(), []);
     // An ask of two items, which slice 1 leaves out.
-    let two = A { count: 2, ..write(1, 2, P) };
-    t.behind(two);
-    assert_eq!(t.end(running), [ended(running, 0)]);
-    assert_eq!(t.ask(two.copy(1)), [refused(two.copy(1), LEFT_OUT)]);
+    let two = write(1, 2, P).count(2);
+    t.behind(&two);
+    assert_eq!(t.ends(&running), [ended(&running, 0)]);
+    assert_eq!(t.judge(&two.copy(1)), [two.copy(1).refused(LEFT_OUT)]);
 }
 
 #[test]
@@ -697,27 +525,27 @@ fn a_hand_ins_write_is_never_refused_behind_a_live_call() {
     // stream's mark in the other slot, and the other call is live there:
     // only the check passing over a hand-in's write keeps it from
     // `retry`. A copy of this binary runs this test so (below).
-    let mut t = T::new(2);
+    let mut t = lead(2);
     let far = far();
     let other = call(1, 1, far);
-    t.taken(other);
-    t.taken(write(1, 1, P));
-    t.taken(write(1, 2, P));
+    t.taken(&other);
+    t.taken(&write(1, 1, P));
+    t.taken(&write(1, 2, P));
     let running = call(1, 3, P);
-    t.taken(running);
-    assert_eq!(t.through(), [done(write(1, 1, P), 1), done(write(1, 2, P), 2)]);
+    t.taken(&running);
+    assert_eq!(t.through(), [write(1, 1, P).done(1), write(1, 2, P).done(2)]);
     assert_eq!(t.take(), [other.name(), running.name()]);
-    let records = t.g.open().1;
-    assert_eq!(t.hand(running, 1, far, &["h"], false), [], "the write to the other call's partition is not refused");
-    assert_eq!(t.g.open().1, records + 1, "it is taken, and leaves its record");
+    let records = t.count();
+    assert_eq!(t.hand(&running, 1, far, &["h"], false), [], "the write to the other call's partition is not refused");
+    assert_eq!(t.count(), records + 1, "it is taken, and leaves its record");
     #[cfg(feature = "tally")]
     assert!(matches!(t.judged()[..], [(kernel::Verdict::Taken(_), Some(2), _)]), "{:?}", t.judged());
     // From outside, the writer's own asks to both partitions are behind.
     // In the copy the handed-in write took the call's number, 3, in the
     // other slot, so the writer's next number there is 4, not 2.
-    t.behind(write(1, 4, P));
+    t.behind(&write(1, 4, P));
     let next = if std::env::var_os(rule::copy::OFF).is_some() { 4 } else { 2 };
-    t.behind(write(1, next, far));
+    t.behind(&write(1, next, far));
 }
 
 /// The test above still passes with `stream-numbers.12` off: the handed-in
@@ -766,8 +594,8 @@ fn a_later_runs_name_moves_down(way: Leaves) {
         .zip('a'..)
         .map(|(len, letter)| Step::Text(Box::leak(letter.to_string().repeat(len).into_boxed_str())))
         .collect();
-    let mut t = T::new(2);
-    let mut older: Option<(A, Step<'static>)> = None;
+    let mut t = lead(2);
+    let mut older: Option<(Ask, Step<'static>)> = None;
     #[cfg(feature = "tally")]
     let mut room = 0;
     for round in 0..60u64 {
@@ -775,18 +603,22 @@ fn a_later_runs_name_moves_down(way: Leaves) {
         // The call is number 1 of its stream, and its writer's next ask
         // number 2.
         let newer = call(10 + round, 1, part);
-        t.taken(newer);
+        t.taken(&newer);
         if let Some((old, old_part)) = older {
             match way {
                 Leaves::End => {
                     // The newer call's take record commits; the older's
                     // did a round ago, and its handler handed in nothing.
                     t.through();
-                    assert_eq!(t.end(old), [ended(old, 0)], "round {round}: the end is answered at once");
+                    assert_eq!(t.ends(&old), [ended(&old, 0)], "round {round}: the end is answered at once");
                 }
                 Leaves::Commit => {
-                    assert_eq!(t.hand(old, 1, old_part, &["h"], true), [], "round {round}: the write and the end wait");
-                    assert_eq!(t.through().last(), Some(&ended(old, 0)), "round {round}: the commit answers the call");
+                    assert_eq!(
+                        t.hand(&old, 1, old_part, &["h"], true),
+                        [],
+                        "round {round}: the write and the end wait"
+                    );
+                    assert_eq!(t.through().last(), Some(&ended(&old, 0)), "round {round}: the commit answers the call");
                 }
                 Leaves::Drop => {
                     // Every record so far commits, the older call's take
@@ -794,14 +626,18 @@ fn a_later_runs_name_moves_down(way: Leaves) {
                     // in the batch dropped: the write is `unknown`, then
                     // its call.
                     t.through();
-                    assert_eq!(t.hand(old, 1, old_part, &["h"], false), [], "round {round}: the write waits");
-                    assert_eq!(t.seal_drop(), [ended(old, UNKNOWN); 2], "round {round}: the write, then its call");
+                    assert_eq!(t.hand(&old, 1, old_part, &["h"], false), [], "round {round}: the write waits");
+                    assert_eq!(
+                        t.seal_drop(),
+                        [ended(&old, UNKNOWN), ended(&old, UNKNOWN)],
+                        "round {round}: the write, then its call"
+                    );
                 }
             }
             // The newer run stays, live, and its name reads true where it
             // sits now. The older run left: its partition waits no more.
-            t.behind(write(newer.stream, 2, part));
-            t.taken(write(old.stream, 2, old_part));
+            t.behind(&write(newer.stream, 2, part));
+            t.taken(&write(old.stream, 2, old_part));
         }
         assert_eq!(t.take(), [newer.name()], "round {round}: the newer call goes up, once");
         older = Some((newer, part));
@@ -846,7 +682,7 @@ fn the_room_of_the_running_calls_names_is_used_again() {
     // round after round: a name's room is given back each way.
     let names: Vec<&'static str> = (1..=24).map(|n| &*Box::leak("n".repeat(n * 5).into_boxed_str())).collect();
     let mut term = 2;
-    let mut t = T::new(term);
+    let mut t = lead(term);
     let mut numbers = [0u64; 2];
     let mut room = 0;
     for round in 0..40usize {
@@ -860,39 +696,38 @@ fn the_room_of_the_running_calls_names_is_used_again() {
             // numbers are a slot's, shared by its streams here, so each
             // names 0 as the number before.
             let c = call(1 + u64::try_from(k).unwrap(), *n, part).before(0);
-            t.taken(c);
+            t.taken(&c);
             calls.push(c);
         }
         // The order the calls end in: from a place that moves with the
         // round, in steps of 7, which shares no factor with their count.
-        let order: Vec<A> = (0..calls.len()).map(|k| calls[(k * 7 + round) % calls.len()]).collect();
+        let order: Vec<Ask> = (0..calls.len()).map(|k| calls[(k * 7 + round) % calls.len()].clone()).collect();
         let way = if round < 4 { round } else { (round - 4) / 9 };
         match way {
             0 => {
                 assert_eq!(t.through(), []);
                 assert_eq!(t.take().len(), calls.len());
-                for c in order {
-                    assert_eq!(t.end(c), [ended(c, 0)]);
+                for c in &order {
+                    assert_eq!(t.ends(c), [ended(c, 0)]);
                 }
             }
             1 => {
-                for c in order {
-                    assert_eq!(t.end(c), [], "the end waits for the take record");
+                for c in &order {
+                    assert_eq!(t.ends(c), [], "the end waits for the take record");
                 }
-                let sent: Vec<Said> = calls.iter().map(|c| ended(*c, 0)).collect();
+                let sent: Vec<Said> = calls.iter().map(|c| ended(c, 0)).collect();
                 assert_eq!(t.through(), sent, "the commit answers each call, in the order taken");
             }
             2 => {
-                let gone: Vec<Said> = calls.iter().map(|c| ended(*c, UNKNOWN)).collect();
+                let gone: Vec<Said> = calls.iter().map(|c| ended(c, UNKNOWN)).collect();
                 assert_eq!(t.seal_drop(), gone);
                 numbers = stood;
             }
             _ => {
-                let gone: Vec<Said> = calls.iter().map(|c| ended(*c, UNKNOWN)).collect();
+                let gone: Vec<Said> = calls.iter().map(|c| ended(c, UNKNOWN)).collect();
                 assert_eq!(t.lose(), gone);
                 term += 1;
-                let tail = t.tail();
-                t.gain(term, &tail);
+                t.gain(term);
                 numbers = stood;
             }
         }
@@ -937,13 +772,13 @@ mod cp11 {
 
     /// A copy that leads, with `n` calls of [`RUNS`] taken and through,
     /// all running: the copy and the calls, oldest first.
-    fn running(n: u64) -> (T, Vec<A>) {
-        let mut t = T::new(1);
+    fn running(n: u64) -> (Bench, Vec<Ask>) {
+        let mut t = lead(1);
         // Stream numbers run in each slot: a call names no number before
         // its own, since the one before may be in the other slot.
-        let calls: Vec<A> = (0..n).map(|i| call(RUNS, i + 1, part(format!("c{i}"))).before(0)).collect();
+        let calls: Vec<Ask> = (0..n).map(|i| call(RUNS, i + 1, part(format!("c{i}"))).before(0)).collect();
         for c in &calls {
-            t.taken(*c);
+            t.taken(c);
             assert_eq!(t.through(), [], "a take answers nothing");
         }
         (t, calls)
@@ -951,63 +786,29 @@ mod cp11 {
 
     /// The asks judged in one step, sealed, appended, committed and
     /// applied: none refused, all done. What the list cost.
-    fn judged(t: &mut T, asks: &[A]) -> CallList {
-        let value = bytes(&Value::Int(7));
-        let items: Vec<Vec<u8>> = asks
-            .iter()
-            .map(|a| {
-                let mut item = Vec::new();
-                put_ask_write(
-                    &mut item,
-                    Type::Update,
-                    &[a.part, Step::Text(a.row)],
-                    &[],
-                    None,
-                    Some(&value),
-                    Guard::None,
-                );
-                item
-            })
-            .collect();
-        let mut keys = Keys::new();
-        let list: Vec<kernel::Ask<'_>> = asks
-            .iter()
-            .zip(&items)
-            .map(|(a, item)| {
-                let write = Reader::new(item).ask_write(&mut keys).expect("a test's write reads strictly");
-                // Stream numbers run in each slot, and a writer's asks are
-                // on partitions of both: each names no number before it.
-                let parts = wire::ask::AskParts {
-                    stream: a.stream,
-                    number: a.number,
-                    floor: a.number,
-                    copy: 0,
-                    before: 0,
-                    count: 1,
-                    item: wire::ask::Item::Write(write),
-                };
-                kernel::Ask { reply: a.reply(), parts }
-            })
-            .collect();
+    fn judged(t: &mut Bench, asks: &[Ask]) -> CallList {
+        // Stream numbers run in each slot, and a writer's asks are on
+        // partitions of both: each names no number before it.
+        let asks: Vec<Ask> = asks.iter().map(|a| a.clone().before(0).floor(a.number.unwrap())).collect();
         let before = t.g.tally().call_list;
-        t.step(Input::Asks(&list));
+        t.asks(&asks);
         assert_eq!(t.now(), [], "no ask is refused at once");
         let sent = t.through();
         assert_eq!(sent.len(), asks.len(), "every ask is done at the commit");
-        assert!(sent.iter().all(|s| s.3 == 0), "every ask is done");
+        assert!(sent.iter().all(|s| s.code == 0), "every ask is done");
         less(t.g.tally().call_list, before)
     }
 
     /// One more call of [`RUNS`] taken and through, then the handler of
     /// `leaves` ended, `None` for the new call's: what the list cost.
-    fn leave(t: &mut T, calls: &[A], leaves: Option<usize>) -> CallList {
+    fn leave(t: &mut Bench, calls: &[Ask], leaves: Option<usize>) -> CallList {
         let n = u64::try_from(calls.len()).unwrap();
         let more = call(RUNS, n + 1, part(format!("c{n}"))).before(0);
         let before = t.g.tally().call_list;
-        t.taken(more);
+        t.taken(&more);
         assert_eq!(t.through(), []);
-        let who = leaves.map_or(more, |i| calls[i]);
-        assert_eq!(t.end(who), [ended(who, 0)], "the end is answered at once");
+        let who = leaves.map_or(more, |i| calls[i].clone());
+        assert_eq!(t.ends(&who), [ended(&who, 0)], "the end is answered at once");
         less(t.g.tally().call_list, before)
     }
 
@@ -1021,7 +822,7 @@ mod cp11 {
         for n in [1u64, 8, 64, 256] {
             // 1: an ask from a stream with no running call.
             let (mut t, _) = running(n);
-            let asks: Vec<A> = (0..ASKS).map(|k| write(100 + k % 8, k / 8 + 1, part(format!("p{k}")))).collect();
+            let asks: Vec<Ask> = (0..ASKS).map(|k| write(100 + k % 8, k / 8 + 1, part(format!("p{k}")))).collect();
             let one = judged(&mut t, &asks);
             within("row 1, walked", n, one.walked, ASKS, n);
             within("row 1, names", n, one.names, ASKS, 1);
@@ -1031,7 +832,7 @@ mod cp11 {
             assert!(one.walked >= ASKS * n, "row 1 at {n}: the walk is counted");
             // 2: an ask from the running calls' own stream.
             let (mut t, _) = running(n);
-            let asks: Vec<A> = (0..ASKS).map(|k| write(RUNS, n + 1 + k, part(format!("p{k}")))).collect();
+            let asks: Vec<Ask> = (0..ASKS).map(|k| write(RUNS, n + 1 + k, part(format!("p{k}")))).collect();
             let two = judged(&mut t, &asks);
             within("row 2, walked", n, two.walked, ASKS, n + 1);
             within("row 2, names", n, two.names, ASKS, 1);
