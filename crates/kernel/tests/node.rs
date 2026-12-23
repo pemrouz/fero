@@ -1795,21 +1795,16 @@ fn n_wake_a_window_of_rows_made_and_removed_wakes_nothing() {
     let mut t = applied();
     t.take(1 << 16);
     // A row made and removed in one batch.
-    let made = W { row: "s", ..w(1, 0, 2) };
-    let gone = W { row: "s", remove: true, ..w(2, 0, 3) };
-    assert_eq!(t.send(1, &[made, gone]), []);
+    assert_eq!(t.send(1, &[W { row: "s", ..w(1, 0, 2) }, W { row: "s", remove: true, ..w(2, 0, 3) }]), []);
     t.commits(0);
     assert!(!t.out.wake, "a window of a row made and removed wakes nothing");
     assert_eq!(items(&t.take(1 << 16)), [], "and its take gives nothing");
     // The same, beside a write to the row that stays: one notice, its wake.
-    let made = W { row: "s", ..w(3, 0, 4) };
-    let gone = W { row: "s", remove: true, ..w(4, 0, 5) };
-    let stays = W { value: 2, ..w(5, 0, 6) };
-    assert_eq!(t.send(1, &[made, gone, stays]), []);
+    let (made, gone) = (W { row: "s", ..w(3, 0, 4) }, W { row: "s", remove: true, ..w(4, 0, 5) });
+    assert_eq!(t.send(1, &[made, gone, W { value: 2, ..w(5, 0, 6) }]), []);
     t.commits(0);
     assert!(t.out.wake, "the row that stays wakes the main thread");
-    let got = items(&t.take(1 << 16));
-    assert_eq!(got.iter().map(|i| i.0).collect::<Vec<_>>(), [7], "one notice item");
+    assert_eq!(items(&t.take(1 << 16)).iter().map(|i| i.0).collect::<Vec<_>>(), [7], "one notice item");
     t.done();
 }
 
