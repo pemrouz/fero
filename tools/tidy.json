@@ -22,7 +22,6 @@
     "crates/io/src/links.rs": 1900,
     "crates/io/tests/common/grows.rs": 1750,
     "crates/kernel/src/heal.rs": 2050,
-    "crates/kernel/src/judge.rs": 2500,
     "crates/kernel/src/node.rs": 1800,
     "crates/kernel/tests/hand.rs": 1750,
     "crates/kernel/tests/judge.rs": 2650,

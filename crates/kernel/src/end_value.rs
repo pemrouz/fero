@@ -1,0 +1,399 @@
+//! A key's value at the log end, read for the judge (DESIGN 2.5): the one
+//! read that gives a field write its shape check, a field guard its field,
+//! an `equals` guard its answer and an op what it works on ([`EndRead`]);
+//! and what the judge makes of that value: an op's result and the size of
+//! the row after it, and a touch's record. The records past a place's
+//! applied version are folded by the walk (`shape.rs`).
+
+use rule::rule;
+use wire::change::Change;
+use wire::code::{ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
+use wire::edit::{leaf_at, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
+use wire::flow::ROW_CAP;
+use wire::num::{ix, len64, Reader};
+use wire::op::{add, less, max, min, number_of, of_i32, Op};
+use wire::record::key_bytes;
+use wire::value::{equals_in, part, Part, BYTES, UNDEFINED};
+use wire::{Keys, Refused};
+
+use crate::batch::{Fit, CAP, RECORD_MOST, ROOM_MOST};
+use crate::big::Big;
+use crate::chunks::Chunks;
+use crate::end::At;
+use crate::group::Group;
+use crate::input::Held;
+use crate::overlay::Overlay;
+use crate::place::INLINE;
+use crate::reckon::TTL_MORE;
+use crate::run_stream::RETRY;
+use crate::shape::Ends;
+use crate::tail::{Spot, Tail};
+
+/// What a write's path holds at the log end, as an op reads it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Found {
+    /// Nothing: the row is not there, or the field is missing, its parent
+    /// is, or it holds `undefined` (spec/SURFACE.md 5.6, A2's pick 5).
+    Missing,
+    /// A number, as its bits.
+    Number(u64),
+    /// An object, which a merge works on (spec/SURFACE.md 5.9).
+    Object,
+    /// Anything else: a text, an array, bytes, null or a boolean, or a
+    /// part of a text or of bytes.
+    Other,
+}
+
+/// What the judge needs of the value at the log end (`Group::read_end`).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Want<'o> {
+    /// `shape-rule.2` is on.
+    pub(crate) shape: bool,
+    /// A field's `absent`, `present` or `equals` reads the field.
+    pub(crate) field: bool,
+    /// An op reads what its path holds.
+    pub(crate) op: bool,
+    /// An `equals` guard's operand, compared with what the path holds.
+    pub(crate) equals: Option<&'o [u8]>,
+}
+
+/// One read of a key's value at the log end, for every rule that needs
+/// it (spec/SURFACE.md 5.6, A2's pick 1).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EndRead {
+    /// What `shape-rule.3` or `shape-rule.2` refuses a field write or
+    /// remove by.
+    pub(crate) refusal: Option<u8>,
+    /// Whether the field at the path is there: JavaScript reads anything
+    /// but `undefined` there.
+    pub(crate) there: bool,
+    /// What the path holds, for an op.
+    pub(crate) found: Found,
+    /// The row's value's length at the log end, 0 when it was not read.
+    pub(crate) row: u64,
+    /// Whether an `equals` guard's operand is what the path holds.
+    pub(crate) equal: bool,
+    /// Whether the compare gave its blocks back after it ([`give_back`]),
+    /// for the tally.
+    pub(crate) gave_back: bool,
+}
+
+impl EndRead {
+    /// Nothing read: a row not there, or no rule that needs its value.
+    pub(crate) const NOTHING: EndRead =
+        EndRead { refusal: None, there: false, found: Found::Missing, row: 0, equal: false, gave_back: false };
+}
+
+/// The value at the log end of the key found at `at`, when `need` asks for
+/// one, and whether bytes may sit in it (DESIGN 2.5 and its correction). A
+/// place at its applied version is read in place, its applied value being
+/// its log end; a key past it, a place or a key in the overlay, by the
+/// walk's fold of its records in the tail (`shape.rs`), whose bytes sit in
+/// the open batch or in a batch the caller holds sealed and not yet
+/// applied, given by `held`. Past the applied version, `need` false reads
+/// only a key whose records may hold bytes, which `shape-rule.3` reads.
+/// `None` for no row.
+#[allow(clippy::too_many_arguments)]
+fn end_value<'a>(
+    c: &'a Chunks,
+    at: At,
+    need: bool,
+    ends: &'a mut Ends,
+    big: &'a Big,
+    overlay: &'a Overlay,
+    tail: &'a Tail,
+    open: &'a [u8],
+    room: &'a mut [u8; ix(INLINE)],
+    held: &dyn Held,
+) -> (Option<&'a [u8]>, bool) {
+    match at {
+        At::Row(r) => {
+            let p = c.place(r);
+            let applied = p.here_applied().then(|| p.value_in(big, room));
+            if p.end() == p.applied() {
+                (applied, p.bytes_applied())
+            } else if need || p.bytes_pending() {
+                (ends.fold(Spot::Row(r), applied, tail, overlay, open, held), p.bytes_pending())
+            } else {
+                (None, false)
+            }
+        }
+        At::Overlay(o) => {
+            let bytes = overlay.bytes(o);
+            if need || bytes {
+                (ends.fold(Spot::Overlay(o), None, tail, overlay, open, held), bytes)
+            } else {
+                (None, false)
+            }
+        }
+        At::Hole(_) => (None, false),
+    }
+}
+
+impl Group {
+    /// The value at the log end of a key there, found at `at`, read once
+    /// for what `want` asks of a write or (with `remove`) a remove at
+    /// `path` (spec/SURFACE.md 5.6, A2's pick 1). For a field: what
+    /// `shape-rule.3` and `shape-rule.2` refuse (DESIGN 2.5): `bad-shape`
+    /// for a write that steps below bytes by a name that is not an index
+    /// or `length`, which `wire`'s edits refuse (`Inherited`) and `data` 5
+    /// does not (`shape-rule.3`, V5-50, judged first); then, with `shape`
+    /// on, `bad-shape` or `sparse-hole` by the kinds of the path's parents
+    /// (`shape-rule.2`, V5-59). `shape-rule.3` reads only where bytes may
+    /// sit: `ba` for a place at its applied version, `bp` or the overlay's
+    /// flag past it. So the judge refuses exactly what the log end refuses
+    /// (V5-48). Then whether the field is there, and what it holds for an
+    /// op, or for a whole row what the row holds; and whether an `equals`
+    /// guard's operand is what the path holds (5.11), compared in the
+    /// group's room for keys, which after the compare gives back what it
+    /// kept past [`COMPARED_KEPT`] ([`give_back`]).
+    pub(crate) fn read_end<'s>(
+        &mut self,
+        c: &Chunks,
+        at: At,
+        path: impl FieldPath<'s>,
+        remove: bool,
+        want: Want<'_>,
+        held: &dyn Held,
+    ) -> EndRead {
+        let Group { ends, big, overlay, tail, open, room: apply, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        let need = want.shape || want.field || want.op || want.equals.is_some();
+        let (value, bytes) = end_value(c, at, need, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(value) = value else { return EndRead::NOTHING };
+        let mut read = EndRead { row: len64(value), ..EndRead::NOTHING };
+        if path.step_count() == 0 {
+            read.found = found(Ok(Leaf::Value(value)));
+            if let Some(operand) = want.equals {
+                read.equal = equals_in(value, operand, &mut apply.keys);
+                read.gave_back = give_back(&mut apply.keys);
+            }
+            return read;
+        }
+        // What JavaScript reads at the path, read only when a rule needs
+        // it. Off, the field write is taken, and the apply's fold refuses
+        // it and changes nothing.
+        let field = want.field || want.op;
+        let leaf = ((!remove && bytes) || field).then(|| leaf_at(value, path));
+        if rule!("shape-rule.3", !remove && bytes && matches!(leaf, Some(Err(Refused::Inherited))), off = false) {
+            read.refusal = Some(BAD_SHAPE);
+            return read;
+        }
+        if want.shape {
+            read.refusal = match shape_at(value, path, remove) {
+                Ok(Shape::Fits) => None,
+                Ok(Shape::BadShape) => Some(BAD_SHAPE),
+                Ok(Shape::SparseHole) => Some(SPARSE_HOLE),
+                Err(why) => panic!("shape-rule.2: a row at the log end does not read: {why:?}"),
+            };
+        }
+        // The field is there when JavaScript reads a value but
+        // `undefined`, or a part of a text or of bytes. A name below bytes
+        // that is not an index or `length` reads a prototype's, which is
+        // there.
+        if let (true, Some(leaf)) = (field, leaf) {
+            read.there = match leaf {
+                Ok(Leaf::Undefined) => false,
+                Ok(Leaf::Value(v)) => v != [UNDEFINED],
+                Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => true,
+            };
+            read.found = found(leaf);
+            // A field's `equals` (`field-guards.1`; 5.11, the guard's pick
+            // 3): what JavaScript reads at the path. Off, the row's value,
+            // as a row's `equals` reads it.
+            if let Some(operand) = want.equals {
+                let keys = &mut apply.keys;
+                read.equal =
+                    rule!("field-guards.1", equal_at(leaf, operand, keys), off = equals_in(value, operand, keys));
+                read.gave_back = give_back(keys);
+            }
+        }
+        read
+    }
+
+    /// Whether an op's result, in `self.warm.made`, would make a record
+    /// past 1 MiB, or for the field write `ch` a row past 64 MiB, the
+    /// units V5-59 read (`writer-judging.8`; spec/SURFACE.md 5.6, A2's
+    /// pick 9). The row's value at the log end was `row` bytes long. A
+    /// field's result grows the row by at most its path's names, a few
+    /// bytes a step and the result; only when that could pass 64 MiB is
+    /// the row after it made, to measure. The record's half is reached only
+    /// by a hand-in's op that could never fit any batch, judged while the
+    /// batch before waits (spec/SHELL.md 2.6): everywhere else the cap has
+    /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which
+    /// holds the record (`tests/cap.rs`).
+    pub(crate) fn too_big(&mut self, c: &Chunks, ch: &Change<'_>, at: At, row: u64, held: &dyn Held) -> bool {
+        let made = len64(&self.warm.made);
+        if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
+            return true;
+        }
+        let path = ch.path();
+        if path.left() == 0 {
+            return made > ROW_CAP;
+        }
+        // A step adds at most its name's length's varint, the object's
+        // tag and its count's varint growing, past the name itself.
+        if row + len64(path.bytes()) + path.left() * STEP_MORE + made <= ROW_CAP {
+            return false;
+        }
+        self.row_after(c, path, at, held) > ROW_CAP
+    }
+
+    /// The length of the row at `at` after the op's result in
+    /// `self.warm.made` is set at `path`, as the apply's fold makes it.
+    #[cold]
+    fn row_after<'s>(&mut self, c: &Chunks, path: impl FieldPath<'s>, at: At, held: &dyn Held) -> u64 {
+        let Group { ends, big, overlay, tail, open, warm, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        let (value, _) = end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(value) = value else { return len64(&warm.made) };
+        warm.edit.clear();
+        match set_at(value, path, &warm.made, &mut warm.edit) {
+            Ok(Edit::Changed) => len64(&warm.edit),
+            // The same value, or one the fold refuses: the row as it is.
+            Ok(Edit::Same) | Err(_) => len64(value),
+        }
+    }
+
+    /// A touch's value: the row's value at the log end at `at`, copied
+    /// into the judge's room (`warm.made`), for a whole-row set of it with
+    /// a new end (spec/SURFACE.md 5.13 pick 7). Gives whether it may hold
+    /// bytes, or the refusal of its record, reckoned once the value is
+    /// read: `too-large` past an empty batch's room (`writer-judging.8`),
+    /// `retry` when it does not fit what is left.
+    #[cold]
+    pub(crate) fn touch_value(&mut self, c: &Chunks, ch: &Change<'_>, at: At, held: &dyn Held) -> Result<bool, u8> {
+        let Group { ends, big, overlay, tail, open, warm, room: apply, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        let (value, may) = end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+        let Some(value) = value else { return Err(ABSENT_ROW) };
+        // The one copy of the value, from the log end: the record writer
+        // copies it into the batch from here.
+        warm.made.clear();
+        warm.made.extend_from_slice(value);
+        let holds = may
+            && Reader::new(&warm.made).value_tags(&mut apply.keys).map_or(true, |(_, tags)| tags & (1 << BYTES) != 0);
+        let most = RECORD_MOST + len64(key_bytes(ch)) + len64(&warm.made) + TTL_MORE;
+        if rule!("writer-judging.8", most > ROOM_MOST, off = false) {
+            return Err(TOO_LARGE);
+        }
+        if self.fit(most) != Fit::Fits {
+            return Err(RETRY);
+        }
+        Ok(holds)
+    }
+
+    /// The other way timed (feature `overlay`): the write just kept at
+    /// `spot` entered at once in its row's pending value, the walk's kept
+    /// value of the row, made from the row as applied if it is not yet.
+    #[cfg(feature = "overlay")]
+    pub(crate) fn enter(&mut self, c: &Chunks, spot: Spot, held: &dyn Held) {
+        let at = match spot {
+            Spot::Row(r) => At::Row(r),
+            Spot::Overlay(o) => At::Overlay(o),
+            Spot::None => return,
+        };
+        let Group { ends, big, overlay, tail, open, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        end_value(c, at, true, ends, big, overlay, tail, &open.bytes, &mut room, held);
+    }
+}
+
+/// What a group's room for keys keeps warm of the blocks an `equals`
+/// compare keeps there, its members and their order: 64 KiB, about 2,000
+/// keys out of step at 32 bytes a key past 16 keys an object, or 4,000 in
+/// objects of 16 keys or fewer at 16 bytes a key (spec/SURFACE.md 5.11).
+/// The builder's: a compare of any size runs, and past this one gives its
+/// blocks back after it, so one large compare does not hold them for good.
+/// Not a cap a user reads.
+const COMPARED_KEPT: u64 = 64 << 10;
+
+/// The most bytes one step of a field path adds to a row past its name:
+/// its name's length (a varint, at most 5), the object's tag, and its
+/// count's varint growing (at most 5).
+const STEP_MORE: u64 = 16;
+
+/// After an `equals` compare in `keys`, the group's room for keys: what the
+/// compare kept there past [`COMPARED_KEPT`] goes back, and whether it did,
+/// for the tally (CP1), so one large compare does not hold its blocks for
+/// the group's life (spec/SURFACE.md 5.11). A smaller one keeps them warm.
+/// Called inside the read, where its answer is made: called by the caller
+/// after it, the step moved the read's answer across the call, 13
+/// instructions a guarded write more.
+#[inline]
+fn give_back(keys: &mut Keys) -> bool {
+    keys.give_back_past(COMPARED_KEPT)
+}
+
+/// Whether `operand`, an `equals` guard's value, is what JavaScript reads
+/// at a field's path (spec/SURFACE.md 5.11, the guard's pick 3): a value
+/// compared deeply, an object's keys in any order; `undefined` where the
+/// field is missing or below a parent that holds no such name; a part of a
+/// text or of bytes (a `length`, a unit, a byte) as `Object.is` compares
+/// it. A name a prototype holds never equals.
+fn equal_at(leaf: Result<Leaf<'_>, Refused>, operand: &[u8], keys: &mut Keys) -> bool {
+    match leaf {
+        Ok(Leaf::Value(v)) => equals_in(v, operand, keys),
+        Ok(leaf) => leaf.is(operand),
+        Err(_) => false,
+    }
+}
+
+/// What an op reads in what JavaScript reads at its path.
+fn found(leaf: Result<Leaf<'_>, Refused>) -> Found {
+    match leaf {
+        Ok(Leaf::Undefined) => Found::Missing,
+        Ok(Leaf::Value(v)) => match part(v) {
+            Ok(Part::Undefined) => Found::Missing,
+            Ok(Part::Int(n)) => Found::Number(of_i32(n)),
+            Ok(Part::Float(bits)) => Found::Number(bits),
+            Ok(Part::Object(_)) => Found::Object,
+            _ => Found::Other,
+        },
+        // A text's `length` or unit, bytes' `length` or byte: a part of a
+        // value, which a write there does not keep as the number it is.
+        Ok(Leaf::Number(_) | Leaf::Unit(_)) | Err(_) => Found::Other,
+    }
+}
+
+/// The number the op `op` makes with `operand`, the change's value, on
+/// `found`, what its path holds at the log end, as JavaScript's numbers
+/// do (`wire::op`); or the code it is refused by (spec/SURFACE.md 5.6, A2's
+/// picks 3 to 6).
+pub(crate) fn work(op: Op<'_>, operand: u64, found: Found) -> Result<u64, u8> {
+    let now = match found {
+        Found::Number(n) => Some(n),
+        // `judged-writes.3`: what is missing starts from its identity: add
+        // from 0, max and min from the operand. Off, it is refused
+        // `conflict`.
+        Found::Missing => {
+            if rule!("judged-writes.3", false, off = true) {
+                return Err(CONFLICT);
+            }
+            None
+        }
+        // What is not a number: `conflict`, the lean of the kernel page's
+        // SURFACE 7.3 item 11 until the owner answers.
+        Found::Other | Found::Object => return Err(CONFLICT),
+    };
+    let made = match (op, now) {
+        (Op::Add | Op::Bounded { .. }, n) => add(n.unwrap_or(0), operand),
+        (Op::Max, Some(n)) => max(n, operand),
+        (Op::Min, Some(n)) => min(n, operand),
+        (Op::Max | Op::Min, None) => operand,
+        // A merge is expanded by the judge, and a touch logs the row as it
+        // stands: neither is worked here.
+        (Op::Merge | Op::Touch, _) => return Err(CONFLICT),
+    };
+    // A bound crossed by JavaScript's `<` and `>`: a result equal to one is
+    // taken, and `NaN` crosses none; a `min` above the `max` refuses every
+    // result.
+    if let Op::Bounded { min: lo, max: hi } = op {
+        let (lo, hi) = (lo.and_then(number_of), hi.and_then(number_of));
+        let empty = matches!((lo, hi), (Some(l), Some(h)) if less(h, l));
+        if empty || lo.is_some_and(|l| less(made, l)) || hi.is_some_and(|h| less(h, made)) {
+            return Err(CONFLICT);
+        }
+    }
+    Ok(made)
+}

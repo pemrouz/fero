@@ -100,7 +100,7 @@ One `Group` is one group on one copy. `Chunks`, the resource's list of places, i
 | `index.rs`, `overlay.rs` | the key index, a key's hash to its row number or overlay id; and the keys judged with no place yet. A key leaves the overlay at its first whole-row record applied, and its place takes its log-end facts, so no count of pending records is kept |
 | `end.rs` | a key's log-end facts: from its place, else the overlay, else (0, 0) and not there |
 | `streams.rs`, `seq.rs`, `time.rs` | applied and at the log end: each `(slot, stream)`'s mark and kept answers, slot sequences, writer time; and the members' clock readings |
-| `judge.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs` | the judge, its read of a value at the log end, a batch judged whole, `retry` behind a live call, calls, hand-ins, ended sessions (2.5) |
+| `judge.rs`, `reckon.rs`, `end_value.rs`, `shape.rs`, `whole.rs`, `run_stream.rs`, `calls.rs`, `hand.rs`, `lapse.rs` | the judge, the most an ask can add, its read of a value at the log end and the walk that folds it, what is judged whole, `retry` behind a live call, calls, hand-ins, ended sessions (2.5) |
 | `batch.rs` | the open batch, the record writer, the seal and its cap (2.4) |
 | `tail.rs`, `apply.rs`, `fold.rs` | what a leader holds until its entries apply; a committed entry, from its tail rows or its bytes; one change into its place, by `wire`'s edits (2.6) |
 | `lead.rs`, `expiry.rs`, `window.rs` | leadership and the log's end (2.7); a row's end (SURFACE 5.13); the take and the reads as of it (2.4) |
@@ -581,7 +581,7 @@ An off form is a block (skipped), a guard (lets all through) or a value (the pla
 | `row-version.1` | `fold.rs` | value: a field write or a field remove leaves the version | none | rows |
 | `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |
 | `row-store.4` | `window.rs` | block: no notice at a listened take | M7 | mirror |
-| `shape-rule.3` | `judge.rs` | guard: the field write is taken | none | judge |
+| `shape-rule.3` | `end_value.rs` | guard: the field write is taken | none | judge |
 | `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken | none | judge |
 
 An id with no plant of the page gets the off form above. A row's monitors are written before its first run, and only the owner widens one after a run (V5-47).

@@ -19,8 +19,9 @@ Each file's head says how it works.
 | `overlay.rs`, `end.rs` | keys judged with no place yet; a key's facts at the log end |
 | `streams.rs`, `seq.rs`, `time.rs` | each writer's mark and kept answers; slot sequences; writer time |
 | `judge.rs` | the judge: every check, in its one order |
-| `shape.rs` | a row's value at the log end, folded when a check needs it |
-| `whole.rs` | a batch taken all or none, and its undo |
+| `reckon.rs` | the most bytes an ask can add to the open batch |
+| `end_value.rs`, `shape.rs` | a row's value at the log end, read when a check, an op or a touch needs it; the walk that folds it |
+| `whole.rs` | what is taken all or none, a batch, a room write or a merge, and its undo |
 | `calls.rs`, `run_stream.rs`, `hand.rs` | the running calls; `retry` behind one; what a handler hands in |
 | `lapse.rs`, `expiry.rs` | sessions that lapsed; rows with an end |
 | `batch.rs` | the open batch, the record writer, the seal |

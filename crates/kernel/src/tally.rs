@@ -118,7 +118,7 @@ pub struct Tally {
     /// What the running calls' list cost (CP11).
     pub call_list: CallList,
     /// `equals` compares whose blocks in the group's room for keys held
-    /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
+    /// more than `COMPARED_KEPT` (`end_value.rs`) bytes, given back after
     /// the compare (CP1; spec/SURFACE.md 5.11): a compare under that keeps
     /// its blocks warm, so in steady state there are none.
     pub compares_given_back: u64,
@@ -241,12 +241,15 @@ pub struct Room {
     pub apply: u64,
     /// The judge's warming room.
     pub warm: u64,
+    /// The room of what is judged whole (`whole.rs`): a batch's facts,
+    /// notes and answer list, and a merge's and a room write's buffers.
+    pub whole: u64,
     /// Of that, each of the four buffers a merge or a room write takes out
     /// and puts back (spec/SURFACE.md 5.9): its records' keys, a room
     /// write's given rows' steps, where each sits, and the keys of the rows
-    /// it removes. Counted in `warm` too; apart, so a check sees a buffer
-    /// not put back, which leaves no room where one was.
-    pub expand: [u64; 4],
+    /// it removes. Apart, so a check sees a buffer not put back, which
+    /// leaves no room where one was.
+    pub made: [u64; 4],
     /// The group's list of chunks.
     pub share: u64,
     /// The window: its notices, their bytes, its saved copies and their
@@ -272,6 +275,7 @@ impl Room {
             + self.tail
             + self.apply
             + self.warm
+            + self.whole
             + self.share
             + self.window
             + self.calls

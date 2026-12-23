@@ -53,6 +53,8 @@ const FILES: &[&str] = &[
     "input.rs",
     "effect.rs",
     "judge.rs",
+    "reckon.rs",
+    "end_value.rs",
     "calls.rs",
     "run_stream.rs",
     "hand.rs",
@@ -97,7 +99,7 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     (
-        "judge.rs",
+        "end_value.rs",
         "fn give_back(keys: &mut Keys) -> bool {",
         "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
     ),
@@ -112,26 +114,26 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
 const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
     ("judge.rs", "self.repeat(", 2, "the judge's own answer to a repeat, `Judge::repeat`, not a slice repeated: a write's and a bare mark's"),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.expand)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.key)",
         2,
-        "a merge's or a room write's buffer for its records' keys, taken from the warm buffers while each is judged and put back before the write ends, on every way out: no block is made, none given back",
+        "a merge's or a room write's buffer for its records' keys, taken while each is judged and put back before the write ends, on every way out: no block is made, none given back",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.steps)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.steps)",
         1,
         "a room write's given rows' steps, taken and put back as the buffer above",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.given)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.given)",
         1,
         "where each given row's step sits, taken and put back as the buffer above",
     ),
     (
-        "judge.rs",
-        "core::mem::take(&mut self.warm.held)",
+        "whole.rs",
+        "core::mem::take(&mut self.whole.going)",
         1,
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
@@ -1118,7 +1120,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 
 /// With the `tally` feature: merges and room writes in steady state make no
 /// heap call, and put back each of the four buffers they take out of the
-/// judge's warm room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). The heap scan
+/// batch's room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). The heap scan
 /// passes over those takes by text; a buffer not put back is seen here, as
 /// a buffer with no room, even when no round grows one.
 ///
@@ -1129,7 +1131,7 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
 /// field write on the merged row, whose read folds the merge's sets as one
 /// run (`wire::edit::set_each`, SURFACE 5.12), and the apply folds each
 /// merge's run in one pass too (5.14): every such round is seen to fold a
-/// run. The warm room, the walk's, the apply's and the window's with the
+/// run. The judge's rooms, the walk's, the apply's and the window's with the
 /// effects' a take swaps with (rows made, made and removed, and removed,
 /// 5.15) are held as the warm-up left them; its warm-up takes a round for
 /// each merge size, since the apply's run reads its row once. It runs with
@@ -1159,10 +1161,9 @@ mod expand {
         keys: Keys,
         next: u64,
         index: u64,
-        /// After the warm-up, the warm room, its four buffers' rooms, the
-        /// walk's room and the apply's, which every ask must leave as they
+        /// The rooms after the warm-up, which every ask must leave as they
         /// are.
-        want: Option<(u64, [u64; 4], u64, u64)>,
+        want: Option<kernel::tally::Room>,
         /// After the warm-up, the window's room with the effects' a take
         /// swaps with it, which every take must leave as it is.
         window: Option<u64>,
@@ -1248,12 +1249,13 @@ mod expand {
             self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
             assert!(self.fx.answers.iter().all(|a| a.code == 0), "each write taken: {:?}", self.fx.answers);
             self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-            if let Some((warm, expand, ends, apply)) = self.want {
+            if let Some(want) = &self.want {
                 let room = self.g.room();
-                assert_eq!(room.expand, expand, "ask {number}: each buffer put back, none grown");
-                assert_eq!(room.warm, warm, "ask {number}: the warm room as the warm-up left it");
-                assert_eq!(room.ends, ends, "ask {number}: the walk's room as the warm-up left it");
-                assert_eq!(room.apply, apply, "ask {number}: the apply's room as the warm-up left it");
+                assert_eq!(room.made, want.made, "ask {number}: each buffer put back, none grown");
+                assert_eq!(room.whole, want.whole, "ask {number}: the batch's room as the warm-up left it");
+                assert_eq!(room.warm, want.warm, "ask {number}: the warm room as the warm-up left it");
+                assert_eq!(room.ends, want.ends, "ask {number}: the walk's room as the warm-up left it");
+                assert_eq!(room.apply, want.apply, "ask {number}: the apply's room as the warm-up left it");
             }
         }
 
@@ -1331,8 +1333,8 @@ mod expand {
             g.round(1, keys, 99);
         }
         let room = g.g.room();
-        assert!(room.expand.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
-        g.want = Some((room.warm, room.expand, room.ends, room.apply));
+        assert!(room.made.iter().all(|&r| r > 0), "each of the four buffers has room after the warm-up: {room:?}");
+        g.want = Some(room);
         g.window = Some(g.window_room());
         let mut draw = 7u64;
         for n in 2..200 {
