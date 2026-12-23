@@ -39,453 +39,25 @@
 //! is a compare of the two builds with the kernel inside (the kernel's
 //! design, risk 10).
 //!
-//! The scan reads a file as the compiler does. A comment is left out, but a
-//! `//` inside a string starts no comment, and a string, a character or a
-//! block comment ends where the compiler ends it, over several lines if it
-//! must; a file with a string or a block comment that never closes cannot
-//! be read, and is reported. An attribute is read whole, from its `[` to the
-//! closing bracket, across lines and wherever it stands on its line, and so
-//! is a `cfg!`, with any bracket, and a `cfg_attr`'s test. `path` is banned
-//! only in an attribute, and not inside a string, so a field named `path`
-//! stays fine; `unix`, `windows` and `panic` are banned only in a `cfg`.
-//!
-//! A file's unit test module is not shipped and is not scanned: a `mod` under
-//! a `#[cfg(test)]` line of its own, from that line to the module's closing
-//! brace, with only blank lines, comments and lines that each hold one whole
-//! attribute between the two. Every other line is scanned, even one under `#[cfg(test)]`, and so
-//! is every line after the test module, so a test-only item never hides the
-//! shipped lines below it. The module ends at the brace that closes its
-//! own, counted in the code, whatever each line's indent, so a module
-//! rustfmt does not lay out (`#[rustfmt::skip]`) hides nothing below it.
+//! `scan` reads the files as the compiler does, and says what ships. A file
+//! it cannot read (a string or a block comment that never closes) is
+//! reported. `path` is banned only in an attribute, and not inside a string,
+//! so a field named `path` stays fine; `unix`, `windows` and `panic` are
+//! banned only in a `cfg`.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-/// A letter, a digit or `_`: a part of a name.
-fn is_ident(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
-/// A file as the compiler reads it, one pair a line: the line's code with
-/// every comment blanked, and its bare code, with what sits inside a string
-/// or a character blanked as well. Blanks keep each line's place. So a `//`
-/// inside a string starts no comment, a `/* */` comment is one, and a
-/// string, a raw string or a block comment may run over lines. A `'` opens a
-/// character only when one character, or an escape, and a `'` follow it;
-/// else it starts a lifetime. `Err` holds the line where a string or a block
-/// comment opens and never closes: the scan cannot read such a file, and
-/// reports it.
-fn lex(text: &str) -> Result<Vec<(String, String)>, usize> {
-    #[derive(Clone, Copy)]
-    enum In {
-        Code,
-        Comment,
-        Block(u32),
-        Str,
-        Raw(usize),
-        Char(usize),
-    }
-    let cs: Vec<char> = text.chars().collect();
-    let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
-    let mut out = vec![(String::new(), String::new())];
-    let (mut state, mut line, mut opened, mut i) = (In::Code, 1, 1, 0);
-    while i < cs.len() {
-        let c = cs[i];
-        // How many chars this step takes, and whether they stay in the code
-        // and in the bare code.
-        let (len, code, bare) = match state {
-            In::Code if c == '/' && at(i + 1) == '/' => {
-                state = In::Comment;
-                (2, false, false)
-            }
-            In::Code if c == '/' && at(i + 1) == '*' => {
-                (state, opened) = (In::Block(1), line);
-                (2, false, false)
-            }
-            In::Code if c == '"' => {
-                // A raw string when an `r`, alone or after a `b` or a `c`,
-                // stands right before the quote's `#`s and is not the end of
-                // a longer name.
-                let hashes = cs[..i].iter().rev().take_while(|&&h| h == '#').count();
-                let r = i - hashes;
-                let raw = r > 0 && cs[r - 1] == 'r' && {
-                    let first = if r > 1 && matches!(cs[r - 2], 'b' | 'c') { r - 2 } else { r - 1 };
-                    first == 0 || !is_ident(cs[first - 1])
-                };
-                (state, opened) = (if raw { In::Raw(hashes) } else { In::Str }, line);
-                (1, true, true)
-            }
-            In::Code if c == '\'' => {
-                let close = if at(i + 1) == '\\' {
-                    (i + 3..cs.len()).take_while(|&k| cs[k] != '\n').find(|&k| cs[k] == '\'')
-                } else {
-                    (at(i + 1) != '\n' && at(i + 2) == '\'').then_some(i + 2)
-                };
-                if let Some(close) = close {
-                    state = In::Char(close);
-                }
-                (1, true, true)
-            }
-            In::Comment if c == '\n' => {
-                state = In::Code;
-                (1, true, true)
-            }
-            In::Block(depth) if c == '/' && at(i + 1) == '*' => {
-                state = In::Block(depth + 1);
-                (2, false, false)
-            }
-            In::Block(depth) if c == '*' && at(i + 1) == '/' => {
-                state = if depth == 1 { In::Code } else { In::Block(depth - 1) };
-                (2, false, false)
-            }
-            In::Comment | In::Block(_) => (1, false, false),
-            In::Str if c == '\\' => (2, true, false),
-            In::Str if c == '"' => {
-                state = In::Code;
-                (1, true, true)
-            }
-            In::Raw(hashes) if c == '"' && (1..=hashes).all(|k| at(i + k) == '#') => {
-                state = In::Code;
-                (1, true, true)
-            }
-            In::Char(close) if i == close => {
-                state = In::Code;
-                (1, true, true)
-            }
-            In::Str | In::Raw(_) | In::Char(_) => (1, true, false),
-            In::Code => (1, true, true),
-        };
-        for &c in &cs[i..cs.len().min(i + len)] {
-            if c == '\n' {
-                out.push((String::new(), String::new()));
-                line += 1;
-            } else {
-                let (code_line, bare_line) = out.last_mut().unwrap();
-                code_line.push(if code { c } else { ' ' });
-                bare_line.push(if bare { c } else { ' ' });
-            }
-        }
-        i += len;
-    }
-    match state {
-        In::Code | In::Comment => Ok(out),
-        _ => Err(opened),
-    }
-}
-
-fn has_word(code: &str, word: &str) -> bool {
-    let mut from = 0;
-    while let Some(i) = code[from..].find(word) {
-        let start = from + i;
-        let end = start + word.len();
-        let before = code[..start].chars().next_back().is_some_and(is_ident);
-        let after = code[end..].chars().next().is_some_and(is_ident);
-        if !before && !after {
-            return true;
-        }
-        from = end;
-    }
-    false
-}
-
-/// The lines of a file that ship, each as (number from 1, code, bare code):
-/// every line but those of a unit test module.
-fn shipped(lines: &[(String, String)]) -> Vec<(usize, &str, &str)> {
-    let bare: Vec<&str> = lines.iter().map(|(_, bare)| bare.as_str()).collect();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        match test_module_end(&bare, i) {
-            Some(end) => i = end + 1,
-            None => {
-                out.push((i + 1, lines[i].0.as_str(), bare[i]));
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// When line `at` is a `#[cfg(test)]` line that opens a unit test module, the
-/// index of the module's last line. Other attributes, comments and blank
-/// lines may sit between the two, each attribute a whole line of its own: a
-/// line with an item after its attribute ends the `#[cfg(test)]`'s reach, so
-/// a `mod` below it ships. Anything the scan cannot place (a `mod` written
-/// on one line with code in it, a brace that never closes) gives `None`, so
-/// those lines are scanned. `lines` are bare code.
-fn test_module_end(lines: &[&str], at: usize) -> Option<usize> {
-    if lines[at].trim() != "#[cfg(test)]" {
-        return None;
-    }
-    let only_attribute = |line: &str| {
-        let line = line.trim();
-        line.strip_prefix('#').is_some_and(|rest| rest.starts_with('[') && span(rest, 0).len() == rest.len())
-    };
-    let mut m = at + 1;
-    while m < lines.len() && (lines[m].trim().is_empty() || only_attribute(lines[m])) {
-        m += 1;
-    }
-    let mut item = lines.get(m)?.trim();
-    if let Some(rest) = item.strip_prefix("pub") {
-        item = rest.trim_start();
-        if let Some(rest) = item.strip_prefix('(') {
-            item = rest[rest.find(')')? + 1..].trim_start();
-        }
-    }
-    let rest = item.strip_prefix("mod ")?.trim_start();
-    let name = rest.find(|c: char| !is_ident(c)).unwrap_or(rest.len());
-    match rest[name..].trim() {
-        ";" | "{}" => Some(m),
-        "{" => close_of(lines, m + 1),
-        _ => None,
-    }
-}
-
-/// The index of the line that holds the brace that closes one opened before
-/// line `from`, counted in bare code, so a brace in a string, a character
-/// or a comment does not count, and whatever the indent of each line. A
-/// module rustfmt does not lay out (`#[rustfmt::skip]`) ends where the
-/// compiler ends it. `None` when no brace closes it, or when code follows
-/// that brace on its line: what the scan cannot place, it scans.
-fn close_of(lines: &[&str], from: usize) -> Option<usize> {
-    let mut depth = 1u32;
-    for (k, line) in lines.iter().enumerate().skip(from) {
-        for (j, c) in line.char_indices() {
-            match c {
-                '{' => depth += 1,
-                '}' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        return line[j + 1..].trim().is_empty().then_some(k);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-    None
-}
-
-/// Every `.rs` file under `dir`, in a fixed order, as (path from `src/`, path).
-fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
-    let mut entries: Vec<_> = fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()).collect();
-    entries.sort();
-    for p in entries {
-        let name = format!("{from}{}", p.file_name().unwrap().to_string_lossy());
-        if p.is_dir() {
-            sources(&p, &format!("{name}/"), out);
-        } else if name.ends_with(".rs") {
-            out.push((name, p));
-        }
-    }
-}
-
-/// Settings of the target a `cfg` can read. The native build is 64-bit and
-/// the WASM build 32-bit; code chosen by one of these could make the two
-/// builds give different bytes, and the compare of the two sees that only on
-/// the seeds it runs (the kernel's design, risk 10).
-const TARGET: [&str; 10] = [
-    "target_pointer_width",
-    "target_arch",
-    "target_os",
-    "target_family",
-    "target_endian",
-    "target_env",
-    "target_vendor",
-    "target_abi",
-    "target_feature",
-    "target_has_atomic",
-];
-
-/// What a `cfg` may read: a feature, `test`, and the words that join them.
-/// Anything else picks code by the target or the build: `target_*`, `unix`
-/// and `windows` (`target_family` written short), `panic` (`unwind` in the
-/// native build, `abort` in the WASM one), `debug_assertions`, or a macro's
-/// input, which the scan cannot read.
-const CFG_READS: [&str; 7] = ["feature", "test", "all", "any", "not", "true", "false"];
-
-/// The bare code of a file's shipped lines as one text, so that what runs
-/// over lines is read whole, with the number each line has in the file.
-struct Joined {
-    text: String,
-    numbers: Vec<usize>,
-}
-
-impl Joined {
-    fn new(lines: &[(usize, &str, &str)]) -> Self {
-        let text = lines.iter().map(|&(_, _, bare)| bare).collect::<Vec<_>>().join("\n");
-        Joined { text, numbers: lines.iter().map(|&(n, _, _)| n).collect() }
-    }
-
-    /// The line number in the file of the text's byte `at`.
-    fn line(&self, at: usize) -> usize {
-        self.numbers[self.text[..at].matches('\n').count()]
-    }
-}
-
-/// Each name in `text`, with the byte where it starts: a run of letters,
-/// digits and `_` that does not start with a digit.
-fn names(text: &str) -> Vec<(usize, &str)> {
-    let mut out = Vec::new();
-    let mut start = None;
-    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        match (start, is_ident(c)) {
-            (None, true) => start = Some(i),
-            (Some(s), false) => {
-                if !text[s..].starts_with(|c: char| c.is_ascii_digit()) {
-                    out.push((s, &text[s..i]));
-                }
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-/// The text from the bracket at byte `open` to the bracket that closes it,
-/// any kind counted, or to the text's end when none does, so a mistake here
-/// reports too much, never too little.
-fn span(text: &str, open: usize) -> &str {
-    let mut depth = 0u32;
-    for (k, c) in text[open..].char_indices() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => {
-                depth = depth.saturating_sub(1);
-                if depth == 0 {
-                    return &text[open..open + k + 1];
-                }
-            }
-            _ => {}
-        }
-    }
-    &text[open..]
-}
-
-/// Each attribute in the shipped code, as (line number, text): from its `[`
-/// to the bracket that closes it, wherever it stands on its line, read
-/// across lines in the bare code, so a word in a string or a comment is not
-/// read as a setting.
-fn attributes(joined: &Joined) -> Vec<(usize, &str)> {
-    let text = joined.text.as_str();
-    let mut out = Vec::new();
-    for (at, _) in text.match_indices('#') {
-        let rest = text[at + 1..].trim_start();
-        let rest = rest.strip_prefix('!').map_or(rest, str::trim_start);
-        if rest.starts_with('[') {
-            out.push((joined.line(at), span(text, text.len() - rest.len())));
-        }
-    }
-    out
-}
-
-/// The part of `text` before its first comma that sits inside no bracket.
-fn first_part(text: &str) -> &str {
-    let mut depth = 0u32;
-    for (k, c) in text.char_indices() {
-        match c {
-            '(' | '[' | '{' => depth += 1,
-            ')' | ']' | '}' => depth = depth.saturating_sub(1),
-            ',' if depth == 0 => return &text[..k],
-            _ => {}
-        }
-    }
-    text
-}
-
-/// What each `cfg` in the shipped code reads that it may not, as (line
-/// number, word): a `cfg` attribute, a `cfg!` with any bracket and the test
-/// of a `cfg_attr`, read across lines, wherever they stand, a macro's body
-/// included. A `cfg` or `cfg_attr` with no bracket after it, as when `cfg!`
-/// is brought in under another name, is reported by its name, and so is
-/// every `cfg_select!`, whose arms read the target with no `cfg` around
-/// them.
-fn cfg_breaks(joined: &Joined) -> Vec<(usize, &str)> {
-    let text = joined.text.as_str();
-    let mut out = Vec::new();
-    for (at, name) in names(text) {
-        if !matches!(name, "cfg" | "cfg_attr" | "cfg_select") {
-            continue;
-        }
-        let rest = text[at + name.len()..].trim_start();
-        let rest = if name == "cfg" { rest.strip_prefix('!').map_or(rest, str::trim_start) } else { rest };
-        if name == "cfg_select" || !rest.starts_with(['(', '[', '{']) {
-            out.push((joined.line(at), name));
-            continue;
-        }
-        let whole = span(text, text.len() - rest.len());
-        let inside = whole[1..].strip_suffix([')', ']', '}']).unwrap_or(&whole[1..]);
-        let test = if name == "cfg_attr" { first_part(inside) } else { inside };
-        out.extend(names(test).into_iter().filter(|(_, w)| !CFG_READS.contains(w)).map(|(_, w)| (joined.line(at), w)));
-    }
-    out
-}
-
-/// The number literals of a line of bare code that break a rule, each as
-/// written: a float, with a type word or not (`1.5`, `2e3`, `1.0f64`), and a
-/// machine-sized type word (`0usize`). A type word right after a digit is
-/// part of no name, so `has_word` does not see it there. A literal starts at
-/// a digit that ends no name and follows no point, so `pair.0` is a field.
-fn literals(bare: &str) -> Vec<String> {
-    let cs: Vec<char> = bare.chars().collect();
-    let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < cs.len() {
-        if !cs[i].is_ascii_digit() || (i > 0 && (is_ident(cs[i - 1]) || cs[i - 1] == '.')) {
-            i += 1;
-            continue;
-        }
-        let from = i;
-        let radix = if cs[i] == '0' && matches!(at(i + 1), 'x' | 'o' | 'b') { at(i + 1) } else { 'd' };
-        if radix != 'd' {
-            i += 2;
-        }
-        let digit = |c: char| match radix {
-            'x' => c.is_ascii_hexdigit() || c == '_',
-            'o' => ('0'..='7').contains(&c) || c == '_',
-            'b' => matches!(c, '0' | '1' | '_'),
-            _ => c.is_ascii_digit() || c == '_',
-        };
-        let digits = |i: usize| i + cs[i.min(cs.len())..].iter().take_while(|&&c| digit(c)).count();
-        i = digits(i);
-        let mut float = false;
-        if radix == 'd' {
-            // A point makes a float when a digit follows it, or when no
-            // second point (a range) and no name (a method) does.
-            let next = at(i + 1);
-            if at(i) == '.' && (next.is_ascii_digit() || !(next == '.' || next == '_' || next.is_ascii_alphabetic())) {
-                float = true;
-                i = digits(i + 1);
-            }
-            let sign = usize::from(matches!(at(i + 1), '+' | '-'));
-            if matches!(at(i), 'e' | 'E') && (at(i + 1 + sign).is_ascii_digit() || at(i + 1 + sign) == '_') {
-                float = true;
-                i = digits(i + 1 + sign);
-            }
-        }
-        let end = i + cs[i.min(cs.len())..].iter().take_while(|&&c| is_ident(c)).count();
-        let suffix: String = cs[i.min(cs.len())..end].iter().collect();
-        if matches!(suffix.as_str(), "usize" | "isize" | "f32" | "f64") {
-            out.push(suffix);
-        } else if float {
-            out.push(cs[from..end].iter().collect());
-        }
-        i = end;
-    }
-    out
-}
+use scan::{attributes, cfg_breaks, has_word, literals, shipped, sources, table, test_module, Joined, Line, TARGET};
 
 /// The lines of one file that break a rule, as `file:line: word`, in line
 /// order. A file whose string or block comment never closes is reported as
 /// such: the scan cannot read it.
 fn broken_in(name: &str, text: &str) -> Vec<String> {
-    let lines = match lex(text) {
+    let lines = match shipped(text) {
         Ok(lines) => lines,
         Err(n) => return vec![format!("{name}:{n}: a string or a comment that never closes")],
     };
-    let lines = shipped(&lines);
     let mut banned = vec!["HashMap", "HashSet", "f32", "f64", "unsafe", "std"];
     banned.extend(["env", "option_env", "include", "include_bytes", "include_str"]);
     banned.extend(TARGET);
@@ -493,7 +65,7 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
         banned.extend(["usize", "isize"]);
     }
     let mut broken: Vec<(usize, String)> = Vec::new();
-    for &(n, code, bare) in &lines {
+    for &Line { n, ref code, ref bare } in &lines {
         broken.extend(banned.iter().filter(|w| has_word(code, w)).map(|w| (n, w.to_string())));
         let literals =
             literals(bare).into_iter().filter(|l| name != "num.rs" || !matches!(l.as_str(), "usize" | "isize"));
@@ -506,22 +78,6 @@ fn broken_in(name: &str, text: &str) -> Vec<String> {
     broken.sort_unstable();
     broken.dedup();
     broken.into_iter().map(|(n, word)| format!("{name}:{n}: `{word}`")).collect()
-}
-
-/// `body` as the one line of a unit test module.
-fn test_module(body: &str) -> String {
-    format!("#[cfg(test)]\nmod tests {{\n    {body}\n}}\n")
-}
-
-/// The lines of one table of the manifest, without blank lines and comments.
-fn table<'a>(manifest: &'a str, header: &str) -> Vec<&'a str> {
-    manifest
-        .lines()
-        .skip_while(|l| l.trim() != header)
-        .skip(1)
-        .take_while(|l| !l.starts_with('['))
-        .filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
-        .collect()
 }
 
 #[test]
@@ -540,18 +96,18 @@ fn wire_source_keeps_the_rules() {
 }
 
 /// What the manifest breaks. Its tables are `[package]`, `[lib]`,
-/// `[dependencies]` and `[lints]`, in that order, with no key before the
-/// first: so no dev, build or target dependencies, no `[[bin]]` or other
+/// `[dependencies]`, `[dev-dependencies]` and `[lints]`, in that order, with
+/// no key before the first: so no build or target dependencies, no `[[bin]]` or other
 /// target, and no `lib.path` written above the tables. `[lib]` holds only
 /// `doctest = false`, since a `path` there takes the crate's root from any
 /// place, where the scan of `src/` never reads it. No build script, which
-/// runs on the building machine with `std`. No dependency, and the
-/// workspace's lints.
+/// runs on the building machine with `std`. No dependency but its
+/// tests' reader of source, and the workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
     let mut broken = Vec::new();
-    if tables != ["[package]", "[lib]", "[dependencies]", "[lints]"] {
+    if tables != ["[package]", "[lib]", "[dependencies]", "[dev-dependencies]", "[lints]"] {
         broken.push(format!("the tables are {tables:?}"));
     }
     if !lines.first().is_some_and(|l| l.starts_with('[')) {
@@ -565,6 +121,10 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
     }
     if !table(manifest, "[dependencies]").is_empty() {
         broken.push("the wire crate has a dependency".to_string());
+    }
+    let dev = table(manifest, "[dev-dependencies]");
+    if dev != ["scan = { path = \"../scan\" }"] {
+        broken.push(format!("its tests depend on {dev:?}, not on `scan` alone"));
     }
     if table(manifest, "[lints]") != ["workspace = true"] {
         broken.push("it does not take the workspace's lints".to_string());
@@ -721,15 +281,6 @@ fn the_wire_scan_can_fail() {
     let file = "let wide = cfg!(\n    windows\n);";
     assert_eq!(broken_in("value.rs", file), ["value.rs:1: `windows`"]);
     assert!(!broken_in("value.rs", "#[cfg_attr(feature = \"slow\",\nfn f(path: u32) {}").is_empty());
-    // What the scan reads of a line: its code with comments blanked, and its
-    // bare code with strings and characters blanked as well. A lifetime is
-    // not a character.
-    let read = |text: &str| lex(text).unwrap().swap_remove(0);
-    let (code, bare) = read("let q = ['\"', '\\''];  let s = r#\"a\"b\"#; // c");
-    assert_eq!(code, "let q = ['\"', '\\''];  let s = r#\"a\"b\"#;     ");
-    assert_eq!(bare, "let q = [' ', '  '];  let s = r#\"   \"#;     ");
-    let (_, bare) = read("fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"a\\\"b\" }");
-    assert_eq!(bare, "fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"    \" }");
     // A string or a block comment runs over lines, and ends where the
     // compiler ends it; one that never closes makes a file the scan cannot
     // read, and is reported.

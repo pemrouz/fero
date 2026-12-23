@@ -21,6 +21,10 @@ path = "src/bin/raft-diff.rs"
 [dependencies]
 raft = { path = "../raft" }
 
+[dev-dependencies]
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
+
 [lints.rust]
 unsafe_code = "forbid"
 unused_must_use = "deny"

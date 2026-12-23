@@ -35,6 +35,8 @@ wire = { path = "../wire" }
 # The runner of healing's tables. It turns no switch on, so the kernel's own
 # tests run without the markers unless `switch` is asked for.
 rule = { path = "../rule", features = ["plants"] }
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
 
 [lints]
 workspace = true
