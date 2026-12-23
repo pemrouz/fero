@@ -18,19 +18,6 @@ import { type FeroError, refused } from './error.ts'
 /** A link's callback. */
 export type Callback = (value: unknown, c: Commit) => void
 
-/** One link's inside, as its selection and the fold see it. */
-export interface Sink {
-  readonly fn: Callback | null
-  /** Its path below its row: empty on a row or on the root. */
-  readonly path: readonly Step[]
-  /** Its first call: not due yet, queued, made, or never (the link ended). */
-  first: 'wait' | 'queued' | 'done' | 'ended'
-  /** The value its last call gave, for a link on a field. */
-  last: unknown
-  /** Its value now. */
-  value(): unknown
-}
-
 /** What a link asks of its selection. */
 export interface Holder {
   readonly resource: string
@@ -42,13 +29,13 @@ export interface Holder {
   /** A link's first commit: the rows the selection holds, as adds. */
   first(): Commit
   /** The link ends: the selection's count drops. */
-  drop(link: Link): void
+  drop(link: LiveLink): void
   readonly print: Printer
 }
 
 /** Calls a link's callback; a throw goes to the fault printer (`fault.1`). */
-export const call = (s: Sink, v: unknown, c: Commit, print: Printer): void => {
-  const fn = s.fn as Callback
+export const call = (l: LiveLink, v: unknown, c: Commit, print: Printer): void => {
+  const fn = l.fn as Callback
   // Off, the throw goes up into the link's step.
   if (rule('fault.1', () => true, false)) {
     try {
@@ -82,11 +69,14 @@ export const callbackOf = (resource: string, args: readonly unknown[]): Callback
   return fn
 }
 
-/** A link: the sink its selection calls, and the handle app code holds. */
-export class Link implements Sink {
+/** A link: what its selection and the fold call, and the handle app code holds. */
+export class LiveLink {
   readonly fn: Callback | null
+  /** Its path below its row: empty on a row or on the root. */
   readonly path: readonly Step[]
-  first: Sink['first'] = 'wait'
+  /** Its first call: not due yet, queued, made, or never (the link ended). */
+  first: 'wait' | 'queued' | 'done' | 'ended' = 'wait'
+  /** The value its last call gave, for a link on a field. */
   last: unknown = undefined
   readonly #held: Holder
   readonly handle: Handle
@@ -105,6 +95,7 @@ export class Link implements Sink {
 
   get resource(): string { return this.#held.resource }
 
+  /** Its value now. */
   value(): unknown { return this.#held.value(this.path) }
 
   /** The selection is ready: the first call is queued, and `ready` resolves. */
@@ -179,11 +170,11 @@ export class Link implements Sink {
 
 /** The handle `connect()` gives (API 3.10). It has no `then` (`connect.5`). */
 export class Handle {
-  readonly #link: Link
+  readonly #link: LiveLink
   /** Ends the link; bound, so it can be passed on, and safe twice. */
   readonly disconnect: () => void
 
-  constructor(link: Link) {
+  constructor(link: LiveLink) {
     this.#link = link
     this.disconnect = () => { link.end() }
   }

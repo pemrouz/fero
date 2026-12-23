@@ -30,7 +30,7 @@ import { type Parts, versionText } from './codec/version.ts'
 import { type Store, freeze, store as newStore } from './data.ts'
 import { Places, Positions, atOrPast, cursorText, past, slotsOf } from './positions.ts'
 import { type Entry, type Folder, type Taken, Unfoldable, adds, checkKey, commit, deliver, fold, perRun, pictureWrite, runWrite, storedAt, storedText, timeOf, versionNo } from './fold.ts'
-import { type Callback, type Handle, type Holder, Link } from './connect.ts'
+import { type Callback, type Handle, type Holder, LiveLink } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
 import { LinkFault } from './link.ts'
@@ -64,7 +64,7 @@ interface Base {
   readonly reads: Reads
   holds: number
   ready: boolean
-  readonly links: Set<Link>
+  readonly links: Set<LiveLink>
   /** Its count of commits: only `selection.2`'s off form reads it. */
   commits: number
   done: boolean
@@ -187,7 +187,7 @@ export class Reads {
       if (sel === had) this.#restartPart(sel)
     }
     sel.holds++
-    const link = new Link(this.#holder(sel), path, fn)
+    const link = new LiveLink(this.#holder(sel), path, fn)
     sel.links.add(link)
     if (sel.ready) link.due()
     this.#net.poke()
@@ -348,7 +348,7 @@ export class Reads {
   // ---- A selection's end ----
 
   /** A link ended: at the selection's last, it ends (`subscribe.27`). */
-  #drop(sel: Whole | Part, link: Link): void {
+  #drop(sel: Whole | Part, link: LiveLink): void {
     if (!sel.links.delete(link)) return
     sel.holds--
     // Off, the last disconnect sends no END and the selection stays.
