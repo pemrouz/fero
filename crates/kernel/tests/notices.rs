@@ -1,4 +1,4 @@
-//! One notice a row a take (spec/SURFACE.md 5.15, pick 6), through the
+//! One notice a row a take (spec/SURFACE.md 5.15), through the
 //! door, on a leader that applies its batches from its tail rows and a
 //! follower that applies them from their bytes:
 //!
@@ -801,7 +801,7 @@ fn n3_a_listened_merge_takes_its_row_twice() {
 /// shape: at its first run the judge refuses that merge `too-large`, since
 /// its records pass a batch's 1 MiB, and takes at most 12,008 keys of the
 /// shape, below the 12,850 at which a listened take passed 4 GiB before
-/// the step (spec/SURFACE.md 5.15, "As built"). So one merge of that shape
+/// the step (spec/SURFACE.md 5.15). So one merge of that shape
 /// never reached the panic. The largest it takes holds one notice and the
 /// row twice.
 #[test]

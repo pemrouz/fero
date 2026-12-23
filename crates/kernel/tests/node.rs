@@ -2134,8 +2134,8 @@ fn n_wake_reads_are_as_of_the_last_take_and_a_listen_brings_bytes() {
 }
 
 /// S6's kernel half (crates/kernel/DESIGN.md 6): while something listens,
-/// a row's notice in a take, one a row since spec/SURFACE.md 5.15, has bit
-/// 2 and, after its bytes, the row as the last take left it, or the byte 0
+/// a row's notice in a take, one a row (spec/SURFACE.md 5.15), has bit 2
+/// and, after its bytes, the row as the last take left it, or the byte 0
 /// for a row made in the take; it comes at its first record's place, with
 /// its last record's version and bytes. A take after listening went off
 /// and came back gives one kind 8 item in place of the group's notices:

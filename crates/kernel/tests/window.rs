@@ -470,8 +470,8 @@ fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
 /// A row the open window saved for a record that moved nothing (a refused
 /// field edit) notes where its notice would go, and another row's notice
 /// takes that place; the row's later record checks the place names it,
-/// so gets its own notice, not the other row's (spec/SURFACE.md 5.15, pick
-/// 3: the index is taken only when it names the row).
+/// so gets its own notice, not the other row's (spec/SURFACE.md 5.15:
+/// the index is taken only when it names the row).
 #[test]
 fn a_row_saved_by_a_refused_edit_gets_its_own_notice() {
     let mut r = Run::new();
@@ -573,7 +573,7 @@ impl Model {
             let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
             Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
         } else {
-            // One notice a row (spec/SURFACE.md 5.15, pick 1).
+            // One notice a row (spec/SURFACE.md 5.15).
             let made: Vec<_> = window.iter().map(|n| (n.0, n.1, n.2)).collect();
             let by_row = |rows: &BTreeMap<u32, (u32, Version, Option<Vec<u8>>)>| {
                 rows.values().filter_map(|(row, _, b)| b.clone().map(|b| (*row, b))).collect()

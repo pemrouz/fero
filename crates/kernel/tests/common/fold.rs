@@ -1,5 +1,5 @@
-//! The fold of a window's notices one a row (spec/SURFACE.md 5.15, pick
-//! 1), which the models of `tests/notices.rs`, `tests/runs.rs` and
+//! The fold of a window's notices one a row (spec/SURFACE.md 5.15),
+//! which the models of `tests/notices.rs`, `tests/runs.rs` and
 //! `tests/window.rs` share: each works out the notices the kernel made
 //! before that step, a notice a record, and folds a take's by this rule.
 
@@ -18,8 +18,8 @@ pub type Noted = (u8, u32, Version, Option<Vec<u8>>, Option<Vec<u8>>);
 /// of it as pick 1's fold reads: its flags, row and version.
 pub type Made = (u8, u32, Version);
 
-/// A window's notices as the kernel made them before the step, a notice a
-/// record, folded one a row by spec/SURFACE.md 5.15's pick 1: one notice
+/// A window's notices made a notice a record, folded one a row by
+/// spec/SURFACE.md 5.15: one notice
 /// for each row they name, in the order of each row's first, with the last
 /// one's version and change type; bit 3 when each of them has it; bit 5
 /// when the row was there as the last take left it (`then`) and is not now

@@ -1,10 +1,9 @@
 //! The apply's run (spec/SURFACE.md 5.14), through the door: a run of
 //! field sets one text step deep on one row in one entry, a merge's shape,
-//! is folded in one pass, and since one notice a row (5.15, pick 4)
-//! whether or not something listens, and gives every row, version, saved
+//! is folded in one pass whether or not something listens, and gives every row, version, saved
 //! copy, read-again item, log-end fact and bytes flag that the fold of
 //! each record in turn gives, and the notices that fold gives, one a row
-//! (5.15, pick 1; `common::fold`).
+//! (5.15; `common::fold`).
 //!
 //! - P1: seeded differentials against a plain model that folds each record
 //!   alone with `wire`'s `set_at` and `remove_at`, as the apply did before
@@ -214,7 +213,7 @@ impl Model {
             let then = |row: u32| self.taken.values().find(|t| t.0 == row).and_then(|t| t.2.clone().map(|b| (t.1, b)));
             Took { notices: vec![], listened, again: named.into_iter().map(|row| (row, then(row))).collect() }
         } else {
-            // One notice a row (spec/SURFACE.md 5.15, pick 1).
+            // One notice a row (spec/SURFACE.md 5.15).
             let made: Vec<_> = window.iter().map(|n| (n.0, n.1, n.2)).collect();
             let by_row = |rows: &BTreeMap<Vec<u8>, Kept>| {
                 rows.values().filter_map(|(row, _, b)| b.clone().map(|b| (*row, b))).collect()
@@ -305,7 +304,7 @@ impl Copy {
 
     /// A copy that folds each record alone, by the kernel's switch for
     /// tests (`Group::fold_runs`, built with the tally; spec/SURFACE.md
-    /// 5.15, pick 4), and listens from its start. Without the tally the
+    /// 5.15), and listens from its start. Without the tally the
     /// twin folds runs as the copy does, so only a build with the tally
     /// holds the copy to the fold of each record alone here.
     fn twin() -> Copy {
@@ -604,7 +603,7 @@ fn p1_runs_from_bytes_fold_as_each_record_alone() {
     // record alone.
     #[cfg(feature = "tally")]
     assert!(folded > 400, "{folded} runs folded in one pass");
-    // Some of them while something listened (spec/SURFACE.md 5.15, pick 4).
+    // Some of them while something listened (spec/SURFACE.md 5.15).
     #[cfg(feature = "tally")]
     assert!(folded_listened > 0, "{folded_listened} runs folded in one pass while something listened");
     assert!(
@@ -848,7 +847,7 @@ fn p1_runs_from_asks_fold_as_each_record_alone() {
     // key: each folded runs so, as the tally counts them.
     #[cfg(feature = "tally")]
     assert!(folded[0] > 20 && folded[1] > 20, "runs folded in one pass: {folded:?}, the leader's and the follower's");
-    // Some of them while something listened (spec/SURFACE.md 5.15, pick 4).
+    // Some of them while something listened (spec/SURFACE.md 5.15).
     #[cfg(feature = "tally")]
     assert!(
         folded_listened[0] > 0 && folded_listened[1] > 0,
@@ -990,7 +989,7 @@ fn p2_runs_as_they_were_refused_on_a_removed_row_and_on_a_number() {
 /// whose later sets write bytes into a field, folded in one pass while
 /// nothing listens, and, while something listens, with the tally each
 /// record alone by the kernel's switch for tests (`Group::fold_runs`;
-/// spec/SURFACE.md 5.15, pick 4), without it in one pass again. Then it
+/// spec/SURFACE.md 5.15), without it in one pass again. Then it
 /// gains, and its judge reads the flag for
 /// `shape-rule.3`: a write below a field that holds bytes, by a name that
 /// is not an index or `length`, is refused `bad-shape` the same either

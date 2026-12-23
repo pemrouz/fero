@@ -230,8 +230,8 @@ fn a_key_of_88_bytes_fits_its_place_only_with_no_value() {
 
 /// Word 3 holds a long row's buffer in its low half and the saved copy in
 /// its high half (DESIGN 2.3), or, for a place made in the window, with
-/// the half's top bit set, where its notice is (spec/SURFACE.md 5.15, pick
-/// 3): setting either keeps the other, as the value moves apart and back.
+/// the half's top bit set, where its notice is (spec/SURFACE.md 5.15):
+/// setting either keeps the other, as the value moves apart and back.
 /// The value's bytes copy out as the place reads them, onto what the
 /// buffer holds.
 #[test]

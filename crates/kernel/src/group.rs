@@ -160,7 +160,7 @@ impl Group {
         self.entered = on;
     }
 
-    /// For tests only, with the tally (spec/SURFACE.md 5.15, pick 4): with
+    /// For tests only, with the tally (spec/SURFACE.md 5.15): with
     /// `on` false, the apply folds each record alone, as before the run's
     /// pass, so a twin copy can hold what each record notes to the fold of
     /// each alone; on, as the apply ships.

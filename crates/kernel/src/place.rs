@@ -37,7 +37,7 @@
 //! the copy saved before its first edit (`window.rs`). Words 2 and 3 say
 //! which: the mark names the window, and word 3's high half the copy, or,
 //! for a place made in that window, with its top bit set, where the
-//! window's notice of the row is (spec/SURFACE.md 5.15, pick 3). A
+//! window's notice of the row is (spec/SURFACE.md 5.15). A
 //! copy holds the value's bytes as [`Place::value`] reads them, never the
 //! words, since the bytes past a row's key and value depend on its history.
 //!
@@ -63,7 +63,7 @@ pub const KEY_MAX: u32 = (1 << 24) - 1;
 
 /// A window saves fewer copies than this (`row-store.3`): word 3's high
 /// half holds a saved copy's number plus 1 below its top bit, which marks
-/// a place made in the window (spec/SURFACE.md 5.15, pick 3).
+/// a place made in the window (spec/SURFACE.md 5.15).
 pub const COPIES: u32 = (1 << 31) - 1;
 
 /// The words a place holds.
@@ -85,7 +85,7 @@ const META: u32 = 4;
 /// Word 3's halves: a long row's buffer in the low one, the saved copy in
 /// the high one; for a place made in the window its mark names, the high
 /// half's top bit set and the place of its notice in the window's notices
-/// (spec/SURFACE.md 5.15, pick 3).
+/// (spec/SURFACE.md 5.15).
 const LOW: u64 = (1 << 32) - 1;
 const SAVED_SHIFT: u32 = 32;
 const MADE: u64 = 1 << 31;

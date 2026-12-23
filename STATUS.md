@@ -12,7 +12,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 | 1, one write | Built, and its [first example](examples/01/README.md) runs: three servers, a leader killed, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed, read on the laptop. |
 | 2, groups that heal | Under way ([spec/HEAL.md](spec/HEAL.md) 6). The kernel's half of G2, G4, G5 and G8 to G13 is built as pure state; nothing calls it yet in a live server. |
 | 3, slot move | Not started. Two models hold ([models/slot-move](models/slot-move/README.md)). |
-| 4, full API | Under way ([spec/SURFACE.md](spec/SURFACE.md) 6). Built: config, versions on reads, ops and guards, batches, merges, rooms, `set(fn)`, `ttl` and `touch`. |
+| 4, full API | Under way ([spec/SURFACE.md](spec/SURFACE.md) 6). Built: config, versions on reads, ops and guards, batches, merges, rooms, `set(fn)`, `ttl` and `touch`, one notice a row a take (V5-72). |
 | 5 to 10 | On the `design` branch: served views, libraries, the door and tools, past one process, hosted, agents (V5-65). |
 
 `data` 5 is built on its `data-5` branch, at the pin in `tools/data.mjs`, and is not on npm yet.
@@ -36,7 +36,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Open bugs
 
-1. **A take that something listens to stops the server past 4 GiB of notices** in one group. Legal writes can reach it: 65 records on a row near 64 MiB in one entry. No wrong answer goes out ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 30). Closes with `row-store.8` in slice 2.
+1. **A take that something listens to stops the server past 4 GiB of notices** in one group. Legal writes can reach it: about 32 rows near 64 MiB changed in one take. No wrong answer goes out ([spec/SURFACE.md](spec/SURFACE.md) 7.2 item 30). Closes with `row-store.8` in slice 2.
 2. **The client model's lapse part catches 16 of 20 planted mistakes**, bar 17; accepted for slice 1 with the bar missed (V5-57, [models/client](models/client/README.md)). Closes when a wider model catches 17.
 3. **Raft: a plain `u64` sum may panic where Go's wraps**, on a run longer than one node and four messages, on the copy's own numbers alone. A peer cannot cause it (`links.7`). Closes with an edge value check over longer runs ([crates/raft-harness](crates/raft-harness/README.md)).
 4. **Raft: some rules have no test that fails without them.** About 100 mutants live; `raft-snapshot.2`, `.3` and `raft-term-vote.3` have no red row. Closes with a row each, or Go's unit tests ported.
