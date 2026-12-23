@@ -120,13 +120,16 @@ fn a_life_the_heal_starts_gets_its_turn() {
 /// seen leading in. Made again when a member link's lost message began to
 /// go again (spec/SHELL.md 5.1, "Finishing H4c"), and when a relay began to
 /// end at its leader's link down (server/DESIGN.md 2.5); `solo`, with no
-/// member link, kept its line both times.
+/// member link, kept its line both times. Made again when a take began to
+/// hold one notice a row (spec/SURFACE.md 5.15): Node's tape folds each
+/// take's items, so every hash moved, with each seed's events and counters
+/// as they were.
 #[test]
 fn the_first_seeds_keep_their_recorded_lines() {
     let want = [
-        (FullConfig::BASE, false, "base 1 8632 4e2716e515e8a1b6 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
-        (FullConfig::SOLO, false, "solo 1 854 40aa5a5b33e0b4c0 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
-        (FullConfig::BASE, true, "base 1 8869 8c21be64c14a1332 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
+        (FullConfig::BASE, false, "base 1 8632 d40bce511c39d39d heal 6 crashes 6 cuts 6 lost 428 gains 15"),
+        (FullConfig::SOLO, false, "solo 1 854 35528b2b97e8c5f2 heal 0 crashes 7 cuts 0 lost 49 gains 14"),
+        (FullConfig::BASE, true, "base 1 8869 d02e9f756b721461 heal 6 crashes 6 cuts 6 lost 428 gains 15"),
     ];
     for (cfg, readers, line) in want {
         let (mut e, mut d) = world(cfg);
