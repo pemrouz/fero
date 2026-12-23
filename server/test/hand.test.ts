@@ -8,6 +8,7 @@ import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { type AskWrite, type Guard, type Op, encodeAskItem } from '../../client/src/codec/ask.ts'
 import type { Change, Step } from '../../client/src/codec/change.ts'
+import { codeName } from '../../client/src/error.ts'
 import { type HandOutcome, putChange, putHandIn } from '../hand.ts'
 import { readHand } from './stub.ts'
 
@@ -94,11 +95,46 @@ test('each legal golden hand-in file: its meaning writes its bytes, and its byte
   assert.ok(files.includes('hand-ttl-op.txt'), 'a write with a ttl and one with an op are among them')
 })
 
-test('the stub refuses what wire refuses of a hand-in taken whole: a check, group "none", bit 6 (spec/SURFACE.md 5.8 pick 7)', () => {
-  for (const f of ['bad-hand-whole-check.txt', 'bad-hand-whole-none.txt', 'bad-hand-bit-6.txt']) {
+test('the stub refuses every hand-in wire refuses: each bad golden file', () => {
+  const bad = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('bad-hand-') && f.endsWith('.txt')).sort()
+  assert.ok(bad.length >= 30, `${bad.length} bad hand-in files`)
+  for (const f of bad) {
     const { meaning, bytes } = parse(fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
-    assert.equal(meaning.refused, 'BadHand', f)
+    assert.equal(typeof meaning.refused, 'string', f)
     assert.throws(() => readHand(bytes), Error, f)
+  }
+  // Taken whole with a check, on group "none", and bit 6 (spec/SURFACE.md 5.8 pick 7); a touch and a room write.
+  for (const f of ['whole-check', 'whole-none', 'bit-6', 'touch', 'room']) assert.ok(bad.includes(`bad-hand-${f}.txt`), f)
+})
+
+/** A hand-in on group 1 that ends as `outcome`, with these writes, numbered from 1. */
+const handOf = (outcome: HandOutcome, writes: AskWrite[]): Uint8Array => {
+  const w = new Writer(64)
+  putHandIn(w, { resource: new Uint8Array(16), group: 1, link: 7, ask: 3 }, outcome, writes.length)
+  writes.forEach((write, k) => putChange(w, k + 1, encodeAskItem({ kind: 'write', write }).bytes))
+  return w.copy()
+}
+
+test('the stub holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch or a room write', () => {
+  const set: AskWrite = { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' }, marked: false }
+  const none = valueBytes(['undefined'])
+  for (let code = 0; code < 256; code++) {
+    for (const writes of [[], [set], [set, set]]) {
+      const takes = codeName(code) !== null && (writes.length === 0 || codeName(code) === 'threw')
+      const read = () => readHand(handOf({ kind: 'refused', code, reason: none }, writes))
+      if (takes) assert.equal(read().changes.length, writes.length, `code ${code}`)
+      else assert.throws(read, Error, `code ${code} with ${writes.length} changes`)
+    }
+  }
+  const own: [AskWrite, RegExp][] = [
+    [{ ...set, marked: true }, /marked/],
+    [{ ...set, change: { ...set.change, value: undefined }, op: { kind: 'touch' } }, /touch/],
+    [{ ...set, change: { ...set.change, value: {} }, room: true }, /room write/],
+  ]
+  for (const [write, why] of own) {
+    for (const writes of [[write], [write, set], [set, write], [set, set, write]]) {
+      assert.throws(() => readHand(handOf({ kind: 'goes' }, writes)), why)
+    }
   }
 })
 
