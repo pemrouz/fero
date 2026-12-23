@@ -37,13 +37,28 @@ import { LinkFault } from './link.ts'
 import { type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { Picture } from './picture.ts'
-import { type Sub, type Subs, Stopped } from './subs.ts'
+import { type Sub, type Subs } from './subs.ts'
 
 const ZERO: Parts = { epoch: 0, seq: 0 }
 const NONE: ReadonlySet<string> = new Set()
 
 /** A frame the client cannot take: its link closes (`links.3`'s client half). */
 function fault(what: string): never { throw new LinkFault(what) }
+
+/**
+ * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
+ * the 11.7 code a one-time read rejects with (`error-shape.1`): `ended` when it has no wire code
+ * of its own. For a must-understand item, what the app is told is the owner's to say (7.3 item 5);
+ * until then this named refusal keeps the case out.
+ */
+class Stopped extends Error {
+  readonly code: number
+  constructor(what: string, code = ENDED) {
+    super(`fero: a live link stopped: ${what}`)
+    this.name = 'Stopped'
+    this.code = code
+  }
+}
 
 interface Base {
   readonly reads: Reads
@@ -96,8 +111,8 @@ interface Read {
   readonly err: (e: unknown) => void
 }
 
-/** What a subscription is for. */
-export type Selection = Whole | Part | Read
+/** What a subscription serves: a selection, or a one-time read. */
+export type Served = Whole | Part | Read
 
 /** One live view of a store: a key gives its row, frozen; its keys are the rows'. */
 const viewOf = (store: Store): object => new Proxy(Object.create(null) as object, {
@@ -420,10 +435,10 @@ export class Reads {
 
   /** A one-time read's picture: its answer, and nothing kept (`get.1`). */
   #answer(s: Sub, read: Read, row: Row | null): void {
-    if (!this.#onetime.delete(read)) return
     if (keepsRow() && row !== null) fold(this.#folder, pictureWrite([], [{ key: read.key, version: row.version, value: row.value }]))
     // Settled: the `END end` that follows it is dropped as a frame of an ended subscription.
     this.#subs.close(s, 'ended', false)
+    this.#onetime.delete(read)
     // With `version`, the picture row's version as text (SNAP field 7; 5.5 pick 2).
     if (read.version) read.ok(row === null ? undefined : withVersion(row.value, read.path, versionText(row.version.epoch, row.version.seq)))
     else read.ok(row === null ? undefined : leafAt(freeze(row.value), read.path))
@@ -538,7 +553,8 @@ export class Reads {
     }
     const store = this.#store
     // The handover: a partition with its own SUB that is ahead keeps its row.
-    const ahead = sel.kind === 'whole' ? this.#handOvers(s.group, (slot) => named?.get(slot)) : NONE
+    if (sel.kind === 'whole') this.#handOverReached(s.group, (slot) => named?.get(slot))
+    const ahead = sel.kind === 'whole' ? this.#ahead(s.group) : NONE
     const removes: string[] = []
     // Held rows of its slots that the picture lacks are removed (`subscribe.11`). Off, none is.
     if (rule('subscribe.11', () => true, false)) {
@@ -729,18 +745,19 @@ export class Reads {
 
   /** A `DELTA`'s runs are in: what its listed sequences say of the selection's place, and who is ready now. */
   #reached(s: Sub, sel: Whole | Part, listed: ReadonlyMap<number, Parts>): void {
-    const later = [...listed].filter(([slot, at]) => past(at, sel.places.get(slot) ?? ZERO))
+    let behind = false
+    for (const [slot, at] of listed) if (past(at, sel.places.get(slot) ?? ZERO)) behind = true
     if (sel.kind === 'part') {
-      // Its cursor moves to its slot's listed sequence, the other partitions' records counted.
-      this.#move(sel, new Map(later))
+      // Its `DELTA` lists its slot alone: its cursor moves there, the other partitions' records counted.
+      if (behind) this.#move(sel, listed)
       return
     }
-    if (later.length > 0) {
+    if (behind) {
       this.#subs.again(s, null, true)
       return
     }
     // A partition with its own SUB hands over once the whole has reached it.
-    this.#handOvers(s.group, (slot) => sel.places.get(slot))
+    this.#handOverReached(s.group, (slot) => sel.places.get(slot))
     // A whole that waits for the floor, and the partitions that read it, may be ready now.
     if (!sel.ready) {
       for (const [slot, floor] of sel.need) {
@@ -752,21 +769,21 @@ export class Reads {
     this.#coverAll(s.group)
   }
 
-  /**
-   * Hands over each partition of group `g` with its own `SUB` that the whole has reached, `at`
-   * its place per slot. Gives the keys of those still ahead.
-   */
-  #handOvers(g: number, at: (slot: number) => Parts | null | undefined): ReadonlySet<string> {
-    if (this.#parts.size === 0) return NONE
-    const ahead = new Set<string>()
+  /** Hands over each partition of group `g` with its own `SUB` that the whole has reached, `at` its place per slot. */
+  #handOverReached(g: number, at: (slot: number) => Parts | null | undefined): void {
     for (const p of this.#parts.values()) {
       if (p.done || p.sub === null || p.group !== g) continue
       const mine = p.places.get(p.slot)
       const theirs = at(p.slot) ?? null
       if (mine === null || (theirs !== null && atOrPast(theirs, mine))) this.#handOver(p)
-      else ahead.add(p.key)
     }
-    return ahead
+  }
+
+  /** The keys of group `g`'s partitions that keep their own `SUB`: ahead of the whole, once it has handed over those it reached. */
+  #ahead(g: number): ReadonlySet<string> {
+    const keys = new Set<string>()
+    for (const p of this.#parts.values()) if (!p.done && p.sub !== null && p.group === g) keys.add(p.key)
+    return keys
   }
 
   /**

@@ -193,7 +193,7 @@ test('a DELTA before its picture, a record of a slot it does not list or of anot
 
 
 // C4 of spec/SURFACE.md 5.13 (pick 11): an expiry, record kind 3, folds as any whole remove.
-// Planted: kind 3 folded as nothing (select.ts) turns it red.
+// Planted: kind 3 folded as nothing (reads.ts) turns it red.
 
 /** An expiry of `key` at `seq`: the slot leader's own stream, its number and floor the slot's sequence (stream-numbers.12). */
 const expiryOf = (key: string, seq: number): LogRecord => ({

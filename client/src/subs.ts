@@ -8,36 +8,22 @@
 import { rule } from './rule.ts'
 import { Reader } from './codec/num.ts'
 import { type Message, SNAP } from './codec/frame.ts'
-import { ENDED, END_CODE } from './codec/code.ts'
+import { END_CODE } from './codec/code.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE, putEnd, putSub } from './codec/flow.ts'
 import { type SlotAt } from './codec/cursor.ts'
 import { type Link, LinkFault } from './link.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Resource } from './opens.ts'
 import { type Picture } from './picture.ts'
-import { type Selection } from './reads.ts'
+import { type Served } from './reads.ts'
 
-/**
- * A subscription that stops for good: one named fault, and its handles told nothing. `code` is
- * the 11.7 code a one-time read rejects with (`error-shape.1`): `ended` when it has no wire code
- * of its own. For a must-understand item, what the app is told is the owner's to say (7.3 item 5);
- * until then this named refusal keeps the case out.
- */
-export class Stopped extends Error {
-  readonly code: number
-  constructor(what: string, code = ENDED) {
-    super(`fero: a live link stopped: ${what}`)
-    this.name = 'Stopped'
-    this.code = code
-  }
-}
-
-/** `out`: its `SUB` went, and no picture or `DELTA` came. `wait`: for its link's dial or check. */
+/** `out`: its `SUB` went, with no whole picture and no `DELTA` yet. `wait`: for its link's dial or check. */
 type State = 'new' | 'wait' | 'out' | 'live' | 'again' | 'ended' | 'stopped'
 
-/** One subscription of a selection to one group. */
+/** One subscription to one group. */
 export class Sub {
-  readonly sel: Selection
+  /** What it serves: a selection, or a one-time read. */
+  readonly sel: Served
   readonly group: number
   state: State = 'new'
   link: Link | null = null
@@ -72,7 +58,7 @@ export class Sub {
    */
   prev: { link: Link, no: number } | null = null
 
-  constructor(sel: Selection, group: number, fresh: boolean) {
+  constructor(sel: Served, group: number, fresh: boolean) {
     this.sel = sel
     this.group = group
     this.fresh = fresh
@@ -106,7 +92,7 @@ export class Subs {
   get size(): number { return this.#all.size }
 
   /** A new subscription, which goes at the next drain. `fresh`: for one fresh picture. */
-  open(sel: Selection, group: number, fresh = false): Sub {
+  open(sel: Served, group: number, fresh = false): Sub {
     const s = new Sub(sel, group, fresh)
     this.#all.add(s)
     return s

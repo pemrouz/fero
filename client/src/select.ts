@@ -31,12 +31,12 @@ export class Selections {
     return r
   }
 
-  /** A link on `rows` (none: the root; one: a row) and `path` below it. */
+  // ---- One resource's (reads.ts says what each does) ----
+
   connect(res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null): Handle {
     return this.#of(res).connect(rows, path, fn)
   }
 
-  /** A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version beside the value (`get.3`). */
   get(res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
     return this.#of(res).get(rows, path, version)
   }
@@ -44,10 +44,7 @@ export class Selections {
   /** The positions seen of `res`. */
   positions(res: Resource): Positions { return this.#of(res).positions }
 
-  /**
-   * Where a selection here holds `key`'s row in `slot` (2.8): the place its holder has reached
-   * there, `at` null while its picture is pending, which holds a write too; null when none holds it.
-   */
+  /** Who holds `key`'s row in `slot` on this client, as `Reads.holding` says; a pending picture holds a write too. */
   heldAt(res: string, slot: number, key: string): { at: Parts | null } | null {
     return this.#reads.get(res)?.holding(key, slot) ?? null
   }

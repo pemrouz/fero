@@ -33,7 +33,7 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               world.ts (clock, ids, timers)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
-              link opens route session attempts queue behind lease (each keeps its part's state)
+              net link opens route session attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
