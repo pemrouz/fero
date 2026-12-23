@@ -48,7 +48,7 @@ def tlc(folder, module, cfg):
     elif "TIMEOUT" in out:
         verdict = "timeout"
     else:
-        verdict = "error"
+        raise SystemExit(f"{module} {cfg}: TLC stopped with an error, which is no catch; see {folder}/{cfg}.out")
     m = re.search(r"Invariant (\w+) is violated", out)
     steps = len(re.findall(r"^State \d+:", out, re.M))
     d = re.search(r"(\d+) distinct states found", out)
@@ -89,9 +89,6 @@ def main():
             if r["verdict"] == "violated":
                 where = f"{r['steps']} steps" if r["steps"] else "the first state"
                 row.update(caught=True, by=f"{r['inv']} on {cfg}, {where}")
-                break
-            if r["verdict"] == "error":
-                row.update(caught=True, by=f"the model stops with an error on {cfg}")
                 break
         for cfg in ([] if row["caught"] else reach):
             r = tlc(folder, module, cfg)

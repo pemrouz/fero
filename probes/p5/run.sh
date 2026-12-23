@@ -9,7 +9,7 @@
 #
 #   ./run.sh              the small bounds and the reach checks
 #   ./run.sh big          also the big bounds (each under one hour)
-#   ./run.sh big NAME...  only the named bounds, for example: big d-move reach
+#   ./run.sh [big] NAME...  only the named bounds, for example: big d-lives
 #   ./run.sh mutants      plant every mistake of mutants.txt
 #
 # A safety bound must end "pass". A reach bound must end "violated": its
@@ -40,9 +40,13 @@ LIST=$SMALL
 if [ "${1:-}" = "big" ]; then LIST="$SMALL $BIG"; shift; fi
 if [ $# -gt 0 ]; then
   PICK=""
-  for item in $LIST; do
-    rest=${item#*:}; cfg=${rest%%:*}
-    for name in "$@"; do [ "$name" = "$cfg" ] && PICK="$PICK $item"; done
+  for name in "$@"; do
+    was=$PICK
+    for item in $LIST; do
+      rest=${item#*:}; cfg=${rest%%:*}
+      [ "$name" = "$cfg" ] && PICK="$PICK $item"
+    done
+    [ "$PICK" != "$was" ] || { echo "no bound $name here (a big one needs: big $name)" >&2; exit 2; }
   done
   LIST=$PICK
 fi

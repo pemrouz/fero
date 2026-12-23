@@ -59,5 +59,3 @@ This is half of gate 11 ([kernel DESIGN](../../crates/kernel/DESIGN.md) 5.4), ru
 Each bound prints one line, `ok` or `WRONG`, with what it got and what it should get. A safety bound must say `pass`. A reach bound (`reach`, `reachdoor`, `d-reach`) must say `violated`: it claims that the goal is never reached. The last line is `ok p5`, or `FAILED p5` with exit 1.
 
 - **Compare the counts by eye.** A safety bound's distinct states should equal its line in [results/runs.txt](results/runs.txt), unless the model changed. A reach bound's count varies.
-- **A name it does not know runs nothing and still prints `ok p5`.** So does a big bound named without `big`. Look for the bound's own line.
-- **With a wrong jar, `mutants` calls every mistake caught** and writes that over the kept results. A path that is not full does the same. "The model stops with an error" beside a mistake is this, not a catch.
