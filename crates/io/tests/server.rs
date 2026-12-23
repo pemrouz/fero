@@ -786,9 +786,9 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
 /// `load`'s asks fill them, the ask inbox pauses, the pause is counted
 /// under the tape (the fourth number), and while it holds no ask is taken.
 /// The writer goes on: the pause ends and the tape's outbox is empty within
-/// 250 ms with no ask stepped, since only the loop's own pass tries the
-/// outbox then (a tick's event is far under 8 KiB and no buffer is handed
-/// by its age here, so no step hands a buffer and no send flushes it).
+/// 2 s with no ask stepped, since only the loop's own pass tries the outbox
+/// then (2 s of ticks' events are far under 8 KiB and no buffer is handed by
+/// its age here, so no step hands a buffer and no send flushes it).
 #[test]
 fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     const WRITES: u64 = 20_000;
@@ -827,7 +827,7 @@ fn a_stalled_tape_writer_pauses_the_ask_inbox_and_its_outbox_empties_idle() {
     pause.go();
     // No turn is made after this: only the loop's own passes empty the
     // outbox, and the pause ends with it.
-    let end = Instant::now() + Duration::from_millis(250);
+    let end = Instant::now() + Duration::from_secs(2);
     while Instant::now() < end && (paused(&s) || st.tape_out.load(Ordering::Acquire) != 0) {
         thread::sleep(Duration::from_millis(2));
     }

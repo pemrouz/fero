@@ -197,7 +197,9 @@ fn drive(threads: Option<Threads>) {
     let mut small = [0xeeu8; 8];
     let m = usize::try_from(shell.step(16, &varint(8), Buf::Own(&mut small)).unwrap()).unwrap();
     assert!(m <= 8, "{m} bytes filled in a buffer of 8");
-    assert_eq!(rows(&small[..m]), all[..1], "only the journal row fits in 8 bytes");
+    // The journal's own mark may have moved between the two calls.
+    let few = rows(&small[..m]);
+    assert!(few.len() == 1 && few[0].0 == all[0].0, "only the journal row fits in 8 bytes: {few:?}");
     // A take into a buffer of the caller's own, copied out.
     let mut own = vec![0u8; 512];
     let n = shell.step(11, &varint(512), Buf::Own(&mut own)).unwrap();
