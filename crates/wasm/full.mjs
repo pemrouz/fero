@@ -53,10 +53,8 @@ if (!wasm || !/^\d+$/.test(fromArg ?? '') || !/^\d+$/.test(countArg ?? '') || ![
   process.exit(2)
 }
 const module = new WebAssembly.Module(readFileSync(wasm))
-// The module imports `fero.batch` for probe P2's world. This world never
-// calls it.
 const instance = () => {
-  const made = new WebAssembly.Instance(module, { fero: { batch() {} } }).exports
+  const made = new WebAssembly.Instance(module).exports
   made.full_threads(THREADS.indexOf(threads))
   return made
 }
@@ -374,7 +372,7 @@ const clientCheck = () => {
  * what it checked.
  */
 const exportCheck = () => {
-  const panic = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), x.p2_panic_len()))
+  const panic = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.panic_ptr(), x.panic_len()))
   const fresh = () => {
     x = instance()
     trap = null
@@ -384,7 +382,7 @@ const exportCheck = () => {
     try {
       go()
     } catch (e) {
-      const text = x.p2_panic_len() > 0 ? panic() : String(e)
+      const text = x.panic_len() > 0 ? panic() : String(e)
       fresh()
       if (!want.some((w) => text.includes(w))) throw new Error(`${what}: red by another check: ${text}`)
       return
@@ -509,8 +507,8 @@ for (const name of names) {
     try {
       events = mode === 'seed' ? x.full_seed(c, lo(seed), hi(seed)) : steps(name, c, seed)
     } catch (e) {
-      const len = x.p2_panic_len()
-      const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), len)) : String(e)
+      const len = x.panic_len()
+      const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.panic_ptr(), len)) : String(e)
       // By steps, world time was read at each outside step: the seed failed
       // at that step's tick or in the next, before its next outside step.
       const after = mode === 'steps' && lastNow > 0n ? ` after tick ${lastNow - START_MS}` : ''
@@ -540,8 +538,8 @@ if (mode === 'steps' && names.includes('solo')) {
     const seed = clientCheck()
     console.log(`ok client calls: solo seed ${seed}`)
   } catch (e) {
-    const len = x.p2_panic_len()
-    const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.p2_panic_ptr(), len)) : String(e)
+    const len = x.panic_len()
+    const text = len > 0 ? new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.panic_ptr(), len)) : String(e)
     console.log(`FAIL client calls: ${text}`)
     red++
   }

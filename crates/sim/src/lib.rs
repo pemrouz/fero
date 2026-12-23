@@ -5,12 +5,9 @@
 //! A **world** is what each simulated server runs; it plugs in through the
 //! [`exec::World`] trait.
 //!
-//! Five parts, kept apart:
+//! Four parts, kept apart:
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
-//! - the probe P2 world: [`payload`], [`p2`]. Three servers, two Raft groups,
-//!   each replica the ported `raft::RawNode`. The real kernel replaces it in
-//!   slice 1.
 //! - the leader-path world of the model study `models/leader-path`: [`lead`]
 //!   (the world, the trait a copy's path plugs into), [`lead_path`] (the
 //!   model's path), [`lead_plain`] (the plain model, which shares no code
@@ -66,8 +63,6 @@ pub mod lead_plain_shapes;
 pub mod lead_script;
 pub mod net;
 pub mod num;
-pub mod p2;
-pub mod payload;
 pub mod replay;
 pub mod replay_hub;
 pub mod rng;

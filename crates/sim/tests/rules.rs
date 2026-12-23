@@ -29,8 +29,8 @@
 //!   crate root than `src/lib.rs`, so the scans read what the crate builds.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
-//! number in state or in the trace would make the two disagree. Probe P2's
-//! byte check is the backstop; this scan is the first line.
+//! number in state or in the trace would make the two disagree.
+//! `crates/wasm/compare.sh` is the backstop; this scan is the first line.
 //!
 //! The scan reads a file as the compiler does, as the kernel's and wire's
 //! walls do. A comment is left out, but a `//` inside a string starts no

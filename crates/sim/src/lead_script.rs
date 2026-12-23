@@ -2,8 +2,7 @@
 //! "Schedules and chaos", "Scripted scenarios").
 //!
 //! Each is a calm, deterministic run built with the executive's
-//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`, in the
-//! style of P2's `fresh`. Clients make no asks of their own: the script
+//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`. Clients make no asks of their own: the script
 //! makes each one. A script may hold a copy's applies past an index, so the
 //! commit runs ahead of the apply, and may start a leader transfer.
 //!

@@ -97,7 +97,7 @@
 //!   this file, on its buffers: `full_replay`, `full_replay_at` and
 //!   `full_rot`.
 //!
-//! A panic traps as before, its text at `p2_panic_ptr` and `p2_panic_len`;
+//! A panic traps as before, its text at `panic_ptr` and `panic_len`;
 //! after a trap the instance is spent.
 
 use crate::replay::split;

@@ -9,7 +9,7 @@ How long does it take from a one-line edit of a Raft rule to 200 seeds run again
 1. **The edit.** One line of [crates/raft](../../crates/raft) changes, the same line each time.
 2. **The native build.** `cargo build --release -p sim-run`: the simulator's runner with no Node.
 3. **The WASM build.** `cargo build --release -p wasm --target wasm32-unknown-unknown`: the module P2 runs under Node.
-4. **200 seeds.** A new Node process loads `data`, compiles the module and runs seeds 1 to 200 with `data` folding each committed batch, as P2's byte check ran them ([lines.mjs](../p2/lines.mjs)).
+4. **200 seeds.** A new Node process loads `data`, compiles the module and runs seeds 1 to 200 with `data` folding each committed batch, as P2's byte check ran them ([lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/lines.mjs)).
 5. **The undo.** The line goes back.
 
 Steps 2, 3 and 4 are timed one by one. After the undo the clean code is built again, not timed by the reading, so that the next run starts from a clean build, as a real edit does.
@@ -31,7 +31,7 @@ In a copy of the workspace under `WORK`, never in this tree. Other work in the t
 
 ## The checks the harness makes
 
-- **Before:** the clean build's 200 seed lines equal the first 200 lines of P2's kept list ([seeds-1-1000.txt](../p2/results/seeds-1-1000.txt)).
+- **Before:** the clean build's 200 seed lines equal the first 200 lines of P2's kept list ([seeds-1-1000.txt](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/seeds-1-1000.txt)).
 - **In each run:** the edited seeds give the same list in every run, and it differs from the kept list.
 - **After:** the edited file is byte for byte what it was before the series, and the clean seeds equal the kept list again.
 

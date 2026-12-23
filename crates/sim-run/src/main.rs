@@ -1,9 +1,6 @@
 //! The native runner of the simulator.
 //!
 //! ```text
-//! sim-run seeds <start> <count>          one line per seed: seed, events, trace hash
-//! sim-run fresh <start> <count>          the same for the fresh-world scenario
-//! sim-run time  <start> <count> <reps>   runs the seeds <reps> times; one line per repeat
 //! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path P]
 //!                                        the leader-path model: one line per seed,
 //!                                        then `ok lead ...` or `FAIL lead ...`
@@ -39,8 +36,7 @@
 //!                                        then `ok kernel-events ...` or `FAIL ...`
 //! ```
 //!
-//! It needs no Node and folds nothing. The lines of `seeds` are what probe
-//! P2's byte check compares with the WASM build's.
+//! It needs no Node and folds nothing.
 //!
 //! `--option` names one stream option of models/call-stream, such as
 //! `ka-c0`. It has no default.
@@ -154,7 +150,7 @@
 //! set the switch before each call into the kernel, so it is never read,
 //! and `lead-plants` takes it out of each part's environment.
 
-use sim::exec::{Chaos, Exec, Outcome};
+use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
 use sim::kernel_events::{Table, TABLES};
@@ -167,7 +163,6 @@ use sim::lead_kernel::{door_steps, KernelPath, BUILT as KERNEL_BUILT};
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
-use sim::p2::{fresh, NoSink, P2World};
 use sim::rng::mix;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -348,7 +343,7 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
             Ok(o) => {
-                line(seed, o);
+                println!("{seed} {} {:016x}", o.events, o.hash);
                 count_seed(exec.world(), seed, &mut repeats, &mut taken);
                 sum.add(&exec.world().counters);
                 tally.add(&exec.world().tally());
@@ -2299,10 +2294,6 @@ fn kernel_events(args: &[String]) -> ExitCode {
     }
 }
 
-fn line(seed: u64, o: Outcome) {
-    println!("{seed} {} {:016x}", o.events, o.hash);
-}
-
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
 /// <n|off>] [--threads one|group|shared2|shared3|shared4]`: seeds of the full-stack world
 /// (server/DESIGN.md 2.1, as built at S4a) under the Rust driver.
@@ -2424,54 +2415,19 @@ fn full_red(name: &str, seed: u64, tick: u32, text: &str) -> String {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("lead") => return lead(&args),
-        Some("lead-plants") => return lead_plants(&args),
-        Some("kernel-plant") => return kernel_plant(&args),
-        Some("lead-scripts") => return lead_scripts(&args),
-        Some("lead-scripts-read") => return lead_scripts_read(&args),
-        Some("lead-path") => return lead_path(&args),
-        Some("lead-sweep") => return lead_sweep(&args),
-        Some("lead-cover") => return lead_cover(&args),
-        Some("lead-dial") => return lead_dial(&args),
-        Some("kernel-events") => return kernel_events(&args),
-        Some("full") => return full(&args),
-        _ => {}
+        Some("lead") => lead(&args),
+        Some("lead-plants") => lead_plants(&args),
+        Some("kernel-plant") => kernel_plant(&args),
+        Some("lead-scripts") => lead_scripts(&args),
+        Some("lead-scripts-read") => lead_scripts_read(&args),
+        Some("lead-path") => lead_path(&args),
+        Some("lead-sweep") => lead_sweep(&args),
+        Some("lead-cover") => lead_cover(&args),
+        Some("lead-dial") => lead_dial(&args),
+        Some("kernel-events") => kernel_events(&args),
+        Some("full") => full(&args),
+        _ => usage(),
     }
-    let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
-    let (Some(mode), Some(start), Some(count)) = (args.first(), num(1), num(2)) else {
-        return usage();
-    };
-    let mut exec = Exec::new(P2World::new(NoSink));
-    match mode.as_str() {
-        "seeds" => {
-            for seed in start..start + count {
-                line(seed, exec.run_seed(seed, Chaos::P2));
-            }
-        }
-        "fresh" => {
-            for seed in start..start + count {
-                line(seed, fresh(&mut exec, seed));
-            }
-        }
-        "time" => {
-            let Some(reps) = num(3) else { return usage() };
-            // One pass first, not timed, to warm the caches and the allocator.
-            for seed in start..start + count {
-                let _ = exec.run_seed(seed, Chaos::P2);
-            }
-            for rep in 0..reps {
-                let mut events = 0;
-                let t0 = Instant::now();
-                for seed in start..start + count {
-                    events += exec.run_seed(seed, Chaos::P2).events;
-                }
-                let ns = t0.elapsed().as_nanos();
-                println!("{{\"measure\":\"native\",\"rep\":{rep},\"seeds\":{count},\"ns\":{ns},\"events\":{events}}}");
-            }
-        }
-        _ => return usage(),
-    }
-    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
