@@ -30,7 +30,7 @@ import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
-import { Ack, Handle, ended } from '../client/src/handle.ts'
+import { Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
 import { type Tally, carriesOp, encodeWrite, itemAtIssue, optsOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
@@ -211,10 +211,10 @@ export class Run {
         // forms, item 4). An assignment is `bad-path`.
         if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
-        if (made instanceof Handle) return assign ? undefined : made
         // A refusal at issue: an assignment throws it, a verb's handle ends with it.
-        if (assign) throw made
-        return ended<Ack>(name, false, made)
+        if (!assign) return asHandle(name, made)
+        if (made instanceof Error) throw made
+        return undefined
       },
       // A hand-in's cap is reckoned from its bytes, and a touch's record holds the row's value:
       // so not built in a handler yet (spec/SURFACE.md 7.2 item 28).
@@ -225,14 +225,25 @@ export class Run {
     }
   }
 
-  /** Where its own asks go: the life's client and resource, and the run's own stream. */
-  #ownWay(): { client: Client, resource: Resource, stream: Stream } | Error {
+  /** The refusal of a `what` made after the run ended, which never leaves; null while it runs. */
+  #late(what: 'call' | 'write' | 'batch'): FeroError | null {
+    if (!this.#over && this.#end === null) return null
+    return refused('unknown', this.place.name, { detail: `a ${what} after its run ended`, hint: `Make each ${what} before the handler returns: this one never left.` })
+  }
+
+  /**
+   * An own ask: `issue` sends it through the life's client on the run's stream. The run's end
+   * waits for its handle.
+   */
+  #ownAsk<T>(issue: (client: Client, resource: Resource, stream: Stream) => Handle<T> | FeroError): Handle<T> | Error {
     const o = this.place.own()
     if (o === null) return new Error('fero: this server life has no client for a handler\'s own asks: its shell gave none')
     // Each run is a writer of its own (`stream-numbers.15`): its asks go in a stream of its own,
     // made at its first own ask. Off, in the life's session, the stream of the server's own code (J4).
     const stream = rule('stream-numbers.15', () => (this.#stream ??= o.stream()), o.client.session)
-    return { client: o.client, resource: o.resource, stream }
+    const h = issue(o.client, o.resource, stream)
+    if (h instanceof Handle) this.#asks.push(h)
+    return h
   }
 
   /**
@@ -240,16 +251,7 @@ export class Run {
    * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
   #call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): Handle<unknown> {
-    const name = this.place.name
-    if (this.#over || this.#end !== null) {
-      return ended(name, false, refused('unknown', name, { detail: 'a call after its run ended', hint: 'Make each call before the handler returns: this one never left.' }))
-    }
-    const way = this.#ownWay()
-    if (way instanceof Error) return ended(name, false, way)
-    const h = way.client.call(way.resource, steps, method, arg, opts, way.stream)
-    if (h instanceof FeroError) return ended(name, false, h)
-    this.#asks.push(h)
-    return h
+    return asHandle(this.place.name, this.#late('call') ?? this.#ownAsk((c, res, stream) => c.call(res, steps, method, arg, opts, stream)))
   }
 
   /**
@@ -261,17 +263,6 @@ export class Run {
     const group = this.place.group
     const s = stepOf(step)
     return group === null || ((typeof s === 'string' || typeof s === 'number') && this.place.groupOf(slotOfStep(s)) !== group)
-  }
-
-  /** A write to a row outside the run's group: an own ask, encoded by the client. */
-  #ownWrite(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
-    const way = this.#ownWay()
-    if (way instanceof Error) return way
-    const h = way.client.write(way.resource, steps, type, value, opts, { stream: way.stream })
-    if (h instanceof Error) return h
-    const handle = h as Handle<Ack>
-    this.#asks.push(handle)
-    return handle
   }
 
   /**
@@ -286,28 +277,21 @@ export class Run {
    */
   #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> {
     const name = this.place.name
-    if (this.#over || this.#end !== null) {
-      return ended(name, false, refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' }))
-    }
+    const late = this.#late('write')
+    if (late !== null) return ended(name, false, late)
     // A step the room path refuses (not text or a number) goes on to its refusal there.
     const room = stepOf(steps[0])
     if ((typeof room === 'string' || typeof room === 'number') && !this.#outside(room)) {
       return ended(name, false, refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN }))
     }
-    const way = this.#ownWay()
-    if (way instanceof Error) return ended(name, false, way)
-    const h = way.client.room(way.resource, steps, type, rows, opts, { stream: way.stream })
-    if (h instanceof FeroError) return ended(name, false, h)
-    this.#asks.push(h)
-    return h
+    return asHandle(name, this.#ownAsk((c, res, stream) => c.room(res, steps, type, rows, opts, stream)))
   }
 
   /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
   #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
-    if (this.#over || this.#end !== null) {
-      return refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' })
-    }
+    const late = this.#late('write')
+    if (late !== null) return late
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
@@ -316,7 +300,7 @@ export class Run {
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
     // refusal is the same on either row and makes no stream.
-    if (this.#outside(w.key.rows[0])) return this.#ownWrite(steps, type, value, opts)
+    if (this.#outside(w.key.rows[0])) return this.#ownAsk((c, res, stream) => c.writeChecked(res, w, stream))
     const body = encodeWrite(name, w, false, this.#tally)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
@@ -332,21 +316,14 @@ export class Run {
    */
   #batch(writes: unknown, opts: unknown): Handle<Ack[]> {
     const name = this.place.name
-    if (this.#over || this.#end !== null) {
-      return ended(name, false, refused('unknown', name, { detail: 'a batch after its run ended', hint: 'Make each batch before the handler returns: this one never left.' }))
-    }
-    const b = batchAtIssue(name, writes, opts)
+    const late = this.#late('batch')
+    if (late !== null) return ended(name, false, late)
+    const b = batchAtIssue(name, writes, opts, this.#tally)
     if (b instanceof FeroError) return ended(name, false, b)
     const first = b.items[0]
     if (first === undefined) return ended(name, true, [])
-    if (this.#outside(first.key.rows[0])) {
-      const way = this.#ownWay()
-      if (way instanceof Error) return ended(name, false, way)
-      const h = way.client.batch(way.resource, writes, opts, { stream: way.stream })
-      if (h instanceof FeroError) return ended(name, false, h)
-      this.#asks.push(h)
-      return h
-    }
+    if (this.#outside(first.key.rows[0])) return asHandle(name, this.#ownAsk((c, res, stream) => c.batchChecked(res, b, stream)))
+    // The items were encoded together for their bounds (`write-surface.4`); a hand-in takes each alone.
     const bodies: AskBody[] = []
     for (const i of b.items) {
       const body = encodeWrite(name, i, false, this.#tally)

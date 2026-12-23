@@ -31,8 +31,8 @@ import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, noKey, textKey } from './key.ts'
-import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
-import { batchAtIssue } from './batch.ts'
+import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
+import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
 import { isFn } from './lens.ts'
@@ -233,12 +233,12 @@ export class Client {
   /**
    * A set, a remove, an assignment or an op. Gives its handle; a FeroError when a check at issue
    * refuses it, so a verb's handle rejects and an assignment throws; or, for a deriver's `from`,
-   * what the deriver's hook gives. `given` is a caller's stream and its number; the client takes
-   * the number on its session, and on a stream given with none (a server's run stream: the server
-   * page's 2.9). `assign`: an assignment made it, so no one reads its handle.
+   * what the deriver's hook gives. `given` is a caller's stream and its number; with none the
+   * client takes the number on its session. `assign`: an assignment made it, so no one reads its
+   * handle.
    */
   write(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown,
-    given?: { stream: Stream, number?: bigint }, told?: Told, assign = false): unknown {
+    given?: { stream: Stream, number: bigint }, told?: Told, assign = false): unknown {
     const to = this.#to(at, 'a write', 'write')
     if (to instanceof FeroError) return to
     const name = to.res.name
@@ -254,14 +254,28 @@ export class Client {
     }
     const item = itemAtIssue(name, steps, type, value, o)
     if (item instanceof FeroError) return item
-    const stream = given?.stream ?? this.session
+    if (hook === null) return this.#issueWrite(to, item, given?.stream ?? this.session, given?.number, told)
     // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
     // (2.15): `writeGiven` sends it later.
-    const marked = hook !== null || stream.mark
-    const body = encodeWrite(name, item, marked, this.tally)
+    const body = encodeWrite(name, item, true, this.tally)
+    return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
+  }
+
+  /** A write with its checks made goes on `stream`, marked on a deriver's: its one encode, then its issue. */
+  #issueWrite(to: To, item: Item, stream: Stream, given?: bigint, told?: Told): Handle<Ack> | FeroError {
+    const marked = stream.mark
+    const body = encodeWrite(to.res.name, item, marked, this.tally)
     if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ ...item, resource: name, body })
-    return this.#attempts.issue(to, { kind: 'write', stream, given: given?.number, marked, key: item.key, told, body })
+    return this.#attempts.issue(to, { kind: 'write', stream, given, marked, key: item.key, told, body }) as Handle<Ack>
+  }
+
+  /**
+   * A write its caller has checked (`itemAtIssue`), on the caller's stream, which the client
+   * numbers: a handler's, whose run reads the row's group first (the server page's 2.9).
+   */
+  writeChecked(at: Resource | Holder, item: Item, stream: Stream): Handle<Ack> | FeroError {
+    const to = this.#to(at, 'a write', 'write')
+    return to instanceof FeroError ? to : this.#issueWrite(to, item, stream)
   }
 
   /**
@@ -319,29 +333,33 @@ export class Client {
   touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): Handle<Ack> | FeroError {
     const to = this.#to(at, 'a touch', 'write')
     if (to instanceof FeroError) return to
-    const name = to.res.name
-    const item = touchAtIssue(name, steps, opts)
-    if (item instanceof FeroError) return item
-    const body = encodeWrite(name, item, false, this.tally)
-    if (body instanceof FeroError) return body
-    return this.#attempts.issue(to, { kind: 'write', stream: this.session, marked: false, key: item.key, body }) as Handle<Ack>
+    const item = touchAtIssue(to.res.name, steps, opts)
+    return item instanceof FeroError ? item : this.#issueWrite(to, item, this.session)
   }
 
   /**
    * A batch (2.25; batch.ts): two items or more are one attempt of one number, answered `Ack[]`
    * in the items' order. A list of no item answers `[]` and sends nothing; a list of one goes as
-   * that one write, answered `[ack]`. `given` is a stream a caller gives with no number (a
-   * server's run stream).
+   * that one write, answered `[ack]`.
    */
-  batch(at: Resource | Holder, writes: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack[]> | FeroError {
+  batch(at: Resource | Holder, writes: unknown, opts: unknown): Handle<Ack[]> | FeroError {
     const to = this.#to(at, 'a batch', 'write')
     if (to instanceof FeroError) return to
-    const name = to.res.name
-    const stream = given?.stream ?? this.session
+    const b = batchAtIssue(to.res.name, writes, opts, this.tally)
+    return b instanceof FeroError ? b : this.#issueBatch(to, b, this.session)
+  }
+
+  /** A batch its caller has checked, and so encoded and counted (`batchAtIssue`), on the caller's stream, as `writeChecked` is a write. */
+  batchChecked(at: Resource | Holder, b: Batched, stream: Stream): Handle<Ack[]> | FeroError {
+    const to = this.#to(at, 'a batch', 'write')
+    return to instanceof FeroError ? to : this.#issueBatch(to, b, stream)
+  }
+
+  /** A batch with its checks made goes on `stream`: the one encode of a list of one, then its issue. */
+  #issueBatch(to: To, b: Batched, stream: Stream): Handle<Ack[]> | FeroError {
     // A batch takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a batch goes on a stream with no mark')
-    const b = batchAtIssue(name, writes, opts, this.tally)
-    if (b instanceof FeroError) return b
+    const name = to.res.name
     const [first] = b.items
     if (first === undefined) return ended<Ack[]>(name, true, [])
     const body = b.body ?? encodeWrite(name, first, false, this.tally)
@@ -351,17 +369,15 @@ export class Client {
 
   /**
    * A room write (2.26; room.ts): `room.set(rows, opts)`, `type` update, or `room.remove(opts)`,
-   * remove, on the room `steps`, its one step; answered one `Ack` of key `[room]`. `given` is a
-   * batch's.
+   * remove, on the room `steps`, its one step; answered one `Ack` of key `[room]`. `stream` is the
+   * session's but for a server's run stream, as a call's is.
    */
-  room(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, given?: { stream: Stream }): Handle<Ack> | FeroError {
+  room(at: Resource | Holder, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, stream: Stream = this.session): Handle<Ack> | FeroError {
     const to = this.#to(at, 'a write', 'write')
     if (to instanceof FeroError) return to
-    const name = to.res.name
-    const stream = given?.stream ?? this.session
     // A room write takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
-    const r = roomAtIssue(name, steps, type, rows, opts, this.tally)
+    const r = roomAtIssue(to.res.name, steps, type, rows, opts, this.tally)
     if (r instanceof FeroError) return r
     return this.#attempts.issue(to, { kind: 'write', stream, marked: false, ...r }) as Handle<Ack>
   }
