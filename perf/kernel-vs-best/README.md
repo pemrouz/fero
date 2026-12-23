@@ -106,15 +106,15 @@ These replace the readings step B3 first recorded, whose files git's history kee
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [1](results/run-1.txt) | 144.6 | 117.1 | 103.5 | 283.3 | 1.381 | 23.8 ns | 1.856 |
-| [2](results/run-2.txt) | 129.8 | 109.0 | 94.1 | 245.8 | 1.357 | 20.7 ns | 1.818 |
-| [3](results/run-3.txt) | 137.8 | 116.9 | 102.8 | 284.2 | 1.351 | 24.1 ns | 2.039 |
-| [4](results/run-4.txt) | 142.4 | 127.2 | 100.9 | 279.0 | 1.414 | 22.4 ns | 1.894 |
-| [5](results/run-5.txt) | 136.7 | 111.4 | 98.9 | 265.9 | 1.401 | 25.3 ns | 1.821 |
-| [6](results/run-6.txt) | 139.0 | 111.5 | 97.3 | 245.3 | 1.429 | 25.8 ns | 1.752 |
-| [7](results/run-7.txt) | 131.6 | 107.9 | 95.9 | 235.2 | 1.379 | 22.7 ns | 1.803 |
-| [8](results/run-8.txt) | 134.5 | 111.7 | 96.9 | 246.4 | 1.363 | 22.1 ns | 1.846 |
-| [with link-time optimisation](results/lto-look.txt), not a pin | 122.9 | 100.7 | 99.1 | 242.7 | 1.224 | 20.3 ns | 1.957 |
+| [1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-1.txt) | 144.6 | 117.1 | 103.5 | 283.3 | 1.381 | 23.8 ns | 1.856 |
+| [2](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-2.txt) | 129.8 | 109.0 | 94.1 | 245.8 | 1.357 | 20.7 ns | 1.818 |
+| [3](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-3.txt) | 137.8 | 116.9 | 102.8 | 284.2 | 1.351 | 24.1 ns | 2.039 |
+| [4](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-4.txt) | 142.4 | 127.2 | 100.9 | 279.0 | 1.414 | 22.4 ns | 1.894 |
+| [5](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-5.txt) | 136.7 | 111.4 | 98.9 | 265.9 | 1.401 | 25.3 ns | 1.821 |
+| [6](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-6.txt) | 139.0 | 111.5 | 97.3 | 245.3 | 1.429 | 25.8 ns | 1.752 |
+| [7](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-7.txt) | 131.6 | 107.9 | 95.9 | 235.2 | 1.379 | 22.7 ns | 1.803 |
+| [8](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-8.txt) | 134.5 | 111.7 | 96.9 | 246.4 | 1.363 | 22.1 ns | 1.846 |
+| [with link-time optimisation](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/lto-look.txt), not a pin | 122.9 | 100.7 | 99.1 | 242.7 | 1.224 | 20.3 ns | 1.957 |
 
 - **PK1 holds**: the kernel's find and set takes 1.35 to 1.43 times best's. Inside one run a form's rounds spread widely (`words` from 129.5 to 210.4 ns in run 6), which is why the reading is a median of ratios taken round by round. It reads a little higher than step B3's first kept runs (1.329 to 1.333), as the review's note on `cold`'s store foretold; one form's runs drift on this box, so how much of that is the store and how much the box is not known.
 - **PK8 holds**: places in words cost 21 to 26 ns a record more than places in bytes, 1.19 to 1.23 times, inside the 10 to 48 ns of DESIGN 2.3's scratch loop. With link-time optimisation, where both forms are inlined, it reads 20.3 ns, about the same.
@@ -125,9 +125,9 @@ These replace the readings step B3 first recorded, whose files git's history kee
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [9](results/run-9.txt) | 135.6 | 116.2 | 102.2 | 267.8 | 1.327 | 19.1 ns | 1.957 |
-| [10](results/run-10.txt) | 138.5 | 112.9 | 98.7 | 274.8 | 1.402 | 25.8 ns | 1.944 |
-| [11](results/run-11.txt) | 135.0 | 113.8 | 96.2 | 261.9 | 1.396 | 19.8 ns | 1.903 |
+| [9](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-9.txt) | 135.6 | 116.2 | 102.2 | 267.8 | 1.327 | 19.1 ns | 1.957 |
+| [10](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-10.txt) | 138.5 | 112.9 | 98.7 | 274.8 | 1.402 | 25.8 ns | 1.944 |
+| [11](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-11.txt) | 135.0 | 113.8 | 96.2 | 261.9 | 1.396 | 19.8 ns | 1.903 |
 
 They read inside the eight runs' spread but for PK1's 1.327 and PK8's 19.1 and 19.8 ns, which read a little under it, so the change moved no reading past this box's noise. The pages' ranges stay the eight runs'; the eleven kept runs together read PK1 1.327 to 1.429 and PK8 19.1 to 25.8 ns. Until step B6 a review reads PK1's part frame against the eleven: the middle of three new kept runs above 1.429 is a rise to look into, not a failed pin (DESIGN 5.6).
 
@@ -137,13 +137,13 @@ Step B4 built the fold and the apply from bytes, which this frame does not reach
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [12](results/run-12.txt) | 138.4 | 116.1 | 102.0 | 304.3 | 1.356 | 24.4 ns | 2.079 |
-| [13](results/run-13.txt) | 172.7 | 140.7 | 108.8 | 345.6 | 1.396 | 28.0 ns | 2.112 |
-| [14](results/run-14.txt) | 146.2 | 116.7 | 104.2 | 307.2 | 1.396 | 30.8 ns | 2.143 |
+| [12](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-12.txt) | 138.4 | 116.1 | 102.0 | 304.3 | 1.356 | 24.4 ns | 2.079 |
+| [13](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-13.txt) | 172.7 | 140.7 | 108.8 | 345.6 | 1.396 | 28.0 ns | 2.112 |
+| [14](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-14.txt) | 146.2 | 116.7 | 104.2 | 307.2 | 1.396 | 30.8 ns | 2.143 |
 
 - **No rise in PK1's part frame**: the middle of the three reads 1.396, under 1.429, the highest of the eleven runs kept at step B3 (DESIGN 5.6).
 - **PK8 holds**, at 24.4 to 30.8 ns under its bar of 48, but two runs read above the eleven runs' 19.1 to 25.8 ns, and `cold` over `words` reads 2.08 to 2.14, above 1.75 to 2.04. Run 13 is slower in every form.
-- A fourth run at the same commit, made just after, with the load at 0.5, read PK1 1.443 and PK8 34.4 ns ([15](results/run-15.txt): `words` 163.5, `bytes` 112.0, `best` 104.8, `cold` 328.4, `cold` over `words` 2.030). The reading above takes the first three, as DESIGN 5.6 says; the fourth is kept and given since it was made.
+- A fourth run at the same commit, made just after, with the load at 0.5, read PK1 1.443 and PK8 34.4 ns ([15](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-15.txt): `words` 163.5, `bytes` 112.0, `best` 104.8, `cold` 328.4, `cold` over `words` 2.030). The reading above takes the first three, as DESIGN 5.6 says; the fourth is kept and given since it was made.
 - To tell the code from the box, the two commits then ran in turn, from copies of the tree: `9cf3378`, step B3's last kept runs, then `be1889d`, three times each. There they read alike: PK1 1.357 to 1.383 at step B3 and 1.360 to 1.397 at step B4, PK8 22.4 to 25.9 ns and 20.9 to 25.4 ns ([`in-turn-*.txt`](results)). PK1 read a little higher at step B4 in each of the three pairs, by 0.003 to 0.024, inside both spreads, and step B4 always ran second; a gap that small this box cannot tell from noise. So the higher readings above read as the box's, not step B4's code's *(measured, provisional: six runs, three of each, in turn)*.
 
 | In turn | words | bytes | best | cold | PK1 | PK8 | cold over words |
@@ -163,9 +163,9 @@ Step B5 built the judge, its tables and the open batch, but the frame is as step
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [16](results/run-16.txt) | 139.3 | 117.2 | 101.1 | 292.7 | 1.375 | 23.5 ns | 2.068 |
-| [17](results/run-17.txt) | 133.1 | 108.6 | 96.3 | 259.5 | 1.381 | 23.3 ns | 1.985 |
-| [18](results/run-18.txt) | 133.0 | 109.9 | 97.8 | 259.3 | 1.357 | 22.8 ns | 1.942 |
+| [16](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-16.txt) | 139.3 | 117.2 | 101.1 | 292.7 | 1.375 | 23.5 ns | 2.068 |
+| [17](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-17.txt) | 133.1 | 108.6 | 96.3 | 259.5 | 1.381 | 23.3 ns | 1.985 |
+| [18](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-18.txt) | 133.0 | 109.9 | 97.8 | 259.3 | 1.357 | 22.8 ns | 1.942 |
 
 - **No rise in PK1's part frame**: the middle of the three reads 1.375, under 1.443, the highest of the fifteen runs kept on this frame, and under 1.429, the highest of step B3's eleven (DESIGN 5.6).
 - **PK8 holds**, at 22.8 to 23.5 ns under its bar of 48, inside step B3's eleven runs' 19.1 to 25.8 ns. `cold` over `words` reads 1.94 to 2.07, about B3's 1.75 to 2.04.
@@ -179,9 +179,9 @@ The check of step B5's review fixes changed the judge, the open batch and the ke
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [19](results/run-19.txt) | 139.2 | 115.0 | 100.7 | 279.1 | 1.385 | 25.0 ns | 2.011 |
-| [20](results/run-20.txt) | 141.8 | 114.0 | 101.4 | 266.9 | 1.410 | 26.0 ns | 1.907 |
-| [21](results/run-21.txt) | 133.3 | 109.9 | 96.8 | 251.4 | 1.367 | 23.3 ns | 1.875 |
+| [19](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-19.txt) | 139.2 | 115.0 | 100.7 | 279.1 | 1.385 | 25.0 ns | 2.011 |
+| [20](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-20.txt) | 141.8 | 114.0 | 101.4 | 266.9 | 1.410 | 26.0 ns | 1.907 |
+| [21](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-21.txt) | 133.3 | 109.9 | 96.8 | 251.4 | 1.367 | 23.3 ns | 1.875 |
 
 - **No rise in PK1's part frame**: the middle of the three reads 1.385, under 1.429, the highest of step B3's eleven, and under 1.443, the highest of the eighteen kept runs (DESIGN 5.6). All three read inside the eighteen runs' 1.327 to 1.443.
 - **PK8 holds**, at 23.3 to 26.0 ns under its bar of 48. Run 20's 26.0 ns reads just above step B3's eleven runs' 19.1 to 25.8 ns and inside the eighteen runs' 19.1 to 34.4 ns. `cold` over `words` reads 1.88 to 2.01, inside the eighteen runs' 1.75 to 2.14.
@@ -202,9 +202,9 @@ No file the timed rounds run changed in a way the bench builds: B6's only lines 
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [22](results/run-22.txt) | 195.9 | 159.6 | 132.3 | 391.6 | 1.446 | 28.2 ns | 2.010 |
-| [23](results/run-23.txt) | 165.0 | 150.6 | 129.3 | 330.0 | 1.421 | 25.5 ns | 2.009 |
-| [24](results/run-24.txt) | 145.6 | 115.6 | 101.6 | 281.2 | 1.413 | 28.5 ns | 1.936 |
+| [22](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-22.txt) | 195.9 | 159.6 | 132.3 | 391.6 | 1.446 | 28.2 ns | 2.010 |
+| [23](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-23.txt) | 165.0 | 150.6 | 129.3 | 330.0 | 1.421 | 25.5 ns | 2.009 |
+| [24](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-24.txt) | 145.6 | 115.6 | 101.6 | 281.2 | 1.413 | 28.5 ns | 1.936 |
 
 - **No rise in PK1's part frame**: the middle of the three reads 1.421, under 1.443, the highest of the twenty-one runs kept on this frame before them (DESIGN 5.6). Run 22 alone reads 1.446, just above it. Its rounds spread wide, and so did run 23's: `best` reads 132.3 and 129.3 ns at the median, where the twenty-one runs read 94.1 to 108.8, and 95.6 and 97.3 at their lows. Every form's median read slower in those two runs, by a fifth to a half, and the ratio moved far less.
 - **PK8 holds**, at 25.5 to 28.5 ns under its bar of 48. Runs 22 and 24 read above step B3's eleven runs' 19.1 to 25.8 ns and inside the twenty-one runs' 19.1 to 34.4 ns. `cold` over `words` reads 1.94 to 2.01, inside the twenty-one runs' 1.75 to 2.14.
@@ -234,17 +234,17 @@ The part frame, PK1's and PK8's, as before:
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [25](results/run-25.txt) | 134.8 | 109.3 | 94.5 | 260.9 | 1.425 | 26.0 ns | 1.951 |
-| [26](results/run-26.txt) | 135.5 | 110.0 | 96.9 | 272.2 | 1.402 | 25.0 ns | 2.065 |
-| [27](results/run-27.txt) | 134.5 | 111.2 | 96.9 | 266.8 | 1.402 | 25.9 ns | 1.946 |
+| [25](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-25.txt) | 134.8 | 109.3 | 94.5 | 260.9 | 1.425 | 26.0 ns | 1.951 |
+| [26](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-26.txt) | 135.5 | 110.0 | 96.9 | 272.2 | 1.402 | 25.0 ns | 2.065 |
+| [27](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-27.txt) | 134.5 | 111.2 | 96.9 | 266.8 | 1.402 | 25.9 ns | 1.946 |
 
 The whole step, ns a record, and its ratio to best's whole step:
 
 | Run | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|
-| [25](results/run-25.txt) | 255.9 | 600.7, 2.347 | 1,088.6, 4.253 | 1,204.1, 4.733 |
-| [26](results/run-26.txt) | 248.6 | 600.4, 2.436 | 1,019.1, 4.092 | 1,262.7, 4.836 |
-| [27](results/run-27.txt) | 258.9 | 626.1, 2.352 | 1,080.6, 4.116 | 1,163.8, 4.658 |
+| [25](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-25.txt) | 255.9 | 600.7, 2.347 | 1,088.6, 4.253 | 1,204.1, 4.733 |
+| [26](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-26.txt) | 248.6 | 600.4, 2.436 | 1,019.1, 4.092 | 1,262.7, 4.836 |
+| [27](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-27.txt) | 258.9 | 626.1, 2.352 | 1,080.6, 4.116 | 1,163.8, 4.658 |
 
 Its parts, the middle of the three runs for each, ns a record:
 
@@ -271,17 +271,17 @@ The part frame, PK1's and PK8's:
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [28](results/run-28.txt) | 141.3 | 114.7 | 101.2 | 308.4 | 1.378 | 25.1 ns | 1.993 |
-| [29](results/run-29.txt) | 135.5 | 111.0 | 96.6 | 264.8 | 1.412 | 24.5 ns | 1.963 |
-| [30](results/run-30.txt) | 137.5 | 113.7 | 101.0 | 276.8 | 1.382 | 24.5 ns | 1.949 |
+| [28](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-28.txt) | 141.3 | 114.7 | 101.2 | 308.4 | 1.378 | 25.1 ns | 1.993 |
+| [29](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-29.txt) | 135.5 | 111.0 | 96.6 | 264.8 | 1.412 | 24.5 ns | 1.963 |
+| [30](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-30.txt) | 137.5 | 113.7 | 101.0 | 276.8 | 1.382 | 24.5 ns | 1.949 |
 
 The whole step, ns a record, and its ratio to best's whole step:
 
 | Run | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|
-| [28](results/run-28.txt) | 260.3 | 594.1, 2.329 | 1,021.1, 4.030 | 1,168.3, 4.590 |
-| [29](results/run-29.txt) | 259.9 | 603.6, 2.358 | 984.5, 3.847 | 1,269.5, 4.528 |
-| [30](results/run-30.txt) | 277.9 | 602.6, 2.168 | 1,080.0, 3.833 | 1,465.8, 4.394 |
+| [28](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-28.txt) | 260.3 | 594.1, 2.329 | 1,021.1, 4.030 | 1,168.3, 4.590 |
+| [29](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-29.txt) | 259.9 | 603.6, 2.358 | 984.5, 3.847 | 1,269.5, 4.528 |
+| [30](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-30.txt) | 277.9 | 602.6, 2.168 | 1,080.0, 3.833 | 1,465.8, 4.394 |
 
 Its parts, the middle of the three runs for each, ns a record:
 
@@ -308,17 +308,17 @@ The part frame, PK1's and PK8's:
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [31](results/run-31.txt) | 119.0 | 98.6 | 87.5 | 225.7 | 1.364 | 21.8 ns | 1.866 |
-| [32](results/run-32.txt) | 121.5 | 101.1 | 89.5 | 240.2 | 1.364 | 21.1 ns | 1.980 |
-| [33](results/run-33.txt) | 124.4 | 102.3 | 91.4 | 236.6 | 1.359 | 22.3 ns | 1.887 |
+| [31](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-31.txt) | 119.0 | 98.6 | 87.5 | 225.7 | 1.364 | 21.8 ns | 1.866 |
+| [32](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-32.txt) | 121.5 | 101.1 | 89.5 | 240.2 | 1.364 | 21.1 ns | 1.980 |
+| [33](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-33.txt) | 124.4 | 102.3 | 91.4 | 236.6 | 1.359 | 22.3 ns | 1.887 |
 
 The whole step, ns a record, and its ratio to best's whole step:
 
 | Run | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|
-| [31](results/run-31.txt) | 239.5 | 545.5, 2.277 | 867.3, 3.620 | 1,117.1, 4.663 |
-| [32](results/run-32.txt) | 239.1 | 559.4, 2.302 | 859.1, 3.563 | 1,096.4, 4.588 |
-| [33](results/run-33.txt) | 237.7 | 544.8, 2.375 | 812.1, 3.373 | 1,119.3, 4.708 |
+| [31](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-31.txt) | 239.5 | 545.5, 2.277 | 867.3, 3.620 | 1,117.1, 4.663 |
+| [32](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-32.txt) | 239.1 | 559.4, 2.302 | 859.1, 3.563 | 1,096.4, 4.588 |
+| [33](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-33.txt) | 237.7 | 544.8, 2.375 | 812.1, 3.373 | 1,119.3, 4.708 |
 
 Its parts, the middle of the three runs for each, ns a record:
 
@@ -344,17 +344,17 @@ The part frame, PK1's and PK8's:
 
 | Run | words | bytes | best | cold | PK1 (bar 1.8) | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [34](results/run-34.txt) | 124.0 | 104.5 | 91.9 | 237.2 | 1.371 | 20.6 ns | 1.894 |
-| [35](results/run-35.txt) | 126.5 | 103.7 | 92.3 | 234.6 | 1.380 | 24.7 ns | 1.830 |
-| [36](results/run-36.txt) | 132.5 | 109.2 | 95.4 | 260.3 | 1.392 | 23.2 ns | 1.939 |
+| [34](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-34.txt) | 124.0 | 104.5 | 91.9 | 237.2 | 1.371 | 20.6 ns | 1.894 |
+| [35](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-35.txt) | 126.5 | 103.7 | 92.3 | 234.6 | 1.380 | 24.7 ns | 1.830 |
+| [36](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-36.txt) | 132.5 | 109.2 | 95.4 | 260.3 | 1.392 | 23.2 ns | 1.939 |
 
 The whole step, ns a record, and its ratio to best's whole step:
 
 | Run | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|
-| [34](results/run-34.txt) | 255.3 | 608.8, 2.298 | 870.7, 3.572 | 1,187.7, 4.741 |
-| [35](results/run-35.txt) | 245.3 | 559.1, 2.261 | 951.6, 3.780 | 1,166.9, 4.756 |
-| [36](results/run-36.txt) | 278.6 | 650.9, 2.049 | 986.2, 3.472 | 1,180.8, 4.232 |
+| [34](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-34.txt) | 255.3 | 608.8, 2.298 | 870.7, 3.572 | 1,187.7, 4.741 |
+| [35](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-35.txt) | 245.3 | 559.1, 2.261 | 951.6, 3.780 | 1,166.9, 4.756 |
+| [36](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-36.txt) | 278.6 | 650.9, 2.049 | 986.2, 3.472 | 1,180.8, 4.232 |
 
 Its parts, the middle of the three runs for each, ns a record:
 
@@ -414,17 +414,17 @@ The store frame, PK8's, and its `words` over `best`, which has no bar since step
 
 | Run | words | bytes | best | cold | words over best | PK8 (bar 48 ns) | cold over words |
 |---|---|---|---|---|---|---|---|
-| [37](results/run-37.txt) | 141.4 | 123.2 | 102.2 | 281.8 | 1.412 | 24.0 ns | 1.942 |
-| [38](results/run-38.txt) | 144.0 | 121.4 | 104.5 | 284.9 | 1.403 | 26.1 ns | 1.915 |
-| [39](results/run-39.txt) | 139.9 | 111.9 | 99.2 | 271.0 | 1.406 | 25.5 ns | 1.902 |
+| [37](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-37.txt) | 141.4 | 123.2 | 102.2 | 281.8 | 1.412 | 24.0 ns | 1.942 |
+| [38](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-38.txt) | 144.0 | 121.4 | 104.5 | 284.9 | 1.403 | 26.1 ns | 1.915 |
+| [39](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-39.txt) | 139.9 | 111.9 | 99.2 | 271.0 | 1.406 | 25.5 ns | 1.902 |
 
 PK1: each side's whole step, ns a record, the median of 21 rounds, and PK1, the median of the rounds' ratios (bar 1.8 at each count):
 
 | Run | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|
-| [37](results/run-37.txt) | 218.8 | 720.0, **3.101** | 1,140.9, **5.087** | 1,352.0, **6.107** |
-| [38](results/run-38.txt) | 213.2 | 643.4, **2.990** | 1,086.9, **4.943** | 1,228.9, **5.693** |
-| [39](results/run-39.txt) | 208.3 | 649.7, **2.990** | 1,084.8, **5.116** | 1,251.2, **5.862** |
+| [37](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-37.txt) | 218.8 | 720.0, **3.101** | 1,140.9, **5.087** | 1,352.0, **6.107** |
+| [38](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-38.txt) | 213.2 | 643.4, **2.990** | 1,086.9, **4.943** | 1,228.9, **5.693** |
+| [39](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-39.txt) | 208.3 | 649.7, **2.990** | 1,084.8, **5.116** | 1,251.2, **5.862** |
 | the middle of three | 213.2 | 649.7, **2.990** | 1,086.9, **5.087** | 1,251.2, **5.862** |
 
 The parts, the middle of the three runs for each, ns a record, and what the kernel's part takes over best's:
@@ -453,7 +453,7 @@ The thirty-nine runs kept at a commit, runs 1 to 39, read the store frame's `wor
 
 **By part** (timed, the table above). At one writer the kernel's whole step takes about 437 ns a record more than best's: the judge 178 of it, the apply 112, the ask read 94, the seal 41 (its CRC) and the commit 16. From 1 writer to 64 the judge grows by about 315 ns and the apply by about 277, and no other part grows.
 
-**Cachegrind's counts** (counted, the same on every machine; the whole record is [`results/cachegrind-b9a.txt`](results/cachegrind-b9a.txt)). The bench's count mode (see "Run it") runs each side alone, untimed: one round of 2,000 steps, then 200 steps more. Each count is the run with 200 steps less the run with none, so 51,200 records, less the same for that side's client alone, so what is left is the step alone. The kernel's second pass of the CRC, outside the step's clock, is taken out too. The cache model's last level is set to 2 MiB, one core's own L2 on this box: left to itself it takes the box's shared L3 of 260 MiB, which holds both stores whole and would count no miss past it. The bench is built with its line tables, so each count names its line.
+**Cachegrind's counts** (counted, the same on every machine; the whole record is [`results/cachegrind-b9a.txt`](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/cachegrind-b9a.txt)). The bench's count mode (see "Run it") runs each side alone, untimed: one round of 2,000 steps, then 200 steps more. Each count is the run with 200 steps less the run with none, so 51,200 records, less the same for that side's client alone, so what is left is the step alone. The kernel's second pass of the CRC, outside the step's clock, is taken out too. The cache model's last level is set to 2 MiB, one core's own L2 on this box: left to itself it takes the box's shared L3 of 260 MiB, which holds both stores whole and would count no miss past it. The bench is built with its line tables, so each count names its line.
 
 | Side | instructions a record | first-level misses | last-level misses (reads, writes) |
 |---|---|---|---|
@@ -466,9 +466,9 @@ The thirty-nine runs kept at a commit, runs 1 to 39, read the store frame's `wor
 - **Last-level misses**: 7.8, 11.0 and 11.6 a record at 1, 8 and 64 writers, against best's 3.55. The warming misses alike on both sides: the judge's touches of the key index entry and of the place's two lines miss 3.03 times a record, best's `find_all` 2.95. The rest of the kernel's misses are its streams': the kept answers (`Layer::note`) 4.27 at one writer, 5.97 at 8 and 6.20 at 64, about half of them writes of the new answer into a block not in the cache; the stream table's find 0.40, 1.78 and 2.15; and the stream's two marks 0.13 to 0.25. Best has none of these.
 - **Where the instructions go**, a record, by function (the record file lists them):
   - the ask's strict read, about 1,400: `wire::value::walk` 451 less the 219 of it the second walk runs (next line), `from_utf8` 386, `wire::value::fields` (the check that no key comes twice) 295, and the reader's `varint_long`, `change_as`, `key`, `ask_write` and `guard` 489. Best's `judge::parse`, with `value::skip`, `value::varint` and `path`, takes about 714;
-  - the second walk of each value for left-out tags, about 580: `wire::value::find` 335, and the `walk` it calls for each leaf, 219 by call site; the judge's `left_out` with all it calls, 672 ([`results/callgrind-b9a.txt`](results/callgrind-b9a.txt)). Best has none. Until B9a's review this line gave `find`'s own 335 alone, and the strict read's count held the 219;
+  - the second walk of each value for left-out tags, about 580: `wire::value::find` 335, and the `walk` it calls for each leaf, 219 by call site; the judge's `left_out` with all it calls, 672 ([`results/callgrind-b9a.txt`](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/callgrind-b9a.txt)). Best has none. Until B9a's review this line gave `find`'s own 335 alone, and the strict read's count held the 219;
   - the CRC, 164. Best runs none;
-  - the open batch: `put_varint` 143, `put_head` 92 and `Open::put` 89, and the copies `put_varint` calls, against best's `Batcher::push` 217 and `encode_in_place` 116. By call site, the judge's call of `Open::put` and all it calls take 425 a record, and best's call of `encode_in_place` 345, so the kernel's writes take about 80 more ([`results/callgrind-b9a.txt`](results/callgrind-b9a.txt)). Best's `put_text`, 84, writes its notices (`Store2::note`), not its batch. Until B9a's review this line set it on the encoding's side and read no gap here;
+  - the open batch: `put_varint` 143, `put_head` 92 and `Open::put` 89, and the copies `put_varint` calls, against best's `Batcher::push` 217 and `encode_in_place` 116. By call site, the judge's call of `Open::put` and all it calls take 425 a record, and best's call of `encode_in_place` 345, so the kernel's writes take about 80 more ([`results/callgrind-b9a.txt`](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/callgrind-b9a.txt)). Best's `put_text`, 84, writes its notices (`Store2::note`), not its batch. Until B9a's review this line set it on the encoding's side and read no gap here;
   - the apply: `Rows::change` 203, `place::put` 152 and `place::get` 106, against best's `apply_ops` 62, `set_row_at` 55 and `set_value` 34;
   - the commit: `Tail::committed` 114;
   - `Group::step` 630, the judge's and the apply's own lines built into the door, against best's `decide` 163, `find_all` 144 and `Store2::note` 138.
@@ -508,7 +508,7 @@ Until the check of B9a's review fixes, this paragraph divided the bounds by the 
 
 ### A look with link-time optimisation
 
-One run at commit `4007a14` with link-time optimisation, on 2026-12-05 at 11:13 UTC, the box's load 1.6 after its own build ([`lto-look-b9a.txt`](results/lto-look-b9a.txt)). It was not a pin, and it was not made in turn with the kept runs. Since step B9a's review PK1 is read both ways, in turn (below).
+One run at commit `4007a14` with link-time optimisation, on 2026-12-05 at 11:13 UTC, the box's load 1.6 after its own build ([`lto-look-b9a.txt`](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/lto-look-b9a.txt)). It was not a pin, and it was not made in turn with the kept runs. Since step B9a's review PK1 is read both ways, in turn (below).
 
 - Best's side: 186.3 ns a record, 13 % under the kept runs' middle (ask read 50.4, judge 109.4, close 0.3, apply 26.5, take 0.3).
 - The kernel's side: 663.5, 1,115.4 and 1,236.5 ns at 1, 8 and 64 writers, about as without.
@@ -521,12 +521,12 @@ Six runs on 2026-12-05 from 12:42 to 12:52 UTC at commit `cb367af`, the frame wi
 
 | Run | way | best | 1 writer | 8 writers | 64 writers |
 |---|---|---|---|---|---|
-| [40](results/run-40.txt) | as built | 250.5 | 774.2, **3.112** | 1,145.7, **4.989** | 1,334.1, **5.390** |
-| [lto-1](results/lto-1.txt) | link-time | 204.6 | 658.6, **3.136** | 1,142.3, **5.585** | 1,302.4, **6.151** |
-| [41](results/run-41.txt) | as built | 261.4 | 875.5, **3.248** | 1,363.6, **4.780** | 1,386.7, **5.190** |
-| [lto-2](results/lto-2.txt) | link-time | 234.3 | 760.7, **3.279** | 1,271.1, **5.690** | 1,485.2, **6.036** |
-| [42](results/run-42.txt) | as built | 240.9 | 907.7, **3.224** | 1,173.2, **4.881** | 1,438.9, **5.651** |
-| [lto-3](results/lto-3.txt) | link-time | 237.8 | 754.0, **3.220** | 1,130.3, **4.977** | 1,402.6, **6.051** |
+| [40](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-40.txt) | as built | 250.5 | 774.2, **3.112** | 1,145.7, **4.989** | 1,334.1, **5.390** |
+| [lto-1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/lto-1.txt) | link-time | 204.6 | 658.6, **3.136** | 1,142.3, **5.585** | 1,302.4, **6.151** |
+| [41](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-41.txt) | as built | 261.4 | 875.5, **3.248** | 1,363.6, **4.780** | 1,386.7, **5.190** |
+| [lto-2](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/lto-2.txt) | link-time | 234.3 | 760.7, **3.279** | 1,271.1, **5.690** | 1,485.2, **6.036** |
+| [42](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/run-42.txt) | as built | 240.9 | 907.7, **3.224** | 1,173.2, **4.881** | 1,438.9, **5.651** |
+| [lto-3](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/lto-3.txt) | link-time | 237.8 | 754.0, **3.220** | 1,130.3, **4.977** | 1,402.6, **6.051** |
 | the middle, as built | | 250.5 | 875.5, **3.224** | 1,173.2, **4.881** | 1,386.7, **5.390** |
 | the middle, link-time | | 234.3 | 754.0, **3.220** | 1,142.3, **5.585** | 1,402.6, **6.051** |
 
@@ -836,11 +836,11 @@ To see whether the frame tells the dials apart, the bench ran against copies of 
 
 | Kernel | Run | words | best | PK1 | PK8 | What it holds at a million rows |
 |---|---|---|---|---|---|---|
-| 256 places a chunk | [1](results/dial-chunk-256.txt) | 134.5 | 95.4 | 1.413 | 22.6 ns | 3,907 chunks |
+| 256 places a chunk | [1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-chunk-256.txt) | 134.5 | 95.4 | 1.413 | 22.6 ns | 3,907 chunks |
 | 1,024 places a chunk, 64 tables (as built) | runs 1 to 8 | 129.8 to 144.6 | 94.1 to 103.5 | 1.351 to 1.429 | 20.7 to 25.8 ns | 977 chunks; 2,621,440 index slots (20 MiB), 32,768 to 65,536 a table |
-| 4,096 places a chunk | [1](results/dial-chunk-4096.txt), [2](results/dial-chunk-4096-2.txt) | 153.3, 133.0 | 101.5, 97.0 | 1.467, 1.379 | 26.8, 24.2 ns | 245 chunks |
-| 16 tables | [1](results/dial-tables-16.txt) | 150.0 | 104.3 | 1.398 | 22.5 ns | 2,228,224 index slots (17 MiB), 131,072 to 262,144 a table |
-| 256 tables | [1](results/dial-tables-256.txt), [2](results/dial-tables-256-2.txt) | 154.5, 138.1 | 105.8, 97.6 | 1.451, 1.413 | 26.5, 25.4 ns | 2,863,104 index slots (21 MiB), 4,096 to 16,384 a table |
+| 4,096 places a chunk | [1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-chunk-4096.txt), [2](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-chunk-4096-2.txt) | 153.3, 133.0 | 101.5, 97.0 | 1.467, 1.379 | 26.8, 24.2 ns | 245 chunks |
+| 16 tables | [1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-tables-16.txt) | 150.0 | 104.3 | 1.398 | 22.5 ns | 2,228,224 index slots (17 MiB), 131,072 to 262,144 a table |
+| 256 tables | [1](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-tables-256.txt), [2](https://github.com/pemrouz/fero/blob/06104b4d/perf/kernel-vs-best/results/dial-tables-256-2.txt) | 154.5, 138.1 | 105.8, 97.6 | 1.451, 1.413 | 26.5, 25.4 ns | 2,863,104 index slots (21 MiB), 4,096 to 16,384 a table |
 
 Every try's PK1 falls inside the eight runs' spread as built (1.351 to 1.429) but two first tries, 4,096 places a chunk (1.467) and 256 tables (1.451), and those two read inside it when run again (1.379 and 1.413). Every try's PK8 is within about 1 ns of the runs as built (20.7 to 25.8 ns). So find and set on known keys does not tell these values apart past the box's noise, no value read faster, and the first values stand. What does tell them apart is not in this frame: a chunk's size is the room a small region holds and does not use (128 KiB at 1,024 places), and a table's size is how much one doubling copies, a pause on the writer's thread (at a million rows a doubling makes a table of up to 512 KiB with 64 tables, 2 MiB with 16). Slice 1b's runs, with real regions and real growth, settle them. The pool of kept answers does not exist before step B5.
 
