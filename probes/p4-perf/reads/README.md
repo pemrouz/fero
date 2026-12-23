@@ -1,5 +1,7 @@
 # P4-perf: reads and served views
 
+**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4-perf/reads).
+
 V5-42 chose form B-R of [P4-rust-judge](../../p4-rust-judge/README.md): on servers, Rust holds a resource's rows as bytes, Rust's kernel runs the built-in checks as writes arrive, and JavaScript judges only the writes that run app code. V5-42 named two things it makes dearer on a server. A first read of a row by key cost about 1.9 µs, against 0.66 µs for `data`'s own object row, at a million rows ([P4-bytes](../../p4-bytes/README.md)). And a served view pays to make each changed row from bytes.
 
 This page asks **how far those two costs can come down, without Rust running a view or making a JavaScript row** (BUILD 4.1 as V5-42 amended it). It tries five things, each against the baseline and against `data` 4 on object rows: (1) a cache of made rows by number id in JavaScript, kept right by version; (2) making only the fields a view or a read needs (a projection); (3) a lazy row over the bytes; (4) the value's encoding, the tagged binary form against JSON with a tagged escape (SHAPES question 2); and (5) three served views, a running sum, a top 10 and a filter, fed changed rows at 50,000 writes a second, each way. It changes no reading and no verdict. Its siblings look at [the main thread](../main/README.md) and [the Rust side](../rust/README.md).
@@ -39,7 +41,7 @@ All *(measured, provisional)*, read as P4 was read: the median of five 10 s rate
 
 The code is in this folder. Nothing outside it changed. The addon is P4-rust-judge's, by way of [P4-perf's main-thread](../main/README.md) copy (whose harness reads the wake), with every switch of that page off, and with the additions below. It runs form B-R and, for `data` 4 on object rows, P4-rust-judge's form A-R. Rust still never makes a JavaScript row, runs a view or runs app code: it finds rows, compares versions and copies bytes *(checked by reading)*.
 
-**Rust** ([src/lib.rs](src/lib.rs), [src/store.rs](src/store.rs), [src/judge.rs](src/judge.rs), [src/value.rs](src/value.rs)):
+**Rust** ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/src/lib.rs), [src/store.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/src/store.rs), [src/judge.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/src/judge.rs), [src/value.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/src/value.rs)):
 
 - **A notice can carry its row's slot**, the row's number in Rust's store, after its version (a setup switch). Way 1 and the kept keys use it.
 - **`getc` and `getb`, a read for a cache by slot.** Rust finds the row's slot and its version as `data` knows it, and copies no bytes when JavaScript already holds a row made at that version: JavaScript's column of kept versions is one of the call's arrays. `getb` is the same with its four buffers bound once by `bind`, so the read crosses with two numbers, not four typed arrays (`bound`).
@@ -50,10 +52,10 @@ The code is in this folder. Nothing outside it changed. The addon is P4-rust-jud
 
 **JavaScript**:
 
-- [make.mjs](make.mjs): the ways to make a row from bytes. `Shaped`, a decoder that knows each shape of object it has seen (a small function per shape, made once, that checks the keys' bytes in line and builds the object in one go); `projector`, which makes only the named fields and skips the rest; `Lazy`, rows that keep their bytes as a one-byte string and make each field on first read (a class per shape, with a getter per field), and the same behind a Proxy; and the JSON form with PA-1b's tagged escape.
-- [backing.mjs](backing.mjs): P4-rust-judge's byte store behind `data`'s source, with each way as an option: the cache (none, by key, or by slot), how rows are made (whole, shaped, projected, lazy), kept keys, keys as slot numbers, and bound reads.
-- [rd.mjs](rd.mjs): the served views, P4's two lines, memory, and the check. A form is a base, a view and ways, joined by `+`.
-- [reads.mjs](reads.mjs): reads by key, making rows, and the heap a kept row costs.
+- [make.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/make.mjs): the ways to make a row from bytes. `Shaped`, a decoder that knows each shape of object it has seen (a small function per shape, made once, that checks the keys' bytes in line and builds the object in one go); `projector`, which makes only the named fields and skips the rest; `Lazy`, rows that keep their bytes as a one-byte string and make each field on first read (a class per shape, with a getter per field), and the same behind a Proxy; and the JSON form with PA-1b's tagged escape.
+- [backing.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/backing.mjs): P4-rust-judge's byte store behind `data`'s source, with each way as an option: the cache (none, by key, or by slot), how rows are made (whole, shaped, projected, lazy), kept keys, keys as slot numbers, and bound reads.
+- [rd.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/rd.mjs): the served views, P4's two lines, memory, and the check. A form is a base, a view and ways, joined by `+`.
+- [reads.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/reads.mjs): reads by key, making rows, and the heap a kept row costs.
 
 **The forms.**
 
@@ -77,7 +79,7 @@ The code is in this folder. Nothing outside it changed. The addon is P4-rust-jud
 
 ## 2. A read by key
 
-A read through `data`'s own `get`, in a random order, as P4-bytes read it: a first read of each row, then a read again in another order. ns a read, the median of three runs (the range in [results/verdict.txt](results/verdict.txt)) *(measured, provisional)*.
+A read through `data`'s own `get`, in a random order, as P4-bytes read it: a first read of each row, then a read again in another order. ns a read, the median of three runs (the range in [results/verdict.txt](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/verdict.txt)) *(measured, provisional)*.
 
 | ns a read | 10,000: first | 10,000: again | 1,000,000: first | 1,000,000: again |
 |---|---:|---:|---:|---:|
@@ -189,7 +191,7 @@ Each view is built over every row before the runs, then kept up to date by every
 | `B+topi` | 1,850,593 | 0.511 | 0.570 | 0.282 | 0.215 | 850 |
 | `B+ids+proj+topi` | 2,244,289 | **0.321** | 0.404 | 0.161 | 0.094 | 370 |
 
-All *(measured, provisional)*: five 10 s rate runs, the median; three 60 s paced runs, the 99th percentile over about 35,000 batches. No collection fell inside a window at a million rows in any form *(counted)*. [The runs](results/timing.jsonl), [the readings](results/verdict.txt).
+All *(measured, provisional)*: five 10 s rate runs, the median; three 60 s paced runs, the 99th percentile over about 35,000 batches. No collection fell inside a window at a million rows in any form *(counted)*. [The runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/timing.jsonl), [the readings](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/verdict.txt).
 
 What the tables say:
 
@@ -222,12 +224,12 @@ One 60 s run is too long for every way on every view, so each way alone ran once
 | Keys kept by slot as text | 789 | 798 | 924 | 654 | 905 |
 | Keys as slot numbers | 526 | 592 | 666 | 366 | 526 |
 
-With no view at all, keys as slot numbers make the baseline's own window shorter (0.061 ms at the mean against 0.082 at a million rows), since no key string is made per change; keys kept by slot as text make it longer (0.171), and so do rows kept by slot (0.143), each a lookup in a column of a million slots per change *(measured, one run each)*. [The runs](results/ways.jsonl).
+With no view at all, keys as slot numbers make the baseline's own window shorter (0.061 ms at the mean against 0.082 at a million rows), since no key string is made per change; keys kept by slot as text make it longer (0.171), and so do rows kept by slot (0.143), each a lookup in a column of a million slots per change *(measured, one run each)*. [The runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/ways.jsonl).
 
 - **Two ways help every view: keys as slot numbers (8 to 41 % less at a million rows) and a cheaper row (the projection or the shaped decoder: 10 to 55 % less)** *(arithmetic on the table)*. The two stack: `B+ids+proj` in section 4.
 - **The projection helps most where the view reads two rows a change** (`sumd` reads `row.n` and `prev.n`: 55 % less), and least under `data`'s `sum`, whose `Map` is most of its cost.
 - **Three ways cost more than they save on nearly every view**: the lazy row (1 to 41 % more at a million rows), rows kept by slot as a write-through (26 to 114 % more, with 0.22 to 0.33 s of collecting in 10 s), and keys kept by slot as text (from 5 % less on `topi` to 68 % more).
-- **`data` 4's ordered view at a million rows does not keep up in any form** (`run.sh side`, one 10 s paced run each) *(measured)*. On object rows (`A+top`) the main thread took the run's 1,953 steps in 5 windows; the median window took 78 s, and collecting took 18.6 s. Form A-R commits each batch through `data`'s lane on its own, so the ordered view makes its pass over every key once a batch. On bytes with field `n` kept by slot and slot numbers (`B+ids+id+proj+top`) it took 51 windows with a median of 182 ms, each holding about 38 steps: one pass a window, since the bytes form tells `data` once a take. Neither is near a batch's 5.12 ms. [The runs](results/side.jsonl).
+- **`data` 4's ordered view at a million rows does not keep up in any form** (`run.sh side`, one 10 s paced run each) *(measured)*. On object rows (`A+top`) the main thread took the run's 1,953 steps in 5 windows; the median window took 78 s, and collecting took 18.6 s. Form A-R commits each batch through `data`'s lane on its own, so the ordered view makes its pass over every key once a batch. On bytes with field `n` kept by slot and slot numbers (`B+ids+id+proj+top`) it took 51 windows with a median of 182 ms, each holding about 38 steps: one pass a window, since the bytes form tells `data` once a take. Neither is near a batch's 5.12 ms. [The runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/side.jsonl).
 
 ## 5. Memory
 
@@ -284,7 +286,7 @@ All of this section is *(reasoned)* from the runs above. Nothing here is designe
 
 ## How it was checked
 
-- **Every form gives the rows and the views a fresh read gives** *(checked)*. `rd.mjs check` runs the kernel's steps inline and tells `data` every fourth step, so between folds reads must see the rows as `data` was last told, and a commit holds four steps with some rows changed more than once. A sink keeps a copy of every row as `data` was told it; it checks each change record's prev against its copy, and takes the new row from the change record for every other change and from a fresh read for the rest, so with no view some changed rows are never made and a kept row can go stale. Between folds the check reads 64 rows through `data` every third step and compares them with the copy. At the end, against a fresh read of every row (Rust's bytes, decoded by the baseline's decoder, no cache, no way): every row read through `data`, the copy, the view (the sum, the top 10's numbers, the filter's keys and rows), and with way 1 every row it keeps. A projected form is compared on `n`. In form A the rows are `data`'s own objects, so there the views and the copy are compared with them. 68 forms pass at 10,000 and at 500 rows (1,000 steps, 256,000 writes each; at 500 rows many rows change several times a commit), and 8 at a million rows (400 steps): 144 checks ([the check](results/check.txt)).
+- **Every form gives the rows and the views a fresh read gives** *(checked)*. `rd.mjs check` runs the kernel's steps inline and tells `data` every fourth step, so between folds reads must see the rows as `data` was last told, and a commit holds four steps with some rows changed more than once. A sink keeps a copy of every row as `data` was told it; it checks each change record's prev against its copy, and takes the new row from the change record for every other change and from a fresh read for the rest, so with no view some changed rows are never made and a kept row can go stale. Between folds the check reads 64 rows through `data` every third step and compares them with the copy. At the end, against a fresh read of every row (Rust's bytes, decoded by the baseline's decoder, no cache, no way): every row read through `data`, the copy, the view (the sum, the top 10's numbers, the filter's keys and rows), and with way 1 every row it keeps. A projected form is compared on `n`. In form A the rows are `data`'s own objects, so there the views and the copy are compared with them. 68 forms pass at 10,000 and at 500 rows (1,000 steps, 256,000 writes each; at 500 rows many rows change several times a commit), and 8 at a million rows (400 steps): 144 checks ([the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/check.txt)).
 - **The check can fail** *(checked)*. Five planted mistakes each make it fail: way 1 using a kept row as prev whatever its version (`stale`); the cache by key not dropping a row when it changes (`nodrop`); one change a commit not told to `data` (`skip`, with `data`'s sum, with the sum by sink on the stack, and with the filter that keeps keys). The sum by sink fails loudly: a later change of the row it was not told of has no prev to read.
 - **The decoders make the baseline's rows** *(checked)*. Each maker in `reads.mjs make` is compared field by field with P4's lean decoder on the first 2,000 rows of each shape before it is timed, and each read form in `reads.mjs read` is compared on the first 1,000 rows.
 - **The addon's own tests** *(checked)*: 20 tests (the 18 of P4-perf's main-thread copy, one for the notices' slot and one for the JSON form's field finder), and the timing of the two encodings, run apart. The lints and the format check are clean. The one new `unsafe` block, the bound buffers, says why it is sound.
@@ -331,7 +333,7 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     sh probes/p4-perf/reads/run.sh judge                      # the readings and tables (results/verdict.txt)
     node probes/p4-perf/reads/summary.mjs                     # this page's tables
 
-`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. `FORMS="..."` reads other forms. The kept files: [the runs of P4's lines](results/timing.jsonl), [the readings](results/verdict.txt), [the reads](results/reads.jsonl), [the ways alone](results/ways.jsonl), [the side runs](results/side.jsonl), [memory](results/memory.jsonl), [the check](results/check.txt).
+`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. `FORMS="..."` reads other forms. The kept files: [the runs of P4's lines](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/timing.jsonl), [the readings](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/verdict.txt), [the reads](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/reads.jsonl), [the ways alone](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/ways.jsonl), [the side runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/side.jsonl), [memory](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/memory.jsonl), [the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/results/check.txt).
 
 ## The size
 
@@ -343,8 +345,8 @@ Code lines, with blank lines and comments left out *(counted)*. The addon is P4-
 | Rust added: the slot in a notice and in the full pass (`src/store.rs`), hashed values (`src/judge.rs`) | 21 |
 | Rust added: the JSON form's field finder (`src/value.rs`) | 74 |
 | Rust added, tests and the timing of the encodings | 88 |
-| Making rows: the shaped decoder, the projection, the lazy row, JSON with its escape ([make.mjs](make.mjs)) | 411 |
-| The byte store behind `data`, with each way ([backing.mjs](backing.mjs)) | 437 |
-| The views, the forms, the check and memory ([rd.mjs](rd.mjs); its timing code is P4-perf's main thread's) | 882 |
-| Reads, making rows and the heap a kept row costs ([reads.mjs](reads.mjs)) | 319 |
-| The verdict, the tables and the run script ([judge.mjs](judge.mjs), [summary.mjs](summary.mjs), [run.sh](run.sh)) | 333 |
+| Making rows: the shaped decoder, the projection, the lazy row, JSON with its escape ([make.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/make.mjs)) | 411 |
+| The byte store behind `data`, with each way ([backing.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/backing.mjs)) | 437 |
+| The views, the forms, the check and memory ([rd.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/rd.mjs); its timing code is P4-perf's main thread's) | 882 |
+| Reads, making rows and the heap a kept row costs ([reads.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/reads.mjs)) | 319 |
+| The verdict, the tables and the run script ([judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/judge.mjs), [summary.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/summary.mjs), [run.sh](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/reads/run.sh)) | 333 |
