@@ -971,11 +971,12 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
         .collect();
     let view: Vec<&[u8]> = raw.iter().map(Vec::as_slice).collect();
     for (t, g) in ts.iter().zip([0u16, 1]) {
+        let groups = [Group { resource: id(), group: g }];
         let made = sim::replay::Made {
             opts: group_opts(t.thread),
             every: 1,
             plant: None,
-            own: sim::replay::Own::Group { group: Group { resource: id(), group: g }, first: next },
+            own: sim::replay::Own::Groups { groups: &groups, first: next },
         };
         let mut at = [0; 4];
         let n = sim::replay::replay_made(&made, 2, &t.tape.buf, &view, &mut at)

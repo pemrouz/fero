@@ -313,17 +313,10 @@ pub struct Made<'a> {
 pub enum Own<'a> {
     /// Under `one`: own row n is chain n.
     Chain,
-    /// Under `group`: own row n is the n-th row of `group` from chain
-    /// `first`, the life's first, since a group's rows in a life are all
-    /// its thread's. A restore's piece holds the group's rows in its range.
-    Group {
-        /// The group the thread's Node holds.
-        group: tape::Group,
-        /// The life's first chain number.
-        first: u64,
-    },
-    /// As `Group`, for a thread that held each of `groups` in the life, or
-    /// none: the front's.
+    /// Under every other setting: own row n is the n-th row of `groups`
+    /// from chain `first`, the life's first, since a group's rows in a life
+    /// are all its thread's. A restore's piece holds the group's rows in its
+    /// range. The front's thread holds no group.
     Groups {
         /// The groups the thread's Node held in the life.
         groups: &'a [tape::Group],
@@ -332,8 +325,8 @@ pub enum Own<'a> {
     },
 }
 
-/// The map of [`Own`]: for `Own::Group` and `Own::Groups`, the chain number
-/// of each of the thread's own rows, from 1, read from the life's view.
+/// The map of [`Own`]: for `Own::Groups`, the chain number of each of the
+/// thread's own rows, from 1, read from the life's view.
 struct Map<'a> {
     own: Own<'a>,
     chains: Vec<u64>,
@@ -343,7 +336,7 @@ impl<'a> Map<'a> {
     fn new(own: Own<'a>, rows: &[&[u8]]) -> Map<'a> {
         let first = match own {
             Own::Chain => None,
-            Own::Group { first, .. } | Own::Groups { first, .. } => Some(first),
+            Own::Groups { first, .. } => Some(first),
         };
         let mut map = Map { own, chains: Vec::new() };
         if let Some(first) = first {
@@ -360,7 +353,7 @@ impl<'a> Map<'a> {
     fn chain(&self, n: u64) -> Option<u64> {
         match self.own {
             Own::Chain => Some(n),
-            Own::Group { .. } | Own::Groups { .. } => n.checked_sub(1).and_then(|k| self.chains.get(ix64(k)).copied()),
+            Own::Groups { .. } => n.checked_sub(1).and_then(|k| self.chains.get(ix64(k)).copied()),
         }
     }
 
@@ -379,7 +372,6 @@ impl<'a> Map<'a> {
     fn of(&self, g: &tape::Group) -> bool {
         match self.own {
             Own::Chain => true,
-            Own::Group { group, .. } => group == *g,
             Own::Groups { groups, .. } => groups.contains(g),
         }
     }
