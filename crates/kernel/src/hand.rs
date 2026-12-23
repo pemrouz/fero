@@ -260,12 +260,16 @@ impl Group {
             None
         };
         if let Some(code) = code {
-            // A first send's final refusal, or `disk-full`'s not now: it
-            // rests on the log end, as a handed-in write's does, and leaves
-            // no record.
+            // A first send's final refusal rests on the log end, as a
+            // handed-in write's does; `disk-full`'s not now goes at once, as
+            // at the door (spec/HEAL.md 2.11). Neither leaves a record.
             let (answers, stand) = (fx.count(), self.tail.stand());
             let a = Answer { reply, copy: 0, code, version: None, current: None, skipped: false, server: None };
-            self.tail.rest(a, self.open.count, false, fx);
+            if code == crate::full::DISK_FULL {
+                fx.answers.push(a);
+            } else {
+                self.tail.rest(a, self.open.count, false, fx);
+            }
             if fx.count() > answers {
                 fx.hand(answers, first.number);
             } else {

@@ -106,8 +106,6 @@ struct Run {
     next: u64,
     marks: u64,
     run: u64,
-    /// The whole hand-ins refused whose refusal rests on the log end.
-    resting: usize,
     trail: Vec<String>,
 }
 
@@ -133,7 +131,6 @@ impl Run {
             next: 100,
             marks: 100,
             run: 1,
-            resting: 0,
             trail: Vec::new(),
         }
     }
@@ -293,18 +290,11 @@ impl Run {
             a.iter().zip(&numbers).filter(|(s, _)| s.3 == DISK_FULL).map(|(_, &number)| number).collect();
         if whole {
             let data = changes.iter().any(|(_, it)| it.data());
-            let rests = data && self.is_short() && a.is_empty();
-            let refused = !refusals.is_empty() || rests;
+            let refused = !refusals.is_empty();
             self.verdict(data, refused, &format!("whole {changes:?}"), seen)?;
             if refused {
                 seen.wholes_refused += 1;
-                hold(refusals.len() <= 1, "a whole hand-in refused once")?;
-                if let Some(&first) = refusals.first() {
-                    same("refused at its first change", first, changes[0].0)?;
-                }
-                if rests {
-                    self.resting += 1;
-                }
+                same("refused once, at once, at its first change", refusals, vec![changes[0].0])?;
                 return Ok(());
             }
             let (b, numbers_b) = self.twin.hand(self.call, &changes, true);
@@ -342,9 +332,7 @@ impl Run {
         }
         self.told(was, changed)?;
         same("the twins' sealed batches", a, b)?;
-        let (full, others): (Vec<Said>, Vec<Said>) = sent_a.into_iter().partition(|s| s.3 == DISK_FULL);
-        same("the twins' answers at the commit", others, sent_b)?;
-        same("the resting refusals answered", full.len(), core::mem::take(&mut self.resting))?;
+        same("the twins' answers at the commit, no disk-full among them", sent_a, sent_b)?;
         same("the twins' rows", self.short.rows(), self.twin.rows())
     }
 }

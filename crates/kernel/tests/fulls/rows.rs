@@ -465,20 +465,35 @@ fn a_hand_in_s_sets_are_refused_and_its_removes_taken() -> Result<(), String> {
 }
 
 /// A hand-in taken whole that holds one data change is refused whole, at
-/// its first change; nothing of it is taken.
+/// once, at its first change; nothing of it is taken.
 fn a_whole_hand_in_with_a_set_is_refused_whole() -> Result<(), String> {
     let mut j = ready();
     let call = j.running("c");
     let rows = j.rows();
     j.short(true);
     let (now, numbers) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Set("h", 1))], true);
-    let mut answered = now;
-    answered.extend(j.waiting());
-    same("the refusal", answered, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
-    hold(numbers.is_empty() || numbers == [1], &format!("answered at its first change: {numbers:?}"))?;
+    same("the refusal", now, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    same("answered at its first change", numbers, vec![1])?;
     same("records", j.records(), 0)?;
     j.through();
     same("rows", j.rows(), rows)
+}
+
+/// A whole hand-in's `disk-full` goes at once, as a split one's does, even
+/// while an earlier write waits at the log end for its commit: it waits on
+/// nothing (HEAL 2.11).
+fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(), String> {
+    let mut j = ready();
+    let call = j.running("c");
+    let (_, now) = j.ask(&It::Set("x", 1));
+    same("an earlier set taken", now, Vec::new())?;
+    j.short(true);
+    let (split, _) = j.hand(call, &[(1, It::Set("h", 1))], false);
+    same("a split one's, at once", split, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    let (whole, numbers) = j.hand(call, &[(2, It::Set("h", 2))], true);
+    same("a whole one's, at once", whole, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    same("by its number", numbers, vec![2])?;
+    hold(j.waiting().iter().all(|a| a.3 != DISK_FULL), &format!("a refusal waits: {:?}", j.waiting()))
 }
 
 /// A hand-in taken whole of removes alone is taken while short.
@@ -572,6 +587,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_call_is_taken_while_short", a_call_is_taken_while_short),
     ("a_hand_in_s_sets_are_refused_and_its_removes_taken", a_hand_in_s_sets_are_refused_and_its_removes_taken),
     ("a_whole_hand_in_with_a_set_is_refused_whole", a_whole_hand_in_with_a_set_is_refused_whole),
+    (
+        "a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting",
+        a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting,
+    ),
     ("a_whole_hand_in_of_removes_is_taken_while_short", a_whole_hand_in_of_removes_is_taken_while_short),
     ("a_call_s_end_is_taken_while_short", a_call_s_end_is_taken_while_short),
     ("an_expiry_is_taken_while_short", an_expiry_is_taken_while_short),
