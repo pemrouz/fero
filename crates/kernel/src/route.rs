@@ -103,11 +103,16 @@ impl Node {
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
     /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
-    /// 5.6): a handle to each, no byte copied.
+    /// 5.6): a handle to each, no byte copied. First the group's W is set
+    /// to the step's writer time, as a seal sets it (`Group::clocked`), so
+    /// a ttl, a touch and an `expired` guard count from this step, not
+    /// from the group's last seal.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
         self.touch(number);
+        let clock = self.writer_clock();
         let r = self.resources.get_mut(&number).expect(open);
         let g = &mut r.groups[ix(u32::from(group))].as_mut().expect(crate::node::HELD).g;
+        g.clocked(clock);
         match self.drive.as_ref().and_then(|d| d.held((r.id, group))) {
             Some(held) => g.step_held(&mut r.chunks, input, &held, &mut self.fx),
             None => g.step(&mut r.chunks, input, &mut self.fx),

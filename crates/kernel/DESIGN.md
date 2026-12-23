@@ -291,7 +291,7 @@ The record sets the op's **result** as a plain value, so no copy of the group wo
 
 #### Rows with an end
 
-A ttl becomes an end, W + ttl. **W** is the writer time of the leader's last seal in its term, an empty batch's seal included. It never goes back in a term, and there is none before the term's first seal, when a write with a ttl is `retry` (`writer-time.4`; SURFACE 5.13).
+A ttl becomes an end, W + ttl. **W** is the writer time of the leader's last seal in its term, an empty batch's seal included, or of the last step Node handed the group writes to judge, set as a seal sets it (`Group::clocked`): a step's end seals only the groups the step touched, so without it a quiet group's ttl, touch and `expired` guard would count from a seal an hour old. It never goes back in a term, and there is none before the term's first seal or judged step, when a write with a ttl is `retry` (`writer-time.4`; SURFACE 5.13).
 - A whole-row write with a ttl sets the end, one without clears it, a whole remove drops it, a field write keeps it.
 - A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. It is reckoned once the value is read: `too-large` past an empty batch's room, `retry` if it does not fit what is left.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).

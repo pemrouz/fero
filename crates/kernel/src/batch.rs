@@ -300,6 +300,25 @@ impl Group {
         }
     }
 
+    /// The time a batch sealed at `clock` is stamped with, and W set to it
+    /// as a seal sets it, sealing nothing: on a copy that leads, whose
+    /// batch before has its place, W rises to it, and never goes back in a
+    /// term. Node calls it before each step it hands a group to judge
+    /// (`Node::step_judged`), since a step's end seals only the groups the
+    /// step touched (spec/SHELL.md 2.15): a group quiet since its last
+    /// seal would judge a ttl, a touch or an `expired` guard by the time
+    /// of that seal, and a row given a ttl after a quiet hour would end an
+    /// hour before its write (spec/SURFACE.md 5.13 pick 1).
+    pub(crate) fn clocked(&mut self, clock: u64) -> u64 {
+        // Writer time never goes back: the larger of the clock and the
+        // last time at the log end. Off, the clock as given.
+        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
+        if self.term.is_some() && !self.tail.unplaced() {
+            self.expiry.now = Some(self.expiry.now.map_or(time, |w| w.max(time)));
+        }
+        time
+    }
+
     /// E5: seals the open batch, if it holds records, into `fx.batch`, with
     /// writer time from `clock`. On a copy that leads, whose batch before
     /// has its place, first the time is stamped as now, W (`expiry.rs`),
@@ -314,14 +333,9 @@ impl Group {
     /// [`crate::Input::Gained`] gives it. And while the batch sealed before
     /// waits for its place in the log.
     pub(crate) fn seal(&mut self, c: &mut Chunks, clock: u64, fx: &mut Effects) {
-        // Writer time never goes back: the larger of the clock and the
-        // last time at the log end. Off, the clock as given.
-        let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
-        if self.term.is_some() && !self.tail.unplaced() {
-            self.expiry.now = Some(self.expiry.now.map_or(time, |w| w.max(time)));
-            if self.expiry.due(time).is_some() {
-                self.expire(c, time);
-            }
+        let time = self.clocked(clock);
+        if self.term.is_some() && !self.tail.unplaced() && self.expiry.due(time).is_some() {
+            self.expire(c, time);
         }
         let count = self.open.count;
         if count == 0 {
