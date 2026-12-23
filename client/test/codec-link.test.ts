@@ -8,23 +8,7 @@ import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '.
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
 import { isNamed } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, type Group, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer, readAnswer } from '../src/codec/answer.ts'
-import { hex, bytes, refuses, write } from './bytes.ts'
-
-/** Writes a message with `put`, then reads it back whole with `read`. */
-const again = <T>(put: (w: Writer, v: T) => void, read: (flags: number, body: Uint8Array) => T, v: T): T => {
-  const r = new Reader(write((w) => put(w, v)))
-  const m = readMessage(r)
-  assert.ok(r.done(), 'bytes after the message')
-  return read(m.flags, m.body)
-}
-
-/** Asserts `put` refuses `v` as `why` and leaves the writer as it was. */
-const putRefuses = <T>(put: (w: Writer, v: T) => void, v: T, why: Why, what = ''): void => {
-  const w = new Writer()
-  w.raw(bytes('aabb'))
-  refuses(() => put(w, v), why, what)
-  assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused write left bytes`)
-}
+import { again, hex, bytes, putRefuses, refuses, write } from './bytes.ts'
 
 /** A message's body, read by `read` after its head: for bytes made by hand. */
 const body = (h: string): Uint8Array => bytes(h)

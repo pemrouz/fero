@@ -18,6 +18,7 @@ import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
+import { hex } from './bytes.ts'
 import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 
 // ---- The dials, against the values the page writes ----
@@ -245,13 +246,10 @@ test('each link\'s HELLO carries a fresh nonce', async () => {
   f.set([keyIn(0)], 1)
   f.set([keyIn(1)], 2)
   await settle()
-  const nonces = s.frames.flatMap((x) => readFrame(x.bytes).messages.filter((m) => m.verb === HELLO).map((m) => streamHexOf(readHello(m.body).nonce)))
+  const nonces = s.frames.flatMap((x) => readFrame(x.bytes).messages.filter((m) => m.verb === HELLO).map((m) => hex(readHello(m.body).nonce)))
   assert.ok(nonces.length >= 2)
   assert.equal(new Set(nonces).size, nonces.length)
 })
-
-/** Bytes as hex, to compare. */
-const streamHexOf = (b: Uint8Array): string => [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
 
 test('the client wakes its driver once until the drain comes, however many asks it makes', () => {
   let wakes = 0

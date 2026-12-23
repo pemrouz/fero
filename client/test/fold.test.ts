@@ -48,7 +48,7 @@ const delta = async (s: Script, runs: { step: number, records: LogRecord[] }[]):
   await settle()
 }
 
-/** A callback that keeps what it is handed. */
+/** A callback that keeps the very values it is handed; reading.ts's keeps a copy of each. */
 const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
   const got: { v: unknown, c: Any }[] = []
   return { fn: (v, c) => { got.push({ v, c }) }, got }

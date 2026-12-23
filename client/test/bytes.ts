@@ -1,6 +1,8 @@
-// Small helpers for the codec's tests: hex both ways, a refusal by name, a fixed generator.
+// Small helpers for the codec's tests: hex both ways, a refusal by name, a message there and back, a
+// fixed generator.
 import assert from 'node:assert/strict'
 import { Reader, Writer, Refused, type Why } from '../src/codec/num.ts'
+import { readMessage } from '../src/codec/frame.ts'
 
 export const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
 export const bytes = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16))
@@ -17,7 +19,6 @@ export const readRefuses = (b: Uint8Array, read: (r: Reader) => unknown, why: Wh
   assert.equal(r.at, 0, `${hex(b)}: a refused read moved the reader`)
 }
 
-/** A small, fixed generator for test inputs. */
 /**
  * Good golden files that hold a whole number the client keeps as a JavaScript number, at 2^53 or
  * more: the client refuses them `UnsafeNumber`, its own name, both ways, once every check `wire`
@@ -25,6 +26,7 @@ export const readRefuses = (b: Uint8Array, read: (r: Reader) => unknown, why: Wh
  */
 export const PAST_SAFE: ReadonlySet<string> = new Set(['msg-ask-write-call-id-max'])
 
+/** A small, fixed generator for test inputs. */
 export const lcg = (seed: number) => () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0)
 
 /** What `f` writes, copied out of a writer of `room` bytes to start. */
@@ -32,4 +34,20 @@ export const write = (f: (w: Writer) => void, room = 0): Uint8Array => {
   const w = new Writer(room)
   f(w)
   return w.copy()
+}
+
+/** Writes a message with `put`, then reads it back whole with `read`. */
+export const again = <T>(put: (w: Writer, v: T) => void, read: (flags: number, body: Uint8Array) => T, v: T): T => {
+  const r = new Reader(write((w) => put(w, v)))
+  const m = readMessage(r)
+  assert.ok(r.done(), 'bytes after the message')
+  return read(m.flags, m.body)
+}
+
+/** Asserts `put` refuses `v` as `why` and leaves the writer as it was. */
+export const putRefuses = <T>(put: (w: Writer, v: T) => void, v: T, why: Why, what = ''): void => {
+  const w = new Writer()
+  w.raw(bytes('aabb'))
+  refuses(() => put(w, v), why, what)
+  assert.equal(hex(w.bytes()), 'aabb', `${what}: a refused write left bytes`)
 }

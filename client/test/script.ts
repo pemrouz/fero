@@ -36,6 +36,7 @@ import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
 import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
+import { hex } from './bytes.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -352,11 +353,11 @@ export class Script {
 
   /** The book of the resource whose id is `id`. */
   bookOf(id: Uint8Array): Book {
-    const hex = Array.from(id, (b) => b.toString(16).padStart(2, '0')).join('')
-    let b = this.#books.get(hex)
+    const at = hex(id)
+    let b = this.#books.get(at)
     if (b === undefined) {
       b = new Book()
-      this.#books.set(hex, b)
+      this.#books.set(at, b)
     }
     return b
   }
