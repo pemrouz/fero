@@ -1260,7 +1260,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### The laptop's next sitting
 
-It judges on shared threads what the cloud box could not. The base is `8c257c76`, the commit before the kernel threads, built by `keep.sh`. Each timed run follows the full check; a stopped series goes on where it stopped. Three steps, about 8 hours:
+It judges on shared threads what the cloud box could not. The base is `8c257c76`, the commit before the kernel threads, built by `keep.sh`. Each timed run follows the full check; a stopped series goes on where it stopped. Three steps, about 10 hours:
 
 1. **The pins against the base**, by `turns.sh`: three rounds of `base`, `one` and `shared` on PERF-08, PERF-09 plain and metered, its per-writer half, PERF-11, P4's batch line (each case once a round) and the kernel step. Each pin's own bar is read too, P4's on a form's three rounds pooled.
 2. **The dials**, by the rule above: the link threads, then the spin.
