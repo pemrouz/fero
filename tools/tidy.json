@@ -18,7 +18,6 @@
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],
   "over": {
     "crates/flow/tests/common/rows.rs": 2200,
-    "crates/io/src/links.rs": 1900,
     "crates/io/tests/common/grows.rs": 1750,
     "crates/kernel/src/heal.rs": 2050,
     "crates/kernel/src/node.rs": 1800,

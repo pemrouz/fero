@@ -23,7 +23,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | **The links** | |
 | `names.rs` | the members off `hosts`, and which of two dials |
 | `link.rs` | one link's bytes, with no socket: frames cut and read, the `HELLO` checked |
-| `links.rs` | the link threads: the port, the dials, routing, writes |
+| `links.rs`, `links/` | the link threads: the port, the dials, the reads; a link's writes, the routing to kernel threads |
 | `sock.rs` | a link's socket, plain or (a test build) under TLS |
 | **The kernel threads** | |
 | `kthread.rs`, `kthread/` | a thread's loop over its Node; the calls that cross the line to it, how it ends, what it counts |
