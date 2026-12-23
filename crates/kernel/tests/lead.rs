@@ -36,21 +36,10 @@ use wire::value::Value;
 use wire::Keys;
 
 mod common;
-use common::ask::{ask, enc, obj, Ask, What, DERIVER};
+use common::ask::{ask, enc, nth_remove as remove, nth_set as set, obj, Ask, What, DERIVER};
 use common::bench::{done, Bench, Said};
 use common::draw::Seeded;
 use common::panic_text;
-
-/// A set of `value` at `path` of the row `["p", row]`, numbered `number` in
-/// stream 1 right after `number - 1`.
-fn set(row: &str, path: &[&str], value: Value, number: u64) -> Ask {
-    ask(row, path, What::Set(value)).numbered(number)
-}
-
-/// A remove at `path` of the row `["p", row]`, numbered `number`.
-fn remove(row: &str, path: &[&str], number: u64) -> Ask {
-    ask(row, path, What::Remove).numbered(number)
-}
 
 /// A deriver's bare mark to output slot `slot`, numbered `number` in
 /// [`DERIVER`] right after `before`.

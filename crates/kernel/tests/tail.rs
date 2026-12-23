@@ -35,22 +35,11 @@ use wire::value::Value;
 use wire::{Keys, Reader, Refused};
 
 mod common;
-use common::ask::{ask, enc, obj, text, Ask, What};
+use common::ask::{enc, nth_remove as remove, nth_set as set, obj, text, Ask};
 use common::bench::{conflict, done, Bench, OPTS};
 use common::draw::Seeded;
 use common::golden::golden;
 use common::panic_text;
-
-/// A set of `value` at `path` of the row `["p", row]`, numbered `number` in
-/// stream 1 right after `number - 1`.
-fn set(row: &str, path: &[&str], value: Value, number: u64) -> Ask {
-    ask(row, path, What::Set(value)).numbered(number)
-}
-
-/// A remove at `path` of the row `["p", row]`, numbered `number`.
-fn remove(row: &str, path: &[&str], number: u64) -> Ask {
-    ask(row, path, What::Remove).numbered(number)
-}
 
 impl Bench {
     /// The open batch sealed at `clock` and appended as entry `index`.

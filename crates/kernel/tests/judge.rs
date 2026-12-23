@@ -47,24 +47,13 @@ use wire::value::{Value, DEPTH_MAX};
 use wire::{Keys, Reader, Refused};
 
 mod common;
-use common::ask::{self, enc, key, obj, v, Ask, What, DERIVER, G, P, S};
+use common::ask::{self, enc, key, nth_remove as remove, nth_set as set, obj, v, Ask, What, DERIVER, G, P, S};
 use common::bench::{conflict, done, refused, Bench, Said, OPTS};
 use common::{group, panic_text};
 
 /// A value of objects `deep` inside one another, an int at the bottom.
 fn nested(deep: u32) -> Value {
     (0..deep).fold(Value::Int(1), |inner, _| obj(&[("a", inner)]))
-}
-
-/// A write of `value` to `row` at the field path `path`, numbered `number`
-/// right after `number - 1`.
-fn set(row: &str, path: &[&str], value: Value, number: u64) -> Ask {
-    ask::set(row, path, value).numbered(number)
-}
-
-/// A remove of `row` at `path`, numbered `number`.
-fn remove(row: &str, path: &[&str], number: u64) -> Ask {
-    ask::remove(row, path).numbered(number)
 }
 
 /// A deriver's bare mark for output slot `slot`, with no number before it:

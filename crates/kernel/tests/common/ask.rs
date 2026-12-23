@@ -213,6 +213,16 @@ pub fn remove(row: &str, path: &[&str]) -> Ask {
     ask(row, path, What::Remove)
 }
 
+/// [`set`], numbered `number` right after `number - 1`.
+pub fn nth_set(row: &str, path: &[&str], value: Value, number: u64) -> Ask {
+    set(row, path, value).numbered(number)
+}
+
+/// [`remove`], numbered `number` right after `number - 1`.
+pub fn nth_remove(row: &str, path: &[&str], number: u64) -> Ask {
+    remove(row, path).numbered(number)
+}
+
 pub fn op(row: &str, path: &[&str], o: O, operand: Value) -> Ask {
     ask(row, path, What::Op(o, operand))
 }
