@@ -21,13 +21,12 @@
 import { rule } from './rule.ts'
 import { Reader, Refused, varintLen } from './codec/num.ts'
 import { type AskBody, encodeAskItems } from './codec/ask.ts'
-import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key, keyAtIssue } from './key.ts'
+import { type Key } from './key.ts'
 import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
 import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
-import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
+import { changeAtIssue, holdsOp } from './op.ts'
 import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
@@ -79,16 +78,13 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
   if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
-  const made = type === 'update' ? opAtIssue(resource, value) : null
-  if (made instanceof FeroError) return made
-  const set = made === null ? value : made.operand
-  const key = keyAtIssue(resource, steps, { type, value: set })
-  if (key instanceof FeroError) return key
+  const w = changeAtIssue(resource, steps, type, value, undefined)
+  if (w instanceof FeroError) return w
+  // A merge as an item is not built yet (spec/SURFACE.md 5.9, what changed, item 1).
+  if (w.op?.kind === 'merge') return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
+  const { key } = w
   // A field item's ttl or while is field-ttl before it is looked at as not built (pick 10).
   const field = key.path.length > 0
-  // A merge as an item is not built yet (spec/SURFACE.md 5.9, what changed, item 1).
-  const merged = mergeAtIssue(resource, made, field, true)
-  if (merged !== null) return merged
   for (const k of ['ttl', 'while']) {
     if (!Object.hasOwn(o, k)) continue
     if (field && rule('field-records.2', () => true, false)) {
@@ -107,8 +103,7 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
   }
   const guard = guardOf(resource, o['if'])
   if (guard instanceof FeroError) return guard
-  const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-  return { key, change, guard, op: made?.op, ttl }
+  return { ...w, guard, ttl }
 }
 
 /** Whether two keys' first steps, their partitions, are one (API 3.6). */
