@@ -12,11 +12,12 @@
 //!
 //! `new-peer` (spec/HEAL.md 5.1; raft-config.15, disk-incarnation.2): each
 //! peer id is one machine's. No machine sends a Raft message under a peer
-//! id (field 2) that is another machine's, and none is sent one to a peer
-//! id (field 3) that is another machine's: the machine at the member
-//! link's other end. Read as `frames` reads the verb, in the sender's step,
-//! so a wiped dir back under its old name is red before it takes the
-//! message ([`FullWorld::new_peers`]).
+//! id (field 2) that is another machine's, but a read index's ask it was
+//! sent under that id, which a follower forwards to its leader as it came;
+//! and none is sent one to a peer id (field 3) that is another machine's:
+//! the machine at the member link's other end. Read as `frames` reads the
+//! verb, in the sender's step, so a wiped dir back under its old name is
+//! red before it takes the message ([`Machines::sent`]).
 //!
 //! `voters` (spec/HEAL.md 5.1; growth.1, .2, .5 and healing-self.2, .5,
 //! .7, .9, .15), read from the members a Node is made with, which every
@@ -97,6 +98,9 @@ pub struct Machines {
     /// `new-peer`: each peer id a Raft message named so far, and its
     /// machine.
     peers: Vec<(u64, u32)>,
+    /// `new-peer`: each machine sent a read index's ask, and the asker's
+    /// peer id in it.
+    asked: Vec<(u32, u64)>,
 }
 
 impl Machines {
@@ -108,6 +112,7 @@ impl Machines {
         self.gone = vec![false; ix(n)];
         self.made.clear();
         self.peers.clear();
+        self.asked.clear();
         let mut rng = Rng::new(mix(seed ^ PLAN));
         match cfg.changes {
             Changes::None => {}
@@ -207,6 +212,23 @@ impl Machines {
         }
     }
 
+    /// `new-peer` on one Raft message machine `server` sent on a link to
+    /// `far`: field 2 `from`, field 3 `to`, and whether it is a read
+    /// index's ask, which a follower forwards to its leader as it came.
+    ///
+    /// # Panics
+    /// `monitor: new-peer: ...` when a field names another machine's peer.
+    pub(crate) fn sent(&mut self, server: u32, far: Option<u32>, (from, to, asks): (u64, u64, bool)) {
+        if !(asks && self.asked.contains(&(server, from))) {
+            self.peer(from, server, &|| format!("machine {server} sent a Raft message under it"));
+        }
+        let Some(far) = far else { return };
+        self.peer(to, far, &|| format!("machine {server} sent a Raft message to it on a link to machine {far}"));
+        if asks && !self.asked.contains(&(far, from)) {
+            self.asked.push((far, from));
+        }
+    }
+
     /// `voters` (2), at a seed's end: each live machine's copies hold
     /// `members` names as their voters. Gives what is wrong, in words.
     #[must_use]
@@ -246,13 +268,10 @@ impl FullWorld {
             return;
         }
         let mut heads = core::mem::take(&mut self.monitor.raft_heads);
-        for &(link, from, to) in &heads {
-            self.machines.peer(from, server, &|| format!("machine {server} sent a Raft message under it"));
+        for &(link, from, to, asks) in &heads {
             let wl = self.servers[ix(server)].ends.get(&link);
-            if let Some(far) = wl.and_then(|wl| self.links.get(wl)).map(|l| l.far(server)) {
-                let how = || format!("machine {server} sent a Raft message to it on a link to machine {far}");
-                self.machines.peer(to, far, &how);
-            }
+            let far = wl.and_then(|wl| self.links.get(wl)).map(|l| l.far(server));
+            self.machines.sent(server, far, (from, to, asks));
         }
         heads.clear();
         self.monitor.raft_heads = heads;
@@ -369,6 +388,33 @@ mod tests {
         w.peer(2, 1, &how("machine 1 sent a Raft message under it"));
         w.peer(2, 1, &how("machine 0 sent a Raft message to it on a link to machine 1"));
         w.peer(2, 3, &how("machine 0 sent a Raft message to it on a link to machine 3"));
+    }
+
+    #[test]
+    #[should_panic(expected = "monitor: new-peer: peer 1 is machine 0's, and machine 2 sent a Raft message under it")]
+    fn new_peer_fails_a_read_index_ask_under_another_peer_id_never_sent() {
+        let mut w = seeded(&FullConfig::BASE, 1);
+        w.sent(0, Some(1), (1, 2, false));
+        w.sent(2, Some(1), (1, 2, true));
+    }
+
+    #[test]
+    fn new_peer_lets_a_forwarded_read_index_ask_through() {
+        // Machine 0 asks machine 2, which forwards the ask to its leader.
+        let mut w = seeded(&FullConfig::BASE, 1);
+        w.sent(0, Some(2), (1, 3, true));
+        w.sent(2, Some(1), (1, 2, true));
+        w.sent(1, Some(0), (2, 1, false));
+        assert_eq!(w.asked, [(2, 1), (1, 1)]);
+        assert_eq!(w.peers, [(1, 0), (3, 2), (2, 1)]);
+    }
+
+    #[test]
+    #[should_panic(expected = "monitor: new-peer: peer 1 is machine 0's, and machine 2 sent a Raft message under it")]
+    fn new_peer_fails_any_other_message_under_the_askers_peer_id() {
+        let mut w = seeded(&FullConfig::BASE, 1);
+        w.sent(0, Some(2), (1, 3, true));
+        w.sent(2, Some(1), (1, 2, false));
     }
 
     #[test]

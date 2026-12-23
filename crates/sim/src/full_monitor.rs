@@ -248,8 +248,9 @@ pub struct Monitor {
     /// refusal code (spec/SHELL.md 2.15).
     pub refused: BTreeMap<u8, u64>,
     /// The head of each Raft message the step sent, for `new-peer`: its
-    /// link, field 2 (the sender's peer id) and field 3 (the receiver's).
-    pub(crate) raft_heads: Vec<(u32, u64, u64)>,
+    /// link, field 2 (the sender's peer id), field 3 (the receiver's), and
+    /// whether it is a read index's ask.
+    pub(crate) raft_heads: Vec<(u32, u64, u64, bool)>,
 }
 
 /// What the monitors saw, for the tests' coverage.
@@ -896,7 +897,8 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent Raft verb {v:#x} that does not read: {e:?}")
                         });
                         let h = rv.head();
-                        self.raft_heads.push((*link, h.from, h.to));
+                        let asks = matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
+                        self.raft_heads.push((*link, h.from, h.to, asks));
                         if let wire::raft::Raft::Append(a) = rv {
                             for e in a.entries().filter_map(|e| e.batch) {
                                 let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {
