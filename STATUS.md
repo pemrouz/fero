@@ -10,7 +10,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 |---|---|
 | 0, ground | Done. Its verdicts are on [one sheet](probes/README.md). Owed: P7, the commit path on three separate disks, before the first release. |
 | 1, one write | Built, and its [first example](examples/01/README.md) runs: three servers, a leader killed, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed, read on the laptop. |
-| 2, groups that heal | Under way ([spec/HEAL.md](spec/HEAL.md) 6). The kernel's half of G2 to G5 and G8 to G13 is built as pure state; nothing calls it yet in a live server. The test world's machines start late, die for good or come back wiped (G1); its `grow`, `heal` and `wipe` stay red until Node heals. |
+| 2, groups that heal | Under way ([spec/HEAL.md](spec/HEAL.md) 6). The kernel's half of G2 to G5 and G8 to G13 is built as pure state; nothing calls it yet in a live server. G1 is built: the test world's machines start late, die for good or come back wiped, and its `grow`, `heal` and `wipe` stay red until Node heals. G1's speed reading by HEAL 5.1's method missed, 4.6 % slower against a 2 % bar (the method's spread between rounds is about 3.5 %, and callgrind counts 0.66 % more instructions); the miss waits on the owner. |
 | 3, slot move | Not started. Two models hold ([models/slot-move](models/slot-move/README.md)). |
 | 4, full API | Under way ([spec/SURFACE.md](spec/SURFACE.md) 6). Built: config, versions on reads, ops and guards, batches, merges, rooms, `set(fn)`, `ttl` and `touch`. |
 | 5 to 10 | On the `design` branch: served views, libraries, the door and tools, past one process, hosted, agents (V5-65). |
