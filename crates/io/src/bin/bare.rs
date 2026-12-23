@@ -3,21 +3,20 @@
 //!
 //! `bare <dir> <hosts> <me> [<project> [<resource>]]`: `hosts` is the
 //! cluster's addresses with commas between, `me` this server's place
-//! among them. The founding is these arguments (7.5's call 8 options stay
-//! the empty object until H8). The main thread opens the resource and,
-//! after each wake, takes until a take ends without kind 13 and hands in
-//! one write for each call taken; it never turns without a wake (SHELL
-//! 2.2). It prints, a line each: `dials threads <n> ready <bytes>` first,
-//! the link threads and the most bytes of committed entries a Raft `Ready`
-//! hands out that it runs with; `up <first chain>` once open; `lead
-//! <group> <term>` and `follow <group> <term>` when a copy starts or stops
-//! leading; `at <applied 0> <commit 0> <applied 1> <commit 1>` at most
-//! every 100 ms when one moved. It stops cleanly when its standard input
-//! ends, and prints `flow <batches> <parts> <walks>` (`flow`'s counts as
-//! the kernel thread's last tick saw them; 5.5, "PERF-11 on `bare` and
-//! `load`"), then `stopped <released> blocks <n> pauses
-//! <journal>/<links>/<reader>/<tape> tape-lost <bytes>` (5.5's counted
-//! block; the tape's bytes let go after a failed write, 2.9).
+//! among them. The founding is these arguments. The main thread opens the
+//! resource and, after each wake, takes until a take ends without kind 13
+//! and hands in one write for each call taken; it never turns without a
+//! wake (SHELL 2.2). It prints, a line each: `dials threads <n> ready
+//! <bytes>` first, the link threads and the most bytes of committed
+//! entries a Raft `Ready` hands out that it runs with; `up <first chain>`
+//! once open; `lead <group> <term>` and `follow <group> <term>` when a
+//! copy starts or stops leading; `at <applied 0> <commit 0> <applied 1>
+//! <commit 1>` at most every 100 ms when one moved. It stops cleanly when
+//! its standard input ends, and prints `flow <batches> <parts> <walks>`
+//! (`flow`'s counts as the kernel thread's last tick saw them; 5.5,
+//! "PERF-11 on `bare` and `load`"), then `stopped <released> blocks <n>
+//! pauses <journal>/<links>/<reader>/<tape> tape-lost <bytes>` (5.5's
+//! counted block; the tape's bytes let go after a failed write, 2.9).
 //!
 //! Its test switches, read from the environment: `FERO_BARE_EARLY=1`, the
 //! plant of the shell's one duty (`Durable` as the rows go out);

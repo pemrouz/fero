@@ -196,7 +196,8 @@ test('a kept trace of a cut seed names the ring the module gives its configurati
   const r = new Runner(module, readArgs(['--config', 'cut'], {}))
   try {
     await r.load()
-    // The world's TypeScript keeps no copy of a configuration's dials (C9c's review): the run info's ring is the module's.
+    // The world's TypeScript keeps no copy of a configuration's dials: the run info's ring is the
+    // module's.
     assert.equal(r.sim.flowDial('cut', 0), 8192)
     const line = await r.seed('cut', 1)
     const trace = r.tapes.trace as SeedTrace

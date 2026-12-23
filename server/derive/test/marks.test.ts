@@ -1,7 +1,7 @@
-// R-marks (server/derive/DESIGN.md 5.4; R2's picks in its 6.2): a life's start, its marks, the
-// barrier, the claim, the joined set and the cursors, on the client's scripted server with a
-// hand-made `#groups` behind it. Each test names the rule it holds; tools/bite.mjs
-// switches each off in turn and needs some test here red.
+// R-marks (server/derive/DESIGN.md 5.4): a life's start, its marks, the barrier, the claim, the
+// joined set and the cursors, on the client's scripted server with a hand-made `#groups` behind
+// it. Each test names the rule it holds; tools/bite.mjs switches each off in turn and needs some
+// test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Script, settle, settled } from '../../../client/test/script.ts'

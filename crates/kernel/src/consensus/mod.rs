@@ -4,8 +4,8 @@
 //! Node keeps one copy a group ([`Consensus::Inside`]): a `RawNode` in
 //! etcd's async storage writes, over Node's storage type (`log.rs`). Node
 //! never calls `advance`. After each step that touched a copy it drains
-//! the copy's `Ready`s and hands Node what a copy says as the door's facts
-//! (1a's, which the world handed in until H4c's step 4):
+//! the copy's `Ready`s and hands Node what a copy says as the door's
+//! facts:
 //! - a message to a peer becomes its verb (`verbs.rs`), sent on that
 //!   peer's member link;
 //! - a `MsgStorageAppend` puts its entries and hard state into the log and
@@ -32,10 +32,7 @@ use wire::tape::Group;
 use self::log::Log;
 use crate::input::Entry;
 
-/// Who drives the groups' Raft (spec/SHELL.md 2.6 and 5.1): Node itself.
-/// 1a's door, `Outside`, where the world drove Raft and stepped its facts
-/// in (tape kind 18), went at H4c's step 4; the one form left keeps its
-/// name, so no caller of `NodeOpts` changed.
+/// Who drives the groups' Raft (spec/SHELL.md 2.6): Node itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Consensus {
     /// Node's own copies, with their dials.
@@ -67,14 +64,14 @@ pub struct Dials {
     /// The number of the first row this Node hands out in this life, its
     /// own numbers counting on from it (spec/SHELL.md 2.15): under
     /// `Threads::One` the life's first chain number (1 for a new dir; a
-    /// boot gives the next one, H6), so its own numbers are its chain
-    /// numbers; under `Threads::Group` 1, the journal thread giving each
-    /// row its chain number.
+    /// boot gives the next one), so its own numbers are its chain numbers;
+    /// under `Threads::Group` 1, the journal thread giving each row its
+    /// chain number.
     pub first_chain: u64,
-    /// Whether the journal held rows at boot, which `first_chain` above 1
-    /// told before HT2: under [`Dials::restore_at_open`], a life that
-    /// began on such a journal restores each resource at its open. Every
-    /// maker under `Threads::One` sets it to `first_chain > 1`.
+    /// Whether the journal held rows at boot: under
+    /// [`Dials::restore_at_open`], a life that began on such a journal
+    /// restores each resource at its open. Every maker under
+    /// `Threads::One` sets it to `first_chain > 1`.
     pub held: bool,
     /// A test's transfer: a group and a server, by its number; a copy that
     /// gains that group of any resource transfers it there at once. The
@@ -83,9 +80,7 @@ pub struct Dials {
     pub transfer: Option<(u16, u32)>,
     /// Whether a life that began on a journal holding rows
     /// ([`Dials::held`]) restores each resource's copies from the journal at its
-    /// open, as a reopen in one life does: on under the world, which has no
-    /// boot before H6; off in the shell's first values, until H6's boot
-    /// sets it (spec/SHELL.md 5.1, and 7.2).
+    /// open, as a reopen in one life does (spec/SHELL.md 5.1).
     pub restore_at_open: bool,
     /// Whether Node pings every member link that is up, whether or not it
     /// holds a group (`link-pings.1`; spec/SHELL.md 2.2): on in the shell,
@@ -140,7 +135,7 @@ const MAX_SIZE_PER_MSG: u64 = 1 << 20;
 const MAX_INFLIGHT_MSGS: i64 = 256;
 
 /// One row Node hands the journal (spec/SHELL.md 2.6): its chain number,
-/// its group, and what it holds. Its bytes are the journal's (H3).
+/// its group, and what it holds. Its bytes are the journal's.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     /// Its chain number.
@@ -224,11 +219,11 @@ pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], only: Option<&[u8]>, lis
     count
 }
 
-/// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs",
-/// as fixed at H4b's review): the entries of a group from `first` to
-/// `last`, for a voter that waits on entries below the floor. The reader
-/// may give only the top part, whole entries that end at `last`. Of the
-/// answer's first entry only its term is kept, unless it is index 1.
+/// A read-back Node asks of the journal (spec/SHELL.md 2.6, "Read-backs"):
+/// the entries of a group from `first` to `last`, for a voter that waits
+/// on entries below the floor. The reader may give only the top part,
+/// whole entries that end at `last`. Of the answer's first entry only its
+/// term is kept, unless it is index 1.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Back {
     /// The group.
@@ -300,7 +295,7 @@ struct Restoring {
     /// `Threads::Group` (spec/SHELL.md 2.15).
     held: [bool; 2],
     /// Under `Threads::Group`, the group restored: `last` is then an own
-    /// number, and each piece holds that group's rows alone (HT2).
+    /// number, and each piece holds that group's rows alone.
     group: Option<u16>,
 }
 
@@ -820,18 +815,17 @@ impl Drive {
     /// state's term, none) and the commit.
     ///
     /// # Panics
-    /// The caller's fault: a piece with no restore waiting (until H6
-    /// builds boot), one that does not start where the last ended, a last
-    /// piece that does not end at the restore's last chain number, and
-    /// rows no copy could have handed out (an entry that does not follow,
-    /// a cut at or below the commit).
+    /// The caller's fault: a piece with no restore waiting, one that does
+    /// not start where the last ended, a last piece that does not end at
+    /// the restore's last chain number, and rows no copy could have handed
+    /// out (an entry that does not follow, a cut at or below the commit).
     pub(crate) fn boot(&mut self, first: u64, last: u64, end: bool, rows: &[Row]) {
         let r = self.restoring.front_mut().expect(
             "kernel: a boot's piece with no restore waiting is the caller's fault until H6 builds boot (spec/SHELL.md \
              2.6)",
         );
         // Under `Threads::Group` the restore's last is a group's own count, which
-        // no piece's chain number is held to (HT2).
+        // no piece's chain number is held to.
         let ends = r.group.is_some() || (last <= r.last && (!end || last == r.last));
         assert!(
             r.next.is_none_or(|n| n == first) && ends,
@@ -964,8 +958,7 @@ impl Drive {
     }
 
     /// At a tick, each copy's floor, and the read-backs its voters wait on
-    /// (spec/SHELL.md 2.6, "The log in memory" and "Read-backs", as fixed
-    /// at H4b's review).
+    /// (spec/SHELL.md 2.6, "The log in memory" and "Read-backs").
     ///
     /// The floor is the lowest of the copy's applied index and, on a
     /// leader, each voter's match (a voter that is down keeps its last).
@@ -1383,7 +1376,7 @@ impl Drive {
             for e in &m.entries {
                 // The row's own bytes, copied from the entry's handle: a row
                 // goes to the journal's thread, and a handle (an `Rc`) cannot
-                // (spec/SHELL.md 2.6, CP1's cuts as built).
+                // (spec/SHELL.md 2.6).
                 let batch = e.get_data().to_vec();
                 let body = RowBody::Entry { index: e.get_index(), term: e.get_term(), batch };
                 self.rows.push(Row { chain: self.next, group, body });

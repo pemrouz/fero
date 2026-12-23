@@ -1,5 +1,5 @@
-//! The world's disk under `Inside` (spec/SHELL.md 5.1): what one server's
-//! journal holds, as Node's rows reach it, flushes and all.
+//! The world's disk (spec/SHELL.md 5.1): what one server's journal holds,
+//! as Node's rows reach it, flushes and all.
 //!
 //! **Writes and flushes.** Each step's rows go into the journal at once
 //! ([`crate::full_journal::Journal::put_node_row`]), as the page cache
@@ -16,8 +16,7 @@
 //!
 //! **The log views** ([`GroupLog`]): for each group, each index's term and
 //! row, and the hard state, both as written and as the landed flushes cover
-//! them. The monitors, the log feed and the seed's end read them (where
-//! `Outside`, until H4c's step 4, read the world's memory disks).
+//! them. The monitors, the log feed and the seed's end read them.
 //!
 //! **Answers.** A restore is answered as `io`'s reader answers one, in kind
 //! 6's pieces ([`pieces`]), once the durable mark covers its last; a

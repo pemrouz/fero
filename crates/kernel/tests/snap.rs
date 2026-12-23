@@ -1,6 +1,6 @@
-//! A group's local snapshot (spec/HEAL.md 2.10, step G2's kernel half),
-//! every row with every rule on. Its rows are in `snaps/rows.rs`, so that
-//! `snap_plants.rs` can run them with one rule switched off.
+//! A group's local snapshot (spec/HEAL.md 2.10), every row with every
+//! rule on. Its rows are in `snaps/rows.rs`, so that `snap_plants.rs` can
+//! run them with one rule switched off.
 
 extern crate alloc;
 

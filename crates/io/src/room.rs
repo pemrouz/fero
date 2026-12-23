@@ -1,20 +1,20 @@
 //! The room (spec/SHELL.md 2.8): a buffer the line calls that fill a
 //! buffer write into.
 //!
-//! A room goes to the kernel thread with each call that fills it (a take,
-//! a read, and since H8 call 4's health) and comes back in the call's
-//! answer, Node having written from its first byte as many bytes as the
-//! answer says. It is never cut or moved while it lives. A call asks as
-//! many bytes as its caller's buffer holds, at most the room's length, and
+//! A room goes to the kernel thread with each call that fills it (a
+//! take, a read, call 4's health) and comes back in the call's answer,
+//! Node having written from its first byte as many bytes as the answer
+//! says. It is never cut or moved while it lives. A call asks as many
+//! bytes as its caller's buffer holds, at most the room's length, and
 //! the tape records that size (2.8). The take room is made once, of its
 //! length, and never grown: `bare` and the tests make one a server, and
-//! the addon's is one for the process, kept and never freed (`line.rs`,
-//! "H8's review fixes", fix 2), over whose bytes the addon makes one
-//! external `ArrayBuffer`, so JavaScript reads each take where Node
-//! wrote it and the main thread copies nothing. The addon's read room is
-//! not the take room: it is made anew, larger, when a call asks more
-//! than it holds (`line.rs`). The memory is Rust's: no pointer to
-//! JavaScript's memory crosses to the kernel thread.
+//! the addon's is one for the process, kept and never freed (`line.rs`),
+//! over whose bytes the addon makes one external `ArrayBuffer`, so
+//! JavaScript reads each take where Node wrote it and the main thread
+//! copies nothing. The addon's read room is not the take room: it is
+//! made anew, larger, when a call asks more than it holds (`line.rs`).
+//! The memory is Rust's: no pointer to JavaScript's memory crosses to
+//! the kernel thread.
 
 /// One buffer of a fixed length, lent with each call that fills it.
 #[derive(Debug, Default)]

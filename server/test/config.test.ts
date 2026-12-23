@@ -492,7 +492,7 @@ test('T6: each wrong form is refused, naming its line', () => {
     ['export default { a: "\\x41" }', 1, /an escape that is not data/],
     ['', 1, /text before export default, or none/],
     [`export default ${'{a:'.repeat(70)}1${'}'.repeat(70)}`, 1, /nested too deep/],
-    // A module reads each of these otherwise, or not at all (A1's review, fix 12).
+    // A module reads each of these otherwise, or not at all.
     ['export default {\n  dir: "a\rb",\n}', 2, /a text that does not end on its line/],
     ['export default { dir: \'a\rb\' }', 1, /a text that does not end on its line/],
     ['export default {\n\n  dir: "\\01",\n}', 3, /an escape \\0 followed by a digit, which a module refuses/],
@@ -855,7 +855,7 @@ const LEFT = (rel: string): boolean => rel === 'client/src/rule-env.ts' || /(^|\
 
 /**
  * The members of `process` the product reads today, none of them config: any other member, and
- * `process` taken whole, are reads the scan names (A1's review, fix 6).
+ * `process` taken whole, are reads the scan names.
  */
 const MEMBERS = new Set(['on', 'off', 'exit', 'platform', 'arch', 'dlopen', 'listenerCount', 'execPath'])
 

@@ -3,35 +3,28 @@
 //!
 //! Each server keeps one, across its crashes, as `io`'s journal does. It
 //! holds each row Node hands out, as `io`'s journal thread writes it
-//! (spec/SHELL.md 2.5 and 5.1 and H4c): its chain number, counted from 1,
-//! its group, and an entry, a hard state or a cut. A log read, a read-back,
-//! a boot piece and a frame in its pointer form name rows by chain number
+//! (spec/SHELL.md 2.5 and 5.1): its chain number, counted from 1, its
+//! group, and an entry, a hard state or a cut. A log read, a read-back, a
+//! boot piece and a frame in its pointer form name rows by chain number
 //! (SHAPES 10.4), so the tape holds a pointer, not the bytes. The world's
 //! `journal` monitor checks each log read's pointer it hands Node against
 //! the rows ([`Journal::names`]).
 //!
-//! Until H4c's step 4 the world's own Raft (`Outside`) wrote a row for each
-//! batch it saved and named a fact's batches by the first one's chain
-//! number (kind 18); that form is gone with `Outside`.
+//! **Its bytes**. The journal is one buffer in SHAPES's bytes, as a seed's
+//! trace holds it: one 6.6 segment a life, back to back, each 6.2's header
+//! (the life as the epoch, the server's member id), the next chain number
+//! and "from the reserve" 0, then the rows that life saved in 6.3's form,
+//! kind 1, an entry row (`wire::journal`): its index, its term, type 1 and
+//! the batch whole. The trap table names a cell the journal keeps up to
+//! date at each write, the buffer's address and its length, so a runner
+//! reads the journal after a trap (RECORDER 2.5).
 //!
-//! **Its bytes** (since R4). The journal is one buffer in SHAPES's bytes,
-//! as a seed's trace holds it: one 6.6 segment a life, back to back, each
-//! 6.2's header (the life as the epoch, the server's member id), the next
-//! chain number and "from the reserve" 0, then the rows that life saved in
-//! 6.3's form, kind 1, an entry row (`wire::journal`): its index, its term,
-//! type 1 and the batch whole. Until slice 1b's H3 6.3 held no index and
-//! the world kept it beside the bytes; since H3 (spec/SHELL.md 3.1) the
-//! row holds it, and the world reads it from there. The trap table names a
-//! cell the journal keeps up to date at each write, the buffer's address
-//! and its length, so a runner reads the journal after a trap (RECORDER
-//! 2.5).
-//!
-//! **A row gone bad** (since R5, the fault seed; RECORDER 2.7, and at H4c).
-//! [`Rot`], a dial of the world, flips the last byte of one batch's row, a
-//! byte of its checksum, as a disk whose bytes changed after the write: the
-//! first batch a restore of one server hands its Node to apply that no Node
-//! of the server read before, so the kernel faults naming
-//! `batch-checksum.1` and a replay of the trace faults there too.
+//! **A row gone bad** (the fault seed; RECORDER 2.7). [`Rot`], a dial of
+//! the world, flips the last byte of one batch's row, a byte of its
+//! checksum, as a disk whose bytes changed after the write: the first batch
+//! a restore of one server hands its Node to apply that no Node of the
+//! server read before, so the kernel faults naming `batch-checksum.1` and a
+//! replay of the trace faults there too.
 
 use crate::num::{addr, ix64, len64};
 use alloc::boxed::Box;
@@ -64,8 +57,8 @@ type Part<'a> = ([u8; 16], u16, (u64, u64), &'a [u8]);
 
 /// One life's segment: the chain number of its first row, and where each
 /// of its rows starts in the bytes, row `k` holding chain number `first +
-/// k` (since H4c: a segment's rows may pass the next segment's first chain
-/// number, rows a crash lost, which a reader passes over).
+/// k` (a segment's rows may pass the next segment's first chain number,
+/// rows a crash lost, which a reader passes over).
 #[derive(Debug, Default)]
 struct Seg {
     first: u64,
@@ -409,7 +402,7 @@ impl Offsets {
     }
 }
 
-/// The fault seed's dial (spec/RECORDER.md 2.7; under `Inside` since H4c,
+/// The fault seed's dial (spec/RECORDER.md 2.7; under `Inside`,
 /// spec/SHELL.md 5.1): on one server, the first batch a restore hands its
 /// Node to apply that no Node of the server was handed before goes bad on
 /// the disk.

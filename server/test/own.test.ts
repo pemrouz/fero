@@ -22,7 +22,7 @@ const ShortClient = spanned(1_500)
 
 /**
  * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
- * Its client holds no lease unless `lease`: the lease's own row holds it (S5b's pick 11).
+ * Its client holds no lease unless `lease`: the lease's own row holds it.
  */
 const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number, lineWait = 0): Promise<void> => {
   const { line, done } = scripted(undefined, now)
@@ -228,7 +228,7 @@ test('kind 9 is read strictly, and goes only to a life that made its client', as
     const good = answerItem(0, answer(0, DONE, { check: layout() }))
     turn(take([ANSWERS, Uint8Array.from([...good, 0])]), /left in the item/)
     turn(take([ANSWERS, good.subarray(0, 6)]), /no ANSWER message|does not read/)
-    // The message's verb: after the link, the ask number and the number in a run (since S7a).
+    // The message's verb: after the link, the ask number and the number in a run.
     const verb = good.slice()
     verb[6] = ASK
     assert.equal(good[6], ANSWER)

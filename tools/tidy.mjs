@@ -9,7 +9,9 @@
 //   1. a page, a source file or a tree of source passes its cap (tools/tidy.json). A file past its cap
 //      before the caps came has its own number in "over": it may shrink, never grow;
 //   2. a link on a live page names a file that is not there;
-//   3. code or a live page points at a section a page does not have ("SHELL 2.15").
+//   3. code or a live page points at a section a page does not have ("SHELL 2.15");
+//   4. more lines of code than "story" in tidy.json name the build step that brought them ("since
+//      S5a"). Git tells that; a comment says why the code is so.
 // What .gitignore leaves out is left out here too.
 import fs from 'node:fs'
 import os from 'node:os'
@@ -36,6 +38,9 @@ const matches = (glob, file) => {
   return new RegExp(`^${re}$`).test(file)
 }
 const capOf = (caps, file) => { for (const [glob, cap] of Object.entries(caps)) if (matches(glob, file)) return cap; return null }
+
+/** A line that names the build step that brought the code beside it. */
+const STORY = /\b(?:since|until|before|built at|steps?)\s+(?:HT\d|H\d[a-c]?|S\d[a-f]?|R\d|B\d+[a-c]?|D\d|A\d+|G\d+)\b/i
 
 /** Lines that are code: not blank, not only a comment. */
 const codeLines = (text) => {
@@ -71,6 +76,10 @@ const check = (root, files, conf) => {
     if (lines > cap) errors.push(`${tree}: ${lines} lines of code, over its cap of ${cap}: take out as much as you add, or give the reason to raise it`)
   }
 
+  const story = files.filter((f) => /\.(rs|ts|mjs|sh|py)$/.test(f) && !conf.unread.some((g) => matches(g, f)))
+    .reduce((n, f) => n + read(f).split('\n').filter((l) => STORY.test(l)).length, 0)
+  if (story > conf.story) errors.push(`${story} lines of code name the build step that brought them, over the ${conf.story} left: say why the code is so, and leave when to git`)
+
   const known = new Set(files), dirs = new Set()
   for (const f of files) for (let d = path.posix.dirname(f); d !== '.'; d = path.posix.dirname(d)) dirs.add(d)
   const sections = {}
@@ -100,7 +109,7 @@ const check = (root, files, conf) => {
       if (!pages.some((p) => has(p, section))) errors.push(`${f}:${starts.filter((at) => at <= m.index).length}: points at ${word} ${section}, a section ${pages[0]} does not have`)
     }
   }
-  return { errors, now }
+  return { errors, now, story }
 }
 
 const gitFiles = (root) => execFileSync('git', ['-C', root, 'ls-files', '-co', '--exclude-standard', '-z'], { maxBuffer: 1 << 28, encoding: 'utf8' })
@@ -108,7 +117,7 @@ const gitFiles = (root) => execFileSync('git', ['-C', root, 'ls-files', '-co', '
 
 if (process.argv.includes('--selftest')) {
   const clean = { 'A.md': '[b](b/C.md) and [dir](b)\n', 'b/C.md': 'short\n', 'crates/kernel/DESIGN.md': '## 1. One\n### 1.2 Two\n', 'src/a.ts': '// DESIGN 1.2\nconst a = 1\n' }
-  const conf = { pages: { '**': 1 }, files: { 'src/*': 5 }, trees: { 'src/**': 3 }, unread: [], over: {} }
+  const conf = { pages: { '**': 1 }, files: { 'src/*': 5 }, trees: { 'src/**': 3 }, story: 0, unread: [], over: {} }
   const plants = [
     ['a page past its cap', { 'A.md': 'x'.repeat(1025) }, {}, /A\.md: 2 KB, over/],
     ['a file past its cap', { 'src/a.ts': '//\n'.repeat(6) + 'a\n' }, {}, /src\/a\.ts: 7 lines, over/],
@@ -116,6 +125,7 @@ if (process.argv.includes('--selftest')) {
     ['a file grown past its own number', { 'src/a.ts': '//\n'.repeat(8) + 'a\n' }, { over: { 'src/a.ts': 8 } }, /9 lines, over its cap of 8/],
     ['a dead link', { 'A.md': '[b](b/D.md)\n' }, {}, /links to b\/D\.md/],
     ['a section that is gone, over a line end', { 'src/a.ts': '// see DESIGN\n// 1.3\nconst a = 1\n' }, {}, /a\.ts:1: points at DESIGN 1\.3/],
+    ['a build step named', { 'src/a.ts': '// as it is since S5a\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
     ['a section that is gone', { 'src/a.ts': '// DESIGN 1.3\nconst a = 1\n' }, {}, /points at DESIGN 1\.3/],
   ]
   const bad = []
@@ -136,14 +146,14 @@ if (process.argv.includes('--selftest')) {
 
 const confFile = path.join(here, 'tools/tidy.json')
 const conf = JSON.parse(fs.readFileSync(confFile, 'utf8'))
-const { errors, now } = check(here, gitFiles(here), conf)
+const { errors, now, story } = check(here, gitFiles(here), conf)
 if (process.argv.includes('--lower')) {
   const over = {}
   const up = (f) => { const step = f.endsWith('.md') ? 5 : 50; return Math.ceil(now[f] / step) * step }
   for (const [f, n] of Object.entries(conf.over)) if (now[f] !== undefined) over[f] = Math.min(n, up(f))
   const text = fs.readFileSync(confFile, 'utf8')
   const block = Object.entries(over).map(([f, n]) => `\n    ${JSON.stringify(f)}: ${n}`).join(',')
-  fs.writeFileSync(confFile, text.replace(/"over": \{[^}]*\}/, `"over": {${block}${block && '\n  '}}`))
+  fs.writeFileSync(confFile, text.replace(/"story": \d+/, `"story": ${Math.min(conf.story, story)}`).replace(/"over": \{[^}]*\}/, `"over": {${block}${block && '\n  '}}`))
 }
 for (const e of errors.slice(0, 80)) console.log(`  - ${e}`)
 if (errors.length > 80) console.log(`  ... and ${errors.length - 80} more`)

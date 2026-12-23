@@ -9,27 +9,27 @@
 //   finish()  every server step's end: the life's client ticked and, when it asked, drained,
 //             and one hand-in when the step left own asks; with main-wake.1 off, a poll after it
 //
-// Own asks (2.10, as built at S5a): a server's own writes go through one client step object a
-// life (client/src/client.ts), on the line link, local link 0. The shell gives a maker for it,
-// and the life makes it at its first own write; this file names only its type, so `data` is not
+// Own asks (2.10): a server's own writes go through one client step object a life
+// (client/src/client.ts), on the line link, local link 0. The shell gives a maker for it, and
+// the life makes it at its first own write; this file names only its type, so `data` is not
 // loaded with it. Each ASK the client seals goes into the step's one hand-in as the local link
 // and the whole message; each kind 9 item comes back to the client as a frame of its message.
 //
-// Runs (2.9, S7a; server/run.ts): a call up, kind 2, starts a run of its method's handler, from
-// the table its resource's open gave, bound to the term its group's copy leads in. At finish()
-// each run hands down what it made, as call 1 entries before the own asks; each kind 9 item with
-// a number goes to the run's write it names. A loss of the group, or a later term, ends the
-// group's runs, and so does a close of the resource. Since S7b (2.9) a root call runs with no
-// group, and a run's own asks go through the life's client on a stream of the run's own, its id
-// drawn from the life's bytes.
+// Runs (2.9; server/run.ts): a call up, kind 2, starts a run of its method's handler, from the
+// table its resource's open gave, bound to the term its group's copy leads in. At finish() each
+// run hands down what it made, as call 1 entries before the own asks; each kind 9 item with a
+// number goes to the run's write it names. A loss of the group, or a later term, ends the
+// group's runs, and so does a close of the resource. A root call (2.9) runs with no group, and
+// a run's own asks go through the life's client on a stream of the run's own, its id drawn from
+// the life's bytes.
 //
 // Items (server/items.ts) go: leadership to the table of who leads each group; notices and
-// read-again items to their resource's backing (since S6), which tells `data` each take as one
-// commit while `data` listens and passes them over otherwise; a local reader's batches and end
-// to that reader; an answer to an own ask to the life's client; an opened resource to the open
-// that waits on its number. A local reader's
-// callback is app code and runs in a fault boundary (`fault.1`): a throw is one line of the
-// fault printer and the turn goes on, and so is a sink's or a view's throw in a take's commit.
+// read-again items to their resource's backing, which tells `data` each take as one commit
+// while `data` listens and passes them over otherwise; a local reader's batches and end to that
+// reader; an answer to an own ask to the life's client; an opened resource to the open that
+// waits on its number. A local reader's callback is app code and runs in a fault boundary
+// (`fault.1`): a throw is one line of the fault printer and the turn goes on, and so is a
+// sink's or a view's throw in a take's commit.
 //
 // The backing (2.8): the shell gives a maker of backed sources, one `data` Runtime a life
 // (server/backing.ts, the one file that loads `data`); a resource's source is made at the first
@@ -55,7 +55,7 @@ export const TAKE_ROOM = 1 << 20
 /** fero's server files, as their URL's prefix, for the fault printer's place. */
 export const SERVER_ROOT: string = new URL('./', import.meta.url).href
 
-/** Call 8's options in slice 1a: the empty object, since Node reads no option yet (7.2). */
+/** Call 8's options: the empty object, since Node reads no option yet (7.2). */
 const NO_OPTIONS: Uint8Array = (() => {
   const w = new Writer(8)
   putValue(w, {})
@@ -80,7 +80,7 @@ const HAND_IN = 0
 
 /**
  * Makes a server life's client for its own asks, on the line (`line: true`), with the project
- * the shell knows. The shell's; in slice 1a the world's runner, and none with its Rust clients.
+ * the shell knows. The shell's or the world's runner, which gives none with its Rust clients.
  */
 export type MakeClient = (o: Omit<ClientOptions, 'project'>) => Client
 
@@ -105,7 +105,7 @@ interface Res {
   /** Its id and layout, as kind 10 gave them; the id null until then. */
   id: Uint8Array | null
   layout: readonly SlotRun[]
-  /** Its method table, given once a life by an open (2.9, S7a, item 2). */
+  /** Its method table, given once a life by an open (2.9). */
   methods: Readonly<Record<string, Handler>> | null
   /** Whether `Main.system` opened it, with no handle and so no backing. */
   readonly system: boolean
@@ -168,8 +168,8 @@ export class Main {
   /** The runs, by their call's link and ask, in the order they started. */
   readonly #runs = new Map<string, Run>()
   /**
-   * Own asks handed in and kind 9 items taken for them in this life, for the counted pins (5.4);
-   * since S7a also the calls run, the runs' entries handed in and their writes' kind 9 items.
+   * Own asks handed in and kind 9 items taken for them in this life, for the counted pins
+   * (5.4); also the calls run, the runs' entries handed in and their writes' kind 9 items.
    */
   readonly counts = { handIns: 0, asks: 0, answers: 0, calls: 0, entries: 0, hands: 0 }
   /** Takes told to `data` in this life (2.8). */
@@ -181,12 +181,12 @@ export class Main {
   /** Each closed sub, with the count of take loops begun when it closed. */
   readonly #closed = new Map<number, number>()
   #loops = 0
-  /** Each fresh point open, by number: its resource's name and its promise's settle; the last number (S5c). */
+  /** Each fresh point open, by number: its resource's name and its promise's settle; the last number. */
   readonly #points = new Map<number, { name: string, settle: (reached: boolean) => void }>()
   #pointsMade = 0
   /** The points a close settled: one kind 12 for each may still come, from a take gathered before the close. */
   readonly #pointsClosed = new Set<number>()
-  /** Who waits for the next turn whose takes gave bytes (R4a pick 4). */
+  /** Who waits for the next turn whose takes gave bytes. */
   #takers: (() => void)[] = []
   /** What each step's `begin()` ticks with the step's time: each deriver's runner. */
   readonly #tickers = new Set<Ticker>()
@@ -249,7 +249,7 @@ export class Main {
 
   /**
    * The earliest time a ticker or the life's client wants a step, or null: a shell that steps a
-   * server only on a wake gives one then. The client's is its lease's next renew (S5b's pick 11).
+   * server only on a wake gives one then. The client's is its lease's next renew.
    */
   due(): number | null {
     const lease = this.#client?.due() ?? null
@@ -349,7 +349,7 @@ export class Main {
       }
     }
     this.#tell()
-    // A sub closed before this loop began: whatever Node held for it has come by now (R4a pick 3).
+    // A sub closed before this loop began: whatever Node held for it has come by now.
     for (const [sub, at] of this.#closed) if (at < loop) this.#closed.delete(sub)
     if (!took || this.#takers.length === 0) return
     const t = this.#takers
@@ -364,7 +364,7 @@ export class Main {
     switch (it.kind) {
       case LEADERSHIP: {
         // A loss, or a gain in a later term, ends the group's runs (2.9 step 7); its own asks
-        // wait for their `unknown` (S5a).
+        // wait for their `unknown`.
         this.#leads.set(groupKey(it.group), { leads: it.gained, term: it.term })
         // A leader this main thread sees change: own asks waiting out the line wait go now
         // (spec/SHELL.md 2.8).
@@ -387,7 +387,7 @@ export class Main {
         return
       case ANSWERS: {
         if (it.number > 0) {
-          // A run's write: its handle ends (2.9, S7a, item 11).
+          // A run's write: its handle ends (2.9).
           const k = runKey(it.link, it.ask)
           const run = this.#runs.get(k)
           if (run === undefined || !run.answered(it.number, it.said)) {
@@ -413,7 +413,7 @@ export class Main {
         return
       }
       case BATCH: {
-        // A sub this life closed: a take made before its close may still name it (R4a pick 3).
+        // A sub this life closed: a take made before its close may still name it.
         if (this.#closed.has(it.sub)) return
         const held = this.#readers.get(it.sub)
         if (held === undefined) throw new Error(`fero: a batch for sub ${it.sub}, which this main thread never made`)
@@ -422,7 +422,7 @@ export class Main {
           throw new Error(`fero: a batch of group ${it.group.group} for sub ${it.sub}, a reader of group ${held.group} or of another resource`)
         }
         this.#guard('local reader', () => held.reader.batch(it.group, it.batch))
-        // A reader may settle a promise app code awaits, as a deriver's loop does (R4b).
+        // A reader may settle a promise app code awaits, as a deriver's loop does.
         this.#reacting = true
         return
       }
@@ -519,8 +519,8 @@ export class Main {
   /**
    * A call up: a run of its method's handler, in the turn. Its resource is the one its check
    * names, or its id; its group is its path's first step's, by the resource's layout, and a root
-   * call, with no row step, has none (S7b). A method the table does not hold ends the run at
-   * once, `no-such-method`.
+   * call, with no row step, has none. A method the table does not hold ends the run at once,
+   * `no-such-method`.
    */
   #call(link: number, ask: Ask): void {
     const call = ask.call
@@ -621,7 +621,7 @@ export class Main {
   /** Whether `name` holds a method table in this life. */
   holdsMethods(name: string): boolean { return this.#byName.get(name)?.methods != null }
 
-  /** Gives `name`, opened, its method table: once a life (2.9, S7a, item 2). */
+  /** Gives `name`, opened, its method table: once a life (2.9). */
   giveMethods(name: string, table: Readonly<Record<string, Handler>>): void {
     const r = this.#byName.get(name)
     if (r === undefined) throw new Error(`fero: methods for ${name}, which is not open`)
@@ -764,7 +764,7 @@ let current: Main | null = null
 
 /**
  * Internal, not part of the API: names the process's one main thread, which a server's open
- * runs on; null takes it away. The shell calls it; in slice 1a, a test world's runner.
+ * runs on; null takes it away. The shell calls it, and a test world's runner.
  */
 export const useMain = (m: Main | null): void => { current = m }
 

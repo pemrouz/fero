@@ -64,7 +64,7 @@ const big = (n: number | bigint | null): bigint | null => (n === null ? null : B
 /** The group of a slot: two groups split at slot 2,048 (the server page 2.4). */
 export const groupOf = (slot: number): number => (slot >= SLOTS / 2 ? 1 : 0)
 
-/** CL7's counts of a seed (C8's pick 4): calls with a copy on the frames, the still ones and their copies. */
+/** CL7's counts of a seed: calls with a copy on the frames, the still ones and their copies. */
 export interface Trips { calls: number, still: number, copies: number }
 
 /** Runs every monitor; throws a MonitorRed at the first red. Gives CL7's counts. */
@@ -148,8 +148,8 @@ const f02 = (v: SeedView): void => {
         if (r.kind !== 'change' && r.kind !== 'outcome') continue
         const id = `${r.stream}/${r.slot}/${big(r.number)}`
         const what = `${res} group ${log.group} record ${r.at}`
-        // A call's take record applies its attempt as a change does (C8's pick 3), and so does a
-        // remove of nothing's record (`judged-writes.4`; C9a's `churn`).
+        // A call's take record applies its attempt as a change does, and so does a remove of
+        // nothing's record (`judged-writes.4`; C9a's `churn`).
         if (r.kind === 'change' || isTake(r) || isNothing(r)) {
           const was = changed.get(id)
           if (was !== undefined) throw new MonitorRed('F-02', null, null, `${what} applies the attempt of record ${was.at} again (stream ${r.stream?.toString(16)}, slot ${r.slot}, number ${r.number})`)
@@ -170,7 +170,7 @@ const f02 = (v: SeedView): void => {
     const fold = foldOf(v, w.resource)
     if (a.done) {
       const r = a.version.epoch === 0 ? fold.at(w.slot, a.version.seq) : undefined
-      // A field write's record holds its field's steps and value (C9c's pick 7).
+      // A field write's record holds its field's steps and value.
       const holds = r !== undefined && r.kind === 'change' && r.stream === w.stream && big(r.number) === w.number && r.row === w.row &&
         r.path.join('/') === (w.path ?? []).join('/') && same(r.value, w.value)
       if (!holds && !(w.value === undefined && removedNothing(fold, w, a.version))) {
@@ -179,7 +179,7 @@ const f02 = (v: SeedView): void => {
         throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row}${field(w.path)} of ${show(w.value)} told done at ${a.text}, where the log holds ${there}`)
       }
     } else if (a.outcome === 'refused' && w.stream !== null) {
-      // A remove of nothing's record applies its attempt too (C9a's review).
+      // A remove of nothing's record applies its attempt too.
       const r = (fold.bySlot.get(w.slot) ?? []).find((x) => (x.kind === 'change' || isNothing(x)) && x.stream === w.stream && big(x.number) === w.number)
       if (r !== undefined) throw new MonitorRed('F-02', w.process, w.answered, `a write to ${w.resource} row ${w.row} told refused (${a.code}) has a change record at sequence ${r.seq}`)
     }
@@ -210,11 +210,11 @@ const removedNothing = (fold: Fold, w: WriteOp, v: Parts): boolean => {
 }
 
 /**
- * F-02's call half (C8's pick 3), over each group's committed log: a call told `done` or `threw`
- * has a copy on its client's frames and exactly one take record in its slot under its stream and
- * number; one with no copy has none; any other at most one, which the walk above holds. A root
- * call, which no group judges, has none whatever its end: no take record under its stream with
- * number 0; told `done` or `threw`, it too has a copy on the frames.
+ * F-02's call half, over each group's committed log: a call told `done` or `threw` has a copy on
+ * its client's frames and exactly one take record in its slot under its stream and number; one with
+ * no copy has none; any other at most one, which the walk above holds. A root call, which no group
+ * judges, has none whatever its end: no take record under its stream with number 0; told `done` or
+ * `threw`, it too has a copy on the frames.
  */
 const f02Calls = (v: SeedView): void => {
   if (v.history.calls.length === 0) return
@@ -257,9 +257,9 @@ const f02Calls = (v: SeedView): void => {
 }
 
 /**
- * CL7 (C8's pick 4): a still call sends one `ASK`. Each call on a client's frames is counted, and
- * each still one with its copies; a still call with more than one copy is red. Since C9c's pick 5
- * a still path call's copy that went elsewhere than its routes named is red too (`methods.1`).
+ * CL7: a still call sends one `ASK`. Each call on a client's frames is counted, and each still one
+ * with its copies; a still call with more than one copy is red. Since C9c's pick 5 a still path
+ * call's copy that went elsewhere than its routes named is red too (`methods.1`).
  */
 const cl7 = (v: SeedView): Trips => {
   const n: Trips = { calls: 0, still: 0, copies: 0 }
@@ -303,7 +303,7 @@ const move = (w: Watch): void => {
   const ends = (s: Subscription, e: Watch['appEnds'][number]): boolean => e.key === null ? s.selector === WHOLE : s.selector === PARTITION && s.key === e.key
   // The app ended its last link on the selection between two SUBs, the `index`th and the `i`th of
   // the frames: the second starts a new one. Ordered by the SUBs sent, not by tick, since the app
-  // ends a link and connects it again in one tick (C9c's review).
+  // ends a link and connects it again in one tick.
   const anew = (s: Subscription, i: number, index: number): boolean => w.appEnds.some((e) => e.subs > index && e.subs <= i && ends(s, e))
   /** The servers of the links lost from `from` to `to`, both in. */
   const lost = (into: Set<string>, from: number, to: number): void => {
@@ -371,7 +371,7 @@ const order = (v: SeedView): void => {
  */
 const num = (x: unknown, process: number, at: number, what: string): number => {
   if (x === undefined || Number.isNaN(x)) return 0
-  // On `churn` a row is an object, `{ n }` (C9c's pick 7): its number is its field's.
+  // On `churn` a row is an object, `{ n }`: its number is its field's.
   if (typeof x === 'object' && x !== null && !Array.isArray(x) && Object.keys(x).length === 1 && 'n' in x) return num((x as { n: unknown }).n, process, at, `${what}'s field n`)
   if (typeof x !== 'number' || !Number.isFinite(x)) throw new MonitorRed('total', process, at, `${what} is ${show(x)}, not a number`)
   return x
@@ -600,7 +600,7 @@ export const flowOf = (v: Pick<SeedView, 'folds' | 'nameOf'>, w: Watch): string 
   let lag: string | null = null
   const p = w.process
   if (w.fault !== null) throw new MonitorRed('M-flow', p, null, w.fault)
-  // CL3's count of SUBs, by its own name (C9a).
+  // CL3's count of SUBs, by its own name.
   const cl3 = cl3Of(w)
   if (cl3 !== null) throw new MonitorRed('CL3', p, null, cl3)
   const scratch = new Writer(256)

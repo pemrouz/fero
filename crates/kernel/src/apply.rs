@@ -2,7 +2,7 @@
 //! committed entry applied once, in index order, its records in offset
 //! order (`fold-all.1`).
 //!
-//! **From bytes** (step B4). The apply reads the entry's own bytes with
+//! **From bytes**. The apply reads the entry's own bytes with
 //! `wire::batch::read`: the length, then the checksum, then the head and
 //! every record strictly. It is the one check this copy makes of the
 //! entry's bytes (`batch-checksum.1`), so the simulator's adapter makes
@@ -21,18 +21,18 @@
 //! **A new key** (`row-store.1`). A whole-row set looks its key up in the
 //! key index before it makes a new place, so a key has one place. A key
 //! with no place that a field write, a field remove or a remove names
-//! changes nothing. A key the judge took with no place is in the overlay
-//! (step B5), and the key index names its overlay id: its first whole-row
-//! set applied makes its place, the index entry then names the place with
-//! no new hash, and the key leaves the overlay (DESIGN 2.6). The judge
-//! takes no insert (DESIGN 2.5), so an insert in an entry is a fault.
+//! changes nothing. A key the judge took with no place is in the overlay,
+//! and the key index names its overlay id: its first whole-row set applied
+//! makes its place, the index entry then names the place with no new hash,
+//! and the key leaves the overlay (DESIGN 2.6). The judge takes no insert
+//! (DESIGN 2.5), so an insert in an entry is a fault.
 //!
 //! **The tables.** Each record, a change or an outcome, moves its slot's
 //! applied sequence and notes its number in its writer's stream, with the
 //! answer a repeat of it gets (`stream-numbers.5`); the batch's writer
 //! time moves the applied time. Only the applied layer moves: the judge's
 //! layer at the log end is its own, which a gain builds again from the
-//! applied one and the tail (`lead.rs`, step B7).
+//! applied one and the tail (`lead.rs`).
 //!
 //! **The log end** (DESIGN 2.6). The apply writes a place's log-end facts
 //! only when they are not past the record: a follower, whose log end is
@@ -42,13 +42,12 @@
 //! leader does. A leader's log end is never behind a record it applies:
 //! a gain folds the whole log past the applied state, and a change's
 //! version names that one record, so where the log end stands at the
-//! record the write meets the facts already there (step B7 keeps this
-//! form, DESIGN 2.6). A key that leaves the overlay takes the overlay's
-//! facts.
+//! record the write meets the facts already there. A key that leaves the
+//! overlay takes the overlay's facts.
 //!
-//! **From the tail rows** (step B6). When the entry is the oldest batch
-//! this copy sealed and appended, in the term it leads in (`row-store.9`),
-//! the apply reads the judge's tail rows in place of the entry's bytes
+//! **From the tail rows**. When the entry is the oldest batch this copy
+//! sealed and appended, in the term it leads in (`row-store.9`), the apply
+//! reads the judge's tail rows in place of the entry's bytes
 //! (`row-store.2`): each row's place or overlay id, its kind, its version
 //! and the spans of its field path and value in the entry. It hashes no
 //! key and reads no record; the field path is read over its span once,
@@ -579,9 +578,9 @@ impl Rows<'_> {
     /// Applies one change of type `ty`, field path `path` and value
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
     /// `to` names, whose key is `key` when `to` is new. `end` is a
-    /// whole-row set's end, its field 12, 0 for none (since slice 4's A3):
-    /// the row's applied end follows a whole-row record and stays on a
-    /// field record (`expiry.rs`). Gives whether it made a notice.
+    /// whole-row set's end, its field 12, 0 for none: the row's applied end
+    /// follows a whole-row record and stays on a field record
+    /// (`expiry.rs`). Gives whether it made a notice.
     ///
     /// This and [`Rows::ran`] are one law (spec/SURFACE.md 5.14): for a
     /// field set one text step deep on a row there, `ran` does for a run's
@@ -697,7 +696,7 @@ impl Rows<'_> {
 
     /// Whether a run may be folded in one pass on the place of row number
     /// `row` (spec/SURFACE.md 5.14): it is there as applied, with no end
-    /// (since slice 4's ttl). This is the
+    /// (`expiry.rs`). This is the
     /// one test of a run's start on its place, beside its records' shape
     /// (`one_set`, `run_rec`, [`TEXT_STEP`]), and both walks ask it: a
     /// step [`Rows::change`] takes for a field set on such a place that

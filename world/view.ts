@@ -67,7 +67,7 @@ const BATCHES = 1, ANSWERS = 9
  * own entry (`Appended`), a commit index risen, an entry with a batch applied.
  */
 const SENT_FRAME = 1, SENT_BATCH = 2, SENT_APPENDED = 3, SENT_COMMITTED = 4, SENT_APPLY = 5
-/** Since HT6, a hand-off the thread made, and where it goes: `io` (0), a group's thread (1), every thread but a resource's two (2). */
+/** A hand-off the thread made, and where it goes: `io` (0), a group's thread (1), every thread but a resource's two (2). */
 const SENT_HAND = 6, TO_GROUP = 1
 /** A local link inside Node has bit 31 set (server/DESIGN.md 2.10), so it is never a socket's. */
 export const LOCAL = 2 ** 31
@@ -135,7 +135,7 @@ export interface Write {
   readonly invoked: number
   /** The history's answer: `done` at a version, another end, or none; null for an own write. */
   readonly told: Line | null
-  /** An own write of a life's lease, to `#sessions` (since the server's S5b); absent for a client's. */
+  /** An own write of a life's lease, to `#sessions`; absent for a client's. */
   readonly lease?: boolean
   /** A real run's client write: the link its first copy came on, `<server>/<life>/<link>`; absent in a world's trace. */
   readonly link?: string
@@ -175,11 +175,11 @@ export interface Taken extends Message { readonly mine: boolean, readonly place:
  * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
  * own Raft verbs (under `Inside`, spec/SHELL.md 5.1), which the client's reader does not read,
  * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
- * kind 1's form since H4c) has each `APPEND`'s batches left out, so an `APPEND` is walked by its
- * entries, each a term and a type, and its context if it has one, since its length counts the
- * batches. A frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each
- * marked with whether the thread takes it; its pointer form left out the batches of the `APPEND`s
- * on its list alone.
+ * kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
+ * each a term and a type, and its context if it has one, since its length counts the batches. A
+ * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
+ * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
+ * alone.
  */
 export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
   const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
@@ -206,9 +206,9 @@ export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet
 
 /**
  * A frame event's body (SHAPES 10.4): its link and its frame. Kind 1, a frame taken whole; in its
- * pointer form (the link's bit 31 set, since H4c), the link with the bit clear, and the frame after
- * the list of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its
- * messages' places comes after the link, before the list of rows.
+ * pointer form (the link's bit 31 set), the link with the bit clear, and the frame after the list
+ * of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its messages'
+ * places comes after the link, before the list of rows.
  */
 const frameEvent = (body: Uint8Array, part: boolean): { link: number, frame: Uint8Array, pointed: boolean, list: ReadonlySet<number> | null } => {
   const r = new Reader(body)
@@ -533,7 +533,7 @@ export class Trace {
           }
         }
       } catch {
-        // A frame that does not read, a scripted bad one among them, is passed over (2.10, R7's picks).
+        // A frame that does not read, a scripted bad one among them, is passed over (2.10).
       }
     }
     // Each input's bound, its next Tick, read back from the end.

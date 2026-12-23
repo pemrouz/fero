@@ -35,9 +35,9 @@
 //! - `bare_s_listen_leaves_a_tape_that_replays`: `bare` with its listen
 //!   on, its tape read and replayed.
 //!
-//! Since HT4 (spec/SHELL.md 2.15) every server here runs a kernel thread a
-//! group (`group`, `bare`'s default), so each life is a tape a kernel
-//! thread, and each thread's replays `same`.
+//! Every server here runs a kernel thread a group (`group`, `bare`'s
+//! default), so each life is a tape a kernel thread, and each thread's
+//! replays `same`.
 
 mod common;
 
@@ -245,8 +245,8 @@ fn a_quiet_servers_tapes_are_on_disk() {
 /// write, so that most of their rows wait on the kernel thread's own
 /// outbox (the journal's queue takes 1,024), then a stop, the disk let go
 /// 300 ms after it. Each write on the tape is an entry in the journal. Red
-/// on HT5's stop: the thread ended with its outbox full, and its rows went
-/// with it.
+/// on a stop where the thread ends with its outbox full: its rows go with
+/// it.
 #[test]
 fn a_clean_stop_s_rows_all_reach_the_journal() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);

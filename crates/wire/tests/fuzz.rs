@@ -1,5 +1,5 @@
-//! The fuzz loop (the kernel's design, 3.5; step B11). A seeded loop that
-//! feeds `wire`'s strict readers values, changes, records, ask writes and
+//! The fuzz loop (the kernel's design, 3.5). A seeded loop that feeds
+//! `wire`'s strict readers values, changes, records, ask writes and
 //! batches, first as the writers give them, then mutated, then as random
 //! bytes, and checks each reader against the writer and against the other
 //! readers of the same bytes:

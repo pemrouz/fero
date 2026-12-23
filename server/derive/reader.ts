@@ -1,6 +1,5 @@
-// The deriver's reader (server/derive/DESIGN.md 2.1 step 5; R3's picks in its 6.3): one life's
-// SUBs over call 3, one a source group, in log mode from the life's cursors, and the queue of
-// change records they bring.
+// The deriver's reader (server/derive/DESIGN.md 2.1 step 5): one life's SUBs over call 3, one a
+// source group, in log mode from the life's cursors, and the queue of change records they bring.
 //
 // Each SUB names the slots of its group whose cursor is above 0, at epoch 0, since slice 1 raises
 // no epoch. A group with none names its first slot at 0: an empty cursor in log mode reads from

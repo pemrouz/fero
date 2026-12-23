@@ -183,7 +183,7 @@ fn bytes<R>(env: napi_env, v: napi_value, f: impl FnOnce(Arg<'_>) -> R) -> Optio
     let st = unsafe { napi_is_arraybuffer(env, buffer, &mut plain) };
     if st != OK || !plain {
         // A `SharedArrayBuffer`: another thread may write it during the
-        // call (H8's review fixes, fix 3).
+        // call.
         return Some(Err("a Uint8Array over a SharedArrayBuffer, which another thread may write during the call"));
     }
     match crate::place(data.addr(), len, crate::room_at()) {

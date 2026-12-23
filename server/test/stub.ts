@@ -1,8 +1,8 @@
 // A scripted line for the main thread's tables (server/DESIGN.md 5.3, J-turn and J-open): it
 // keeps every call, gives each open the next resource number, and gives the takes queued for
-// it, then 0. Items are made by hand, in SHAPES 10.3's bytes. Since S5a a hand-in is read as
-// Node reads it, own asks each a local link and a whole ASK, and gives their count; since S7a
-// also a run's hand-ins, each verb 0 and SHAPES 10.2's bytes, read strictly here.
+// it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
+// it, own asks each a local link and a whole ASK, and gives their count; since S7a also a run's
+// hand-ins, each verb 0 and SHAPES 10.2's bytes, read strictly here.
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -116,7 +116,7 @@ export class Script implements Line {
   #next = 1
   /** How many asks of each hand-in the line leaves untaken, to count short as a broken Node does. */
   short = 0
-  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 5.1, R4a); none by default. */
+  /** A read's answer, its bytes, as Node would put them in the room (the deriver page's 5.1); none by default. */
   answer: (res: number, q: ReadQuery) => Uint8Array = () => new Uint8Array(0)
   /** Called at each call before anything else: a test sets it to refuse a call outside a server's step, as the world does. */
   guard: (call: string) => void = () => {}

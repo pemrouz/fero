@@ -12,9 +12,9 @@
 //! and its kept answers twice: as applied, which the apply notes, and at
 //! the log end, which the judge and a gain's fold note. A loss and a drop
 //! set the log end of each stream a tail row names back to the applied
-//! layer, and a gain's start every stream's (step B7), so the applied layer
-//! keeps what the judge's floors pruned from the log end. A stream shows
-//! in a layer's view only once that layer has noted it.
+//! layer, and a gain's start every stream's, so the applied layer keeps
+//! what the judge's floors pruned from the log end. A stream shows in a
+//! layer's view only once that layer has noted it.
 //!
 //! **Kept answers at home** (DESIGN 2.2, 5.6 cut 1). A stream is two
 //! cache lines: its name and its log-end layer, which the judge reads, in
@@ -323,8 +323,7 @@ impl Stream {
     }
 
     /// Sets the log-end layer back to the applied one: its noting, its
-    /// mark and its kept answers (a loss, a drop and a gain's start, step
-    /// B7).
+    /// mark and its kept answers (a loss, a drop and a gain's start).
     fn reset_end(&mut self, spill: &mut Spill) {
         let Stream { applied, end, .. } = self;
         end.noted = applied.noted;
@@ -546,7 +545,7 @@ impl Streams {
 
     /// Sets the stream numbered `id`'s log-end layer back to its applied
     /// one: its noting, its mark and its kept answers (a loss, a drop and
-    /// a gain's start, step B7).
+    /// a gain's start).
     pub(crate) fn reset_end(&mut self, id: u32) {
         self.hand(1);
         self.list[ix(id)].reset_end(&mut self.spills[ix(id)]);
@@ -858,8 +857,8 @@ mod tests {
     /// PK7's count, way by way: each way to a stream's layers hands out
     /// one stream, and each walk of the table every stream, counted inside
     /// it, whoever asks. A way that counted nothing would let a walk of
-    /// every stream's kept answers pass PK7 unseen: `each`, reached by a
-    /// stream's number, did until the review of step B9a's cuts.
+    /// every stream's kept answers pass PK7 unseen, as `each`, reached by
+    /// a stream's number, once did.
     #[cfg(feature = "tally")]
     #[test]
     fn each_way_to_a_layer_counts_the_streams_it_hands_out() {

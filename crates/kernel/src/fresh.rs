@@ -174,7 +174,7 @@ impl Node {
     /// once no change their group applied waits for a gather. The home
     /// thread may give kind 12 in a take that did not gather this thread,
     /// and a read of these rows then answers as of the last gather
-    /// (spec/SHELL.md 2.15, after its review, 1).
+    /// (spec/SHELL.md 2.15).
     pub(crate) fn fresh_gathered(&mut self) {
         let kept = core::mem::take(&mut self.reached);
         for (number, point) in kept {

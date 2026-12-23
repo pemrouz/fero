@@ -104,10 +104,9 @@ impl Loop {
 /// box.
 const LATE_NS: u64 = 10_000_000;
 
-/// A line call, owned, as the main thread hands it over (SHELL 2.2);
-/// SHAPES 10.1's call bytes are H8's. A call that fills a buffer takes the
-/// main thread's [`Room`] and gives it back in its answer (SHELL 2.8); any
-/// other call's bytes come back too.
+/// A line call, owned, as the main thread hands it over (SHELL 2.2). A
+/// call that fills a buffer takes the main thread's [`Room`] and gives it
+/// back in its answer (SHELL 2.8); any other call's bytes come back too.
 #[derive(Debug)]
 pub enum Call {
     /// Call 1: a hand-in's bytes.
@@ -393,11 +392,10 @@ pub struct Stats {
     /// panics on the kernel thread, outside any step. Never set in the
     /// product.
     pub plant: AtomicBool,
-    /// A test's plant (spec/SHELL.md 2.15, HT4's review fixes): set to 1,
-    /// the next pass holds between its line read and its inbox take, the
-    /// switch at 2, until the test sets it to 0 (at most 10 s) or the stop
-    /// comes. Set to 3, the hold (the switch at 4) lasts through a stop
-    /// ("HT4's second fix round: the picks", item 1). Never set in the
+    /// A test's plant (spec/SHELL.md 2.15): set to 1, the next pass holds
+    /// between its line read and its inbox take, the switch at 2, until
+    /// the test sets it to 0 (at most 10 s) or the stop comes. Set to 3,
+    /// the hold (the switch at 4) lasts through a stop. Never set in the
     /// product.
     pub gap: AtomicU64,
     /// The buffers waiting in the tape's outbox, as the last tick saw them
@@ -546,8 +544,8 @@ pub(crate) fn panic_text(p: &(dyn Any + Send)) -> String {
 /// A mark the journal gave, taken by thread `me`: its own number of its last
 /// row flushed, when the mark is its own, and the stream's mark `chain`
 /// raised to the mark's. A mark of another thread is none of its business:
-/// its own number means nothing here, nor does it move this thread's reads
-/// (HT2's review fix 2).
+/// its own number means nothing here, nor does it move this thread's
+/// reads.
 fn take_mark(me: u64, m: &Mark, chain: &mut u64) -> Option<u64> {
     if m.thread != me {
         return None;
@@ -706,8 +704,8 @@ impl Run {
         // Under `group` a thread may be made after its links are up, and
         // its line queue then starts with their ups and `PING`s: one Tick
         // first gives Node its clocks, so its first `PING` and the
-        // readings handed to it carry them (spec/SHELL.md 2.15, HT4's
-        // review fixes). Under `one` the loop starts as before.
+        // readings handed to it carry them (spec/SHELL.md 2.15). Under
+        // `one` the loop starts as before.
         if self.k.group.is_some() {
             self.tick();
         }
@@ -1057,7 +1055,7 @@ impl Run {
                 // Under `group` what the hub queued before the item's
                 // route (a reopen's form 10 among it) is stepped before
                 // the item, though it came after this pass's line read
-                // (spec/SHELL.md 2.15, HT4's review fixes).
+                // (spec/SHELL.md 2.15).
                 if self.k.group.is_some() {
                     self.line();
                     if self.done {
@@ -1086,7 +1084,7 @@ impl Run {
                     meter::add(&m.frames, 1);
                 }
                 // The link thread's parts: no frame is read again here
-                // (spec/SHELL.md 2.15, HT4's review fixes).
+                // (spec/SHELL.md 2.15).
                 self.guarded(input, |node, tape, out| node.step_part(link, &list, &frame, &mut parts, tape, out));
             }
             Arrived::Hand(bytes) => self.hand_in(&bytes),
@@ -1179,7 +1177,7 @@ impl Run {
         }
         // Read by the meter's line alone: with the meter off, not summed
         // (spec/SHELL.md 2.15). Each group this thread holds, walked in
-        // place: no allocation at a tick (HT4's review fixes).
+        // place: no allocation at a tick.
         if self.k.meter.is_none() {
             return;
         }
@@ -1383,8 +1381,8 @@ impl Run {
                 let chain = self.chain;
                 self.ask_reader(ReadAsk::Restore(r, chain));
             } else {
-                // H3's rule: rows that asked no flush get their mark by an
-                // empty buffer that asks one.
+                // Rows that asked no flush get their mark by an empty
+                // buffer that asks one.
                 let b = Buffer { thread: self.k.thread, rows: Vec::new(), flush: true };
                 gone |= self.k.journal.try_send(b).is_err();
                 self.k.stats.held.fetch_add(1, Ordering::Relaxed);
@@ -1517,7 +1515,7 @@ impl Run {
         }
         // Counted before the unpark: the main thread reads the count before
         // it parks, so a wake is never lost and an unpark left over from a
-        // line call's answer is never taken for one (H6's review, bug 1).
+        // line call's answer is never taken for one.
         self.k.stats.wakes.fetch_add(1, Ordering::Release);
         if let Some(w) = &self.k.wake {
             w();
@@ -1637,10 +1635,9 @@ impl Run {
     fn halt(&mut self, h: Halt) {
         // A queue found gone: the journal gives its stop to every thread
         // before it ends, so a stop on the returns names the halt (spec/
-        // SHELL.md 2.15, HT4's review fixes). With none there and the stop
-        // asked, the thread at the queue's other end stopped for it: no
-        // halt, and this thread ends as at a clean stop, its tape handed
-        // whole ("HT4's second fix round: the picks", item 1).
+        // SHELL.md 2.15). With none there and the stop asked, the thread
+        // at the queue's other end stopped for it: no halt, and this
+        // thread ends as at a clean stop, its tape handed whole.
         let h = match h {
             Halt::Unnamed(why) => match self.stop_said() {
                 Some(r) => Halt::Refused(r),
@@ -1724,11 +1721,11 @@ impl Run {
 mod tests {
     use super::*;
 
-    /// HT2's review fix 2: a thread takes the marks that name it and no
-    /// other's, and its own number and the stream's move apart: the reader's
-    /// mark, `chain`, starts at boot's last and rises with each mark.
-    /// Red when a mark of another thread is taken, and when the stream's
-    /// mark is read from the thread's own number.
+    /// A thread takes the marks that name it and no other's, and its own
+    /// number and the stream's move apart: the reader's mark, `chain`,
+    /// starts at boot's last and rises with each mark. Red when a mark of
+    /// another thread is taken, and when the stream's mark is read from
+    /// the thread's own number.
     #[test]
     fn a_thread_takes_its_own_marks_and_keeps_the_stream_s_apart() {
         // Thread 2 of a life that booted over 40 rows: own mark 0, chain 40.

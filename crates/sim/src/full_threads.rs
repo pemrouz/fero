@@ -2110,9 +2110,9 @@ mod tests {
     /// Row 18, back to back: two `SUB`s of one number, for the resource's
     /// two groups, each in a frame of its own, read by the link before the
     /// first one's thread steps it. The old thread drops the old sub all the
-    /// same, since form 9 goes behind the link's frames (spec/SHELL.md 2.15,
-    /// after its review, 2). Red with form 9 on the returns, which are read
-    /// first: it finds no sub, and both live on.
+    /// same, since form 9 goes behind the link's frames (spec/SHELL.md
+    /// 2.15). Red with form 9 on the returns, which are read first: it finds
+    /// no sub, and both live on.
     #[test]
     fn row_18_a_sub_number_used_twice_back_to_back_leaves_one() {
         for seed in 1..20 {

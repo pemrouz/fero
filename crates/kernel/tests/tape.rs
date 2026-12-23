@@ -182,10 +182,10 @@ fn each_input_goes_on_the_tape_as_its_golden_file() {
     }
 }
 
-/// A read of a group's log (kind 21, as built at S3f): each form goes on
-/// the tape as its golden file; an entry by its pointer alone, none for
-/// Raft's own entry, whatever its chain number. A new Node holds no feed,
-/// so it passes each over.
+/// A read of a group's log (kind 21): each form goes on the tape as its
+/// golden file; an entry by its pointer alone, none for Raft's own entry,
+/// whatever its chain number. A new Node holds no feed, so it passes each
+/// over.
 #[test]
 fn a_log_read_goes_on_the_tape_as_its_golden_file() {
     let log = |link, sub, read| NodeIn::Log { link, sub, read };
@@ -266,7 +266,7 @@ impl Hash {
         self.bytes(&out.line.to_le_bytes());
         self.bytes(&[u8::from(out.wake)]);
         self.bytes(filled);
-        // Since S5c, the read indexes asked, only when there are any.
+        // The read indexes asked, only when there are any.
         if !out.reads.is_empty() {
             self.bytes(&u64::try_from(out.reads.len()).unwrap().to_le_bytes());
             for (resource, group, point) in &out.reads {
@@ -275,9 +275,8 @@ impl Hash {
                 self.bytes(&point.to_le_bytes());
             }
         }
-        // Since H4b, the rows and whether one needs a flush, the
-        // read-backs and, since H4b's review, the restores, each only when
-        // there are any.
+        // The rows and whether one needs a flush, the read-backs and,
+        // since H4b's review, the restores, each only when there are any.
         if !out.rows.is_empty() {
             self.bytes(&u64::try_from(out.rows.len()).unwrap().to_le_bytes());
             for r in &out.rows {

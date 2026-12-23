@@ -1,11 +1,11 @@
 //! The kernel against best: the timed relative pins of
 //! crates/kernel/DESIGN.md 5.6.
 //!
-//! First comes the store frame, step B3's, which PK8 and the cold form
-//! still read: find and set on known keys (DESIGN 5.6), a step of 256
-//! whole-row sets, each key hashed, found in the key index and compared
-//! with its place's key, then the whole value and its version set. Four
-//! forms run that frame on the same asks, in turn, round after round:
+//! First comes the store frame, which PK8 and the cold form still read:
+//! find and set on known keys (DESIGN 5.6), a step of 256 whole-row sets,
+//! each key hashed, found in the key index and compared with its place's
+//! key, then the whole value and its version set. Four forms run that
+//! frame on the same asks, in turn, round after round:
 //!
 //! - `words`: the kernel's store, places in words (`kernel::Place`). Its
 //!   step hashes the 256 keys first, then touches their index entries, then
@@ -26,9 +26,9 @@
 //!
 //! PK8 is `words` minus `bytes`, nanoseconds a record, its bar 48, taken
 //! round by round; the median of the rounds is the reading. `words` over
-//! `best` was PK1 from B3 to B8; since B9a it is a reading with no bar,
-//! the part frame, kept so a later run can say what the store alone moved.
-//! Every timed number is provisional until the quiet machine (V5-41).
+//! `best` is a reading with no bar, so a later run can say what the store
+//! alone moved. Every timed number is provisional until the quiet machine
+//! (V5-41).
 //!
 //! After the timed rounds come counted readings, the same on every machine:
 //! `wire::value::equals` on wide and deep rows out of order against their
@@ -36,25 +36,25 @@
 //! owner's bar of 5 (V5-70), how keys spread over the key index's 64
 //! tables, and the memory a burst of long rows leaves.
 //!
-//! Last comes PK1, its bar 1.8, since step B9a: the kernel's whole leader
-//! step through its door, part by part, at 1, 8 and 64 writers, against
-//! best's whole step through its matching public pieces, both taking each
-//! step (`step.rs`). The bar holds at each count.
+//! Then PK1, its bar 1.8: the kernel's whole leader step through its door,
+//! part by part, at 1, 8 and 64 writers, against best's whole step through
+//! its matching public pieces, both taking each step (`step.rs`). The bar
+//! holds at each count.
 //!
-//! Then, since step B10, PK5, PK2, PK3, PK4 and PK6 (`step.rs`, DESIGN
-//! 5.6): the CRC alone over PK1's sealed batches; PK1's frame at 10,000
-//! rows, against the same bar; the whole step with field writes on rows of
-//! two fields; a follower's apply from bytes against best's; and the apply
-//! four batches late against the apply at once. PK3 to PK6 are pinned from
-//! their first green reading (V5-47), written at step B10; each line is a
-//! verdict against its bar, as PK8's is.
+//! Last, PK5, PK2, PK3, PK4 and PK6 (`step.rs`, DESIGN 5.6): the CRC alone
+//! over PK1's sealed batches; PK1's frame at 10,000 rows, against the same
+//! bar; the whole step with field writes on rows of two fields; a
+//! follower's apply from bytes against best's; and the apply four batches
+//! late against the apply at once. PK3 to PK6 are pinned from their first
+//! green reading (V5-47); each line is a verdict against its bar, as PK8's
+//! is.
 //!
 //! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
 //! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
-//! or `best-client` that side's client alone (the README). Since stage M's
-//! review `follower` and `follower-leader` run PK4's frame the same way,
-//! a follower's apply from bytes and take with its leader, or the leader
-//! alone after the round (`step.rs`).
+//! or `best-client` that side's client alone (the README). `follower` and
+//! `follower-leader` run PK4's frame the same way, a follower's apply from
+//! bytes and take with its leader, or the leader alone after the round
+//! (`step.rs`).
 
 mod equals_cases;
 mod step;

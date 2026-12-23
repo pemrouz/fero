@@ -1,14 +1,14 @@
 //! The Rust driver of the full-stack world and its scripted client
 //! (server/DESIGN.md 2.1): the stand-ins for `world/run.ts` and the
-//! TypeScript client until S4b. The driver takes each outside step through
-//! the same calls the WASM exports give: a life's start opens the
-//! configuration's resources (call 8), a turn takes into 1 MiB until a take
-//! gives 0 (call 2), and each client's delivery and tick run the scripted
-//! client, which dials, sends and closes through the world's client calls.
-//! At its tick a client first takes the events the world filed for it
-//! outside phase 4 (a down from a crash, a cut or a loss). With readers on
-//! (a test's dial), 20 ticks into each life each server takes a local
-//! reader for each group of `orders` (call 3).
+//! TypeScript client. The driver takes each outside step through the same
+//! calls the WASM exports give: a life's start opens the configuration's
+//! resources (call 8), a turn takes into 1 MiB until a take gives 0 (call
+//! 2), and each client's delivery and tick run the scripted client, which
+//! dials, sends and closes through the world's client calls. At its tick a
+//! client first takes the events the world filed for it outside phase 4 (a
+//! down from a crash, a cut or a loss). With readers on (a test's dial), 20
+//! ticks into each life each server takes a local reader for each group of
+//! `orders` (call 3).
 //!
 //! **The scripted client** keeps one link to each server it uses and sends
 //! each write as an `ASK` with the resource check (field 3 zero): a
@@ -729,8 +729,8 @@ pub struct Driver {
     readers: bool,
     /// For each server, the tick its life's readers are due, until made.
     reader_at: Vec<Option<u32>>,
-    /// The writes told `done` to a client outside this driver (S4b's
-    /// TypeScript clients), for `finish`: each its resource, row key and
+    /// The writes told `done` to a client outside this driver (the
+    /// TypeScript ones), for `finish`: each its resource, row key and
     /// version.
     outside: Vec<(String, Vec<u8>, Version)>,
     pub steps: Steps,
@@ -878,7 +878,7 @@ impl Driver {
                     self.local_readers(exec, server);
                 }
                 // Until a take ends without kind 13: one that left
-                // nothing behind (SHAPES 10.3, 10.7; since H4c).
+                // nothing behind (SHAPES 10.3, 10.7).
                 loop {
                     self.steps.takes += 1;
                     let n = self.call(exec, server, &Event::Take { room: TAKE_ROOM });

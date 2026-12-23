@@ -18,34 +18,31 @@
 //! reader steps over a kind it may skip and still has its slot sequence
 //! (SHAPES 11.11 rule 2). Fields 5 to 7 are in every record of kinds 0 to 3.
 //!
-//! **An expiry time and an expiry** (since slice 4's A3; spec/SURFACE.md
-//! 5.13 picks 3 and 4). A whole-row set the leader stamps with a row's end
-//! has more-flags bit 0 ([`MORE_EXPIRY`]) and field 12 after the change,
-//! the end as a `varint` of milliseconds in writer time
-//! ([`put_set_record_ending`], [`put_change_record_ending`]). The read
-//! keeps it in the tail, as a slice 1 reader did, and [`Record::expiry`]
-//! reads it from there. An
-//! expiry (kind 3, [`put_expiry_record`]) has one form: change type 2, no
-//! `at`, no mark and no more flags ([`Refused::BadKind`] else); its key
-//! with no field-path step, then its reason, 1 to 4 ([`Reason`];
-//! [`Refused::BadOutcome`] else).
+//! **An expiry time and an expiry** (spec/SURFACE.md 5.13 picks 3 and 4). A
+//! whole-row set the leader stamps with a row's end has more-flags bit 0
+//! ([`MORE_EXPIRY`]) and field 12 after the change, the end as a `varint`
+//! of milliseconds in writer time ([`put_set_record_ending`],
+//! [`put_change_record_ending`]). The read keeps it in the tail, and
+//! [`Record::expiry`] reads it from there. An expiry (kind 3,
+//! [`put_expiry_record`]) has one form: change type 2, no `at`, no mark and
+//! no more flags ([`Refused::BadKind`] else); its key with no field-path
+//! step, then its reason, 1 to 4 ([`Reason`]; [`Refused::BadOutcome`]
+//! else).
 //!
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code
-//! (since V5-54 a session's end in a group among them, its first `lapsed`),
-//! 2 a remove of nothing, 3 a call taken, or 4 a room write that made no
-//! record, whose key is its room's one step (since slice 4's room writes;
-//! spec/SURFACE.md 5.9); 2 a bare mark, which has a mark and no change,
-//! only its output slot. 5 and 6 may be skipped: the read gives
-//! [`Body::Skipped`]. 3, an expiry (since slice 4's A3; spec/SURFACE.md
-//! 5.13 pick 3), is a remove the writer makes when writer time passes a
-//! row's end: read as [`Body::Change`], a remove of the whole row, with its
-//! reason ([`Record::reason`]). 4 (a system record, whose bodies are not
-//! drawn yet: SHAPES question 13) and 7 must be understood, and this
-//! reader does not read them yet: [`Refused::MustUnderstand`].
-//! So is change type 3, the one free code, in a record of any kind, and a
-//! value tag past the base set, 11 and up, in a change's value (SHAPES
-//! 11.2).
+//! (a session's end in a group among them, its first `lapsed`), 2 a remove
+//! of nothing, 3 a call taken, or 4 a room write that made no record, whose
+//! key is its room's one step (spec/SURFACE.md 5.9); 2 a bare mark, which
+//! has a mark and no change, only its output slot. 5 and 6 may be skipped:
+//! the read gives [`Body::Skipped`]. 3, an expiry (spec/SURFACE.md 5.13
+//! pick 3), is a remove the writer makes when writer time passes a row's
+//! end: read as [`Body::Change`], a remove of the whole row, with its
+//! reason ([`Record::reason`]). 4 (a system record, read by
+//! [`crate::system`] alone) and 7 must be understood, and this reader does
+//! not take them: [`Refused::MustUnderstand`]. So is change type 3, the one
+//! free code, in a record of any kind, and a value tag past the base set,
+//! 11 and up, in a change's value (SHAPES 11.2).
 //!
 //! **Marks** (SHAPES 5.2 fields 2, 5 and 6; the deriver's design, 3). A
 //! deriver reader writes on a stream of its own: bit 63 set, the low 51 bits
@@ -64,7 +61,7 @@
 //! stream, so a record of a deriver's stream has it and no other does. A
 //! bare mark is always a mark: given a stream without bit 63,
 //! [`put_mark_record`] writes what it is given, and the read refuses it.
-//! They write no more flags: slice 1 sets none.
+//! The only more flag they write is a row's end.
 //!
 //! **The read** is strict and in place: each part is a slice of the bytes
 //! read. Beyond what every read refuses, it refuses by name the bits of a
@@ -74,8 +71,7 @@
 //! ([`Refused::BadSlot`]), a bad outcome ([`Refused::BadOutcome`]), and a
 //! field that runs past the record's length ([`Refused::PastEnd`]). The
 //! bytes after the fields it knows, up to the length, are given as the
-//! tail, and stepped over (SHAPES 11.11 rule 1): in slice 1 no writer sets
-//! a more flag, so no field 12 to 14 is read.
+//! tail, and stepped over (SHAPES 11.11 rule 1).
 
 use alloc::vec::Vec;
 
@@ -91,7 +87,7 @@ pub const KIND_CHANGE: u8 = 0;
 pub const KIND_OUTCOME: u8 = 1;
 /// Record kind 2: a bare mark.
 pub const KIND_MARK: u8 = 2;
-/// Record kind 3: an expiry (since slice 4's A3).
+/// Record kind 3: an expiry.
 pub const KIND_EXPIRY: u8 = 3;
 
 /// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
@@ -115,14 +111,13 @@ pub const HAS_MORE: u8 = 1 << 7;
 /// crate's writers write them: field 1's length and fields 4, 6 and 7 at
 /// a `varint`'s widest, 10 bytes each, the kind byte and the stream's 8
 /// (SHAPES 5.2). Not counted here: the more-flags byte and field 12, a
-/// row's end, which a whole-row set with a ttl carries since slice 4's A3;
-/// whoever reckons such a record adds them, 11 bytes at most (the kernel's
-/// `TTL_MORE`). A record's bytes are this at most, then its body: a
-/// change's bytes, an outcome's row steps and at most 3 bytes more (an
-/// expiry's reason among them), or a bare mark's 2. It is loose by up to
-/// 9 bytes, since a record's length never takes a `varint`'s widest; the
-/// leader's seal at 1 MiB reckons an item's bound from it (spec/SHELL.md
-/// 2.6).
+/// row's end, which a whole-row set with a ttl carries; whoever reckons
+/// such a record adds them, 11 bytes at most (the kernel's `TTL_MORE`). A
+/// record's bytes are this at most, then its body: a change's bytes, an
+/// outcome's row steps and at most 3 bytes more (an expiry's reason among
+/// them), or a bare mark's 2. It is loose by up to 9 bytes, since a
+/// record's length never takes a `varint`'s widest; the leader's seal at 1
+/// MiB reckons an item's bound from it (spec/SHELL.md 2.6).
 pub const HEAD_MOST: u64 = 10 + 1 + 10 + 8 + 10 + 10;
 
 /// The change's type: bits 0 to 1 of a kind byte.
@@ -135,8 +130,7 @@ const OUTCOME_REFUSAL: u8 = 1;
 const OUTCOME_NOTHING: u8 = 2;
 /// Outcome 3: a call taken.
 const OUTCOME_CALL_TAKEN: u8 = 3;
-/// Outcome 4: a room write that made no record (since slice 4's room
-/// writes; spec/SURFACE.md 5.9, "The answers").
+/// Outcome 4: a room write that made no record (spec/SURFACE.md 5.9, "The answers").
 const OUTCOME_ROOM_NOTHING: u8 = 4;
 
 /// The record kind of a kind byte: bits 2 to 4.
@@ -181,7 +175,7 @@ pub enum Outcome {
     CallTaken,
     /// 4: a room write that made no record, `room.remove()` on an empty
     /// room or `room.set({})` on one; its key is the room's one step
-    /// (since slice 4's room writes; spec/SURFACE.md 5.9, "The answers").
+    /// (spec/SURFACE.md 5.9, "The answers").
     /// A copy keeps a remove of nothing's answer as its row's version
     /// before it, and this one's as the record's own version.
     RoomNothing,
@@ -292,9 +286,9 @@ pub struct Record<'a> {
 
 impl Record<'_> {
     /// Field 12, the row's end in writer time, when more-flags bit 0 says
-    /// it follows the change (since slice 4's A3): the tail's first
-    /// `varint`. None when the bit is clear, or the tail does not start
-    /// with a `varint`, which no writer here makes.
+    /// it follows the change: the tail's first `varint`. None when the bit
+    /// is clear, or the tail does not start with a `varint`, which no
+    /// writer here makes.
     #[must_use]
     pub fn expiry(&self) -> Option<u64> {
         if self.more.first()? & MORE_EXPIRY == 0 {
@@ -372,9 +366,9 @@ fn put_head_ending(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64
 }
 
 /// Appends a record of a data change (kind 0) as [`put_change_record`]
-/// does, with the row's end `end` as field 12 after it (since slice 4's
-/// A3): a whole-row set with a ttl, its end stamped by the leader
-/// (`writer-time.4`; spec/SURFACE.md 5.13 pick 1).
+/// does, with the row's end `end` as field 12 after it: a whole-row set
+/// with a ttl, its end stamped by the leader (`writer-time.4`;
+/// spec/SURFACE.md 5.13 pick 1).
 pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, end: u64) {
     let at = if change.at().is_some() { HAS_AT } else { 0 };
     let kind = change.ty().code() | (KIND_CHANGE << 2) | at;
@@ -385,8 +379,8 @@ pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change
 }
 
 /// Appends a record that sets `value` at `change`'s key as
-/// [`put_set_record`] does, with the row's end `end` as field 12 after it
-/// (since slice 4's A3): a whole-row op's result or a touch with a ttl.
+/// [`put_set_record`] does, with the row's end `end` as field 12 after it:
+/// a whole-row op's result or a touch with a ttl.
 pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], end: u64) {
     let key = key_bytes(change);
     let kind = Type::Update.code() | (KIND_CHANGE << 2);

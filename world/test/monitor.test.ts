@@ -329,7 +329,7 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  // One field step reads (C9c's pick 7); two do not, nor a number step, nor a field's remove.
+  // One field step reads; two do not, nor a number step, nor a field's remove.
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b'], at: null, value: 5 } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /2 field steps/.test(e.message))
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
@@ -352,7 +352,7 @@ test('a field write (C9c\'s pick 7): the fold sets the field as data 5 does; F-0
   assert.deepEqual(f.at(P3, 3)?.path, ['n'])
   assert.equal(f.at(P3, 3)?.value, 9)
   assert.deepEqual(withField(Number.NaN, ['n'], 1), { n: 1 })
-  // As `data` 5's `pathCopy` (C9c's review): an array stays an array, a string spreads its characters.
+  // As `data` 5's `pathCopy`: an array stays an array, a string spreads its characters.
   const list = withField([1], ['n'], 1) as unknown[] & { n?: number }
   assert.ok(Array.isArray(list))
   assert.equal(list[0], 1)
@@ -465,7 +465,8 @@ test('a partition\'s callbacks: its one slot, its row', () => {
   checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 slots/)
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
-  // A link made again (C9c's pick 8): its first call starts afresh, its row an add at the version the last link held.
+  // A link made again: its first call starts afresh, its row an add at the version the last link
+  // held.
   const again = (first: boolean) => (h: History): void => {
     cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }])
     h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first, time: undefined, place: Place.of([at(P3, 1)]), rows: new Map([['p3', 5]]), diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }] })
@@ -716,7 +717,7 @@ test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes t
   }), 'F-02', /row p4 told refused \(conflict\) has a change record at sequence 1/)
 })
 
-// CL3's count of SUBs (client DESIGN 5.5; C9a), on the client's frames at the seed's end.
+// CL3's count of SUBs (client DESIGN 5.5), on the client's frames at the seed's end.
 test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole ended in the same turn as the row\'s SUB frees it', () => {
   const after = (put: (w: Watch, h: History) => void) => (w: Watch, h: History): void => { seedFrames(w, h); put(w, h) }
   red(seed({ frames: after((w, h) => { h.at = 30; w.sent(1, frame(part(5, 'p3'))) }) }), 'CL3', /a SUB of row p3 on link 1, sub 5, inside the ready whole sub 1 on link 1/)
@@ -810,7 +811,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   notRed(seed({ frames: lost([at(P3, 2)]) }), 'M-move', 'a cursor')
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
-  // The app ended its link and made it again (C9c's pick 8): a new selection, held to nothing before it.
+  // The app ended its link and made it again: a new selection, held to nothing before it.
   const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
   notRed(seed({ frames: remade }), 'M-move', 'a selection made again')
   for (const [link, members] of [[2, 3], [1, 1]] as const) {

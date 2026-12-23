@@ -18,7 +18,7 @@
 //! `IO_IDLE_HOSTS=3` runs three servers in the process, each with every
 //! resource open, so Raft's heartbeats reach every group's thread, and
 //! reads them together; `IO_AGE=off` gives no tape buffer by its age (the
-//! same part, "As built at HT6: the picks", 14).
+//! same part).
 //!
 //! Ignored in the suite: run each alone, under the box's timing lock, with
 //! `cargo test --release -p io --test opens -- --ignored --nocapture`.

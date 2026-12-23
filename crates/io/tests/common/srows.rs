@@ -1,5 +1,5 @@
 //! The rows that need one server's threads put together (spec/SHELL.md
-//! 2.2): `dir-lease.7`'s bite, and since H7 `input-recorder.5`'s (2.9).
+//! 2.2): `dir-lease.7`'s bite and `input-recorder.5`'s (2.9).
 //!
 //! `a_long_step_on_the_kernel_thread_keeps_the_lease`: a first life writes
 //! some 600,000 writes through `load`, in a few thousand entries, and
@@ -28,7 +28,7 @@
 //! dialled again, since only Node's pings keep the link between servers 1
 //! and 2. Off, nothing pings it and it falls silent.
 //!
-//! Two rows under `group` (2.15, HT4's review fixes):
+//! Two rows under `group` (2.15):
 //!
 //! `a_long_step_on_a_group_thread_keeps_the_lease`: the lease row with
 //! both lives under `group`. The writes are of one partition, so the

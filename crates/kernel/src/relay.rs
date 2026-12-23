@@ -9,9 +9,9 @@
 //! (`route-forward.2`) and is passed back, never forwarded again: the
 //! client sends its next copy itself. An entry whose deadline passes, or
 //! whose leader's link goes down first, is answered `unknown`
-//! (`route-forward.3`), since the leader may have taken the copy. Since
-//! S5a a server's own ask, from the line, is forwarded as a client's, and
-//! its answer goes back up as a kind 9 item.
+//! (`route-forward.3`), since the leader may have taken the copy. A
+//! server's own ask, from the line, is forwarded as a client's, and its
+//! answer goes back up as a kind 9 item.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -104,7 +104,7 @@ impl Node {
         out: &mut NodeOut,
     ) -> bool {
         // A write carries its item; a call its path and its method and
-        // argument, as they came (since S7a).
+        // argument, as they came.
         let mut path: Vec<u8> = Vec::new();
         if a.kind == AskKind::Call {
             path.extend_from_slice(a.rows.bytes());

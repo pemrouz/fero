@@ -69,8 +69,7 @@ const MASK: u16 = 4095;
 /// Verb 0 of call 1: a hand-in (SHAPES 10.1).
 const HAND_IN: u8 = 0;
 
-/// Pick 16's order (server/DESIGN.md 2.5, as amended at S7a): an item
-/// kind's place in a take.
+/// Pick 16's order (server/DESIGN.md 2.5): an item kind's place in a take.
 ///
 /// # Panics
 /// A kind a gather never gives: the giver's fault.
@@ -165,7 +164,7 @@ pub struct Gathered<'a> {
 /// Each root call a merge laid out as kind 2 (a call with no row key), by
 /// its link and ask number: the thread that brought it up, where its end,
 /// a hand-in of group "none", goes, and its resource's number. A path
-/// call is not kept: its end names its group (HT1's review fixes).
+/// call is not kept: its end names its group.
 pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 
 /// Lays the parts out into `list`, which it empties first: every kind 3,
@@ -270,12 +269,12 @@ fn root_call(body: &[u8], keys: &mut Keys, root: &mut dyn FnMut((u32, u64), &wir
     }
 }
 
-/// Call 2, a take, from `list` into `buf` (SHAPES 10.3, as picked at H4c):
-/// whole items, in order, each while kind 13's five bytes still fit after
-/// it, or while it fits at all when it is the last item there is; then
-/// kind 13 when items remain. So kind 13 never comes alone. A first item
-/// that does not fit so, a resource's notices, is given in parts
-/// ([`take_part`]). The bytes it filled; with the list empty, none.
+/// Call 2, a take, from `list` into `buf` (SHAPES 10.3): whole items, in
+/// order, each while kind 13's five bytes still fit after it, or while it
+/// fits at all when it is the last item there is; then kind 13 when items
+/// remain. So kind 13 never comes alone. A first item that does not fit
+/// so, a resource's notices, is given in parts ([`take_part`]). The bytes
+/// it filled; with the list empty, none.
 pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
     let (start, end) = (list.handed, len64(&list.items));
     let room = len64(buf);
@@ -309,9 +308,8 @@ pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
 /// written just before its first entry, over bytes already handed.
 ///
 /// # Panics
-/// The caller's fault, as at H4c: a first item of another kind, or one
-/// whose first entry does not fit with its head, its group and kind 13
-/// after it.
+/// The caller's fault: a first item of another kind, or one whose first
+/// entry does not fit with its head, its group and kind 13 after it.
 fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     let start = list.handed;
     let kind = list.items[ix64(start)];

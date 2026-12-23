@@ -660,10 +660,9 @@ fn a_resource_s_two_restores_read_the_journal_once() {
 
 /// A group's restore to its own row 0, given a mark below the life's first
 /// chain number (a thread whose own mark has not moved in this life) reads
-/// the group's rows of the life before all the same (HT2's review fix 2):
-/// it never reads less than to the chain number before this life's first.
-/// Red when the pass reads only to the mark: no row of the group, one empty
-/// piece, and `Ok`.
+/// the group's rows of the life before all the same: it never reads less
+/// than to the chain number before this life's first. Red when the pass
+/// reads only to the mark: no row of the group, one empty piece, and `Ok`.
 #[test]
 fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
     let mut m = Machine::new();

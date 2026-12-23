@@ -4,32 +4,31 @@
 //
 // In order: under a world, a name the world does not bind is refused `unbound` before any line
 // call or frame (`world.1`); the role; a server's options, checked against the founding the
-// shell gave (the server page's pick 22; since slice 1b's H8 a live shell's founding holds its
-// hosts, spec/SHELL.md 2.8); call 8, whose options are still the empty object; and the open
-// resolves once kind 10 names its number, when the groups are held and applied (`open.2`). The
-// handle is `{ name, set, remove, destroy }` since S5a: `set` and `remove` are the client's
-// array forms (API 3.4), each a write through the life's client on the line (main.ts), on a
-// holder of the handle's own made at its first write. Since S6 (2.8) the handle has `data`
-// too: the resource's rows as `data` reads them, one backed source a name in a life, shared by
-// its handles. destroy() answers the handle's writes in flight `destroyed` and ends the
-// handle; the last closes the resource (`open.6`), its source disposed first.
+// shell gave (a live shell's founding holds its hosts, spec/SHELL.md 2.8); call 8, whose
+// options are still the empty object; and the open resolves once kind 10 names its number,
+// when the groups are held and applied (`open.2`). The handle is `{ name, set, remove, destroy
+// }`: `set` and `remove` are the client's array forms (API 3.4), each a write through the
+// life's client on the line (main.ts), on a holder of the handle's own made at its first
+// write. The handle has `data` too (2.8): the resource's rows as `data` reads them, one backed
+// source a name in a life, shared by its handles. destroy() answers the handle's writes in
+// flight `destroyed` and ends the handle; the last closes the resource (`open.6`), its source
+// disposed first.
 //
-// `methods` (2.9, S7a, item 2): an object whose own values are functions, each the handler of
-// the method its key names, anything else refused `config`. A resource's table is given once a
-// life: a later open of the name that gives `methods` too is refused `config`, and one that
-// gives none joins the first.
+// `methods` (2.9): an object whose own values are functions, each the handler of the method
+// its key names, anything else refused `config`. A resource's table is given once a life: a
+// later open of the name that gives `methods` too is refused `config`, and one that gives none
+// joins the first.
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4),
-// by `binds`, the binding check, which only it and world.ts name. Since H8 a server's open no
-// longer asks more: outside a world it needs a running main thread, as under one. Since slice
-// 4's A1 it also asks `worldOn` for the config reader (config.ts; spec/SURFACE.md 5.7): outside
-// a world an open's `server`, and a client's `hosts`, may come from a flag, a variable or a
-// `fero.opt.ts` file too, each refused `config` in a wrong layer or with a bad value; a
-// `server: false` from any of them keeps the resource a client, a server's key in the call
-// beside it refused `config` (V4-10's pin, since A1's review); and a process key in the call
-// unlike one this process runs with is refused `config`
-// (`config-cascade.3`); under a world the call is read alone, so a seed never reads the
-// machine's variables or files.
+// by `binds`, the binding check, which only it and world.ts name. A server's open no longer
+// asks more: outside a world it needs a running main thread, as under one. It also asks
+// `worldOn` for the config reader (config.ts; spec/SURFACE.md 5.7): outside a world an open's
+// `server`, and a client's `hosts`, may come from a flag, a variable or a `fero.opt.ts` file
+// too, each refused `config` in a wrong layer or with a bad value; a `server: false` from any
+// of them keeps the resource a client, a server's key in the call beside it refused `config`
+// (V4-10's pin); and a process key in the call unlike one this process runs with is refused
+// `config` (`config-cascade.3`); under a world the call is read alone, so a seed never reads
+// the machine's variables or files.
 import { rule } from '../client/src/rule.ts'
 import { binds, worldOn } from '../client/src/world.ts'
 import { PIN_HINT, openConfig, unlike } from './config.ts'
@@ -44,13 +43,13 @@ import type { Data } from './backing.ts'
 /** The keys that make an open a server's: the client's open counts these as a server's too. */
 const SERVER_KEYS = ['listen', 'dir', 'data', 'copies', 'standbys', 'methods', 'validation', 'schema', 'rules', 'load', 'rows', 'shape']
 
-/** The keys a server's open takes in slice 1a. */
+/** The keys a server's open takes. */
 const TAKEN = new Set(['server', 'listen', 'dir', 'copies', 'standbys', 'methods'])
 
-/** A server's handle, since S5a. */
+/** A server's handle. */
 export interface ServerOpened {
   readonly name: string
-  /** The resource's rows, as `data` reads them: read-only, keyed by text (since S6). */
+  /** The resource's rows, as `data` reads them: read-only, keyed by text. */
   readonly data: Data
   /** The array form of a write: `f.set([k, 'stock'], 4)`, an own ask. */
   set(path: readonly unknown[], value: unknown, opts?: unknown): Handle<Ack>
@@ -121,8 +120,8 @@ export const fero = (name: string, opts?: Readonly<Record<string, unknown>>): Pr
     return Promise.reject(refused('unbound', name, { detail: 'a name this world does not bind', hint: 'Open a name the world binds.' }))
   }
   const call = opts ?? {}
-  // A1: the cascade's `server`, and below a client's `hosts` (config.ts). Whatever the reader
-  // throws, the open rejects with it: it never throws (A1's review, fix 4).
+  // The cascade's `server`, and below a client's `hosts` (config.ts). Whatever the reader
+  // throws, the open rejects with it: it never throws.
   let c: ReturnType<typeof openConfig>
   try {
     c = openConfig(name, call, worldOn())

@@ -29,10 +29,9 @@
 //! remove walk one probe run, and only a table that grows walks all its
 //! old slots, in slot order, to put each entry again.
 //!
-//! In slice 1b a reader on another thread reads the tables: the kernel then
-//! adds a key with one atomic write, and a table that grows is built beside
-//! the old one, swapped in, and the old one freed after the next take
-//! (ROWSTORE part 2). Until then a table is a plain `Vec`, rebuilt in place.
+//! A table is a plain `Vec`, rebuilt in place, since only the group's own
+//! thread reads it. ROWSTORE part 2 says what a reader on another thread
+//! would need instead.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -61,7 +60,7 @@ const TAG: u32 = 1 << 31;
 pub enum Id {
     /// A row number: a place in the resource's chunks.
     Row(u32),
-    /// A key judged with no place yet (step B5's overlay).
+    /// A key judged with no place yet (`overlay.rs`).
     Overlay(u32),
 }
 

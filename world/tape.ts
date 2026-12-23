@@ -164,7 +164,7 @@ export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTr
   return { same: true, text: `same (${r} inputs, ${t.tapes.length} lives)`, inputs: r }
 }
 
-/** `run.txt`'s one line (R5): `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none> threads <one|group>`. */
+/** `run.txt`'s one line: `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none> threads <one|group>`. */
 export const runText = (r: RunInfo): string =>
   `config ${r.config} seed ${r.seed} every ${r.every ?? 'off'} ring-cap ${r.ringCap ?? 'none'} rule-off ${r.ruleOff ?? 'none'} rot ${r.rot ?? 'none'} threads ${r.threads}`
 
@@ -303,7 +303,7 @@ export class Recorder {
       for (const tape of t.tapes.flat()) c.tapeBytes += tape.length
     }
     this.digest = h.toString(16).padStart(16, '0')
-    // `replay` (R5): each server's tapes, fed to a fresh Node, replay the same.
+    // `replay`: each server's tapes, fed to a fresh Node, replay the same.
     const run = this.#run
     if (run === null) return null
     const t0 = performance.now(), before = c.replayInputs
@@ -465,7 +465,7 @@ export const writeTrace = (dir: string, config: string, seed: number, text: stri
   return at
 }
 
-/** A trace folder's history file, since R7: the seed's history as JSON lines. */
+/** A trace folder's history file: the seed's history as JSON lines. */
 export const HISTORY = 'history.jsonl'
 
 /** A seed's trace read back from its folder, as `writeTrace` wrote it; its `seed.txt`, and its `run.txt` and history when it has them. */

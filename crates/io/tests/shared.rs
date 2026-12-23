@@ -1,11 +1,11 @@
 //! Groups that share a fixed number of kernel threads, on real queues,
 //! sockets and dirs (spec/SHELL.md 2.15).
 //!
-//! `every_row_of_a_thread_a_group_*` runs HT4's rows (`common/grows.rs`)
-//! with two resources beside `orders`, so each thread holds groups of
-//! several. The others open, close and open again resources whose groups
-//! cross on the threads, and `three_servers_*` runs three `bare`
-//! processes, each with a number of threads of its own.
+//! `every_row_of_a_thread_a_group_*` runs the rows of a thread a group
+//! (`common/grows.rs`) with two resources beside `orders`, so each thread
+//! holds groups of several. The others open, close and open again
+//! resources whose groups cross on the threads, and `three_servers_*` runs
+//! three `bare` processes, each with a number of threads of its own.
 //! `IO_GROUP_ROW=<name>` runs that one row of the first.
 
 mod common;

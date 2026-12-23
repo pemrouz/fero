@@ -405,7 +405,7 @@ fn an_ask_in_a_long_form_goes_on_written_again() -> Result<(), String> {
     Ok(())
 }
 
-/// H4a's golden Raft messages with a term or an index at 2^62.
+/// The golden Raft messages with a term or an index at 2^62.
 fn past_the_bound() -> Vec<(String, Vec<u8>)> {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../wire/golden");
     let mut all = Vec::new();
@@ -1191,12 +1191,12 @@ fn bound_bell() -> Bell {
     b
 }
 
-/// The row that runs a process out of handles (SHELL 7.2, found at H5, and
-/// its picks): every handle but one opened, one link dialled with it, so
-/// the listener's accept fails with `EMFILE`; once the handles are let go,
-/// the link must come up with no other link to bring an event. Run only in
-/// a child process of its own (`tests/links.rs`), since it takes every
-/// handle the process may open.
+/// The row that runs a process out of handles (SHELL 7.2): every handle
+/// but one opened, one link dialled with it, so the listener's accept
+/// fails with `EMFILE`; once the handles are let go, the link must come up
+/// with no other link to bring an event. Run only in a child process of
+/// its own (`tests/links.rs`), since it takes every handle the process may
+/// open.
 pub fn an_accept_out_of_handles_is_tried_again() -> Result<(), String> {
     let hosts = ports(1);
     let mut side = Side::start(&hosts, 0, QUIET, 64)?;

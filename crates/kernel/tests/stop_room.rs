@@ -1,9 +1,9 @@
 //! The clean stop and the versions take no heap room (spec/HEAL.md 2.7 and
-//! 2.14; step G10's kernel half). The gate and the version checks run on
-//! every write and every apply of every group, and a stop's parts over
-//! every group a server holds, so none of it may make a heap call: the
-//! gate's reads are field reads, a thread's report a walk of its groups,
-//! and a stopping leader's step a few reads and the change it gives.
+//! 2.14). The gate and the version checks run on every write and every
+//! apply of every group, and a stop's parts over every group a server
+//! holds, so none of it may make a heap call: the gate's reads are field
+//! reads, a thread's report a walk of its groups, and a stopping leader's
+//! step a few reads and the change it gives.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

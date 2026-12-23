@@ -1,8 +1,8 @@
 //! The `Disk` seam: every disk call `io` makes goes through it (spec/SHELL.md
 //! 2.4), so a test can swap in `FaultDisk`, which logs each call, plants
-//! what a file holds, pauses a thread at a call, and (from H3) fails a
-//! flush, writes short or loses what was not flushed at a planted crash.
-//! The product has one form of it, [`RealDisk`]. `FaultDisk` lives in the
+//! what a file holds, pauses a thread at a call, and fails a flush,
+//! writes short or loses what was not flushed at a planted crash. The
+//! product has one form of it, [`RealDisk`]. `FaultDisk` lives in the
 //! tests (`tests/common/`), over a `RealDisk`, never in the product.
 //!
 //! The reads of `/proc` and `/etc/machine-id` go through the seam too, so a
@@ -334,10 +334,9 @@ impl Disk for RealDisk {
 }
 
 /// The real disk, with each flush made `ms` long: a test's disk, and
-/// `bare`'s under its test switch (spec/SHELL.md 2.2; the duty's plant,
-/// and since H6's review the stand-in's row on a slow disk). Rows handed
-/// during a flush wait for the next round. Never the product's: a server
-/// is started on it only by a test or a test switch.
+/// `bare`'s under its test switch (spec/SHELL.md 2.2). Rows handed during
+/// a flush wait for the next round. Never the product's: a server is
+/// started on it only by a test or a test switch.
 #[derive(Clone, Copy, Debug)]
 pub struct SlowFlush {
     /// Each flush's length, in milliseconds.

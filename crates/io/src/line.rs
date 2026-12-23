@@ -11,11 +11,10 @@
 //!   bytes, read as one tape event with `wire`'s reader, whole, so the
 //!   addon reads what the world's line writes. Kind 15, the drain, is
 //!   refused: the shell's tape goes to its writer thread (2.9).
-//! - **The threads** (2.15, "HT5 on shared threads: the picks", 1): a
-//!   server's groups share a fixed set of kernel threads, so a call goes
-//!   by the line's hub, which fills the caller's buffer on the calling
-//!   thread. `one`, a single kernel
-//!   thread, is a test's: there the kernel thread fills the rooms below.
+//! - **The threads** (2.15): a server's groups share a fixed set of kernel
+//!   threads, so a call goes by the line's hub, which fills the caller's
+//!   buffer on the calling thread. `one`, a single kernel thread, is a
+//!   test's: there the kernel thread fills the rooms below.
 //! - **The rooms** (pick 4): the take room, one for the process, made at
 //!   its first start and kept home here between its servers, which
 //!   JavaScript reads through one external buffer and which a take whose

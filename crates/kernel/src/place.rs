@@ -1,11 +1,10 @@
 //! One place: a row's fixed spot in the row store (`row-store.1`; ROWSTORE
 //! parts 2 and 4; DESIGN 2.3).
 //!
-//! A place is 128 bytes, two cache lines, held as sixteen `u64` words. In
-//! slice 1b each word becomes one a reader on another thread can read with
-//! no lock and no `unsafe` (ROWSTORE part 2); holding bytes here would hide
-//! that cost from slice 1a's pins (DESIGN 2.3). The first five words are
-//! the row's facts:
+//! A place is 128 bytes, two cache lines, held as sixteen `u64` words, so
+//! that a reader on another thread could read each with no lock and no
+//! `unsafe` (DESIGN 2.3; ROWSTORE part 2). The first five words are the
+//! row's facts:
 //!
 //! | Word | Holds |
 //! |---|---|
@@ -13,7 +12,7 @@
 //! | 1 | `ve`: the version at the log end |
 //! | 2 | the take mark: the number of the newest window in which the apply edited the place, or made it; 0 for none |
 //! | 3 | where a long row's bytes are, in its low 32 bits: its buffer in [`Big`], plus 1, 0 for none; where its saved copy is, in its high 32 bits: the copy's number in the window, plus 1, 0 for none |
-//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline, bytes may sit in the applied value (`ba`), a record judged past the applied version may hold bytes (`bp`); since slice 4's A3, the row has an end applied (`ea`, bit 61) and at the log end (`ee`, bit 62), the ends themselves in the group's table of ends (`expiry.rs`) |
+//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline, bytes may sit in the applied value (`ba`), a record judged past the applied version may hold bytes (`bp`); the row has an end applied (`ea`, bit 61) and at the log end (`ee`, bit 62), the ends themselves in the group's table of ends (`expiry.rs`) |
 //!
 //! Words 5 to 15 hold 88 bytes: always the key's first 88 bytes, and, when
 //! the key and the value fit in 88 bytes together, the value right after
@@ -89,7 +88,7 @@ const PE: u64 = 1 << 57;
 const IN: u64 = 1 << 58;
 const BA: u64 = 1 << 59;
 const BP: u64 = 1 << 60;
-/// Since slice 4's A3 (spec/SURFACE.md 5.13 pick 4): the row has an end,
+/// The row has an end (spec/SURFACE.md 5.13 pick 4),
 /// applied, and at the log end. The ends sit in the group's table of ends
 /// (`expiry.rs`), so a row with none costs no byte.
 const EA: u64 = 1 << 61;
@@ -178,8 +177,8 @@ impl Place {
         self.set_flag(BP, on);
     }
 
-    /// Whether the row has an end as applied (`writer-time.4`; since slice
-    /// 4's A3): the group's table of ends holds it.
+    /// Whether the row has an end as applied (`writer-time.4`): the
+    /// group's table of ends holds it.
     #[must_use]
     pub fn ends_applied(&self) -> bool {
         self.meta() & EA != 0
@@ -276,8 +275,8 @@ impl Place {
     /// Gives this empty place to `key`, at the key's first apply, a
     /// whole-row set of `value` at version `applied`. `end` is the key's
     /// version and presence at the log end, which the caller finds where
-    /// the judge left them (the overlay, from step B5); with nothing judged
-    /// past this record they are `applied` and true.
+    /// the judge left them (the overlay); with nothing judged past this
+    /// record they are `applied` and true.
     ///
     /// # Panics
     /// If the place already has a key (`row-store.7` is slice 3), if `key`

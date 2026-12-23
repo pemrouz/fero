@@ -1,9 +1,8 @@
-//! Repair's timed reading (spec/HEAL.md 2.12; step G13's kernel half).
-//! Node reads `votes` at every vote or pre-vote asked of every copy, and
-//! `stands` and `due` at every tick of every copy, so a copy with no bad
-//! batch must cost one field read there and touch no heap. A reading,
-//! never a bar: every number it prints is provisional until the quiet
-//! machine reads it.
+//! Repair's timed reading (spec/HEAL.md 2.12). Node reads `votes` at every
+//! vote or pre-vote asked of every copy, and `stands` and `due` at every
+//! tick of every copy, so a copy with no bad batch must cost one field
+//! read there and touch no heap. A reading, never a bar: every number it
+//! prints is provisional until the quiet machine reads it.
 //!
 //! 1, 100 and 2,000 copies, each of a group of three voters, all on one
 //! thread, as a shared kernel thread holds many. The cases, printed in

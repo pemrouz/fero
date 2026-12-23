@@ -12,29 +12,29 @@
 // (`full_seed`). `steps` drives each seed from here, one outside step at a time,
 // through the calls `world/run.ts` will use: a life's start opens the
 // configuration's resources and a turn takes into 1 MiB until a take ends without
-// kind 13 (since H4c), each through `full_line`; a client's step is the Rust
-// stand-in's (`full_stand_in`); then the heal (`full_heal` until `full_settled`)
-// and `finish`. In `steps` it also checks that the trap table stays at one
-// address, across seeds and configurations, that each tape of each life, one a
-// kernel thread, comes out whole since its last read, that each server's journal
+// kind 13, each through `full_line`; a client's step is the Rust stand-in's
+// (`full_stand_in`); then the heal (`full_heal` until `full_settled`) and
+// `finish`. In `steps` it also checks that the trap table stays at one address,
+// across seeds and configurations, that each tape of each life, one a kernel
+// thread, comes out whole since its last read, that each server's journal
 // (`full_journal`) is the bytes the fourth word of each of its threads' rows of
 // the trap table names, the rows of threads not made all zeros, and that its tapes
-// and journal read green through `full_trace` (R4), that world time reads back as
-// the world's (`full_now_*`) and that each life's seed is the one the world draws
+// and journal read green through `full_trace`, that world time reads back as the
+// world's (`full_now_*`) and that each life's seed is the one the world draws
 // (`full_life_seed_*`). Both modes must print the same lines. A seed that panics
 // prints a `FAIL` line with the panic's message and stops its configuration; the
 // process then exits 1.
 //
 // In `steps`, when `solo` is among the configurations, the client calls
 // are checked too, on a `solo` seed of their own whose line is not printed
-// (`clientCheck` below); it prints `ok client calls` or a `FAIL` line. With
-// `base` and `solo` both, S4b's exports that a run by steps reaches alone
-// are checked first (`exportCheck`): `rule_off`, `full_heal_ticks` and
-// `full_acked`, each turning a seed of its own red by the monitor it
-// reaches; `full_log`, each group's batches read whole; world time at a
-// life's start (`full_now_*`, the executive's tick) with `full_reader_due`,
-// on `base` seeds with readers whose lines must be the Rust driver's own;
-// and `full_open_asks`. It prints `ok exports` or a `FAIL` line.
+// (`clientCheck` below); it prints `ok client calls` or a `FAIL` line. With `base`
+// and `solo` both, the exports that a run by steps reaches alone are checked first
+// (`exportCheck`): `rule_off`, `full_heal_ticks` and `full_acked`, each turning a
+// seed of its own red by the monitor it reaches; `full_log`, each group's batches
+// read whole; world time at a life's start (`full_now_*`, the executive's tick)
+// with `full_reader_due`, on `base` seeds with readers whose lines must be the
+// Rust driver's own; and `full_open_asks`. It prints `ok exports` or a `FAIL`
+// line.
 import { readFileSync } from 'node:fs'
 
 const RESOURCES = { base: ['orders', 'totals'], solo: ['orders'] }
@@ -98,7 +98,7 @@ const input = (bytes) => {
 }
 const line = (server, kind, body) => x.full_line(server, kind, input(body))
 
-/** Kind 13, "more": a take that ends with it left items behind (SHAPES 10.3; since H4c). */
+/** Kind 13, "more": a take that ends with it left items behind (SHAPES 10.3). */
 const MORE = 13
 
 /** Whether a take's `n` bytes of items end with kind 13. */
@@ -179,7 +179,7 @@ const steps = (name, c, seed) => {
   if (at !== trap) throw new Error(`the trap table moved from ${trap} to ${at}`)
   for (let s = 0; s < SERVERS[name]; s++) {
     const life = x.full_life(s)
-    // Each life's tapes, one a kernel thread, each whole since its last read (R4).
+    // Each life's tapes, one a kernel thread, each whole since its last read.
     const parts = []
     for (let l = 1; l <= life; l++) {
       const made = x.full_life_threads(s, l)
@@ -358,16 +358,15 @@ const clientCheck = () => {
 }
 
 /**
- * S4b's exports that a run by steps here can reach alone, each on a seed of
- * its own whose line is not printed, each in a fresh instance since each
- * check ends in a trap: `rule_off` with `cluster-version.1` turns a `base`
- * seed red by `frames` on a frame of version 0; `full_heal_ticks(0)` turns
- * the first `base` seed whose heal needs a calm tick red by `finish` (or
- * `node-asks`) after 0 calm ticks; `full_acked` with a write the world never
- * took turns a `solo` seed red by `finish`, and with none leaves it green.
- * The readers dial, the ring cap and `full_reader_due` are checked by the
- * runner's lines against `sim-run full --readers` (full-compare.sh). Gives
- * what it checked.
+ * The exports that a run by steps here can reach alone, each on a seed of its own
+ * whose line is not printed, each in a fresh instance since each check ends in a
+ * trap: `rule_off` with `cluster-version.1` turns a `base` seed red by `frames` on
+ * a frame of version 0; `full_heal_ticks(0)` turns the first `base` seed whose
+ * heal needs a calm tick red by `finish` (or `node-asks`) after 0 calm ticks;
+ * `full_acked` with a write the world never took turns a `solo` seed red by
+ * `finish`, and with none leaves it green. The readers dial, the ring cap and
+ * `full_reader_due` are checked by the runner's lines against `sim-run full
+ * --readers` (full-compare.sh). Gives what it checked.
  */
 const exportCheck = () => {
   const panic = () => new TextDecoder().decode(new Uint8Array(x.memory.buffer, x.panic_ptr(), x.panic_len()))

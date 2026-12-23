@@ -40,7 +40,7 @@ export const SITES: readonly Site[] = [
 const SITES_ALL = 62
 const BAR = 39
 
-/** A call's ids run on `methods` alone, and the lease's renew on `lapse` first (C9b's pick 4). */
+/** A call's ids run on `methods` alone, and the lease's renew on `lapse` first. */
 export const configsOf = (id: string): string[] => {
   if (id === 'methods.1' || id === 'stream-numbers.14') return ['methods']
   if (id === 'presence-rows.1') return ['lapse', 'base', 'churn']

@@ -35,7 +35,7 @@ const seedTrace = async (config: 'base' | 'methods' | 'two', seed: number, threa
   const k = `${config}-${seed}-${threads}`
   const had = runs.get(k)
   if (had !== undefined) return had
-  // With --keep the runner records the seed's history beside its tapes (RECORDER 2.10, R7).
+  // With --keep the runner records the seed's history beside its tapes (RECORDER 2.10).
   const keep = mkdtempSync(path.join(os.tmpdir(), 'fero-debug-keep-'))
   const r = new Runner(module, readArgs(['--keep', keep, '--threads', threads], {}))
   try {

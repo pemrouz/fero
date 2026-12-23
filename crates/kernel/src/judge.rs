@@ -121,9 +121,8 @@ use crate::whole::{Fact, Fail, Taken, Undo};
 pub const LEFT_OUT: u8 = 255;
 
 /// SHAPES 11.7's `forbidden` (21): an ask from outside that names a slot
-/// leader's own stream, a write or a call, the link's refusal name since
-/// slice 1b's H6 (spec/SHELL.md 2.2; 2.14), where it was [`LEFT_OUT`] (the
-/// kernel's design, 2.5).
+/// leader's own stream, a write or a call, as the link refuses it
+/// (spec/SHELL.md 2.2).
 pub const FORBIDDEN: u8 = 21;
 
 /// Done (SHAPES 11.7: 0).
@@ -223,8 +222,8 @@ pub(crate) struct Warm {
     keyed: alloc::vec::Vec<u32>,
     /// What touching the places read, kept so the reads stay.
     touched: u64,
-    /// An op's result, a number in its one legal form (slice 4's A2):
-    /// made here, then copied into its record and its tail row.
+    /// An op's result, a number in its one legal form: made here, then
+    /// copied into its record and its tail row.
     made: alloc::vec::Vec<u8>,
     /// The row after an op's result, made only to measure it when the
     /// row might pass 64 MiB (`writer-judging.8`).
@@ -329,9 +328,9 @@ impl Group {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
                         // that fills the batch while the open batch holds
-                        // records stops the step, as `Fit::Full` does. And
-                        // since slice 4's A3, a write with a ttl, whose
-                        // record holds the row's end too (5.13 pick 8).
+                        // records stops the step, as `Fit::Full` does.
+                        // And, a write with a ttl, whose record holds the
+                        // row's end too (5.13 pick 8).
                         if self.cold(c, ask, w, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
@@ -581,8 +580,8 @@ impl Group {
     /// are written down before each change, and whose stream note waits
     /// for the batch's end. With `B`, `given` is the value of a set a
     /// merge or a room write makes, `w`'s change its key alone ([`Given`]).
-    /// With `T` (since slice 4's A3), `w` has a ttl: a field write's is
-    /// refused, and a whole-row set's record holds the row's end, W + ttl
+    /// With `T`, `w` has a ttl: a field write's is refused, and a
+    /// whole-row set's record holds the row's end, W + ttl
     /// (`writer-time.4`; spec/SURFACE.md 5.13). Without it, the plain
     /// write's path pays one test of a bit its place's word 4 holds, for a
     /// whole-row write on a row with an end, which it clears.
@@ -605,7 +604,7 @@ impl Group {
         let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
         // What slice 1 leaves out by anything but a name of the path: left
         // out whatever the path names, so it changes nothing, not even the
-        // mark (DESIGN 2.5, as corrected at SR2b's review).
+        // mark (DESIGN 2.5).
         if left_out(p, w) {
             self.out::<B>(ask, mark, fx);
             return;
@@ -654,7 +653,7 @@ impl Group {
         }
         // A set given apart reads its change as a remove's: its key alone.
         // Each use of `given` sits behind `B`, so a plain write's judge is
-        // built as before it (counted at the merges' and rooms' review).
+        // built as if it were not there.
         let remove = if B && given.is_some() { false } else { ch.ty() == Type::Remove };
         let whole = ch.path().left() == 0;
         let key = KeyWords::pack(ch.rows().bytes());
@@ -689,7 +688,7 @@ impl Group {
         // pick 4), so a row's `equals` widens the read to a whole row's
         // value. Its operand is taken inside the branch: taken before it,
         // a plain write's step counted 19 instructions a record more, by
-        // callgrind, where now it counts 2 (5.11, "As built").
+        // callgrind, where now it counts 2 (5.11).
         //
         // A set given apart reads nothing (spec/SURFACE.md 5.12). A room
         // write's is a whole row with no op, which reads nothing anyway. A
@@ -1650,7 +1649,7 @@ impl Group {
         }
     }
 
-    /// The overlay A2 timed (feature `overlay`): the write just kept at
+    /// The other way timed (feature `overlay`): the write just kept at
     /// `spot` entered at once in its row's pending value, the walk's kept
     /// value of the row, made from the row as applied if it is not yet.
     #[cfg(feature = "overlay")]
@@ -1996,16 +1995,15 @@ fn room_most(w: &Write<'_>) -> u64 {
 /// [`most`] of a batch, `w` its first write: reckoned whole, each write as
 /// alone (spec/SURFACE.md 5.8 pick 6). A write that does not read is left
 /// out, so counts nothing. Cold, so a plain write's `most` stays small
-/// enough to sit inline in the judge's walk of a step's asks (counted at
-/// the batches' review).
+/// enough to sit inline in the judge's walk of a step's asks.
 #[cold]
 fn batch_most(w: &Write<'_>) -> u64 {
     hand_most(w) + w.more().map(|m| m.map_or(0, |m| hand_most(&m))).sum::<u64>()
 }
 
 /// The bytes a write's record holds past [`write_most`] when it has a ttl
-/// (since slice 4's A3; spec/SURFACE.md 5.13 pick 8): its more-flags byte
-/// and its end's `varint`, at most 10.
+/// (spec/SURFACE.md 5.13 pick 8): its more-flags byte and its end's
+/// `varint`, at most 10.
 pub(crate) const TTL_MORE: u64 = 11;
 
 /// [`write_most`] and, for a write with a ttl, [`TTL_MORE`]: a batch's
@@ -2082,26 +2080,21 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// Whether slice 1 leaves out `p`'s write `w` by anything but a name of
 /// its path: the judge refuses it by [`LEFT_OUT`] before it looks at the
 /// path's names or the row, so `bad-key` never wins over it (DESIGN 2.5).
-/// Of the guards, `lock` is left out: its bytes and state are A3's fences'
-/// (spec/SURFACE.md 5.11, what waits, item 1); `equals` is judged since its
-/// bar was met (5.11), and `expired` since A3's first part (5.13 pick 10).
-/// An op whose operand or a bound is not a number is left out, and a touch
-/// with no ttl (5.13 pick 7):
-/// A2 builds ops on numbers (item 6 there). A path naming one of the
-/// other eleven inherited names is left out after `bad-key`, by the
-/// caller. A deriver's marked write is judged as any write, but a bit 6
-/// that does not match the stream's bit 63 is left out, as the whole
-/// ask's read refuses it (`check_mark`): the record writers set bit 6
-/// from the stream (the deriver's design, 2.9).
+/// Of the guards, `lock` is left out: its bytes and state come with the
+/// fences (spec/SURFACE.md 5.11, what waits, item 1). An op whose operand
+/// or a bound is not a number is left out (item 6 there), and a touch with
+/// no ttl (5.13 pick 7). A path naming one of the other eleven inherited
+/// names is left out after `bad-key`, by the caller. A deriver's marked
+/// write is judged as any write, but a bit 6 that does not match the
+/// stream's bit 63 is left out, as the whole ask's read refuses it
+/// (`check_mark`): the record writers set bit 6 from the stream (the
+/// deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
         return true;
     }
-    // The guards judged: none, `version`, and since AV a row's `absent`
-    // and `present` (spec/SURFACE.md 5.5), since A2 a field's too
-    // (`field-guards.1`), since A2's last part `equals` on either (5.11),
-    // and since A3's first part `expired` (5.13 pick 10): all but `lock`.
+    // Every guard is judged but `lock`.
     if matches!(w.guard, Guard::Lock(..)) {
         return true;
     }
@@ -2373,10 +2366,10 @@ impl Group {
 /// What a group's room for keys keeps warm of the blocks an `equals`
 /// compare keeps there, its members and their order: 64 KiB, about 2,000
 /// keys out of step at 32 bytes a key past 16 keys an object, or 4,000 in
-/// objects of 16 keys or fewer at 16 bytes a key (spec/SURFACE.md 5.11,
-/// "Fixed at `equals`' review"). The builder's: a compare of any size runs,
-/// and past this one gives its blocks back after it, so one large compare
-/// does not hold them for good. Not a cap a user reads.
+/// objects of 16 keys or fewer at 16 bytes a key (spec/SURFACE.md 5.11).
+/// The builder's: a compare of any size runs, and past this one gives its
+/// blocks back after it, so one large compare does not hold them for good.
+/// Not a cap a user reads.
 pub const COMPARED_KEPT: u64 = 64 << 10;
 
 /// The most bytes one step of a field path adds to a row past its name:
@@ -2387,10 +2380,10 @@ const STEP_MORE: u64 = 16;
 /// After an `equals` compare in `keys`, the group's room for keys: what the
 /// compare kept there past [`COMPARED_KEPT`] goes back, and whether it did,
 /// for the tally (CP1), so one large compare does not hold its blocks for
-/// the group's life (spec/SURFACE.md 5.11, "Fixed at `equals`' review"). A
-/// smaller one keeps them warm. Called inside the read, where its answer
-/// is made: called by the caller after it, the step moved the read's
-/// answer across the call, 13 instructions a guarded write more.
+/// the group's life (spec/SURFACE.md 5.11). A smaller one keeps them warm.
+/// Called inside the read, where its answer is made: called by the caller
+/// after it, the step moved the read's answer across the call, 13
+/// instructions a guarded write more.
 #[inline]
 fn give_back(keys: &mut Keys) -> bool {
     keys.give_back_past(COMPARED_KEPT)

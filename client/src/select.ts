@@ -188,7 +188,7 @@ class Sub {
   /**
    * The number it held before its present one, on a link still up: its link keeps that entry
    * too, so a late frame for it finds this subscription (`subscribe.10`'s off form takes it so).
-   * A link keeps no other number of it, and none once it ends (C5's review).
+   * A link keeps no other number of it, and none once it ends.
    */
   prev: { link: Wire, no: number } | null = null
 
@@ -508,7 +508,7 @@ export class Selections {
    * Removes, as one change, the rows no selection holds (pick 3). A whole holds a group's rows
    * once its picture is in, still once its subscription there stopped, since its handles keep
    * their last value (pick 9), and while a later connect's fresh picture of the group is on its
-   * way, which replaces them (pick 3's amendment after C5's recheck).
+   * way, which replaces them.
    */
   #prune(reads: Reads): void {
     const routes = reads.res.routes
@@ -524,7 +524,7 @@ export class Selections {
    * the whole's place for its slot, its row kept (`selection.5`). One not ready yet waited for
    * the whole to reach its floor, which the whole will not do now, and only a picture makes a
    * partition ready: it takes one fresh picture instead. Either way the floor it held for the
-   * whole's rows is let go, so a later handover reads the floor it holds then (C5's recheck).
+   * whole's rows is let go, so a later handover reads the floor it holds then.
    */
   #uncover(w: Whole, g: number | null): void {
     for (const p of w.reads.parts.values()) {
@@ -555,7 +555,7 @@ export class Selections {
   /**
    * A subscription that ended for good: its links forget its numbers, so a link keeps no
    * subscription it no longer serves, nor the selection and store behind it. A late frame for
-   * a number it forgot is told from one it never named by the link's count (C5's review).
+   * a number it forgot is told from one it never named by the link's count.
    */
   #unname(s: Sub): void {
     if (s.link !== null && s.no >= 0 && s.link.subs.get(s.no) === s) s.link.subs.delete(s.no)
@@ -602,7 +602,7 @@ export class Selections {
     const key = rows[0] as string
     const slot = slotOfText(key)
     // The store answers where a holder's picture is in and its place is at the floor this
-    // process holds for the slot (M-mono); a stopped subscription holds nothing (C5's review).
+    // process holds for the slot (M-mono); a stopped subscription holds nothing.
     const h = this.#holding(reads, key, slot)
     const floor = reads.positions.at(slot)
     const held = h !== null && h.at !== null && (floor === undefined || atOrPast(h.at, floor))
@@ -611,7 +611,7 @@ export class Selections {
       // The row and its version from the version column, read in the same turn (5.5 pick 2).
       return Promise.resolve(version ? withVersion(store.row(key), path, storedText(store, key)) : valueHere(store, key, path))
     }
-    // CL6's count (C9c's pick 3): a trip for a row held is one too many.
+    // CL6's count: a trip for a row held is one too many.
     if (held) net.tally.heldTrips++
     return new Promise<unknown>((ok, err) => {
       const read: Read = { kind: 'read', reads, key, slot, path, version, sub: null as unknown as Sub, done: false, ok, err }
@@ -866,7 +866,7 @@ export class Selections {
       }
     }
     this.#notify(net, reads, entries, places, undefined)
-    // A callback may have ended the selection: nothing more is done for it (C5's review).
+    // A callback may have ended the selection: nothing more is done for it.
     if (sel.done) return
     if (sel.kind === 'whole' && place !== null) {
       sel.has.add(s.group)
@@ -1007,7 +1007,7 @@ export class Selections {
     reads.positions.seeAll(d.touched)
     // Every way out of the runs, a gap, a fresh picture and a fault among them, may come after a
     // run that folded a write's version: the writes waiting on this selection are told then too
-    // (`subscribe.25`; C5's review).
+    // (`subscribe.25`).
     try {
       const part = live.kind === 'part'
       const each = perRun()
@@ -1052,7 +1052,7 @@ export class Selections {
           this.#notify(net, reads, entries, places, time)
           // A callback may have ended the selection, or the resource: its later runs are not
           // folded, and nothing more is done for it, so no row comes back after its rows were
-          // removed and no partition is handed over to it (C5's review).
+          // removed and no partition is handed over to it.
           if (s.state !== 'live') return
         } else {
           for (const e of entries) merged.push(e)
@@ -1264,8 +1264,8 @@ export class Selections {
 
   /**
    * Where a selection here holds `key`'s row in `slot` (pick 16): the place its holder has
-   * reached there, `at` null while its picture is pending, which holds a write too (C5's
-   * review); null when none holds it.
+   * reached there, `at` null while its picture is pending, which holds a write too; null when
+   * none holds it.
    */
   heldAt(res: string, slot: number, key: string | null): { at: Parts | null } | null {
     const reads = this.#reads.get(res)

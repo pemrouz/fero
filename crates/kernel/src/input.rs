@@ -59,14 +59,13 @@ pub struct Entry<'a> {
 
 /// The batches a caller holds sealed and not yet applied, which the judge
 /// reads through the door for the value at the log end (DESIGN 2.5, and
-/// since slice 4's A2 every value check, spec/SURFACE.md 5.6): the kernel
-/// keeps no log-end value, and a sealed batch leaves the group with the
-/// caller. Only an ask and a hand-in read it
-/// ([`crate::Group::step_held`]), and only on a key whose log end is past
-/// its applied version, a record of which sits in a batch sealed and not
-/// yet applied: for a field write or remove, its guard and its op among
-/// them, and for an op on a whole row. The kernel copies nothing out of it
-/// and keeps nothing from it past the step.
+/// every value check, spec/SURFACE.md 5.6): the kernel keeps no log-end
+/// value, and a sealed batch leaves the group with the caller. Only an ask
+/// and a hand-in read it ([`crate::Group::step_held`]), and only on a key
+/// whose log end is past its applied version, a record of which sits in a
+/// batch sealed and not yet applied: for a field write or remove, its
+/// guard and its op among them, and for an op on a whole row. The kernel
+/// copies nothing out of it and keeps nothing from it past the step.
 pub trait Held {
     /// The bytes of the batch at `index`, as sealed; index 0 names the
     /// batch sealed last while it waits for its place in the log. `None`
@@ -142,10 +141,10 @@ pub enum Input<'a> {
     /// E2, E4: asks that reached this copy, which leads. Their keys are
     /// hashed first, then their key index entries touched, then both cache
     /// lines of their places, each pass over all the asks before the next,
-    /// so the cache misses overlap (DESIGN 2.5, 5.6 and B5's row). Then
-    /// each is judged in order at the log end. One that names the slot
-    /// leader's own stream, as a call that does, is left out: only a
-    /// hand-in's write goes in that stream (`hand.rs`).
+    /// so the cache misses overlap (DESIGN 2.5, 5.6). Then each is judged
+    /// in order at the log end. One that names the slot leader's own
+    /// stream, as a call that does, is left out: only a hand-in's write
+    /// goes in that stream (`hand.rs`).
     Asks(&'a [Ask<'a>]),
     /// E2: one call that reached this copy, which leads, judged at the log
     /// end as an ask is: a repeat, a `gap`, or its take, which puts the

@@ -19,17 +19,16 @@
 //! - the kernel's side: [`lead_kernel`] (the kernel's path, which runs the
 //!   `kernel` crate in the world in place of the model's path) and
 //!   [`kernel_events`] (the kernel's event tables, which drive it alone).
-//! - the full-stack world (server/DESIGN.md 2.1, S4): [`full`] (the world:
-//!   each server's Node with its groups and `flow`, the network of links
-//!   that carries Node's frames, the configurations), [`full_disk`] (its
-//!   disk, under Node's Raft since H4c), [`full_journal`] (the stand-in
-//!   journal, in SHAPES's bytes since R4), [`full_monitor`] (its monitors,
-//!   with [`full_lapse`], `after-lapse`'s Node half), [`full_threads`] (a
-//!   server of several kernel threads, since HT3), [`full_trace`]
-//!   (`tape-read`, the check of a seed's tapes and journals, since R4) and
-//!   [`full_client`] (the Rust driver and the scripted client, the
-//!   stand-ins for `world/run.ts` and the TypeScript client). Its starts,
-//!   turns and clients run outside ([`exec::Outside`]).
+//! - the full-stack world (server/DESIGN.md 2.1): [`full`] (the world: each
+//!   server's Node with its groups and `flow`, the network of links that
+//!   carries Node's frames, the configurations), [`full_disk`] (the disk
+//!   under Node's Raft), [`full_journal`] (the journal's stand-in, in
+//!   SHAPES's bytes), [`full_monitor`] (its monitors, with [`full_lapse`],
+//!   `after-lapse`'s Node half), [`full_threads`] (a server of several
+//!   kernel threads), [`full_trace`] (`tape-read`, the check of a seed's
+//!   tapes and journals) and [`full_client`] (the Rust driver and the
+//!   scripted client, the stand-ins for `world/run.ts` and the TypeScript
+//!   client). Its starts, turns and clients run outside ([`exec::Outside`]).
 //!
 //! `lead_kernel`, `kernel_events`, `replay*` and the `full*` files are the
 //! only ones that name the `kernel` and `wire` crates.

@@ -1,6 +1,5 @@
 //! A gain, a loss, a dropped proposal and a cut (DESIGN 2.6, 2.7; the
-//! leader-path page's E5, E8, E9 and E10), as step B7 builds them, through
-//! the door:
+//! leader-path page's E5, E8, E9 and E10) through the door:
 //!
 //! - a gain: on seeded steps, a copy that applied what an old leader
 //!   applied and gains with the rest of the log builds the old leader's

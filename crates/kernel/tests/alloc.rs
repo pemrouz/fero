@@ -29,34 +29,32 @@
 //!   row edited in a window saves a copy. No buffer gives its block back
 //!   (the scan holds that, by word), so a heap call that grows one shows
 //!   as more room ([`kernel::Group::room`]). After a warm-up the test
-//!   names, no room grows. Since step B8 the sum holds the window's
-//!   buffers and the caller's effects, which a take swaps with them.
-//!   Since step D2 each step also takes a call and ends the call taken
-//!   the step before, by a hand-in with up to two writes: with a write
-//!   the end waits for the commit and its value is kept, with none the
-//!   answer goes at once, and every fifth call throws. The sum holds the
-//!   running calls' room and the effects that name a handed-in write's
-//!   answer and an end.
-//!   Since stage M's review, one round in four is followed by a step of
-//!   deriver's bare marks among removes of keys never made, so the
-//!   warming's map of keyed places is filled with 3 to 7 places and its
-//!   room is held too (DESIGN 5.5, CP1). Such a step takes its call and
-//!   ends the round's by a hand-in with no write, as any step.
-//!   Since the reviews of step D3, each step that starts with a call
-//!   running also sends one ask behind that call, in its stream and to
-//!   its partition, which must be refused `retry`: so the steady state
-//!   walks the running calls, compares a name and makes the refusal
-//!   (`stream-numbers.16`).
-//!   Since the reviews of step D4, two tests more, of the running calls'
-//!   names alone: calls overlap round after round, and the older run
-//!   leaves while the newer stays, by an end answered at once in one
-//!   test and by a drop in the other. A name left behind changes no
-//!   answer and shows only as room. The steady state above cannot see
-//!   either: its drops are none, and a commit that answers a call closes
-//!   every hole an end at once left. `tests/run_stream.rs` holds the same
-//!   two ways and the commit's, but reads the room only where the tally
-//!   is built, which a run of the kernel's tests alone does not do; this
-//!   file's gate names the feature itself (DESIGN 5.4, gate 12).
+//!   names, no room grows. The sum holds the window's buffers and the
+//!   caller's effects, which a take swaps with them. Each step also takes
+//!   a call and ends the call taken the step before, by a hand-in with up
+//!   to two writes: with a write the end waits for the commit and its
+//!   value is kept, with none the answer goes at once, and every fifth
+//!   call throws. The sum holds the running calls' room and the effects
+//!   that name a handed-in write's answer and an end. Since stage M's
+//!   review, one round in four is followed by a step of deriver's bare
+//!   marks among removes of keys never made, so the warming's map of keyed
+//!   places is filled with 3 to 7 places and its room is held too (DESIGN
+//!   5.5, CP1). Such a step takes its call and ends the round's by a
+//!   hand-in with no write, as any step. Since the reviews of step D3,
+//!   each step that starts with a call running also sends one ask behind
+//!   that call, in its stream and to its partition, which must be refused
+//!   `retry`: so the steady state walks the running calls, compares a name
+//!   and makes the refusal (`stream-numbers.16`). Since the reviews of
+//!   step D4, two tests more, of the running calls' names alone: calls
+//!   overlap round after round, and the older run leaves while the newer
+//!   stays, by an end answered at once in one test and by a drop in the
+//!   other. A name left behind changes no answer and shows only as room.
+//!   The steady state above cannot see either: its drops are none, and a
+//!   commit that answers a call closes every hole an end at once left.
+//!   `tests/run_stream.rs` holds the same two ways and the commit's, but
+//!   reads the room only where the tally is built, which a run of the
+//!   kernel's tests alone does not do; this file's gate names the feature
+//!   itself (DESIGN 5.4, gate 12).
 
 extern crate alloc;
 

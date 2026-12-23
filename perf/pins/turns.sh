@@ -19,7 +19,7 @@
 # to the standard output and to <out>/turns.txt. It never runs into a
 # folder that holds a turns.txt.
 #
-# HT4's check: sh perf/pins/turns.sh <out> perf09 one+meter group+meter one group
+# For example: sh perf/pins/turns.sh <out> perf09 one+meter group+meter one group
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)

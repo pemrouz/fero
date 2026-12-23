@@ -1,5 +1,4 @@
-//! `#sessions`' leader half (server/DESIGN.md 2.12, as S5b builds it, its
-//! picks 1 to 10; V5-54).
+//! `#sessions`' leader half (server/DESIGN.md 2.12; V5-54).
 //!
 //! - **The lease table.** For each group of the resource opened as
 //!   `#sessions`, each lease row's version and the writer time of the batch
@@ -41,7 +40,7 @@ use crate::node::{Node, NodeOut};
 pub(crate) const SESSIONS: &str = "#sessions";
 
 /// The link number the lapse writer's asks carry: no link is given it, so
-/// each answer on it is the writer's own (S5b's pick 7).
+/// each answer on it is the writer's own.
 pub(crate) const LAPSE_LINK: u32 = u32::MAX;
 
 /// One lease, as the table holds it.
@@ -135,8 +134,7 @@ impl Sessions {
 }
 
 /// The session a lease row's key names: one text step of 16 lower-case
-/// hex digits, not 0 and with bit 63 clear (S5b's pick 2). Any other key
-/// is no lease.
+/// hex digits, not 0 and with bit 63 clear. Any other key is no lease.
 fn session_of(steps: wire::change::Steps<'_>) -> Option<u64> {
     if steps.left() != 1 {
         return None;

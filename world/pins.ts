@@ -6,8 +6,8 @@
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
 //       closing rule). `--threads` is how a server's groups sit on its kernel threads (`group`
-//       unless given; spec/SHELL.md 2.15, HT3): a server's tapes are then its threads' together,
-//       and a frame in part (kind 25) counts as a frame. With `--write` the text goes to
+//       unless given; spec/SHELL.md 2.15): a server's tapes are then its threads' together, and a
+//       frame in part (kind 25) counts as a frame. With `--write` the text goes to
 //       world/pins/r6.txt under `one` and to world/pins/ht3.txt under `group`, with the commit it
 //       ran on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
 //       reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
@@ -38,8 +38,8 @@ export interface ServerCount {
   digests: number
   /**
    * Events by kind; kind 1 is split in three: `1 ask` holds the frames that carry an `ASK`, `1 pointed`
-   * the rest in their pointer form (since H4c), `1 other` the rest; and so is kind 25, a frame a
-   * kernel thread takes in part (since HT3).
+   * the rest in their pointer form, `1 other` the rest; and so is kind 25, a frame a kernel thread
+   * takes in part.
    */
   kinds: Map<string, Tot>
 }
@@ -51,7 +51,7 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1; since H4c). */
+/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1). */
 const POINTED = 2 ** 31
 /** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
 const APPEND = 0x12, APPEND_FIELDS = 66

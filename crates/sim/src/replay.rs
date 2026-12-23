@@ -214,15 +214,14 @@ pub const SENT_HAND: u8 = 6;
 /// puts its sent view into `view`: for each input, in the tape's order,
 /// each frame Node handed out ([`SENT_FRAME`]), then each batch it
 /// proposed to a group's Raft ([`SENT_BATCH`]), then each hand-off it made
-/// ([`SENT_HAND`], since HT6). Under `Inside`, where
-/// Node proposes to its own copies within the step, a batch proposed is
-/// one a copy wrote as its leader's own entry, in a term this life's copy
-/// led, each followed by its [`SENT_APPENDED`]; then, for each copy in
-/// the order of its group, its commit index if it rose
-/// ([`SENT_COMMITTED`]) and each entry with a batch it applied
-/// ([`SENT_APPLY`]), read from Node's view of its copies after the step
-/// (spec/SHELL.md 5.1). Numbers are little-endian. Gives the inputs
-/// replayed when the life replays the same.
+/// ([`SENT_HAND`]). Under `Inside`, where Node proposes to its own copies
+/// within the step, a batch proposed is one a copy wrote as its leader's
+/// own entry, in a term this life's copy led, each followed by its
+/// [`SENT_APPENDED`]; then, for each copy in the order of its group, its
+/// commit index if it rose ([`SENT_COMMITTED`]) and each entry with a batch
+/// it applied ([`SENT_APPLY`]), read from Node's view of its copies after
+/// the step (spec/SHELL.md 5.1). Numbers are little-endian. Gives the
+/// inputs replayed when the life replays the same.
 ///
 /// # Errors
 /// As [`replay_server`]'s, for this life.
@@ -426,9 +425,8 @@ impl<'a> Map<'a> {
 
 /// Replays one life's tape, life `life`, with a Node made as `made` says,
 /// on the life's view of the journal: `rows[c - 1]` the whole row of chain
-/// `c`, its head and its body (since H7, spec/SHELL.md 2.9). The world's
-/// replays run the same loop. Gives the inputs replayed when the life
-/// replays the same.
+/// `c`, its head and its body (spec/SHELL.md 2.9). The world's replays run
+/// the same loop. Gives the inputs replayed when the life replays the same.
 ///
 /// # Errors
 /// As [`replay_server`]'s, for this life, its life not named.
@@ -570,8 +568,8 @@ fn replay_with(
         let k = rest[0];
         if let Event::Digest { .. } = ev {
             // A clean stop's last digest (RECORDER 2.4), the tape's last
-            // event, which a real life's tape ends with (since H7): the
-            // replay's own stop must put the same.
+            // event, which a real life's tape ends with: the replay's own
+            // stop must put the same.
             if span == rest.len() {
                 mine.stop();
                 if mine.buf.get(pos..) == Some(rest) {
@@ -584,8 +582,8 @@ fn replay_with(
         n += 1;
         let input = match ev {
             Event::Frame { link, frame } => NodeIn::Frame { link, bytes: frame },
-            // Kind 1's pointer form (R12, since H4c): each batch put back
-            // from the row the list names, as the life's view holds it.
+            // Kind 1's pointer form (R12): each batch put back from the row
+            // the list names, as the life's view holds it.
             Event::Pointed { link, rows: list, frame, .. } => {
                 if views.ahead(&map, list, len64(rows), (t, rest), made.every) {
                     return Ok(n - 1);
@@ -596,8 +594,8 @@ fn replay_with(
                     .map_err(|b| format!("input {n}: a frame's pointer form does not put back whole: {b:?}"))?;
                 NodeIn::Frame { link, bytes: &whole }
             }
-            // Kind 25's, since HT2: the listed messages' batches put back
-            // through the map, the others in the frame as they came.
+            // Kind 25's: the listed messages' batches put back through the
+            // map, the others in the frame as they came.
             Event::PartPointed { link, list: places, rows: list, frame, .. } => {
                 if views.ahead(&map, list, len64(rows), (t, rest), made.every) {
                     return Ok(n - 1);

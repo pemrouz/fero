@@ -12,27 +12,27 @@
 //! cover the batch, and this life's own segments were never read before
 //! (SHELL 2.5).
 //!
-//! Since HT2 (SHELL 2.15) a restore under `group` names its group, and its
-//! last is how many rows the group wrote in this life, which for a thread
-//! that holds one group is the thread's own number of its last row
+//! A restore under `group` (SHELL 2.15) names its group, and its last is
+//! how many rows the group wrote in this life, which for a thread that
+//! holds one group is the thread's own number of its last row
 //! (spec/SHELL.md 2.15): the reader gives only the group's rows, the
 //! lives' before and that many of this life's, in pieces that tile chain
 //! numbers from the journal's first row read to the last of them. And it
 //! takes every restore asked before a pass into that one pass, each
-//! segment read once ([`JournalReader::restores`]). Since HT5 (SHELL 2.15)
-//! the reader's thread, asked for one group's restore, waits [`PAIR_NS`]
-//! at most for the resource's other group's, which its other thread asks a
-//! moment later, so a start reads the journal once and not once a group;
-//! every other ask is answered meanwhile.
+//! segment read once ([`JournalReader::restores`]). The reader's thread,
+//! asked for one group's restore, waits [`PAIR_NS`] at most for the
+//! resource's other group's, which its other thread asks a moment later,
+//! so a start reads the journal once and not once a group; every other ask
+//! is answered meanwhile.
 //!
-//! Since H6 (SHELL 2.2) it answers Raft's read-backs too
-//! ([`JournalReader::back`]): a group's entries from a first index to a
-//! last, read as boot reads, the top part of the range given. For each
-//! segment it has read whole, up to the mark, that is not the newest, it
-//! keeps each group's lowest and highest index of its entries and cuts,
-//! so a read-back opens only the segments that can touch its range and
-//! the newest. And it runs on a thread of its own ([`ReaderThread`]), so a
-//! read holds up neither the kernel thread nor a flush.
+//! It answers Raft's read-backs too (SHELL 2.2) ([`JournalReader::back`]):
+//! a group's entries from a first index to a last, read as boot reads, the
+//! top part of the range given. For each segment it has read whole, up to
+//! the mark, that is not the newest, it keeps each group's lowest and
+//! highest index of its entries and cuts, so a read-back opens only the
+//! segments that can touch its range and the newest. And it runs on a
+//! thread of its own ([`ReaderThread`]), so a read holds up neither the
+//! kernel thread nor a flush.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
@@ -503,7 +503,7 @@ pub fn spread(rows: Vec<Row>, cap: u64, first: u64, to: u64) -> Vec<Piece> {
 /// mark when it asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadAsk {
-    /// A reopen's restore (or an open's, since H6).
+    /// A reopen's restore (or an open's).
     Restore(Restore, u64),
     /// A read-back.
     Back(Back, u64),
@@ -675,8 +675,7 @@ fn group_of(ask: &ReadAsk) -> Option<([u8; 16], u16)> {
     }
 }
 
-/// Which asks go now and which wait (spec/SHELL.md 2.15, and its review's
-/// fix 1).
+/// Which asks go now and which wait (spec/SHELL.md 2.15).
 #[derive(Debug, Default)]
 struct Pairs {
     /// The groups whose resource's other group's restore went without
@@ -713,11 +712,10 @@ impl Pairs {
 
 /// The reader's thread: every ask queued when it wakes taken at once, each
 /// kernel thread's, the restores among them read in one pass
-/// (spec/SHELL.md 2.15, and at HT4), and each answered on its thread's
-/// queue. A group's restore first waits [`PAIR_NS`] at most for its
-/// resource's other group's, and holds up no other ask ([`Pairs`]), so a
-/// later one of its thread's may be answered first; [`Asked`] puts them
-/// back in order.
+/// (spec/SHELL.md 2.15), and each answered on its thread's queue. A
+/// group's restore first waits [`PAIR_NS`] at most for its resource's
+/// other group's, and holds up no other ask ([`Pairs`]), so a later one of
+/// its thread's may be answered first; [`Asked`] puts them back in order.
 fn serve(mut reader: JournalReader, first: Joined, joins: &Receiver<Joined>, stop: &AtomicBool, passed: &AtomicU64) {
     let mut queues = vec![first];
     let mut asks = Vec::new();

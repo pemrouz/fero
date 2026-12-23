@@ -35,7 +35,7 @@
 //! ([`World::clients_outside`]) stops after each message it hands a client
 //! ([`Outside::Deliver`]) and after each client's tick
 //! ([`Outside::ClientTick`]). [`Exec::tick`] runs the same code for a world
-//! with no outside step (the server's design, 2.1 and S4a).
+//! with no outside step (the server's design, 2.1).
 
 use crate::net::{Envelope, Net, MAX_DELAY};
 use crate::num::ix;

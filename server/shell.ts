@@ -1,5 +1,5 @@
 // The live main thread (spec/SHELL.md 2.8): a server's JavaScript stepped by its own addon,
-// outside any world, for H9's `fero.spawn` to build on.
+// outside any world, for `fero.spawn` to build on.
 //
 // startShell(settings) starts the line (server/line.ts loads the addon and starts the server),
 // makes the life's Main with the founding the settings give (each host a voter) and its take

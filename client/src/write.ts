@@ -35,15 +35,14 @@ export interface Issued { resource: string, rows: Step[], path: Step[], text: st
  * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
  * a FeroError. `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds
  * 3 and 4, on any lens too: the leader judges them on the row's presence at the log end on a row's
- * lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`, since A2).
- * `{ expired: true }`, guard kind 6 (since A3's ttl step), on any lens: the leader judges it on the
- * row, a field write's too: it passes on a row not there or past its end. `{ equals: v }`,
- * guard kind 2, on any lens too (since A2's last part, 5.11): `v` goes as a value, `undefined`
- * among them, and the leader compares it deeply with the row or the field at the log end. `v` is
- * encoded once, with the write; a `v` the codec refuses makes the write `unencodable`, nothing
- * sent. `bad-arg` for any other `if`, one of two keys or more among them; `bad-position` for a
- * version that is not one version's one text, read strictly (SHAPES 3.2; a number, the old form,
- * included).
+ * lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`). `{ expired: true
+ * }`, guard kind 6, on any lens: the leader judges it on the row, a field write's too: it passes
+ * on a row not there or past its end. `{ equals: v }`, guard kind 2, on any lens too (5.11): `v`
+ * goes as a value, `undefined` among them, and the leader compares it deeply with the row or the
+ * field at the log end. `v` is encoded once, with the write; a `v` the codec refuses makes the
+ * write `unencodable`, nothing sent. `bad-arg` for any other `if`, one of two keys or more among
+ * them; `bad-position` for a version that is not one version's one text, read strictly (SHAPES
+ * 3.2; a number, the old form, included).
  */
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
@@ -69,11 +68,11 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
 }
 
 /**
- * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (since A3's
- * ttl step; spec/SURFACE.md 5.13 pick 12), read by [`durationOf`]. On a field write (`field`), a
- * `ttl` or a `while` is `field-ttl` before it is looked at (`field-records.2`, its issuing half;
- * 5.8 pick 10). `ttl` is the row's ttl in whole milliseconds, undefined when there is none; the
- * caller refuses it where a write takes none (a remove, `set(fn)`).
+ * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (spec/SURFACE.md
+ * 5.13 pick 12), read by [`durationOf`]. On a field write (`field`), a `ttl` or a `while` is
+ * `field-ttl` before it is looked at (`field-records.2`, its issuing half; 5.8 pick 10). `ttl` is
+ * the row's ttl in whole milliseconds, undefined when there is none; the caller refuses it where a
+ * write takes none (a remove, `set(fn)`).
  */
 export const optsOf = (resource: string, opts: unknown, field = false): { cond: unknown, from: unknown, ttl: number | undefined } | FeroError => {
   if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined }

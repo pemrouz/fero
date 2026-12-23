@@ -17,12 +17,12 @@
 //!   or all of them but a zeroed hole (2.5); a cut waits for the calls
 //!   running to end;
 //! - steps a process's clock: its touches carry a time this far behind;
-//! - (from H3, SHELL 2.5) fails a flush, which drops the file's bytes not
-//!   yet flushed, as Linux may, so a flush tried again passes and lies;
-//!   writes short; has room for so many bytes more, past which a write is
-//!   short and then fails "no space", and a reserve fails; and shares what
-//!   was flushed among the processes of one machine ([`FaultDisk::after`]),
-//!   so a power cut ([`FaultDisk::power_cut_now`]) loses what no process of
+//! - (SHELL 2.5) fails a flush, which drops the file's bytes not yet
+//!   flushed, as Linux may, so a flush tried again passes and lies; writes
+//!   short; has room for so many bytes more, past which a write is short
+//!   and then fails "no space", and a reserve fails; and shares what was
+//!   flushed among the processes of one machine ([`FaultDisk::after`]), so
+//!   a power cut ([`FaultDisk::power_cut_now`]) loses what no process of
 //!   the machine flushed, across lives, and a flush through any handle, a
 //!   read-only one too, flushes the file.
 //!

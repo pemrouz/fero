@@ -1,5 +1,5 @@
-// The deriver's loop (server/derive/DESIGN.md 2.1, 2.7; R3's picks in its 6.3): `start()` runs a
-// deriver's lives one after another until `stop()` or a stop for good.
+// The deriver's loop (server/derive/DESIGN.md 2.1, 2.7): `start()` runs a deriver's lives one
+// after another until `stop()` or a stop for good.
 //
 // A life reads its restart point (marks.ts), makes its issuer (issue.ts) and its reader
 // (reader.ts), then runs `fn` once for each change record the reader queues: it awaits `fn`
@@ -11,10 +11,10 @@
 // closes its SUBs, stops its issuer, prints one line, and after a pause the next life starts
 // from the marks (`derive-loop.9`), so no output is lost. `END expired` is the one end with its
 // own path: the marks are read again at once (`derive-loop.6`), and, if that read is below the
-// cut, again once a fresh point of the target is reached (R5), since this server's copies may
-// lag; a point not reached ends the life as a failure. At or past the source's earliest kept
-// record the reader jumps there and goes on (`.7`), else it stops for good, never skipping a
-// record (`.8`). A name part another name holds stops it for good too.
+// cut, again once a fresh point of the target is reached, since this server's copies may lag; a
+// point not reached ends the life as a failure. At or past the source's earliest kept record the
+// reader jumps there and goes on (`.7`), else it stops for good, never skipping a record (`.8`).
+// A name part another name holds stops it for good too.
 //
 // No timer: the pause ends at the first tick at or past its end, and the shell ticks the loop.
 import { rule } from '../../client/src/rule.ts'
@@ -58,7 +58,7 @@ export interface Runner {
   stop(): Promise<void>
 }
 
-/** What a deriver runs on: the seams R4 puts over a server's main thread. */
+/** What a deriver runs on: its seams over a server's main thread (`index.ts`). */
 export interface StartOpts {
   /** The client's step object: the session the joins, home row and claim go on, and the reader's streams. */
   client: Client
@@ -120,7 +120,7 @@ export class Loop implements Runner {
   #lastRead: ReadonlyMap<number, number> = new Map()
   /** Resolves once the loop has stopped. */
   readonly done: Promise<void>
-  /** Lives started, those that stopped for good with `expired`, and jumps past an `expired` end (R4c's review). */
+  /** Lives started, those that stopped for good with `expired`, and jumps past an `expired` end. */
   readonly counts = { lives: 0, expired: 0, jumps: 0 }
 
   constructor(o: StartOpts) {
@@ -191,8 +191,7 @@ export class Loop implements Runner {
       const got = await this.#expired(over.end)
       if (got === 'stopped') return
       if (got === 'again' || got === 'failed') {
-        // A fresh point not reached ends the life as a failure (R5), as `derive-loop.9` reads
-        // one.
+        // A fresh point not reached ends the life as a failure, as `derive-loop.9` reads one.
         failed = got === 'failed'
         await this.#sleep()
         continue
@@ -272,7 +271,7 @@ export class Loop implements Runner {
     let ended: Over | null = null
     let settle: (x: Over) => void = () => undefined
     const over = new Promise<Over>((ok) => { settle = ok })
-    /** The one wait in flight, told when the life ends: no waiter outlives its wait (R3's review). */
+    /** The one wait in flight, told when the life ends: no waiter outlives its wait. */
     let waiter: (() => void) | null = null
     const finish = (x: Over): void => {
       if (ended !== null) return

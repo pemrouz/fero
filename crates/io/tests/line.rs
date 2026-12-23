@@ -188,8 +188,8 @@ fn drive(threads: Option<Threads>) {
         thread::sleep(Duration::from_millis(20));
     }
     // A call into a smaller buffer after one into a larger asks only that
-    // buffer's size, so Node fills only what the caller can hold (H8's
-    // review, plant B: the ask dropped).
+    // buffer's size, so Node fills only what the caller can hold (plant B:
+    // the ask dropped).
     let mut big = vec![0u8; 64 * 1024];
     let n = usize::try_from(shell.step(16, &varint(64 * 1024), Buf::Own(&mut big)).unwrap()).unwrap();
     let all = rows(&big[..n]);
@@ -246,8 +246,8 @@ fn drive(threads: Option<Threads>) {
     let kernels = if threads == Some(Threads::One) { 1 } else { 3 };
     assert!(ran.len() == kernels && ran.iter().all(|r| r.contains(&word)), "{kernels} files with{word}: {ran:?}");
     // The dir is free again: a second life starts on it, and takes into the
-    // process's one take room, where the first life's was (H8's review,
-    // fix 2): a restart makes no second room.
+    // process's one take room, where the first life's was: a restart makes
+    // no second room.
     let mut again = start(s, Box::new(|| {})).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");

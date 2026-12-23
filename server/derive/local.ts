@@ -1,6 +1,6 @@
-// R2's `Local` over call 6 (server/derive/DESIGN.md 2.4; R4a's picks in its 6.4): a deriver's
-// reads of its marks on the target and of its rows in `#groups`, from this server's copies, and
-// the wait for the next take.
+// `Local` over call 6 (server/derive/DESIGN.md 2.4): a deriver's reads of its marks on the
+// target and of its rows in `#groups`, from this server's copies, and the wait for the next
+// take.
 //
 //   marks(h)      form 5 on the target: per stream, the output slot u16, the stream u64 and the
 //                 applied mark varint, to the end of the bytes; as they stand at the call
@@ -68,7 +68,7 @@ export const readPass = (b: Uint8Array): { rows: { key: unknown[], row: GroupRow
   return { rows, cursor }
 }
 
-/** R2's reads over this server's copies of `target` and `#groups`. */
+/** The reads over this server's copies of `target` and `#groups`. */
 export const localOf = (m: Main, target: string, groups: string): Local => {
   const buf = new Uint8Array(TAKE_ROOM)
   const numberOf = (name: string): number => {

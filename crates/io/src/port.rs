@@ -46,7 +46,7 @@ pub enum Taker {
     /// A thread that parks: a send unparks it.
     Park(Thread),
     /// A link thread, which waits in its readiness loop: a send wakes the
-    /// loop (since H5).
+    /// loop.
     Poll(Arc<mio::Waker>),
 }
 

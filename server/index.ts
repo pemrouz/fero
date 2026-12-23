@@ -6,12 +6,12 @@
 // and `fero.derive(...)`, each a property of `fero`, the first two resolving to a handle
 // (V5-60; spec/SHELL.md 2.12).
 //
-// Since slice 4's A1 (spec/SURFACE.md 5.7), `fero.server` and `fero.connect` read their keys
-// through the config reader (config.ts): a flag, the call, a variable, the project's
-// `fero.opt.ts`, the home folder's, refused `config` when a key is in a wrong layer, bad,
-// missing, or unlike one this process already runs with (`config-cascade.3`). The keys a
-// server or client starts with are kept there from before its start, put back as they were
-// if the start rejects, and dropped when its handle stops or closes it.
+// `fero.server` and `fero.connect` read their keys through the config reader (config.ts): a
+// flag, the call, a variable, the project's `fero.opt.ts`, the home folder's, refused
+// `config` when a key is in a wrong layer, bad, missing, or unlike one this process already
+// runs with (`config-cascade.3`). The keys a server or client starts with are kept there from
+// before its start, put back as they were if the start rejects, and dropped when its handle
+// stops or closes it.
 import { fero as open } from './open.ts'
 import { spawn } from './spawn.ts'
 import { derive } from './derive/index.ts'

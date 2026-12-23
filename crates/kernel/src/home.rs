@@ -1,6 +1,6 @@
 //! The home records, the kernel's half (spec/HEAL.md 2.2, "As built in
-//! the kernel"; step G5): the home table every copy of every group keeps,
-//! and a group's own records.
+//! the kernel"): the home table every copy of every group keeps, and a
+//! group's own records.
 //!
 //! - [`Home`]: one a resource on each kernel thread that holds one of its
 //!   groups. It takes each system record of the home log, one at a time in

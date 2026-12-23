@@ -1,6 +1,6 @@
-//! The key index (DESIGN 2.2; ROWSTORE part 2), as step B2 builds it: 64
-//! tables picked by the hash's top 6 bits, linear probing, backward-shift
-//! delete, each table growing alone; and a seeded run against a plain model.
+//! The key index (DESIGN 2.2; ROWSTORE part 2): 64 tables picked by the
+//! hash's top 6 bits, linear probing, backward-shift delete, each table
+//! growing alone; and a seeded run against a plain model.
 
 extern crate alloc;
 

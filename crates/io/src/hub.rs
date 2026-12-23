@@ -699,7 +699,7 @@ impl Hub {
         k.told(&line.router);
         // A call that names a resource not open goes whole to the front
         // behind its record: the front's Node faults on it, as a Node does
-        // under `one` (as built at HT5, pick 5).
+        // under `one`.
         let named = match e {
             Event::Read { resource, .. }
             | Event::Listen { resource, .. }
@@ -726,8 +726,7 @@ impl Hub {
             k.template.hook.took();
         }
         // Out of the two threads' own tables behind form 10's close, after
-        // the hand-offs of every step before it (HT4's second fix round,
-        // item 5 (a)).
+        // the hand-offs of every step before it (item 5 (a)).
         if let Some((resource, threads)) = closed {
             for t in threads {
                 k.give(t, Lined::Unroute { resource });
@@ -842,8 +841,7 @@ impl Door for At<'_> {
         let id = resource_id(&self.k.project, name);
         let threads = self.k.place(self.env, number, id, name);
         let first = *self.k.first.get_or_insert(id) == id;
-        // Its two threads alone: a hand-off names its own step's resource
-        // (HT4's second fix round, item 2).
+        // Its two threads alone: a hand-off names its own step's resource.
         for t in threads {
             self.k.give(t, Lined::Route { resource: number, threads, first });
         }
@@ -1134,10 +1132,9 @@ impl Kernels {
     }
 
     /// A panic inside a call: a kernel fault, unless the process halts
-    /// already (as built at HT5, pick 6). Every kernel thread hands its
-    /// tape, and the server's halt has the panic's text. Where that halt
-    /// comes back, a test's, the panic goes on once every kernel thread has
-    /// ended.
+    /// already. Every kernel thread hands its tape, and the server's halt
+    /// has the panic's text. Where that halt comes back, a test's, the
+    /// panic goes on once every kernel thread has ended.
     fn fault(&self, p: Box<dyn Any + Send>) -> ! {
         let t = &self.template;
         let state = &t.halting.state;

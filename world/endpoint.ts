@@ -19,7 +19,7 @@ import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
- * since the server's S5b, each server life's client's too (server DESIGN 2.12).
+ * each server life's client's too (server DESIGN 2.12).
  */
 export const SESSION_MS = 1_500
 
@@ -120,9 +120,9 @@ export class Endpoint {
     }
     const servers = ADDRESSES.slice(0, cfg.servers)
     // The reads draw from a stream of their own, so the writes keep the draws they had.
-    // On `methods`, the calls draw from a third stream (S7a), so the writes and reads keep theirs.
+    // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null
-    // On `churn`, its removes and second writes draw from a fourth (C9a's pick 2), so `base`'s keep theirs.
+    // On `churn`, its removes and second writes draw from a fourth, so `base`'s keep theirs.
     const churn = config === 'churn' ? new Draw(mix(mix(mix(mix(own))))) : null
     this.app = new App(index, this.at, servers, cfg.resources, draw, new Draw(mix(mix(own))), this.client, history, calls, churn, config === 'still' ? still : null)
     this.app.onEnd = (part) => { this.watch.appEnded(part) }
@@ -225,7 +225,7 @@ export class Endpoint {
     // C9b's pick 2: each lease write's first step among the open attempts is when it was made; a
     // write made wakes the client, since its copy is to go.
     for (const a of this.client.open) {
-      // Its own lease row only (C9b's review): a write of another row is no renew.
+      // Its own lease row only: a write of another row is no renew.
       if (a.resource === SESSIONS && a.kind === 'write' && a.key.length === 1 && a.key[0] === leaseKey(a.name.stream)) this.watch.leaseMade(a.name.stream, a.number)
     }
     // C9c's pick 5: where each path call's copy is to go, as the client's routes name it now; the
@@ -242,7 +242,7 @@ export class Endpoint {
       this.watch.addresses.set(x.link, x.address)
       this.#sim.dial(this.at, x.link, x.address)
     }
-    // CL1 (client DESIGN 5.5; C9a): one frame a link a turn.
+    // CL1 (client DESIGN 5.5): one frame a link a turn.
     const links = new Set<number>()
     for (const x of d.frames) {
       if (links.has(x.link)) this.fault ??= `monitor: CL1: client ${this.at} link ${x.link}: two frames in one turn`

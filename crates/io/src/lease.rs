@@ -64,10 +64,10 @@ impl Dials {
     /// 0.5 s.
     pub const SHELL: Dials = Dials { lease_ns: 10_000_000_000, touch_ns: 1_000_000_000, poll_ns: 500_000_000 };
 
-    /// Whether the dials hold together (SHELL 2.4, H2's review fixes): a
-    /// lease of at least 3 touches, so a holder that misses two touches in
-    /// a row is still live and the watch's least, two touches and a poll,
-    /// fits inside a lease; a poll no longer than a touch; none of them 0.
+    /// Whether the dials hold together (SHELL 2.4): a lease of at least 3
+    /// touches, so a holder that misses two touches in a row is still live
+    /// and the watch's least, two touches and a poll, fits inside a lease;
+    /// a poll no longer than a touch; none of them 0.
     ///
     /// # Errors
     /// `InvalidInput` for dials that do not.

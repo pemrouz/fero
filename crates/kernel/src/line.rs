@@ -8,39 +8,31 @@
 //! Node takes a call as given. A call that fills a buffer carries it, and
 //! `NodeOut::line` says how many bytes it filled.
 //!
-//! As built at S3b (server/DESIGN.md 2.5): a take gathers the items in
-//! pick 16's order and hands whole items; a read gives forms 1 and 2 as of
-//! the last take; a listen switches both groups' notices; an open makes a
-//! resource's two groups, and a close forgets them. Node does nothing with
-//! a drain, since the caller copies the tape. Since the deriver's R4, form
-//! 3 passes over one partition and form 5 gives a name part's marks; since
-//! S6's kernel half, form 3 passes over the whole resource too and form 4
-//! gives the count. Since S3f a local subscription goes to `flow` on its local link
+//! **What each does.** A take gathers the items in server/DESIGN.md 2.5's
+//! order and hands whole items (SHAPES 10.3). A read answers as of the last
+//! take: forms 1 and 2 a row's, form 3 one partition's rows or the whole
+//! resource's (group 0's places then group 1's, the cursor holding the
+//! group above bit 32), form 4 the count of rows, both groups', form 5 a
+//! name part's marks. A listen switches both groups' notices; an open makes
+//! a resource's two groups, and a close forgets them and drops the root
+//! calls Node keeps. Node does nothing with a drain, since the caller
+//! copies the tape. A local subscription goes to `flow` on its local link
 //! (`live.rs`), and a take gathers its batches and ends, kinds 1 and 11,
 //! after the notices.
 //!
-//! As built at S5a (server/DESIGN.md 2.10): a hand-in holds own asks, each
-//! a local link `u32`, then one whole `ASK` message, read strictly and
-//! routed as a client's ask (`route.rs`); their answers come up at a take
-//! as kind 9 items, after the notices and before the local readers' items.
+//! **Call 1** holds entries of two sorts. An own ask is a local link `u32`,
+//! then one whole `ASK` message, read strictly and routed as a client's ask
+//! (`route.rs`); its answer comes up at a take as a kind 9 item, after the
+//! notices and before the local readers' items. A hand-in is verb 0, flags
+//! 0, its length and SHAPES 10.2's bytes, and goes to the group it names;
+//! one of group "none" is a root call's end, read strictly and answered at
+//! once on the call's link. A take hands each call a group took up as kind
+//! 2, last, once its resource's kind 10 has gone.
 //!
-//! As built at S7a (server/DESIGN.md 2.9): call 1 also holds hand-ins, each
-//! an entry of verb 0, flags 0, its length and SHAPES 10.2's bytes, each
-//! into the group it names; and a take hands each call a group took up as
-//! kind 2, last, once its resource's kind 10 has gone.
-//!
-//! As built at S7b (server/DESIGN.md 2.9): a hand-in of group "none" is a
-//! root call's end, read strictly and answered at once on the call's link;
-//! a close drops the root calls Node keeps.
-//!
-//! As built at S6's kernel half (crates/kernel/DESIGN.md 6): a notice with
-//! bit 2 carries, after its bytes, the row as the last take left it, or the
-//! byte 0 for no row (SHAPES 10.6 field 5); and a group whose take gives
-//! rows to read again gives one kind 8 item in place of its notices (SHAPES
-//! 10.3). A read gives form 3 over the whole resource, group 0's places
-//! then group 1's, the cursor holding the group above bit 32, and form 4,
-//! the count of rows there as of the last take, both groups' (SHAPES 10.1
-//! call 6).
+//! **Notices.** One with bit 2 carries, after its bytes, the row as the
+//! last take left it, or the byte 0 for no row (SHAPES 10.6 field 5). A
+//! group whose take gives rows to read again gives one kind 8 item in place
+//! of its notices (SHAPES 10.3).
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -60,8 +52,7 @@ use crate::input::Input;
 use crate::node::{made, resource_id, HandTo, Node, NodeOut, Resource, LOCAL, SPLIT};
 use crate::route::{reason, said, LAYOUT};
 
-/// SHAPES 10.3's item kinds Node makes at S3b, kind 9 since S5a and kind
-/// 8 since S6's kernel half.
+/// SHAPES 10.3's item kinds Node makes.
 const CALL: u8 = 2;
 const LEADERSHIP: u8 = 3;
 const NOTICES: u8 = 7;
@@ -90,15 +81,14 @@ const MASK: u16 = 4095;
 /// 3).
 const PASS_END: u64 = 6;
 
-/// One call over the line: calls 1 to 9 of SHAPES 10.1 (call 4, read
-/// health, since step H8 of spec/SHELL.md).
+/// One call over the line: calls 1 to 9 of SHAPES 10.1.
 #[derive(Debug, PartialEq, Eq)]
 pub enum LineCall<'a> {
     /// Call 1: the writes of runs and own asks, back to back, each a
     /// local link `u32`, which must be 0, then a message's head and body:
     /// one whole `ASK` message, as SHAPES 7.2 draws it, an own ask (a
-    /// draft: server/DESIGN.md 2.10); or, since S7a, verb 0, flags 0 and a
-    /// length, then one hand-in of SHAPES 10.2 (2.9, as built at S7).
+    /// draft: server/DESIGN.md 2.10); or, verb 0, flags 0 and a length,
+    /// then one hand-in of SHAPES 10.2 (2.9).
     HandIn(&'a [u8]),
     /// Call 2: a take, into the caller's buffer.
     Take(&'a mut [u8]),
@@ -153,8 +143,7 @@ pub enum LineCall<'a> {
         /// The resource's number.
         resource: u64,
     },
-    /// Call 9: a fresh point of a resource (server/DESIGN.md 2.13, since
-    /// S5c).
+    /// Call 9: a fresh point of a resource (server/DESIGN.md 2.13).
     Fresh {
         /// The resource's number.
         resource: u64,
@@ -390,7 +379,7 @@ impl Node {
         let Some((number, owed)) = self.roots.remove(&(link, ask)) else {
             // Under `Threads::Group` the call's link went down, or its
             // resource closed: no answer could reach it, so the end is
-            // dropped (spec/SHELL.md 2.15, HT1's review fixes).
+            // dropped (spec/SHELL.md 2.15).
             assert!(
                 self.thread.is_some(),
                 "kernel: the end of root call {ask} on link {link}, which Node does not keep, is the caller's fault \
@@ -409,7 +398,7 @@ impl Node {
 
     /// Call 8, an open: the resource's number, made the first time its
     /// name is opened, with its id and its two groups over one `Chunks`.
-    /// Node reads nothing in the options at S3b.
+    /// Node reads nothing in the options.
     fn open(&mut self, name: &str) -> u64 {
         assert!(
             self.thread.is_none(),
@@ -513,7 +502,7 @@ impl Node {
     /// not fit. Under `Threads::Group` marks that do not fit give the bytes
     /// they need instead, more than `buf` holds, and fill nothing: a name
     /// with no marks here gives 0 too, and the hub must tell the two apart
-    /// (spec/SHELL.md 2.15, after its review, 6).
+    /// (spec/SHELL.md 2.15).
     fn read(&mut self, number: u64, form: u8, operands: &[u8], buf: &mut [u8]) -> u64 {
         let two = self.thread.is_some();
         let r = self
@@ -697,12 +686,12 @@ impl Node {
         crate::hub::take(&mut self.list, buf)
     }
 
-    /// Gathers the items a take hands (pick 16's order, as amended at S7a):
-    /// the leadership events, then each group's notices, in resource number
-    /// and group order, then the answers to own asks and handed-in writes,
-    /// then each local reader's batches and ends, in the order made, then
-    /// each resource held and applied since, then the calls taken, each
-    /// once its resource's kind 10 has gone.
+    /// Gathers the items a take hands (pick 16's order): the leadership
+    /// events, then each group's notices, in resource number and group
+    /// order, then the answers to own asks and handed-in writes, then each
+    /// local reader's batches and ends, in the order made, then each
+    /// resource held and applied since, then the calls taken, each once its
+    /// resource's kind 10 has gone.
     pub(crate) fn gather(&mut self) {
         let two = self.thread.is_some();
         self.list.clear();
@@ -790,9 +779,9 @@ impl Node {
         items.extend_from_slice(&self.answered);
         self.answered.clear();
         self.hand_marks.clear();
-        // Kind 12: the fresh points ended, in the order they ended (since
-        // S5c), after the answers, so each entry's notices up to a read
-        // index came first.
+        // Kind 12: the fresh points ended, in the order they ended, after
+        // the answers, so each entry's notices up to a read index came
+        // first.
         for (_, point, reached) in core::mem::take(&mut self.ended) {
             crate::fresh::ended_item(&mut items, point, reached);
         }
@@ -831,7 +820,7 @@ impl Node {
             });
         }
         // Kind 2: each call whose resource's kind 10 has gone, the link as
-        // Node names it, then the whole `ASK` message (since S7a).
+        // Node names it, then the whole `ASK` message.
         let mut going = core::mem::take(&mut self.going);
         going.retain(|(number, link, _, msg)| {
             if !self.resources.get(number).is_some_and(|r| r.opened) {

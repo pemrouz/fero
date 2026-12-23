@@ -156,7 +156,7 @@ pub enum Arrived {
         frame: Arc<[u8]>,
         /// The frame's parts, as this link thread read it: the thread's
         /// Node walks them and reads no frame again (`links.8`;
-        /// spec/SHELL.md 2.15, HT4's review fixes).
+        /// spec/SHELL.md 2.15).
         parts: Parts,
     },
     /// Under `group`, a hand-off's kind 23 body from a link thread: form 9,
@@ -676,10 +676,10 @@ impl Links {
         self.counts.forbidden.load(Ordering::Relaxed)
     }
 
-    /// A test's switch (spec/SHELL.md 2.15, HT4's review fixes): while
-    /// `on`, no link thread takes what the hub tells it, so a row can see
-    /// that call 8 returns only once every link thread holds the table.
-    /// Each thread is woken when the hold is let go.
+    /// A test's switch (spec/SHELL.md 2.15): while `on`, no link thread
+    /// takes what the hub tells it, so a row can see that call 8 returns
+    /// only once every link thread holds the table. Each thread is woken
+    /// when the hold is let go.
     pub fn hold(&self, on: bool) {
         self.counts.hold.store(on, Ordering::Release);
         if !on {
@@ -837,8 +837,7 @@ struct Conn {
     /// Under `group`, the ask number of the last call read on the link
     /// (`links.3`'s second site): on a client link one, by thread 0; on a
     /// member link one for each of the peer's threads, by the number's
-    /// bits from 40, since each numbers its own forwards (HT4's review
-    /// fixes).
+    /// bits from 40, since each numbers its own forwards.
     last_call: Vec<(u64, u64)>,
     /// Under `group`, a frame held at a `SUB`.
     waiting: Option<Waiting>,
@@ -978,8 +977,7 @@ impl Worker {
             let link = out.link();
             // Under `group`, form 9 back may route the frame that waits for
             // it, which needs the link out of the map; anything else is
-            // taken in place, no allocation under `one` (HT4's review
-            // fixes).
+            // taken in place, no allocation under `one`.
             if let Out::Dropped { sub, .. } = out {
                 let Some(mut c) = self.conns.remove(&link) else { continue };
                 if let Some(w) = c.waiting.take_if(|w| w.sub == sub) {
@@ -1066,8 +1064,7 @@ impl Worker {
     /// handle left in the process or the system, no memory, a link aborted
     /// first) leaves the backlog as it was, and the edge-triggered loop
     /// brings no new event for it, so the listener is tried again within
-    /// `retry_ms` until a drain ends at `WouldBlock` (SHELL 7.2, found at
-    /// H5).
+    /// `retry_ms` until a drain ends at `WouldBlock` (SHELL 7.2).
     fn accept(&mut self, now: u64) {
         let mut taken = Vec::new();
         if let Some(l) = &self.listener {

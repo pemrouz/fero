@@ -2,7 +2,7 @@
 // whole, written to a folder and read back the same; its segments and events walk its bytes to
 // their end; `tape-calls` bites on a call the tape does not hold or holds otherwise; a trap's trace
 // is read through the trap table; the options; and the command's `--keep` and `--digests`, and a
-// red seed's trace, with the seed's history since R7.
+// red seed's trace, with the seed's history.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'

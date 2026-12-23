@@ -12,10 +12,10 @@
 //! - `stop()`: the server stopped cleanly, then the wake let go.
 //!
 //! The server belongs to the Node environment that started it, the main
-//! thread's or a worker's, named by its `napi_env` ("H8's review fixes",
-//! fix 1): a call from any other is refused before it touches the server,
-//! and that environment's cleanup hook stops the server and lets the wake
-//! go before Node tears the environment down.
+//! thread's or a worker's, named by its `napi_env`: a call from any other
+//! is refused before it touches the server, and that environment's
+//! cleanup hook stops the server and lets the wake go before Node tears
+//! the environment down.
 //!
 //! This file is safe Rust: it keeps the process's one server between
 //! calls and turns `io`'s answers into faults with a name. `napi.rs` is
@@ -48,8 +48,7 @@ pub(crate) type LetGo = Box<dyn FnOnce() + Send>;
 struct Process {
     live: Option<Live>,
     /// Whether `room()` gave the take room's view: once a process, so at
-    /// most one JavaScript view of its bytes exists ("H8's review fixes",
-    /// fix 1).
+    /// most one JavaScript view of its bytes exists.
     view_given: bool,
 }
 

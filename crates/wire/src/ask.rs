@@ -13,49 +13,43 @@
 //! | 15 | the guard | a `u8` kind, then its operand; a bare mark has none |
 //! | 16 | the op | with more-flags bit 5 only ([`MORE_OP`]): a `u8` kind, then for the bounded add its bounds ([`crate::op`]) |
 //! | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
-//! | 20 | the ttl | with more-flags bit 0 only ([`MORE_TTL`], since slice 4's A3): a `varint`, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
+//! | 20 | the ttl | with more-flags bit 0 only ([`MORE_TTL`]): a `varint`, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
 //!
 //! The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value;
 //! 3 `absent`; 4 `present`; 5 `lock`, the lock's name as `text`, then its
 //! token as a position; 6 `expired`, no operand. All six are read, so the
-//! judge can refuse by name the ones it does not take: since slice 4's
-//! step AV it takes `absent` and `present` on a whole row; the other
-//! guards past `version`, and those two on a field, wait for slice 4's
-//! later steps. A kind
-//! of 7 or more is refused here ([`Refused::BadGuard`]): a guard the leader
+//! judge can refuse by name the one it does not take, `lock`. A kind of 7
+//! or more is refused here ([`Refused::BadGuard`]): a guard the leader
 //! does not know is a frame that does not decode (`links.3`), never a write
 //! taken unguarded.
 //!
 //! The write's kind byte holds the change's type and its `at` and mark
 //! bits. Its record kind is 0, a data change. Its bit 7 says a more-flags
-//! byte follows it, as in a record (SHAPES 5.2 field 3); since slice 4's
-//! step A2 that byte's one bit drawn for an ask is bit 5, an op after the
-//! guard ([`MORE_OP`], [`crate::op`]), on an update with no `at` (else
-//! [`Refused::BadOp`]). A kind byte with another record kind, or a
-//! more-flags byte of 0 or with another bit, is refused
-//! ([`Refused::BadKind`]): the other bits wait for their fields (slice 4's
-//! A3's later parts).
+//! byte follows it, as in a record (SHAPES 5.2 field 3); its bit 5 is an
+//! op after the guard ([`MORE_OP`], [`crate::op`]), on an update with no
+//! `at` (else [`Refused::BadOp`]); bits 0 and 6 are below. A kind byte
+//! with another record kind, or a more-flags byte of 0 or with another
+//! bit, is refused ([`Refused::BadKind`]).
 //!
-//! **A ttl and a touch** (since slice 4's A3; spec/SURFACE.md 5.13 picks 7
-//! and 8). More-flags bit 0 ([`MORE_TTL`]) says field 20, the write's ttl
-//! in milliseconds, follows the guard, before an op: on an update, never
-//! with `at` (else [`Refused::BadTtl`]), from 1 to 2^53 − 1 (else
-//! [`Refused::BadTtl`]). The legal more-flags bytes are 0x01, 0x20, 0x21
-//! and 0x40. A field write may carry a ttl: the leader refuses it
-//! `field-ttl`. Op kind 6 is `touch` ([`Op::Touch`]): its change an update
-//! of a whole row, no `at`, its value `undefined`, in an ask of one write
-//! and in no hand-in (each else [`Refused::BadOp`]).
+//! **A ttl and a touch** (spec/SURFACE.md 5.13 picks 7 and 8). More-flags
+//! bit 0 ([`MORE_TTL`]) says field 20, the write's ttl in milliseconds,
+//! follows the guard, before an op: on an update, never with `at` (else
+//! [`Refused::BadTtl`]), from 1 to 2^53 − 1 (else [`Refused::BadTtl`]).
+//! The legal more-flags bytes are 0x01, 0x20, 0x21 and 0x40. A field write
+//! may carry a ttl: the leader refuses it `field-ttl`. Op kind 6 is
+//! `touch` ([`Op::Touch`]): its change an update of a whole row, no `at`,
+//! its value `undefined`, in an ask of one write and in no hand-in (each
+//! else [`Refused::BadOp`]).
 //!
-//! **A room write** (spec/SURFACE.md 5.9, since slice 4's merges' and
-//! rooms' step): a more-flags byte of exactly bit 6 ([`MORE_ROOM`]), the
-//! ask's alone, as bit 5 is. `room.set(rows)` is an update of the room's
-//! one step, no field path, its value an object, each own key a row's key
-//! and its value the row; `room.remove()` is a remove of the room's one
-//! step, no field path. Its guard is none. Anything else is refused
-//! [`Refused::BadRoom`]: a row key of more steps than one (one of none is
-//! [`Refused::EmptyKey`], as any write's is), a field path, `at` or an
-//! insert, an update whose value is not an object, a guard, and a room
-//! write in a batch (a count above 1). Bits 5 and 6
+//! **A room write** (spec/SURFACE.md 5.9): a more-flags byte of exactly
+//! bit 6 ([`MORE_ROOM`]), the ask's alone, as bit 5 is. `room.set(rows)`
+//! is an update of the room's one step, no field path, its value an
+//! object, each own key a row's key and its value the row; `room.remove()`
+//! is a remove of the room's one step, no field path. Its guard is none.
+//! Anything else is refused [`Refused::BadRoom`]: a row key of more steps
+//! than one (one of none is [`Refused::EmptyKey`], as any write's is), a
+//! field path, `at` or an insert, an update whose value is not an object,
+//! a guard, and a room write in a batch (a count above 1). Bits 5 and 6
 //! together are [`Refused::BadKind`]; a room write takes no mark
 //! ([`Refused::BadMark`], `srchi-marks.15`). Change type 3 must be understood ([`Refused::MustUnderstand`]), as
 //! must a value tag past the base set, 11 and up (SHAPES 11.2).
@@ -87,10 +81,10 @@ pub use crate::op::MORE_OP;
 /// records, so a record's bit 6 stays free.
 pub const MORE_ROOM: u8 = 1 << 6;
 
-/// More-flags bit 0 (SHAPES 7.5 field 14, since slice 4's A3;
-/// spec/SURFACE.md 5.13 pick 8): the write's ttl, field 20, follows the
-/// guard. A record's bit 0 says its expiry time follows (SHAPES 5.2 field
-/// 12): the ask gives a duration, the record the end the leader stamps.
+/// More-flags bit 0 (SHAPES 7.5 field 14; spec/SURFACE.md 5.13 pick 8):
+/// the write's ttl, field 20, follows the guard. A record's bit 0 says its
+/// expiry time follows (SHAPES 5.2 field 12): the ask gives a duration,
+/// the record the end the leader stamps.
 pub const MORE_TTL: u8 = 1;
 
 /// The most a ttl may be: 2^53 − 1 milliseconds, so a JavaScript client's
@@ -343,13 +337,13 @@ pub struct Write<'a> {
     /// number are its reader's and its mark.
     pub marked: bool,
     /// Field 16, with more-flags bit 5: the op whose operand is the
-    /// change's value (since slice 4's step A2).
+    /// change's value.
     pub op: Option<Op<'a>>,
     /// More-flags bit 6 ([`MORE_ROOM`]): a room write, its row key the
     /// room's one step (spec/SURFACE.md 5.9). Never with an op or a mark.
     pub room: bool,
-    /// Field 20, with more-flags bit 0 ([`MORE_TTL`], since slice 4's A3):
-    /// the row's ttl in milliseconds, 1 to [`TTL_MOST`]; 0 for none.
+    /// Field 20, with more-flags bit 0 ([`MORE_TTL`]): the row's ttl in
+    /// milliseconds, 1 to [`TTL_MOST`]; 0 for none.
     pub ttl: u64,
     /// The bytes of the writes after this one in a batch, an ask of count
     /// 2 or more (field 13; spec/SURFACE.md 5.8 pick 1), each read
@@ -400,9 +394,9 @@ impl<'a> Iterator for More<'a> {
 /// One item of an ask (SHAPES 7.5 fields 14 to 16), read strictly: a write
 /// or a bare mark.
 ///
-/// A write is far larger than a mark since it took an op (slice 4's A2).
-/// The item stays `Copy` and unboxed all the same: the reader is `no_std`
-/// with no heap, and a judge holds one item at a time.
+/// A write is far larger than a mark, for its op. The item stays `Copy`
+/// and unboxed all the same: the reader is `no_std` with no heap, and a
+/// judge holds one item at a time.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Item<'a> {
@@ -426,10 +420,8 @@ impl Item<'_> {
 }
 
 /// The parts of one ask that the judge reads (SHAPES 7.5), filled by the
-/// link thread's frame reader (slice 1b) or, in slice 1a, by the
-/// simulator's world. Slice 1 judges writes and a deriver's bare marks
-/// (the deriver's design, M2); a call's parts (ask kind 2, fields 12 and
-/// 18) come with stage D.
+/// link thread's frame reader: a write's, a batch's, a deriver's bare
+/// mark's or a call's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AskParts<'a> {
     /// Field 5: the writer's stream.
@@ -549,7 +541,7 @@ impl<'a> Reader<'a> {
         Ok((ttl, op))
     }
 
-    /// A write's field 20, its ttl (since slice 4's A3).
+    /// A write's field 20, its ttl.
     ///
     /// # Errors
     /// [`Refused::BadTtl`] for 0 or past [`TTL_MOST`], and as
@@ -675,10 +667,10 @@ fn room_head(kind: u8, ty: Type) -> Result<u8, Refused> {
 }
 
 /// A more-flags byte `more` past the op's and the room's alone, of a
-/// write's kind byte `kind` of type `ty` (since slice 4's A3;
-/// spec/SURFACE.md 5.13 pick 8): a ttl, alone or with an op, on an update
-/// with no `at` ([`Refused::BadTtl`] else); any other byte
-/// [`Refused::BadKind`]. Off the plain write's read, as [`room_head`] is.
+/// write's kind byte `kind` of type `ty` (spec/SURFACE.md 5.13 pick 8): a
+/// ttl, alone or with an op, on an update with no `at`
+/// ([`Refused::BadTtl`] else); any other byte [`Refused::BadKind`]. Off
+/// the plain write's read, as [`room_head`] is.
 #[cold]
 #[inline(never)]
 fn ttl_head(kind: u8, ty: Type, more: u8) -> Result<u8, Refused> {
@@ -892,8 +884,7 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
             }
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);
-            // The ttl, after the guard and before the op (since slice 4's
-            // A3).
+            // The ttl, after the guard and before the op.
             if w.ttl != 0 {
                 put_varint(out, w.ttl);
             }
@@ -957,8 +948,7 @@ pub struct Ask<'a> {
 
 impl<'a> Ask<'a> {
     /// The parts the judge reads, for a write: its item a write or a
-    /// deriver's bare mark (the deriver's design, M2); `None` for a call
-    /// and a hint.
+    /// deriver's bare mark; `None` for a call and a hint.
     #[must_use]
     pub const fn parts(&self) -> Option<AskParts<'a>> {
         match self.item {
@@ -986,16 +976,16 @@ pub const STAGE_MAX: u8 = 2;
 ///
 /// The form, by kind: a write has a count of 1, no path, and its item, a
 /// write or a bare mark, whose bit 6 must agree with the stream's bit 63
-/// ([`check_mark`]); or, a batch (since slice 4's batches, spec/SURFACE.md
-/// 5.8 pick 1), a count of 2 or more and as many writes, none marked and
-/// none a bare mark, the first given as the item and the others' bytes in
-/// its [`Write::next`]; a call has a count of 0 and its method and argument,
-/// and a root call (no row key) has 0 in fields 6, 7 and 10; a hint
-/// carries the resource check, and fields 3, 6, 7, 10, 13 and 19 and its
-/// path are 0. A write's and a call's call id (field 19) is a count from
-/// 1, so 0 there names no attempt (V5-49 item 2). Every kind has stage 0
-/// in field 11: stages 1 and 2 are named but not built, and until they are
-/// they do not decode (SHAPES 11.6).
+/// ([`check_mark`]); or, a batch (spec/SURFACE.md 5.8 pick 1), a count of
+/// 2 or more and as many writes, none marked and none a bare mark, the
+/// first given as the item and the others' bytes in its [`Write::next`]; a
+/// call has a count of 0 and its method and argument, and a root call (no
+/// row key) has 0 in fields 6, 7 and 10; a hint carries the resource
+/// check, and fields 3, 6, 7, 10, 13 and 19 and its path are 0. A write's
+/// and a call's call id (field 19) is a count from 1, so 0 there names no
+/// attempt (V5-49 item 2). Every kind has stage 0 in field 11: stages 1
+/// and 2 are named but not built, and until they are they do not decode
+/// (SHAPES 11.6).
 ///
 /// # Errors
 /// [`Refused::BadCode`] for a kind other than 1, 2 or 5, or a stage past

@@ -15,29 +15,27 @@
 //! (V5-50) among them. Its `LEFT_OUT`, which no `ANSWER` carries and which
 //! is never logged, goes as `bad-shape` only on a session's first send,
 //! where the client reads that as left out; a resend's, and an ask's on a
-//! deriver's stream, get no answer, the strict reading V5-51 keeps until
-//! slice 1's end (server/DESIGN.md 2.5;
-//! crates/kernel/DESIGN.md 2.5). A `moved` naming no server goes as
-//! `no-leader`.
+//! deriver's stream, get no answer, the strict reading (V5-51;
+//! server/DESIGN.md 2.5; crates/kernel/DESIGN.md 2.5). A `moved` naming no
+//! server goes as `no-leader`.
 //!
-//! Since S5a (server/DESIGN.md 2.10) a server's own asks, from call 1, are
-//! routed here as a client's, on local link 0, which Node names with bit 31
-//! set ([`LOCAL`]); an answer to one goes up as a kind 9 item, not on a
-//! link. A bare mark is routed by the slot it carries.
+//! A server's own asks (server/DESIGN.md 2.10), from call 1, are routed
+//! here as a client's, on local link 0, which Node names with bit 31 set
+//! ([`LOCAL`]); an answer to one goes up as a kind 9 item, not on a link. A
+//! bare mark is routed by the slot it carries.
 //!
-//! Since S7a (server/DESIGN.md 2.9) a call is routed by its path's slot:
-//! judged alone at the leader, after the asks that came before it, its
-//! `ASK` kept until a take hands it up as kind 2; forwarded once or refused
-//! as a write is. A handed-in write's answer goes up as kind 9 with its
-//! number in the run, never on a link, and a call's end carries its value
-//! or its reason.
+//! A call (server/DESIGN.md 2.9) is routed by its path's slot: judged alone
+//! at the leader, after the asks that came before it, its `ASK` kept until
+//! a take hands it up as kind 2; forwarded once or refused as a write is. A
+//! handed-in write's answer goes up as kind 9 with its number in the run,
+//! never on a link, and a call's end carries its value or its reason.
 //!
-//! Since S7b (server/DESIGN.md 2.9) a root call, whose path holds no row
-//! step, is taken at once on any server where its resource is open: no
-//! group judges it and it is never forwarded. It goes up as kind 2 as a
-//! path call does, and its end, a hand-in of group "none", is answered at
-//! once (`line.rs`). An own call from the line is routed as a client's, so
-//! a handler's nested call needs nothing more.
+//! A root call, whose path holds no row step, is taken at once on any
+//! server where its resource is open: no group judges it and it is never
+//! forwarded. It goes up as kind 2 as a path call does, and its end, a
+//! hand-in of group "none", is answered at once (`line.rs`). An own call
+//! from the line is routed as a client's, so a handler's nested call needs
+//! nothing more.
 
 use alloc::vec::Vec;
 
@@ -69,8 +67,8 @@ const OWED: u32 = 1;
 
 impl Node {
     /// Routes the last frame's asks, takes its answers to the relays and
-    /// its `SUB`s and `END`s to `flow` (since S3f), in the order they came;
-    /// then each group with asks judges them.
+    /// its `SUB`s and `END`s to `flow`, in the order they came; then each
+    /// group with asks judges them.
     pub(crate) fn route(&mut self, out: &mut NodeOut) {
         let (bytes, spans) = self.links.lend();
         let mut judge: Vec<(u64, u16, Judged<'_>)> = Vec::new();
@@ -86,7 +84,7 @@ impl Node {
                     continue;
                 }
                 // A member's Raft verb, under `Inside`, goes to its copy
-                // after the routing (since H4b).
+                // after the routing.
                 v if crate::consensus::verbs::is_verb(v) => continue,
                 _ => {}
             }
@@ -104,8 +102,8 @@ impl Node {
     /// or a hand-in, `open` the panic's text for a resource not open. The
     /// door is given the batches the group's copy holds whole in Raft's
     /// log, sealed and not yet applied, which the judge reads for the value
-    /// at the log end (DESIGN 2.5, and since slice 4's A2 every value
-    /// check, spec/SURFACE.md 5.6): a handle to each, no byte copied.
+    /// at the log end (DESIGN 2.5, and every value check, spec/SURFACE.md
+    /// 5.6): a handle to each, no byte copied.
     pub(crate) fn step_judged(&mut self, number: u64, group: u16, input: Input<'_>, open: &str) {
         self.touch(number);
         let r = self.resources.get_mut(&number).expect(open);
@@ -174,10 +172,9 @@ impl Node {
             return;
         }
         // 3. A bare mark goes by the output slot it carries, as a write by
-        // its partition's slot (since S5a); the judge takes one since stage
-        // M's M2. A call goes by its path's slot, its row key's first step
-        // (since S7a); a root call, with no row step, is taken here at once
-        // (since S7b).
+        // its partition's slot. A call goes by its path's slot, its row
+        // key's first step; a root call, with no row step, is taken here at
+        // once.
         let parts = a.parts();
         let slot = match (a.kind, &parts) {
             (AskKind::Call, _) => match a.rows.slot(MASK) {
@@ -316,7 +313,7 @@ impl Node {
     /// The answers the last group step of resource `number` gave, out:
     /// each on its reply's link; a handed-in write's up as a kind 9 item
     /// with its number in the run, and a call's end with its value or its
-    /// reason (since S7a).
+    /// reason.
     pub(crate) fn answers(&mut self, number: u64, out: &mut NodeOut) {
         if self.fx.answers.is_empty() {
             return;
@@ -326,7 +323,7 @@ impl Node {
         let ends = core::mem::take(&mut self.fx.ends);
         let results = core::mem::take(&mut self.fx.results);
         for (i, a) in (0u32..).zip(&answers) {
-            // The lapse writer's own answers go to it alone (S5b's pick 7).
+            // The lapse writer's own answers go to it alone.
             if a.reply.link == LAPSE_LINK {
                 self.lapse_answer(a);
                 continue;
@@ -441,7 +438,7 @@ impl Node {
         }
         if local {
             // An own ask's number in a run is 0, which no handed-in write's
-            // is (since S7a).
+            // is.
             item(&mut self.answered, ANSWERS, |b| {
                 put_u32(b, link & !LOCAL);
                 put_varint(b, a.ask);
@@ -574,8 +571,8 @@ pub(crate) fn fits(msg: &[u8]) -> bool {
 }
 
 /// A hand-in's reason, a value, as an `ANSWER`'s field 9, a text: its text
-/// when it is one, else an empty text (2.9, as built at S7, "In Node", item
-/// 7). The value was read strictly by the hand-in's reader.
+/// when it is one, else an empty text (server/DESIGN.md 2.9). The value was
+/// read strictly by the hand-in's reader.
 pub(crate) fn reason(value: &[u8]) -> &str {
     match value.split_first() {
         Some((&TEXT, rest)) => Reader::new(rest).text().unwrap_or(""),

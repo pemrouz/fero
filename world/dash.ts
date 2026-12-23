@@ -55,7 +55,7 @@ const DOES: Record<ConfigName, string> = {
   lapse: '`base`, but client 0 stops once, for 1,710 ms, while one of its writes is open, so its session\'s lease lapses; its open writes must end `done` or `lapsed`.',
   'text-key': '`base`, but each server life also reads each resource through `data`: it builds ten views and a mirror at its open, and each is checked after every turn against the same view made fresh, against the views of any server that held the same rows, and at the end against the log.',
 }
-/** A configuration's words: the sentences above, and its fresh points from `CONFIG` (S5c). */
+/** A configuration's words: the sentences above, and its fresh points from `CONFIG`. */
 const does = (c: ConfigName): string => `${DOES[c]}${CONFIG[c].points === true ? ' Each server life also asks whether its copies have caught up (a fresh point).' : ''}`
 const FRAMES = 'Once a seed, client 1 sends six bad frames, each on a link of its own at a tick drawn from 50 to 299: a byte flipped, another project\'s HELLO, a number written too long, a key named twice, a whole number written as a float, and a NaN written another way. A server must refuse each, or read it in its one legal form.'
 

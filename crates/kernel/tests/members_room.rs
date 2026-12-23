@@ -1,6 +1,6 @@
 //! The table of machines on the hot path takes no heap room (spec/HEAL.md
-//! 2.1; step G4's speed). A frame's sign of life and a `PING` run once a
-//! frame, so each must be a few stores to one row with no heap call.
+//! 2.1). A frame's sign of life and a `PING` run once a frame, so each
+//! must be a few stores to one row with no heap call.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

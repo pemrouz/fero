@@ -34,7 +34,7 @@ const DESIGN = 'server/DESIGN.md'
 const LINE = 'server/line.ts'
 
 // Calls of 10.1 that `Line` leaves out for now, each with its name in 10.1 and why.
-// None since slice 1b's step H8, which brought call 4, read health (spec/SHELL.md 2.8).
+// None, which brought call 4, read health (spec/SHELL.md 2.8).
 const DEFERRED = new Map()
 
 // A signature with its spaces taken out, so two that differ only in spacing are one.
@@ -256,7 +256,7 @@ function selftest() {
     ['not a method in 2.6', 'not a method of the sketch', D('number                                // 5', 'number; readonly size: number      // 5')],
     ['a method twice in 2.6', 'is a method of the sketch twice', D('number                                // 5', 'number; take(buf: Uint8Array): number // 5')],
     ['a call left out', '`take`, 2.6\'s call 2, is no method', L(TAKE, '')],
-    // The deferred calls, with call 4 deferred again as it was before H8 (the list is empty now).
+    // The deferred calls, with call 4 put on the list, which is empty.
     ['a deferred call put in', 'call 4 is deferred (a plant); take it out of DEFERRED', [shapes, design, line], HEALTH],
     ['a tag naming another call', 'but SHAPES 10.1 names it', L('  // 6: read rows:', '  // 6: read row:')],
     ['a tag running into the call\'s name', 'but SHAPES 10.1 names it', L('  // 6: read rows:', '  // 6: read rowsy:')],

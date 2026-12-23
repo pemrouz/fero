@@ -1,9 +1,9 @@
-//! The clean stop's rows (spec/HEAL.md 2.7, step G10's kernel half): each
-//! row a few inputs to the front's stop (`kernel::stop::Stop`), to a
-//! group's part (`free`, `carried`, `writes`, `Going`) or to a leader's
-//! heal told of a stop or a leave, and what must come out. A row returns
-//! `Err` naming what it found when something else comes out, so a planted
-//! mistake can be told by the rows it turns red (`tests/stop_plants.rs`).
+//! The clean stop's rows (spec/HEAL.md 2.7): each row a few inputs to the
+//! front's stop (`kernel::stop::Stop`), to a group's part (`free`,
+//! `carried`, `writes`, `Going`) or to a leader's heal told of a stop or a
+//! leave, and what must come out. A row returns `Err` naming what it found
+//! when something else comes out, so a planted mistake can be told by the
+//! rows it turns red (`tests/stop_plants.rs`).
 //!
 //! The leader's rows run on healing's worlds (`heals`, HEAL 2.5): a group,
 //! its record, its machines and its followers' answers, written in words.

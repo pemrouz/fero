@@ -7,11 +7,11 @@
 //!
 //! Each dir is read as a trace (`io::tape::Trace`): a life is an epoch, on
 //! one kernel thread or several. Each thread's Node is made from its
-//! `node-<E>-<k>` and the members' names, as the replay of H7's tests makes
-//! it, and its tape is replayed once through `sim`'s loop, which gives its
-//! sent view and its side of the line's calls; a life's line view is then
-//! the hub run again over its threads'. A world life's views come from the
-//! same code, so `world/view.ts --real` reads these as it reads a world's.
+//! `node-<E>-<k>` and the members' names, as the tests' replay makes it,
+//! and its tape is replayed once through `sim`'s loop, which gives its sent
+//! view and its side of the line's calls; a life's line view is then the
+//! hub run again over its threads'. A world life's views come from the same
+//! code, so `world/view.ts --real` reads these as it reads a world's.
 //!
 //! It writes a folder a server, `s<k>`, `k` its place in `hosts`. In it,
 //! for thread `k` of the life of epoch `E`: `<E>-<k>.tape`, its tape files

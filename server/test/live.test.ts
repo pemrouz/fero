@@ -84,9 +84,9 @@ test('a live client on a socket opens, writes and reads a real server\'s resourc
   // A second start or link is refused while these run, as built (rejected, not thrown).
   await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: scratch }), /already started/)
   await assert.rejects(fero.connect('live-test'), /already runs/)
-  // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7, A1's
-  // review, fix 3): another dir or project is config naming both, before any start, and the
-  // refusals above left the running server's and client's keys in place.
+  // The process's keys, kept by the real entries (config-cascade.3; spec/SURFACE.md 5.7): another
+  // dir or project is config naming both, before any start, and the refusals above left the running
+  // server's and client's keys in place.
   const config = (re: RegExp) => (e: unknown): boolean => e instanceof Error && (e as { code?: string }).code === 'config' && re.test(e.message)
   await assert.rejects(fero.server({ project: 'live-test', hosts: [host], me: 0, dir: path.join(scratch, 'other') }), config(/dir ".*other", while this process runs with dir/))
   await assert.rejects(fero.connect('other'), config(/project "other", while this process runs with project "live-test"/))

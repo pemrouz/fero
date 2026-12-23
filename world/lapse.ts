@@ -107,7 +107,7 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
 const DONE = 0
 const CONFLICT = 50
 
-/** What M-lease counted on one seed (C9b's pick 3), and the client's reach (f). */
+/** What M-lease counted on one seed, and the client's reach (f). */
 export interface LeaseCounts { lapsed: number, stopped: number, renewed: number, answered: number, conflicts: number }
 
 /**

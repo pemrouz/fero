@@ -1,6 +1,6 @@
-// The deriver's restart point (server/derive/DESIGN.md 2.3, 2.4; R2's picks in its 6.2): at each
-// life's start, the reader's marks, its home row and the barrier, the claim on its name part,
-// its joined set, and a cursor per source slot.
+// The deriver's restart point (server/derive/DESIGN.md 2.3, 2.4): at each life's start, the
+// reader's marks, its home row and the barrier, the claim on its name part, its joined set, and a
+// cursor per source slot.
 //
 // The order is the page's: the marks first, from the local copies of the target's groups (call
 // 6's marks form); then the home row, written and seen applied in the local copy of `#groups`
@@ -15,9 +15,9 @@
 // record `q` wrote nothing there, but the record's 256th write to a slot has a bare mark's number,
 // and may commit while the same record's join to another slot is still out.
 //
-// Since R5 (DESIGN 2.4) a source slot's done stream names a record `d` every write of which, and
-// of every record before it, has landed, so the cursor is the higher of the two: a restart passes
-// a record whose writes are all in, a log cut past it among them (V5-53).
+// A source slot's done stream (DESIGN 2.4) names a record `d` every write of which, and of every
+// record before it, has landed, so the cursor is the higher of the two: a restart passes a record
+// whose writes are all in, a log cut past it among them (V5-53).
 import { rule } from '../../client/src/rule.ts'
 import { type Client, type Resource } from '../../client/src/client.ts'
 import { type Ack, type Handle } from '../../client/src/handle.ts'
@@ -48,7 +48,7 @@ export interface Local {
   taken(): Promise<void>
   /**
    * A fresh point of the target (call 9; the server page's 2.13): true once this server's copies
-   * have applied what each of its groups had committed at the call, false if not reached (R5).
+   * have applied what each of its groups had committed at the call, false if not reached.
    */
   fresh(): Promise<boolean>
 }
@@ -61,7 +61,7 @@ export interface Restart {
   readonly joined: readonly (readonly [number, number])[]
   /** Per source slot, its lowest mark `M(s)`; a source slot with no entry reads 0. */
   readonly lowest: ReadonlyMap<number, bigint>
-  /** Per source slot, the record its done stream names (R5); a source slot with no entry reads 0. */
+  /** Per source slot, the record its done stream names; a source slot with no entry reads 0. */
   readonly done: ReadonlyMap<number, bigint>
   /** Per source slot, its cursor `c(s)`: records at or below it are done. A slot with no entry reads 0. */
   readonly cursors: ReadonlyMap<number, bigint>
@@ -155,7 +155,7 @@ export const lowest = (h: bigint, marks: Iterable<MarkAt>, joined: Iterable<read
 }
 
 /**
- * The record each source slot's done stream names (R5): its mark at the home slot, a bare mark's
+ * The record each source slot's done stream names: its mark at the home slot, a bare mark's
  * number. A mark of another stream, at another slot or with another `w` is a fault: no deriver of
  * this name makes one. With no home slot (`joined-slots.2` switched off) none is read.
  */
@@ -200,7 +200,7 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
   // issuer's bare marks (joined-slots.2; 6.2 pick 3).
   const home = rule('joined-slots.2', () => homeSlot(name), null)
   // 1. The marks, first: each rests on joins committed before the home row below; and the done
-  // marks, which rest on nothing the start reads after them (R5).
+  // marks, which rest on nothing the start reads after them.
   const marks = [...local.marks(h)]
   const dones = [...local.marks(h | DONE_PART)]
   // 2. Home and the barrier.
@@ -248,7 +248,7 @@ export const restart = async (o: RestartOpts): Promise<Restart> => {
     const pair = joinOf(row)
     if (pair !== null) joined.push(pair)
   }
-  // 4. The lowest, and the cursors: each the higher of the lowest mark's and the done mark's (R5).
+  // 4. The lowest, and the cursors: each the higher of the lowest mark's and the done mark's.
   const low = lowest(h, marks, joined, home)
   // Off, the done marks are not read: a record whose writes all landed runs again.
   const done = rule('derive-loop.7', () => doneOf(h, dones, home), new Map<number, bigint>())

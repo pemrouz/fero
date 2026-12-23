@@ -25,7 +25,7 @@ import { versionText } from '../../client/src/codec/version.ts'
 
 const wasm = modulePath()
 const module = loadModule(wasm)
-/** TEST-08's seeds: the first three of gate 16, taken before any run (2.10, R7's picks). */
+/** TEST-08's seeds: the first three of gate 16, taken before any run (2.10). */
 const SEEDS = [1, 2, 3]
 
 /** A fresh folder of the system's temporary folder, removed after the test. */
@@ -97,8 +97,8 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
       // Every write the runner saw told done is one the viewer found and checked (changed in the
       // build, stricter: an own write forwarded to a server read before its own was missed).
       assert.equal(c.counts.done - c.counts.own, r.counts.tally.done - done0, `base seed ${seed}: client writes done`)
-      // The runner counts its apps' own writes; a life's lease writes, since the server's S5b, are
-      // own writes the viewer follows too, counted apart.
+      // The runner counts its apps' own writes; a life's lease writes, are own writes the viewer
+      // follows too, counted apart.
       assert.equal(c.counts.own - c.counts.lease, r.counts.ownDone - own0, `base seed ${seed}: own writes done`)
       for (const k of Object.keys(sum) as (keyof Counts)[]) sum[k] += c.counts[k]
       scanned(tr)
@@ -107,7 +107,7 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   } finally {
     r.close()
   }
-  // What the seeds must show (R7's picks), each at 1 or more.
+  // What the seeds must show, each at 1 or more.
   assert.ok(sum.done - sum.own > 0, `client writes done: ${JSON.stringify(sum)}`)
   // A world's check never passes a write by a lost tape end (spec/DEBUGGER.md 4).
   assert.equal(sum.lost, 0)

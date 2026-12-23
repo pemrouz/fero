@@ -16,13 +16,13 @@
 //! (`slot-sequence.1`) and carries the writer's stream, number and floor
 //! (`stream-numbers.5`).
 //!
-//! **The seal** (step B6) fills the head: the resource and group, the term
-//! this copy leads in, the base offset at the log end, the writer time,
-//! never back (`writer-time.3`), and the count. Then it appends the
-//! checksum over it all, one pass (`batch-checksum.1`), and swaps the
-//! sealed bytes into [`Effects::batch`]. The open batch takes the buffer
-//! the caller left there, which keeps its room: the caller hands the
-//! sealed batch on by swap, and its free list is the buffer it gives back.
+//! **The seal** fills the head: the resource and group, the term this copy
+//! leads in, the base offset at the log end, the writer time, never back
+//! (`writer-time.3`), and the count. Then it appends the checksum over it
+//! all, one pass (`batch-checksum.1`), and swaps the sealed bytes into
+//! [`Effects::batch`]. The open batch takes the buffer the caller left
+//! there, which keeps its room: the caller hands the sealed batch on by
+//! swap, and its free list is the buffer it gives back.
 //!
 //! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6). A sealed batch
 //! is at most 2^20 bytes, its head and its checksum counted. Before the
@@ -99,8 +99,7 @@ pub(crate) enum Put<'a> {
     /// (record kind 2; the deriver's design, 2.9).
     Mark(u16),
     /// A whole-row set copied whole from the ask, with the row's end, field
-    /// 12, after it (`writer-time.4`; since slice 4's A3): a set with a
-    /// ttl.
+    /// 12, after it (`writer-time.4`): a set with a ttl.
     Ending(&'a Change<'a>, u64),
     /// [`Put::Set`] with the row's end after it: a whole-row op with a
     /// ttl, or a touch, which sets the row's value at the log end.
@@ -302,10 +301,10 @@ impl Group {
     /// writer time from `clock`. On a copy that leads, whose batch before
     /// has its place, first the time is stamped as now, W (`expiry.rs`),
     /// and each row whose end is below it goes, while its expiry fits
-    /// (`writer-time.4`, `.5`; since slice 4's A3), the seal of an empty
-    /// batch included. W never goes back in a term: an empty seal stamps
-    /// no batch, so the log's last time may stay below the W it set, and a
-    /// clock that went back since stamps the next batch below that W.
+    /// (`writer-time.4`, `.5`), the seal of an empty batch included. W
+    /// never goes back in a term: an empty seal stamps no batch, so the
+    /// log's last time may stay below the W it set, and a clock that went
+    /// back since stamps the next batch below that W.
     ///
     /// # Panics
     /// On a copy that leads in no term, since the batch's head names one:

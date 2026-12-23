@@ -8,8 +8,8 @@
 //! the power-cut sweep, run once with every rule on, then only for the ids
 //! that name them (SHELL 2.5); so do the links table's rows on sockets
 //! (SHELL 2.7) and the rows on one server's threads (2.2), each table
-//! alone for an id that names a row of it. Since H6's review the kernel's
-//! `link-pings.1` bites here too, on three servers' threads.
+//! alone for an id that names a row of it. The kernel's `link-pings.1`
+//! bites here too, on three servers' threads.
 
 mod common;
 
@@ -97,7 +97,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("input-recorder.5", "a_fault_on_a_group_thread_stops_with_every_tape_written"),
     ("input-recorder.6", "every_line_call_is_on_the_front_s_tape_in_order"),
     ("main-wake.1", "one_wake_until_a_take"),
-    // HT4's review fixes, pick 7: `dir-lease.7`'s off form under `group`.
+    // `dir-lease.7`'s off form under `group`.
     ("dir-lease.7", "a_long_step_on_a_group_thread_keeps_the_lease"),
 ];
 

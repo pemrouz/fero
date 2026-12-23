@@ -1,5 +1,4 @@
-//! Node: a server's kernel state above its groups (server/DESIGN.md 2.5
-//! and S3b).
+//! Node: a server's kernel state above its groups (server/DESIGN.md 2.5).
 //!
 //! [`Node::step`] is the one way in. It puts the input on the tape whole
 //! first (`input-recorder.1`), then runs Node's code, then folds the
@@ -7,11 +6,9 @@
 //!
 //! Node's code: the links and the frames (`link.rs`); the routing of asks
 //! and the answers out (`route.rs`); the relays (`relay.rs`); the line's
-//! calls (`line.rs`); `flow`, the live link's server half, which Node owns
-//! and feeds since S3f (`live.rs`); and here, the Raft facts into groups,
-//! the seal at each step's end and the wake. An input whose code is not
-//! built yet panics after its record, naming the step that builds it, as
-//! the door does.
+//! calls (`line.rs`); `flow`, the live link's server half (`live.rs`); the
+//! groups' Raft (`consensus/`); and here, the Raft facts into groups, the
+//! seal at each step's end and the wake.
 
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::string::String;
@@ -41,7 +38,7 @@ use crate::time::Readings;
 /// How a process lays its groups on kernel threads (spec/SHELL.md 2.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threads {
-    /// Every group on this one Node, as before HT1: every byte as it was.
+    /// Every group on this one Node.
     One,
     /// This Node is one kernel thread of a process that runs a thread a
     /// group: `thread`, its number in the life, 0 the front's, which holds
@@ -86,11 +83,9 @@ pub struct NodeOpts<'a> {
     /// 1,500, its clients' span, and 10, its Raft's election timeout.
     pub session_ms: u64,
     pub election_ms: u64,
-    /// Node's own Raft copies and their dials (spec/SHELL.md 2.6). 1a's
-    /// door, the world's Raft stepping its facts in (`Outside`), went at
-    /// H4c's step 4.
+    /// Node's own Raft copies and their dials (spec/SHELL.md 2.6).
     pub consensus: Consensus,
-    /// Whether this Node holds every group or is one thread's (since HT1).
+    /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
 }
 
@@ -154,7 +149,7 @@ pub enum NodeIn<'a> {
     /// Tape 6: one piece of a reopen's restore, under `Inside`
     /// (spec/SHELL.md 2.6): every row of the journal from chain number
     /// `first` to `last`, as the journal holds them; `end` on the
-    /// restore's last piece. Boot's input at H6.
+    /// restore's last piece.
     Boot {
         /// The piece's first chain number.
         first: u64,
@@ -230,10 +225,8 @@ pub enum LogRead<'a> {
 }
 
 /// What a copy said, as Node's door takes it: the drive's word of a
-/// group (spec/SHELL.md 5.1). Until H4c's step 4 it was also 1a's input,
-/// kind 18 on the tape, which the world handed in. An entry whose bytes
-/// are not empty holds a batch; an empty one is Raft's own entry at a new
-/// term.
+/// group (spec/SHELL.md 5.1). An entry whose bytes are not empty holds a
+/// batch; an empty one is Raft's own entry at a new term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fact<'a> {
     /// Entries appended to this copy's log, up to this index and term.
@@ -586,25 +579,23 @@ pub struct Node {
     /// The items of kinds 1 and 11 waiting for a take, in the order made.
     pub(crate) local: Vec<u8>,
     /// The kind 9 items waiting for a take, the answers to own asks, in the
-    /// order made (since S5a).
+    /// order made.
     pub(crate) answered: Vec<u8>,
     /// The kind 9 items in `answered` that answer a run's handed-in
     /// write: its resource, and where it starts and ends there, in order.
     pub(crate) hand_marks: Vec<(u64, u64, u64)>,
     /// Each call judged at a group this copy leads and not yet handed up
     /// nor answered: its resource and its whole `ASK` message, by its link
-    /// and ask number (since S7a).
+    /// and ask number.
     pub(crate) ups: BTreeMap<(u32, u64), (u64, Vec<u8>)>,
     /// The calls a take handed out of their groups that wait to go up as
     /// kind 2, each its resource, its link, its ask number and its
     /// message, in the order taken: they go once their resource's kind 10
-    /// has gone, and an answer that leaves first takes one out (since
-    /// S7a).
+    /// has gone, and an answer that leaves first takes one out.
     pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
     /// Each root call taken and not yet answered: its resource, and
     /// whether its answer owes field 12, by its link and ask number. No
-    /// group holds it; its end comes as a hand-in of group "none" (since
-    /// S7b).
+    /// group holds it; its end comes as a hand-in of group "none".
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
@@ -613,19 +604,19 @@ pub struct Node {
     /// The open fresh points, by number; the next number, from 1; the
     /// points ended and not yet gathered by a take, in the order they
     /// ended, each its resource's number, its own and whether it was
-    /// reached; and how long a point may wait (since S5c).
+    /// reached; and how long a point may wait.
     pub(crate) points: BTreeMap<u64, Point>,
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
-    /// Node's own Raft: a copy a group (since H4b). It is out of Node only
-    /// while a step's end steps what the copies said ([`Node::settle`],
+    /// Node's own Raft: a copy a group. It is out of Node only while a
+    /// step's end steps what the copies said ([`Node::settle`],
     /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
     pub(crate) drive: Option<Drive>,
-    /// Each member's last clock reading (since H4b).
+    /// Each member's last clock reading.
     pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
-    /// the sessions lapsed (since S5b).
+    /// the sessions lapsed.
     pub(crate) sessions: Sessions,
     /// Under `Threads::Group`, this thread's number; none under `One`.
     pub(crate) thread: Option<u64>,
@@ -768,10 +759,10 @@ impl Node {
     /// 2.15), with the parts the link thread read it into: as
     /// [`Node::step`] on `NodeIn::Part`, but Node walks the parts lent for
     /// the step and reads no frame itself, as [`Node::step_frame`] does for
-    /// a whole frame (HT4's review fixes). The tape holds the frame and
-    /// the list, as for any kind 25; a replay reads its parts again with
-    /// the same function. Parts that hold no message leave the frame to
-    /// Node's own read. `parts` comes back as it went in.
+    /// a whole frame. The tape holds the frame and the list, as for any
+    /// kind 25; a replay reads its parts again with the same function.
+    /// Parts that hold no message leave the frame to Node's own read.
+    /// `parts` comes back as it went in.
     ///
     /// # Panics
     /// As [`Node::step`] on `NodeIn::Part`.
@@ -793,11 +784,11 @@ impl Node {
     ///
     /// # Panics
     /// On a `Frame` whose bytes are not one frame by their length field, or
-    /// whose link has bit 31 set (since H4c: that bit marks kind 1's pointer
-    /// form on the tape), a call 3 whose message is not one `SUB` or `END` by its length, or a
-    /// log's cut whose slots do not rise below 4,096, before its record:
-    /// the tape could not read it. After its record, on
-    /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
+    /// whose link has bit 31 set (that bit marks kind 1's pointer form on
+    /// the tape), a call 3 whose message is not one `SUB` or `END` by its
+    /// length, or a log's cut whose slots do not rise below 4,096, before
+    /// its record: the tape could not read it. After its record, on a
+    /// caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
     /// is up; a read, a listen or a close of a resource not open; a take
     /// too small for the next item; a call 3 that names a
     /// link other than local link 0, or whose message does not read; a
@@ -875,9 +866,9 @@ impl Node {
         if let NodeIn::Frame { link, .. } | NodeIn::Part { link, .. } = &input {
             if self.links.role(*link) == Some(wire::link::Role::Member) {
                 // `input-recorder.3`, its third site: a member frame's
-                // batches by the rows the step wrote (R12), and since HT2
-                // those of a frame taken in part, kind 25's, by the own
-                // numbers of the rows written. Off, the frame stays whole.
+                // batches by the rows the step wrote, and those of a frame
+                // taken in part, kind 25's, by the own numbers of the rows
+                // written. Off, the frame stays whole.
                 if rule!("input-recorder.3", true, off = false) {
                     match &input {
                         NodeIn::Part { list, bytes, .. } => tape.point_part(*link, list, bytes, &out.rows),
@@ -910,7 +901,7 @@ impl Node {
                 self.gone(*link);
                 // Under `Threads::Group` a root call of a link gone goes:
                 // the hub no longer routes its end here (spec/SHELL.md
-                // 2.15, HT1's review fixes).
+                // 2.15).
                 if self.thread.is_some() {
                     self.roots.retain(|&(l, _), _| l != *link);
                 }
@@ -1194,7 +1185,7 @@ impl Node {
         }
         self.answers(number, out);
         // A lapse applied in `#sessions` is fed to every other group once
-        // the apply's answers have gone (S5b's pick 8).
+        // the apply's answers have gone.
         for session in lapsed {
             self.feed(session);
         }
@@ -1228,7 +1219,7 @@ impl Node {
                     // next seal swaps this one in as a group's open batch,
                     // made once with the room of the batch just sealed, so
                     // a batch's buffer is one heap call and does not grow
-                    // from nothing (spec/SHELL.md 2.6, CP1's cuts as built).
+                    // from nothing (spec/SHELL.md 2.6).
                     let next = Vec::with_capacity(self.fx.batch.len());
                     let batch = core::mem::replace(&mut self.fx.batch, next);
                     out.proposals.push((o.resource, o.group, batch));
@@ -1453,9 +1444,8 @@ impl Node {
 
     /// Whether Node holds an item for the main thread: one gathered and
     /// not taken, a leadership event, a notice since the last take, an
-    /// answer to an own ask, a resource held and applied, or, since S7a, a
-    /// call to go up whose resource's kind 10 has gone or goes at the next
-    /// take.
+    /// answer to an own ask, a resource held and applied, or a call to go
+    /// up whose resource's kind 10 has gone or goes at the next take.
     fn holds(&self) -> bool {
         let known = |n: &u64| self.resources.get(n).is_some_and(|r| r.opened || r.ready());
         !self.list.is_empty()
@@ -1532,8 +1522,7 @@ impl Node {
     }
 
     /// Under `Threads::Group`, on a resource's home thread: how many fresh
-    /// points wait for a half (spec/SHELL.md 2.15, HT1's review fixes). A
-    /// view, for tests.
+    /// points wait for a half (spec/SHELL.md 2.15). A view, for tests.
     #[must_use]
     pub fn halves(&self) -> u64 {
         u64::try_from(self.halves.len()).unwrap_or(u64::MAX)
@@ -1549,10 +1538,10 @@ impl Node {
 
     /// Whether a held picture's walk stopped at the last step's bound and
     /// goes on at the next step: the shell then steps at once, in place of
-    /// waiting for its next input (client/DESIGN.md 2.10, "A picture across
-    /// steps", pick 7 as amended at the review fixes). A walk that waits
-    /// for room asks for no step: the bytes on its link's way bring a
-    /// `Sent`. A view of Node's state, so no tape byte moves.
+    /// waiting for its next input (client/DESIGN.md 2.10, "A picture
+    /// across steps"). A walk that waits for room asks for no step: the
+    /// bytes on its link's way bring a `Sent`. A view of Node's state, so
+    /// no tape byte moves.
     #[must_use]
     pub fn walk_owed(&self) -> bool {
         !self.holds.is_empty() && (self.walked.0 >= WALK_PLACES || self.walked.1 >= WALK_BYTES)

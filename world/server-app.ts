@@ -36,8 +36,8 @@
 //
 // Since R4c (its pick 3), in `behind`, `cut` and `cut-one`: each life of server 0, once its `fn`
 // has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
-// set to `k`, each to end `done` (or, since S5b, `lapsed`, at a lapse of the life's session); then
-// in the two cut rows has the world cut `orders`' log, and calls `derive()` again at once.
+// set to `k`, each to end `done` (or, `lapsed`, at a lapse of the life's session); then in the
+// two cut rows has the world cut `orders`' log, and calls `derive()` again at once.
 //
 // Since S5c (server/DESIGN.md 2.13), in `base`, `crash` and `cut` with the TypeScript clients: a
 // life asks a fresh point of each resource once its open resolves, and again a gap after the last
@@ -114,7 +114,7 @@ export interface At {
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
 
-/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write (S7b). */
+/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write. */
 const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== groupOfRow(row)) as string
 
 /** The row a lens's path names: its text's second step. */
@@ -269,7 +269,7 @@ export class ServerApp {
     })
   }
 
-  /** A fresh point of the life not ended, or null (S5c's pick 6). */
+  /** A fresh point of the life not ended, or null. */
   pointsWaiting(): string | null {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
@@ -459,7 +459,7 @@ export class ServerApp {
       putSteps(out, [w.row])
       putPosition(out, v.epoch, v.seq)
     }
-    // A handler's write told `done` goes to `finish` too (S7a); its row is the lens's path.
+    // A handler's write told `done` goes to `finish` too; its row is the lens's path.
     for (const w of this.#runWrites) {
       if (w.answer === null || !w.answer.done) continue
       const [name, ...row] = w.row.split('.')

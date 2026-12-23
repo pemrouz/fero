@@ -12,9 +12,8 @@
 //! block among them) and the head's checksum (`crc` over fields 2 to 6
 //! and 9, which lie side by side). Then field 7, the rows, and field 8,
 //! L2's seven tables: the streams, the fence table, the caller keys, the
-//! last writer time, the sessions ended and, since G2's review, a
-//! `#sessions` group's sessions lapsed and its leases' writer times. Then
-//! the file ends.
+//! last writer time, the sessions ended and a `#sessions` group's
+//! sessions lapsed and its leases' writer times. Then the file ends.
 //!
 //! **Blocks.** The rows, and each table's entries, come in blocks: a
 //! `varint` count, the rows, then a `crc` over the count's bytes and the
@@ -23,9 +22,9 @@
 //! row, so two copies cut the same rows into the same blocks; each block
 //! but the ending one holds a row or more.
 //!
-//! **Absent rows** (since G2's review). A row a remove took out keeps its
-//! key and the remove's version, and its bytes have length 0 in place of
-//! a value: a value is one byte or more, so no row there is read as one.
+//! **Absent rows**. A row a remove took out keeps its key and the
+//! remove's version, and its bytes have length 0 in place of a value: a
+//! value is one byte or more, so no row there is read as one.
 //!
 //! **One legal form.** The format is 1. Rows rise by slot, then by their
 //! key's encoded bytes, and no key is there twice, absent or not. Streams
@@ -112,9 +111,8 @@ pub struct Row<'a> {
     /// Its version.
     pub version: Version,
     /// Its value's bytes (section 4), or none for an absent row: a key a
-    /// remove took out, kept with the remove's version (SHAPES 9 field 7,
-    /// since G2's review). A value is never empty, so empty bytes say the
-    /// row is absent.
+    /// remove took out, kept with the remove's version (SHAPES 9 field
+    /// 7). A value is never empty, so empty bytes say the row is absent.
     pub bytes: &'a [u8],
 }
 
@@ -181,11 +179,11 @@ pub struct Snapshot<'a> {
     /// The sessions ended in the group, rising.
     pub sessions: &'a [u64],
     /// In a group of `#sessions`, the sessions its log lapsed, rising;
-    /// none in any other group (table 6, since G2's review).
+    /// none in any other group (table 6).
     pub lapsed: &'a [u64],
     /// In a group of `#sessions`, each lease row's session id and the
     /// writer time of the batch that last wrote it, by id rising; none in
-    /// any other group (table 7, since G2's review).
+    /// any other group (table 7).
     pub leases: &'a [(u64, u64)],
 }
 

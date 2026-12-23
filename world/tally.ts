@@ -49,9 +49,9 @@ const SLICE = { all: 136, bar: 116 }
 const NO_SITE: Readonly<Record<string, string>> = { 'world.5': 'J12: ctx.now() and ctx.id() are not built (7.2)' }
 
 /**
- * Each id's configurations for a seed (S8's pick 5): this page's from 4.2, `leader` and `part`
- * read on those that exist; the deriver's from its 4.1, its `base` read as `derive`; the
- * recorder's on `base`. Else the client's `configsOf`, for an id its `SITES` has.
+ * Each id's configurations for a seed: this page's from 4.2, `leader` and `part` read on those
+ * that exist; the deriver's from its 4.1, its `base` read as `derive`; the recorder's on `base`.
+ * Else the client's `configsOf`, for an id its `SITES` has.
  */
 const SEEDED: Readonly<Record<string, readonly string[]>> = {
   'route-forward.1': ['base'], 'route-forward.2': ['base', 'crash', 'methods'], 'route-forward.3': ['methods', 'crash'],
@@ -225,7 +225,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     seedAll += bySeed
     lines.push(`page ${p.page}: ${caught} of ${p.switched} caught, bar ${p.bar}: ${caught >= p.bar ? 'met' : 'NOT met'}; ${bySeed} by seeds alone${missed.length === 0 ? '' : `; not caught: ${missed.join(', ')}`}`)
   }
-  // The client page's own reading (C9a's pick 3): its sites caught by a seed, bar 39 of 62.
+  // The client page's own reading: its sites caught by a seed, bar 39 of 62.
   const sites = SITES.filter((s) => s.side === 'both' ? seeded.has(`${s.id}:rust`) && seeded.has(`${s.id}:ts`) : seeded.has(`${s.id}:${s.side}`)).length
   lines.push(`client sites: ${sites} of 62 caught by a seed, bar 39: ${sites >= 39 ? 'met' : 'NOT met'}`)
   lines.push(`kernel lead-plants: ${t4Line}`)

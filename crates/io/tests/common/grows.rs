@@ -19,22 +19,22 @@
 //! - (7) `a_thread_made_after_its_links_are_up_holds_them`: three servers
 //!   link up first, then open: each group's new thread holds the links
 //!   handed over, and both groups elect and answer writes; each group's
-//!   thread steps a Tick before anything else (HT4's review fixes).
-//! - `calls_forwarded_from_two_threads_keep_their_member_link` (HT4's
-//!   review fixes): both groups led by server 0; a client of server 1
-//!   calls each group in turn, and server 1's two threads forward the
-//!   calls, each with its own count, on the one member link. No link
-//!   closes `bad-shape` and every call is answered: the link thread keeps
-//!   a member link's call numbers a peer thread.
-//! - `an_ask_read_after_a_reopen_is_stepped_after_its_open` (HT4's
-//!   review fixes): `orders` closed; group 0's thread held, by the test's
-//!   gap, between a line read and its inbox take; the reopen's call 8
-//!   returns and a write of group 0 is sent; once the thread goes on, the
-//!   write is not told `wrong-cluster`: the thread takes its line queue,
-//!   the reopen's form 10 in it, before it steps the ask it took.
-//! - `an_open_of_a_name_open_gives_its_number` (HT4's review fixes): call
-//!   8 on `orders`, open already, answers its number, makes no thread, and
-//!   both groups answer writes after it.
+//!   thread steps a Tick before anything else.
+//! - `calls_forwarded_from_two_threads_keep_their_member_link`: both
+//!   groups led by server 0; a client of server 1 calls each group in
+//!   turn, and server 1's two threads forward the calls, each with its own
+//!   count, on the one member link. No link closes `bad-shape` and every
+//!   call is answered: the link thread keeps a member link's call numbers
+//!   a peer thread.
+//! - `an_ask_read_after_a_reopen_is_stepped_after_its_open`: `orders`
+//!   closed; group 0's thread held, by the test's gap, between a line read
+//!   and its inbox take; the reopen's call 8 returns and a write of group
+//!   0 is sent; once the thread goes on, the write is not told
+//!   `wrong-cluster`: the thread takes its line queue, the reopen's form
+//!   10 in it, before it steps the ask it took.
+//! - `an_open_of_a_name_open_gives_its_number`: call 8 on `orders`, open
+//!   already, answers its number, makes no thread, and both groups answer
+//!   writes after it.
 //! - (15) `a_joined_client_frame_is_read_whole`: answers of both groups'
 //!   threads joined into one frame on the client link, each frame read
 //!   strictly, its header's version checked (`cluster-version.1`'s `io`
@@ -54,7 +54,7 @@
 //!   main thread made is a kind 24 record on the front's tape, in order
 //!   (`input-recorder.6`'s `io` site).
 //!
-//! Three rows for plants HT4's review saw stay green (HT4's review fixes):
+//! Three rows for plants the others leave green:
 //!
 //! - `call_8_returns_once_every_link_thread_holds_the_table`: `orders`
 //!   closed; the link threads held by the test's switch (`Links::hold`)
@@ -82,7 +82,7 @@
 //!   open; server 2 stops; on servers 0 and 1, every thread's tape holds
 //!   each link down the front's does, the threads made late too.
 //!
-//! The rows of HT4's second fix round (spec/SHELL.md 2.15):
+//! More of spec/SHELL.md 2.15's rows:
 //!
 //! - `a_stop_with_a_client_leaving_ends_every_thread_as_a_stop` (item 1):
 //!   group 0's thread held through the stop by the test's gap at 3, an
@@ -777,8 +777,7 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     }
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
     // Each group's thread stepped a Tick before its first link up, so its
-    // first `PING` and the readings handed to it carry a clock (HT4's
-    // review fixes, pick 2).
+    // first `PING` and the readings handed to it carry a clock.
     for (k, dir) in dirs.iter().enumerate() {
         for (t, ev) in threads_events(dir.path())? {
             let first = ev.first().map(|e| e.0);
@@ -1208,8 +1207,8 @@ fn a_sub_number_used_again_in_one_frame_drops_the_old_sub() -> Result<(), String
 /// test's gap, `END` of 5 and sub 5 on group 1 in one frame: the new sub
 /// waits for the old thread's form 9, so no picture of it comes while that
 /// thread is held, and nothing of group 0 comes for sub 5 once it has
-/// (spec/SHELL.md 2.15). Red on HT4's router, which forgot the sub at its
-/// `END`: the new picture came at once.
+/// (spec/SHELL.md 2.15). Red on a router that forgets the sub at its
+/// `END`: the new picture comes at once.
 fn an_end_then_a_sub_of_its_number_waits_for_the_old_thread() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();
@@ -1617,13 +1616,13 @@ pub fn held_through(stats: &::io::kthread::Stats) -> Result<(), String> {
     Ok(())
 }
 
-/// Red on HT5's stop: the held thread took one more input and ended.
+/// Red on a stop where the held thread takes one more input and ends.
 fn a_clean_stop_steps_every_part_handed_out() -> Result<(), String> {
     a_stop_with_parts_queued(1024, 10)
 }
 
-/// Red on HT5's stop, and with the kernel thread's last pass alone: what
-/// waits on the link thread is on no kernel thread's queue.
+/// Red on a stop with the kernel thread's last pass alone: what waits on
+/// the link thread is on no kernel thread's queue.
 fn a_clean_stop_hands_out_what_a_link_holds() -> Result<(), String> {
     a_stop_with_parts_queued(2, 40)
 }
@@ -1631,8 +1630,8 @@ fn a_clean_stop_hands_out_what_a_link_holds() -> Result<(), String> {
 /// Sub 5 on group 0; its thread held through the stop; then a frame of a
 /// write of group 1, sub 5 on group 1 and a second write of group 1: the
 /// frame waits at the `SUB` for the held thread's form 9. Every message of
-/// it is on group 1's thread's tape. Red on HT5's stop: that thread had
-/// ended when the form 9 came back.
+/// it is on group 1's thread's tape. Red on a stop where that thread has
+/// ended when the form 9 comes back.
 fn a_clean_stop_hands_out_a_frame_that_waits_at_a_sub() -> Result<(), String> {
     let dir = Scratch::new();
     let halts: Halts = Arc::default();

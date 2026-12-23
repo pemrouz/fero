@@ -1,6 +1,6 @@
-// R-issue and R-bare (server/derive/DESIGN.md 5.4; R1's picks in its 6.1): the deriver's issuer
-// on the client's step object, against the client's scripted server. Each test names the rule it
-// holds; tools/bite.mjs switches each off in turn and needs some test here red.
+// R-issue and R-bare (server/derive/DESIGN.md 5.4): the deriver's issuer on the client's step
+// object, against the client's scripted server. Each test names the rule it holds;
+// tools/bite.mjs switches each off in turn and needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { type Got, MEMBERS, Script, opened, settle, settled } from '../../../client/test/script.ts'

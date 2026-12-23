@@ -16,11 +16,6 @@
 //! An object's keys stay in the order JavaScript gave them, and a new key
 //! goes after the others (SHAPES 4, question 2).
 //!
-//! Tags 9 and 10 came here in step A3, though the kernel's design had them
-//! wait for step B11 with the float: the edits' laws (`edit.rs`) spread
-//! bytes into keys and stop below an array, and their tests need values
-//! that hold both. The float came at step B11.
-//!
 //! **The float holds no float.** The crate has no float type: a float is
 //! its 8 bytes, read as a `u64` of bits, and its checks read the bits as
 //! bits. Its one legal form (SHAPES 4) makes two values held by value the
@@ -204,7 +199,7 @@ pub fn put_value(out: &mut Vec<u8>, v: &Value) {
 /// Two values read strictly that this holds for are the same by
 /// `Object.is` exactly when their bytes are the same: a NaN has one legal
 /// form, so two NaNs have the same bytes, and -0 is a float where 0 is an
-/// int (SHAPES 4; the kernel's design 7.2, closed at step B11).
+/// int (SHAPES 4).
 #[inline]
 #[must_use]
 pub fn by_value(v: &[u8]) -> bool {
@@ -828,8 +823,7 @@ pub fn equals(a: &[u8], b: &[u8]) -> bool {
 /// between calls keeps its block, so a compare once warm makes no heap
 /// call).
 ///
-/// **How** (spec/SURFACE.md 5.11, item 5 of the speed work's frame, and
-/// "Fixed at `equals`' review"). It walks two objects in step, the faster
+/// **How** (spec/SURFACE.md 5.11). It walks two objects in step, the faster
 /// form SHAPES 4 names, so values whose keys keep their order pay nothing
 /// more. At the first key out of step in an object, `b`'s fields left,
 /// with every value below them, are read once into the room: a block for
@@ -1219,13 +1213,12 @@ impl<'b> Compare<'b, '_> {
     }
 }
 
-// E3, the count of the bytes `equals` reads (spec/SURFACE.md 5.11, the
-// speed work's frame, item 6, made exact at its review). It is the crate's
-// one unit test, since only this build keeps the count of bytes every
-// reader steps over (`num.rs`, `STEPPED`): a count the compare does not
-// make of itself, so a compare that steps past `b`'s values with a walk, a
-// skip or a reader of its own counts them all the same. One test, so no
-// other test's reads land in the count while it runs.
+// E3, the count of the bytes `equals` reads (spec/SURFACE.md 5.11). It is
+// the crate's one unit test, since only this build keeps the count of bytes
+// every reader steps over (`num.rs`, `STEPPED`): a count the compare does
+// not make of itself, so a compare that steps past `b`'s values with a
+// walk, a skip or a reader of its own counts them all the same. One test,
+// so no other test's reads land in the count while it runs.
 #[cfg(test)]
 mod tests {
     use core::sync::atomic::Ordering;

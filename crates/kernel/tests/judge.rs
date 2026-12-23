@@ -1,5 +1,4 @@
-//! The judge (DESIGN 2.5; the leader-path page's E4), as step B5 builds
-//! it, through the door:
+//! The judge (DESIGN 2.5; the leader-path page's E4) through the door:
 //!
 //! - the stream: a write at the mark and below it is a repeat, answered
 //!   from its kept answer once that has committed, or `skipped` once the
@@ -18,7 +17,7 @@
 //!   but a whole row's `absent` and `present`, an insert, an order step, a
 //!   name every JavaScript value inherits, and a write that would nest
 //!   past 60;
-//! - floats, arrays and bytes taken at any depth (step B11);
+//! - floats, arrays and bytes taken at any depth;
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
 //! - with the `tally` feature, the judgements and two counted pins: CP2,
@@ -29,10 +28,10 @@
 //! Each test's group leads in term 1, given by a gain with nothing to fold.
 //! An answer that rests on a record not yet committed waits in the group
 //! (`Group::waiting`). A test that applies seals the judge's records with
-//! the kernel's own seal, appends, commits and applies them (step B6);
-//! `apply_part` alone seals part of the open batch by hand, as another
-//! copy's batch, to apply it from its bytes. The seal, the commit and the
-//! apply from tail rows have their own tests (`tests/tail.rs`).
+//! the kernel's own seal, appends, commits and applies them; `apply_part`
+//! alone seals part of the open batch by hand, as another copy's batch, to
+//! apply it from its bytes. The seal, the commit and the apply from tail
+//! rows have their own tests (`tests/tail.rs`).
 
 extern crate alloc;
 
@@ -431,7 +430,7 @@ fn a_write_at_the_mark_is_a_repeat_that_waits_on_its_kept_answer() {
 /// the commit reaches its record's entry; a repeat after that gets its kept
 /// answer at once. The kept answer names its batch on the log end until
 /// the batch is appended, and its entry from then on, as the applied layer
-/// does (DESIGN 2.6; step B6).
+/// does (DESIGN 2.6).
 #[test]
 fn a_repeat_waits_until_its_kept_answer_commits() {
     let mut j = J::new();
@@ -1055,15 +1054,15 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             set("x", path, nested(DEPTH_MAX), 2),
         ];
         // The guard still left out, `lock`: `absent`, `present` and
-        // `equals` are judged on a field too since A2, and `expired` since
-        // A3's first part, so `bad-key` wins over them.
+        // `equals` are judged on a field too, and `expired` since A3's
+        // first part, so `bad-key` wins over them.
         asks.push(set("x", path, Value::Int(2), 2).odd(Odd::Guard(5)));
         left_out(&asks);
     }
 }
 
-/// Since step B11 the judge takes floats, arrays and bytes at any depth,
-/// and the apply stores them as written.
+/// The judge takes floats, arrays and bytes at any depth, and the apply
+/// stores them as written.
 #[test]
 fn floats_arrays_and_bytes_are_taken_at_any_depth() {
     let arr = Value::Array(vec![Value::Int(1), Value::Float(wire::value::NAN)]);
@@ -1196,7 +1195,7 @@ fn a_write_below_bytes_is_refused_bad_shape_and_logged_on_a_resend() {
 /// DESIGN 2.5, steps 6 and 7): a field write below bytes by a name with a
 /// stale guard is refused `bad-shape`, with no current version, not
 /// `conflict`. Moving `shape-rule.3`'s check after the guard passed every
-/// other test (B11c's review, plant P9).
+/// other test (plant P9).
 #[test]
 fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
     let mut j = J::new();
@@ -1898,16 +1897,16 @@ fn drawn(pick: u64) -> Value {
 }
 
 /// The below-bytes refusal is exact, over seeded runs (DESIGN 2.3's `ba`
-/// and `bp`, 2.5; added at B11's review): the judge never takes a write
-/// that the log end would refuse. Each run writes to three rows, with paths
-/// of up to three names among `a`, `b`, `c`, `0`, `1` and `length`, values
-/// with floats, arrays and bytes, and seals, commits and applies at random
-/// points, so a key's records are judged while others that may hold bytes
-/// wait unapplied. Beside it, the test keeps the log end the plain way:
-/// each taken write folded into its row with `wire`'s edits. A write the
-/// judge takes must be one those edits take there (since V5-59 with no
-/// exception: the judge refuses a remove of an array's item or `length`,
-/// which the fold refused on both sides alike), and once every batch has applied, the rows the
+/// and `bp`, 2.5): the judge never takes a write that the log end would
+/// refuse. Each run writes to three rows, with paths of up to three names
+/// among `a`, `b`, `c`, `0`, `1` and `length`, values with floats, arrays
+/// and bytes, and seals, commits and applies at random points, so a key's
+/// records are judged while others that may hold bytes wait unapplied.
+/// Beside it, the test keeps the log end the plain way: each taken write
+/// folded into its row with `wire`'s edits. A write the judge takes must
+/// be one those edits take there (since V5-59 with no exception: the judge
+/// refuses a remove of an array's item or `length`, which the fold refused
+/// on both sides alike), and once every batch has applied, the rows the
 /// kernel holds are the rows of the fold. Since the owner's answer V5-48
 /// it holds the judge the other way too: a write refused must be one the
 /// log end refuses, a field write below bytes by a name there, refused

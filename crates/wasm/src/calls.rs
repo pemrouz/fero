@@ -1,5 +1,6 @@
-//! R9's export (spec/RECORDER.md 2.8): the line view of one replayed life, for the
-//! replay of each method call it ran. Beside `replay.rs`'s, on `full.rs`'s buffers.
+//! The line view's export (spec/RECORDER.md 2.8): the line view of one replayed
+//! life, for the replay of each method call it ran. Beside `replay.rs`'s, on
+//! `full.rs`'s buffers.
 //!
 //! - `full_replay_lines(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, life, len) -> len` replays the input buffer's first `len`

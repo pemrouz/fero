@@ -1,8 +1,8 @@
 //! Growth's, healing's and the hand-back's timed reading (spec/HEAL.md 2.5
-//! and 2.6; steps G5's later part, G8 and G9: the step runs at each tick of
-//! every group a process leads and at each machine fact, so at rest it must
-//! cost a few nanoseconds and touch no heap). A reading, never a bar: every
-//! number it prints is provisional until the quiet machine reads it.
+//! and 2.6: the step runs at each tick of every group a process leads and
+//! at each machine fact, so at rest it must cost a few nanoseconds and
+//! touch no heap). A reading, never a bar: every number it prints is
+//! provisional until the quiet machine reads it.
 //!
 //! Tables of 3, 100 and 1,000 machines: this server, two voters and the
 //! rest spares, every one up on its own link, listed with a load of its

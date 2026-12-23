@@ -1,5 +1,5 @@
-// A run (server/DESIGN.md 2.9, S7a): one call's handler on this life's main thread, from its kind 2
-// item to its last hand-in.
+// A run (server/DESIGN.md 2.9): one call's handler on this life's main thread, from its kind 2 item
+// to its last hand-in.
 //
 // The handler is called in the turn as `handler(arg, ctx)`: `ctx.at` is a lens on the call's
 // path, `ctx.data` the resource's root (`methods.2`). The run is the two lenses' host: `set`,
@@ -17,8 +17,8 @@
 // kind 9 item. A loss of the run's group ends the run: its writes waiting end `unknown` as never
 // sent. A close of its resource also ends those handed in `unknown`, since no answer comes for them.
 //
-// Since S7b (2.9) a run also makes own asks: a write to a row of the other group, every write of a
-// root call's run, which has no group, and a method call through `ctx.at` or `ctx.data`. Each goes
+// A run also makes own asks (2.9): a write to a row of the other group, every write of a root
+// call's run, which has no group, and a method call through `ctx.at` or `ctx.data`. Each goes
 // through the life's client on a stream of the run's own (`stream-numbers.15`), made at its first
 // own ask, and its handle is the client's. A run whose handler has settled hands its end down only
 // once each of its own asks has ended (`writer-judging.10`'s half here). A root call's end names
@@ -69,7 +69,7 @@ export interface Ctx {
 /** A method's handler, as app code gives it in `methods`. */
 export type Handler = (arg: unknown, ctx: Ctx) => unknown
 
-/** Where a run's own asks go (S7b): the life's client, the run's resource there, and a new stream. */
+/** Where a run's own asks go: the life's client, the run's resource there, and a new stream. */
 export interface Own {
   readonly client: Client
   readonly resource: Resource
@@ -83,7 +83,7 @@ export interface Place {
   readonly ask: number
   readonly name: string
   readonly id: Uint8Array
-  /** The call's group; null for a root call, which has none (S7b). */
+  /** The call's group; null for a root call, which has none. */
   readonly group: number | null
   /** The term its group's copy leads in; 0 for a root call. */
   readonly term: number
@@ -160,7 +160,7 @@ export class Run {
   /** Whether its last entry has gone, or a loss or a close ended it: nothing more goes down. */
   #over = false
   readonly #tally: Tally = { encodes: 0, frames: 0 }
-  /** Its own stream, made at its first own ask (S7b). */
+  /** Its own stream, made at its first own ask. */
   #stream: Stream | null = null
   /** Its own asks' handles not yet seen ended. */
   #asks: { readonly settled: boolean }[] = []
@@ -240,8 +240,8 @@ export class Run {
   }
 
   /**
-   * A method call from the handler, on a path or the root: an own ask (S7b). Its options are
-   * checked as a client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
+   * A method call from the handler, on a path or the root: an own ask. Its options are checked as a
+   * client's: none is built yet, so any is refused `bad-arg` (client/src/call.ts).
    */
   #call(steps: readonly unknown[], method: string, arg: unknown, opts: unknown): Handle<unknown> {
     const name = this.place.name
@@ -256,7 +256,7 @@ export class Run {
     return h
   }
 
-  /** A write to a row outside the run's group: an own ask, checked and encoded once by the client (S7b). */
+  /** A write to a row outside the run's group: an own ask, checked and encoded once by the client. */
   #ownWrite(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const way = this.#ownWay()
     if (way instanceof Error) return way
@@ -275,7 +275,7 @@ export class Run {
    * and is refused `bad-arg` until A9's step orders a handler's writes. A room of the other group,
    * or any room in a root call's run, goes: the run's writes to its rows are own asks in the same
    * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
-   * item 4, as fixed at the step's review).
+   * item 4).
    */
   #room(steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown): Handle<Ack> {
     const name = this.place.name
@@ -326,7 +326,7 @@ export class Run {
     const tied = ttlOnMerge(name, made, ttl, key.text)
     if (tied !== null) return tied
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
-    // write is an own ask in the run's stream (`stream-numbers.12`, S7b). A root call's run has no
+    // write is an own ask in the run's stream (`stream-numbers.12`). A root call's run has no
     // group, so every write of it is an own ask.
     const group = this.place.group
     if (group === null || this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== group) return this.#ownWrite(steps, type, value, opts)
@@ -387,8 +387,8 @@ export class Run {
     if (this.#over) return []
     const end = this.#end
     this.#asks = this.#asks.filter((h) => !h.settled)
-    // The end waits for each own ask to end (`writer-judging.10`'s half here, S7b); the writes
-    // waiting go down meanwhile. Off, it goes at once (J3).
+    // The end waits for each own ask to end (`writer-judging.10`'s half here); the writes waiting
+    // go down meanwhile. Off, it goes at once (J3).
     const waits = end !== null && rule('writer-judging.10', () => this.#asks.length > 0, false)
     // Each batch waiting goes in a hand-in of its own, after the writes made before it (pick 11):
     // `#wholes()` gives those hand-ins, and leaves waiting the writes after the last batch.

@@ -200,7 +200,7 @@ export const startLine = (settings: Settings, wake: () => void): void => {
     try {
       ab = a.room()
     } catch (e) {
-      // The start is undone, so no server runs with no line (H8's review, nit 3).
+      // The start is undone, so no server runs with no line (nit 3).
       a.stop()
       throw e
     }

@@ -11,8 +11,8 @@
 //! The counted block (5.5) is read in both lives: it must be 0. Each life's
 //! clean stop leaves its tape whole, its last event a digest of every
 //! input, and `node-<E>`, what its Node was made with (2.9). The rows on
-//! one server's threads (`tests/common/srows.rs`, `dir-lease.7`'s bite and
-//! H7's) run here with every rule on.
+//! one server's threads (`tests/common/srows.rs`) run here with every rule
+//! on.
 
 mod common;
 
@@ -625,10 +625,10 @@ fn only_the_kernel_threads_panic_unwinds() {
 }
 
 /// A call that waits for its answer when the kernel thread ends is told so:
-/// `Server::answer` panics, as it says, and never parks for ever (found at
-/// H7: the kernel thread unparks a caller before it ends, and a caller that
-/// parked again after that slept on). The end is a fault: a fresh point of
-/// a resource never opened, which Node faults on, answering nothing.
+/// `Server::answer` panics, as it says, and never parks for ever (the
+/// kernel thread unparks a caller before it ends, and a caller that parked
+/// again after that would sleep on). The end is a fault: a fresh point of a
+/// resource never opened, which Node faults on, answering nothing.
 #[test]
 fn a_call_waiting_when_the_kernel_thread_ends_is_told() {
     let (tx, rx) = std::sync::mpsc::channel();
@@ -1553,13 +1553,12 @@ fn an_outside_call_in_stream_0_is_answered_forbidden_over_a_socket() {
 }
 
 /// A picture's walk that stops at a step's bound goes on at once, not at
-/// the next input (client/DESIGN.md 2.10, "A picture across steps", pick 7
-/// as amended at the review fixes; SHELL 2.2's loop). The loop's tick is
-/// made 1 s, so on a quiet server of one the next input is a second away:
-/// a picture of about 1 MB, 16 times the bound of 64 KiB a step and in one
-/// part, came only after some 16 ticks on the code before. Now the loop
-/// steps a `Tick` at once after a step whose walk stopped at the bound, and
-/// both pictures are whole within 4 s.
+/// the next input (client/DESIGN.md 2.10, "A picture across steps"; SHELL
+/// 2.2's loop). The loop's tick is made 1 s, so on a quiet server of one
+/// the next input is a second away: a picture of about 1 MB, 16 times the
+/// bound of 64 KiB a step and in one part, came only after some 16 ticks on
+/// the code before. Now the loop steps a `Tick` at once after a step whose
+/// walk stopped at the bound, and both pictures are whole within 4 s.
 #[test]
 fn a_walk_stopped_at_the_bound_goes_on_at_once() {
     use ::io::load::watch;

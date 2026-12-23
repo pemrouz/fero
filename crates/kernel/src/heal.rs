@@ -1,8 +1,7 @@
 //! Growth, healing and the hand-back, the kernel's half (spec/HEAL.md
-//! 2.4, 2.5 and 2.6, "As built in the kernel"; steps G5's later part, G8
-//! and G9): the step a group's leader takes to keep its group on three
-//! live machines and to hand its leadership on, and the preferred member's
-//! ask for it.
+//! 2.4, 2.5 and 2.6, "As built in the kernel"): the step a group's leader
+//! takes to keep its group on three live machines and to hand its
+//! leadership on, and the preferred member's ask for it.
 //!
 //! - [`Heal`]: one for each group this copy leads, made when it gains the
 //!   leadership ([`Heal::lead`]) and dropped when it loses it. Its step
@@ -1634,7 +1633,7 @@ pub struct PullFacts {
     /// Whether this server says it is draining or retiring.
     pub leaving: bool,
     /// Whether this server's main thread is stalled, as the front's
-    /// verdict has reached this thread (G12).
+    /// verdict has reached this thread (`watch.rs`).
     pub stalled: bool,
 }
 

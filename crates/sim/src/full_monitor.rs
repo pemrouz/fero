@@ -10,9 +10,9 @@
 //!   member link never goes out on one (one member hop), unless the step
 //!   read the same key from a client link or a hand-in (two lives of one
 //!   deriver's name, on two servers, write the same streams and may make
-//!   the same key: the server page's R4b `two`), and a copy goes
-//!   out on a member link at most once in a life (forwarded once); a Node
-//!   never holds two member links up to one peer.
+//!   the same key: the configuration `two`), and a copy goes out on a
+//!   member link at most once in a life (forwarded once); a Node never
+//!   holds two member links up to one peer.
 //! - `world`: a `LinkUp` whose `HELLO` names another project closes its
 //!   link in that step; the world's own inputs tell Node the truth: each
 //!   `Sent` gives the bytes Node handed out on its link since the last, as
@@ -28,15 +28,14 @@
 //! - `node-asks`: each write or hint Node reads on a client link gets one
 //!   `ANSWER` on that link, unless the link goes first; a forwarded one gets
 //!   it by the first `Tick` at or past its deadline; no `ANSWER` on a client
-//!   link answers an ask that is not open. Since S5a (server/DESIGN.md
-//!   2.10) each own ask, a write or a hint Node reads by call 1, is open
-//!   until its life's main thread takes one kind 9 item for it, and no kind
-//!   9 item answers an own ask that is not open. An own ask's answer waits
-//!   for a take, so a forwarded one is held to it by the seed's end,
-//!   through [`Monitor::open_asks`], not at its deadline's tick. Since S7b
-//!   (server/DESIGN.md 2.9) a client's root call, and an own call, is open
-//!   as a write is, until its end's answer leaves on its link or comes up
-//!   as its kind 9.
+//!   link answers an ask that is not open. Each own ask (server/DESIGN.md
+//!   2.10), a write or a hint Node reads by call 1, is open until its
+//!   life's main thread takes one kind 9 item for it, and no kind 9 item
+//!   answers an own ask that is not open. An own ask's answer waits for a
+//!   take, so a forwarded one is held to it by the seed's end, through
+//!   [`Monitor::open_asks`], not at its deadline's tick. A client's root
+//!   call (server/DESIGN.md 2.9), and an own call, is open as a write is,
+//!   until its end's answer leaves on its link or comes up as its kind 9.
 //! - `raft`: the model's [`RaftMonitor`], on each index a copy applied and
 //!   each copy that leads, read after each step from Node's view of its
 //!   copies and the server's log as written ([`Monitor::inside`]).
@@ -154,10 +153,10 @@ struct Life {
     last_owed: Option<u32>,
     /// The writes a run handed in by call 1, each its call's link and ask
     /// number and its number in the run, until the main thread takes its
-    /// kind 9 item (since S7a).
+    /// kind 9 item.
     hands: BTreeSet<(u32, u64, u64)>,
     /// The lapses this life applied, for `after-lapse`'s Node half
-    /// (`full_lapse.rs`, since S5b2's review).
+    /// (`full_lapse.rs`).
     lapses: Lapses,
     /// Under `Inside`, the last index each copy was seen to apply
     /// (`raft`).
@@ -254,8 +253,7 @@ pub struct Counts {
     /// Own asks read by call 1, and kind 9 items taken for them.
     pub own_asks: u64,
     pub own_answers: u64,
-    /// Writes a run handed in by call 1, and kind 9 items taken for them
-    /// (since S7a).
+    /// Writes a run handed in by call 1, and kind 9 items taken for them.
     pub hand_writes: u64,
     pub hand_answers: u64,
     pub forwards: u64,
@@ -589,9 +587,9 @@ impl Monitor {
     }
 
     /// One kind 9 item a server's main thread took: the answer to own ask
-    /// `ask` on local link `link`, its number 0, or, since S7a, to the
-    /// write numbered `number` that a run of the call `ask` on `link`
-    /// handed in (`node-asks`). `code` is its outcome's.
+    /// `ask` on local link `link`, its number 0, or, to the write numbered
+    /// `number` that a run of the call `ask` on `link` handed in
+    /// (`node-asks`). `code` is its outcome's.
     pub fn took_answer(&mut self, server: u32, (link, ask, number): (u32, u64, u64), code: u8) {
         self.refusal(code);
         let life = self.lives.entry(server).or_default();
@@ -615,8 +613,7 @@ impl Monitor {
     #[must_use]
     pub fn open_asks(&self, server: u32) -> Vec<(u32, u64)> {
         let Some(l) = self.lives.get(&server) else { return Vec::new() };
-        // A handed-in write not yet answered keeps its call's ask open
-        // (since S7a).
+        // A handed-in write not yet answered keeps its call's ask open.
         l.open.keys().copied().chain(l.hands.iter().map(|h| (h.0, h.1))).collect()
     }
 
@@ -720,9 +717,8 @@ impl Monitor {
                                 life.hops.insert(key_of(&a));
                             }
                             Role::Member => {}
-                            // A path call is open as a write is (since
-                            // S7a), and a root call too, until its end's
-                            // answer leaves (since S7b).
+                            // A path call is open as a write is, and a root
+                            // call too, until its end's answer leaves.
                             Role::Client if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) => {
                                 read_now.insert((l, a.ask));
                                 if a.kind == AskKind::Write {
@@ -763,8 +759,8 @@ impl Monitor {
                     let len = r.u32().expect("a hand-in Node took reads");
                     let body = r.take(u64::from(len)).expect("a hand-in Node took reads");
                     if verb == HAND_IN {
-                        // A run's hand-in (since S7a): each write is open
-                        // until its kind 9 item.
+                        // A run's hand-in: each write is open until its
+                        // kind 9 item.
                         let h = wire::hand::read(body, &mut self.keys).expect("a run's hand-in Node took reads");
                         let head = h.head();
                         for w in h.writes() {
@@ -784,7 +780,7 @@ impl Monitor {
                         fresh.insert(key_of(&a));
                     }
                     // An own call, a handler's nested call, is open until
-                    // its kind 9 as an own write is (since S7b).
+                    // its kind 9 as an own write is.
                     if matches!(a.kind, AskKind::Write | AskKind::Hint | AskKind::Call) {
                         let o = Open { time_left: a.time_left, forwarded: None, thread, key: key_of(&a) };
                         assert!(
@@ -1039,8 +1035,7 @@ mod tests {
     }
 
     /// `world`: a turn phase 8 gave is paid only by a take; one with no
-    /// take by the server's next tick fails the seed (at S4a's recheck
-    /// fixes).
+    /// take by the server's next tick fails the seed.
     #[test]
     #[should_panic(expected = "monitor: world: server 0: phase 8 gave a turn at tick 3, and no take came by tick 4")]
     fn world_fails_a_turn_given_with_no_take_by_the_next_tick() {
@@ -1232,8 +1227,8 @@ mod tests {
         f
     }
 
-    /// `node-asks` on own asks (since S5a): one is open from its hand-in
-    /// until its kind 9 item is taken, and counts in `open_asks`.
+    /// `node-asks` on own asks: one is open from its hand-in until its kind
+    /// 9 item is taken, and counts in `open_asks`.
     #[test]
     fn node_asks_holds_an_own_ask_open_until_its_kind_9_is_taken() {
         let mut m = Monitor::default();
@@ -1258,9 +1253,9 @@ mod tests {
         m.took_answer(0, (0, 3, 0), DONE);
     }
 
-    /// A run's hand-in's entry in call 1 (since S7a): local link 0, verb 0,
-    /// flags 0, then the hand-in, of the call `ask` on client link 9, with
-    /// one write numbered each of `numbers`.
+    /// A run's hand-in's entry in call 1: local link 0, verb 0, flags 0,
+    /// then the hand-in, of the call `ask` on client link 9, with one write
+    /// numbered each of `numbers`.
     fn hand(ask: u64, numbers: &[u64]) -> Vec<u8> {
         let mut b = Vec::new();
         let head = wire::hand::Head { resource: [7; 16], group: 0, link: 9, ask };
@@ -1277,10 +1272,9 @@ mod tests {
         [&0u32.to_le_bytes()[..], &[HAND_IN, 0], &len, &b].concat()
     }
 
-    /// `node-asks` on a run's writes (since S7a): each is open from its
-    /// hand-in until its kind 9 item, numbered, is taken, and keeps its
-    /// call's ask in `open_asks`; an own ask beside it in one call 1 is
-    /// read as before.
+    /// `node-asks` on a run's writes: each is open from its hand-in until
+    /// its kind 9 item, numbered, is taken, and keeps its call's ask in
+    /// `open_asks`; an own ask beside it in one call 1 is read as before.
     #[test]
     fn node_asks_holds_a_run_s_write_open_until_its_numbered_kind_9() {
         let mut m = Monitor::default();
@@ -1307,8 +1301,8 @@ mod tests {
         m.took_answer(0, (9, 5, 1), DONE);
     }
 
-    /// An own root call's entry in a hand-in (since S7b): local link 0,
-    /// then a call's whole `ASK` message, ask `ask`, with no row step.
+    /// An own root call's entry in a hand-in: local link 0, then a call's
+    /// whole `ASK` message, ask `ask`, with no row step.
     fn own_call(ask: u64) -> Vec<u8> {
         let mut f = 0u32.to_le_bytes().to_vec();
         let head = wire::ask::AskHead {
@@ -1335,9 +1329,9 @@ mod tests {
         f
     }
 
-    /// `node-asks` on an own call (since S7b): open from its hand-in until
-    /// its kind 9 item, number 0, is taken; and a root call's end, a
-    /// hand-in of group "none", holds no write open.
+    /// `node-asks` on an own call: open from its hand-in until its kind 9
+    /// item, number 0, is taken; and a root call's end, a hand-in of group
+    /// "none", holds no write open.
     #[test]
     fn node_asks_holds_an_own_call_open_until_its_kind_9() {
         let mut m = Monitor::default();
@@ -1368,7 +1362,8 @@ mod tests {
 
     /// `frames`: the same key read in the step from a hand-in may go out on a
     /// member link, though it came on one before: two lives of one deriver's
-    /// name write the same streams and may make the same key (R4b's `two`).
+    /// name write the same streams and may make the same key (the
+    /// configuration `two`).
     #[test]
     fn frames_lets_a_hand_in_forward_a_key_that_came_on_a_member_link() {
         let w = FullWorld::new(FullConfig::SOLO);

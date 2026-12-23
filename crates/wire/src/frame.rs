@@ -13,16 +13,14 @@
 //! (`u32`) and its body. A flag bit its verb does not name must be zero
 //! (`links.3`), so the walk refuses one ([`Refused::BadFlags`]).
 //!
-//! **The verbs read here** are the link messages of slice 1a: `HELLO` and
-//! `PING` (7.3, [`crate::link`]), `ASK` and `ANSWER` (7.5, [`crate::ask`]),
-//! and `SUB`, `SNAP`, `DELTA` and `END` (7.6, [`crate::flow`]); and, since
-//! slice 1b's step H4a, the five Raft verbs slice 1 sends between members
-//! (7.4, [`crate::raft`]): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and
-//! `TIMEOUT-NOW`. A verb SHAPES 11.1 lists that is not built here (`DOOR`
-//! and `DIAG`, slice 7; `SNAPSHOT`, `QUIET`, `REPAIR` and `REPAIRED`, slice
-//! 2; `CREDIT`, slice 4) is refused by name ([`Refused::VerbNotYet`]), and a
-//! verb it does not list ends the link ([`Refused::BadVerb`]). Which link
-//! may carry a Raft verb is the caller's: a client's may not (7.2).
+//! **The verbs read here** are `HELLO` and `PING` (7.3, [`crate::link`]),
+//! `ASK` and `ANSWER` (7.5, [`crate::ask`]), `SUB`, `SNAP`, `DELTA` and
+//! `END` (7.6, [`crate::flow`]), and five Raft verbs between members (7.4,
+//! [`crate::raft`]): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and
+//! `TIMEOUT-NOW`. A verb SHAPES 11.1 lists that this walk does not take yet
+//! is refused by name ([`Refused::VerbNotYet`]), and a verb it does not
+//! list ends the link ([`Refused::BadVerb`]). Which link may carry a Raft
+//! verb is the caller's: a client's may not (7.2).
 //!
 //! **What the checksum covers.** Every byte after field 5 but the batches
 //! an `APPEND` carries, which have their own checksum. A reader finds them
@@ -385,8 +383,7 @@ pub fn read(bytes: &[u8], cap: u32) -> Result<Frame<'_>, Refused> {
 /// each `APPEND` carries, found by a loose walk ([`crate::raft`]). Where the
 /// messages cannot be walked (the bytes end before a message's head or
 /// body does), the rest is covered whole. The bytes between two batches
-/// go in one run, so a frame with no `APPEND` is covered by one call, as
-/// before slice 1b.
+/// go in one run, so a frame with no `APPEND` is covered by one call.
 #[must_use]
 pub fn body_crc(mut crc: u32, body: &[u8]) -> u32 {
     let mut r = Reader::new(body);

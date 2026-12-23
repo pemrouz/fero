@@ -42,8 +42,7 @@ kernel = { path = "../kernel" }
 # version pinned here (`node tools/crates-gate.mjs`).
 [target.'cfg(target_os = "linux")'.dependencies]
 # `fallocate`, for the journal's segments made at full size (spec/SHELL.md
-# 2.3), through a safe call over libc (V5-58; `nix` over `rustix`, picked
-# at H1, spec/SHELL.md 1.1).
+# 2.3), through a safe call over libc (V5-58; spec/SHELL.md 1.1).
 nix = { version = "=0.32.0", default-features = false, features = ["fs"] }
 # The link threads' readiness loops, Linux's epoll, and their sockets
 # (spec/SHELL.md 2.7; V5-58). Only `os-poll` and `net`: on Linux it brings

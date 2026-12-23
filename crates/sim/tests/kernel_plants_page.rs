@@ -15,13 +15,13 @@
 //! - its configurations and scripts, and whether it counts only if reached;
 //! - each of its page plants' own rows (`PLANTS`), whose union it is.
 //!
-//! Since step D4 a second table, `KERNEL_PLANTS_CALLS`, holds the 34 rows
-//! of the record with calls. The design's 4.2 ("At D4") and the page's
-//! frame ("The frame of the kernel's record with calls", (b)) fix the
-//! seven rows that change or are new, before any run of them; the other 26
-//! are stage B's. This test holds that table to both pages the same way,
-//! and holds each of its rows to the union of its stage-B row and the rows
-//! of the page's plants it carries.
+//! A second table, `KERNEL_PLANTS_CALLS`, holds the 34 rows of the record
+//! with calls. The design's 4.2 ("At D4") and the page's frame ("The frame
+//! of the kernel's record with calls", (b)) fix the seven rows that change
+//! or are new, before any run of them; the other 26 are stage B's. This
+//! test holds that table to both pages the same way, and holds each of its
+//! rows to the union of its stage-B row and the rows of the page's plants
+//! it carries.
 
 use std::fs;
 use std::path::Path;

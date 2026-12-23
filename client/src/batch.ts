@@ -9,9 +9,8 @@
 // since a batch takes no mark (`srchi-marks.15`); `once`, `timeout` and a row item's `while`,
 // `bad-arg`, not built yet, as a write's options are; a field item's `ttl` or `while`,
 // `field-ttl` (`field-records.2`); an op as an item's whole value, as on a `set`. A row item's
-// `ttl` (since A3's ttl step; spec/SURFACE.md 5.13 pick 12) is read as a set's, and a remove
-// item's is `bad-arg`. A list of no item answers `[]` and sends nothing; a list of one goes as
-// that one write.
+// `ttl` (spec/SURFACE.md 5.13 pick 12) is read as a set's, and a remove item's is `bad-arg`. A
+// list of no item answers `[]` and sends nothing; a list of one goes as that one write.
 //
 // Two items or more are encoded once together (`encodeAskItems`) and go as one ask of that count,
 // with one number in the stream (pick 1). The done answer carries, in field 10, a list with one
@@ -101,7 +100,7 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
     if (k === 'ttl') continue
     return refused('bad-arg', resource, { key: key.text, detail: `a batch item's ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
-  // A row item's ttl (since A3's ttl step; spec/SURFACE.md 5.13 pick 12), as a set's.
+  // A row item's ttl (spec/SURFACE.md 5.13 pick 12), as a set's.
   let ttl: number | undefined
   if (Object.hasOwn(o, 'ttl')) {
     if (type === 'remove') return refused('bad-arg', resource, { key: key.text, detail: 'a ttl on a remove item', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its value.' })

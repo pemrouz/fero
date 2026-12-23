@@ -1,12 +1,11 @@
-// J-run (server/DESIGN.md 5.3; 2.9, S7a): a call's run on a scripted line. A call up (kind 2) runs
-// its method's handler in the turn, with ctx.at on its path and ctx.data the root (`methods.2`);
-// its writes go down at the step's end as numbered changes of one hand-in, outcome 0 while it runs
-// and its end once it has settled: outcome 1 with its value, a FeroError's code with the writes in
-// an entry before it, any other throw `threw` with them (`methods.10`). Each write's kind 9 ends
-// its handle. A loss, or a later term, ends the run. Since S7b a write to the other group's row,
-// every write of a root call and a method call are own asks, in a stream of the run's own
-// (`stream-numbers.15`), and the end waits for them (`writer-judging.10`); a root call's end names
-// group "none".
+// J-run (server/DESIGN.md 5.3; 2.9): a call's run on a scripted line. A call up (kind 2) runs its
+// method's handler in the turn, with ctx.at on its path and ctx.data the root (`methods.2`); its
+// writes go down at the step's end as numbered changes of one hand-in, outcome 0 while it runs and
+// its end once it has settled: outcome 1 with its value, a FeroError's code with the writes in an
+// entry before it, any other throw `threw` with them (`methods.10`). Each write's kind 9 ends its
+// handle. A loss, or a later term, ends the run. A write to the other group's row, every write of
+// a root call and a method call are own asks, in a stream of the run's own (`stream-numbers.15`),
+// and the end waits for them (`writer-judging.10`); a root call's end names group "none".
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'

@@ -1,9 +1,8 @@
-//! Founding's rows (spec/HEAL.md 2.3, "As built in the kernel"; step G5's
-//! founding parts): each row an opener stepped through its answers, or a
-//! founding's entries made and read back, and what must come out. A row
-//! returns `Err` naming what it found when something else comes out, so a
-//! planted mistake can be told by the rows it turns red
-//! (`tests/found_plants.rs`).
+//! Founding's rows (spec/HEAL.md 2.3, "As built in the kernel"): each row
+//! an opener stepped through its answers, or a founding's entries made and
+//! read back, and what must come out. A row returns `Err` naming what it
+//! found when something else comes out, so a planted mistake can be told
+//! by the rows it turns red (`tests/found_plants.rs`).
 //!
 //! The entries are read back by `wire`'s own readers of a system record
 //! and of a record, and fed to `kernel::home::Home` and `Own`, as a copy's

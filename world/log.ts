@@ -62,7 +62,7 @@ export const past = (a: Parts, b: Parts): boolean => a.epoch > b.epoch || (a.epo
 
 /**
  * A row key's one step as the fold names it, with its field steps: none, or one text step for a
- * field write (`churn`, C9c's pick 7); a key of another shape throws.
+ * field write (`churn`); a key of another shape throws.
  */
 const rowOf = (rows: readonly (string | number)[], path: readonly (string | number)[], what: string): { row: string, path: string[] } => {
   const row = rows[0]
@@ -183,7 +183,7 @@ export class Fold {
         if (r.kind !== 'change') continue
         const row = r.row as string
         const vs = this.rows.get(row)
-        // A field write's row is the row before it with the field set (C9c's pick 7).
+        // A field write's row is the row before it with the field set.
         const value = r.path.length === 0 ? r.value : withField(vs?.at(-1)?.value, r.path, r.value)
         const v = { seq: r.seq, value, rec: r }
         if (vs === undefined) this.rows.set(row, [v])

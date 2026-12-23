@@ -19,8 +19,8 @@
 //!   that fails gets `wrong-cluster` alone; a write at the leader is judged
 //!   there, its batch proposed at the step's end and its answer sent at its
 //!   commit; each write goes to the group its slot names; a root call is
-//!   taken with no answer until its end (since S7b), and a bare mark goes
-//!   by the slot it carries (since S5a).
+//!   taken with no answer until its end, and a bare mark goes by the slot
+//!   it carries.
 //! - N-relay: a client's write to a group another server leads is
 //!   forwarded once on that server's member link, and its answer comes
 //!   back under the client's own ask number; a relayed `moved` keeps its
@@ -1389,11 +1389,11 @@ fn n_route_a_quiet_group_s_wakes_keep_each_end() {
     t.done();
 }
 
-/// A root call is taken at once, with no answer until its end (since S7b;
-/// N-call's rows). Since S5a a bare mark goes by the output
-/// slot it carries, as a write by its partition's: judged in the group its
-/// slot names when this copy leads it, refused at once when no leader is
-/// known, and forwarded once when another is (server/DESIGN.md 2.10).
+/// A root call is taken at once, with no answer until its end (N-call's
+/// rows). A bare mark goes by the output slot it carries, as a write by
+/// its partition's: judged in the group its slot names when this copy
+/// leads it, refused at once when no leader is known, and forwarded once
+/// when another is (server/DESIGN.md 2.10).
 #[test]
 fn n_route_a_root_call_is_taken_and_a_bare_mark_goes_by_its_slot() {
     let mut t = T::cluster();
@@ -2468,13 +2468,14 @@ fn fault(t: &mut T, bad: NodeIn<'_>) -> (String, Vec<u8>) {
     (said.unwrap(), t.tape.buf[before..].to_vec())
 }
 
-/// N-wake's caller's faults (S3's review, finding S6): a read of a
-/// resource not open, a read whose operands do not read, a read of no form
-/// from 1 to 5, a pass over a partition of more than one step, and a
-/// marks read of a name part past 51 bits. Each panics after its record, the input whole as the step's one event. A read whose
-/// operands or form the tape's reader refuses leaves a tape that does not
-/// read: the line checks each call with that reader before the step, so
-/// only a caller past the line meets it (spec/RECORDER.md 2.1).
+/// N-wake's caller's faults (finding S6): a read of a resource not open, a
+/// read whose operands do not read, a read of no form from 1 to 5, a pass
+/// over a partition of more than one step, and a marks read of a name part
+/// past 51 bits. Each panics after its record, the input whole as the
+/// step's one event. A read whose operands or form the tape's reader
+/// refuses leaves a tape that does not read: the line checks each call
+/// with that reader before the step, so only a caller past the line meets
+/// it (spec/RECORDER.md 2.1).
 #[test]
 fn n_wake_the_caller_s_faults_panic_after_their_record() {
     let (p, q) = (part(0), part(1));
@@ -2544,9 +2545,8 @@ fn n7_main_wake_1_off_bites() {
     bites("main-wake.1", "n_wake_once_the_main_thread_has_taken_since_the_last");
 }
 
-// The rows of S3's review (server/DESIGN.md 5.3, since S3's review): each
-// catches a mistake the rows above let through, or holds a fix the review
-// asked for.
+// The rows of S3's review (server/DESIGN.md 5.3): each catches a mistake
+// the rows above let through, or holds a fix the review asked for.
 
 /// An `ASK` write's message: ask `ask`, a check when given, field 3
 /// `resource`, number `number`, floor `floor`, number before `before` and
@@ -3453,7 +3453,7 @@ fn n_flow_a_local_reader_gets_each_batch_as_a_kind_1_item() {
 /// A call 3 that names a link other than local link 0 is the caller's
 /// fault, a panic after its record, before `flow` takes it: items of kinds
 /// 1 and 11 name no link, so a second local link's could not be told
-/// apart (server/DESIGN.md 2.11, since S3f's review).
+/// apart (server/DESIGN.md 2.11).
 #[test]
 fn n_flow_a_call_3_on_another_local_link_panics_after_its_record() {
     let mut t = T::cluster();
@@ -3948,9 +3948,9 @@ impl T {
     }
 
     /// A take's kind 9 items, each read as a row reads an answer on its
-    /// local link: the local link, the ask number, the number 0 (since
-    /// S7a), then one whole `ANSWER` message to the item's end, whose ask
-    /// number is the item's.
+    /// local link: the local link, the ask number, the number 0, then one
+    /// whole `ANSWER` message to the item's end, whose ask number is the
+    /// item's.
     fn own(&mut self) -> Vec<Sent> {
         let mut keys = Keys::new();
         let mut out = Vec::new();
@@ -4636,10 +4636,10 @@ fn n_call_an_own_ask_and_a_hand_in_in_one_call_1() {
     t.done();
 }
 
-/// Call 1's faults since S7a: a hand-in naming a resource not open, group
-/// 2, and flags that are not 0; since S7b, a hand-in of group "none" for a
-/// call Node does not keep, and one that does not read. Each panics after
-/// its record, the input whole as the step's one event.
+/// Call 1's faults: a hand-in naming a resource not open, group 2, and
+/// flags that are not 0; since S7b, a hand-in of group "none" for a call
+/// Node does not keep, and one that does not read. Each panics after its
+/// record, the input whole as the step's one event.
 #[test]
 fn n_call_a_hand_in_s_faults_panic_after_their_record() {
     let other = {

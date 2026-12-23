@@ -358,7 +358,7 @@ fn the_router_names_each_message_s_thread() {
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(4));
     verb[16] = 2;
     assert_eq!(r.route(9, 0x10, 0, &verb), Routed::To(FRONT));
-    // A hint goes to the home thread, group 0's (HT1's review fixes).
+    // A hint goes to the home thread, group 0's.
     let h = hint(4, "orders");
     assert_eq!(r.route(9, ASK, h[1], &h[6..]), Routed::To(3), "a hint to the home thread");
     // A close takes the resource out of the table.

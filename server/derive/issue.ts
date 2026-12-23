@@ -1,15 +1,15 @@
-// The deriver's issuer (server/derive/DESIGN.md 2.2, 2.3, 2.5, 2.6; R1's picks in its 6.1): one
-// life's marked writes, joins and bare marks, issued through the client's step object, as the
-// server page's pick 14 has own asks use the client's session and stream code.
+// The deriver's issuer (server/derive/DESIGN.md 2.2, 2.3, 2.5, 2.6): one life's marked writes,
+// joins and bare marks, issued through the client's step object, as the server page's pick 14 has
+// own asks use the client's session and stream code.
 //
 // A reader name `name` has a name part `h`, the low 50 bits of FNV-1a 64 over its UTF-8. Each
 // source slot `s` has one stream, `sid(h, s)`: bit 63, then `h`, then `s` in the low 12 bits,
 // the same in every life and process, so its high mark at an output slot is the reader's mark
-// there. Since R5 (DESIGN 2.4) it has a second, its done stream `hid(h, s)`, the same with bit 62
-// set, which holds only bare marks at the home slot: `d × 256 + 255` once the life has run record
-// `d` of `s` and every write of each record of `s` it ran up to `d` is answered. A write `fn`
-// makes for record `q` of slot `s` is numbered `q × 256 + w`, `w` its place among the record's
-// writes to that output slot; the 257th is refused where issued.
+// there. It has a second (DESIGN 2.4), its done stream `hid(h, s)`, the same with bit 62 set,
+// which holds only bare marks at the home slot: `d × 256 + 255` once the life has run record `d`
+// of `s` and every write of each record of `s` it ran up to `d` is answered. A write `fn` makes
+// for record `q` of slot `s` is numbered `q × 256 + w`, `w` its place among the record's writes
+// to that output slot; the 257th is refused where issued.
 //
 // Before the first write from `s` to an output slot `o` the reader has not joined, the issuer
 // writes the joined-slot row `j:{s}:{o}` to `#groups` and holds the write, and every later one
@@ -47,17 +47,17 @@ export const WRITES_MAX = 256
 /** How many records of a source slot run between bare marks to an idle slot while behind (a dial). */
 export const BARE_EVERY = 64
 
-/** The low 50 bits: a stream's bit 62 is the done stream's (R5). */
+/** The low 50 bits: a stream's bit 62 is the done stream's. */
 const NAME_MASK = (1n << 50n) - 1n
-/** Bit 62 of a stream: a source slot's done stream (R5). */
+/** Bit 62 of a stream: a source slot's done stream. */
 const DONE_STREAM = 1n << 62n
-/** Bit 50 of a name part, which call 6's form 5 reads a name's done streams with (R5). */
+/** Bit 50 of a name part, which call 6's form 5 reads a name's done streams with. */
 export const DONE_PART = 1n << 50n
 const FNV_START = 0xcbf29ce484222325n
 const FNV_PRIME = 0x100000001b3n
 const U64 = (1n << 64n) - 1n
 
-/** A reader name's name part: the low 50 bits of FNV-1a 64 over its UTF-8 (2.2; R5). A name with no UTF-8 form is refused. */
+/** A reader name's name part: the low 50 bits of FNV-1a 64 over its UTF-8 (2.2). A name with no UTF-8 form is refused. */
 export const namePart = (name: string): bigint => {
   const w = new Writer()
   putUtf8(w, name, utf8Len(name))
@@ -72,7 +72,7 @@ export const sid = (h: bigint, s: number): bigint => {
   return MARK_STREAM | ((h & NAME_MASK) << 12n) | BigInt(s)
 }
 
-/** The done stream of a reader's source slot `s` (R5, pick 2): its stream with bit 62 set, for bare marks at home alone. */
+/** The done stream of a reader's source slot `s`: its stream with bit 62 set, for bare marks at home alone. */
 export const hid = (h: bigint, s: number): bigint => sid(h, s) | DONE_STREAM
 
 /** The partition of a reader's rows in `#groups`: the target, a slash, the name part in hex (2.3; pick 3 of 6.1). */
@@ -93,7 +93,7 @@ export class Streams {
   readonly h: bigint
   readonly #client: Client
   readonly #kept = new Map<number, Stream>()
-  /** Each source slot's done stream (R5), made at its first use and kept as the others are. */
+  /** Each source slot's done stream, made at its first use and kept as the others are. */
   readonly #done = new Map<number, Stream>()
   /** The issuer of the running life, which must stop before the next starts (pick 20). */
   live: Issuer | null = null
@@ -104,9 +104,8 @@ export class Streams {
   }
 
   /**
-   * A name part's streams on `client` (pick 4, amended at R4c): one set a client and name part,
-   * so a runner started after another stopped takes the streams it made, whose ids the client
-   * holds for them.
+   * A name part's streams on `client` (pick 4): one set a client and name part, so a runner
+   * started after another stopped takes the streams it made, whose ids the client holds for them.
    */
   static of(client: Client, h: bigint): Streams {
     let mine = held.get(client)
@@ -127,7 +126,7 @@ export class Streams {
     return st
   }
 
-  /** Source slot `s`'s done stream (R5, pick 2). */
+  /** Source slot `s`'s done stream. */
   done(s: number): Stream {
     let st = this.#done.get(s)
     if (st === undefined) {
@@ -216,7 +215,7 @@ export class Issuer {
   readonly #ran = new Map<number, number>()
   /** The source slots run since their last caught-up pass: the next caught-up pass covers them. */
   readonly #behind = new Set<number>()
-  /** Per source slot, per record run or running, its writes issued and not yet answered (R5's done marks). */
+  /** Per source slot, per record run or running, its writes issued and not yet answered. */
   readonly #open = new Map<number, Map<number, number>>()
   /** Per source slot, the record its last done mark in this life named. */
   readonly #done = new Map<number, number>()
@@ -297,7 +296,7 @@ export class Issuer {
   /**
    * Resolves once every join the running record needs is answered; rejects if the life ends
    * first. It leaves no waiter behind once it settles, so a life that runs for ever holds
-   * nothing a record (R3's review).
+   * nothing a record.
    */
   settled(): Promise<void> {
     const joins = this.#rec?.joins ?? []
@@ -401,12 +400,12 @@ export class Issuer {
 
   /**
    * `(s, o)`'s last write was answered. If the reader was caught up at the last record run, no
-   * record may come to pass again, so the pass for `s` runs now (amended at R4b: a pass skips an
-   * out with a write open, and once caught up nothing else would name it).
+   * record may come to pass again, so the pass for `s` runs now (a pass skips an out with a write
+   * open, and once caught up nothing else would name it).
    */
   #idle(out: Out): void {
     if (this.#stopped !== null) return
-    // A write answered may make the slot's done mark due: caught up, it goes now (R5).
+    // A write answered may make the slot's done mark due: caught up, it goes now.
     this.#owed.add(out.s)
     if (this.#caughtUp) this.#dones(out.s, true)
     if (out.open > 0) return
@@ -440,9 +439,9 @@ export class Issuer {
   /**
    * Record `q` of source slot `s` has run: `fn` settled and its joins were answered. A pass then
    * sends the bare marks it is due (2.5; pick 9 of 6.1): for `s`, and once the reader is caught
-   * up, for every source slot this life ran a record of, each at the last record it ran (amended
-   * at R4b: 2.5 says per `(s, o)`, so a slot whose last record ran while behind is marked too;
-   * and an out whose write was open at the pass is passed again at its answer, by `#idle`).
+   * up, for every source slot this life ran a record of, each at the last record it ran (2.5 says
+   * per `(s, o)`, so a slot whose last record ran while behind is marked too; and an out whose
+   * write was open at the pass is passed again at its answer, by `#idle`).
    */
   ran(s: number, q: number, caughtUp: boolean): void {
     if (this.#stopped !== null) return
@@ -480,8 +479,8 @@ export class Issuer {
   }
 
   /**
-   * The done marks due (R5, pick 2): caught up, each owed slot's; behind, slot `s`'s once 64
-   * records have run since its last.
+   * The done marks due: caught up, each owed slot's; behind, slot `s`'s once 64 records have run
+   * since its last.
    */
   #dones(s: number, caughtUp: boolean): void {
     if (!caughtUp) {

@@ -718,9 +718,9 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
             assert_eq!(found, [None, want], "thread 2 reads group 1's number alone");
         }
     }
-    // The numbers every other way out gives are the same 2p + g numbers
-    // (HT1's review fixes): form 1 by key, form 3's pass, and kind 8 after
-    // listening went off and on.
+    // The numbers every other way out gives are the same 2p + g numbers:
+    // form 1 by key, form 3's pass, and kind 8 after listening went off
+    // and on.
     for (t, g, told) in [(&mut a, 0u16, &na), (&mut b, 1, &nb)] {
         let p = part(g);
         let told: Vec<u64> = told.iter().map(|x| x.1).collect();
@@ -791,7 +791,7 @@ fn row_2_each_group_s_numbers_are_its_own_2p_plus_g_on_the_line() {
 /// only after group 1's half (form 5); group 1's thread gives none, and
 /// hands up no kind 2 of the open before form 8, so no take carries a call
 /// before its resource's kind 10. At a reopen with rows in both groups,
-/// its row count is group 0's and group 1's together (HT1's review fixes).
+/// its row count is group 0's and group 1's together.
 #[test]
 fn row_10_one_kind_10_a_resource_with_both_halves_and_no_kind_2_before_it() {
     let (a, b) = two();

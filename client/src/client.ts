@@ -176,8 +176,8 @@ export interface ClientOptions {
   line?: boolean
   /**
    * Whether the session holds a lease in `#sessions` (2.19 pick 13): on unless false. On the
-   * line, off unless true: a server life's client asks for one (the server page's 2.12, S5b's
-   * pick 11); a client of its own for a call's replay does not.
+   * line, off unless true: a server life's client asks for one (the server page's 2.12); a client
+   * of its own for a call's replay does not.
    */
   lease?: boolean
   /**
@@ -260,7 +260,7 @@ export class Client {
   readonly #lease: Lease | null
   /** The lease's writes issued, its register and renews: attempts no app made, for the world's CL2. */
   #leaseWrites = 0
-  /** The session whose register went last: a register names a session never registered before (C7's review). */
+  /** The session whose register went last: a register names a session never registered before. */
   #leaseSession: bigint | null = null
   /** Past sessions, each let go once no attempt of it is open (2.19 pick 5). */
   #past: Stream[] = []
@@ -902,8 +902,8 @@ export class Client {
 
   /**
    * The lease starts again: its register, of a session never registered before, so a session
-   * this client registered once is never written alive again after it may have lapsed (C7's
-   * review): a destroy and a new first open, or a register that got no `done`, take a new one.
+   * this client registered once is never written alive again after it may have lapsed: a destroy
+   * and a new first open, or a register that got no `done`, take a new one.
    */
   #leaseRegister(): void {
     if (this.#leaseSession === this.session.id) this.#newSession()
@@ -926,7 +926,7 @@ export class Client {
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
    * renew, guarded by the version of the last `done` (2.19 picks 2 to 4). One is out at a time,
    * and it ends before the lease writes again: a lapse comes at its own end, and a destroy ends
-   * it (C7's review).
+   * it.
    */
   #leaseWrite(w: LeaseWrite): void {
     const lease = this.#lease as Lease
@@ -941,7 +941,7 @@ export class Client {
         return
       }
       // A renew of the session now answered `conflict`: its lapse has committed (pick 5). Any
-      // other end goes on a span later (C7's review).
+      // other end goes on a span later.
       if (w.count > 0 && value instanceof FeroError && value.code === 'conflict') this.#lapse()
       else lease.failed(this.#now)
     }
@@ -1030,7 +1030,7 @@ export class Client {
       this.#resources.delete(SESSIONS)
       // The lease stops with `#sessions` (2.19 pick 9); the next first open starts it again, for
       // a new session. A lease write still out ends `destroyed`, as an app's does at its
-      // resource's last handle, since its links go now (C7's review).
+      // resource's last handle, since its links go now.
       this.#lease?.stop()
       for (const a of this.#open) {
         if (a.state === 'done' || a.resource !== SESSIONS) continue

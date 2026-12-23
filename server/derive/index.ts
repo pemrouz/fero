@@ -1,5 +1,5 @@
-// `derive()` on a server's main thread (server/derive/DESIGN.md 2.1; R4a's picks in its 6.4):
-// the public form (API 3.11), over R3's loop, its seams found on this process's main thread.
+// `derive()` on a server's main thread (server/derive/DESIGN.md 2.1): the public form (API 3.11),
+// over the loop (`derive.ts`), its seams found on this process's main thread.
 //
 //   derive(source, target, fn, opts?)   a Runner { lag, stop() }; a FeroError thrown for bad
 //                                       arguments (bad-arg) or no main thread or own-ask client
@@ -19,7 +19,7 @@ import { type Main } from '../main.ts'
 /** The names deriving on each main thread now. */
 const live = new WeakMap<Main, Set<string>>()
 
-/** How many groups split each resource's slots: Node opens every resource as two in slice 1a (the server page 2.4). */
+/** How many groups split each resource's slots: Node opens every resource as two (the server page 2.4). */
 export const RESOURCE_GROUPS = 2
 
 const notHandle = (what: string, name: string): FeroError =>
@@ -44,8 +44,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
   if (m.number(into) === undefined) throw refused('bad-arg', into, { detail: 'a target that is not open in this life' })
   const c = m.client()
   if (c === null) throw refused('config', into, { detail: 'this server life has no client for its own writes: its shell gave none' })
-  // A name's streams are kept per client (6.1 pick 4, amended at R4c), so one runner of a name at
-  // a time on a main thread (R4c's review, point 3).
+  // A name's streams are kept per client, so one runner of a name at a time on a main thread.
   let names = live.get(m)
   if (names === undefined) live.set(m, names = new Set())
   if (names.has(picked.name)) throw refused('bad-arg', into, { detail: `the deriver ${picked.name} already runs on this main thread`, hint: 'stop() the runner derive() gave first, and wait for it.' })

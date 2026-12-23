@@ -49,17 +49,16 @@
 # summed: a run whose tape lost bytes did not time the recorder as it
 # ships, so a reading within its bar is not a pass there.
 #
-# Since H7 the recorder runs in the shell and a reading is judged; a run
-# made before it said so on its first lines, and was recorded only.
-# PINS_C_MS gives C (the floors' C on this
-# machine) for PERF-08's bar. PINS_DIR is where the servers' dirs go (a
-# folder made under it, removed at the end; by default the temporary
-# folder), PINS_PORT the first of three loopback ports (47411), and
-# PINS_SHORT=1 makes a short check of the runner, not a reading: a tenth of
-# the rows, 8 sessions, 10 s timed; for perf11, 8 links, 2,000 writes a
-# second, read over seconds 2 to 6 of 7. PINS_DIALS, if set, goes to each
-# server as FERO_BARE_DIALS (spec/SHELL.md 5.5), so `perf/dials/run.sh` can
-# read a dial's values in turn.
+# The recorder runs in the shell and a reading is judged; a run made before
+# it said so on its first lines, and was recorded only. PINS_C_MS gives C
+# (the floors' C on this machine) for PERF-08's bar. PINS_DIR is where the
+# servers' dirs go (a folder made under it, removed at the end; by default
+# the temporary folder), PINS_PORT the first of three loopback ports
+# (47411), and PINS_SHORT=1 makes a short check of the runner, not a
+# reading: a tenth of the rows, 8 sessions, 10 s timed; for perf11, 8
+# links, 2,000 writes a second, read over seconds 2 to 6 of 7. PINS_DIALS,
+# if set, goes to each server as FERO_BARE_DIALS (spec/SHELL.md 5.5), so
+# `perf/dials/run.sh` can read a dial's values in turn.
 #
 # PINS_METER=1 reads PERF-09's look (spec/SHELL.md 5.5), on `perf09` and
 # `perf09-writer`: each server runs with its meter on
@@ -97,7 +96,7 @@ perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | tls) ;;
   exit 2
   ;;
 esac
-# The recorder runs in the shell since H7 (spec/SHELL.md 2.9).
+# The recorder runs in the shell (spec/SHELL.md 2.9).
 recorder=yes
 echo "pin $pin"
 judged="judged"

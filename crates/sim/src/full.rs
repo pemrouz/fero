@@ -1,10 +1,10 @@
 //! The full-stack world (server/DESIGN.md 2.1): each server runs the
-//! kernel's Node, with its groups and `flow`, and since slice 1b's H4c its
-//! own Raft copies (`Consensus::Inside`) over the world's disk
-//! ([`crate::full_disk`]); the network carries Node's frames between
-//! servers and to clients; a life's start, each server's turn and the
-//! clients run outside ([`crate::exec::Outside`]), in JavaScript under
-//! WASM, or in the Rust driver of [`crate::full_client`] natively.
+//! kernel's Node, with its groups, `flow` and its own Raft copies
+//! (`Consensus::Inside`) over the world's disk ([`crate::full_disk`]); the
+//! network carries Node's frames between servers and to clients; a life's
+//! start, each server's turn and the clients run outside
+//! ([`crate::exec::Outside`]), in JavaScript under WASM, or in the Rust
+//! driver of [`crate::full_client`] natively.
 //!
 //! **Endpoints.** Servers are endpoints 0 up, clients after them. Server
 //! `s` has peer id `s + 1`, a member id of 16 bytes each `s + 1`, and the
@@ -39,7 +39,7 @@
 //! Before each step the tape keeps room for the step's record, filled with
 //! zeros, and the trap table names it; a step whose record outgrows it
 //! fails `world`. Once the step is done the row names the whole tape with
-//! an empty room, since no step is under way (fixed at R5).
+//! an empty room, since no step is under way.
 //!
 //! **Local readers** (call 3, in log mode) are watched by the `flow`
 //! monitor here, since it reads the disks: each batch a take hands one
@@ -82,7 +82,7 @@ pub const MAX_SERVERS: u32 = 3;
 
 /// The trap table's words a kernel thread: the tape's address, its length
 /// before the step under way, the end of the room kept for that step, and
-/// its server's journal's cell (spec/RECORDER.md 2.5; the fourth since R4).
+/// its server's journal's cell (spec/RECORDER.md 2.5; the fourth).
 pub const TRAP_ROW: u32 = 4;
 
 /// The kernel threads a server may have in the trap table, and in a seed
@@ -137,15 +137,15 @@ const HALF_OPEN_TICKS: u32 = 20;
 const ITEM_BATCH: u8 = 1;
 /// A take's item kind 11: a local reader's end.
 const ITEM_ENDED: u8 = 11;
-/// SHAPES 10.3's kind 9: the answer to an own ask (since S5a).
+/// SHAPES 10.3's kind 9: the answer to an own ask.
 const ITEM_ANSWERS: u8 = 9;
 /// SHAPES 10.3's kind 2, a call, and kind 10, a resource opened.
 const ITEM_CALL: u8 = 2;
 const ITEM_OPENED: u8 = 10;
-/// SHAPES 10.3's kind 12: a fresh point ended (since S5c).
+/// SHAPES 10.3's kind 12: a fresh point ended.
 const ITEM_FRESH: u8 = 12;
 /// SHAPES 10.3's kind 13, "more": the last item of a take that left items
-/// behind (since H4c).
+/// behind.
 pub(crate) const ITEM_MORE: u8 = 13;
 
 /// One configuration of this world, writes only (server/DESIGN.md 5.1).
@@ -168,7 +168,7 @@ pub struct FullConfig {
     pub part_cap: u64,
     pub queue_cap: u64,
     /// The link queue cap of each kernel thread, when a server has several
-    /// (spec/SHELL.md 2.15, after its review, 8).
+    /// (spec/SHELL.md 2.15).
     pub thread_queue_cap: u64,
     pub frame_budget: u64,
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
@@ -179,7 +179,7 @@ pub struct FullConfig {
 impl FullConfig {
     /// `base`: three servers, two clients, `orders` and `totals`, the
     /// leader-path world's faults, the scripted frames; each life's Node
-    /// drives its own Raft over the world's disk (since H4c's switch).
+    /// drives its own Raft over the world's disk.
     pub const BASE: FullConfig = FullConfig {
         name: "base",
         servers: 3,
@@ -265,8 +265,7 @@ impl FullConfig {
     pub const CUT: FullConfig = FullConfig { name: "cut", ring_cap: 8 << 10, ..FullConfig::BASE };
     /// See [`FullConfig::BEHIND`].
     /// `cut-one` crashes as `crash` does, so its lives run records again
-    /// (R4c's amendment 1: at `derive`'s rate no write was told
-    /// `skipped`).
+    /// (at `derive`'s rate no write was told `skipped`).
     pub const CUT_ONE: FullConfig = FullConfig {
         name: "cut-one",
         ring_cap: 8 << 10,
@@ -625,20 +624,17 @@ pub struct Counters {
     pub local_ends: u64,
     pub heal: u64,
     /// Crashes of a server whose copy of a `totals` group led with a
-    /// marked record on its disk past its commit index (the deriver's R4c
-    /// pick 8, count a).
+    /// marked record on its disk past its commit index.
     pub marked_tail_kills: u64,
-    /// `Past`s of `orders` given to local readers' feeds (count i of R4c's
-    /// pick 8).
+    /// `Past`s of `orders` given to local readers' feeds.
     pub pasts: u64,
     /// Fresh points asked, and ended reached and not (server/DESIGN.md
     /// 2.13).
     pub fresh_asked: u64,
     pub fresh_reached: u64,
     pub fresh_not: u64,
-    /// Read states dropped as another life's (S5c's review): the world's
-    /// own Raft drive's, none since H4c's step 4 took it out; kept as the
-    /// module's count 10.
+    /// Read states dropped as another life's: none, since Node drives its
+    /// own Raft. Kept as the module's count 10.
     pub fresh_stale: u64,
     /// The most bytes any link's queue held in `flow`, over the lives
     /// that ended (CL5; the client's page 5.5).
@@ -667,8 +663,8 @@ pub enum Refusal {
     Bytes(String),
 }
 
-/// One group's cut of its log by the world (the deriver's R4c pick 4): a
-/// reader below the ring is fed from the index after it.
+/// One group's cut of its log by the world: a reader below the ring is fed
+/// from the index after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LogCut {
     /// The group's number.
@@ -698,8 +694,7 @@ pub struct FullWorld {
     /// Under `Inside` (`durable`), each entry any copy applied this seed,
     /// by group and index: its term.
     applied: BTreeMap<(([u8; 16], u16), u64), u64>,
-    /// The world's cuts of logs, by resource and group (the deriver's R4c
-    /// pick 4).
+    /// The world's cuts of logs, by resource and group.
     cuts: BTreeMap<([u8; 16], u16), LogCut>,
     pub(crate) links: BTreeMap<u32, Link>,
     next_link: u32,
@@ -716,7 +711,7 @@ pub struct FullWorld {
     /// The trap table: a row for each of [`TRAP_THREADS`] kernel threads of
     /// each server ([`trap_row`]), its tape's address, its length
     /// before the step under way, the end of the room kept for that step's
-    /// record, and, since R4, the address of its server's journal's cell (the
+    /// record, and the address of its server's journal's cell (the
     /// journal's address and length); zeros for a thread not made. Made
     /// once; its address never moves.
     trap: Vec<u64>,
@@ -739,7 +734,7 @@ pub struct FullWorld {
     rot: Rot,
     /// The `fresh` monitor's record of each fresh point not yet ended, by
     /// its server and number: its resource's number, and a group the
-    /// highest commit index on any server's disk at the call (S5c).
+    /// highest commit index on any server's disk at the call.
     fresh: BTreeMap<(u32, u64), (u64, [u64; 2])>,
     /// The member links' messages the chaos lost, each to go again at its
     /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1).
@@ -936,8 +931,8 @@ impl FullWorld {
     /// `every` for each tape begun from here, `None` for a tape that
     /// records nothing (spec/RECORDER.md 5.1). The executive's trace moves
     /// with it only for `None`: it folds the running digest, which folds
-    /// every step whatever `every` is. The seed line moves with it too,
-    /// since R5: it folds the tapes (2.7).
+    /// every step whatever `every` is. The seed line moves with it too: it
+    /// folds the tapes (2.7).
     pub fn set_every(&mut self, every: Option<u32>) {
         assert!(every != Some(0), "full: every is 1 or more, or None for no tape");
         self.every = every;
@@ -1148,7 +1143,7 @@ impl FullWorld {
         // The step is done, so no step is under way: the row names the
         // whole tape with an empty room, and a trap in another server's step
         // or in a monitor reads this tape whole, its last digest with it
-        // (spec/RECORDER.md 2.5, as fixed at R5).
+        // (spec/RECORDER.md 2.5).
         let whole = len64(&tape.buf);
         self.trap[at + 1] = whole;
         self.trap[at + 2] = whole;
@@ -1538,7 +1533,7 @@ impl FullWorld {
     /// The pump after something came to a server or its line was called:
     /// with several threads, in half the draws they are left behind, what
     /// waits for them to be read later, by the server's next tick at the
-    /// latest (spec/SHELL.md 2.15, after its review, 3).
+    /// latest (spec/SHELL.md 2.15).
     fn pump_or_not(&mut self, server: u32, out: &mut Out<'_, Msg>) {
         if self.setting == Setting::One || self.draw(server).is_multiple_of(2) {
             self.pump(server, out);
@@ -1624,7 +1619,7 @@ impl FullWorld {
         let s = &self.servers[ix(server)];
         for f in s.threads[ix(thread)].node.feeds() {
             if f.owed {
-                // The world's cut of the group's log, if any (the deriver's R4c pick 4).
+                // The world's cut of the group's log, if any.
                 let (first, cut) = s
                     .numbers
                     .get(&f.resource)
@@ -1681,9 +1676,8 @@ impl FullWorld {
     }
 
     /// The `journal` monitor, on the input Node is about to take, as it
-    /// takes it (server/DESIGN.md 2.1 and 5.2; at S4a's recheck fixes):
-    /// each journal pointer of a `Past`, its group read from Node's own
-    /// feed of that reader.
+    /// takes it (server/DESIGN.md 2.1 and 5.2): each journal pointer of a
+    /// `Past`, its group read from Node's own feed of that reader.
     fn told(&mut self, server: u32, thread: u32, input: &NodeIn<'_>) {
         if let NodeIn::Log { link, sub, read: LogRead::Past { index, batch, chain } } = input {
             let s = &self.servers[ix(server)];
@@ -2187,8 +2181,8 @@ impl FullWorld {
     /// server's disk, and one from 0 skips none; an end ends its watch, but
     /// for the batches its thread had applied by then (`left`).
     /// And `node-asks` on its kind 9 items, each the answer to an own ask
-    /// or, since S7a, to a write a run handed in. And `world` on kind 13:
-    /// only last, with no body, after another item (SHAPES 10.3).
+    /// or, to a write a run handed in. And `world` on kind 13: only last,
+    /// with no body, after another item (SHAPES 10.3).
     fn taken(&mut self, server: u32, items: &[u8]) {
         let mut r = wire::num::Reader::new(items);
         let mut seen = 0u32;
@@ -2207,7 +2201,7 @@ impl FullWorld {
                 continue;
             }
             if kind == ITEM_ANSWERS {
-                // `node-asks`: the answer to an own ask (since S5a).
+                // `node-asks`: the answer to an own ask.
                 let mut b = wire::num::Reader::new(body);
                 let link = b.u32().expect("monitor: node-asks: a kind 9 item names its local link");
                 let ask = b.varint().expect("monitor: node-asks: a kind 9 item names its ask");
@@ -2651,13 +2645,12 @@ impl FullWorld {
     }
 
     /// Cuts the log of each group of resource `name` as a reader below the
-    /// ring sees it (the deriver's R4c pick 4): at the lowest applied index
-    /// over the copies that are up, with each slot's last sequence among
-    /// the records up to it. Every `LogFrom` the world gives a feed of the
-    /// group from then on names the index after it and those positions;
-    /// Raft's log and the disks keep their entries. A group's cut never
-    /// moves down. Gives each group's cut: its number, its cut index and
-    /// its positions.
+    /// ring sees it: at the lowest applied index over the copies that are
+    /// up, with each slot's last sequence among the records up to it. Every
+    /// `LogFrom` the world gives a feed of the group from then on names the
+    /// index after it and those positions; Raft's log and the disks keep
+    /// their entries. A group's cut never moves down. Gives each group's
+    /// cut: its number, its cut index and its positions.
     ///
     /// # Errors
     /// What is missing, in words: no copy of the resource up, or an entry
@@ -2715,9 +2708,8 @@ impl FullWorld {
 
     /// The committed entries of group `group` of resource `name` from
     /// index `from`, as the copy whose disk holds the highest commit index
-    /// has them (the deriver's R4c pick 5): each batch's bytes into `out`,
-    /// cleared first. Gives that commit index; entries past it are not
-    /// given.
+    /// has them: each batch's bytes into `out`, cleared first. Gives that
+    /// commit index; entries past it are not given.
     ///
     /// # Errors
     /// What is missing, in words: no disk of the group, or an entry at or
@@ -2744,7 +2736,7 @@ impl FullWorld {
     }
 
     /// Whether a copy of a `totals` group on `server` leads with a marked
-    /// record on its disk past its commit index (count a of R4c's pick 8).
+    /// record on its disk past its commit index.
     fn marked_tail(&self, server: u32) -> bool {
         let id = resource_id(PROJECT, "totals");
         let mut keys = wire::value::Keys::default();
@@ -3491,10 +3483,10 @@ mod tests {
 
     /// Each life's tape reads whole, its header naming the life and the
     /// server, and the trap table names the last life's tape, whole, with an
-    /// empty room, since no step is under way (as fixed at R5; before, the
-    /// row kept the last step's room, so a trap read that step's record
-    /// without its digest). Every server crashes before the heal, so each
-    /// has a second life whatever the seed's chaos drew.
+    /// empty room, since no step is under way (before, the row kept the
+    /// last step's room, so a trap read that step's record without its
+    /// digest). Every server crashes before the heal, so each has a second
+    /// life whatever the seed's chaos drew.
     #[test]
     fn each_life_s_tape_reads_whole_and_the_trap_table_names_the_last() {
         let cfg = FullConfig::BASE;
@@ -3566,10 +3558,10 @@ mod tests {
         assert_eq!(w.trap_table()[..3], [crate::num::addr(t.as_ptr()), header, header]);
     }
 
-    /// The deriver's R4c pick 4 and 5: a cut sits at or below every copy
-    /// up, its positions are the last sequences of the committed entries up
-    /// to it, a second cut never moves it down, and the committed read
-    /// gives the entries the cut covers.
+    /// A cut sits at or below every copy up, its positions are the last
+    /// sequences of the committed entries up to it, a second cut never
+    /// moves it down, and the committed read gives the entries the cut
+    /// covers.
     #[test]
     fn a_cut_sits_below_every_copy_up_and_never_moves_down() {
         let cfg = FullConfig::BASE;

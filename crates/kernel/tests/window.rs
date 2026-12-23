@@ -1,6 +1,5 @@
 //! The take, listen and the reads as of the last take (DESIGN 2.2, 2.3,
-//! 2.4; ROWSTORE part 2; the leader-path page's E13), as step B8 builds
-//! them, through the door:
+//! 2.4; ROWSTORE part 2; the leader-path page's E13) through the door:
 //!
 //! - a take hands on the window's notices, each with its flags, row and
 //!   version, and with its row's bytes while something listens; a listener
@@ -438,7 +437,7 @@ fn a_key_removed_and_added_again_in_one_take_keeps_its_row_number() {
 /// the leaf, or the whole row, as it was (bit 3), and -0 written over 0, or
 /// 0 over -0, changes it, as `Object.is` reads them (SHAPES 10.6). The
 /// kernel holds no float: it compares the bytes, which one form makes
-/// `Object.is` (step B11).
+/// `Object.is`.
 #[test]
 fn a_nan_over_a_nan_is_as_it_was_and_minus_zero_is_not_zero() {
     let mut r = Run::new();
@@ -579,9 +578,9 @@ fn seeded_rec(r: &mut Seeded) -> Rec {
             set(k, &[], &row(n, &b))
         }
         4..=6 => {
-            // Since step B11 a field may hold a float, an array or bytes:
-            // the one NaN and -0 among them, so a write of what is there
-            // compares as `Object.is` does.
+            // A field may hold a float, an array or bytes: the one NaN and
+            // -0 among them, so a write of what is there compares as
+            // `Object.is` does.
             let a = match r.below(6) {
                 0 | 1 => Value::Int(n),
                 2 => Value::Float(NAN),

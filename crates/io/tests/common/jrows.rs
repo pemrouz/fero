@@ -234,7 +234,7 @@ fn a_stop_writes_every_row_it_was_given() -> Result<(), String> {
 /// `.1`: buffers that queue while a flush runs go in rounds, in the order
 /// they came, one write a round. More than a round's cap queues (about
 /// 8 KiB against 4 KiB), so they take more than one round, which `.1`'s off
-/// form writes swapped (H3's review fixes).
+/// form writes swapped.
 fn rounds_keep_buffers_in_order() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -323,15 +323,14 @@ fn two_threads_rows_take_chain_numbers_as_they_come() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.2` for two threads (HT2's review fix 3; spec/SHELL.md 2.15): rows of
-/// two threads queued while a flush runs, a round's cap cutting what the
-/// first rows leave, then a power cut at the next flush. A mark gives each
-/// thread the own number of its last row written before its flush began,
-/// so no thread's mark names a row past that flush's: thread 1's mark
-/// names only its rows flushed, and thread 2, whose rows all came after,
-/// gets none. Red with each thread's own number the last row queued (`.2`
-/// off), directly, by the marks that name rows no flush covered, not only
-/// by marks that stop.
+/// `.2` for two threads (spec/SHELL.md 2.15): rows of two threads queued
+/// while a flush runs, a round's cap cutting what the first rows leave,
+/// then a power cut at the next flush. A mark gives each thread the own
+/// number of its last row written before its flush began, so no thread's
+/// mark names a row past that flush's: thread 1's mark names only its rows
+/// flushed, and thread 2, whose rows all came after, gets none. Red with
+/// each thread's own number the last row queued (`.2` off), directly, by
+/// the marks that name rows no flush covered, not only by marks that stop.
 fn two_threads_marks_cover_only_what_was_flushed() -> Result<(), String> {
     use ::io::journal::{Buffer, Said};
     let mut m = Machine::new();
@@ -579,9 +578,9 @@ fn segment_is_named_only_at_full_size() -> Result<(), String> {
     Ok(())
 }
 
-/// A clean stop leaves no spare (H3's review fixes): the maker removes the
-/// one it holds and flushes the folder, so a power cut right after the
-/// stop brings none back, and the next life reads every row.
+/// A clean stop leaves no spare: the maker removes the one it holds and
+/// flushes the folder, so a power cut right after the stop brings none
+/// back, and the next life reads every row.
 fn a_clean_stop_leaves_no_spare() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -617,13 +616,12 @@ fn a_mark_needs_the_lock() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's odd result (H3's review fixes): a power cut that falls on
-/// one process's call stops every process of the machine. The first
-/// life's lease thread still runs while the second life opens; the cut
-/// lands on that thread's next call while the second life's open waits
-/// before its boot record. The open then fails as a crashed process, never
-/// on a folder taken back under it, and a third life boots every marked
-/// row.
+/// The review's odd result: a power cut that falls on one process's call
+/// stops every process of the machine. The first life's lease thread still
+/// runs while the second life opens; the cut lands on that thread's next
+/// call while the second life's open waits before its boot record. The
+/// open then fails as a crashed process, never on a folder taken back
+/// under it, and a third life boots every marked row.
 fn a_power_cut_stops_every_process_of_the_machine() -> Result<(), String> {
     let mut m = Machine::new();
     let (d1, o1, j, mut r) = first(&mut m)?;
@@ -679,9 +677,9 @@ fn unflushed_then_cut(m: &mut Machine, loose: &[(Group, usize)], tear: Tear) -> 
     Ok(all)
 }
 
-/// The crash model (H3's review fixes), `.5`: a power cut that keeps a
-/// torn prefix of the rows no flush covered. Boot reads every marked row
-/// and the whole rows of the prefix, and cuts at the torn row.
+/// The crash model, `.5`: a power cut that keeps a torn prefix of the rows
+/// no flush covered. Boot reads every marked row and the whole rows of the
+/// prefix, and cuts at the torn row.
 fn a_torn_prefix_is_cut() -> Result<(), String> {
     let mut m = Machine::new();
     let all = unflushed_then_cut(&mut m, &[(GB, 5)], Tear::Prefix)?;
@@ -696,11 +694,10 @@ fn a_torn_prefix_is_cut() -> Result<(), String> {
     Ok(())
 }
 
-/// The crash model's cost (H3's review fixes), `.16`: a power cut that
-/// leaves a zeroed hole inside the rows no flush covered, with whole rows
-/// after it. The bytes cannot say no flush covered those rows, so boot
-/// taints, naming the group of the rows after the hole, though no marked
-/// row is lost.
+/// The crash model's cost, `.16`: a power cut that leaves a zeroed hole
+/// inside the rows no flush covered, with whole rows after it. The bytes
+/// cannot say no flush covered those rows, so boot taints, naming the
+/// group of the rows after the hole, though no marked row is lost.
 fn a_zeroed_hole_with_rows_after_it_taints() -> Result<(), String> {
     let mut m = Machine::new();
     unflushed_then_cut(&mut m, &[(GA, 3), (GB, 3)], Tear::Hole)?;
@@ -711,12 +708,12 @@ fn a_zeroed_hole_with_rows_after_it_taints() -> Result<(), String> {
     Ok(())
 }
 
-/// The review's P3 (H3's review fixes): rows that asked no flush, in the
-/// old segment when the journal switches, are flushed before its first
-/// write into the new one, so the new segment's mark covers them. Rows of
-/// 1,057 bytes: after the 48th less than the margin is left; rows 47 and
-/// 48 ask no flush, rows 49 and 50 one, in the new segment. After their
-/// mark, a power cut; boot reads every row.
+/// The review's P3: rows that asked no flush, in the old segment when the
+/// journal switches, are flushed before its first write into the new one,
+/// so the new segment's mark covers them. Rows of 1,057 bytes: after the
+/// 48th less than the margin is left; rows 47 and 48 ask no flush, rows 49
+/// and 50 one, in the new segment. After their mark, a power cut; boot
+/// reads every row.
 fn rows_that_asked_no_flush_are_flushed_at_a_switch() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -736,11 +733,11 @@ fn rows_that_asked_no_flush_are_flushed_at_a_switch() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// The review's P6 (H3's review fixes), `.11`: the folder is flushed right
-/// after a segment's rename, not only by the next spare's make. The maker
-/// waits before it makes the spare after segment 49's, so the rename's own
-/// flush is the only one after it; rows are marked in segment 49, then the
-/// power is cut. Boot reads them.
+/// The review's P6, `.11`: the folder is flushed right after a segment's
+/// rename, not only by the next spare's make. The maker waits before it
+/// makes the spare after segment 49's, so the rename's own flush is the
+/// only one after it; rows are marked in segment 49, then the power is
+/// cut. Boot reads them.
 fn a_renamed_segment_survives_a_power_cut_before_the_next_spare() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -756,9 +753,9 @@ fn a_renamed_segment_survives_a_power_cut_before_the_next_spare() -> Result<(), 
     reads_as(&o2, &all)
 }
 
-/// The review's P23 (H3's review fixes), `.12`: `condemned-<E>` is made,
-/// flushed and its folder flushed, so a power cut after a failed flush
-/// still leaves the dir refused.
+/// The review's P23, `.12`: `condemned-<E>` is made, flushed and its
+/// folder flushed, so a power cut after a failed flush still leaves the
+/// dir refused.
 fn failed_flush_condemns_across_a_power_cut() -> Result<(), String> {
     let mut m = Machine::new();
     let (d, _o, j, mut r) = first(&mut m)?;
@@ -798,10 +795,10 @@ fn torn_end_is_cut() -> Result<(), String> {
     reads_as(&o2, &all)
 }
 
-/// `.3` and `.16` (H3's review fixes): a bad row inside the newest
-/// segment, with whole rows after it that a flush covered, is never cut
-/// and never skipped: the look past it finds the rows after it, and boot
-/// taints the bad row's group and every group with a row after it.
+/// `.3` and `.16`: a bad row inside the newest segment, with whole rows
+/// after it that a flush covered, is never cut and never skipped: the look
+/// past it finds the rows after it, and boot taints the bad row's group
+/// and every group with a row after it.
 fn a_bad_row_with_rows_after_it_taints() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;
@@ -1034,13 +1031,12 @@ fn a_named_empty_segment_is_passed_over() -> Result<(), String> {
     reads_as(&o3, &all)
 }
 
-/// The review's P19 (H3's review fixes): a trailing segment is passed over
-/// when its first row does not read with its own first chain number, not
-/// only when no row reads there. Segment 1's last row is lost (a torn
-/// tail), and segment 49, named, holds at its start a whole row of chain 1.
-/// Boot passes over segment 49 and cuts segment 1's torn tail; were the
-/// chain number not checked, segment 1 would end at 48 and boot would
-/// taint.
+/// The review's P19: a trailing segment is passed over when its first row
+/// does not read with its own first chain number, not only when no row
+/// reads there. Segment 1's last row is lost (a torn tail), and segment
+/// 49, named, holds at its start a whole row of chain 1. Boot passes over
+/// segment 49 and cuts segment 1's torn tail; were the chain number not
+/// checked, segment 1 would end at 48 and boot would taint.
 fn a_segment_whose_first_row_is_not_its_own_is_passed_over() -> Result<(), String> {
     let mut m = Machine::new();
     let (_d, _o, j, mut r) = first(&mut m)?;

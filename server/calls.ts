@@ -33,7 +33,7 @@ const refuse = (why: string): never => { throw new Error(`fero: a line call refu
 /**
  * The one buffer every input is written in. An input is a view of it, good until the next call's is
  * written: a step takes it, or copies it, before it returns (the addon copies; the test world's
- * line, which keeps inputs, copies too; spec/SHELL.md 2.15, HT5's review fixes).
+ * line, which keeps inputs, copies too; spec/SHELL.md 2.15).
  */
 const into = new Writer()
 

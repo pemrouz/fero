@@ -18,13 +18,13 @@
 //! The bytes say which fields follow, so a reader needs no memory of the
 //! ask. **One legal form**: bits 0, 2 and 3 only with code 0; bit 0 with
 //! bit 3 clear; bits 2 and 3 together only as bits 2 and 3 are, with code
-//! 0, an op's done answer, its version and its result (since slice 4's
-//! step A2); bit 1 never with `wrong-cluster`
-//! (124), since a failed check is answered with it clear. Flags that do not
-//! fit are refused ([`Refused::BadFlags`]). The code is 0 or one of the 77
-//! 11.7 names ([`is_named`]), else [`Refused::BadCode`]: the code says
-//! which of fields 6 to 9 follow, so it is must-understand (SHAPES 7.5
-//! field 3, 11.11), and a new code comes with a new protocol version.
+//! 0, an op's done answer, its version and its result; bit 1 never with
+//! `wrong-cluster` (124), since a failed check is answered with it clear.
+//! Flags that do not fit are refused ([`Refused::BadFlags`]). The code is
+//! 0 or one of the 77 11.7 names ([`is_named`]), else
+//! [`Refused::BadCode`]: the code says which of fields 6 to 9 follow, so
+//! it is must-understand (SHAPES 7.5 field 3, 11.11), and a new code comes
+//! with a new protocol version.
 //!
 //! **Field 12**, in order: the resource id (`id16`); the protocol version
 //! (`u8`); the home group's incarnation (`varint`); the method table, a

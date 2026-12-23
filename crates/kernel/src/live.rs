@@ -43,10 +43,9 @@ pub const WALK_BYTES: u64 = 64 << 10;
 
 /// What keeping one copy of a row costs beside its key's and value's
 /// bytes, as a hold's copies count in its link's queue (client/DESIGN.md
-/// 2.10, "A picture across steps", pick 2 as amended at the step's
-/// review): a fixed charge, the builder's, about what a 64-bit build lays
-/// out for a copy in its map with the allocator's 16 bytes for each of its
-/// two blocks, rounded up.
+/// 2.10, "A picture across steps"): a fixed charge, the builder's, about
+/// what a 64-bit build lays out for a copy in its map with the allocator's
+/// 16 bytes for each of its two blocks, rounded up.
 pub const COPY: u64 = 128;
 
 /// A picture walked across steps: its group, the next place its walk

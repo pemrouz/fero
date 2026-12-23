@@ -569,8 +569,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     if (turns) await begin('turn')
     at = last = { input, event: e }
     if (ev.kind === TAKE) {
-      // A take that ends without kind 13 left nothing behind (SHAPES 10.3; since H4c): the turn's
-      // takes are over, as at a take that gave nothing.
+      // A take that ends without kind 13 left nothing behind (SHAPES 10.3): the turn's takes are
+      // over, as at a take that gave nothing.
       let more = false
       if (rec.line > 0) {
         for (const it of readItems(rec.bytes as Uint8Array, rec.line)) {

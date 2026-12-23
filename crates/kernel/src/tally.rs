@@ -116,9 +116,8 @@ pub struct Tally {
     pub call_list: CallList,
     /// `equals` compares whose blocks in the group's room for keys held
     /// more than [`crate::judge::COMPARED_KEPT`] bytes, given back after
-    /// the compare (CP1; spec/SURFACE.md 5.11, "Fixed at `equals`'
-    /// review"): a compare under that keeps its blocks warm, so in steady
-    /// state there are none.
+    /// the compare (CP1; spec/SURFACE.md 5.11): a compare under that keeps
+    /// its blocks warm, so in steady state there are none.
     pub compares_given_back: u64,
 }
 
@@ -251,7 +250,7 @@ pub struct Room {
     /// bytes. A take swaps the notices and their bytes with the caller's
     /// effects, so a check sums those too.
     pub window: u64,
-    /// The running calls (step D1).
+    /// The running calls.
     pub calls: u64,
     /// The walk of the log end: its index of the tail, its kept folds and
     /// its buffers (`shape.rs`; DESIGN 2.5).
@@ -259,8 +258,7 @@ pub struct Room {
 }
 
 impl Room {
-    /// Every buffer's room, the window's with the rest: from step B8 a take
-    /// empties it.
+    /// Every buffer's room, the window's with the rest: a take empties it.
     #[must_use]
     pub fn steady(&self) -> u64 {
         self.open

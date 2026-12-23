@@ -63,7 +63,7 @@ export interface CallTrips {
   readonly stream: bigint
   /** Its call id in its stream's life (field 19). */
   readonly call: number
-  /** Whether it is a call on a row's path, not on the root (C9c's pick 5). */
+  /** Whether it is a call on a row's path, not on the root. */
   readonly path: boolean
   /**
    * Each `ASK` copy the client sent: its link, its ask number there and the tick; and, since C9c's
@@ -76,7 +76,7 @@ export interface CallTrips {
   lost: boolean
 }
 
-/** One lease write as the frames show it (C9b's pick 2): a write to its stream's own lease row. */
+/** One lease write as the frames show it: a write to its stream's own lease row. */
 export interface LeaseTrip {
   readonly stream: bigint
   readonly number: number
@@ -95,7 +95,7 @@ export interface LeaseTrip {
 /** SHAPES 11.7's block 140, whose codes send a write again rather than end it. */
 const AGAIN_FROM = 140
 
-/** A write as the frames show it (C9c's pick 4): its latest copy, and each answer handed to any copy. */
+/** A write as the frames show it: its latest copy, and each answer handed to any copy. */
 export interface WriteTrip {
   readonly resource: Uint8Array
   /** Its row's one step, as text. */
@@ -108,7 +108,7 @@ export interface WriteTrip {
   readonly answers: { code: number, at: number, latest: boolean }[]
 }
 
-/** A write's key among the watch's writes (C9c): its resource id and row, its stream in 16 hex digits and its number. */
+/** A write's key among the watch's writes: its resource id and row, its stream in 16 hex digits and its number. */
 export const writeTripKey = (resource: Uint8Array, row: string, stream: bigint, number: number | bigint): string =>
   `${[...resource].map((b) => b.toString(16).padStart(2, '0')).join('')}/${row}/${leaseTripKey(stream, number)}`
 
@@ -116,12 +116,12 @@ export const writeTripKey = (resource: Uint8Array, row: string, stream: bigint, 
 export const leaseTripKey = (stream: bigint, number: number | bigint): string => `${stream.toString(16).padStart(16, '0')}-${String(number)}`
 
 /**
- * Whether a call's first answer ends it at once in a still world (C8's pick 4): `done`, or a code
- * of SHAPES 11.7's blocks 1 and 50, which the client never sends again. Block 140's go again.
- * Block 70's (not now) and 90's (`unknown`) end a call too, but a busy server or a lost leader is
- * not a still world, so such a call is left out of the still ones on purpose. A call the client
- * ended at its deadline, whose answer came later, reads as still: that cannot make a false red,
- * since a call is never sent again on a timer.
+ * Whether a call's first answer ends it at once in a still world: `done`, or a code of SHAPES
+ * 11.7's blocks 1 and 50, which the client never sends again. Block 140's go again. Block 70's
+ * (not now) and 90's (`unknown`) end a call too, but a busy server or a lost leader is not a still
+ * world, so such a call is left out of the still ones on purpose. A call the client ended at its
+ * deadline, whose answer came later, reads as still: that cannot make a false red, since a call is
+ * never sent again on a timer.
  */
 export const finalCode = (code: number): boolean => code < 70
 
@@ -147,26 +147,26 @@ export class Watch {
   readonly calls = new Map<string, CallTrips>()
   /** The copies of calls with no answer yet, by link and ask number. */
   readonly #asks = new Map<string, CallTrips>()
-  /** Each lease write (C9b), by its stream (16 hex digits) and number. */
+  /** Each lease write, by its stream (16 hex digits) and number. */
   readonly leases = new Map<string, LeaseTrip>()
   /** The copies of lease writes with no answer yet, by link and ask number. */
   readonly #leaseAsks = new Map<string, LeaseTrip>()
-  /** Each link's server, as the client dialed it (C9c's pick 5). */
+  /** Each link's server, as the client dialed it. */
   readonly addresses = new Map<number, string>()
-  /** Each link the client lost, with the tick, in order (C9c's pick 6). */
+  /** Each link the client lost, with the tick, in order. */
   readonly downs: { link: number, at: number }[] = []
-  /** How many servers a group has in this world: M-move reads a move as possible only with two or more (C9c's pick 6). */
+  /** How many servers a group has in this world: M-move reads a move as possible only with two or more. */
   members = 0
   /**
-   * `flow`'s part cap in this world, in bytes (C9c's pick 9): a picture's part holds at most that
-   * many bytes of rows, as `flow` counts them; and the most bytes a row of a picture held here.
+   * `flow`'s part cap in this world, in bytes: a picture's part holds at most that many bytes of
+   * rows, as `flow` counts them; and the most bytes a row of a picture held here.
    */
   partCap = PART_CAP
   rowMost = 0
   /**
    * Each time the app ended its last link on a selection of `orders`, the whole (null) or a row: a
-   * new selection starts after it (C9c's pick 6). `subs` is how many `SUB`s the client had sent by
-   * then, which orders the end among them: the app ends a link and connects it again in one tick.
+   * new selection starts after it. `subs` is how many `SUB`s the client had sent by then, which
+   * orders the end among them: the app ends a link and connects it again in one tick.
    */
   readonly appEnds: { key: string | null, at: number, subs: number }[] = []
 
@@ -174,11 +174,11 @@ export class Watch {
   appEnded(key: string | null): void { this.appEnds.push({ key, at: this.#now(), subs: this.subs.length }) }
   /** For each call open as the turn's drain began, where its routes named its copy to go, by its key. */
   targets: ReadonlyMap<string, string> = new Map()
-  /** Every other write but a marked one (C9c), by `writeTripKey`: numbers are a resource's slot's, so the resource and row join them. */
+  /** Every other write but a marked one, by `writeTripKey`: numbers are a resource's slot's, so the resource and row join them. */
   readonly writes = new Map<string, WriteTrip>()
   /** The copies of those writes with no answer yet, by link and ask number. */
   readonly #writeAsks = new Map<string, WriteTrip>()
-  /** Each lease write's first tick among the client's open attempts (C9b's pick 2), by stream and number. */
+  /** Each lease write's first tick among the client's open attempts, by stream and number. */
   readonly leasesMade = new Map<string, { stream: bigint, at: number }>()
 
   constructor(process: number, now: () => number) {
@@ -439,7 +439,7 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
         const same = (x: Subscription): boolean => x.selector === s.selector && x.group === s.group && x.key === s.key && x.resource.every((b, k) => b === s.resource[k])
         if (subs.some((x) => x !== s && x.at >= end && x.link !== s.link && same(x) && x.cursor.size > 0)) r.b++
       }
-      // Only a whole its client ended (C9a's review): a link's loss or a server's END hands over too.
+      // Only a whole its client ended: a link's loss or a server's END hands over too.
       if (s.selector === WHOLE && s.end.by === 'client') {
         const end = s.end.at
         const after = subs.find((x) => x.selector === PARTITION && x.group === s.group && x.resource.every((b, k) => b === s.resource[k]) && x.at >= end)
@@ -451,11 +451,11 @@ export const clientReach = (watches: readonly Watch[]): ClientReach => {
 }
 
 /**
- * CL3's count of `SUB`s (client DESIGN 5.5; C9a), on one client's frames at the seed's end: one
- * `SUB` a group with no fault. No `SUB` of a whole while the client's whole of that group is open,
- * and none of a row while that whole is open and ready. A whole the client ended in the same turn
- * no longer holds it, so the frames of a turn are judged together: an end at the `SUB`'s tick
- * frees it. Gives the first breach, or null.
+ * CL3's count of `SUB`s (client DESIGN 5.5), on one client's frames at the seed's end: one `SUB` a
+ * group with no fault. No `SUB` of a whole while the client's whole of that group is open, and
+ * none of a row while that whole is open and ready. A whole the client ended in the same turn no
+ * longer holds it, so the frames of a turn are judged together: an end at the `SUB`'s tick frees
+ * it. Gives the first breach, or null.
  */
 export const cl3Of = (w: Watch): string | null => {
   for (const x of w.subs) {

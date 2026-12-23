@@ -85,10 +85,10 @@ export const storedAt = (store: Store, key: string): Parts | undefined => {
 }
 
 /**
- * The selections' counts for CL3 and CL6 (5.5; C9c's picks 2 and 3): `lane()` calls, and the
- * runs folded, one for each write with records; commit objects made; in `deliver`, the calls
- * that called a link and the objects they made; and each `get` that made a trip while its row
- * was held. CL3 holds `lanes` to `runs` and `made` to `delivered`, and CL6 `heldTrips` to 0.
+ * The selections' counts for CL3 and CL6 (5.5): `lane()` calls, and the runs folded, one for each
+ * write with records; commit objects made; in `deliver`, the calls that called a link and the
+ * objects they made; and each `get` that made a trip while its row was held. CL3 holds `lanes` to
+ * `runs` and `made` to `delivered`, and CL6 `heldTrips` to 0.
  */
 export interface FoldTally {
   lanes: number, runs: number, commits: number, delivered: number, made: number, heldTrips: number,

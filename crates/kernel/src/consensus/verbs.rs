@@ -1,5 +1,5 @@
 //! Raft's messages to and from SHAPES 7.4's verbs (spec/SHELL.md 2.6 and
-//! 3.2 and H4b), and the read of a member's verb under `links.7`'s bound.
+//! 3.2), and the read of a member's verb under `links.7`'s bound.
 //!
 //! Each message Raft sends a peer has one verb: a vote or a pre-vote is a
 //! `VOTE` (flag bit 1 for a transfer's, etcd's `CampaignTransfer` context),

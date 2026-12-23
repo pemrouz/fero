@@ -26,26 +26,26 @@
 //       (porcupine.ts; client DESIGN 5.5), its time on the drain line beside the monitors'. Each
 //       prints `client reach <config>: a <n>, ...`, the client's reach counts (its 5.5) summed over
 //       its seeds; with `--reach`, a count of (a) to (d) at 0 fails `churn`. And CL1 to CL3's
-//       counts (the client's 5.5; C9a): one frame a link a turn, each attempt encoded once, and one
-//       SUB a group, as checks of the seed; since C9c (its 2.21 picks 2 and 3) CL3's lane() calls
-//       and commit objects a run and CL6's trips for a held row too, from the client's own counts.
-//       And CL5 (C9c's pick 9): no link's queue in `flow` past its cap, from `flow`'s own count;
-//       each prints `queue <config>: peak <n> bytes, ...`, and since V5-63 question 3 the pictures
-//       that waited for their link's room (the client's 2.10, "A picture across steps"): a `churn`
-//       run of 200 seeds or more with none fails. A configuration with a deriver prints `reach
-//       <config>: a <n>, ...`, the deriver page's 5.3 counts summed over its seeds (R4c's pick 8);
-//       with `--reach`, a count its row needs at 0 fails the run, `FAIL reach <config>: ...`. On
-//       `methods` with the TypeScript clients and tapes, the last monitor, `call-replay`, replays
-//       each method call of the seed alone (calls.ts; spec/RECORDER.md 2.8). Since S6
-//       (server/DESIGN.md 2.8), with the TypeScript clients each life's main thread has a maker of
-//       `data` sources (server/backing.ts), and on `text-key` each life reads its resources through
-//       `data`: the `outputs` monitor (outputs.ts) captures its views inside the server's step and
-//       checks them; a call 3 there is red, and on every other configuration a listened notice or a
-//       kind 8 item. It prints `outputs text-key: captures <n>, ...`; with `--reach`, states
-//       compared or kind 8 items at 0 fail it, `FAIL outputs text-key: ...`. Since HT3 (its pick
-//       13) each configuration prints two lines more on the error stream, summed over its seeds:
-//       `refused <config>: <name> <n>, ...`, the answers that carried each refusal code to a client
-//       or a server's own ask, and `handoffs <config>: 1 <n>, ..., 12 <n>`, each form of a hand-off
+//       counts (the client's 5.5): one frame a link a turn, each attempt encoded once, and one SUB
+//       a group, as checks of the seed; since C9c (its 2.21 picks 2 and 3) CL3's lane() calls and
+//       commit objects a run and CL6's trips for a held row too, from the client's own counts. And
+//       CL5: no link's queue in `flow` past its cap, from `flow`'s own count; each prints `queue
+//       <config>: peak <n> bytes, ...`, and since V5-63 question 3 the pictures that waited for
+//       their link's room (the client's 2.10, "A picture across steps"): a `churn` run of 200 seeds
+//       or more with none fails. A configuration with a deriver prints `reach <config>: a <n>,
+//       ...`, the deriver page's 5.3 counts summed over its seeds; with `--reach`, a count its row
+//       needs at 0 fails the run, `FAIL reach <config>: ...`. On `methods` with the TypeScript
+//       clients and tapes, the last monitor, `call-replay`, replays each method call of the seed
+//       alone (calls.ts; spec/RECORDER.md 2.8). Since S6 (server/DESIGN.md 2.8), with the
+//       TypeScript clients each life's main thread has a maker of `data` sources
+//       (server/backing.ts), and on `text-key` each life reads its resources through `data`: the
+//       `outputs` monitor (outputs.ts) captures its views inside the server's step and checks them;
+//       a call 3 there is red, and on every other configuration a listened notice or a kind 8 item.
+//       It prints `outputs text-key: captures <n>, ...`; with `--reach`, states compared or kind 8
+//       items at 0 fail it, `FAIL outputs text-key: ...`. Since HT3 (its pick 13) each
+//       configuration prints two lines more on the error stream, summed over its seeds: `refused
+//       <config>: <name> <n>, ...`, the answers that carried each refusal code to a client or a
+//       server's own ask, and `handoffs <config>: 1 <n>, ..., 12 <n>`, each form of a hand-off
 //       between a server's kernel threads as a Node stepped it.
 //   RULE_OFF=<id>[:rust|:ts] node world/run.ts --plant <config> [--seeds a..b] [...]
 //       each seed with every rule on, then with the rule off, to the first red; a planted seed
@@ -97,7 +97,7 @@ export { resourceId }
 
 /**
  * Pick 16's order of a take's items: each kind's rank, never falling within one take; a fresh
- * point's end after the answers (S5c); a kind 8 item in its group's notices' place (S6).
+ * point's end after the answers; a kind 8 item in its group's notices' place.
  */
 const RANK: Readonly<Record<number, number>> = { [LEADERSHIP]: 0, [NOTICES]: 1, [AGAIN]: 1, [ANSWERS]: 2, [FRESH]: 3, [BATCH]: 4, [ENDED]: 4, [OPENED]: 5, [CALL]: 6, [MORE]: 7 }
 /** The heal's calm ticks with the TypeScript clients: the resend span's top and S4a's 300. */
@@ -105,8 +105,8 @@ const HEAL_TICKS = 4300
 /** A resting seed's calm ticks at least: a world client's `session.ms`, 1,500, and 300. */
 const REST_TICKS = 1_800
 /**
- * The heal's calm ticks on `methods` (2.9, as built at S7, S7a): a call may wait out its 10 s
- * deadline, so a call's deadline and S4a's 300.
+ * The heal's calm ticks on `methods` (2.9): a call may wait out its 10 s deadline, so a call's
+ * deadline and S4a's 300.
  */
 const METHODS_HEAL_TICKS = 10_300
 /** The plants' seeds unless `--seeds` says. */
@@ -272,7 +272,7 @@ interface Server {
   main: Main | null, app: ServerApp | null
   /** What the life's line calls showed: each name's number by call 8, the numbers kind 10 named. */
   numbers: Map<string, number>, opened: Set<number>
-  /** Each write a run of the life handed in by call 1 and no kind 9 has answered: link, ask and number (S7a). */
+  /** Each write a run of the life handed in by call 1 and no kind 9 has answered: link, ask and number. */
   hands: Set<string>
   /** The tick of the life's last turn. */
   lastTurn: number
@@ -289,7 +289,7 @@ interface Step { at: number, kind: number, takes: number, firstTake: number, las
 /** A seed's counts, for the drain measure. */
 interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
-  /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done` (S5a). */
+  /** The main threads': turns, takes, hand-ins, and lines their fault printers wrote; own writes told `done`. */
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
   /** Turns that only fell due, a ticker's (R4b's pick 5, and S5c's points): they take nothing. */
   dueTurns: number
@@ -310,7 +310,7 @@ interface Counts {
   lease: LeaseCounts
   /** Since S5b: the steps client 0's stop passed over on `lapse`. */
   stopped: number
-  /** Since S6, on `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
+  /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }
   /** HT3's (its pick 13): the answers that carried each refusal code, by the code's number, and the hand-offs a Node stepped, by form. */
   refused: number[], hands: number[]
@@ -319,7 +319,7 @@ interface Counts {
 /** A red seed: the tick it reached and the first red check's text. */
 export class Red extends Error {
   readonly tick: string
-  /** The seed's trace as it stood (R4): null with tapes off, or why it could not be read. */
+  /** The seed's trace as it stood: null with tapes off, or why it could not be read. */
   trace: SeedTrace | string | null = null
   constructor(tick: string, text: string) {
     super(text)
@@ -346,10 +346,10 @@ export class Runner {
   #pinData: Data | null = null
   /** The line calls server 0 had made before the late first view, after it and after the second (null until each). */
   pins: { before: number, first: number | null, second: number | null } | null = null
-  /** The largest kind 7 item a take of the last seed held, in bytes (S6's pick 20). */
+  /** The largest kind 7 item a take of the last seed held, in bytes. */
   largest7 = 0
   #apps: ServerApp[] = []
-  /** The world clients' `session.ms`, for M-lease (C9b), set with the clients. */
+  /** The world clients' `session.ms`, for M-lease, set with the clients. */
   #sessionMs = 0
   /** The process the runner runs now: its bytes are the world's `fill`. */
   #current: { fill: (into: Uint8Array) => void } | null = null
@@ -367,18 +367,18 @@ export class Runner {
   #history = new History()
   /** What the heal waited on at its last calm tick: a subscription still behind the log. */
   #lag: string | null = null
-  /** The seed's deriver record, in a configuration with a deriver and the TypeScript clients (R4b). */
+  /** The seed's deriver record, in a configuration with a deriver and the TypeScript clients. */
   #derivation: Derivation | null = null
-  /** The client's reach counts on the last seed's frames (C9a's pick 4), or null with the Rust clients. */
+  /** The client's reach counts on the last seed's frames, or null with the Rust clients. */
   clientReach: ClientReach | null = null
   /** R4c's: lives that crashed with a join out, this seed; the last green seed's reach counts. */
   #crashedJoins = 0
   reach: Reach | null = null
-  /** CL5's count (C9c's pick 9): the most bytes any link's queue in `flow` held on the last seed. */
+  /** CL5's count: the most bytes any link's queue in `flow` held on the last seed. */
   peak = 0
   /** The pictures that waited for their link's room in `flow` on the last seed (client DESIGN 2.10, "A picture across steps"). */
   waited = 0
-  /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap (C9c's pick 9). */
+  /** The most bytes a picture's row held on the last seed's clients' frames, as `flow` counts them against its part cap. */
   rowMost = 0
   readonly counts: Counts = { steps: 0, lines: 0, waits: 0, scripted: 0, tally: { writes: 0, done: 0, refused: 0 }, turns: 0, dueTurns: 0, takes: 0, handIns: 0, faults: 0, ownDone: 0, runEntries: 0, runAnswers: 0, calls: 0, runDone: 0, trips: 0, still: 0, stillCopies: 0, monitors: 0, porcupine: 0, items: 0, takeBytes: 0, kinds: new Array<number>(16).fill(0), fresh: [0, 0, 0, 0], lapse: { removed: 0, ended: 0, told: 0 }, lease: { lapsed: 0, stopped: 0, renewed: 0, answered: 0, conflicts: 0 }, stopped: 0, outputs: { captures: 0, compared: 0, told: 0 }, refused: new Array<number>(256).fill(0), hands: new Array<number>(HAND_FORMS + 1).fill(0) }
   /** Whether the Rust half's rule is switched off now. */
@@ -426,13 +426,13 @@ export class Runner {
     const red = (text: string): never => { throw new Red(`tick ${this.#tick}`, `monitor: ${text}`) }
     if (kind === KIND.take) {
       if (st.kind !== TURN) red(`turn: server ${st.at} took with no wake, in its ${st.kind === START ? 'start' : 'step'}`)
-      // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7; since H4c).
+      // A take without kind 13 left nothing behind: no take after it (SHAPES 10.3, 10.7).
       if (st.takes > 0 && !st.more) red(`turn: server ${st.at} took again after a take that ${st.lastTake === 0 ? 'gave nothing' : 'left nothing behind (no kind 13)'}`)
     } else if (kind === KIND.handIn) {
       st.handIns++
       this.counts.handIns++
       if (st.handIns > 1) red(`turn: server ${st.at} handed in twice in one step`)
-      // Each write a run hands in waits for its kind 9 (S7a); only `methods` runs a call.
+      // Each write a run hands in waits for its kind 9; only `methods` runs a call.
       const s = this.#servers[st.at] as Server
       let hands: ReturnType<typeof readEntries>['hands']
       try {
@@ -493,21 +493,21 @@ export class Runner {
           st.lastRun = null
         }
         if (it.kind === NOTICES) this.largest7 = Math.max(this.largest7, it.size ?? 0)
-        // Kind 2 only on `methods`, each a call to a method the life's table holds (S7a): a
-        // client's, on a row or the root, or a server's own, on local link 0 with bit 31 (S7b).
+        // Kind 2 only on `methods`, each a call to a method the life's table holds: a client's, on
+        // a row or the root, or a server's own, on local link 0 with bit 31.
         if (it.kind === CALL) {
           const methods = s.app?.methods ?? null
           if (methods === null) throw new Error(`a call of ${it.method} on ${this.#config}, where no life holds methods`)
           if (!methods.has(it.method as string)) throw new Error(`a call of ${it.method}, which the life's table does not hold`)
         }
-        // On `methods` no own ask is answered `retry` (S7b): no writer of a server's code asks of
-        // a partition while a call of its own runs there, so a `retry` is an ask that waited
-        // behind its own writer's call, which a run's own stream prevents (`stream-numbers.15`, J4).
+        // On `methods` no own ask is answered `retry`: no writer of a server's code asks of a
+        // partition while a call of its own runs there, so a `retry` is an ask that waited behind
+        // its own writer's call, which a run's own stream prevents (`stream-numbers.15`, J4).
         if (it.kind === ANSWERS && it.run === 0 && this.#config === 'methods' && it.code === RETRY) {
           throw new Error(`own ask ${it.number} answered retry: it waited behind a call of its own writer`)
         }
-        // Kind 9 with a number: a write a run of the life handed in (S7a); 0, an own ask's, is
-        // node-asks' to hold.
+        // Kind 9 with a number: a write a run of the life handed in; 0, an own ask's, is node-asks'
+        // to hold.
         if (it.kind === ANSWERS && (it.run ?? 0) > 0) {
           const k = `${it.link}:${it.number}:${it.run}`
           if (!s.hands.delete(k)) throw new Error(`an answer to write ${it.run} of the run of call ${it.number} on link ${it.link}, which no hand-in of the life holds`)
@@ -554,14 +554,14 @@ export class Runner {
 
   /**
    * Loads the TypeScript clients' endpoint, which imports `data`, only when they run; and with
-   * them the maker of a server life's client for its own asks (S5a), which the Rust clients' runs
-   * do without.
+   * them the maker of a server life's client for its own asks, which the Rust clients' runs do
+   * without.
    */
   async load(): Promise<void> {
     if (this.#o.clients !== 'typescript') return
     const endpoint = await import('./endpoint.ts')
     this.#endpointClass = endpoint.Endpoint
-    // A server life's client renews its lease as the world's clients do (S5b's pick 11).
+    // A server life's client renews its lease as the world's clients do.
     this.#makeClient = (o) => new endpoint.WorldClient({ ...o, project: PROJECT })
     this.#sessionMs = endpoint.SESSION_MS
     // S6's pick 2: the backing, which loads `data`, only with the TypeScript clients.
@@ -686,11 +686,12 @@ export class Runner {
       handed += a.handed
       seen += a.done
       p.app.tally(this.counts.tally)
-      // CL2 (client DESIGN 5.5; C9a): each attempt, a write's or a call's, encoded once over all its copies;
-      // since C7 the lease's register and renews too, which no app made (client DESIGN 5.1).
+      // CL2 (client DESIGN 5.5): each attempt, a write's or a call's, encoded once over all its
+      // copies; since C7 the lease's register and renews too, which no app made (client DESIGN
+      // 5.1).
       const attempts = this.#history.writes.filter((x) => x.process === p.at && x.stream !== null).length + this.#history.calls.filter((x) => x.process === p.at && x.stream !== null).length + p.client.leaseWrites
       if (p.client.tally.encodes !== attempts) throw new Red(`tick ${this.#tick}`, `monitor: CL2: client ${p.at} encoded ${p.client.tally.encodes} times for ${attempts} attempts`)
-      // CL3's lane calls and commit objects a run, and CL6, from the client's own counts (C9c's picks 2 and 3).
+      // CL3's lane calls and commit objects a run, and CL6, from the client's own counts.
       const f = p.client.folds
       if (f.lanes !== f.runs) throw new Red(`tick ${this.#tick}`, `monitor: CL3: client ${p.at} made ${f.lanes} lane() calls for ${f.runs} runs`)
       if (f.made !== f.delivered) throw new Red(`tick ${this.#tick}`, `monitor: CL3: client ${p.at} made ${f.made} commit objects for ${f.delivered} runs handed to links`)
@@ -701,11 +702,11 @@ export class Runner {
     // Every write told `done` is read for `finish`, which takes those `keepOf` keeps (all but on `churn`), and `base` has some, and so has each made from it.
     const done = this.counts.tally.done - done0
     if (seen !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${seen} read for finish`)
-    // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed (C9a's review).
+    // Where no client sent a remove, `keepOf` keeps every write, so each told `done` is handed.
     const removes = this.#history.writes.some((x) => x.value === undefined && x.stream !== null)
     if (!removes && handed !== done) throw new Red(`tick ${this.#tick}`, `monitor: world: ${done} writes told done and ${handed} handed to finish`)
     if (config !== 'solo' && this.#o.clients === 'typescript' && handed === 0) throw new Red(`tick ${this.#tick}`, 'monitor: world: no acked write was handed to finish')
-    // And every server life's own write told `done`, the lives a crash ended too (S5a).
+    // And every server life's own write told `done`, the lives a crash ended too.
     for (const a of this.#apps) {
       this.counts.ownDone += a.acked(w, keep)
       this.counts.runDone += a.runDone()
@@ -834,8 +835,8 @@ export class Runner {
     // Nor while its stop is owed: a lease ask out past the world's calm holds the stop back (the
     // 1,000-seed reading, C9b: `lapse` seed 903, a register with no answer for 2 s).
     if (this.#endpoints.some((p) => p.stopOwed)) return false
-    // `run-writes` (S7a): once the world has settled and no Node holds an ask open, a handler's
-    // write of a live life not yet ended never will: a run hands each down at its step's end.
+    // `run-writes`: once the world has settled and no Node holds an ask open, a handler's write of
+    // a live life not yet ended never will: a run hands each down at its step's end.
     if (this.sim.openAsks() === 0) {
       for (const s of this.#servers) {
         const row = s.app?.runWaiting() ?? null
@@ -849,7 +850,7 @@ export class Runner {
     return this.#lag === null
   }
 
-  /** Whether a deriver of a server's life runs: made, and not stopped for good by `expired` (R4c's pick 6). */
+  /** Whether a deriver of a server's life runs: made, and not stopped for good by `expired`. */
   #running(): boolean {
     return this.#servers.some((s) => {
       const r = s.app?.deriving()?.runner
@@ -983,10 +984,10 @@ export class Runner {
       return h
     }
     const write = c.write.bind(c)
-    // Every argument goes on: the lease's writes pass a `told` the spy must not drop (S5b2).
+    // Every argument goes on: the lease's writes pass a `told` the spy must not drop.
     c.write = (at, steps, type, value, opts, given, told) => {
       const h = write(at, steps, type, value, opts, given, told)
-      // A join is a `j:` row (R4c's review, point 1): not the home row or the claim.
+      // A join is a `j:` row: not the home row or the claim.
       const join = typeof steps[1] === 'string' && steps[1].startsWith('j:')
       if ((at as { name?: unknown }).name === GROUPS && join && typeof (h as { then?: unknown } | null)?.then === 'function') {
         s.joinsOut++
@@ -1356,7 +1357,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       }
     }
     measure(config, times, performance.now() - started, r.counts, before)
-    // CL5's count beside its cap (C9c's pick 9): the most any link's queue held, its seeds' most and median.
+    // CL5's count beside its cap: the most any link's queue held, its seeds' most and median.
     process.stderr.write(`queue ${config}: peak ${Math.max(0, ...peaks)} bytes, median ${quantile(peaks, 0.5)}, cap ${r.sim.flowDial(config, 2)}; a picture's row up to ${rowMost} bytes, part cap ${r.sim.flowDial(config, 1)}; pictures that waited for room ${waited}\n`)
     // A picture across steps (client DESIGN 2.10): `churn`'s cap holds a whole's second picture
     // back, so its run counts one that waited.
@@ -1365,7 +1366,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
       red = true
       code = 1
     }
-    // CL7 cannot pass by reading nothing (C8's pick 4): a `methods` run counts a still call.
+    // CL7 cannot pass by reading nothing: a `methods` run counts a still call.
     if (config === 'methods' && o.clients === 'typescript' && !red && green > 0 && r.counts.still === before.still) {
       console.log(`FAIL world methods: CL7 counts no still call in ${green} seeds`)
       red = true
@@ -1414,7 +1415,7 @@ export const main = async (argv: readonly string[], env: Readonly<Record<string,
     if (CONFIG[config].points === true && o.clients === 'typescript') {
       const f = (k: number): number => (r.counts.fresh[k] ?? 0) - (before.fresh[k] ?? 0)
       process.stderr.write(`fresh ${config}: asked ${f(0)}, reached ${f(1)}, not ${f(2)}, another life's ${f(3)}\n`)
-      // The page's "reached on each" as a check (S5c's review): with `--reach`, a run that reached no point fails.
+      // The page's "reached on each" as a check: with `--reach`, a run that reached no point fails.
       if (o.reach && !red && green > 0 && f(1) === 0) {
         console.log(`FAIL fresh ${config}: no point reached in ${green} seeds`)
         red = true

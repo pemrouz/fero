@@ -18,9 +18,9 @@
 //! this life stops at the sizes the open took right after its renames, and
 //! the bound is shared over those same sizes, so a segment's share never
 //! moves within a life. A folder no boot record names is bounded so too;
-//! across lives its end is H3's chain rule (SHELL 2.5). Across lives a
-//! segment's size never changes once it is named, since H3 makes it at full
-//! size first (`journal.18`).
+//! across lives its end is the chain's (SHELL 2.5). A segment's size never
+//! changes once it is named, since it is made at full size first
+//! (`journal.18`).
 
 use std::collections::BTreeMap;
 use std::io;
@@ -552,7 +552,7 @@ impl Retired {
 
     /// Flushes a file of the folder through its read-only handle
     /// (`fdatasync` needs only an open file): boot flushes each segment it
-    /// read before it hands out a row (SHELL 2.5 step 3, "As built at H3").
+    /// read before it hands out a row (SHELL 2.5 step 3).
     ///
     /// # Errors
     /// The disk's error.

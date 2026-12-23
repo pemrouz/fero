@@ -27,14 +27,13 @@
 //! row sits in, found by a cursor that passes each batch once.
 //!
 //! **Rows that leave.** Rows applied leave the index one at a time, at
-//! the first read after the apply (DESIGN 2.5, since SR2b's review): a key
-//! whose newest row left goes from the table, with its kept fold; a key
-//! the apply moved from the overlay to a place is keyed by the place from
-//! then on, its rows' codes with it, at the first of its rows that leaves
-//! while others stay; a read stops at the first row that left, since the
-//! applied value holds it. The index is made again only after rows left
-//! from the back or all at once ([`Tail::cuts`]: a loss, a gain, a drop, a
-//! cut).
+//! the first read after the apply (DESIGN 2.5): a key whose newest row
+//! left goes from the table, with its kept fold; a key the apply moved
+//! from the overlay to a place is keyed by the place from then on, its
+//! rows' codes with it, at the first of its rows that leaves while others
+//! stay; a read stops at the first row that left, since the applied value
+//! holds it. The index is made again only after rows left from the back or
+//! all at once ([`Tail::cuts`]: a loss, a gain, a drop, a cut).
 //!
 //! **How they are folded.** From the key's last whole-row record, else
 //! from the applied value, each later field change by `wire`'s edits in

@@ -192,7 +192,7 @@ test('a server\'s name is refused bad-name when empty or fero\'s own; outside a 
     useMain(null)
     assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
   })
-  // Outside a world the open asks no more (H8): it needs a running main thread, as under one.
+  // Outside a world the open asks no more: it needs a running main thread, as under one.
   assert.match(code(await outcome(fero('orders', { server: true }))), /no server's main thread runs/)
 })
 

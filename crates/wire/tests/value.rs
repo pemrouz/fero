@@ -594,11 +594,11 @@ fn equals_agrees_with_a_reference_on_wide_shuffled_values() {
 /// 30,000 keys in reversed order, where the strict read of it took 2.6 ms:
 /// each key out of step was looked up one by one. A relative pin: rounds
 /// of each, in turn, the best of each taken; a bar that bites on any
-/// machine, with room for a busy one. Since step B3 it runs at each width
-/// from 17 keys, the first that `equals` looks up sorted, to 10,000, with
-/// enough calls in each timed block that the clock's step does not count.
-/// The bench `perf/kernel-vs-best` reads the same widths round by round,
-/// the strict read with a warm room.
+/// machine, with room for a busy one. It runs at each width from 17 keys,
+/// the first that `equals` looks up sorted, to 10,000, with enough calls in
+/// each timed block that the clock's step does not count. The bench
+/// `perf/kernel-vs-best` reads the same widths round by round, the strict
+/// read with a warm room.
 #[test]
 fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
     use core::time::Duration;

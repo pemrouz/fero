@@ -1,9 +1,9 @@
-//! Quiet groups' rows (spec/HEAL.md 2.9, step G11's kernel half): each row
-//! a few inputs to one `kernel::quiet::Quiet` and what it must give, and
-//! rows that run one group of three voters, each a plain Raft stand-in
-//! with its `Quiet` beside it, as Node will wrap them (`three.rs`). A row
-//! returns `Err` naming what it found when the copy gives something else,
-//! so a planted mistake can be told by the rows it turns red
+//! Quiet groups' rows (spec/HEAL.md 2.9): each row a few inputs to one
+//! `kernel::quiet::Quiet` and what it must give, and rows that run one
+//! group of three voters, each a plain Raft stand-in with its `Quiet`
+//! beside it, as Node will wrap them (`three.rs`). A row returns `Err`
+//! naming what it found when the copy gives something else, so a planted
+//! mistake can be told by the rows it turns red
 //! (`tests/quiet_plants.rs`).
 //!
 //! A `QUIET` a row hands in is a `wire::raft_heal::Message` as `wire`'s

@@ -1,8 +1,8 @@
-//! The watchdog's rows (spec/HEAL.md 2.8, step G12's kernel half): each
-//! row a few inputs to the front's judge (`kernel::watch::Watch`), to a
-//! thread's verdict (`Told`) or to a leader's heal told it, and what must
-//! come out. A row returns `Err` naming what it found when something else
-//! comes out, so a planted mistake can be told by the rows it turns red
+//! The watchdog's rows (spec/HEAL.md 2.8): each row a few inputs to the
+//! front's judge (`kernel::watch::Watch`), to a thread's verdict (`Told`)
+//! or to a leader's heal told it, and what must come out. A row returns
+//! `Err` naming what it found when something else comes out, so a planted
+//! mistake can be told by the rows it turns red
 //! (`tests/watch_plants.rs`).
 //!
 //! The hand-away's rows run on healing's worlds (`heals`, HEAL 2.5 and

@@ -1,6 +1,6 @@
-//! Founding's timed reading (spec/HEAL.md 2.3, "As built in the kernel";
-//! step G5's founding parts). A reading, never a bar: every number it
-//! prints is provisional until the quiet machine reads it.
+//! Founding's timed reading (spec/HEAL.md 2.3, "As built in the kernel").
+//! A reading, never a bar: every number it prints is provisional until the
+//! quiet machine reads it.
 //!
 //! A founding runs once a resource, so its entries cost little in a
 //! server's life; the reading is here so that a slip shows, and so that

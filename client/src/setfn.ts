@@ -62,7 +62,7 @@ export const setFnOpts = (resource: string, opts: unknown, field: boolean): Fero
   if (o.cond !== undefined) {
     return refused('bad-arg', resource, { detail: 'an if on set(fn)', hint: 'Leave if out: set(fn) makes its own guard from what it read.' })
   }
-  // Not built with set(fn) (spec/SURFACE.md 5.13, as built): each try writes with its guard alone.
+  // Not built with set(fn) (spec/SURFACE.md 5.13): each try writes with its guard alone.
   if (o.ttl !== undefined) {
     return refused('bad-arg', resource, { detail: 'a ttl on set(fn)', hint: 'Leave ttl out of set(fn): set the row with a value to give it a ttl.' })
   }

@@ -172,7 +172,7 @@ pub fn ports(n: usize) -> Vec<String> {
 }
 
 /// How many times a cluster's start is tried when a port it was given is
-/// taken before the servers bind it (HT2's review fix 5).
+/// taken before the servers bind it.
 const TRIES: usize = 5;
 
 /// `dirs.len()` servers of one cluster, started on ports free now, each

@@ -68,8 +68,8 @@ test('base seed 355: the clients\' opens resolve after the heal begins, and the 
 })
 
 test('base seed 296: a write told done while client 0\'s whole link has no picture yet reads no cursor of it', async () => {
-  // The 1,000-seed reading (client DESIGN 5.1, C9b): a get's read held the row before the whole
-  // link's first picture, and M-ryw read that link's cursor, which is not-ready then.
+  // The 1,000-seed reading (client DESIGN 5.1): a get's read held the row before the whole link's
+  // first picture, and M-ryw read that link's cursor, which is not-ready then.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
@@ -80,7 +80,7 @@ test('base seed 296: a write told done while client 0\'s whole link has no pictu
 })
 
 test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease ask out past the calm', async () => {
-  // The 1,000-seed reading (C9b): its register had no answer for 2 s, the world settled first, and
+  // The 1,000-seed reading: its register had no answer for 2 s, the world settled first, and
   // client 0 never stopped.
   const r = new Runner(module, readArgs([], {}))
   try {

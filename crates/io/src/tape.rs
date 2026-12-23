@@ -41,7 +41,7 @@ use crate::dir::{chain_of, segments, Files};
 use crate::disk::{Disk, Handle};
 use crate::port::{Gone, PortIn, PortOut, Taker, Weigh};
 
-/// The tape's dials (SHELL 2.9; each a guess until H11's runs).
+/// The tape's dials (SHELL 2.9; each a first value).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dials {
     /// A buffer is handed once it holds this many bytes: 64 KiB.
@@ -667,8 +667,7 @@ impl core::fmt::Debug for Made {
     }
 }
 
-/// The record's first words (SHAPES 6.1: since HT4, `fero-node 3`; a
-/// reader refuses the older heads).
+/// The record's first words (SHAPES 6.1); a reader refuses any other.
 const MADE_HEAD: &str = "fero-node 3";
 
 impl Made {

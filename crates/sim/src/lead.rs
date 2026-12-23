@@ -640,7 +640,7 @@ pub enum Bytes {
 
 /// What a copy runs: the leader's path, and a follower's apply. One per
 /// copy. The model's own path is [`crate::lead_path::ModelPath`]; the
-/// kernel's store takes its place in slice 1a.
+/// kernel's is [`crate::lead_kernel::KernelPath`].
 pub trait Path {
     /// The bytes this path writes in the log; the world builds its plain
     /// model with the same.
@@ -714,8 +714,8 @@ pub trait Path {
 
 /// A planted mistake can be switched on in a path. The model's path holds
 /// each of the page's at one point; the kernel's path takes only
-/// `Plant::RuleOff`, since the kernel switches its own with rule markers
-/// (step B9). Each path refuses the other's plants by name.
+/// `Plant::RuleOff`, since the kernel switches its own with rule markers.
+/// Each path refuses the other's plants by name.
 pub trait Plantable {
     fn set_plant(&mut self, _p: Plant) {}
     /// A restart replaced `old` with this copy. A plant's own count may run
@@ -835,11 +835,8 @@ const fn row(
 
 /// The page's plant tables, as fixed before any run. A row is never widened
 /// after a run. Each row names the ledger id its plant breaks, or the
-/// model's own `new:` name where the ledger holds no rule of that form.
-/// Since 2026-12-02 the rows of G3, D1, X4, s03, s04, s14 and s19, and
-/// since 2026-12-03 those of s01, s02, s09, s13 and s17, name ledger ids,
-/// where they named the model's own name or a ledger id that has since
-/// split; models/leader-path/README.md maps the old names to the new.
+/// model's own `new:` name where the ledger holds no rule of that form;
+/// models/leader-path/README.md maps the old names to the new.
 /// tests/plant_ids.rs checks each row against the ledger.
 pub const PLANTS: [PlantRow; 40] = [
     row(Plant::M1, "M1", "writer-judging.1", "base", &["lag-two-writes"], &["judge", "guard", "current"]),
@@ -913,12 +910,12 @@ pub const PLANTS: [PlantRow; 40] = [
     row(Plant::S20, "s20", "new:call.hold", "calls", &["call-behind"], &["order", "judge"]),
 ];
 
-/// One row of the kernel's plants (the kernel's design, 4.1, 4.5 and step
-/// B9): a rule id the kernel's switch turns off, the page's plants it
-/// carries, where it runs writes-only and what must catch it there. Its
-/// configurations and scripts are the union of its page plants' (or, with
-/// none, the configuration models/leader-path fixes for it), each a part of
-/// its own; its monitors are 4.1's column.
+/// One row of the kernel's plants (the kernel's design, 4.1, 4.5): a rule
+/// id the kernel's switch turns off, the page's plants it carries, where it
+/// runs writes-only and what must catch it there. Its configurations and
+/// scripts are the union of its page plants' (or, with none, the
+/// configuration models/leader-path fixes for it), each a part of its own;
+/// its monitors are 4.1's column.
 #[derive(Clone, Copy, Debug)]
 pub struct KernelPlantRow {
     /// The ledger id, as its `rule!` markers name it.
@@ -957,12 +954,10 @@ const fn kernel_row(
 /// before their first run. Four rows' monitors were widened after that run,
 /// each by the one monitor that caught it first, by the owner's answer on
 /// T4 (`stream-numbers.6`, `stream-numbers.9`, `record-key.1` and
-/// `writer-time.3`; the design's 4.1). Since B11c's fixes a 29th row,
-/// `shape-rule.3` (V5-50), counted only if reached; since V5-51 it runs on
-/// `bytes`, whose seeds write bytes and then a field write below them.
-/// Since SR2b a 30th, `shape-rule.2` (V5-59), on `shapes`, counted.
-/// `tests/kernel_plants_page.rs`
-/// reads both pages and wants this table the same.
+/// `writer-time.3`; the design's 4.1). `shape-rule.3` (V5-50) is counted
+/// only if reached; it runs on `bytes`, whose seeds write bytes and then a
+/// field write below them. `tests/kernel_plants_page.rs` reads both pages
+/// and wants this table the same.
 pub const KERNEL_PLANTS: [KernelPlantRow; 30] = [
     kernel_row(
         "writer-judging.1",
@@ -1024,11 +1019,11 @@ pub const KERNEL_PLANTS: [KernelPlantRow; 30] = [
 ];
 
 /// A stage-B row as it runs with calls: itself, but for the three rows
-/// that gain a page plant's row or script there (the kernel's design, 4.2,
-/// "At D4"). `stream-numbers.5` is joined with s03's row, `tail` and its
-/// script; `stream-numbers.8` gains s10's own script, which makes calls,
-/// and is counted whether reached or not; `writer-judging.10` is joined
-/// with s15's row, `calls` and the `calls` monitor.
+/// that gain a page plant's row or script there (the kernel's design, 4.2).
+/// `stream-numbers.5` is joined with s03's row, `tail` and its script;
+/// `stream-numbers.8` gains s10's own script, which makes calls, and is
+/// counted whether reached or not; `writer-judging.10` is joined with s15's
+/// row, `calls` and the `calls` monitor.
 const fn with_calls(r: KernelPlantRow) -> KernelPlantRow {
     match r.id.as_bytes() {
         b"stream-numbers.5" => KernelPlantRow {
@@ -1047,14 +1042,14 @@ const fn with_calls(r: KernelPlantRow) -> KernelPlantRow {
 }
 
 /// The kernel's plants with calls: the 34 rows of the leader-path page's
-/// record on the kernel's path (the kernel's design, 4.2, "At D4"; the
-/// page, "The frame of the kernel's record with calls"), fixed on both
-/// pages before their first run. Stage B's 30 rows in their order, each as
-/// `with_calls` gives it, then stage D's four ids in 4.2's order, each the
-/// row of its page plant. Every part of every row runs with calls and
-/// server code. A row is the union of the rows of the page's plants it
-/// carries. `tests/kernel_plants_page.rs` reads both pages and wants this
-/// table the same.
+/// record on the kernel's path (the kernel's design, 4.2; the page, "The
+/// frame of the kernel's record with calls"), fixed on both pages before
+/// their first run. Stage B's 30 rows in their order, each as `with_calls`
+/// gives it, then stage D's four ids in 4.2's order, each the row of its
+/// page plant. Every part of every row runs with calls and server code. A
+/// row is the union of the rows of the page's plants it carries.
+/// `tests/kernel_plants_page.rs` reads both pages and wants this table the
+/// same.
 pub const KERNEL_PLANTS_CALLS: [KernelPlantRow; 34] = {
     let mut rows = [KERNEL_PLANTS[0]; 34];
     let mut i = 0;

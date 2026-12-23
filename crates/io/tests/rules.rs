@@ -14,10 +14,10 @@
 //!   names `recv`, `recv_timeout` or `recv_deadline`; a thread parks, or
 //!   waits in its readiness loop, and takes with `try_recv`;
 //! - the kernel thread's files, `src/kthread.rs` and every file under
-//!   `src/kthread/` (none until H6), name no lock type, no sleep, no wait, no
-//!   blocking send and no channel type (`KTHREAD_WORDS`), so they reach
-//!   their queues only through the `Port` type and the kernel thread waits
-//!   in its one park alone;
+//!   `src/kthread/`, name no lock type, no sleep, no wait, no blocking send
+//!   and no channel type (`KTHREAD_WORDS`), so they reach their queues only
+//!   through the `Port` type and the kernel thread waits in its one park
+//!   alone;
 //! - no queue has capacity 0 (SHELL 2.2): no `sync_channel(0)`, std's zero
 //!   kind, which takes a lock on every call;
 //! - nothing hides code from these scans: no `#[path]` and no `include!`,

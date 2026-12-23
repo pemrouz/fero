@@ -5,7 +5,7 @@
 //! It is one function on bytes, so the runner calls it through WASM on the
 //! bytes it read through `full_tape` and `full_journal`, and a test calls it
 //! natively on the world's own. What it holds, by the page's numbers, as
-//! read since H4c, with Raft inside Node (spec/SHELL.md 5.1):
+//! read, with Raft inside Node (spec/SHELL.md 5.1):
 //! 1. each tape reads whole and strictly by `wire::tape::read`, with no torn
 //!    end;
 //! 2. each header names its life and the server's member id;
@@ -27,11 +27,11 @@
 //!    its pointer form (R12) puts back whole, each row it names holding the
 //!    entry it stands for.
 //!
-//! Since HT3 (spec/SHELL.md 2.15) a life has a tape for each of its kernel
-//! threads, each read alone by 1 to 4 and 6. Under `group` a thread's own
-//! row numbers, on its durable marks and its frames' pointer forms, count
-//! its groups' rows of the life from 1, and are read through that map; and
-//! kinds 23 to 25 are Node's, which under `one` it never writes.
+//! A life has a tape for each of its kernel threads, each read alone by 1 to
+//! 4 and 6. Under `group` a thread's own row numbers, on its durable marks
+//! and its frames' pointer forms, count its groups' rows of the life from 1,
+//! and are read through that map; and kinds 23 to 25 are Node's, which under
+//! `one` it never writes.
 //!
 //! That a pointer names rows written before its event is the `journal`
 //! monitor's, at the door: a trace holds no time for a row.
@@ -237,7 +237,7 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
         }
         inputs += 1;
         owed = inputs.is_multiple_of(every);
-        // A read of health is Node's since H8 (spec/SHELL.md 2.8).
+        // A read of health is Node's (spec/SHELL.md 2.8).
         let never = matches!(e, Event::Pointer(_) | Event::Store { .. } | Event::BadBatch { .. });
         let threads =
             matches!(e, Event::Hand(_) | Event::Called { .. } | Event::Part { .. } | Event::PartPointed { .. });
@@ -304,12 +304,11 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
     Ok(pointers)
 }
 
-/// A frame in its pointer form (R12, since H4c): put back whole from the
-/// rows its list names, it reads strictly, and each row holds an entry of
-/// the group, index and term of the type 1 entry it stands for, in the
-/// frame's order (the `journal` monitor's check, read again). Of a frame
-/// taken in part it names the rows of the messages at the places `list`
-/// names alone.
+/// A frame in its pointer form (R12): put back whole from the rows its list
+/// names, it reads strictly, and each row holds an entry of the group, index
+/// and term of the type 1 entry it stands for, in the frame's order (the
+/// `journal` monitor's check, read again). Of a frame taken in part it names
+/// the rows of the messages at the places `list` names alone.
 fn pointed(list: Option<&[u8]>, rows: &[u8], frame: &[u8], view: &View<'_, '_>) -> Result<(), String> {
     let batch =
         |c: u64| view.mine(c).filter(|h| h.kind == wire::journal::kind::ENTRY && !h.batch.is_empty()).map(|h| h.batch);
@@ -363,8 +362,8 @@ fn sub_or_end(n: u64, link: u32, message: &[u8], readers: &mut BTreeMap<(u32, u6
 /// `tape-read` natively: every tape and stand-in journal of a run of seeds
 /// under the Rust driver reads whole and strictly, with `every` 1 and above;
 /// the executive's trace does not move with `every`, while the seed line,
-/// which folds the tapes since R5, does; and the check is red on each kind
-/// of damage it is there for.
+/// which folds the tapes, does; and the check is red on each kind of damage
+/// it is there for.
 #[cfg(test)]
 mod tests {
     use super::{read_server, Read};
@@ -454,7 +453,7 @@ mod tests {
     }
 
     /// The check is red on damage to a tape and to the journal, on `base`
-    /// seed 1 (moved onto `Inside` at H4c's step 4).
+    /// seed 1.
     #[test]
     fn tape_read_is_red_on_each_kind_of_damage() {
         let (_, trace) = run(FullConfig::BASE, 1, Some(1), false);
@@ -668,11 +667,10 @@ mod tests {
         panic!("no seed of the first 64 gives a server a later life that wrote past its first");
     }
 
-    /// A log read that names a row it may not is red by name (moved onto
-    /// `Inside` at H4c's step 4, from a Raft fact's pointer to a log
-    /// read's): a row of a later life than the tape's, which the life's view
-    /// of the journal does not hold; a row of another group; and a row the
-    /// journal does not hold.
+    /// A log read that names a row it may not is red by name: a row of a
+    /// later life than the tape's, which the life's view of the journal does
+    /// not hold; a row of another group; and a row the journal does not
+    /// hold.
     #[test]
     fn a_pointer_that_names_a_row_it_may_not_is_red_by_name() {
         let (trace, s) = two_lives();

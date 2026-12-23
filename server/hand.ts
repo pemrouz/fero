@@ -10,9 +10,9 @@
 //   7  checks       a varint count, only with bit 7: 0 until slice 4's A9 draws the kinds
 //   6  changes      a varint count, then each change: its number in the run, then its write
 //
-// **Taken whole** (since slice 4's batches; spec/SURFACE.md 5.8 picks 7 and 11): a handler's
-// batch goes down as a hand-in of its own with bit 7, outcome 0 and 0 checks, its changes judged
-// as one, all or none, the twin of wire's `put_whole_hand_in`.
+// **Taken whole** (spec/SURFACE.md 5.8 picks 7 and 11): a handler's batch goes down as a hand-in
+// of its own with bit 7, outcome 0 and 0 checks, its changes judged as one, all or none, the
+// twin of wire's `put_whole_hand_in`.
 //
 // Like wire's, the writer writes what it is given, legal or not; the kernel's strict read is the
 // check. Values come already encoded, since a value the codec cannot encode is the run's to
@@ -51,7 +51,7 @@ export const putHandIn = (w: Writer, h: HandHead, o: HandOutcome, count: number,
   w.varint(count)
 }
 
-/** Appends one change: its number in the run, then its write, as SHAPES 7.5 fields 14 to 16 (16, an op, since A2). */
+/** Appends one change: its number in the run, then its write, as SHAPES 7.5 fields 14 to 16 (16, an op). */
 export const putChange = (w: Writer, number: number, write: Uint8Array): void => {
   w.varint(number)
   w.raw(write)

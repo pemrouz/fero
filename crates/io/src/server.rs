@@ -13,12 +13,12 @@
 //! thread, then the links, the reader and the journal, and releases the
 //! lock.
 //!
-//! Since H7 (2.9) the tape writer starts with the journal, and stops after
-//! the kernel thread, once it has written every buffer it was given;
-//! before the kernel thread starts, the life writes `node-<E>`, what its
-//! Node is made with, and Node is made from that record ([`Made`]), so the
-//! two cannot differ. [`panic_hook`] is the binary's: a panic on any
-//! thread but the kernel thread stops the process.
+//! The tape writer (2.9) starts with the journal, and stops after the
+//! kernel thread, once it has written every buffer it was given; before
+//! the kernel thread starts, the life writes `node-<E>`, what its Node is
+//! made with, and Node is made from that record ([`Made`]), so the two
+//! cannot differ. [`panic_hook`] is the binary's: a panic on any thread
+//! but the kernel thread stops the process.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -683,8 +683,8 @@ impl Server {
 
     /// Whether a wake came since the last look: the wake count, read and
     /// kept. The main thread looks before it parks, so an unpark is never
-    /// taken for a wake (H6's review, bug 1: a line call's answer unparks
-    /// its caller too, and that unpark may still be unused).
+    /// taken for a wake (a line call's answer unparks its caller too, and
+    /// that unpark may still be unused).
     #[must_use]
     pub fn woke(&self) -> bool {
         let now = self.stats.wakes.load(Ordering::Acquire);

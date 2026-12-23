@@ -9,17 +9,16 @@
 //! (`links.5`). Every frame Node makes carries its protocol version
 //! (`cluster-version.1`).
 //!
-//! Since slice 1b's H6 a frame's parts come from the link thread that read
-//! it (`links.8`; spec/SHELL.md 2.2), lent for the step, and this file
-//! runs no frame read and no ask read of its own: a frame stepped with no
-//! parts (the world, a replay, the kernel's tests) is read into parts here
-//! by `wire::parts::read`, the link thread's own function, and then walked
+//! A frame's parts come from the link thread that read it (`links.8`;
+//! spec/SHELL.md 2.2), lent for the step, and this file runs no frame read
+//! and no ask read of its own: a frame stepped with no parts (the world, a
+//! replay, the kernel's tests) is read into parts here by
+//! `wire::parts::read`, the link thread's own function, and then walked
 //! the same way.
 //!
 //! A frame's asks, and the answers a member sends to relayed asks, are
 //! kept in the order they came, for the routing (`route.rs`) and the
-//! relays (`relay.rs`), and since S3f its `SUB`s and `END`s, for `flow`
-//! (`live.rs`).
+//! relays (`relay.rs`), and its `SUB`s and `END`s, for `flow` (`live.rs`).
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -86,10 +85,10 @@ pub(crate) struct Links {
     /// The room the strict reads keep a wide object's keys in.
     keys: Keys,
     /// Under `Inside`, this server's peer id and each member's, by its
-    /// member id: a member's Raft verbs are read then (since H4b).
+    /// member id: a member's Raft verbs are read then.
     ids: Option<(u64, BTreeMap<[u8; 16], u64>)>,
     /// The last frame's `PING`s from members: each member's id and its
-    /// clock (since H4b, for writer time).
+    /// clock (for writer time).
     pings: Vec<([u8; 16], u64)>,
     /// The marks of the strict reads of the last frame's members' batches,
     /// in the order they came (`batch-checksum.1`; spec/SHELL.md 2.6).

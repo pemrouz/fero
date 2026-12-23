@@ -12,9 +12,9 @@
 #   sh perf/kernel-vs-best/run.sh > perf/kernel-vs-best/results/run-1.txt
 #
 # CARGO_PROFILE_RELEASE_LTO=fat in the environment builds with link-time
-# optimisation, the second way PK1 is read since step B9a's review: a kept
-# series is runs as built and as many with it, in turn, and PK1 holds only
-# when it holds both ways. PK8 is read as built (the README).
+# optimisation, the second way PK1 is read: a kept series is runs as built
+# and as many with it, in turn, and PK1 holds only when it holds both
+# ways. PK8 is read as built (the README).
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
