@@ -2,15 +2,22 @@
 //! copies, each on a build drawn with what it can run, going down and
 //! coming back, now and then on another build, old code among them; raises
 //! of the resource and fold versions asked at any time, the write gate
-//! altered, writes asked, and each copy applying the group's log through
-//! its `Gate`. The world holds the page's properties on every run, read
-//! from its own truth:
-//! - no version is raised past what a copy in the config can run, and no
-//!   copy whose build cannot speak or run what its logs name stands;
-//! - no version is ever lowered, in the home table or a group's take-up;
+//! altered, writes asked, the lead moving, and each copy applying the
+//! group's log through its `Gate`. Each copy has its own home table, which
+//! applies the home log at its own pace, and applies its own log behind
+//! what it holds by a drawn amount, so a leader can judge on a table that
+//! lags what its group took up and on a log it holds and has not applied.
+//! The world holds the page's properties on every run, read from its own
+//! truth:
+//! - no version is raised past what a copy in the config can run, none is
+//!   taken up while a copy of the group is down or on a build that cannot
+//!   speak it, and no copy whose build cannot speak or run what its logs
+//!   name stands;
+//! - no version is ever lowered, in a home table or a group's take-up;
 //! - no copy folds an entry under another version than the one in force
 //!   at its index, nor under one its build does not run;
-//! - every write is refused while the gate is read-only.
+//! - no write is taken while the settings in force in the group, its last
+//!   take-up before the write, say read-only.
 
 use kernel::home::{Home, Own};
 use kernel::version::{self, Build, Gate, Held, Pair, Take};
@@ -30,6 +37,9 @@ enum Entry {
 struct Copy {
     build: Build,
     up: bool,
+    /// Its own home table, and how many home log records it applied.
+    home: Home,
+    seen: usize,
     own: Own,
     gate: Gate,
     /// How many entries it holds, and how many it applied.
@@ -81,15 +91,21 @@ fn taken(bytes: &[u8]) -> (u8, u64) {
 fn run(seed: u64) -> Result<(), String> {
     let mut d = Draw(seed);
     let mut tables: Built = healthy().build();
-    // The home table holds the group's record, its voters the three copies.
+    // The home table holds the group's record, its voters the three copies;
+    // the home log's records after it, from index 100, and the table that
+    // holds them all, the home group's leader's.
     let mut home: Home = tables.home.clone();
-    home.apply(100, &settings(1, &HASH, None)).expect("settings");
-    home.apply(101, &version_record(1)).expect("a version");
-    let mut index = 102;
+    let mut hlog: Vec<Vec<u8>> = Vec::new();
+    append(&mut hlog, &mut home, settings(1, &HASH, None));
+    append(&mut hlog, &mut home, version_record(1));
+    // Whether each settings version, by its number, is read-only.
+    let mut shut = vec![false, false];
     let mut copies: Vec<Copy> = (0..3)
         .map(|_| Copy {
             build: Build::new(1, 1, &[(1, 1)]),
             up: true,
+            home: tables.home.clone(),
+            seen: 0,
             own: Own::new(1),
             gate: Gate::new(),
             held: 0,
@@ -99,7 +115,8 @@ fn run(seed: u64) -> Result<(), String> {
         .collect();
     let mut log: Vec<Entry> = Vec::new();
     let mut leader = 0usize;
-    let mut last_version = home.version();
+    let mut last_version = [0u8; 4];
+    let mut last_taken = [0u8; 3];
     let say = |t: &mut Built, k: usize, b: &Build, up: bool| {
         let n = if k == 0 { 0 } else { t.machines.server(crate::heals::peer(COPIES[k])).unwrap() };
         if up {
@@ -137,22 +154,25 @@ fn run(seed: u64) -> Result<(), String> {
                             return Err(format!("version {v} raised past copy {k}'s build"));
                         }
                     }
-                    home.apply(index, &version_record(v)).expect("a version");
-                    index += 1;
+                    append(&mut hlog, &mut home, version_record(v));
                 }
             }
             // The write gate altered.
             2 => {
                 let s = home.settings().map_or(1, |s| s.version) + 1;
                 let why = if d.one_in(2) { Some("a move") } else { None };
-                home.apply(index, &settings(s, &HASH, why)).expect("settings");
-                index += 1;
+                append(&mut hlog, &mut home, settings(s, &HASH, why));
+                shut.push(why.is_some());
             }
             // A leader that stands: a take-up, a fold raise or due, a write.
             _ => {
                 let up_standing: Vec<usize> = (0..3).filter(|&k| copies[k].up && copies[k].gate.stands()).collect();
-                if !copies[leader].up || !copies[leader].gate.stands() {
-                    let Some(&k) = up_standing.first() else { continue };
+                if !copies[leader].up || !copies[leader].gate.stands() || d.one_in(4) {
+                    // The lead moves, now and then while the leader stands.
+                    if up_standing.is_empty() {
+                        continue;
+                    }
+                    let k = up_standing[draw_to(&mut d, up_standing.len() - 1)];
                     // A new leader holds the whole log.
                     leader = k;
                     copies[k].held = log.len();
@@ -161,11 +181,18 @@ fn run(seed: u64) -> Result<(), String> {
                 let held = held_of(&log, c.held);
                 let v = peers(&COPIES);
                 let entry = if let Some(t) =
-                    version::take(&home, &c.own, &c.build, &v, &[], &tables.machines, &tables.codes)
+                    version::take(&c.home, &c.own, &c.build, &v, &[], &tables.machines, &tables.codes)
                 {
                     match t {
                         Take::Settings(s) => Some(Entry::Record(settings_taken(s), None)),
-                        Take::Version(x) => Some(Entry::Record(version_taken(x), None)),
+                        Take::Version(x) => {
+                            // A take-up only once every copy of the group
+                            // is up on a build that speaks it.
+                            if let Some(k) = (0..3).find(|&k| !copies[k].up || !copies[k].build.speaks(x)) {
+                                return Err(format!("version {x} taken up while copy {k} cannot speak it"));
+                            }
+                            Some(Entry::Record(version_taken(x), None))
+                        }
                     }
                 } else if let Some(p) = version::fold_due(held, &c.build, &v, &[], &tables.machines, &tables.codes) {
                     Some(Entry::Record(fold(p), Some(p)))
@@ -174,10 +201,12 @@ fn run(seed: u64) -> Result<(), String> {
                         .then(|| Entry::Record(fold(p), Some(p)))
                 } else {
                     let mut g = c.gate;
-                    g.read(&home, &c.own, &c.build, held);
+                    g.read(&c.home, &c.own, &c.build, held);
                     if g.writes() == 0 {
-                        if home.settings().is_some_and(|s| s.read_only) {
-                            return Err("a write taken while the gate is read-only".into());
+                        // The settings in force: the group's last take-up.
+                        let s = held_of(&log, log.len()).settings;
+                        if shut[usize::try_from(s).unwrap()] {
+                            return Err(format!("a write taken while settings {s}, in force, say read-only"));
                         }
                         Some(Entry::Write)
                     } else {
@@ -190,21 +219,28 @@ fn run(seed: u64) -> Result<(), String> {
                 }
             }
         }
-        // Appends reach the copies that are up; each applies what it holds.
+        // Appends reach the copies that are up; each applies the home log
+        // and what it holds, each to a drawn point.
         let len = log.len();
         for (k, c) in copies.iter_mut().enumerate() {
             if !c.up {
                 continue;
             }
+            let to = if d.one_in(2) { hlog.len() } else { c.seen + draw_to(&mut d, hlog.len() - c.seen) };
+            while c.seen < to {
+                c.home.apply(100 + u64::try_from(c.seen).unwrap(), &hlog[c.seen]).expect("a home record");
+                c.seen += 1;
+            }
             c.held = len;
-            while c.applied < c.held && !c.stuck {
+            let upto = if d.one_in(2) { c.held } else { c.applied + draw_to(&mut d, c.held - c.applied) };
+            while c.applied < upto && !c.stuck {
                 let at = u64::try_from(c.applied).unwrap() + 10;
                 match &log[c.applied] {
                     Entry::Record(bytes, _) => {
                         c.own.apply(at, bytes).expect("a group record");
                     }
                     Entry::Write => {
-                        c.gate.read(&home, &c.own, &c.build, held_of(&log, c.held));
+                        c.gate.read(&c.home, &c.own, &c.build, held_of(&log, c.held));
                         if !c.gate.applies() {
                             c.stuck = true;
                             break;
@@ -220,21 +256,43 @@ fn run(seed: u64) -> Result<(), String> {
                 }
                 c.applied += 1;
             }
-            c.gate.read(&home, &c.own, &c.build, held_of(&log, c.held));
+            c.gate.read(&c.home, &c.own, &c.build, held_of(&log, c.held));
             let named = held_of(&log, c.held);
-            let fits = c.build.speaks(home.version())
+            let fits = c.build.speaks(c.home.version())
                 && c.build.speaks(named.version)
                 && named.fold.is_none_or(|p| c.build.runs(p));
             if c.gate.stands() && !fits {
                 return Err(format!("copy {k} stands on a build that cannot run what its logs name"));
             }
         }
-        if home.version() < last_version {
-            return Err("the home table's version lowered".into());
+        let now = [home.version(), copies[0].home.version(), copies[1].home.version(), copies[2].home.version()];
+        for (t, (&was, &is)) in last_version.iter().zip(&now).enumerate() {
+            if is < was {
+                return Err(format!("home table {t}'s version lowered"));
+            }
         }
-        last_version = home.version();
+        last_version = now;
+        for (k, c) in copies.iter().enumerate() {
+            let v = c.own.version().map_or(0, |(v, _)| v);
+            if v < last_taken[k] {
+                return Err(format!("copy {k}'s take-up lowered"));
+            }
+            last_taken[k] = v;
+        }
     }
     Ok(())
+}
+
+/// Appends `r` to the home log, at index 100 and on, and applies it to the
+/// table that holds the whole log.
+fn append(hlog: &mut Vec<Vec<u8>>, home: &mut Home, r: Vec<u8>) {
+    home.apply(100 + u64::try_from(hlog.len()).unwrap(), &r).expect("a home record");
+    hlog.push(r);
+}
+
+/// A count drawn from 0 to `n`.
+fn draw_to(d: &mut Draw, n: usize) -> usize {
+    usize::try_from(d.below(u64::try_from(n).unwrap() + 1)).unwrap()
 }
 
 /// The page's properties on 1,000 drawn runs.
