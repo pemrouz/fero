@@ -16,6 +16,9 @@
 //! - a mistake of the builder's own: a build's range read without its
 //!   top (`a_build_speaks_its_range_and_version_0`, four more rows and the
 //!   world);
+//! - one that G10's review planted and no row caught then: the gate's lag
+//!   read without the version the group took up past the home table's
+//!   (`a_table_behind_the_groups_version_take_up_waits`);
 //! - the format model's fixes left out: `now`, a raise that counts only
 //!   the copies that said, so a copy down is skipped
 //!   (`a_copy_that_is_down_holds_a_raise`,
@@ -62,11 +65,13 @@ const PLANTS: &[(&str, &str)] = &[
     ("cluster-version.5", "the_home_table_takes_no_version_below_its_own"),
     ("cluster-version.5", "a_group_takes_up_no_version_below_its_own"),
     ("fold-version.1", "a_log_that_names_no_fold_gets_the_highest_every_copy_runs"),
+    ("fold-version.1", "a_learner_is_counted_for_the_first_fold"),
     ("fold-version.4", "a_copy_applies_only_under_a_fold_it_runs"),
     ("fold-version.4", "drawn_runs_keep_the_pages_version_properties"),
     ("fold-version.5", "a_copy_that_cannot_run_its_held_fold_does_not_stand"),
     ("fold-version.5", "drawn_runs_keep_the_pages_version_properties"),
     ("fold-version.6", "a_fold_raise_waits_for_every_copy_of_the_group"),
+    ("fold-version.6", "a_learner_holds_a_fold_raise"),
     ("meta-catalog.1", "an_open_whose_hash_is_not_allowed_is_refused"),
     ("meta-catalog.1", "an_open_with_other_options_is_refused"),
     ("meta-catalog.2", "an_alter_drops_no_hash_a_copy_still_runs_alone"),

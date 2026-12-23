@@ -19,6 +19,9 @@
 //!   (`the_waits_sum_each_threads_last_report`,
 //!   `drained_once_no_thread_has_an_ask_out_or_a_call`,
 //!   `the_stop_exits_clean_once_every_thread_is_done`);
+//! - one that G10's review planted and no row caught then: a leaving
+//!   leader that hands over with calls running
+//!   (`a_leaving_leader_waits_for_its_calls_to_end`);
 //! - the clean-stop model's fixes left out: `goindex`, any yes ends the
 //!   group (`a_yes_below_its_log_end_is_dropped_and_it_asks_again`,
 //!   `a_done_group_whose_log_grows_past_the_yes_asks_again`, the world);
@@ -68,11 +71,15 @@ const PLANTS: &[(&str, &str)] = &[
     ("clean-stop.4", "a_leaving_only_voter_promotes_a_caught_up_learner"),
     ("clean-stop.4", "the_leader_removes_a_retiring_leaver_from_two_voters"),
     ("clean-stop.5", "a_dead_voter_is_removed_for_a_leave_past_leave_ms"),
+    ("clean-stop.5", "a_dead_voter_of_five_is_removed_for_a_leave_past_leave_ms"),
     ("clean-stop.6", "a_leader_that_appended_its_own_removal_takes_no_write"),
+    ("clean-stop.6", "a_leader_made_a_learner_takes_no_write"),
     ("clean-stop.7", "a_draining_follower_goes_when_the_voters_that_stay_are_a_majority"),
     ("clean-stop.7", "a_stopping_leader_hands_the_group_to_a_caught_up_voter"),
+    ("clean-stop.7", "a_leaving_leader_waits_for_its_calls_to_end"),
     ("clean-stop.7", "drawn_runs_keep_the_pages_stop_properties"),
     ("meta-members.1", "a_leave_goes_only_once_a_ping_said_retiring"),
+    ("meta-members.1", "a_drain_goes_only_once_a_ping_said_draining"),
 ];
 
 /// The rows that are red now: those that failed a check, and those that

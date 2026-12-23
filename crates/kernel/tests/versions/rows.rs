@@ -28,11 +28,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_group_takes_up_no_version_below_its_own", a_group_takes_up_no_version_below_its_own),
     ("a_group_takes_up_no_settings_below_its_own", a_group_takes_up_no_settings_below_its_own),
     ("a_fold_raise_waits_for_every_copy_of_the_group", a_fold_raise_waits_for_every_copy_of_the_group),
+    ("a_learner_holds_a_fold_raise", a_learner_holds_a_fold_raise),
     (
         "a_log_that_names_no_fold_gets_the_highest_every_copy_runs",
         a_log_that_names_no_fold_gets_the_highest_every_copy_runs,
     ),
     ("a_log_that_names_a_fold_gets_none", a_log_that_names_a_fold_gets_none),
+    ("a_learner_is_counted_for_the_first_fold", a_learner_is_counted_for_the_first_fold),
     ("a_group_takes_up_the_settings_the_home_table_holds", a_group_takes_up_the_settings_the_home_table_holds),
     ("a_group_takes_up_nothing_it_has", a_group_takes_up_nothing_it_has),
     ("a_take_up_waits_for_every_copy_of_the_groups_config", a_take_up_waits_for_every_copy_of_the_groups_config),
@@ -45,6 +47,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_open_gate_judges_every_write", an_open_gate_judges_every_write),
     ("the_gate_opens_again_with_the_settings", the_gate_opens_again_with_the_settings),
     ("a_table_behind_the_groups_take_up_waits", a_table_behind_the_groups_take_up_waits),
+    ("a_table_behind_the_groups_version_take_up_waits", a_table_behind_the_groups_version_take_up_waits),
     ("a_settings_take_up_held_and_not_applied_holds_writes", a_settings_take_up_held_and_not_applied_holds_writes),
     (
         "a_copy_that_cannot_speak_its_groups_version_takes_no_write",
@@ -202,6 +205,38 @@ fn a_fold_raise_waits_for_every_copy_of_the_group() -> Result<(), String> {
     hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "a fold raise with a copy down")
 }
 
+/// Group `A`, `B`, `C` with `D` a learner: `A`, `B` and `C` run `(1, 1)`
+/// and `(1, 2)`, `D` runs `(1, 1)` alone.
+fn with_an_old_learner() -> (Built, Vec<u64>, Vec<u64>) {
+    let w = W {
+        learners: vec![D],
+        placement: vec![A, B, C, D],
+        record: Some(updated(&[A, B, C], &[D], &[A, B, C, D], 10)),
+        ..healthy()
+    };
+    let mut b = w.build();
+    all_say(&mut b, &[A, B, C], 1, &[(1, 1), (1, 2)]);
+    all_say(&mut b, &[D], 1, &[(1, 1)]);
+    (b, peers(&[A, B, C]), peers(&[D]))
+}
+
+/// `fold-version.6` over a learner: `D` does not run `(1, 2)`, so it holds
+/// the raise.
+fn a_learner_holds_a_fold_raise() -> Result<(), String> {
+    let (mut b, v, l) = with_an_old_learner();
+    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "a fold raise past a learner that cannot run it")?;
+    all_say(&mut b, &[D], 1, &[(1, 1), (1, 2)]);
+    hold(fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "no fold raise once the learner runs it")
+}
+
+/// `fold-version.1` over a learner: the first fold is the highest every
+/// copy runs, the learner counted, `(1, 1)`.
+fn a_learner_is_counted_for_the_first_fold() -> Result<(), String> {
+    let (b, v, l) = with_an_old_learner();
+    let me = Build::new(1, 1, &[(1, 1), (1, 2)]);
+    same("the fold due", fold_due(Held::default(), &me, &v, &l, &b.machines, &b.codes), Some((1, 1)))
+}
+
 /// `fold-version.1`: the highest fold every copy runs, `(1, 1)`.
 fn a_log_that_names_no_fold_gets_the_highest_every_copy_runs() -> Result<(), String> {
     let mut b = healthy().build();
@@ -350,6 +385,18 @@ fn a_settings_take_up_held_and_not_applied_holds_writes() -> Result<(), String> 
     same("the table behind", g.writes(), RETRY)?;
     let g = gate(&home_with(&[settings(2, &HASH, Some("a move"))]), &took(1), &build(1, 1), held);
     same("the table caught up", g.writes(), READ_ONLY)
+}
+
+/// The group took version 2 up, which this build speaks, but this
+/// thread's table still holds 1: the gate in force is not known, so the
+/// write waits.
+fn a_table_behind_the_groups_version_take_up_waits() -> Result<(), String> {
+    let home = home_with(&[version(1)]);
+    let mut own = took(1);
+    own.apply(4, &version_taken(2)).expect("a take-up");
+    let g = gate(&home, &own, &build(1, 2), Held { version: 2, ..Held::default() });
+    hold(g.stands(), "a copy that speaks both does not stand")?;
+    same("the refusal", g.writes(), RETRY)
 }
 
 /// The format model's `stand` and `rtake`: the group took 2 up; this build

@@ -10,6 +10,7 @@ use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E,
 pub const ROWS: &[(&str, Row)] = &[
     ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
     ("a_leave_goes_only_once_a_ping_said_retiring", a_leave_goes_only_once_a_ping_said_retiring),
+    ("a_drain_goes_only_once_a_ping_said_draining", a_drain_goes_only_once_a_ping_said_draining),
     ("a_stopping_server_takes_no_new_ask_once_said", a_stopping_server_takes_no_new_ask_once_said),
     ("drained_once_no_thread_has_an_ask_out_or_a_call", drained_once_no_thread_has_an_ask_out_or_a_call),
     ("the_stop_exits_clean_once_every_thread_is_done", the_stop_exits_clean_once_every_thread_is_done),
@@ -48,6 +49,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_group_whose_heard_voters_all_retire_is_not_carried", a_group_whose_heard_voters_all_retire_is_not_carried),
     ("a_leaver_counts_itself_only_where_it_is_a_voter", a_leaver_counts_itself_only_where_it_is_a_voter),
     ("a_leader_that_appended_its_own_removal_takes_no_write", a_leader_that_appended_its_own_removal_takes_no_write),
+    ("a_leader_made_a_learner_takes_no_write", a_leader_made_a_learner_takes_no_write),
     ("a_leaver_asks_once_and_again_after_its_time", a_leaver_asks_once_and_again_after_its_time),
     ("a_yes_at_or_above_its_log_end_ends_the_group", a_yes_at_or_above_its_log_end_ends_the_group),
     ("a_yes_below_its_log_end_is_dropped_and_it_asks_again", a_yes_below_its_log_end_is_dropped_and_it_asks_again),
@@ -59,6 +61,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ),
     ("a_leaving_leader_hands_the_group_over_too", a_leaving_leader_hands_the_group_over_too),
     ("a_stopping_leader_waits_for_its_calls_to_end", a_stopping_leader_waits_for_its_calls_to_end),
+    ("a_leaving_leader_waits_for_its_calls_to_end", a_leaving_leader_waits_for_its_calls_to_end),
     ("a_stopping_leader_hands_to_no_draining_voter", a_stopping_leader_hands_to_no_draining_voter),
     (
         "a_stopping_leader_hands_nothing_when_every_other_voter_drains",
@@ -90,6 +93,10 @@ pub const ROWS: &[(&str, Row)] = &[
         under_steady_writes_a_voter_that_leaves_drops_every_yes,
     ),
     ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
+    (
+        "a_dead_voter_of_five_is_removed_for_a_leave_past_leave_ms",
+        a_dead_voter_of_five_is_removed_for_a_leave_past_leave_ms,
+    ),
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
     ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
     ("no_voter_is_removed_for_a_leaver_that_does_not_answer", no_voter_is_removed_for_a_leaver_that_does_not_answer),
@@ -132,6 +139,15 @@ fn a_leave_goes_only_once_a_ping_said_retiring() -> Result<(), String> {
     hold(!s.goes(), "a leave's parts start before any ping said retiring")?;
     s.said();
     hold(s.goes(), "a leave's parts wait after a ping said retiring")
+}
+
+/// `meta-members.1` in a drain: its parts too start only once a ping
+/// said draining.
+fn a_drain_goes_only_once_a_ping_said_draining() -> Result<(), String> {
+    let mut s = Stop::new(Kind::Drain, T, LEAVE, THREADS);
+    hold(!s.goes(), "a drain's parts start before any ping said draining")?;
+    s.said();
+    hold(s.goes(), "a drain's parts wait after a ping said draining")
 }
 
 fn a_stopping_server_takes_no_new_ask_once_said() -> Result<(), String> {
@@ -356,6 +372,13 @@ fn a_leader_that_appended_its_own_removal_takes_no_write() -> Result<(), String>
     hold(!writes(peer(A), &peers(&[B, C, D])), "a leader that appended its own removal took a write")
 }
 
+/// `clean-stop.6`: a leader whose newest config made it a learner is none
+/// of its voters, so it takes no write; an only voter takes one.
+fn a_leader_made_a_learner_takes_no_write() -> Result<(), String> {
+    hold(!writes(peer(A), &peers(&[B, C, D])), "a leader made a learner took a write")?;
+    hold(writes(peer(A), &peers(&[A])), "an only voter refused a write")
+}
+
 fn a_leaver_asks_once_and_again_after_its_time() -> Result<(), String> {
     let mut g = Going::new();
     hold(g.ask(T, AGAIN), "no first ask")?;
@@ -411,6 +434,16 @@ fn a_leaving_leader_hands_the_group_over_too() -> Result<(), String> {
 
 fn a_stopping_leader_waits_for_its_calls_to_end() -> Result<(), String> {
     let mut b = stopping(&healthy(), Kind::Drain);
+    b.heal.calls(true);
+    same("calls running", b.step(NOW), Got::Wait)?;
+    b.heal.calls(false);
+    same("calls ended", b.step(NOW), Got::Transfer(B, false))
+}
+
+/// `clean-stop.7` in a leave: a leaving leader, as a draining one, hands
+/// its group over only once the group's calls at it have ended.
+fn a_leaving_leader_waits_for_its_calls_to_end() -> Result<(), String> {
+    let mut b = stopping(&healthy(), Kind::Leave);
     b.heal.calls(true);
     same("calls running", b.step(NOW), Got::Wait)?;
     b.heal.calls(false);
@@ -688,6 +721,24 @@ fn three_one_dead() -> W {
 fn a_dead_voter_is_removed_for_a_leave_past_leave_ms() -> Result<(), String> {
     let mut b = asked(&three_one_dead(), B, LEAVE, dials(false));
     same("the step", b.step(NOW), Got::Remove(C))
+}
+
+/// `clean-stop.5` of five: `B` leaving, `D` and `E` dead: `A` and `C`
+/// answer, two of five, not a majority, so past `leave.ms` the lowest dead
+/// voter, `D`, goes.
+fn a_dead_voter_of_five_is_removed_for_a_leave_past_leave_ms() -> Result<(), String> {
+    let five = [A, B, C, D, E];
+    let w = W {
+        voters: five.to_vec(),
+        placement: five.to_vec(),
+        record: Some(updated(&five, &[], &five, 10)),
+        ..healthy()
+    }
+    .says(B, RETIRING)
+    .answer(D, 12, Some(5_000))
+    .answer(E, 12, Some(5_000));
+    let mut b = asked(&w, B, LEAVE, dials(false));
+    same("the step", b.step(NOW), Got::Remove(D))
 }
 
 fn no_dead_voter_is_removed_before_leave_ms() -> Result<(), String> {
