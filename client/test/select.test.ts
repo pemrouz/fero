@@ -7,8 +7,8 @@ import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, END_CODE, MOVED, RETRY } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
 import { ONE_READ, PARTITION, STATE, WHOLE } from '../src/codec/flow.ts'
-import { EPOCH_MS, groupOfSlot, opened, settle, settled } from './script.ts'
-import { type Any, K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { EPOCH_MS, groupOfSlot, opened, settle, settled, type Any } from './script.ts'
+import { K, J, M, X, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 // ---- What a connect sends (CL3) ----
 

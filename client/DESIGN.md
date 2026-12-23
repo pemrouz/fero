@@ -568,7 +568,7 @@ These ids have no switch. A test holds each:
 | Id | Held by |
 |---|---|
 | `lens.1` | `write.test.ts`: a million steps keep and send nothing |
-| `subscribe.24`, `.26` | `write.test.ts`, `behind.test.ts`; no test names `.26` alone |
+| `subscribe.24`, `.26` | `write.test.ts` and `behind.test.ts`; no test names `.26` alone |
 | `subscribe.12` | `fold.test.ts` |
 | `subscribe.28` | `get.test.ts`; `flow`'s table |
 | `subscribe.3` | `flow`'s table |
@@ -638,9 +638,10 @@ No monitor sees a client that stops reading: its configuration, `slow`, is not b
 
 A table holds inputs against outputs, with no world. The client's run on `client/test/script.ts`, a scripted server on the client's own codec.
 
-- **C-open**, **C-write**, **C-link** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
+- **C-open**, **C-link** and **C-fold** are the files of those names in `client/test/`; `lease.test.ts` is C-open's too.
 - **C-select** is `select.test.ts`, and beside it `picture`, `delta`, `subs`, `get` and `behind`, one file a subject.
-- **C-answer** (`answer.test.ts`) is 2.4's table row by row, for a write, a call and a stream the caller gives, with holes and a new life.
+- **C-write** is `write.test.ts`, and beside it `issue`, `size`, `guard`, `op`, `ttl` and `queue`: what a write says, and what is refused where it is called.
+- **C-answer** is `answer.test.ts`, 2.4's table row by row, and beside it `wait`, `stream`, `call` and `mark`.
 - **C-codec** is `golden.test.ts` and `codec-*.test.ts` (3.3).
 - **F-flow** ([crates/flow/tests/common](../crates/flow/tests/common)) gives `flow` each input in each state, in both modes, holds its frames byte for byte to `wire`'s golden files, and holds CL4.
 

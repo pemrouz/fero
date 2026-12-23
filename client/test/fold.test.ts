@@ -12,8 +12,8 @@ import { readCursor } from '../src/codec/cursor.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, opened, settle, settled } from './script.ts'
-import { type Any, J, K, NONE, X, slot } from './reading.ts'
+import { EPOCH_MS, opened, Script, settle, settled, type Any, type ServerSub } from './script.ts'
+import { J, K, NONE, X, slot } from './reading.ts'
 
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 

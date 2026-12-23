@@ -7,8 +7,8 @@ import { AGAIN_MS } from '../src/net.ts'
 import { BAD_CURSOR, RETRY } from '../src/codec/code.ts'
 import { ONE_READ, PARTITION } from '../src/codec/flow.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, settle, settled } from './script.ts'
-import { type Any, K, J, M, X, slot, start, go, whole, subOf, keeper, placeOf, valueBytes, plain } from './reading.ts'
+import { Script, settle, settled, type Any, type ServerSub } from './script.ts'
+import { K, J, M, X, slot, start, go, whole, subOf, keeper, placeOf, valueBytes, plain } from './reading.ts'
 
 // ---- What a picture changes ----
 

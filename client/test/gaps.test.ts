@@ -18,10 +18,7 @@ import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Got } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { answer, fails, frameOf, keyIn, layout, manual, opened, Script, settle, settled, type Any, type Got } from './script.ts'
 
 // ---- The dials, against the values the page writes ----
 

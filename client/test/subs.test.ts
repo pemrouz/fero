@@ -9,8 +9,8 @@ import { FeroError } from '../src/error.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ONE_READ, PARTITION, putDelta, putSnap } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
-import { type ServerSub, EPOCH_MS, frameOf, groupOfSlot, settle, settled } from './script.ts'
-import { type Any, K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
+import { EPOCH_MS, frameOf, groupOfSlot, settle, settled, type Any, type ServerSub } from './script.ts'
+import { K, J, M, slot, NONE, start, go, whole, subOf, seqIn, keeper, change, deltaOn, placeOf, plain } from './reading.ts'
 
 // ---- Sent again ----
 

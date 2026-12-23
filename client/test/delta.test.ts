@@ -7,8 +7,8 @@ import { AGAIN_MS } from '../src/net.ts'
 import { END_CODE } from '../src/codec/code.ts'
 import { PARTITION } from '../src/codec/flow.ts'
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
-import { EPOCH_MS, settle } from './script.ts'
-import { type Any, K, J, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn } from './reading.ts'
+import { EPOCH_MS, settle, type Any } from './script.ts'
+import { K, J, X, slot, NONE, start, go, whole, subOf, cursorOf, seqIn, keeper, change, deltaOn } from './reading.ts'
 
 // ---- The cursor ----
 

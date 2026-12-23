@@ -7,10 +7,7 @@ import { WHOLE } from '../src/codec/flow.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { putValue } from '../src/codec/value.ts'
-import { type ServerSub, Script, groupOfSlot, keyIn, opened, settle } from './script.ts'
-
-/** The lens and handles as app code holds them, untyped. */
-export type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { type ServerSub, Script, groupOfSlot, keyIn, opened, settle, type Any } from './script.ts'
 
 /** Three keys of group 0. */
 export const K = keyIn(0)

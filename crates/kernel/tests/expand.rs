@@ -901,7 +901,7 @@ fn a_set_given_apart_that_holds_bytes_is_read_below_them() {
 /// and for each key a record's most, the row key's bytes and 2) against an
 /// empty batch's room, 2^20 less 55. At it, taken, its 2,000 records in
 /// one batch; one byte past it, `too-large`, nothing logged. The client
-/// reckons it the same way (`client/test/write.test.ts`, W1).
+/// reckons it the same way (`client/test/size.test.ts`, W1).
 #[test]
 fn w1_a_merge_at_an_empty_batch_s_room_is_taken_and_one_byte_past_is_too_large() {
     const ROOM: usize = (1 << 20) - 55;

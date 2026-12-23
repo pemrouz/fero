@@ -12,10 +12,7 @@ import { NOT_NOW_MS } from '../src/route.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
-import { fails, keyIn, lastWrite, opened, Script, settle, throwsCode } from './script.ts'
-
-/** The lens as app code holds it, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+import { fails, keyIn, lastWrite, opened, Script, settle, throwsCode, type Any } from './script.ts'
 
 DEEP.add('orders')
 

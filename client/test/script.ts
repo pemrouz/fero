@@ -22,11 +22,12 @@ import { type Drained } from '../src/link.ts'
 import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { type Resource } from '../src/opens.ts'
+import { NOT_NOW_MS } from '../src/route.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
-import { type Ask, type AskItem, readAsk } from '../src/codec/ask.ts'
+import { type Ask, type AskItem, encodeAskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
@@ -683,3 +684,37 @@ export const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
 export const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
   assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
 }
+
+/** A FeroError's code and outcome. */
+export const codeOf = async (p: PromiseLike<unknown>): Promise<[string, string]> => {
+  const e = await rejection(p)
+  assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
+  return [e.code, e.outcome]
+}
+
+/** The asks sent from `from` on, as [number, copy, address]. */
+export const sent = (s: Script, from = 0): Array<[unknown, number, string]> => s.got.slice(from).map((g) => [g.ask.numbers.number, g.ask.copy, g.address])
+
+/**
+ * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
+ * lets the client's wait pass, so the next copy has gone (2.4, "The wait after not now").
+ */
+export const notNow = async (s: Script, g: Got, code: number): Promise<void> => {
+  await answer(s, g, { code, retryAfter: 0 })
+  s.tick(NOT_NOW_MS)
+  await settle()
+}
+
+/** A value nested `n` deep. */
+export const deep = (n: number): unknown => {
+  let v: unknown = 1
+  for (let i = 0; i < n; i++) v = { v }
+  return v
+}
+
+/** The bytes of a write of `value` at row `k`, as encoded once at issue. */
+export const itemBytes = (k: string, value: unknown): number =>
+  encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value }, guard: { kind: 'none' }, marked: false } }).bytes.length
+
+/** The lens as app code holds it, untyped. */
+export type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
