@@ -61,7 +61,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 | crates/raft, raft-harness | etcd's Raft, ported (Apache-2.0, see NOTICE), and its tests | [README](crates/raft/README.md) |
 | crates/io | the shell: dir, journal, links, kernel threads, recorder | [SHELL](spec/SHELL.md) |
 | crates/node | the addon Node loads | [SHELL](spec/SHELL.md) 2.8 |
-| crates/rule | the rule marker, and the runner of a crate's plants | [README](spec/README.md) |
+| crates/rule | the rule marker, the runner of a crate's plants, a test run again with a rule off | [README](spec/README.md) |
 | crates/scan | Rust source read for each crate's `tests/rules.rs` | its head |
 | crates/sim, sim-run, wasm | the simulator: its worlds, its runner, its build for Node | [server DESIGN](server/DESIGN.md) 2.1 |
 | crates/codec-guard | the same records through Rust and through the client, rows compared | [SHELL](spec/SHELL.md) 5.6 |
