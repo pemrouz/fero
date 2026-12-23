@@ -1,6 +1,6 @@
 // A8's set(fn) (spec/SURFACE.md 5.10 picks 3 to 7; tests F1 to F7): a read, a call of fn, a write
 // guarded by what was read, and again on a conflict, at or past the conflict's current. Each test
-// names the rule whose plant turns it red (client/test/bite.ts).
+// names the rule whose plant turns it red (tools/bite.mjs).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { CONFLICT, FeroError } from '../src/error.ts'

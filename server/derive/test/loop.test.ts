@@ -1,6 +1,6 @@
 // R-loop (server/derive/DESIGN.md 5.4; R3's picks in its 6.3): the deriver's lives, on the
 // client's scripted server, the hand-made `#groups` and a hand-made source behind a stub of call
-// 3. Each test names the rule it holds; server/test/derive-bite.ts switches each off in turn and
+// 3. Each test names the rule it holds; tools/bite.mjs switches each off in turn and
 // needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'

@@ -48,6 +48,7 @@ const GATES = [
   // TypeScript, and the test world. The world's and the server's tests build their Rust halves by cargo.
   { id: 'ts-client', set: 'quick', run: tsTests('client/test/*.test.ts') },
   { id: 'ts-derive', set: 'quick', run: tsTests('server/derive/test/*.test.ts') },
+  { id: 'bite', set: 'full', run: 'node tools/bite.mjs', ends: 'ok bite' },
   { id: 'ts-server', set: 'full', cargo: true, run: tsTests('server/test/*.test.ts') },
   { id: 'ts-world', set: 'full', cargo: true, run: tsTests('world/**/*.test.ts') },
   { id: 'world', set: 'full', cargo: true, run: 'node world/run.ts --config base --seeds 1..200', ends: 'ok world' },
