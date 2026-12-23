@@ -32,7 +32,7 @@ mod heals;
 
 /// The one heap word `src/full.rs` names: a refusal's answer, pushed into
 /// the effects' answers.
-const ANSWER: &str = "fx.answers.push(answer(ask, DISK_FULL, None, None, false));";
+const ANSWER: &str = "fx.answers.push(ask.answer(DISK_FULL));";
 
 #[test]
 fn a_full_disk_s_code_names_no_heap_word() {

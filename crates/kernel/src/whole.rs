@@ -24,7 +24,6 @@ use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
 use wire::code::DONE;
 use wire::num::{ix64, len64, put_varint, Reader};
-use wire::record::Numbers;
 use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
 use wire::version::put_position;
@@ -32,16 +31,13 @@ use wire::Version;
 
 use crate::batch::{Fit, OpenMark, RECORD_MOST};
 use crate::chunks::Chunks;
-use crate::effect::{Effects, Verdict};
+use crate::effect::{Answer, Effects, Verdict};
 use crate::end::{end_of, Store};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
-use crate::judge::{
-    answer, judged, leave_out, spot_of, version_of, Sent, CROSS_PARTITION, ROOM_TOO_LARGE, UNENCODABLE,
-};
+use crate::judge::{judged, leave_out, retry, spot_of, version_of, CROSS_PARTITION, ROOM_TOO_LARGE, UNENCODABLE};
 use crate::place::KeyWords;
-use crate::run_stream::RETRY;
 use crate::streams::{Kept, Side};
 use crate::tail::{Made, Mark, Spot};
 
@@ -229,21 +225,8 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let p = &ask.parts;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
-        let Some((slot, sid, mark)) = self.stream(&w.change.rows(), &sent, fx) else { return };
-        if self.behind(|| w.change.rows(), &sent, own, mark, fx) {
-            return;
-        }
-        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let Some((slot, sid, mark)) = self.admit(ask, w, own, fx) else { return };
+        let (p, numbers) = (&ask.parts, ask.numbers());
         let first = w.change.rows().next();
         let (mut n, mut cross, mut bad) = (1u64, false, w.marked);
         for m in w.more() {
@@ -307,7 +290,7 @@ impl Group {
                 } else {
                     // No record (a remove of nothing with its record's rule
                     // off): the answer rests on the log end, as alone.
-                    let a = answer(ask, DONE, Some(last), None, false);
+                    let a = Answer { version: Some(last), ..ask.answer(DONE) };
                     self.tail.rest(a, self.open.count, false, fx);
                 }
                 judged(fx, Verdict::Taken(last), Some(last), p.number);
@@ -345,21 +328,8 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        let p = &ask.parts;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
-        let Some((slot, sid, mark)) = self.stream(&w.change.rows(), &sent, fx) else { return false };
-        if self.behind(|| w.change.rows(), &sent, own, mark, fx) {
-            return false;
-        }
-        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let Some((slot, sid, mark)) = self.admit(ask, w, own, fx) else { return false };
+        let (p, numbers) = (&ask.parts, ask.numbers());
         // A hand-in carries no room write, and a room write no mark: the
         // reads refuse both, so this is a guard.
         if own || check_mark(p.stream, w.marked).is_err() {
@@ -450,8 +420,7 @@ impl Group {
                 return false;
             }
             if fit == Fit::Wait {
-                fx.answers.push(answer(ask, RETRY, None, None, false));
-                judged(fx, Verdict::Retry, None, 0);
+                retry(ask.reply, ask.parts.copy, 0, fx);
                 return false;
             }
             return true;
@@ -629,7 +598,7 @@ impl Group {
         } else {
             // No record (a remove of nothing with its record's rule off):
             // the answer rests on the log end, as alone.
-            let a = answer(ask, DONE, Some(last), None, false);
+            let a = Answer { version: Some(last), ..ask.answer(DONE) };
             self.tail.rest(a, self.open.count, false, fx);
         }
         judged(fx, Verdict::Taken(last), Some(last), p.number);
@@ -646,29 +615,15 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) -> Option<(u16, u32, u64)> {
-        let p = &ask.parts;
-        let ch = w.change;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
-        let (slot, sid, mark) = self.stream(&ch.rows(), &sent, fx)?;
-        if self.behind(|| ch.rows(), &sent, true, mark, fx) {
-            return None;
-        }
-        let h = self.index.hash(ch.rows().bytes());
+        let at = self.admit(ask, w, true, fx)?;
+        let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
         if w.ttl != 0 {
-            self.judge_one::<true, true>(c, ask, w, None, (slot, sid, mark), (h, found), false, held, fx);
+            self.judge_one::<true, true>(c, ask, w, None, at, (h, found), false, held, fx);
         } else {
-            self.judge_one::<true, false>(c, ask, w, None, (slot, sid, mark), (h, found), false, held, fx);
+            self.judge_one::<true, false>(c, ask, w, None, at, (h, found), false, held, fx);
         }
-        Some((slot, sid, mark))
+        Some(at)
     }
 
     /// Answers `ask`, whose write `w` was a batch's refused item, once the
@@ -689,14 +644,10 @@ impl Group {
         fx: &mut Effects,
     ) {
         let (slot, sid, mark) = at;
-        let p = &ask.parts;
-        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let numbers = ask.numbers();
         match f {
             Fail::LeftOut => leave_out(ask, mark, fx),
-            Fail::Retry => {
-                fx.answers.push(answer(ask, RETRY, None, None, false));
-                judged(fx, Verdict::Retry, None, mark);
-            }
+            Fail::Retry => retry(ask.reply, ask.parts.copy, mark, fx),
             Fail::Refused { code } => {
                 let rows = w.change.rows().bytes();
                 let h = self.index.hash(rows);

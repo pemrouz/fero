@@ -151,16 +151,24 @@ pub(crate) struct Sent {
 }
 
 impl Sent {
-    /// An answer to the ask.
-    fn answer(&self, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
-        Answer { reply: self.reply, copy: self.copy, code, version, current, skipped, server: None }
+    /// A write's, or a bare mark's.
+    #[inline]
+    fn of(ask: &Ask<'_>) -> Sent {
+        let AskParts { stream, number, floor, copy, before, .. } = ask.parts;
+        Sent { reply: ask.reply, copy, stream, number, floor, before, call: false }
+    }
+
+    /// The answer to the ask that says `code` and no more.
+    #[inline]
+    fn answer(&self, code: u8) -> Answer {
+        Answer::plain(self.reply, self.copy, code)
     }
 
     /// An answer that goes at once, with no record and no change to the
     /// log end: `gap`, or `moved` for a slot the group's log does not hold
     /// open.
     fn at_once(&self, code: u8, fx: &mut Effects) {
-        fx.answers.push(self.answer(code, None, None, false));
+        fx.answers.push(self.answer(code));
     }
 }
 
@@ -222,8 +230,7 @@ impl Group {
                         return;
                     }
                     Fit::Wait => {
-                        fx.answers.push(answer(ask, RETRY, None, None, false));
-                        judged(fx, Verdict::Retry, None, 0);
+                        retry(ask.reply, ask.parts.copy, 0, fx);
                         k += u32::from(key_of(ask).is_some());
                         continue;
                     }
@@ -293,6 +300,26 @@ impl Group {
         warm.touched ^= acc;
     }
 
+    /// The steps before a write is judged, `ask`'s write `w`: its stream's
+    /// check, then the one for a live run it is behind, which a hand-in's
+    /// own write passes over (`run_stream.rs`). Gives what the first gave,
+    /// or none once the ask is answered.
+    #[inline]
+    pub(crate) fn admit(
+        &mut self,
+        ask: &Ask<'_>,
+        w: &Write<'_>,
+        own: bool,
+        fx: &mut Effects,
+    ) -> Option<(u16, u32, u64)> {
+        let sent = Sent::of(ask);
+        let at = self.stream(&w.change.rows(), &sent, fx)?;
+        if self.behind(|| w.change.rows(), &sent, own, at.2, fx) {
+            return None;
+        }
+        Some(at)
+    }
+
     /// The stream check, the first step for a write and for a call alike
     /// (DESIGN 2.5 steps 2 and 3): `rows` is the ask's row key, a write's
     /// change's or a call's path's. An ask at or below its stream's mark is
@@ -357,7 +384,7 @@ impl Group {
     /// refusal's does, so it never goes before the end has committed. Off,
     /// it goes at once (`client-sessions.9`).
     fn lapsed(&mut self, s: &Sent, fx: &mut Effects) {
-        let a = s.answer(LAPSED, None, None, false);
+        let a = s.answer(LAPSED);
         if rule!("client-sessions.9", true, off = false) {
             self.tail.rest(a, self.open.count, s.call, fx);
         } else {
@@ -417,23 +444,9 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let p = &ask.parts;
-        let ch = w.change;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
-        let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return };
-        if self.behind(|| ch.rows(), &sent, own, mark, fx) {
-            return;
-        }
+        let Some(at) = self.admit(ask, w, own, fx) else { return };
         let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
-        self.judge_one::<false, false>(c, ask, w, None, (slot, sid, mark), found, never, held, fx);
+        self.judge_one::<false, false>(c, ask, w, None, at, found, never, held, fx);
     }
 
     /// A write with a ttl, `ask`'s one write `w` (`writer-time.4`;
@@ -462,31 +475,16 @@ impl Group {
                 _ if own => {}
                 Fit::Full => return true,
                 Fit::Wait => {
-                    fx.answers.push(answer(ask, RETRY, None, None, false));
-                    judged(fx, Verdict::Retry, None, 0);
+                    retry(ask.reply, ask.parts.copy, 0, fx);
                     return false;
                 }
                 Fit::Fits => {}
             }
         }
-        let p = &ask.parts;
-        let ch = w.change;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
-        let Some((slot, sid, mark)) = self.stream(&ch.rows(), &sent, fx) else { return false };
-        if self.behind(|| ch.rows(), &sent, own, mark, fx) {
-            return false;
-        }
-        let h = self.index.hash(ch.rows().bytes());
+        let Some(at) = self.admit(ask, w, own, fx) else { return false };
+        let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<false, true>(c, ask, w, None, (slot, sid, mark), (h, found), never, held, fx);
+        self.judge_one::<false, true>(c, ask, w, None, at, (h, found), never, held, fx);
         false
     }
 
@@ -518,7 +516,7 @@ impl Group {
     ) {
         let p = &ask.parts;
         let ch = w.change;
-        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let numbers = ask.numbers();
         // What slice 1 leaves out by anything but a name of the path: left
         // out whatever the path names, so it changes nothing, not even the
         // mark (DESIGN 2.5).
@@ -924,8 +922,7 @@ impl Group {
         if B {
             self.whole.refuse(Fail::Retry);
         } else {
-            fx.answers.push(answer(ask, RETRY, None, None, false));
-            judged(fx, Verdict::Retry, None, mark);
+            retry(ask.reply, ask.parts.copy, mark, fx);
         }
     }
 
@@ -1042,14 +1039,18 @@ impl Group {
                 if k.at & BATCH != 0 || k.at > commit {
                     count!(self, repeats_tail);
                 }
-                let a = s.answer(k.code, k.version(), k.current(), k.skipped);
+                let (version, current) = (k.version(), k.current());
+                let a = Answer { version, current, skipped: k.skipped, ..s.answer(k.code) };
                 if committed(&k, commit) {
                     fx.answers.push(a);
                 } else {
                     self.tail.hold(a, k.at, s.call);
                 }
             }
-            None => self.tail.rest(s.answer(DONE, None, None, true), self.open.count, s.call, fx),
+            None => {
+                let a = Answer { skipped: true, ..s.answer(DONE) };
+                self.tail.rest(a, self.open.count, s.call, fx);
+            }
         }
         judged(fx, Verdict::Repeat, None, mark);
     }
@@ -1091,7 +1092,7 @@ impl Group {
         let logged = rule!("srchi-marks.6", w.marked, off = false)
             || rule!("client-sessions.7", ask.parts.copy != 0, off = true);
         if !logged {
-            self.rest(answer(ask, code, None, current, false), fx);
+            self.rest(Answer { current, ..ask.answer(code) }, fx);
             judged(fx, verdict, None, mark);
             return;
         }
@@ -1124,7 +1125,7 @@ impl Group {
         fx: &mut Effects,
     ) {
         if !self.whole.on && RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
-            self.rest(answer(ask, TOO_LARGE, None, None, false), fx);
+            self.rest(ask.answer(TOO_LARGE), fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }
@@ -1164,7 +1165,7 @@ impl Group {
                     return;
                 }
             }
-            self.rest(answer(ask, DONE, Some(v), None, false), fx);
+            self.rest(Answer { version: Some(v), ..ask.answer(DONE) }, fx);
             if self.whole.on {
                 return;
             }
@@ -1202,15 +1203,7 @@ impl Group {
     /// Its answer is done with no version.
     fn bare(&mut self, ask: &Ask<'_>, slot: u16, fx: &mut Effects) {
         let p = &ask.parts;
-        let sent = Sent {
-            reply: ask.reply,
-            copy: p.copy,
-            stream: p.stream,
-            number: p.number,
-            floor: p.floor,
-            before: p.before,
-            call: false,
-        };
+        let sent = Sent::of(ask);
         // A slot the group's resource does not have, or one past the 4,096
         // a record's slot holds, is left out before the stream table, so
         // no stream is made (the deriver's design, 2.9).
@@ -1249,13 +1242,13 @@ impl Group {
             leave_out(ask, mark, fx);
             return;
         }
-        let numbers = Numbers { stream: p.stream, number: p.number, floor: p.floor };
+        let numbers = ask.numbers();
         let kept = Kept::new(p.number, DONE, false, None, None, self.tail.open_mark());
         // The mark lands in a record of its own, so it commits with that
         // record. Off, the log end's mark is raised and no record is put.
         if !rule!("srchi-marks.12", true, off = false) {
             self.streams.note(sid, Side::End, p.floor, kept, true);
-            self.rest(answer(ask, DONE, None, None, false), fx);
+            self.rest(ask.answer(DONE), fx);
             judged(fx, Verdict::Taken(Version::ZERO), None, p.number);
             return;
         }
@@ -1372,13 +1365,16 @@ pub(crate) fn version_of(seq: u64) -> Version {
 /// Refuses `ask` at once by [`LEFT_OUT`], with no record and no change to
 /// the log end; `mark` is its stream's.
 pub(crate) fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
-    fx.answers.push(answer(ask, LEFT_OUT, None, None, false));
+    fx.answers.push(ask.answer(LEFT_OUT));
     judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
 }
 
-/// An answer to ask `a`.
-pub(crate) fn answer(a: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skip: bool) -> Answer {
-    Answer { reply: a.reply, copy: a.parts.copy, code, version, current, skipped: skip, server: None }
+/// Answers copy `copy` of `reply`'s ask `retry` at once, with no record
+/// and no change to the log end; `mark` is its stream's.
+#[cold]
+pub(crate) fn retry(reply: Reply, copy: u64, mark: u64, fx: &mut Effects) {
+    fx.answers.push(Answer::plain(reply, copy, RETRY));
+    judged(fx, Verdict::Retry, None, mark);
 }
 
 /// The judgement the simulator's `judge` monitor reads, when the tally is

@@ -216,15 +216,7 @@ impl Group {
         for number in numbers {
             count!(self, hands_dropped);
             fx.hand(fx.count(), number);
-            fx.answers.push(Answer {
-                reply,
-                copy: 0,
-                code: UNKNOWN,
-                version: None,
-                current: None,
-                skipped: false,
-                server: None,
-            });
+            fx.answers.push(Answer::plain(reply, 0, UNKNOWN));
             judged(fx, Verdict::Dropped, None, 0);
         }
     }
@@ -264,7 +256,7 @@ impl Group {
             // handed-in write's does; `disk-full`'s not now goes at once, as
             // at the door (spec/HEAL.md 2.11). Neither leaves a record.
             let (answers, stand) = (fx.count(), self.tail.stand());
-            let a = Answer { reply, copy: 0, code, version: None, current: None, skipped: false, server: None };
+            let a = Answer::plain(reply, 0, code);
             if code == crate::full::DISK_FULL {
                 fx.answers.push(a);
             } else {
@@ -383,15 +375,7 @@ impl Group {
 /// world never sends one, so the path that calls this is cold.
 #[cold]
 pub(crate) fn leave_out_own(reply: Reply, copy: u64, fx: &mut Effects) {
-    fx.answers.push(Answer {
-        reply,
-        copy,
-        code: FORBIDDEN,
-        version: None,
-        current: None,
-        skipped: false,
-        server: None,
-    });
+    fx.answers.push(Answer::plain(reply, copy, FORBIDDEN));
     judged(fx, Verdict::Refused(FORBIDDEN), None, 0);
 }
 

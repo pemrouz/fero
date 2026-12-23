@@ -28,7 +28,7 @@ use wire::hand::Writes;
 use crate::effect::{Effects, Verdict};
 use crate::group::Group;
 use crate::input::Ask;
-use crate::judge::{answer, judged};
+use crate::judge::judged;
 use crate::members::{Machine, FULL};
 
 pub use wire::code::DISK_FULL;
@@ -143,7 +143,7 @@ pub(crate) fn refused(ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> bool {
     if !data(w) && !w.more().any(|m| m.is_ok_and(|m| data(&m))) {
         return false;
     }
-    fx.answers.push(answer(ask, DISK_FULL, None, None, false));
+    fx.answers.push(ask.answer(DISK_FULL));
     // Nothing of the stream is read, so the judgement's mark is 0, as at
     // the cap's `retry`.
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);

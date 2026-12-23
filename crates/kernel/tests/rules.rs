@@ -550,10 +550,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
     (
         "calls.rs",
         "push",
-        7,
+        6,
         "a running call, a call handed up, the `unknown` of a loss and of a drop, a buffer given back and a new \
-         buffer, and the `retry` of a call that does not fit what is left of the open batch while the batch \
-         before waits (`links.4`): tokens and numbers",
+         buffer: tokens and numbers",
     ),
     (
         "calls.rs",
@@ -664,7 +663,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
     (
         "judge.rs",
         "push",
-        22,
+        20,
         "into those lists; the step's answers and judgements, which hold numbers; the tail rows of a record and of a \
          session's end, which hold numbers and where the change sits in the batch; and what a batch's item changed \
          and gave (`whole.rs`): log-end facts, stream notes and versions, numbers and at most 9 bytes each",
@@ -694,12 +693,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
     ),
     ("run_stream.rs", "Vec", 2, "brought in, and the buffer of the running calls' partition names a name is put into"),
     ("run_stream.rs", "vec", 1, "the path that brings `Vec` in"),
-    (
-        "run_stream.rs",
-        "push",
-        2,
-        "the tag of a taken call's partition name, and the `retry` answer: a byte, and a token with a code",
-    ),
+    ("run_stream.rs", "push", 1, "the tag of a taken call's partition name: a byte"),
     (
         "run_stream.rs",
         "extend_from_slice",
@@ -822,10 +816,9 @@ const COPY_SITES: [(&str, &str, usize, &str); 70] = [
     (
         "whole.rs",
         "push",
-        10,
-        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; the counts in a \
-         merge's and a room write's records' keys, and where a given row's step sits: numbers; and the `retry` of a \
-         room write, or of a batch, that does not fit or needs the writer's time: a token and a code",
+        8,
+        "a client batch's answer list: an array's tag for it and for each item, and a bytes tag; and the counts in a \
+         merge's and a room write's records' keys, and where a given row's step sits: numbers",
     ),
     ("whole.rs", "put_varint", 3, "brought in, and the two arrays' lengths written"),
     ("whole.rs", "put_bytes", 2, "brought in, and an item's version written as bytes"),

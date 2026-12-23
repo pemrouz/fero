@@ -66,9 +66,9 @@ use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
-use crate::judge::{count, judged, version_of, Sent, TOO_LARGE};
+use crate::judge::{count, judged, retry, version_of, Sent, TOO_LARGE};
 use crate::lead::UNKNOWN;
-use crate::run_stream::{Part, RETRY};
+use crate::run_stream::Part;
 use crate::streams::{Kept, Side};
 use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
 #[cfg(feature = "tally")]
@@ -126,7 +126,7 @@ struct Run {
 impl Run {
     /// The call's answer by `code`.
     fn answer(&self, code: u8) -> Answer {
-        Answer { reply: self.reply, copy: self.copy, code, version: None, current: None, skipped: false, server: None }
+        Answer::plain(self.reply, self.copy, code)
     }
 
     /// The answer of a call whose run this copy can no longer end.
@@ -471,17 +471,7 @@ impl Group {
                 return;
             }
             Fit::Wait => {
-                let a = Answer {
-                    reply: call.reply,
-                    copy: call.copy,
-                    code: RETRY,
-                    version: None,
-                    current: None,
-                    skipped: false,
-                    server: None,
-                };
-                fx.answers.push(a);
-                judged(fx, Verdict::Retry, None, 0);
+                retry(call.reply, call.copy, 0, fx);
                 return;
             }
             Fit::Fits | Fit::Never => {}
@@ -508,15 +498,7 @@ impl Group {
         // either, so it is never logged: it rests on the log end as a first
         // send's does, and starts no run.
         if fit == Fit::Never {
-            let a = Answer {
-                reply: call.reply,
-                copy: call.copy,
-                code: TOO_LARGE,
-                version: None,
-                current: None,
-                skipped: false,
-                server: None,
-            };
+            let a = Answer::plain(call.reply, call.copy, TOO_LARGE);
             self.tail.rest(a, self.open.count, true, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;

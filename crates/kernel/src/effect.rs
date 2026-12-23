@@ -52,6 +52,15 @@ pub struct Answer {
     pub server: Option<u32>,
 }
 
+impl Answer {
+    /// The answer that says `code` and no more, to copy `copy` of
+    /// `reply`'s ask. One with a version in it is made from this.
+    #[inline]
+    pub(crate) fn plain(reply: Reply, copy: u64, code: u8) -> Answer {
+        Answer { reply, copy, code, version: None, current: None, skipped: false, server: None }
+    }
+}
+
 /// Where some bytes sit in a buffer of the effects: a notice's in
 /// [`Effects::arena`], a call's value in [`Effects::results`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -48,9 +48,9 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::change::{Step, Steps, STEP_NUMBER, STEP_TEXT};
 
-use crate::effect::{Answer, Effects, Verdict};
+use crate::effect::Effects;
 use crate::group::Group;
-use crate::judge::{judged, Sent};
+use crate::judge::{retry, Sent};
 
 pub(crate) use wire::code::RETRY;
 
@@ -126,16 +126,7 @@ impl Group {
         if !live {
             return false;
         }
-        fx.answers.push(Answer {
-            reply: s.reply,
-            copy: s.copy,
-            code: RETRY,
-            version: None,
-            current: None,
-            skipped: false,
-            server: None,
-        });
-        judged(fx, Verdict::Retry, None, mark);
+        retry(s.reply, s.copy, mark, fx);
         true
     }
 }
