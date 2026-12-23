@@ -3,8 +3,8 @@
 // to its bytes and its bytes decode to its meaning, all of them; a bad- file's bytes must be
 // refused by the name it gives, leaving the reader where it was.
 //
-// Files are read as wire's own golden test reads them: the first line is `= ` and the meaning
-// as one line of JSON; each line after is hex bytes, then `#` and the SHAPES field. A file of
+// Files are read as wire's own golden test reads them (golden.ts): the first line is `= ` and the
+// meaning as one line of JSON; each line after is hex bytes, then `#` and the SHAPES field. A file of
 // a form the codec does not build yet (the tape, which another lane brings) is counted as not
 // built, so a new form does not turn this gate red before its code exists.
 // A record's "mark" is bit 6 of its kind byte, which the client's writer sets from its numbers:
@@ -33,56 +33,18 @@ import { type SlotAt, checkCursor, putCursor, readCursorLoose } from '../src/cod
 import { putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Answer, type CheckAnswer, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { type Delta, type Snap, type Sub, type End, putDelta, putEnd, putSnap, putSub, readDelta, readEnd, readSnap, readSub } from '../src/codec/flow.ts'
-import { PAST_SAFE } from './bytes.ts'
-
-const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
+import { PAST_SAFE, hex } from './bytes.ts'
+import { GOLDEN, type J, changeOf, parse, partsOf, stepOf, unhex, valueOf, writeOf } from './golden.ts'
 
 /**
  * At least this many files are checked, so a folder that is not read whole is seen.
  */
 const BUILT_AT_LEAST = 458
 
-type J = any
+// The codec's values as the meaning's JSON, and the records and messages both ways; golden.ts has
+// the way in for a value, a change and a write.
 
-const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-const unhex = (s: string): Uint8Array => {
-  assert.match(s, /^([0-9a-f]{2})*$/, `"${s}" is not lowercase hex`)
-  const out = new Uint8Array(s.length / 2)
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(s.slice(2 * i, 2 * i + 2), 16)
-  return out
-}
-
-/** A golden file's meaning and bytes, read as wire's golden test reads them. */
-const parse = (name: string, text: string): { meaning: J, bytes: Uint8Array } => {
-  const lines = text.split('\n')
-  if (lines[lines.length - 1] === '') lines.pop()
-  const first = lines[0] ?? ''
-  assert.ok(first.startsWith('= '), `${name}:1: the first line is not "= " and the meaning`)
-  const out: number[] = []
-  for (let n = 1; n < lines.length; n++) {
-    const line = lines[n] as string
-    const at = `${name}:${n + 1}`
-    const hash = line.indexOf('#')
-    assert.ok(hash >= 0, `${at}: no "#" and SHAPES field`)
-    assert.ok(line.slice(hash + 1).trimStart().startsWith('SHAPES '), `${at}: the field does not name SHAPES`)
-    const tokens = line.slice(0, hash).split(/\s+/).filter((t) => t !== '')
-    assert.ok(tokens.length > 0, `${at}: no bytes`)
-    for (const t of tokens) {
-      assert.match(t, /^[0-9a-f]{2}$/, `${at}: "${t}" is not two lowercase hex digits`)
-      out.push(parseInt(t, 16))
-    }
-  }
-  return { meaning: JSON.parse(first.slice(2)), bytes: Uint8Array.from(out) }
-}
-
-// The meaning's JSON to the codec's JavaScript, and back.
-
-/** A float's bits, as 16 hex digits, to the number they are, and back; a NaN's bits are its one form. */
-const floatOf = (bits: string): number => {
-  const v = new DataView(new ArrayBuffer(8))
-  v.setBigUint64(0, BigInt('0x' + bits))
-  return v.getFloat64(0)
-}
+/** A float's bits as 16 hex digits, a NaN's in their one form. */
 const floatBits = (n: number): string => {
   if (Number.isNaN(n)) return '7ff8000000000000'
   const v = new DataView(new ArrayBuffer(8))
@@ -91,25 +53,6 @@ const floatBits = (n: number): string => {
 }
 /** Whether a number is tag 5's: a whole number of i32 other than -0. */
 const isI32 = (n: number): boolean => Number.isInteger(n) && n >= -(2 ** 31) && n < 2 ** 31 && !Object.is(n, -0)
-
-const valueOf = (j: J): unknown => {
-  switch (j[0]) {
-    case 'null': return null
-    case 'undefined': return undefined
-    case 'bool': return j[1]
-    case 'int': return Number(j[1])
-    case 'float': return floatOf(j[1])
-    case 'text': return j[1]
-    case 'bytes': return unhex(j[1])
-    case 'array': return (j[1] as J[]).map(valueOf)
-    case 'object': {
-      const o: Record<string, unknown> = {}
-      for (const [k, v] of j[1] as [string, J][]) Object.defineProperty(o, k, { value: valueOf(v), writable: true, enumerable: true, configurable: true })
-      return o
-    }
-    default: throw new Error(`a value of kind ${j[0]}`)
-  }
-}
 
 const valueJson = (v: unknown): J => {
   if (v === null) return ['null']
@@ -122,16 +65,8 @@ const valueJson = (v: unknown): J => {
   return ['object', Object.keys(v as object).map((k) => [k, valueJson((v as Record<string, unknown>)[k])])]
 }
 
-const stepOf = (j: J): Step => j[0] === 'text' ? j[1] : Number(j[1])
 const stepJson = (s: Step): J => typeof s === 'string' ? ['text', s] : ['number', String(s)]
 
-const changeOf = (j: J): Change => ({
-  type: j.type,
-  rows: j.rows.map(stepOf),
-  path: j.path.map(stepOf),
-  at: j.at === null ? null : stepOf(j.at),
-  value: j.type === 'remove' ? undefined : valueOf(j.value),
-})
 const changeJson = (c: Change): J => ({
   type: c.type,
   rows: c.rows.map(stepJson),
@@ -174,17 +109,8 @@ const recordJson = (r: LogRecord): J => {
   return j
 }
 
-const partsOf = (j: J) => ({ epoch: Number(j.epoch), seq: Number(j.seq) })
 const partsJson = (p: { epoch: number, seq: number }): J => ({ epoch: String(p.epoch), seq: String(p.seq) })
 
-const guardOf = (j: J): Guard => {
-  switch (j[0]) {
-    case 'version': return { kind: 'version', version: partsOf(j[1]) }
-    case 'equals': return { kind: 'equals', value: valueOf(j[1]) }
-    case 'lock': return { kind: 'lock', name: j[1], token: partsOf(j[2]) }
-    default: return { kind: j[0] }
-  }
-}
 const guardJson = (g: Guard): J => {
   switch (g.kind) {
     case 'version': return ['version', partsJson(g.version)]
@@ -199,21 +125,9 @@ const slotsOf = (j: J): SlotAt[] => (j as J[]).map((e) => ({ slot: Number(e.slot
 const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
 const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
 
-// An op (field 16), as wire's golden_link.rs prints one: a write with no op has no `op` key, so
-// a file of before ops reads as it did; and so a room write's `room` (spec/SURFACE.md 5.9),
-// there only when it is set, and a write's `ttl` (field 20), there only when it has one.
-const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
-const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
 const opJson = (o: Op): J => o.kind === 'bounded'
   ? ['bounded', { min: nullOr(o.min, (b) => valueJson(b.value)), max: nullOr(o.max, (b) => valueJson(b.value)) }]
   : [o.kind]
-const writeOf = (j: J): AskWrite => {
-  const w: AskWrite = { change: changeOf(j.change), guard: guardOf(j.guard), marked: j.mark }
-  if (j.ttl !== undefined) w.ttl = Number(j.ttl)
-  if (j.op !== undefined) w.op = opOf(j.op)
-  if (j.room === true) w.room = true
-  return w
-}
 const writeJson = (w: AskWrite): J => {
   const j: J = { change: changeJson(w.change), guard: guardJson(w.guard), mark: w.marked }
   if (w.ttl !== undefined) j.ttl = String(w.ttl)

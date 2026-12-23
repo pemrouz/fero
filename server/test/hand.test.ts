@@ -6,65 +6,17 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
-import { type AskWrite, type Guard, type Op, encodeAskItem } from '../../client/src/codec/ask.ts'
-import type { Change, Step } from '../../client/src/codec/change.ts'
+import { type AskWrite, encodeAskItem } from '../../client/src/codec/ask.ts'
 import { codeName } from '../../client/src/codec/code.ts'
+import { GOLDEN, type J, parse, unhex, valueOf, writeOf } from '../../client/test/golden.ts'
 import { type HandOutcome, putChange, putHandIn } from '../hand.ts'
 import { readHand } from './stub.ts'
 
-const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
-
-type J = any
-
-const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (h) => parseInt(h, 16))
-
-/** A golden file's meaning and bytes, as wire's golden test reads them. */
-const parse = (text: string): { meaning: J, bytes: Uint8Array } => {
-  const lines = text.split('\n').filter((l) => l !== '')
-  const bytes: number[] = []
-  for (const line of lines.slice(1)) {
-    for (const t of line.slice(0, line.indexOf('#')).split(/\s+/).filter((x) => x !== '')) bytes.push(parseInt(t, 16))
-  }
-  return { meaning: JSON.parse((lines[0] as string).slice(2)), bytes: Uint8Array.from(bytes) }
-}
-
-const valueOf = (j: J): unknown => {
-  switch (j[0]) {
-    case 'null': return null
-    case 'undefined': return undefined
-    case 'bool': return j[1]
-    case 'int': return Number(j[1])
-    case 'text': return j[1]
-    case 'array': return (j[1] as J[]).map(valueOf)
-    case 'object': return Object.fromEntries((j[1] as [string, J][]).map(([k, v]) => [k, valueOf(v)]))
-    default: throw new Error(`a value of kind ${j[0]}`)
-  }
-}
 const valueBytes = (j: J): Uint8Array => {
   const w = new Writer(16)
   putValue(w, valueOf(j))
   return w.copy()
 }
-const stepOf = (j: J): Step => (j[0] === 'text' ? j[1] : Number(j[1]))
-const changeOf = (j: J): Change => ({
-  type: j.type, rows: j.rows.map(stepOf), path: j.path.map(stepOf), at: j.at === null ? null : stepOf(j.at),
-  value: j.type === 'remove' ? undefined : valueOf(j.value),
-})
-const guardOf = (j: J): Guard => {
-  switch (j[0]) {
-    case 'version': return { kind: 'version', version: { epoch: Number(j[1].epoch), seq: Number(j[1].seq) } }
-    case 'equals': return { kind: 'equals', value: valueOf(j[1]) }
-    default: return { kind: j[0] } as Guard
-  }
-}
-const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
-const opOf = (j: J): Op =>
-  j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
-/** A change's write: its change and guard, and its ttl and op, each only when the file has it. */
-const writeOf = (c: J): AskWrite => ({
-  change: changeOf(c.change), guard: guardOf(c.guard), marked: false,
-  ...(c.ttl === undefined ? {} : { ttl: Number(c.ttl) }), ...(c.op === undefined ? {} : { op: opOf(c.op) }),
-})
 const outcomeOf = (j: J): HandOutcome =>
   j[0] === 'goes' ? { kind: 'goes' }
     : j[0] === 'ended' ? { kind: 'ended', value: valueBytes(j[1]) }
@@ -75,7 +27,7 @@ const files = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('hand-') && f.en
 test('each legal golden hand-in file: its meaning writes its bytes, and its bytes read back to its meaning', () => {
   assert.ok(files.length >= 17, `${files.length} hand-in files`)
   for (const f of files) {
-    const { meaning: m, bytes } = parse(fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
+    const { meaning: m, bytes } = parse(f, fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
     assert.equal(m.form, 'hand-in', f)
     const w = new Writer(64)
     const head = { resource: unhex(m.resource), group: Number(m.group), link: Number(m.link), ask: Number(m.ask) }
@@ -99,7 +51,7 @@ test('the stub refuses every hand-in wire refuses: each bad golden file', () => 
   const bad = fs.readdirSync(GOLDEN).filter((f) => f.startsWith('bad-hand-') && f.endsWith('.txt')).sort()
   assert.ok(bad.length >= 30, `${bad.length} bad hand-in files`)
   for (const f of bad) {
-    const { meaning, bytes } = parse(fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
+    const { meaning, bytes } = parse(f, fs.readFileSync(new URL(f, GOLDEN), 'utf8'))
     assert.equal(typeof meaning.refused, 'string', f)
     assert.throws(() => readHand(bytes), Error, f)
   }
