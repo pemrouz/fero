@@ -368,7 +368,7 @@ fn report(w: &mut World) -> Option<Report> {
         };
         if held {
             r.held += 1;
-            if stop::carried(peer(s), &peers(&w.groups[g].voters), &me.machines) {
+            if stop::keeps(peer(s), &peers(&w.groups[g].voters), &me.machines) {
                 r.carried += 1;
             }
         }

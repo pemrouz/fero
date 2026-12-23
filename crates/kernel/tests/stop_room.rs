@@ -125,6 +125,8 @@ fn the_stop_and_the_versions_name_no_heap_word() {
             "pub fn refusal(",
             "pub fn free(",
             "pub fn carried(",
+            "pub fn keeps(",
+            "pub fn late(",
             "pub fn writes(",
             "pub fn ask(",
             "pub fn yes(",

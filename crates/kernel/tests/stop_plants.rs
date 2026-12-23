@@ -53,7 +53,7 @@ use std::panic::catch_unwind;
 /// red. HEAL 4's `clean-stop` tests, the kernel's half: `.1`, a retiring
 /// voter with no spare removed; `.2`, a yes past the voters left, and a
 /// yes kept past the leaver's own log; `.3`, a leave that stops as a crash
-/// while a group is carried; `.4`, the only voter's promotion and the
+/// while every group it holds keeps it; `.4`, the only voter's promotion and the
 /// removal from two; `.5`, the dead voter kept; `.6`, a write taken after
 /// a leader's own removal; `.7`, the drain's hand-over and its follower's
 /// wait; `meta-members.1`, the threads' parts started before the ping.
@@ -63,7 +63,8 @@ const PLANTS: &[(&str, &str)] = &[
     ("clean-stop.2", "a_yes_below_its_log_end_is_dropped_and_it_asks_again"),
     ("clean-stop.2", "no_yes_while_a_voter_left_lacks_the_commit"),
     ("clean-stop.2", "drawn_runs_keep_the_pages_stop_properties"),
-    ("clean-stop.3", "a_leave_waits_past_its_due_time_while_a_group_is_carried"),
+    ("clean-stop.3", "a_leave_waits_past_its_due_time_while_every_group_keeps_it"),
+    ("clean-stop.3", "a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time"),
     ("clean-stop.4", "a_leaving_only_voter_promotes_a_caught_up_learner"),
     ("clean-stop.4", "the_leader_removes_a_retiring_leaver_from_two_voters"),
     ("clean-stop.5", "a_dead_voter_is_removed_for_a_leave_past_leave_ms"),

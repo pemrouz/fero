@@ -1200,7 +1200,8 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   takes a new ask (`takes`; `refusal` gives `moved` or `no-leader`), and
   the exit (`exit`: wait, clean, or due). Each group's part: `free`,
   whether a draining follower may go; `carried`, whether a hand-over can
-  still finish a leave's group; `writes`, whether a leader takes a write;
+  still finish a leave's group, and `keeps`, whether a group keeps the
+  leaver waiting past `leave.ms`; `writes`, whether a leader takes a write;
   and `Going`, a leaver's ask of the group's leader and the yes it
   takes, kept only while its log holds no more than the yes's index. In
   `heal.rs`, a stopping leader hands each group over once its calls

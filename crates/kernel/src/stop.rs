@@ -8,7 +8,8 @@
 //!   server takes a new ask, and the exit.
 //! - Each group's part, on the thread that holds it: [`free`], whether a
 //!   draining follower may go; [`carried`], whether a hand-over can still
-//!   finish a leave's group; [`Going`], a leaver's ask of the group's
+//!   finish a leave's group, and [`keeps`], whether the group keeps a
+//!   leave waiting past `leave.ms`; [`Going`], a leaver's ask of the group's
 //!   leader and the yes it takes; and in `heal.rs`, the stopping leader's
 //!   hand-over and the leader's side of a leave, at the reads of this
 //!   file's functions, so every marker sits here.
@@ -63,7 +64,8 @@ pub struct Report {
     /// follows in a drain that is not [`free`], one a leave is not done
     /// with.
     pub held: u32,
-    /// Of `held`, those a hand-over can still finish ([`carried`]).
+    /// Of `held`, those that keep a leave waiting past `leave.ms`
+    /// ([`keeps`]).
     pub carried: u32,
 }
 
@@ -191,6 +193,14 @@ impl Stop {
         self.sum
     }
 
+    /// Whether the due time has come at `now`: from then on a call still
+    /// out ends `unknown` (HEAL 2.7, "Calls are not cut off"), so a leave
+    /// that waits on waits on its groups alone.
+    #[must_use]
+    pub fn late(&self, now: u64) -> bool {
+        now >= self.due
+    }
+
     /// Whether to exit at `now`.
     #[must_use]
     pub fn exit(&self, now: u64) -> Exit {
@@ -203,11 +213,12 @@ impl Stop {
         }
         match self.kind {
             Kind::Drain => Exit::Due,
-            // `clean-stop.3`: at `leave.ms`, a leaver stops as a crash
-            // would only if nothing can carry a group it holds without it;
-            // else it waits while a hand-over can still finish. Off, it
-            // stops at `leave.ms` whatever it holds.
-            Kind::Leave if rule!("clean-stop.3", r.carried > 0, off = false) => Exit::Wait,
+            // `clean-stop.3`, the clean-stop model's `CrashStop`: at
+            // `leave.ms`, a leaver stops as a crash would once one group
+            // it holds cannot be carried; it waits on only while every
+            // group it holds keeps it ([`keeps`]). Off, it stops at
+            // `leave.ms` whatever it holds.
+            Kind::Leave if r.held > 0 && rule!("clean-stop.3", r.carried == r.held, off = false) => Exit::Wait,
             Kind::Leave => Exit::Due,
         }
     }
@@ -261,18 +272,31 @@ pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
 }
 
 /// Whether a hand-over can still finish a group with voters `voters` that
-/// leaver `me` is in (the clean-stop model's `Carry`, `clean-stop.3`).
+/// leaver `me` is in (the clean-stop model's `Carry`, `clean-stop.3`): the
+/// voters it hears, itself among them only if it is one, are a majority,
+/// and one of those it hears does not say retiring.
 #[must_use]
 pub fn carried(me: u64, voters: &[u64], machines: &Machines) -> bool {
-    let mut heard = 1u64;
-    let mut stays = false;
-    for &v in voters.iter().filter(|&&v| v != me) {
-        if let Some(m) = row(machines, v).filter(|m| m.link.is_some() && !m.gone) {
+    let (mut heard, mut stays) = (0u64, false);
+    for &v in voters {
+        if v == me {
+            heard += 1;
+        } else if let Some(m) = row(machines, v).filter(|m| m.link.is_some() && !m.gone) {
             heard += 1;
             stays |= m.says & RETIRING == 0;
         }
     }
     stays && heard * 2 > len64(voters)
+}
+
+/// Whether a group with voters `voters` that leaver `me` still holds keeps
+/// it waiting past `leave.ms` (`clean-stop.3`): while it is [`carried`],
+/// or while `me` is none of its voters, since nothing of the group then
+/// waits on it and the clean-stop model's `CrashStop` reads only a group
+/// the leaver is a voter of. A thread counts these in its report.
+#[must_use]
+pub fn keeps(me: u64, voters: &[u64], machines: &Machines) -> bool {
+    !voters.contains(&me) || carried(me, voters, machines)
 }
 
 /// Whether a leader `me` whose last appended config has voters `voters`

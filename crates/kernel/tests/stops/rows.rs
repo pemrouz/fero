@@ -2,7 +2,7 @@
 //! leader's side of a leave (HEAL 2.7, "As built in the kernel").
 
 use kernel::members::{DRAINED, DRAINING, RETIRING};
-use kernel::stop::{carried, free, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
+use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
 use super::{asked, dials, hold, same, step_yes, stopping, Row, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, NOW, UP, W};
@@ -15,9 +15,19 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_stop_exits_clean_once_every_thread_is_done", the_stop_exits_clean_once_every_thread_is_done),
     ("a_drain_exits_at_its_due_time", a_drain_exits_at_its_due_time),
     (
-        "a_leave_waits_past_its_due_time_while_a_group_is_carried",
-        a_leave_waits_past_its_due_time_while_a_group_is_carried,
+        "a_leave_waits_past_its_due_time_while_every_group_keeps_it",
+        a_leave_waits_past_its_due_time_while_every_group_keeps_it,
     ),
+    (
+        "a_leave_stops_at_its_due_time_once_one_group_does_not_keep_it",
+        a_leave_stops_at_its_due_time_once_one_group_does_not_keep_it,
+    ),
+    (
+        "a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time",
+        a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time,
+    ),
+    ("a_leave_holding_no_group_stops_at_its_due_time", a_leave_holding_no_group_stops_at_its_due_time),
+    ("the_due_time_comes_at_leave_ms", the_due_time_comes_at_leave_ms),
     ("the_waits_sum_each_threads_last_report", the_waits_sum_each_threads_last_report),
     ("a_new_ask_goes_to_the_target_then_the_leader", a_new_ask_goes_to_the_target_then_the_leader),
     ("a_draining_follower_stays_while_its_leader_drains", a_draining_follower_stays_while_its_leader_drains),
@@ -36,6 +46,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("a_group_is_carried_while_the_leaver_hears_a_majority", a_group_is_carried_while_the_leaver_hears_a_majority),
     ("a_group_whose_other_voters_are_cut_off_is_not_carried", a_group_whose_other_voters_are_cut_off_is_not_carried),
     ("a_group_whose_heard_voters_all_retire_is_not_carried", a_group_whose_heard_voters_all_retire_is_not_carried),
+    ("a_leaver_counts_itself_only_where_it_is_a_voter", a_leaver_counts_itself_only_where_it_is_a_voter),
     ("a_leader_that_appended_its_own_removal_takes_no_write", a_leader_that_appended_its_own_removal_takes_no_write),
     ("a_leaver_asks_once_and_again_after_its_time", a_leaver_asks_once_and_again_after_its_time),
     ("a_yes_at_or_above_its_log_end_ends_the_group", a_yes_at_or_above_its_log_end_ends_the_group),
@@ -64,6 +75,10 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_yes_without_a_majority_of_the_voters_left", no_yes_without_a_majority_of_the_voters_left),
     ("as_written_a_dead_voter_left_behind_holds_the_yes", as_written_a_dead_voter_left_behind_holds_the_yes),
     ("with_the_seam_on_a_dead_voter_left_behind_does_not", with_the_seam_on_a_dead_voter_left_behind_does_not),
+    (
+        "as_written_a_dead_new_voter_behind_holds_the_leave_for_good",
+        as_written_a_dead_new_voter_behind_holds_the_leave_for_good,
+    ),
     ("a_yes_is_given_once_an_ask", a_yes_is_given_once_an_ask),
     ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
@@ -152,14 +167,70 @@ fn a_drain_exits_at_its_due_time() -> Result<(), String> {
     same("at its due time", s.exit(T + LEAVE), Exit::Due)
 }
 
-/// `clean-stop.3`: at `leave.ms` a leaver stops as a crash would only if
-/// no group it holds can be carried.
-fn a_leave_waits_past_its_due_time_while_a_group_is_carried() -> Result<(), String> {
+/// `clean-stop.3`: past `leave.ms` a leaver waits on only while every
+/// group it holds keeps it.
+fn a_leave_waits_past_its_due_time_while_every_group_keeps_it() -> Result<(), String> {
+    let s = said(Kind::Leave, report(0, 0, 2, 2));
+    same("every group kept", s.exit(T + LEAVE), Exit::Wait)?;
+    same("long after", s.exit(T + 100 * LEAVE), Exit::Wait)
+}
+
+/// `clean-stop.3` and the clean-stop model's `CrashStop`: at `leave.ms` a
+/// leaver stops as a crash would once one group it holds cannot be
+/// carried, though another still could be (G10's review: as first built,
+/// one carried group kept it waiting).
+fn a_leave_stops_at_its_due_time_once_one_group_does_not_keep_it() -> Result<(), String> {
     let s = said(Kind::Leave, report(0, 0, 2, 1));
-    same("a group carried", s.exit(T + LEAVE), Exit::Wait)?;
-    let s = said(Kind::Leave, report(0, 0, 2, 0));
     same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
-    same("nothing carried", s.exit(T + LEAVE), Exit::Due)
+    same("one of two kept", s.exit(T + LEAVE), Exit::Due)?;
+    let s = said(Kind::Leave, report(0, 0, 2, 0));
+    same("none kept", s.exit(T + LEAVE), Exit::Due)
+}
+
+/// `B` is none of the voters of `A`, `C` and `D`, and hears none of
+/// them.
+fn out_and_cut_off() -> W {
+    let three = [A, C, D];
+    W {
+        me: B,
+        voters: three.to_vec(),
+        placement: three.to_vec(),
+        record: Some(updated(&three, &[], &three, 10)),
+        ..healthy()
+    }
+    .st(A, St::Down(10))
+    .st(C, St::Down(10))
+    .st(D, St::Down(10))
+}
+
+/// `clean-stop.3`, the clean-stop model's `CrashStop`, which reads only a
+/// group the leaver is a voter of: a group that does not count it is not
+/// carried, yet keeps it, and the leave waits on for its yes.
+fn a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time() -> Result<(), String> {
+    let b = out_and_cut_off().build();
+    let three = peers(&[A, C, D]);
+    hold(!carried(peer(B), &three, &b.machines), "a group carried with no voter heard")?;
+    let kept = keeps(peer(B), &three, &b.machines);
+    hold(kept, "a group the leaver is no voter of does not keep it")?;
+    let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
+    same("past the due time", s.exit(T + LEAVE), Exit::Wait)?;
+    let w = healthy().st(B, St::Down(10)).st(C, St::Down(10));
+    let b = w.build();
+    hold(!keeps(peer(A), &peers(&[A, B, C]), &b.machines), "a voter's group that cannot be carried keeps it")
+}
+
+/// Past `leave.ms`, a leave that holds no group exits as a drain does, a
+/// call still out ending `unknown`.
+fn a_leave_holding_no_group_stops_at_its_due_time() -> Result<(), String> {
+    let s = said(Kind::Leave, report(1, 2, 0, 0));
+    same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
+    same("at it", s.exit(T + LEAVE), Exit::Due)
+}
+
+fn the_due_time_comes_at_leave_ms() -> Result<(), String> {
+    let s = said(Kind::Leave, report(0, 0, 1, 1));
+    hold(!s.late(T + LEAVE - 1), "late before the due time")?;
+    hold(s.late(T + LEAVE), "not late at the due time")
 }
 
 fn the_waits_sum_each_threads_last_report() -> Result<(), String> {
@@ -244,6 +315,26 @@ fn a_group_whose_other_voters_are_cut_off_is_not_carried() -> Result<(), String>
 
 fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> {
     hold(!carried_of(&healthy().says(B, RETIRING).st(C, St::Down(10))), "a group carried by a voter that retires too")
+}
+
+/// The clean-stop model's `Carry` counts the leaver among the group's
+/// voters only: `B` is out of `A`, `C` and `D` and hears `A` alone, one
+/// of three (G10's review: as first built, it counted itself as well).
+fn a_leaver_counts_itself_only_where_it_is_a_voter() -> Result<(), String> {
+    let three = [A, C, D];
+    let w = W {
+        me: B,
+        voters: three.to_vec(),
+        placement: three.to_vec(),
+        record: Some(updated(&three, &[], &three, 10)),
+        ..healthy()
+    }
+    .st(C, St::Down(10))
+    .st(D, St::Down(10));
+    let b = w.build();
+    hold(!carried(peer(B), &peers(&three), &b.machines), "a leaver out of the config counted itself")?;
+    let w = healthy().st(C, St::Down(10));
+    hold(carried_of(&w), "a voter that hears one other of three not carried")
 }
 
 /// `clean-stop.6`.
@@ -461,6 +552,35 @@ fn with_the_seam_on_a_dead_voter_left_behind_does_not() -> Result<(), String> {
     let mut b = asked(&five_one_behind(), B, 0, dials(true));
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 12)))
+}
+
+/// HEAL 2.7's seam, the clean-stop model's `lv-nomajhold`: `B` is out of
+/// the config `A`, `C`, `D`, and `D`, its new voter, is gone for good
+/// behind the commit, with no spare. As written no yes ever comes, and
+/// `B` is none of the voters, so the group keeps it and `.3` never stops
+/// it: the leave waits for good. With the seam on, the yes comes.
+fn as_written_a_dead_new_voter_behind_holds_the_leave_for_good() -> Result<(), String> {
+    let three = [A, C, D];
+    let w = W {
+        voters: three.to_vec(),
+        placement: three.to_vec(),
+        record: Some(updated(&three, &[], &three, 10)),
+        ..healthy()
+    }
+    .says(B, RETIRING)
+    .st(D, St::Gone)
+    .answer(D, 10, Some(5_000));
+    let mut b = asked(&w, B, 10 * LEAVE, dials(false));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes, as written", yes, None)?;
+    let mut b = asked(&w, B, 10 * LEAVE, dials(true));
+    let (_, yes) = step_yes(&mut b);
+    same("the yes, the seam on", yes, Some((B, 12)))?;
+    let at_b = W { me: B, ..w }.build();
+    let kept = keeps(peer(B), &peers(&three), &at_b.machines);
+    hold(kept, "the group does not keep the leaver")?;
+    let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
+    same("long past the due time", s.exit(T + 100 * LEAVE), Exit::Wait)
 }
 
 fn a_yes_is_given_once_an_ask() -> Result<(), String> {

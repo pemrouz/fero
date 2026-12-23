@@ -20,7 +20,7 @@
 //!   follows: `stop::free` on each, its leader up and draining, so the
 //!   voters that stay are counted, then `Stop::told` and `Stop::exit`;
 //! - `leave sweep`: a thread's report in a leave: each group's `Going`
-//!   read (`Going::kept`), half done, and `stop::carried` on each not
+//!   read (`Going::kept`), half done, and `stop::keeps` on each not
 //!   done, then `Stop::told` and `Stop::exit`;
 //! - `hand over`: a stopping leader's step that hands its group to a
 //!   voter, one a group, the heal's `won` 2 ms and its answers' time long,
@@ -84,7 +84,7 @@ use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
 use kernel::heal::{Facts, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
-use kernel::stop::{carried, free, Dials, Going, Kind, Report, Stop};
+use kernel::stop::{free, keeps, Dials, Going, Kind, Report, Stop};
 use kernel::version::{self, Build, Gate, Held};
 
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
@@ -441,7 +441,7 @@ fn leave_sweep(g: &Groups, parts: &mut [impl Part], front: &mut Stop, now: u64) 
     for (v, p) in g.voters.iter().zip(parts.iter_mut()) {
         if !p.kept(black_box(10)) {
             held += 1;
-            if carried(me, v, &g.machines) {
+            if keeps(me, v, &g.machines) {
                 carry += 1;
             }
         }
