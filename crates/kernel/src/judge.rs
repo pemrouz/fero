@@ -480,10 +480,10 @@ impl Group {
     }
 
     /// The judge of one write past its stream's check, which gave `seat`,
-    /// with its key's hash and what a find of it gave in `found`: an ask's one write, or with `B` an item of a batch
-    /// (`whole.rs`), whose refusal is kept, not sent, whose log-end facts
-    /// are written down before each change, and whose stream note waits
-    /// for the batch's end. With `B`, `given` is the value of a set a
+    /// with its key's hash and what a find of it gave in `found`: an ask's
+    /// one write, or with `B` an item of a batch (`whole.rs`), whose
+    /// refusal is kept, not sent, whose log-end facts are written down
+    /// before each change, and whose stream note waits for the batch's end. With `B`, `given` is the value of a set a
     /// merge or a room write makes, `w`'s change its key alone ([`Given`]).
     /// With `T`, `w` has a ttl: a field write's is refused, and a
     /// whole-row set's record holds the row's end, W + ttl

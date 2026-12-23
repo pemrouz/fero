@@ -45,7 +45,7 @@
 //! to another key (`row-store.7` is slice 3), so [`Place::make`] refuses a
 //! place that already has a key. The judge reads word 1 and `pe`, and for
 //! a field write `ba` and `bp`, which say when it must look for bytes on
-//! the write's path (DESIGN 2.5; `judge.rs`).
+//! the write's path (DESIGN 2.5; `end_value.rs`).
 
 use alloc::vec::Vec;
 

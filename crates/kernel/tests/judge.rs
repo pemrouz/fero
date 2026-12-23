@@ -712,9 +712,9 @@ fn a_removed_rows_version_is_not_never_written_but_absent_passes() {
     assert_eq!(j.answer(3), done(3, 3));
 }
 
-/// K5 (spec/SURFACE.md 5.5; DESIGN 5.4 gate 10): `judged-writes.1`'s
-/// second site bites. K1 and K2 read no version guard, so only the site of
-/// `absent` and `present` can turn them red.
+/// K5 (spec/SURFACE.md 5.5; DESIGN 5.4 gate 10): `judged-writes.1` holds
+/// every guard at one site, and K1 and K2 read no version guard, so here
+/// it bites on `absent` and `present` alone.
 #[cfg(feature = "switch")]
 #[test]
 fn judged_writes_1_switched_off_bites() {

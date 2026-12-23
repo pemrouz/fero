@@ -39,6 +39,7 @@ Each file's head has its fields, its legal form and what it refuses.
 | `ids.rs`, `marks.rs` | the resource id files; a copy's bad marks and unsure mark | 6.10 to 6.12 |
 | `tape/` | the recorder's tape: `event` and its writer, `read` the strict reader, `hands` the hand-offs, `lists`, `pointed` a frame with its batches left out, `fnv` the digest | 10.4 |
 | `hand.rs` | a hand-in: what one turn of a handler hands down | 10.2 |
+| `line.rs` | the line's numbers: its calls, a take's item kinds, the kinds of health row | 10.1, 10.3, 10.5 |
 
 `link_heal`, `raft_heal`, `system` and `rows` have readers of their own. The frame's walk, `parts` and the plain readers of a record, an `ASK` and a journal row still refuse those verbs, kinds and rows ([HEAL](../../spec/HEAL.md) 6 says what joins them).
 
@@ -85,6 +86,7 @@ Run the second readers too. A new `form` fails the plain codec's test until its 
 | golden tests | above; `journal` and `tape` also cut a torn end at every byte |
 | `num`, `text`, `crc`, `slot`, `version`, `cursor`, `value`, `change`, `record`, `batch`, `ask`, `op`, `ttl`, `room`, `hand` | each form written and read back, each refusal by name, and for most, seeded bad bytes |
 | `frame`, `messages`, `raft`, `parts` | the same for frames and messages |
+| `line` | `line.rs`'s numbers are the page's |
 | `edit` | each law of `data` 5 by hand, then seeded edits against a model of it |
 | `strict`, `fuzz` | random and changed bytes: no panic, one legal form. After changing a reader, run `fuzz` long (`WIRE_FUZZ_ROUNDS`, `WIRE_FUZZ_SEED`) |
 | `alloc` | the hot writers and reads make no heap call once warm |
