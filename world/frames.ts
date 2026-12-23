@@ -1,0 +1,69 @@
+// A frame as a tape holds it, read (SHAPES 10.4, kinds 1 and 25): what the viewer finds asks,
+// answers and pictures in, and what the pins sort by (trace.ts, pins.ts).
+
+import { type Message, HEAD, MESSAGE_HEAD, REPAIRED, VOTE, readFrame } from '../client/src/codec/frame.ts'
+import { Reader } from '../client/src/codec/num.ts'
+
+/** Bit 31 of a frame event's link: the event is in its pointer form. */
+const POINTED = 2 ** 31
+/** `APPEND` (SHAPES 7.4), its bytes before its entries' count (the common four and three more fields), and its flag of a context after them. */
+const APPEND = 0x12, APPEND_FIELDS = 66, APPEND_CONTEXT = 1 << 4
+
+/** A message of a frame received: whether the thread takes it, and its place in the frame. */
+export interface Taken extends Message { readonly mine: boolean, readonly place: number }
+
+/**
+ * A frame's messages, read strictly by the client's reader; a member link's frame that holds Node's
+ * own Raft verbs (under `Inside`, spec/SHELL.md 5.1), which the client's reader does not read,
+ * gives its other messages, each walked by its head. A frame in its pointer form (`pointed`: R12,
+ * kind 1's form) has each `APPEND`'s batches left out, so an `APPEND` is walked by its entries,
+ * each a term and a type, and its context if it has one, since its length counts the batches. A
+ * frame taken in part (`list`: kind 25, spec/SHELL.md 2.15) gives every message, each marked with
+ * whether the thread takes it; its pointer form left out the batches of the `APPEND`s on its list
+ * alone.
+ */
+export const messagesOf = (frame: Uint8Array, pointed = false, list: ReadonlySet<number> | null = null): Taken[] => {
+  const v = new DataView(frame.buffer, frame.byteOffset, frame.length)
+  const out: Taken[] = []
+  let raft = pointed || list !== null
+  for (let at = HEAD, place = 0; at + MESSAGE_HEAD <= frame.length; place++) {
+    const verb = frame[at] as number, flags = frame[at + 1] as number, len = v.getUint32(at + 2, true)
+    const mine = list === null || list.has(place)
+    if (pointed && mine && verb === APPEND) {
+      const r = new Reader(frame, at + MESSAGE_HEAD + APPEND_FIELDS)
+      for (let k = r.varint(); k > 0; k--) r.take(9)
+      if ((flags & APPEND_CONTEXT) !== 0) r.take(r.varint())
+      at = r.at
+      continue
+    }
+    if (verb >= VOTE && verb <= REPAIRED) raft = true
+    else out.push({ verb, flags, body: frame.subarray(at + MESSAGE_HEAD, at + MESSAGE_HEAD + len), mine, place })
+    at += MESSAGE_HEAD + len
+  }
+  // A frame of no Raft verb, taken whole, is read strictly too: a bad one throws.
+  if (!raft) readFrame(frame)
+  return out
+}
+
+/**
+ * A frame event's body (SHAPES 10.4): its link and its frame. Kind 1, a frame taken whole; in its
+ * pointer form (the link's bit 31 set), the link with the bit clear, and the frame after the list
+ * of rows, its batches left out. Kind 25 (`part`), a frame taken in part: the list of its messages'
+ * places comes after the link, before the list of rows.
+ */
+export const frameEvent = (body: Uint8Array, part: boolean): { link: number, frame: Uint8Array, pointed: boolean, list: ReadonlySet<number> | null } => {
+  const r = new Reader(body)
+  const at = r.u32()
+  const pointed = at >= POINTED
+  let list: Set<number> | null = null
+  if (part) {
+    list = new Set()
+    for (let k = r.varint(); k > 0; k--) list.add(r.varint())
+  }
+  if (pointed) {
+    const count = r.varint()
+    r.take(8)
+    for (let k = 1; k < count; k++) r.varint()
+  }
+  return { link: pointed ? at - POINTED : at, frame: body.subarray(r.at), pointed, list }
+}
