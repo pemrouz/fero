@@ -33,6 +33,8 @@ pub mod backs;
 mod draw;
 pub mod props;
 pub mod pulls;
+#[path = "../common/records.rs"]
+pub mod records;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
@@ -41,9 +43,10 @@ pub use draw::Seeded as Draw;
 use kernel::heal::{Codes, Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{self, Machines, Who, DRAINING, FULL, RETIRING};
+pub use records::{placement, record};
 pub use rule::plants::{hold, same, Table};
 use wire::link_heal::{self, Link, Machine as Listed};
-use wire::system::{put_group, put_placement, put_record, put_settings, Gate, GroupKind, GroupRecord, Settings};
+use wire::system::{put_group, put_settings, Gate, GroupKind, GroupRecord, Settings};
 
 /// `evict.after`, two heartbeat intervals, a dial's time; in milliseconds.
 pub const EVICT: u64 = 600_000;
@@ -564,20 +567,6 @@ pub fn hint(g: u16, l: u8) -> Vec<u8> {
         },
     );
     record(&body)
-}
-
-/// A placement record's bytes, as a group's own log holds it.
-pub fn placement(ps: &[u64]) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_placement(&mut body, ps);
-    record(&body)
-}
-
-/// A system record's bytes around `body`.
-pub fn record(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_record(&mut out, body, &[]);
-    out
 }
 
 /// The kernel's tables of a world, and its heal.

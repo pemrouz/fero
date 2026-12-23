@@ -441,11 +441,11 @@ fn speed() {
     let inputs = 4_000_000;
     let b = healthy().build();
     let mut home: Home = b.home.clone();
-    home.apply(100, &versions_settings(2)).expect("settings");
-    home.apply(101, &versions_version(2)).expect("a version");
+    home.apply(100, &versions::settings(2, &heals::HASH, None)).expect("settings");
+    home.apply(101, &versions::version(2)).expect("a version");
     let mut own = Own::new(1);
-    own.apply(10, &versions_settings_taken(2)).expect("a take-up");
-    own.apply(11, &versions_version_taken(2)).expect("a take-up");
+    own.apply(10, &versions::settings_taken(2)).expect("a take-up");
+    own.apply(11, &versions::version_taken(2)).expect("a take-up");
     let build = Build::new(1, 3, &[(1, 1), (1, 2)]);
     let mut gate = Gate::new();
     gate.read(&home, &own, &build, Held::default());
@@ -648,23 +648,6 @@ fn consume<T>(v: T) {
 fn front_case(f: &mut impl Front, k: u32, r: Report) {
     black_box(&mut *f).told(black_box(k % THREADS), black_box(r));
     black_box(f.exits(black_box(NOW)));
-}
-
-/// The settings record of version `v`, the gate open, the old hash.
-fn versions_settings(v: u64) -> Vec<u8> {
-    versions::settings(v, &heals::HASH, None)
-}
-
-fn versions_version(v: u8) -> Vec<u8> {
-    versions::version(v)
-}
-
-fn versions_settings_taken(v: u64) -> Vec<u8> {
-    versions::settings_taken(v)
-}
-
-fn versions_version_taken(v: u8) -> Vec<u8> {
-    versions::version_taken(v)
 }
 
 mod versions;

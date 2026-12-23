@@ -139,7 +139,11 @@ use kernel::heal::{Cap, Codes, Facts, Fx, Heal, Key, Opts, Out, Pull, PullFacts,
 use kernel::home::{Home, Own};
 use kernel::members::{self, Machines, Who};
 use wire::link_heal::{self, Link, Machine as Listed};
-use wire::system::{put_group, put_placement, put_record, put_settings, Gate, GroupKind, GroupRecord, Settings};
+use wire::system::{put_group, put_settings, Gate, GroupKind, GroupRecord, Settings};
+
+#[path = "common/records.rs"]
+mod records;
+use records::record;
 
 const EVICT: u64 = 600_000;
 const AGAIN: u64 = 1_000;
@@ -165,12 +169,6 @@ fn machine(k: u32) -> Who {
 fn peer(k: u32) -> u64 {
     let w = machine(k);
     members::peer_id(&w.name, &w.disk)
-}
-
-fn record(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_record(&mut out, body, &[]);
-    out
 }
 
 fn group(kind: GroupKind, voters: &[u64], learners: &[u64], placement: &[u64], at: u64) -> Vec<u8> {
@@ -330,9 +328,7 @@ fn world(n: u32, shape: Shape) -> World {
         home.apply(4, &record(&body)).unwrap();
     }
     let mut own = Own::new(0);
-    let mut body = Vec::new();
-    put_placement(&mut body, placement);
-    own.apply(9, &record(&body)).unwrap();
+    own.apply(9, &records::placement(placement)).unwrap();
     let mut voters = voters.to_vec();
     voters.sort_unstable();
     let mut learners = learners;

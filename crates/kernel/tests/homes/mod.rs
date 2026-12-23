@@ -14,17 +14,20 @@
 
 #[path = "../common/draw.rs"]
 mod draw;
+#[path = "../common/records.rs"]
+mod records;
 pub mod rows;
 
 use alloc::collections::BTreeMap;
 pub use draw::Seeded as Draw;
 
 use kernel::home::{Applied, Home, Own, Record};
+pub use records::{placement, record, settings_taken, version, version_taken};
 pub use rule::plants::{hold, same, Table};
 use wire::answer::Run;
 use wire::system::{
-    put_fold, put_group, put_members, put_placement, put_record, put_recover, put_settings, put_settings_taken,
-    put_slot_table, put_version, put_version_taken, Gate, GroupKind, GroupRecord, Member, Settings,
+    put_fold, put_group, put_members, put_recover, put_settings, put_slot_table, Gate, GroupKind, GroupRecord, Member,
+    Settings,
 };
 
 /// Five machines' peer ids, rising: A is the lowest.
@@ -38,13 +41,6 @@ pub const ALL: [u64; 5] = [A, B, C, D, E];
 
 /// The index of the resource's first entry in most rows.
 pub const FIRST: u64 = 1;
-
-/// A system record's bytes, as a log holds them, around `body`.
-pub fn record(body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    put_record(&mut out, body, &[]);
-    out
-}
 
 /// A group record of any kind, every field given.
 #[allow(clippy::too_many_arguments)]
@@ -159,13 +155,6 @@ pub fn even_slots(groups: u16) -> Vec<u8> {
     slots(&runs)
 }
 
-/// The version record.
-pub fn version(v: u8) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_version(&mut body, v);
-    record(&body)
-}
-
 /// A fold version record.
 pub fn fold(schedule: u64, fold: u64) -> Vec<u8> {
     let mut body = Vec::new();
@@ -173,31 +162,10 @@ pub fn fold(schedule: u64, fold: u64) -> Vec<u8> {
     record(&body)
 }
 
-/// A settings version taken up.
-pub fn settings_taken(v: u64) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_settings_taken(&mut body, v);
-    record(&body)
-}
-
-/// A resource version taken up.
-pub fn version_taken(v: u8) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_version_taken(&mut body, v);
-    record(&body)
-}
-
 /// A recover of group `group`.
 pub fn recover(group: u16, incarnation: u64, kept: &[u64]) -> Vec<u8> {
     let mut body = Vec::new();
     put_recover(&mut body, group, incarnation, kept);
-    record(&body)
-}
-
-/// A group's placement record.
-pub fn placement(peers: &[u64]) -> Vec<u8> {
-    let mut body = Vec::new();
-    put_placement(&mut body, peers);
     record(&body)
 }
 
