@@ -63,6 +63,7 @@ const FROM = [
   'crates/kernel',
   'crates/wire',
   'crates/rule',
+  'crates/scan',
   'crates/flow',
   'crates/raft',
   'perf/kernel-vs-best',

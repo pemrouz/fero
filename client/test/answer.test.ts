@@ -4,7 +4,9 @@
 // call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { SESSIONS, type Resource } from '../src/opens.ts'
+import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
+import { NOT_NOW_MS } from '../src/route.ts'
 import { AGAIN_MS } from '../src/select.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, streamHex } from '../src/error.ts'
@@ -15,7 +17,7 @@ import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { op } from '../src/op.ts'
-import { type Got, type Reply, Script, keyIn, layout, opened, settle, settled, slotOfAsk, groupOfSlot } from './script.ts'
+import { answer, groupOfSlot, keyIn, layout, opened, rejection, Script, settle, settled, slotOfAsk, type Got, type Reply } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -29,13 +31,6 @@ const manual = async (): Promise<{ s: Script, f: Awaited<ReturnType<typeof opene
   return { s, f, res: s.client.resource('orders', ['a']) }
 }
 
-/** Answers `g` and lets the client take it. */
-const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
-  s.reply(g, r)
-  s.flush()
-  await settle()
-}
-
 /**
  * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
  * lets the client's wait pass, so the next copy has gone (2.4, "The wait after not now").
@@ -44,17 +39,6 @@ const notNow = async (s: Script, g: Got, code: number): Promise<void> => {
   await answer(s, g, { code, retryAfter: 0 })
   s.tick(NOT_NOW_MS)
   await settle()
-}
-
-/** What a handle rejects with: it must have ended by now. */
-const rejection = async (p: PromiseLike<unknown>): Promise<unknown> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    return e
-  }
-  throw new Error('it resolved')
 }
 
 /** A FeroError's code and outcome. */
@@ -1223,6 +1207,12 @@ test('a call\'s options are not built yet: { once }, { retry } and any other are
     assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'])
     assert.match(e.hint, /^Leave (once|retry|timeout) out of the call: it is not built yet\.$/)
   }
+  // A root call names no row: its error's key is empty, and its own, whatever app code did to another's.
+  for (let i = 0; i < 2; i++) {
+    const e = await rejection((f.data as Any).ping(1, { once: 'order-981' }) as Handle<unknown>) as FeroError
+    assert.deepEqual(e.key, [])
+    ;(e.key as string[]).push('mine')
+  }
   for (const odd of [null, 'order-981', 7]) {
     const e = await rejection((f.data as Any)[k].pay(1, odd) as Handle<unknown>)
     assert.ok(e instanceof FeroError, String(e))
@@ -1291,7 +1281,7 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
   assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
   const w = took as unknown as Issued
-  assert.deepEqual(w.text, [keyIn(0), 'n'])
+  assert.deepEqual(w.key.text, [keyIn(0), 'n'])
   assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
   await settle()
   const n = s.got.length

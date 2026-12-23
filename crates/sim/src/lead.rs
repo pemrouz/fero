@@ -76,7 +76,6 @@ pub const ABSENT_ROW: u8 = 15;
 pub const SPARSE_HOLE: u8 = 17;
 pub const CONFLICT: u8 = 50;
 pub const THREW: u8 = 56;
-pub const TIMEOUT: u8 = 90;
 pub const UNKNOWN: u8 = 91;
 pub const NO_LEADER: u8 = 140;
 pub const MOVED: u8 = 141;
@@ -345,7 +344,6 @@ pub enum Verdict {
     Retry,
     /// At or below its stream's mark: answered from the log.
     Repeat,
-    Held,
     NoLeader,
     /// A call taken: its number is logged (its take record) and it goes up
     /// to the main thread.
@@ -632,11 +630,8 @@ pub trait Path {
     /// Call 7, listen: whether something listens to the rows. The notices
     /// switch at the next take.
     fn listen(&mut self, on: bool);
-}
-
-/// A planted mistake can be switched on in a path.
-pub trait Plantable {
-    fn set_plant(&mut self, _p: Plant) {}
+    /// Switches a planted mistake on, or all of them off.
+    fn set_plant(&mut self, p: Plant);
 }
 
 /// A visitor of rows: the key's bytes, its version, its value's bytes.
@@ -1000,8 +995,7 @@ pub enum Aim {
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
     pub name: &'static str,
-    /// Ticks, faults, losses and delays. Its `write_per_1000` is 0: the
-    /// clients make the asks.
+    /// Ticks, faults, losses and delays.
     pub chaos: Chaos,
     /// A client's chance of a burst in a tick, and a burst's largest size.
     pub burst_per_1000: u32,
@@ -1087,7 +1081,6 @@ impl Config {
             client_loss_per_1000: 20,
             delay_min: 1,
             delay_span: 3,
-            write_per_1000: 0,
         },
         burst_per_1000: 600,
         burst_max: 4,
@@ -1695,7 +1688,7 @@ pub fn cover_value(id: &str, c: &Counters, t: &PathTally) -> Option<u64> {
 
 /// The world of the leader-path model.
 #[derive(Debug)]
-pub struct LeadWorld<P: Path + Plantable> {
+pub struct LeadWorld<P: Path> {
     cfg: Config,
     opt: StreamOption,
     plant: Plant,
@@ -2029,10 +2022,10 @@ fn hand_session(server: u32, life: u64) -> u64 {
 
 /// Whether a last answer is definite: `ok`, `threw`, or a final refusal.
 /// `unknown` and `skipped` are not, nor is an answer that asks the writer
-/// to send again (`gap`, `retry`, `no-leader`, `moved`), nor `timeout`.
+/// to send again (`gap`, `retry`, `no-leader`, `moved`).
 #[must_use]
 pub fn definite(code: u8, skipped: bool) -> bool {
-    !skipped && !matches!(code, TIMEOUT | UNKNOWN | GAP | RETRY | NO_LEADER | MOVED)
+    !skipped && !matches!(code, UNKNOWN | GAP | RETRY | NO_LEADER | MOVED)
 }
 
 /// Whether number `n` of `stream` is a hole of its writer in a slot across
@@ -2103,7 +2096,7 @@ fn gain_check<P: Path>(
     watch.gain(server, group, event, &got, &want);
 }
 
-impl<P: Path + Plantable> LeadWorld<P> {
+impl<P: Path> LeadWorld<P> {
     /// An empty world. `reset` fills it.
     #[must_use]
     pub fn new(cfg: Config, opt: StreamOption) -> LeadWorld<P> {
@@ -3777,7 +3770,6 @@ fn hash_verdict(t: &mut Trace, v: Verdict) {
         Verdict::Gap => t.u8(3),
         Verdict::Retry => t.u8(4),
         Verdict::Repeat => t.u8(5),
-        Verdict::Held => t.u8(6),
         Verdict::NoLeader => t.u8(7),
         Verdict::Nothing(v) => {
             t.u8(8);
@@ -3804,7 +3796,7 @@ fn refusal(ask: &Ask, code: u8, leader: Option<u32>) -> Answer {
     }
 }
 
-impl<P: Path + Plantable> World for LeadWorld<P> {
+impl<P: Path> World for LeadWorld<P> {
     type Msg = Msg;
 
     fn servers(&self) -> u32 {
@@ -3995,10 +3987,6 @@ impl<P: Path + Plantable> World for LeadWorld<P> {
         }
     }
 
-    fn client(&mut self, _rng: &mut Rng, _out: &mut Out<'_, Msg>) {
-        // The clients are endpoints of their own: see `tick_client`.
-    }
-
     fn crash(&mut self, server: u32) {
         for group in 0..GROUPS {
             let c = &mut self.copies[ix(at(server, group))];
@@ -4093,7 +4081,7 @@ pub enum Trigger {
     CutPeers(u32, u32),
 }
 
-impl<P: Path + Plantable> LeadWorld<P> {
+impl<P: Path> LeadWorld<P> {
     /// A fault the configuration aims at a leader, if one is due now.
     pub fn trigger(&mut self, now: u32) -> Option<Trigger> {
         match self.cfg.aim {
@@ -4146,7 +4134,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
 /// triggers, then the heal: every link healed, every server restarted, and
 /// at most `heal_ticks` calm ticks until every ask has its last answer.
 /// Then the `finish` monitor.
-pub fn run_lead_seed<P: Path + Plantable>(exec: &mut Exec<LeadWorld<P>>, seed: u64) -> Outcome {
+pub fn run_lead_seed<P: Path>(exec: &mut Exec<LeadWorld<P>>, seed: u64) -> Outcome {
     let cfg = *exec.world().config();
     exec.begin(seed, cfg.chaos);
     for _ in 0..cfg.chaos.ticks {
@@ -4413,7 +4401,7 @@ mod tests {
         // writer to send the same ask again (`route-smart.2`), as `gap`,
         // `no-leader` and `moved` do: never a final answer
         // (`writer-judging.2`). The `order` monitor checks only final ones.
-        for code in [RETRY, GAP, NO_LEADER, MOVED, UNKNOWN, TIMEOUT] {
+        for code in [RETRY, GAP, NO_LEADER, MOVED, UNKNOWN] {
             assert!(!definite(code, false), "code {code} is not final");
         }
         for code in [DONE, ABSENT_ROW, CONFLICT, THREW] {
@@ -4573,8 +4561,7 @@ mod tests {
     }
 
     /// Writes-only makes no call, run or hand-in in any configuration: the
-    /// counters the writes-only reading leaves out stay 0, but the free
-    /// list's, which do not count calls.
+    /// counters the writes-only reading leaves out stay 0.
     #[test]
     fn writes_only_makes_no_call_run_or_hand_in() {
         for name in Config::ALL {
@@ -4585,7 +4572,7 @@ mod tests {
                 let (c, t) = (e.world().counters, e.world().tally());
                 let none = [c.runs, c.root_runs, c.hands, c.direct, c.calls_ended, t.calls_taken, t.hands_dropped];
                 assert_eq!(none, [0; 7], "{name} seed {seed}");
-                for m in MINIMA.iter().filter(|m| !MINIMA_WRITES_ONLY.contains(&m.id) && m.config != "free") {
+                for m in MINIMA.iter().filter(|m| !MINIMA_WRITES_ONLY.contains(&m.id)) {
                     assert_eq!(cover_value(m.id, &c, &t), Some(0), "{name} seed {seed}: {}", m.id);
                 }
                 assert!(c.judged > 0, "{name} seed {seed}");
@@ -4603,7 +4590,7 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 19);
-        assert!(ids.iter().all(|i| MINIMA.iter().any(|m| m.id == *i && m.config != "calls" && m.config != "free")));
+        assert!(ids.iter().all(|i| MINIMA.iter().any(|m| m.id == *i && m.config != "calls")));
         assert!(SCRIPTS_WRITES_ONLY.iter().all(|s| SCENARIOS.contains(s)));
     }
 

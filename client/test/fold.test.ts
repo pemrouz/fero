@@ -233,13 +233,11 @@ test('rows are frozen when handed out; one store per resource, fed by every sele
   assert.equal(await settled(p.closed), false)
 })
 
-test('the store is written only by fold.ts, and only data.ts imports data; nothing in the client is weak (write-surface.10, link-ends.1)', () => {
+test('the store is written only by fold.ts (write-surface.10)', () => {
   for (const name of fs.readdirSync(SRC)) {
     if (!name.endsWith('.ts')) continue
     const text = fs.readFileSync(join(SRC, name), 'utf8')
     if (name !== 'fold.ts') assert.ok(!/\.apply\(/.test(text), `${name} writes a store`)
-    if (name !== 'data.ts') assert.ok(!/from 'data'/.test(text), `${name} imports data`)
-    assert.ok(!/WeakRef|FinalizationRegistry/.test(text), `${name} leans on the collector`)
   }
 })
 

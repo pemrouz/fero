@@ -2,17 +2,13 @@
 //! 2.1). A frame's sign of life and a `PING` run once a frame, so each
 //! must be a few stores to one row with no heap call.
 //!
-//! The workspace forbids `unsafe`, in its tests too, so no counting
-//! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as
-//! `tests/alloc.rs` says). Two checks stand in, as there:
-//! - the code a frame and a `PING` run, `frame`, `ping` and `heard` in
-//!   `src/members.rs`, names no word that makes or gives back a heap
-//!   block;
+//! Two checks stand in for watching the heap calls (`scan::heap` says why):
+//! - the code in `src/members.rs`, but where a machine is new, comes up or
+//!   is listed, names no word that makes or gives back a heap block;
 //! - with the `tally` feature, a warm table of 64 machines fed frames,
 //!   `PING`s whose flags change, ticks, machines gone and back and links
 //!   cut and made again holds the same room, its own and its effects',
-//!   through more than 500,000 inputs. Run as the kernel's alloc test is:
-//!   `cargo test --release -p kernel --features switch,tally --test members_room`.
+//!   through more than 500,000 inputs.
 //!
 //! With the `tally` feature it also pins the tick's speed by what it does,
 //! not by a clock: a tick at rest, before any row could fall due, looks at
@@ -21,75 +17,29 @@
 
 mod machines;
 
+use scan::heap::Source;
+
 #[cfg(feature = "tally")]
 use machines::{peer, table, who, EVICT, T0};
 
-/// Words that make a heap block of their own, or give one back; as
-/// `tests/alloc.rs` lists them, less those only a record's files meet.
-const HEAP: &[&str] = &[
-    "vec!",
-    "Vec::",
-    "String",
-    "Box",
-    "BTreeMap",
-    "BTreeSet",
-    "with_capacity",
-    "collect",
-    "to_vec",
-    "to_owned",
-    "to_string",
-    "format!",
-    ".clone()",
-    "insert(",
-    "entry(",
-    "from(",
-    ".into()",
-    "shrink_to",
-    "split_off",
-    "drop(",
-    "mem::take",
-    "mem::replace",
-];
-
-/// The body of the function whose head starts with `head`, to its closing
-/// brace at the head's indent.
-fn body<'a>(text: &'a str, head: &str) -> &'a str {
-    let at = text.find(head).unwrap_or_else(|| panic!("`{head}` is in members.rs"));
-    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let indent = &text[line_start..at];
-    let close = format!("\n{indent}}}\n");
-    let end = text[at..].find(&close).unwrap_or_else(|| panic!("`{head}` closes"));
-    &text[at..at + end]
-}
-
-/// The heap words a body's code names, comments left out.
-fn heap_words(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in body.lines() {
-        let code = line.split("//").next().unwrap();
-        for word in HEAP {
-            if code.contains(word) {
-                found.push(format!("`{word}`: {}", line.trim()));
-            }
-        }
-    }
-    found
-}
-
 #[test]
 fn a_frame_and_a_ping_name_no_heap_word() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/members.rs")).unwrap();
-    for head in ["pub fn frame(", "pub fn ping(", "fn heard("] {
-        let found = heap_words(body(&text, head));
-        assert!(found.is_empty(), "{head}: {}", found.join("\n"));
-    }
-    // The scan can fail: each planted line is found.
-    for planted in
-        ["let v = Vec::new();", "let s = String::from(a);", "self.by_peer.insert(p, n);", "let w = m.clone();"]
-    {
-        let text = format!("    pub fn frame(&mut self) {{\n        {planted}\n    }}\n");
-        assert!(!heap_words(body(&text, "pub fn frame(")).is_empty(), "the scan missed `{planted}`");
-    }
+    let effects = "into the effects' lists, which the caller empties and which keep their room";
+    Source::of(env!("CARGO_MANIFEST_DIR"), "members.rs").none_but(
+        &[
+            ("pub address: String,", "a machine's address, held in its row"),
+            ("by_peer: BTreeMap<", "the rows by peer, which only a new machine grows"),
+            ("hosts: BTreeMap<", "the hosts file, read once"),
+            ("-> Machines {", "made once"),
+            ("pub fn up(", "a link that comes up"),
+            ("pub fn members(&mut self", "a new record of the machines"),
+            ("pub fn listing(", "a directory's listing"),
+            ("fn make(", "a new machine"),
+            ("fn address(", "a machine's new address"),
+            ("pub fn room(", "the room held, for the tally"),
+        ],
+        &[("fx.changes.push(", effects), ("fx.dials.push(", effects)],
+    );
 }
 
 /// One round of a warm table's life: every machine gone, then back on a

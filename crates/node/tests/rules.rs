@@ -23,6 +23,8 @@
 use std::fs;
 use std::path::Path;
 
+use scan::{code_of, has_word, places};
+
 /// The one file that may name `unsafe`.
 const BOUNDARY: &str = "napi.rs";
 
@@ -53,110 +55,13 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-/// A file's code with its comments blanked (line breaks kept) and its
-/// strings and characters kept as they stand. A `//` inside a string starts
-/// no comment, and a `'"'` starts no string.
-fn code_of(text: &str) -> String {
-    let c: Vec<char> = text.chars().collect();
-    let ident = |i: usize| c.get(i).is_some_and(|&x| x.is_alphanumeric() || x == '_');
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let blank = |x: char| if x == '\n' { '\n' } else { ' ' };
-    while i < c.len() {
-        let at = |k: usize| c.get(i + k).copied();
-        if at(0) == Some('/') && at(1) == Some('/') {
-            while i < c.len() && c[i] != '\n' {
-                out.push(' ');
-                i += 1;
-            }
-        } else if at(0) == Some('/') && at(1) == Some('*') {
-            let mut depth = 0;
-            while i < c.len() {
-                if c[i] == '/' && c.get(i + 1) == Some(&'*') {
-                    depth += 1;
-                    out.push_str("  ");
-                    i += 2;
-                } else if c[i] == '*' && c.get(i + 1) == Some(&'/') {
-                    depth -= 1;
-                    out.push_str("  ");
-                    i += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                } else {
-                    out.push(blank(c[i]));
-                    i += 1;
-                }
-            }
-        } else if at(0) == Some('r') && !(i > 0 && ident(i - 1)) && matches!(at(1), Some('"' | '#')) {
-            // A raw string, `r"..."` or `r#"..."#`; `r#name` is a raw name.
-            let mut k = 1;
-            while c.get(i + k) == Some(&'#') {
-                k += 1;
-            }
-            if c.get(i + k) != Some(&'"') {
-                out.push(c[i]);
-                i += 1;
-                continue;
-            }
-            let hashes = k - 1;
-            let start = i;
-            i += k + 1;
-            while i < c.len() && !(c[i] == '"' && (1..=hashes).all(|h| c.get(i + h) == Some(&'#'))) {
-                i += 1;
-            }
-            i = (i + 1 + hashes).min(c.len());
-            out.extend(&c[start..i]);
-        } else if at(0) == Some('"') {
-            let start = i;
-            i += 1;
-            while i < c.len() && c[i] != '"' {
-                i += if c[i] == '\\' { 2 } else { 1 };
-            }
-            i = (i + 1).min(c.len());
-            out.extend(&c[start..i]);
-        } else if at(0) == Some('\'') && (at(1) == Some('\\') || at(2) == Some('\'')) {
-            // A character: one, or an escape, between quotes. Else a lifetime.
-            let start = i;
-            i += 1;
-            while i < c.len() && c[i] != '\'' {
-                i += if c[i] == '\\' { 2 } else { 1 };
-            }
-            i = (i + 1).min(c.len());
-            out.extend(&c[start..i]);
-        } else {
-            out.push(c[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Where `word` stands alone in `code`, not inside a longer name.
-fn places(code: &str, word: &str) -> Vec<usize> {
-    let b = code.as_bytes();
-    let ident = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
-    code.match_indices(word)
-        .filter(|(i, _)| {
-            let before = *i == 0 || !ident(b[i - 1]);
-            let after = b.get(i + word.len()).is_none_or(|&c| !ident(c));
-            before && after
-        })
-        .map(|(i, _)| i)
-        .collect()
-}
-
-fn names(code: &str, word: &str) -> bool {
-    !places(code, word).is_empty()
-}
-
 /// Whether a `cfg_attr` in `code` names `path` inside its brackets: a
 /// `#[path]` put on by a condition.
 fn path_in_cfg_attr(code: &str) -> bool {
     code.match_indices("cfg_attr").any(|(i, _)| {
         let attr = &code[i..];
         let end = attr.find(']').unwrap_or(attr.len());
-        names(&attr[..end], "path")
+        has_word(&attr[..end], "path")
     })
 }
 
@@ -270,7 +175,7 @@ fn wall(files: &[(String, String)], want: &Count) -> Vec<String> {
     for (file, text) in files {
         let code = code_of(text);
         for w in HIDING_WORDS {
-            if names(&code, w) {
+            if has_word(&code, w) {
                 found.push(format!("{file}: {w}"));
             }
         }

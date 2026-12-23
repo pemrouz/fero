@@ -2,7 +2,7 @@
 // leaders on server 1, `load` writing to servers 0 and 2 and `load --watch 1` on server 2; each
 // server stopped cleanly and its dir kept; then `io`'s example `trace` and the viewer's check in
 // its real mode. Its rows plant faults in what the check reads. It builds `bare`, `load` and the
-// example by cargo, and runs on Linux alone. Since HT6 (spec/SHELL.md 2.15) it runs twice, side by
+// example by cargo, and runs on Linux alone. It runs twice (spec/SHELL.md 2.15), side by
 // side, the servers with a kernel thread a group and with one for every group, and the writers
 // write to both groups. A second run of each has its leader ended by SIGKILL while the writers
 // write, and is read the same.

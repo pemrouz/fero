@@ -3,33 +3,23 @@
 // bytes and answer an Ack of key `[room]`, and each refusal at issue sends nothing; R5, every other
 // way to write a whole room is `bad-path`, its hint naming the way, while a row's write in the
 // room goes as before. No user resource is held at depth 2 yet, so these tests put the scripted
-// resource in write.ts's `DEEP`, the list only tests fill.
+// resource in key.ts's `DEEP`, the list only tests fill.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
 import { DEEP } from '../src/key.ts'
+import { QUEUE_MOST } from '../src/queue.ts'
+import { NOT_NOW_MS } from '../src/route.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { type AskItem } from '../src/codec/ask.ts'
-import { Script, keyIn, opened, settle, settled } from './script.ts'
+import { fails, keyIn, opened, Script, settle } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
 
 DEEP.add('orders')
-
-/** What a handle rejects with. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The write of the last ASK sent. */
 const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
@@ -217,4 +207,33 @@ test('R5: on a resource held at depth 1, a lens of one step is a row, and its se
   await (f.data as Any)[k].set({ u1: 1 })
   const w = lastWrite(s).write
   assert.deepEqual([w.change.rows, w.room], [[k], undefined])
+})
+
+test('C3: a room write waits in the queue as any app write does: with 512 unanswered it is backpressure, and it takes the last place (write-surface.12)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const room = keyIn(0)
+  const data = f.data as Any
+  s.auto.writes = false
+  for (let i = 0; i < QUEUE_MOST - 1; i++) void f.set([room, 'u'], i)
+  void data[room].set({ u: 1 })
+  const n = s.kind('write').length
+  assert.equal((await fails(f.set([room, 'u'], 0))).code, 'backpressure', 'the room write is the 512th')
+  const e = await fails(data[room].remove())
+  assert.deepEqual([e.code, e.outcome, e.retryAfter, e.key], ['backpressure', 'refused', NOT_NOW_MS, [room]])
+  assert.equal(s.kind('write').length - n, QUEUE_MOST, 'each of the 512 went, and no other')
+})
+
+test('M1: with a method table known, a room write is methods-only, before any other check, and no frame is sent (write-surface.14)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const data = f.data as Any
+  s.client.resource('orders', []).methods = ['add']
+  const frames = s.frames.length
+  for (const h of [data[keyIn(0)].set({ u: 1 }), data[keyIn(0)].remove(), data[keyIn(0)].set(1)]) {
+    const e = await fails(h)
+    assert.deepEqual([e.code, e.hint], ['methods-only', 'Call one of its methods: add.'])
+  }
+  await settle()
+  assert.equal(s.frames.length, frames)
 })

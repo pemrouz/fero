@@ -9,34 +9,13 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
 import { OPENED } from '../items.ts'
-import { opened, scripted, settle, take, type Script } from './stub.ts'
+import { aroundMain, opened, outcome, scripted, take } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
-
-/** A world, a scripted line and a main thread of `voters`, around `fn`. */
-const withMain = async (voters: number, fn: (line: Script, m: Main) => Promise<void>, bound: (name: string) => boolean = () => true): Promise<void> => {
-  const { line, done } = scripted(bound)
-  const m = new Main({ founding: { voters }, print: () => {} })
-  useMain(m)
-  try {
-    await fn(line, m)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
-const outcome = async <T>(p: Promise<T>): Promise<T | Error | 'waiting'> => {
-  let out: T | Error | 'waiting' = 'waiting'
-  p.then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
-  await settle()
-  return out
-}
 
 const code = (x: unknown): string => (x instanceof FeroError ? x.code : x instanceof Error ? `error: ${x.message}` : String(x))
 
 test('a server marker opens a server by call 8; a bare name or server: false is the client\'s open (open.1)', async () => {
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     const p = fero('orders', { server: true })
     assert.deepEqual(line.calls, [{ call: 'open', name: 'orders', opts: Uint8Array.of(8, 0) }])
     line.calls.length = 0
@@ -53,7 +32,7 @@ test('a server marker opens a server by call 8; a bare name or server: false is 
 })
 
 test('a server\'s open resolves on kind 10 for its number, not at call 8 (open.2)', async () => {
-  await withMain(3, async (line, m) => {
+  await aroundMain({}, async (line, m) => {
     const a = fero('totals', { server: true })
     const p = fero('orders', { server: true })
     assert.equal(await outcome(p), 'waiting', 'resolved at call 8')
@@ -73,7 +52,7 @@ test('a server\'s open resolves on kind 10 for its number, not at call 8 (open.2
 })
 
 test('a second open while the first waits joins its wait, with no second call 8', async () => {
-  await withMain(3, async (line, m) => {
+  await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     const q = fero('orders', { server: true })
     assert.deepEqual(line.names(), ['open'])
@@ -86,7 +65,7 @@ test('a second open while the first waits joins its wait, with no second call 8'
 })
 
 test('destroy() ends one handle; the last closes the resource (open.6)', async () => {
-  await withMain(3, async (line, m) => {
+  await aroundMain({}, async (line, m) => {
     const p = fero('orders', { server: true })
     line.takes.push(take([OPENED, opened(1)]))
     m.turn()
@@ -103,7 +82,7 @@ test('destroy() ends one handle; the last closes the resource (open.6)', async (
 })
 
 test('listen: false is one voter: it opens in a world of one, and is refused in a world of three (open.8)', async () => {
-  await withMain(1, async (line, m) => {
+  await aroundMain({ founding: { voters: 1 } }, async (line, m) => {
     const p = fero('orders', { server: true, listen: false })
     assert.deepEqual(line.names(), ['open'])
     line.takes.push(take([OPENED, opened(1)]))
@@ -112,7 +91,7 @@ test('listen: false is one voter: it opens in a world of one, and is refused in 
     // With no listen: false, a server's open asks for the world's own voters.
     assert.equal(code(await outcome(fero('totals', { server: true }))), 'waiting')
   })
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     const e = await outcome(fero('orders', { server: true, listen: false }))
     assert.equal(code(e), 'config')
     assert.match((e as FeroError).message, /listen asks for 1 voter, and this world has 3/)
@@ -144,15 +123,15 @@ test('a live founding holds its hosts, each a voter: listen: false or copies unl
 })
 
 test('under a world, a name it does not bind is refused unbound before any call (world.1)', async () => {
-  await withMain(3, async (line) => {
+  await aroundMain({ bound: (name) => name === 'orders' }, async (line) => {
     assert.equal(code(await outcome(fero('nowhere', { server: true }))), 'unbound')
     assert.equal(code(await outcome(fero('nowhere'))), 'unbound')
     assert.deepEqual(line.calls, [])
-  }, (name) => name === 'orders')
+  })
 })
 
 test('a server\'s options unlike the founding, or not taken in slice 1a, are refused config', async () => {
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     const refusedFor = async (opts: Record<string, unknown>, detail: RegExp): Promise<void> => {
       const e = await outcome(fero('orders', opts))
       assert.equal(code(e), 'config', JSON.stringify(opts))
@@ -175,7 +154,7 @@ test('a server\'s options unlike the founding, or not taken in slice 1a, are ref
 })
 
 test('options that are not an object are refused config, an array too, with no call', async () => {
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     for (const opts of [null, 'server', 7, true, [], [{ server: true }]]) {
       const e = await outcome(fero('orders', opts as unknown as Record<string, unknown>))
       assert.equal(code(e), 'config', JSON.stringify(opts))
@@ -185,7 +164,7 @@ test('options that are not an object are refused config, an array too, with no c
 })
 
 test('a server\'s name is refused bad-name when empty or fero\'s own; outside a world or with no main thread, refused', async () => {
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     assert.equal(code(await outcome(fero('', { server: true }))), 'bad-name')
     assert.equal(code(await outcome(fero('#sessions', { server: true }))), 'bad-name')
     assert.deepEqual(line.calls, [])
@@ -197,7 +176,7 @@ test('a server\'s name is refused bad-name when empty or fero\'s own; outside a 
 })
 
 test('a system resource opens with no handle, and its kind 10 is the main thread\'s own', async () => {
-  await withMain(3, async (line, m) => {
+  await aroundMain({}, async (line, m) => {
     m.system('#sessions')
     m.system('#sessions')
     assert.deepEqual(line.calls, [{ call: 'open', name: '#sessions', opts: Uint8Array.of(8, 0) }])

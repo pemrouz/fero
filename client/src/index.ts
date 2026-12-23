@@ -1,11 +1,10 @@
-// The open (client DESIGN 2.2; 2.12 picks 3, 5 and 6) and a resource's handle.
+// The open (client DESIGN 2.2) and a resource's handle.
 //
 // `open(name, opts)` opens a resource as a client: a bare name, or `server: false`, with its
-// seeds in `hosts` (`open.1`'s client half). A server's option (pick 5's list) is refused
-// `config`, and so is any key but `server: false` and `hosts` (2.11). The open puts the
-// resource's hint on a seed's link, with `#sessions`' beside it at the client's first open, and
-// resolves once both are answered: a server reached, the layout and the leaders learned, no
-// rows (`open.2`'s client half).
+// seeds in `hosts` (`open.1`'s client half). Any other key is refused `config`, a server's
+// options among them. The open puts the resource's hint on a seed's link, with `#sessions`'
+// beside it at the client's first open, and resolves once both are answered: a server reached,
+// the layout and the leaders learned, no rows (`open.2`'s client half).
 //
 // The handle is `{ name, data, set, remove, touch, batch, destroy }`: `data` is the root lens
 // (lens.ts), `set`, `remove` and `touch` the array forms (API 3.4), `batch` several changes to one partition, all or
@@ -17,7 +16,8 @@
 // The open runs on a client: the one `useClient` names for the process, or the one its third
 // argument names. A live process makes its client in live.ts; the test world makes its own.
 import { rule } from './rule.ts'
-import { type Client, type OpenEvent, type Resource } from './client.ts'
+import { type Client } from './client.ts'
+import { type OpenEvent, type Resource } from './opens.ts'
 import { type LensHost, lens } from './lens.ts'
 import { FeroError, refused } from './error.ts'
 import { type Ack, type Handle, ended } from './handle.ts'

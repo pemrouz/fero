@@ -4,19 +4,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import { Client, GAP_MS, SESSIONS, WRITE_MS } from '../src/client.ts'
+import { Client } from '../src/client.ts'
+import { SESSIONS } from '../src/opens.ts'
+import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
 import { CALL_MS } from '../src/call.ts'
 import { AGAIN_MS } from '../src/select.ts'
-import { FeroError, codeName, streamHex } from '../src/error.ts'
+import { streamHex } from '../src/error.ts'
 import { HEAD_MOST, nameBytes, stepBytes } from '../src/size.ts'
 import { open } from '../src/index.ts'
-import { isNamed } from '../src/codec/answer.ts'
+import { codeName, isNamed } from '../src/codec/code.ts'
 import { CAP, HELLO, endMessage, readFrame } from '../src/codec/frame.ts'
 import { type AskHead, beginAsk, encodeAskItem } from '../src/codec/ask.ts'
 import { putPing, readHello } from '../src/codec/link.ts'
 import { Writer } from '../src/codec/num.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
-import { type Got, type Reply, Script, frameOf, keyIn, layout, opened, settle, settled } from './script.ts'
+import { answer, fails, frameOf, keyIn, layout, opened, Script, settle, settled, type Got } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -28,21 +30,6 @@ const manual = async (name = 'orders'): Promise<{ s: Script, f: Awaited<ReturnTy
   s.auto.writes = false
   s.auto.calls = false
   return { s, f }
-}
-
-/** Answers `g` and lets the client take it. */
-const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
-  s.reply(g, r)
-  s.flush()
-  await settle()
-}
-
-/** What a handle rejects with: it must have ended by now. */
-const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  const e = await Promise.resolve(p).then(() => null, (x: unknown) => x)
-  assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
-  return e
 }
 
 // ---- The dials, against the values the page writes ----
@@ -127,14 +114,14 @@ test('on copy 0, the may-have-committed codes (90 to 99) reject unknown, and eve
     const h = f.set([keyIn(0)], 1)
     await settle()
     await answer(s, s.last(), { code })
-    const e = await rejection(h)
+    const e = await fails(h)
     assert.deepEqual([e.code, e.outcome], [codeName(code), code >= 90 && code < 100 ? 'unknown' : 'refused'], `code ${code}`)
   }
   for (const code of [90, 91, 92, 93, 50, 22, 75]) {
     const c = (f.data as Any)[keyIn(0)].m(1)
     await settle()
     await answer(s, s.last(), { code })
-    const e = await rejection(c)
+    const e = await fails(c)
     assert.deepEqual([e.code, e.outcome], [codeName(code), code >= 90 ? 'unknown' : 'refused'], `a call's code ${code}`)
   }
 })
@@ -144,7 +131,7 @@ test('a refusal\'s retry-after reaches the FeroError', async () => {
   const h = f.set([keyIn(0)], 1)
   await settle()
   await answer(s, s.last(), { code: 75, retryAfter: 1234 })
-  assert.equal((await rejection(h)).retryAfter, 1234)
+  assert.equal((await fails(h)).retryAfter, 1234)
 })
 
 test('a hint answered a not-now code (70 to 89) goes again after its retry-after, not before', async () => {
@@ -178,7 +165,7 @@ test('a write that times out never sent is a hole: the next write in its slot na
   const h = f.set([k], 1)
   await settle()
   s.tick(WRITE_MS)
-  assert.equal((await rejection(h)).code, 'timeout')
+  assert.equal((await fails(h)).code, 'timeout')
   f.set([k], 2)
   s.up(s.linkTo('b'))
   s.pump()
@@ -231,8 +218,8 @@ test('each of Object.prototype\'s twelve names is invalid-key, in the row key an
   assert.deepEqual(names.slice().sort(), Object.getOwnPropertyNames(Object.prototype).sort())
   const n = s.got.length
   for (const name of names) {
-    assert.equal((await rejection(f.set([name], 1))).code, 'invalid-key', name)
-    assert.equal((await rejection(f.set([keyIn(0), 'x', name], 1))).code, 'invalid-key', name)
+    assert.equal((await fails(f.set([name], 1))).code, 'invalid-key', name)
+    assert.equal((await fails(f.set([keyIn(0), 'x', name], 1))).code, 'invalid-key', name)
   }
   await settle()
   assert.equal(s.got.length, n)
@@ -250,8 +237,8 @@ test('a field write nests to 60 with its path and value together, and no further
   await settle()
   assert.equal(await settled(ok), false, 'path 10 and value 50 make 60, which goes out')
   assert.equal(s.kind('write').length, 1)
-  assert.equal((await rejection(f.set([keyIn(0), ...path], nest(51)))).code, 'unencodable')
-  assert.equal((await rejection(f.set([keyIn(0)], nest(61)))).code, 'unencodable')
+  assert.equal((await fails(f.set([keyIn(0), ...path], nest(51)))).code, 'unencodable')
+  assert.equal((await fails(f.set([keyIn(0)], nest(61)))).code, 'unencodable')
 })
 
 test('a bare mark goes only on a deriver\'s stream, bit 63 set', async () => {
@@ -320,7 +307,7 @@ test('a failure of #sessions\' hint ends every open waiting on it', async () => 
   const q = open('users', { hosts: 'a' }, s.client)
   s.pump()
   for (const x of [p, q]) {
-    const e = await rejection(x)
+    const e = await fails(x)
     assert.equal(e.code, 'wrong-cluster')
   }
 })
@@ -412,7 +399,7 @@ test('a PING before the server\'s HELLO closes the link', async () => {
 test('any server value but false is a server\'s option on a client\'s open: refused config (open.1)', async () => {
   const s = new Script()
   for (const server of [true, 1, 'yes', {}, null]) {
-    const e = await rejection(open('orders', { hosts: 'a', server } as Any, s.client))
+    const e = await fails(open('orders', { hosts: 'a', server } as Any, s.client))
     assert.equal(e.code, 'config', String(server))
   }
 })

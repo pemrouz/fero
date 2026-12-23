@@ -13,18 +13,19 @@
 // before (field 10) and the floor (field 7), since a number can become a hole between copies.
 //
 // Numbers are bigints here, so one code holds a session's (made here, from 1) and a caller's,
-// which may be marks past 2^53 (client DESIGN 3.3, C2m's picks). A plain stream's go out as
-// JavaScript numbers (client.ts).
+// which may be marks past 2^53 (client DESIGN 3.3). A plain stream's go out as
+// JavaScript numbers (`numbersOf`).
 //
 // This file knows no link: it gives each copy's numbers and reads the rows of 2.4's table that
 // are a stream's, so a server's own asks can take the same code down the line (the server
-// page's S5a). The routing is client.ts's and route.ts's.
+// page's S5a). The routing is attempts.ts's and route.ts's.
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
-import { type AskBody } from './codec/ask.ts'
+import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
-import { MARK_STREAM } from './codec/record.ts'
-import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE, type AttemptName } from './error.ts'
+import { isMarkStream } from './codec/record.ts'
+import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
+import { type AttemptName, type FeroError, streamHex } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -60,7 +61,9 @@ const checkId = (id: bigint): void => {
 export class Stream {
   /** The stream's 8 bytes (SHAPES 7.5 field 5). */
   id: bigint
-  /** Whether its caller gives its numbers (pick 19); else this stream makes them, from 1. */
+  /** Whether its numbers are a deriver's marks: bit 63 of its id. Read at every write, so kept. */
+  mark: boolean
+  /** Whether its caller gives its numbers (2.4, "A stream the caller gives"); else this stream makes them, from 1. */
   readonly given: boolean
   /** Its count of its attempts in this life: each attempt's call id (SHAPES 2, 7.5 field 19). */
   calls = 0
@@ -78,11 +81,9 @@ export class Stream {
   constructor(id: bigint, given: boolean) {
     checkId(id)
     this.id = id
+    this.mark = isMarkStream(id)
     this.given = given
   }
-
-  /** Whether its numbers are a deriver's marks: bit 63 of its id. */
-  get mark(): boolean { return (this.id & MARK_STREAM) !== 0n }
 
   #slot(res: string, slot: number): Slot {
     let slots = this.#slots.get(res)
@@ -167,9 +168,9 @@ export class Stream {
 
   /**
    * A new life under a new id: its numbers are forgotten, and each slot's first ask names 0
-   * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.7): none goes
+   * before it (`stream-numbers.3`). The old life's open attempts end `unknown` (2.4): none goes
    * out under the new id, where its number could be one the new life gives again. A caller's
-   * stream may keep its id, as a deriver's does in every life (2.15 pick 4): its count of
+   * stream may keep its id, as a deriver's does in every life (2.15): its count of
    * attempts then goes on, so no two attempts of the id share a text (SHAPES 2).
    */
   newLife(id: bigint): void {
@@ -181,6 +182,7 @@ export class Stream {
     for (const [res, slots] of this.#slots) this.#prior.set(res, new Map([...slots].map(([slot, s]) => [slot, s.last])))
     this.#slots.clear()
     this.id = id
+    this.mark = isMarkStream(id)
     if (!same) this.calls = 0
     this.life++
     this.onLife?.()
@@ -208,6 +210,70 @@ export const sessionId = (): bigint => {
   return id
 }
 
+/**
+ * A client's streams: the session now, the past sessions with an attempt still open, and those its
+ * callers name. One id is held by one stream at a time, so no two attempts of the client share an
+ * attempt's text, the stream and the call id (SHAPES 2; V5-49 item 2).
+ */
+export class Streams {
+  readonly #ids = new Set<bigint>()
+  /** Its own streams, whose ids `#ids` keeps apart: an attempt rides only one of them. */
+  readonly #mine = new WeakSet<Stream>()
+  readonly #onLife: () => void
+  /** Past sessions, each let go once no attempt of it is open (2.7). */
+  #past: Stream[] = []
+  /** The session now: a lapse gives a new one (2.7). */
+  session: Stream
+
+  /** `onLife` is told at each new life of a stream: the old life's open attempts end. */
+  constructor(onLife: () => void) {
+    this.#onLife = onLife
+    this.session = this.add(new Stream(sessionId(), false))
+  }
+
+  /** How many ids are held apart, past sessions not yet let go among them. */
+  get size(): number { return this.#ids.size }
+
+  /** Whether `s` is one of them. */
+  has(s: Stream): boolean { return this.#mine.has(s) }
+
+  /** Takes `s` as one of them. */
+  add(s: Stream): Stream {
+    if (this.#ids.has(s.id)) throw new RangeError(`fero: stream ${streamHex(s.id)} is held by another stream of this client`)
+    this.#ids.add(s.id)
+    this.#mine.add(s)
+    s.onId = (next) => {
+      if (next === s.id) return
+      if (this.#ids.has(next)) throw new RangeError(`fero: stream ${streamHex(next)} is held by a stream of this client; a new life takes a new id`)
+      this.#ids.delete(s.id)
+      this.#ids.add(next)
+    }
+    s.onLife = this.#onLife
+    return s
+  }
+
+  /**
+   * A new session, which every later attempt takes. The old stream stays, with its id, numbers
+   * and holes, while an attempt of it is open, and is let go after (2.7). Gives the old.
+   */
+  renew(): Stream {
+    const old = this.session
+    this.session = this.add(new Stream(sessionId(), false))
+    this.#past.push(old)
+    return old
+  }
+
+  /** Lets go each past session that no open attempt rides. */
+  letGo(rides: (s: Stream) => boolean): void {
+    if (this.#past.length === 0) return
+    this.#past = this.#past.filter((s) => {
+      if (rides(s)) return true
+      this.#ids.delete(s.id)
+      return false
+    })
+  }
+}
+
 /** What an attempt is: a write, a deriver's bare mark, or a call. */
 export type AttemptKind = 'write' | 'mark' | 'call'
 
@@ -219,7 +285,7 @@ export type AttemptState = 'new' | 'wait' | 'out' | 'again' | 'done'
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
- * sent as copies. client.ts drives it; the fields its routing and links need are its own.
+ * sent as copies. attempts.ts drives it; the fields its routing and links need are its own.
  */
 export interface Attempt {
   readonly kind: AttemptKind
@@ -236,8 +302,8 @@ export interface Attempt {
   readonly marked: boolean
   /** The item or the call's method and argument, encoded once (`write-surface.2`). */
   readonly body: AskBody
-  /** Encodes the body again from what was issued: only `write-surface.2`'s off form calls it. */
-  readonly again: () => AskBody
+  /** Encodes `body` from what was issued: called again only by `write-surface.2`'s off form. */
+  readonly encode: () => AskBody | FeroError
   /** A call's path (SHAPES 7.5 field 12): its row key, then its field path. Empty for a write. */
   readonly rows: readonly Step[]
   readonly path: readonly Step[]
@@ -247,7 +313,7 @@ export interface Attempt {
    * A batch's items' keys, in its order, one `Ack` each (spec/SURFACE.md 5.8 pick 2); absent on
    * any other attempt. A batch's FeroError names no key (7.3 item 15).
    */
-  readonly items?: readonly (readonly string[])[]
+  readonly items?: readonly (readonly string[])[] | undefined
   /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
   readonly name: AttemptName
   /** The resource's name. */
@@ -276,10 +342,20 @@ export interface Attempt {
   unsure: boolean
   /** The code of its last answer, for question 1's (B). */
   last: number | null
-  /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (pick 16). */
+  /** A root call's turn through its resource's seeds while no link is up: each lost link turns it (2.4, "Routing"). */
   turn: number
   /** Ends its handle. */
   readonly end: (ok: boolean, value: unknown) => void
+}
+
+/** A copy's stream and numbers (SHAPES 7.5 fields 5, 6, 7 and 10), as they stand when it is put. */
+export const numbersOf = (a: Attempt): AskNumbers => {
+  const s = a.stream
+  if (a.slot === null) return { stream: s.id, number: 0, floor: 0, before: 0 }
+  const floor = s.floor(a.resource, a.slot, a.number)
+  const before = s.before(a.resource, a.slot, a.number)
+  if (s.mark) return { mark: true, stream: s.id, number: a.number, floor, before }
+  return { stream: s.id, number: Number(a.number), floor: Number(floor), before: Number(before) }
 }
 
 /** Whether an answer names the attempt's latest copy, the only one taken (`client-sessions.1`). */

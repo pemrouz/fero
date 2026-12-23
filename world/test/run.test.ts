@@ -97,9 +97,9 @@ test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease 
 test('crash seed 5: points are reached across crashes, and a read state of another life is no input', async () => {
   // S5c's review: points are numbered from 1 in each life and the network carries Raft's
   // messages across a crash, so an answer to the last life's point 1 could reach this life's.
-  // Each read index's context carries its life, and another life's is dropped. Under `Inside`
-  // (since H4c's switch) Node's own Raft drops it (the raft-door table's D24), so no count of the
-  // world's sees it: count 10 was the world's Raft drive's, gone with `Outside`.
+  // Each read index's context carries its life, and another life's is dropped. Node's own
+  // Raft drops it (the raft-door table's D24), so no count of the world's sees it, and count 10
+  // stays 0.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
@@ -118,9 +118,9 @@ test('solo seeds 339 and 351 with the Rust stand-in: a life the heal starts gets
     for (const seed of [339, 351]) {
       // Red before (server/DESIGN.md 2.1, "No turn owed at the end"; solo seed 385 so before the
       // merge with C6): the heal restarted server 0 and ended in that tick, before the turn that
-      // takes its kind 10 item, so `the open of orders never resolved by the end`. Seeds 282 and
-      // 360 until H4c's switch; on these two the restarted life is owed its turn at the heal's
-      // start (crates/sim/tests/full_world.rs), and under `Inside` the heal also waits for its
+      // takes its kind 10 item, so `the open of orders never resolved by the end`. On these
+      // two seeds the restarted life is owed its turn at the heal's
+      // start (crates/sim/tests/full_world.rs), and the heal also waits for its
       // copy to lead.
       const line = await r.seed('solo', seed)
       assert.equal(line, driverLine('solo', seed, false), `solo seed ${seed}`)

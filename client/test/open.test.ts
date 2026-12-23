@@ -3,9 +3,10 @@
 // index.ts and world.ts has a test here that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SESSIONS } from '../src/client.ts'
+import { SESSIONS } from '../src/opens.ts'
 import { AGAIN_MS } from '../src/select.ts'
-import { FeroError, GAP, MOVED, streamHex } from '../src/error.ts'
+import { GAP, MOVED } from '../src/codec/code.ts'
+import { FeroError, streamHex } from '../src/error.ts'
 import { open, useClient } from '../src/index.ts'
 import { binds, install, seeded, uninstall } from '../src/world.ts'
 import { readFrame, HELLO, ASK } from '../src/codec/frame.ts'

@@ -30,6 +30,8 @@
 
 use kernel::judge::LEFT_OUT;
 use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::bites_saying;
 use wire::ask::{put_ask_write, Guard};
 use wire::change::{put_steps, Step, Type, STEP_MAX};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
@@ -373,46 +375,9 @@ impl T {
     }
 }
 
-/// Set in a copy of this test binary that a test below runs, to the last
-/// part of the rule id the copy switches off.
-const COPY: &str = "KERNEL_RUN_STREAM_TEST_COPY";
-
-/// In a copy of this binary, what the copy was given.
-fn copy_of() -> Option<String> {
-    std::env::var(COPY).ok()
-}
-
-/// In a copy of this binary, the rule the copy names goes off. A test
-/// calls it after it made its group, since making one switches every rule
-/// on.
-fn switch_in_copy() {
-    #[cfg(feature = "switch")]
-    match copy_of().as_deref() {
-        Some("16") => rule::switch_off("stream-numbers.16"),
-        Some("12") => rule::switch_off("stream-numbers.12"),
-        _ => {}
-    }
-}
-
-/// Runs the test `name` alone in a copy of this binary with the rule
-/// `id` names off: whether it passed, and what it printed.
-#[cfg(feature = "switch")]
-fn in_copy(name: &str, id: &str) -> (bool, String) {
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", name, "--test-threads", "1"])
-        .env(COPY, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    (out.status.success() && text.contains(" 1 passed;"), text)
-}
-
 #[test]
 fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
     let mut t = T::new(2);
-    switch_in_copy();
     // Writer 1 writes to p, then calls on p: the call is taken and runs.
     t.taken(write(1, 1, P));
     let running = call(1, 2, P);
@@ -441,18 +406,13 @@ fn an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing() {
     assert_eq!(t.lose(), [ended(running, UNKNOWN)], "one call runs: the refused call made no run");
 }
 
+/// Gate 10 (DESIGN 5.4): the test above goes red where the write must be
+/// refused.
 #[cfg(feature = "switch")]
 #[test]
-fn stream_numbers_16_switched_off_takes_the_ask_behind_a_live_call() {
-    // Gate 10 (DESIGN 5.4): the test above, in a copy of this binary with
-    // the rule off, goes red where the write must be refused.
-    if copy_of().is_some() {
-        return;
-    }
-    let name = "an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing";
-    let (passed, text) = in_copy(name, "16");
-    let bite = "stream-numbers.16: a write behind a live call is refused retry";
-    assert!(!passed && text.contains(" 1 failed;") && text.contains(bite), "the copy with the rule off:\n{text}");
+fn stream_numbers_16_switched_off_bites() {
+    let test = "an_ask_behind_a_live_call_is_refused_retry_at_once_and_changes_nothing";
+    bites_saying("stream-numbers.16", test, "stream-numbers.16: a write behind a live call is refused retry");
 }
 
 #[test]
@@ -742,7 +702,6 @@ fn a_hand_ins_write_is_never_refused_behind_a_live_call() {
     // only the check passing over a hand-in's write keeps it from
     // `retry`. A copy of this binary runs this test so (below).
     let mut t = T::new(2);
-    switch_in_copy();
     let far = far();
     let other = call(1, 1, far);
     t.taken(other);
@@ -761,20 +720,18 @@ fn a_hand_ins_write_is_never_refused_behind_a_live_call() {
     // In the copy the handed-in write took the call's number, 3, in the
     // other slot, so the writer's next number there is 4, not 2.
     t.behind(write(1, 4, P));
-    let next = if copy_of().as_deref() == Some("12") { 4 } else { 2 };
+    let next = if std::env::var_os(rule::copy::OFF).is_some() { 4 } else { 2 };
     t.behind(write(1, next, far));
 }
 
+/// The test above still passes with `stream-numbers.12` off: the handed-in
+/// write is in writer 1's stream, to a partition where a call of writer 1 is
+/// live, and is taken.
 #[cfg(feature = "switch")]
 #[test]
 fn a_hand_ins_write_in_its_calls_stream_is_not_refused_either() {
-    // The test above, in a copy of this binary with `stream-numbers.12`
-    // off, still passes: the handed-in write is in writer 1's stream, to
-    // a partition where a call of writer 1 is live, and is taken.
-    if copy_of().is_some() {
-        return;
-    }
-    let (passed, text) = in_copy("a_hand_ins_write_is_never_refused_behind_a_live_call", "12");
+    let test = "a_hand_ins_write_is_never_refused_behind_a_live_call";
+    let (passed, text) = rule::copy::again(&[test], &[(rule::copy::OFF, "stream-numbers.12")]);
     assert!(passed, "the copy with stream-numbers.12 off:\n{text}");
 }
 

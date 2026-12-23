@@ -22,6 +22,8 @@ use std::fs;
 use std::path::Path;
 
 use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::answer::{Member, DONE};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
@@ -31,10 +33,6 @@ use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Refused};
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_RAFT_DOOR_TEST_OFF";
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -85,34 +83,6 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         consensus: raft,
         threads: kernel::Threads::One,
     }
-}
-
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn start() {
-    common::arm();
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-}
-
-/// Runs `test` in a copy of this binary with `id` switched off: it must
-/// fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }
 
 /// A `HELLO` body.
@@ -254,7 +224,7 @@ impl T {
     /// This server with the dials `raft`, `NAME` open, its two peers' member
     /// links up.
     fn new(raft: Dials) -> T {
-        start();
+        common::arm();
         let mut t = T {
             node: Node::new(&opts(ME, &MEMBERS, raft)),
             tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
@@ -642,7 +612,7 @@ const GOLDEN_TO: u64 = 0x9a3e_0b17_c2d4_6f05;
 /// reaches Raft; the same bytes at 2^62 - 1 are taken.
 #[test]
 fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
-    start();
+    common::arm();
     let members = [
         Member { peer: GOLDEN_TO, id: ME, address: "me:1" },
         Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
@@ -707,7 +677,7 @@ const CLIENT: u32 = 100;
 
 impl Three {
     fn new() -> Three {
-        start();
+        common::arm();
         let mut nodes = Vec::new();
         for (n, me) in IDS.iter().enumerate() {
             let seed = [u8::try_from(n).unwrap() + 1; 16];
@@ -1572,7 +1542,7 @@ fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
 /// client's link gets none.
 #[test]
 fn d21_link_pings_1_a_member_link_s_first_frame_is_a_ping() {
-    start();
+    common::arm();
     let mut t = T {
         node: Node::new(&opts(ME, &MEMBERS, dials())),
         tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
@@ -2020,7 +1990,7 @@ fn a_life_before() -> Vec<Row> {
 /// This server in a life whose first chain number follows `rows`, with
 /// `restore_at_open` as given, `NAME` opened; the restores the open asked.
 fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
-    start();
+    common::arm();
     let first_chain = rows.last().unwrap().chain + 1;
     let d = Dials { first_chain, held: first_chain > 1, restore_at_open: restore, ..dials() };
     let mut t = T {
@@ -2072,7 +2042,7 @@ fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
     assert_eq!(t.node.kept(1, 0), Some((1, 0)));
     let want = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
     assert_eq!(t.node.copy(1, 0), Some(want));
-    start();
+    common::arm();
     let mut t = T::new(Dials { restore_at_open: true, ..dials() });
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
@@ -2116,7 +2086,7 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
 #[test]
 fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
     let (b1, b2) = two_batches();
-    start();
+    common::arm();
     let mut t = T::inside();
     let mut m = Vec::new();
     let a = AppendHead {
@@ -2191,7 +2161,7 @@ fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
 /// open; without it, the world's, none goes after the first.
 #[test]
 fn d32_link_pings_1_with_ping_idle_member_links_are_pinged_before_any_open() {
-    start();
+    common::arm();
     let ms = dials().ping_ms;
     for (idle, want) in
         [(true, vec![(TO_PEER, V::Other(frame::PING)), (TO_OTHER, V::Other(frame::PING))]), (false, vec![])]

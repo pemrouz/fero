@@ -19,7 +19,7 @@ import { putHello } from '../src/codec/link.ts'
 import { readAsk } from '../src/codec/ask.ts'
 import { type CheckAnswer, NO_LEADER_HINT, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep } from '../src/codec/slot.ts'
-import { DONE, NO_LEADER, RETRY } from '../src/error.ts'
+import { DONE, NO_LEADER, RETRY } from '../src/codec/code.ts'
 import { child, dial, hold, type Dialed, type Ends } from '../src/node.ts'
 import { install, later, seeded, uninstall } from '../src/world.ts'
 

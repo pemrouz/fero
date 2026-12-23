@@ -11,10 +11,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
-import { type Sources, type OpenConfig, NOT_CONFIG, addonNamed, connectProject, fileText, keepClient, keepServer, openConfig, readOpt, rungOf, serverSettings, sourcesSeam, unlike } from '../config.ts'
+import { type Sources, type OpenConfig, NOT_CONFIG, addonNamed, connectProject, fileText, keepClient, keepServer, openConfig, rungOf, serverSettings, sourcesSeam, unlike } from '../config.ts'
+import { readOpt } from '../opt-file.ts'
 import { fero } from '../index.ts'
-import { Main, useMain } from '../main.ts'
-import { scripted, settle, type Script } from './stub.ts'
+import { aroundMain, outcome } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { useClient } from '../../client/src/index.ts'
 import type { Client } from '../../client/src/client.ts'
@@ -681,31 +681,10 @@ test('T7: through the real entries, fero.connect keeps its project until its clo
   b.close()
 })
 
-/** A world, a scripted line and a main thread of `voters`, around `fn` (as open.test.ts's). */
-const withMain = async (voters: number, fn: (line: Script) => Promise<void>): Promise<void> => {
-  const { line, done } = scripted()
-  const m = new Main({ founding: { voters }, print: () => {} })
-  useMain(m)
-  try {
-    await fn(line)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
-const outcome = async <T>(p: Promise<T>): Promise<T | unknown> => {
-  let out: unknown = 'waiting'
-  p.then((v) => { out = v }, (e: unknown) => { out = e })
-  await settle()
-  return out
-}
-
 test('T7: an open whose call gives a process key unlike one this process runs with is config (config-cascade.3)', async () => {
   const kept = keepServer({ ...RUNS, dir: '/d' })
   try {
-    await withMain(3, async (line) => {
+    await aroundMain({}, async (line) => {
       isConfig(await outcome(fero('orders', { server: true, dir: '/other' })), /dir "\/other", while this process runs with dir "\/d"/)
       isConfig(await outcome(fero('orders', { server: true, listen: false })), /listen false, while this process runs with listen true/)
       isConfig(await outcome(fero('orders', { hosts: 'a:1', project: 'other' })), /project "other", while this process runs with project "shop"/)
@@ -722,7 +701,7 @@ test('T7: an open whose call gives a process key unlike one this process runs wi
 
 test('T7: an entry keeps its keys before its start, so another in the same tick meets them; a start that rejects puts back what was kept before (config-cascade.3)', async () => {
   sourcesSeam(sources())
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     // Under a world a start rejects once it runs (no live line, no timer): after this tick.
     // Each call below is made in this one tick, before any await.
     const started = outcome(fero.server(RUNS))
@@ -764,7 +743,7 @@ test('T8: fero.server with nothing in any layer is config naming project, before
 
 test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open a server\'s, orders\' rung keeps it a client\'s, and a client\'s hosts reach its client as seeds', async () => {
   sourcesSeam(sources({ env: { FERO_SERVER: 'true', FERO_ORDERS_SERVER: 'false' } }))
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     void fero('totals')
     assert.deepEqual(line.calls, [{ call: 'open', name: 'totals', opts: Uint8Array.of(8, 0) }], 'call 8 for a bare open')
     line.calls.length = 0
@@ -778,14 +757,14 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
   useClient(client as unknown as Client)
   try {
     sourcesSeam(sources({ env: { FERO_HOSTS: 'a:1', FERO_ORDERS_HOSTS: 'o:1, o:2' } }))
-    await withMain(3, async (line) => {
+    await aroundMain({}, async (line) => {
       assert.equal(await outcome(fero('orders')), 'waiting', 'orders\' open waits on its client')
       assert.equal(await outcome(fero('totals')), 'waiting')
       assert.equal(await outcome(fero('items', { hosts: 'c:1' })), 'waiting')
       assert.deepEqual(line.calls, [])
     })
     sourcesSeam(sources({ argv: ['--fero.hosts=f:1'], env: { FERO_HOSTS: 'a:1' } }))
-    await withMain(3, async () => {
+    await aroundMain({}, async () => {
       assert.equal(await outcome(fero('items', { hosts: 'c:1' })), 'waiting')
     })
     assert.deepEqual(seen, [['orders', ['o:1', 'o:2']], ['totals', ['a:1']], ['items', ['c:1']], ['items', ['f:1']]], 'each open\'s seeds: its rung, the global variable, its call, a flag over its call')
@@ -793,13 +772,13 @@ test('T8: under a world with the seam\'s sources, FERO_SERVER makes a bare open 
     useClient(null)
   }
   sourcesSeam(sources({ env: { FERO_SERVER: 'yes' } }))
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     isConfig(await outcome(fero('totals')), /server "yes" from FERO_SERVER/)
     assert.deepEqual(line.calls, [])
   })
   // The pin from a variable, and a server's key in the call: config naming both, no call made.
   sourcesSeam(sources({ env: { FERO_SERVER: 'false' } }))
-  await withMain(3, async (line) => {
+  await aroundMain({}, async (line) => {
     isConfig(await outcome(fero('orders', { dir: '/d' })), /dir in the call makes a server, while server false from FERO_SERVER keeps it a client/)
     isConfig(await outcome(fero('orders', { listen: false })), /listen in the call makes a server, while server false from FERO_SERVER/)
     assert.deepEqual(line.calls, [])
@@ -811,7 +790,7 @@ test('T8: under a world with no seam, the process\'s own variables and flags are
   process.env['FERO_SERVER'] = 'true'
   process.env['FERO_DIRR'] = '/x'
   try {
-    await withMain(3, async (line) => {
+    await aroundMain({}, async (line) => {
       assert.match(String(await outcome(fero('totals'))), /no client runs in this process/)
       assert.deepEqual(line.calls, [])
     })

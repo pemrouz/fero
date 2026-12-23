@@ -2,28 +2,16 @@
 // server. Each test names the planted wrong form that turns it red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FeroError, codeNumber } from '../src/error.ts'
+import { codeNumber } from '../src/codec/code.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItems, putAsk, readAsk } from '../src/codec/ask.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
 import { readFrame, readMessage } from '../src/codec/frame.ts'
-import { Script, keyIn, opened, positionBytes, settle, settled } from './script.ts'
+import { fails, keyIn, opened, positionBytes, Script, settle, settled } from './script.ts'
 
 /** A value as app code gives it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** What a handle rejects with. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The writes of an ASK: its first and the batch's others. */
 const writesOf = (items: { item: AskItem | null, more?: AskItem[] }): AskItem[] => [items.item as AskItem, ...(items.more ?? [])]
@@ -235,7 +223,7 @@ test('C2: a field write and a field item given ttl or while are field-ttl, befor
     assert.match(e.hint, /a row's: a field takes none/)
     assert.equal((await fails(data[k].a.b.set(1, opts))).code, 'field-ttl')
     assert.equal((await fails(f.remove([k, 'a'], opts))).code, 'field-ttl')
-    // A row's ttl is taken since A3's ttl step (C3 of 5.13); its while is not built yet.
+    // A row's ttl is taken (C3 of 5.13); its while is not built yet.
     if (!('ttl' in opts)) assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s while is not built yet')
   }
   for (const tie of [{ ttl: 5 }, { while: 'session' }]) {

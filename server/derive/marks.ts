@@ -19,7 +19,8 @@
 // record before it, has landed, so the cursor is the higher of the two: a restart passes a record
 // whose writes are all in, a log cut past it among them (V5-53).
 import { rule } from '../../client/src/rule.ts'
-import { type Client, type Resource } from '../../client/src/client.ts'
+import { type Client } from '../../client/src/client.ts'
+import { type Resource } from '../../client/src/opens.ts'
 import { type Ack, type Handle } from '../../client/src/handle.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { type Parts, versionText, readVersionText } from '../../client/src/codec/version.ts'

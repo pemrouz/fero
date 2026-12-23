@@ -6,6 +6,9 @@
 //! mutated from them and random bytes are read strictly: refused by name,
 //! or read in their one legal form.
 
+mod draw;
+
+use draw::Rng;
 use wire::ask::{
     check_mark, put_ask_mark, put_ask_marked_write, put_ask_write, put_guard, AskParts, Guard, Item, Write,
 };
@@ -268,25 +271,7 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     }
 }
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
 impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
-    }
-
     fn step(&mut self) -> Step<'static> {
         if self.below(2) == 0 {
             Step::Text(self.pick(&["", "a", "u1", "caf\u{e9}"]))

@@ -26,7 +26,8 @@ import { type Draw } from './app.ts'
 /** The first link number of the scripted frames' links. */
 export const SCRIPTED_LINK = 2 ** 31
 
-const FLIP = 0, OTHER = 1, LONG = 2, TWICE = 3, AS_FLOAT = 4, NAN = 5
+/** The kinds of bad frame; the sixth, 5, holds a NaN of other bits. */
+const FLIP = 0, OTHER = 1, LONG = 2, TWICE = 3, AS_FLOAT = 4
 const ZERO16 = new Uint8Array(16)
 
 /** One scripted frame: when it is due, what it is, the server it goes to once drawn, its link while dialed. */

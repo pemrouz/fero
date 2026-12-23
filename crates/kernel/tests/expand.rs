@@ -30,6 +30,8 @@
 
 use kernel::judge::{BAD_KEY, BAD_SHAPE, CONFLICT, ROOM_TOO_LARGE, TOO_LARGE, UNENCODABLE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_op_write, put_ask_room_write, put_ask_write, AskParts, Guard, Item};
 use wire::change::{Step, Type};
 use wire::op::Op;
@@ -51,10 +53,6 @@ const Q: &str = "q";
 const NO_LEADER: u8 = 140;
 /// `retry` (SHAPES 11.7).
 const RETRY: u8 = 142;
-
-/// Set in a copy of this binary: the id it names is switched off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_EXPAND_OFF";
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -199,12 +197,7 @@ impl J {
 
     /// A copy that does not lead.
     fn follower() -> J {
-        let j = J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 };
-        #[cfg(feature = "switch")]
-        if let Some(id) = std::env::var_os(OFF) {
-            rule::switch_off(id.to_str().unwrap());
-        }
-        j
+        J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 }
     }
 
     /// Gives one ask of the write `a` through the door: its number.
@@ -933,31 +926,11 @@ fn w1_a_merge_at_an_empty_batch_s_room_is_taken_and_one_byte_past_is_too_large()
     assert_eq!(j.through(index), vec![done(at, 2002)], "taken at the bound");
 }
 
-/// Runs this test binary again with `id` off, the tests named, and
-/// expects each to fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, tests: &[&str]) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let failed = format!(" {} failed;", tests.len());
-    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
-}
-
 /// Gate 10: `room-write.1` off makes no remove.
 #[cfg(feature = "switch")]
 #[test]
 fn r1_r2_room_write_1_switched_off_bites() {
-    bites(
+    bites_each(
         "room-write.1",
         &[
             "r1_a_room_set_on_a_full_room_removes_the_rows_not_given",
@@ -971,21 +944,21 @@ fn r1_r2_room_write_1_switched_off_bites() {
 #[cfg(feature = "switch")]
 #[test]
 fn r4_room_write_2_switched_off_bites() {
-    bites("room-write.2", &["r4_a_room_too_large_for_any_batch_is_refused_whole"]);
+    bites("room-write.2", "r4_a_room_too_large_for_any_batch_is_refused_whole");
 }
 
 /// `writer-judging.6` off puts nothing back: R3's first row stays logged.
 #[cfg(feature = "switch")]
 #[test]
 fn r3_writer_judging_6_switched_off_bites() {
-    bites("writer-judging.6", &["r3_a_room_write_is_all_or_none"]);
+    bites("writer-judging.6", "r3_a_room_write_is_all_or_none");
 }
 
 /// `writer-judging.11` off keeps a dropped batch's records.
 #[cfg(feature = "switch")]
 #[test]
 fn r6_writer_judging_11_switched_off_bites() {
-    bites("writer-judging.11", &["r6_a_dropped_room_write_leaves_none_of_its_records"]);
+    bites("writer-judging.11", "r6_a_dropped_room_write_leaves_none_of_its_records");
 }
 
 /// Gate 10: `field-records.1` off logs the operand as a whole-row set and
@@ -993,7 +966,7 @@ fn r6_writer_judging_11_switched_off_bites() {
 #[cfg(feature = "switch")]
 #[test]
 fn m1_field_records_1_switched_off_bites() {
-    bites(
+    bites_each(
         "field-records.1",
         &["m1_a_merge_on_an_object_is_a_field_record_a_key", "m1_a_merge_is_reckoned_by_its_records"],
     );

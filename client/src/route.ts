@@ -1,4 +1,4 @@
-// Routing (client DESIGN 2.2, 2.4; 2.12 pick 16): which server an attempt goes to. A slot's
+// Routing (client DESIGN 2.2; 2.4, "Routing"): which server an attempt goes to. A slot's
 // group comes from the layout a check's answer brought (SHAPES 7.5 field 12); the group's
 // leader from that answer's leader hint, then from a later check's answer or `moved`'s `where`
 // (`route-smart.1`), else each member in turn. `no-leader` and a lost link turn to the next.
@@ -14,17 +14,18 @@ export class Routes {
   readonly #groupOf = new Uint16Array(SLOTS)
   readonly #groups = new Map<number, Group>()
 
-  constructor(check: CheckAnswer) { this.learn(check) }
-
-  /** Takes a check's answer: the layout, the members, and each leader hint it gives. */
-  learn(check: CheckAnswer): void {
+  /** Takes a check's answer: the layout, the members, and each leader hint it gives. Gives the groups with a new leader. */
+  learn(check: CheckAnswer): number[] {
+    const fresh: number[] = []
     for (const run of check.layout) this.#groupOf.fill(run.group, run.first, run.first + run.len)
     for (const g of check.groups) {
       const members = g.members.map((m) => m.address)
       const known = this.#groups.get(g.number)
       const hint = g.leader === NO_LEADER_HINT ? null : (members[g.leader] ?? null)
+      if (hint !== null && hint !== known?.leader) fresh.push(g.number)
       this.#groups.set(g.number, { members, leader: hint ?? known?.leader ?? null, turn: known?.turn ?? 0 })
     }
+    return fresh
   }
 
   /** The group that holds `slot`. */
@@ -46,15 +47,18 @@ export class Routes {
   /** A group's members' addresses, in the layout's order. */
   members(group: number): readonly string[] { return this.#groups.get(group)?.members ?? [] }
 
-  /** Every address the layout names, in its order. */
-  addresses(): string[] { return [...new Set([...this.#groups.values()].flatMap((g) => g.members))] }
-
-  /** `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`). */
-  moved(group: number, where: string): void {
+  /**
+   * `moved`: the server it names leads the group now (a `moved` with no row, `writer-judging.11`).
+   * Gives whether that is a new leader.
+   */
+  moved(group: number, where: string): boolean {
     const g = this.#groups.get(group)
-    if (g === undefined) return
+    if (g === undefined || g.leader === where) return false
     // Off, the same guess is tried again.
-    rule('route-smart.1', () => { g.leader = where })
+    return rule('route-smart.1', () => {
+      g.leader = where
+      return true
+    }, false)
   }
 
   /**
@@ -71,6 +75,14 @@ export class Routes {
     g.turn = (i >= 0 ? i : g.turn) + 1
   }
 }
+
+/**
+ * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's, or
+ * a write's told `unknown` goes again this long after, or at once when the client learns a new
+ * leader of its group: the line's wait (client DESIGN 2.4, "The wait after not now" and "The
+ * wait after `unknown`"; spec/SHELL.md 2.8).
+ */
+export const NOT_NOW_MS = 50
 
 /**
  * `retry` or `no-leader` from the server at `from` on an attempt of `group` (`route-smart.2`):

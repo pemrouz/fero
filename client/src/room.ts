@@ -31,8 +31,8 @@ import { type Tally } from './write.ts'
 /** The hint of a room write too large for a batch (`room-too-large`; 7.3 item 3, the owner's to reword). */
 export const ROOM_SIZE = 'Write a smaller room: a room write must fit one batch.'
 
-/** A room write at issue: its key, `[room]`, its change, and its item encoded once. */
-export interface RoomAtIssue { key: Key, change: Change, body: AskBody }
+/** A room write at issue: its key, `[room]`, and its item encoded once. */
+export interface RoomAtIssue { key: Key, body: AskBody }
 
 /** Whether `v` is a plain object: its prototype Object's or none, and no lens or op. */
 const isPlain = (v: unknown): v is Record<string, unknown> => {
@@ -63,7 +63,7 @@ const optsFault = (resource: string, opts: unknown): FeroError | null => {
 
 /**
  * A room write at issue, `room.set(rows, opts)` (`type` update) or `room.remove(opts)` (remove)
- * on the room `steps`, its one step: its key, change and body, or the refusal at issue.
+ * on the room `steps`, its one step: its key and body, or the refusal at issue.
  */
 export const roomAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', rows: unknown, opts: unknown, tally: Tally): RoomAtIssue | FeroError => {
   const made = steps.map(stepOf)
@@ -102,5 +102,5 @@ export const roomAtIssue = (resource: string, steps: readonly unknown[], type: '
   if (pastCap(resource, 2, body.bytes.length)) {
     return refused('room-too-large', resource, { key: text, detail: `a room write of ${body.bytes.length} bytes, past one frame with its head`, hint: ROOM_SIZE })
   }
-  return { key: { rows: made as Step[], path: [], text }, change, body }
+  return { key: { rows: made as Step[], path: [], text }, body }
 }

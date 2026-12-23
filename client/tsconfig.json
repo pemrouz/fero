@@ -5,7 +5,7 @@
     "moduleResolution": "nodenext",
     "lib": ["es2023", "dom"],
     "types": ["node"],
-    "strict": true,
+    "strict": true, "noUnusedLocals": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,

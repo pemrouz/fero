@@ -48,6 +48,9 @@ const IS_LENS = Symbol('fero.lens')
 export const isLens = (v: unknown): boolean =>
   typeof v === 'function' && (v as unknown as { [IS_LENS]?: unknown })[IS_LENS] === true
 
+/** Whether `v` is app code's own function: a lens is callable too, and is none. */
+export const isFn = (v: unknown): v is (...args: unknown[]) => unknown => typeof v === 'function' && !isLens(v)
+
 /** What a lens asks of its resource. */
 export interface LensHost {
   readonly name: string

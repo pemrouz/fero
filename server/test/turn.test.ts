@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { Main } from '../main.ts'
 import { BATCH, ENDED, LEADERSHIP, MORE, NOTICES, OPENED } from '../items.ts'
 import { ID, batch, ended, leadership, notices, opened, scripted, settle, subMessage, take } from './stub.ts'
-import { RETRY } from '../../client/src/codec/flow.ts'
+import { RETRY } from '../../client/src/codec/code.ts'
 import { Writer } from '../../client/src/codec/num.ts'
 
 /** A body made by hand. */

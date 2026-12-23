@@ -5,6 +5,9 @@
 //! records, and bytes mutated from them, are read strictly: refused by
 //! name, or read in their one legal form.
 
+mod draw;
+
+use draw::Rng;
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::num::{len64, put_u64, put_varint};
 use wire::record::{
@@ -389,25 +392,7 @@ fn an_outcome_s_field_11_is_read_alone() {
     assert_eq!(out, bytes);
 }
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
 impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
-    }
-
     fn step(&mut self) -> Step<'static> {
         if self.below(2) == 0 {
             Step::Text(self.pick(&["", "a", "u1", "caf\u{e9}"]))

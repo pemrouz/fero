@@ -1,8 +1,9 @@
 // A scripted line for the main thread's tables (server/DESIGN.md 5.3, J-turn and J-open): it
 // keeps every call, gives each open the next resource number, and gives the takes queued for
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
-// it, own asks each a local link and a whole ASK, and gives their count; since S7a also a run's
-// hand-ins, each verb 0 and SHAPES 10.2's bytes, read strictly here.
+// it, own asks each a local link and a whole ASK, and gives their count. So is a run's
+// hand-in, verb 0 and SHAPES 10.2's bytes, read strictly here.
+import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -14,7 +15,7 @@ import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
-import { codeName } from '../../client/src/error.ts'
+import { THREW, codeName } from '../../client/src/codec/code.ts'
 import { MORE } from '../items.ts'
 
 /** One call the line took: its name and what it was given. */
@@ -41,9 +42,6 @@ export interface Hand {
   changes: { number: number, write: AskWrite }[]
 }
 
-/** SHAPES 11.7's `threw`: the only refusal that comes with changes. */
-const THREW = 56
-
 /**
  * One hand-in's bytes, read strictly, as Node's reader does (SHAPES 10.2): every byte, each
  * change's number above the one before, and each of the page's laws on a hand-in's own fields.
@@ -66,10 +64,11 @@ export const readHand = (b: Uint8Array): Hand => {
     : (() => { throw new Error(`a hand-in of outcome ${o}`) })()
   if (outcome.kind === 'refused' && codeName(outcome.code) === null) throw new Error(`a hand-in refused with code ${outcome.code}, which SHAPES 11.7 does not name`)
   if (none && outcome.kind === 'goes') throw new Error('group "none" with outcome 0')
-  // Field 7: a whole hand-in's checks, 0 until A9 draws their kinds.
+  // Field 7: a whole hand-in's checks, 0 while no kind of them is drawn.
   if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
   const count = r.varint()
   if (count !== 0 && none) throw new Error('group "none" with a change')
+  // `threw` is the only refusal that comes with changes.
   if (count !== 0 && outcome.kind === 'refused' && outcome.code !== THREW) throw new Error(`a change after a refusal of code ${outcome.code}`)
   const changes: Hand['changes'] = []
   for (let k = 0; k < count; k++) {
@@ -250,3 +249,27 @@ export const callItem = (link: number, ask: number, method: string, arg: unknown
 
 /** Runs the microtasks queued now, and those they queue. */
 export const settle = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
+
+/** What a promise came to once the microtasks have run: its value, its error, or 'waiting'. */
+export const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
+  let out: T | Error | 'waiting' = 'waiting'
+  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
+  await settle()
+  return out
+}
+
+/** What a test's main thread is made with, over three voters and a printer that says nothing. */
+type Around = Partial<ConstructorParameters<typeof Main>[0]> & { bound?: (name: string) => boolean, now?: () => number }
+
+/** A world, a scripted line and a main thread made with `o`, around `fn`. */
+export const aroundMain = async ({ bound, now, ...o }: Around, fn: (line: Script, m: Main) => Promise<void> | void): Promise<void> => {
+  const { line, done } = scripted(bound, now)
+  const m = new Main({ founding: { voters: 3 }, print: () => {}, ...o })
+  useMain(m)
+  try {
+    await fn(line, m)
+  } finally {
+    useMain(null)
+    done()
+  }
+}

@@ -33,6 +33,7 @@ use wire::raft::{self, AppendHead, Head as RaftHead, Kind};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 
+use super::server::ports;
 use super::Row;
 use crate::check;
 
@@ -485,12 +486,6 @@ const QUIET: Dials = Dials { ping_ms: 60_000, ..DIALS };
 
 /// The longest a row waits for something to come.
 const WAIT_MS: u64 = 5_000;
-
-/// `n` ports free on loopback now.
-fn ports(n: usize) -> Vec<String> {
-    let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
-    held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
-}
 
 /// A server's link threads with a fake kernel side: the test thread,
 /// which takes from the queues and sends frames.

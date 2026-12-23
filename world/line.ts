@@ -1,4 +1,4 @@
-// The line over the WASM build, in bytes (server/DESIGN.md 2.6, its step S1). Each call's input
+// The line over the WASM build, in bytes (server/DESIGN.md 2.6). Each call's input
 // is written by server/calls.ts, as the addon's line writes it (spec/SHELL.md 2.8): the bytes
 // SHAPES 10.1 draws for it ("The calls' inputs in bytes"), which are also the body the tape
 // records for it (SHAPES 10.4: kinds 8, 11 to 16, 19 and 22). It goes to one step that takes a

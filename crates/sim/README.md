@@ -70,7 +70,7 @@ No test switches a rule off on a thread that other tests share: the switch is on
 `tests/rules.rs` reads the source and the manifest, and its head says how it reads them and what a scan of words cannot see.
 
 - `no_std` with `alloc`, no `unsafe`, no float, no hashed container, and no `usize` or `isize` outside `num.rs`: the WASM build is 32-bit, the native one 64-bit. `crates/wasm/compare.sh` is the backstop.
-- It depends on `raft`, `kernel` (features `switch` and `tally`), `wire` and `rule` (`switch`) alone. No other kind of dependency, no build script.
+- It depends on `raft`, `kernel` (features `switch` and `tally`), `wire` and `rule` (`switch`) alone, and its tests on `rule` (`plants`) and `scan`. No build or target dependency, no build script.
 - Only the files in `DRIVES_THE_KERNEL` name `kernel` or `wire`: `lead_kernel.rs`, `kernel_events.rs`, the `full*` files and the `replay*` files. Of the tests, two name `wire` and none names `kernel`.
 - The plain model and its codec share no code with the kernel's path. Two programs that agree must have got there by different roads.
 - No macro is written and no file is included, since either would hide code from the scan.

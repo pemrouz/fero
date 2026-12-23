@@ -9,12 +9,13 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
-import { Main, useMain } from '../main.ts'
+import { Main } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../run.ts'
-import { type Hand, type Own, type Script, answer, answerItem, callItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Hand, type Own, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
-import { CONFLICT, DONE, FeroError, UNKNOWN, refused } from '../../client/src/error.ts'
+import { CONFLICT, DONE, UNKNOWN } from '../../client/src/codec/code.ts'
+import { FeroError, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type Ack } from '../../client/src/handle.ts'
@@ -34,28 +35,11 @@ const rowOf = (g: number, from = 0): string => {
 const P0 = rowOf(0)
 const P1 = rowOf(1)
 
-/** A world, a scripted line and a main thread of three voters, around `fn`. */
-const withMain = async (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => {
-  const { line, done } = scripted()
-  const m = new Main({ founding: { voters: 3 }, print: () => {}, client: (o) => new Client({ ...o, project: 'shop', lease: false }) })
-  useMain(m)
-  try {
-    await fn(line, m)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
-const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
-  let out: T | Error | 'waiting' = 'waiting'
-  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
-  await settle()
-  return out
-}
-
 const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
+
+/** A main thread with its client, around `fn`. */
+const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
+  aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
 
 /** `orders` opened with `methods`, held, and its group `g` led in term 1. */
 const open = async (line: Script, m: Main, methods: unknown, g = 0): Promise<ServerOpened> => {
@@ -279,7 +263,23 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and, since A2, on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
+test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn), its value before its row\'s slot', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      twice(_v: unknown, ctx: Ctx) {
+        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack> }>
+        const both = [P0, P1].map((p) => root[p]!.set(() => 1, { if: { version: 'junk' } }))
+        // A lone surrogate has no slot, since it has no UTF-8.
+        const deep = [P0, P1, '\ud800'].map((p) => root[p]!.set(op.merge(3 as never)))
+        return Promise.all([...both, ...deep].map((r) => outcome(r).then(code)))
+      },
+    })
+    await call(line, m, 7, 'twice', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-position refused', 'bad-position refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
+  })
+})
+
+test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []
     await open(line, m, {

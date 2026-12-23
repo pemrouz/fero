@@ -21,7 +21,7 @@ Two resources on one link is SHAPES question 26: where the resource check and th
 
 ## The rules, as built
 
-**The client** (client/src/client.ts, link.ts and select.ts, as C4 and C5 built them; client/DESIGN.md 2.2):
+**The client** (client/src/opens.ts, attempts.ts, link.ts and select.ts; client/DESIGN.md 2.2):
 
 1. An open sends one hint with the resource's check. Its `done` brings field 12: the client takes the resource's id from it and marks the resource answered on that link. A refused check fails that open alone.
 2. A write waits until its resource is open. Its copy carries the check if no check of its resource has ridden an `ASK` on this link yet (`link.checked`, per resource), else field 3, the id. Its answer may bring field 12, which the client takes as at the open.
@@ -108,9 +108,9 @@ Planted mistakes: 33 of 33 caught, against DEV-03's 85 %, and the 3 probes not c
 
 ## What the model leaves out
 
-- The session lapse, this folder's next part. `#sessions`' own rule, that its failed check fails every open not yet told (client.ts `#hintAnswer`): `OwnFault` as worded would not hold for it, but no handle, so no write and no `SUB`, exists before an open is told (index.ts), so nothing of the other resource is ended *(reasoned)*.
+- The session lapse, this folder's next part. `#sessions`' own rule, that its failed check fails every open not yet told (opens.ts `answer`): `OwnFault` as worded would not hold for it, but no handle, so no write and no `SUB`, exists before an open is told (index.ts), so nothing of the other resource is ended *(reasoned)*.
 - Field 12 on an answer of any code but `wrong-cluster` (`moved`, `no-leader`, `unknown`; route.rs, relay.rs), which the client takes on any code: here only `done` carries it. A call, which carries the check like a write but which Node drops with no answer until the server's S7.
-- Retry, `no-leader` and `moved`: they send a copy again and do not touch the check *(reasoned: client.ts `#answer`)*. Deadlines and resend timers.
+- Retry, `no-leader` and `moved`: they send a copy again and do not touch the check *(reasoned: attempts.ts `answer`)*. Deadlines and resend timers.
 - A frame's bytes, its cap and a link closed by a bad frame: SHAPES question 27 and `links.3`.
 - More than one subscription a resource, a partition's selector, `DELTA`s and `END`s for a gap.
 - The member link failing, and the leader changing.

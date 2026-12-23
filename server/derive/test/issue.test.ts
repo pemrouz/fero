@@ -3,12 +3,13 @@
 // tools/bite.mjs switches each off in turn and needs some test here red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type Got, MEMBERS, Script, opened, settle, settled } from '../../../client/test/script.ts'
+import { fails, MEMBERS, opened, Script, settle, type Got } from '../../../client/test/script.ts'
 import { type Opened } from '../../../client/src/index.ts'
-import { type Resource, WRITE_MS } from '../../../client/src/client.ts'
+import { type Resource } from '../../../client/src/opens.ts'
+import { WRITE_MS } from '../../../client/src/attempts.ts'
 import { type Ack, type Handle } from '../../../client/src/handle.ts'
 import { GROUPS } from '../../../client/src/key.ts'
-import { FROM, type Issued } from '../../../client/src/write.ts'
+import { FROM } from '../../../client/src/write.ts'
 import { FeroError } from '../../../client/src/error.ts'
 import { MARK_STREAM } from '../../../client/src/codec/record.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
@@ -107,21 +108,9 @@ const befores = (s: Script, from = 0): bigint[] =>
 const H = namePart('totals')
 const P = partitionOf('totals', H)
 
-/** What a handle rejects with: it must have ended by now. */
-const rejection = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    assert.ok(e instanceof FeroError, `not a FeroError: ${String(e)}`)
-    return e
-  }
-  throw new Error('it resolved')
-}
-
 // ---- R-issue ----
 
-test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits since R5; the partition its lowercase hex', () => {
+test('the name part is FNV-1a 64 of the UTF-8, its low 50 bits; the partition its lowercase hex', () => {
   // FNV-1a 64 of "a" is af63dc4c8601ec8c; of "" its offset basis, cbf29ce484222325.
   assert.equal(namePart('a'), 0xaf63dc4c8601ec8cn & ((1n << 50n) - 1n))
   assert.equal(namePart(''), 0xcbf29ce484222325n & ((1n << 50n) - 1n))
@@ -186,7 +175,7 @@ test('the 257th write of one record to one output slot is refused too-many-outpu
   // Another output slot keeps its own count.
   l.t.set([K1], 1, { from: e })
   await go(l.s)
-  const err = await rejection(over)
+  const err = await fails(over)
   assert.deepEqual([err.code, err.outcome], ['too-many-outputs', 'refused'])
   const s = sent(l.s)
   assert.equal(s.length, WRITES_MAX + 1)
@@ -282,8 +271,8 @@ test('a join that fails ends the life with its error, and the writes behind it r
   await go(l.s)
   assert.equal(l.ends.length, 1)
   assert.equal((l.ends[0] as FeroError).code, 'conflict')
-  assert.equal((await rejection(a)).code, 'conflict')
-  assert.equal((await rejection(settledP)).code, 'conflict', 'the loop learns the life ended')
+  assert.equal((await fails(a)).code, 'conflict')
+  assert.equal((await fails(settledP)).code, 'conflict', 'the loop learns the life ended')
   assert.equal(l.iss.stopped, true)
   assert.equal(sent(l.s).filter((x) => x[0] !== 'join').length, 0, 'nothing more is sent')
 })
@@ -298,7 +287,7 @@ test('a from after its record\'s fn settled, of a record before, or on another r
   const other = await opened(l.s, 'orders')
   const wrong = other.set(['k'], 1, { from: e2 })
   await go(l.s)
-  for (const h of [late, old, wrong]) assert.equal((await rejection(h)).code, 'bad-arg')
+  for (const h of [late, old, wrong]) assert.equal((await fails(h)).code, 'bad-arg')
   assert.deepEqual(sent(l.s), [], 'nothing sent')
   // The running record's hook still takes writes.
   l.t.set([K0], 1, { from: e2 })
@@ -414,7 +403,7 @@ test('stop: writes waiting behind a join reject with its error; nothing more is 
   await go(l.s)
   await assert.rejects(Promise.resolve(a), (x: unknown) => x === why)
   assert.equal(sent(l.s).length, 1, 'only the join was sent')
-  assert.equal((await rejection(l.t.set([K0], 1, { from: e }))).code, 'bad-arg')
+  assert.equal((await fails(l.t.set([K0], 1, { from: e }))).code, 'bad-arg')
   l.iss.ran(4, 2, true)
   await go(l.s)
   assert.equal(sent(l.s).length, 1, 'no bare mark after a stop')
@@ -433,7 +422,7 @@ test('the client\'s own refusals of a write never sent, timeout and destroyed, e
   await go(l.s)
   l.s.tick(WRITE_MS + 1)
   await go(l.s)
-  assert.deepEqual([(await rejection(a)).code, (await rejection(a)).outcome], ['timeout', 'refused'])
+  assert.deepEqual([(await fails(a)).code, (await fails(a)).outcome], ['timeout', 'refused'])
   assert.equal((l.ends[0] as FeroError | undefined)?.code, 'timeout', 'the life ends')
   assert.deepEqual(l.said, [])
   // The resource destroyed before a copy left.
@@ -442,7 +431,7 @@ test('the client\'s own refusals of a write never sent, timeout and destroyed, e
   b.then(undefined, () => undefined)
   await d.t.destroy()
   await go(d.s)
-  assert.equal((await rejection(b)).code, 'destroyed')
+  assert.equal((await fails(b)).code, 'destroyed')
   assert.equal((d.ends[0] as FeroError | undefined)?.code, 'destroyed', 'the life ends')
   assert.deepEqual(d.said, [])
 })
@@ -475,8 +464,8 @@ test('writes a join released that are not yet sent when the life ends reject wit
   await go(l.s)
   const why = l.ends[0]
   assert.equal((why as FeroError | undefined)?.code, 'destroyed')
-  assert.equal(await rejection(a), why, 'the life\'s own error')
-  assert.equal(await rejection(b), why)
+  assert.equal(await fails(a), why, 'the life\'s own error')
+  assert.equal(await fails(b), why)
 })
 
 test('the partition is the target\'s, the name part the reader\'s; a record\'s hook ends when the next begins', async () => {
@@ -486,7 +475,7 @@ test('the partition is the target\'s, the name part the reader\'s; a record\'s h
   const old = l.t.set([K0], 1, { from: e1 })
   l.t.set([K0], 2, { from: e2 })
   await go(l.s)
-  assert.equal((await rejection(old)).code, 'bad-arg', 'record 1\'s hook, after record 2 began')
+  assert.equal((await fails(old)).code, 'bad-arg', 'record 1\'s hook, after record 2 began')
   assert.deepEqual(sent(l.s).map((x) => x.slice(0, 3)), [['join', `totals/${namePart('by-user').toString(16)}`, joinRow(2, O0)], ['bare', O0, 256n + 255n], ['write', O0, 2n * 256n]])
   assert.equal(sent(l.s)[2]?.[3], sid(namePart('by-user'), 2))
   assert.deepEqual(l.ends, [])
@@ -503,7 +492,7 @@ test('after a stop: a write already sent still ends at its answer, a refusal pri
   l.s.reply(w, { code: 15 })
   l.s.flush()
   await go(l.s)
-  assert.equal((await rejection(a)).code, 'absent-row')
+  assert.equal((await fails(a)).code, 'absent-row')
   assert.deepEqual(l.said, [])
   await assert.rejects(l.iss.settled(), (x: unknown) => x === why)
 })
@@ -647,7 +636,7 @@ test('a slot whose write was refused on the row is idle again: it gets bare mark
   l.s.reply(l.s.last(), { code: 50 })
   l.s.flush()
   await go(l.s)
-  assert.equal((await rejection(a)).code, 'conflict')
+  assert.equal((await fails(a)).code, 'conflict')
   const g0 = l.s.got.length
   l.iss.ran(1, 3, true)
   await go(l.s)

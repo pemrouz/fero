@@ -7,6 +7,9 @@
 //! again, are read strictly. The walk reads no body, so the bodies here are
 //! any bytes.
 
+mod draw;
+
+use draw::Rng;
 use wire::crc::crc32;
 use wire::frame::{
     self, begin, begin_message, end_message, flags_named, seal, Splice, ANSWER, APPEND, APPENDED, ASK, CAP, DELTA, END,
@@ -318,26 +321,6 @@ fn each_frame_refusal_is_named() {
     assert_eq!(frame::head(&good[..11], CAP).map(|h| h.len), Err(Refused::PastEnd));
 }
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
-    }
-
-    fn byte(&mut self) -> u8 {
-        self.next().to_le_bytes()[2]
-    }
-}
-
 /// Seeded frames of random messages, each changed in a few bytes, their
 /// length and checksum made right: each reads in its one legal form or is
 /// refused by name, and a frame read gives back its messages' bytes.
@@ -347,19 +330,19 @@ fn seeded_changed_frames_are_read_strictly() {
     let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
     let (mut read, mut refused) = (0u32, 0u32);
     for _ in 0..20_000 {
-        let n = 1 + rng.below(4);
+        let n = 1 + rng.index(4);
         let messages: Vec<_> = (0..n)
             .map(|_| {
-                let verb = verbs[rng.below(verbs.len())];
+                let verb = verbs[rng.index(verbs.len())];
                 let flags = flags_named(verb).unwrap() & rng.byte();
-                let body: Vec<u8> = (0..rng.below(12)).map(|_| rng.byte()).collect();
+                let body: Vec<u8> = (0..rng.index(12)).map(|_| rng.byte()).collect();
                 msg(verb, flags, &body)
             })
             .collect();
         let mut f = whole(&messages);
-        for _ in 0..rng.below(3) {
-            let at = 12 + rng.below(f.len() - 12);
-            match rng.below(3) {
+        for _ in 0..rng.index(3) {
+            let at = 12 + rng.index(f.len() - 12);
+            match rng.index(3) {
                 0 => f[at] = rng.byte(),
                 1 => f.insert(at, rng.byte()),
                 _ => {
@@ -499,24 +482,24 @@ fn seeded_changed_frames_with_batches_are_read_strictly() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let (mut read, mut refused) = (0u32, 0u32);
     for _ in 0..20_000 {
-        let n = 1 + rng.below(3);
+        let n = 1 + rng.index(3);
         let messages: Vec<_> = (0..n)
             .map(|_| {
-                if rng.below(2) == 0 {
+                if rng.index(2) == 0 {
                     return msg(PING, 0, &[rng.byte(); 8]);
                 }
                 let batches: Vec<Vec<u8>> =
-                    (0..rng.below(3)).map(|_| batch_like(55 + u32::from(rng.byte() % 9), rng.byte())).collect();
+                    (0..rng.index(3)).map(|_| batch_like(55 + u32::from(rng.byte() % 9), rng.byte())).collect();
                 let entries: Vec<(u64, Option<&[u8]>)> =
-                    batches.iter().map(|b| (7, if rng.below(4) == 0 { None } else { Some(b.as_slice()) })).collect();
+                    batches.iter().map(|b| (7, if rng.index(4) == 0 { None } else { Some(b.as_slice()) })).collect();
                 append(&entries)
             })
             .collect();
         let mut f = whole(&messages);
         assert_eq!(crc_of(&f), u32::from_le_bytes(f[8..12].try_into().unwrap()));
-        for _ in 0..rng.below(3) {
-            let at = 12 + rng.below(f.len() - 12);
-            match rng.below(3) {
+        for _ in 0..rng.index(3) {
+            let at = 12 + rng.index(f.len() - 12);
+            match rng.index(3) {
                 0 => f[at] = rng.byte(),
                 1 => f.insert(at, rng.byte()),
                 _ => {

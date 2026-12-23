@@ -10,7 +10,6 @@
 // where a deriver runs, its take, its marked write, that write's record and its answer. A write is
 // named by its resource, stream, slot and number.
 
-import path from 'node:path'
 import { PARTITION, WHOLE } from '../client/src/codec/flow.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
 import {

@@ -26,15 +26,15 @@
 //
 // Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
 // (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
-import { isLens, lens, type LensHost } from '../client/src/lens.ts'
+import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
-import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
+import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
+import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { Ack, Handle, ended } from '../client/src/handle.ts'
-import { depthOf, keyAtIssue, stepOf } from '../client/src/key.ts'
-import { type Tally, carriesOp, encodeWrite, guardOf, optsOf } from '../client/src/write.ts'
+import { depthOf, stepOf } from '../client/src/key.ts'
+import { type Tally, carriesOp, encodeWrite, itemAtIssue, optsOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
-import { mergeAtIssue, opAtIssue, ttlOnMerge } from '../client/src/op.ts'
-import type { Change, Step } from '../client/src/codec/change.ts'
+import type { Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
 import { Writer } from '../client/src/codec/num.ts'
@@ -42,16 +42,12 @@ import { putValue } from '../client/src/codec/value.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
-import type { Client, Resource } from '../client/src/client.ts'
+import type { Client } from '../client/src/client.ts'
+import type { Resource } from '../client/src/opens.ts'
 import type { Stream } from '../client/src/session.ts'
 
-/** SHAPES 11.7's codes a run's end names itself. */
-const UNENCODABLE = 2
-const NO_SUCH_METHOD = 22
-const THREW = 56
-
 /**
- * The hint of a handler's room write on a room of its own group, refused until A9's step orders a
+ * The hint of a handler's room write on a room of its own group, refused while nothing orders a
  * handler's writes (spec/SURFACE.md 5.9, item 4; 7.3 item 21, the owner's to reword).
  */
 export const ROOM_OWN = 'Write this room from a client, or from a handler of another group: in a handler of its own group a room write is not built yet (A9 orders a handler\'s writes).'
@@ -211,7 +207,7 @@ export class Run {
       name,
       write: (steps, verb, value, opts, assign) => {
         // A room's verbs, on a lens of one step of a resource held at depth 2: an own ask, refused
-        // on a room of the run's own group until A9 (`#room`; spec/SURFACE.md 5.9, the client's room
+        // on a room of the run's own group (`#room`; spec/SURFACE.md 5.9, the client's room
         // forms, item 4). An assignment is `bad-path`.
         if (!assign && steps.length === 1 && depthOf(name) === 2) return this.#room(steps, verb === 'set' ? 'update' : 'remove', value, opts)
         const made = this.#write(steps, verb === 'set' ? 'update' : 'remove', value, opts)
@@ -256,7 +252,18 @@ export class Run {
     return h
   }
 
-  /** A write to a row outside the run's group: an own ask, checked and encoded once by the client. */
+  /**
+   * Whether partition `step` is outside the run's group, so a write there is an own ask. A root
+   * call's run has no group: every write of it is one. A step that names no partition is not:
+   * the checks at issue refuse it.
+   */
+  #outside(step: unknown): boolean {
+    const group = this.place.group
+    const s = stepOf(step)
+    return group === null || ((typeof s === 'string' || typeof s === 'number') && this.place.groupOf(slotOfStep(s)) !== group)
+  }
+
+  /** A write to a row outside the run's group: an own ask, encoded by the client. */
   #ownWrite(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const way = this.#ownWay()
     if (way instanceof Error) return way
@@ -272,7 +279,7 @@ export class Run {
    * (client/src/room.ts), an own ask on the run's stream. A hand-in carries no room write, since
    * its removes are known only once the judge reads the room; so a room of the run's own group,
    * whose rows' writes go down in the run's hand-in, could take it in another order than made,
-   * and is refused `bad-arg` until A9's step orders a handler's writes. A room of the other group,
+   * and is refused `bad-arg` while nothing orders a handler's writes. A room of the other group,
    * or any room in a root call's run, goes: the run's writes to its rows are own asks in the same
    * stream and slot, numbered in the order made (spec/SURFACE.md 5.9, the client's room forms,
    * item 4).
@@ -282,10 +289,9 @@ export class Run {
     if (this.#over || this.#end !== null) {
       return ended(name, false, refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' }))
     }
-    const room = stepOf(steps[0])
-    const group = this.place.group
     // A step the room path refuses (not text or a number) goes on to its refusal there.
-    if (group !== null && (typeof room === 'string' || typeof room === 'number') && this.place.groupOf(slotOfStep(room)) === group) {
+    const room = stepOf(steps[0])
+    if ((typeof room === 'string' || typeof room === 'number') && !this.#outside(room)) {
       return ended(name, false, refused('bad-arg', name, { key: [String(room)], detail: 'a room write in a handler of the room\'s own group', hint: ROOM_OWN }))
     }
     const way = this.#ownWay()
@@ -296,45 +302,25 @@ export class Run {
     return h
   }
 
-  /** One write, checked and encoded at issue as a client's (client/src/write.ts). */
+  /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
   #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
     if (this.#over || this.#end !== null) {
       return refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' })
     }
-    // A field write's ttl or while is field-ttl, as on a client (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    // A set's ttl, as a client's (spec/SURFACE.md 5.13 pick 12): a hand-in's change carries it.
-    const ttl = o.ttl
-    if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
-    const guard = guardOf(name, o.cond)
-    if (guard instanceof FeroError) return guard
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-    }
-    // An op as the set's whole value, as a client's (client/src/op.ts): its operand is the change's value.
-    const made = type === 'update' ? opAtIssue(name, value) : null
-    if (made instanceof FeroError) return made
-    const set = made === null ? value : made.operand
-    const key = keyAtIssue(name, steps, { type, value: set })
-    if (key instanceof FeroError) return key
-    // A merge on a row's lens only, as a client's (spec/SURFACE.md 5.9, what changed, item 1).
-    const merged = mergeAtIssue(name, made, key.path.length > 0, false)
-    if (merged !== null) return merged
-    const tied = ttlOnMerge(name, made, ttl, key.text)
-    if (tied !== null) return tied
+    const w = itemAtIssue(name, steps, type, value, o)
+    if (w instanceof FeroError) return w
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
-    // write is an own ask in the run's stream (`stream-numbers.12`). A root call's run has no
-    // group, so every write of it is an own ask.
-    const group = this.place.group
-    if (group === null || this.place.groupOf(slotOfStep(key.rows[0] as Step)) !== group) return this.#ownWrite(steps, type, value, opts)
-    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-    const body = encodeWrite(name, key, change, guard, false, this.#tally, made?.op, ttl)
+    // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
+    // refusal is the same on either row and makes no stream.
+    if (this.#outside(w.key.rows[0])) return this.#ownWrite(steps, type, value, opts)
+    const body = encodeWrite(name, w, false, this.#tally)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
-    this.#waiting.push({ number: this.#next++, body, handle, key: key.text, whole: null })
+    this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })
     return handle
   }
 
@@ -353,8 +339,7 @@ export class Run {
     if (b instanceof FeroError) return ended(name, false, b)
     const first = b.items[0]
     if (first === undefined) return ended(name, true, [])
-    const group = this.place.group
-    if (group === null || this.place.groupOf(slotOfStep(first.key.rows[0] as Step)) !== group) {
+    if (this.#outside(first.key.rows[0])) {
       const way = this.#ownWay()
       if (way instanceof Error) return ended(name, false, way)
       const h = way.client.batch(way.resource, writes, opts, { stream: way.stream })
@@ -364,7 +349,7 @@ export class Run {
     }
     const bodies: AskBody[] = []
     for (const i of b.items) {
-      const body = encodeWrite(name, i.key, i.change, i.guard, false, this.#tally, i.op, i.ttl)
+      const body = encodeWrite(name, i, false, this.#tally)
       if (body instanceof FeroError) return ended(name, false, body)
       bodies.push(body)
     }

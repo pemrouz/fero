@@ -4,6 +4,7 @@ members = [
     "crates/raft",
     "crates/raft-harness",
     "crates/rule",
+    "crates/scan",
     "crates/wire",
     "crates/kernel",
     "crates/flow",

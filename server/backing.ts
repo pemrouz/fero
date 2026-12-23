@@ -82,7 +82,7 @@ const fieldPath = (f: string): FieldPath => keyBytes(f)
  * The text key of a row key read from call 6, the row number beside it (pick 6). A key of any
  * other shape throws: `data` breaks the source, naming it.
  */
-const textOf = (steps: readonly Step[], num: number): string => {
+const rowText = (steps: readonly Step[], num: number): string => {
   const k = steps[0]
   if (steps.length !== 1 || typeof k !== 'string') {
     throw new Error("fero: a row's key is not one text step: a backed resource's keys are (SHAPES 5.1)")
@@ -244,7 +244,7 @@ export class Backing implements RowBacking {
   #byNumber(num: number): { key: string | null, r: Reader } {
     const r = new Reader(this.#read({ form: 'number', numbers: [num] }))
     const steps = readSteps(r)
-    return { key: steps.length === 0 ? null : textOf(steps, num), r }
+    return { key: steps.length === 0 ? null : rowText(steps, num), r }
   }
 
   read(num: RowNumber, out: RowRead): boolean {
@@ -279,7 +279,7 @@ export class Backing implements RowBacking {
           const steps = readSteps(r)
           const num = r.varint()
           out.num = num as RowNumber
-          out.key = textOf(steps, num)
+          out.key = rowText(steps, num)
           this.#fill(r, out)
           visit()
         }

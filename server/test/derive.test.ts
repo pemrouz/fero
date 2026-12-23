@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { FRESH_BASE, Main, useMain } from '../main.ts'
 import { ANSWERS, BATCH, ENDED, NOTICES, OPENED } from '../items.ts'
-import { type Script, answer, answerItem, batch, ended, notices, opened, scripted, settle, take } from './stub.ts'
+import { answer, answerItem, aroundMain, batch, ended, notices, opened, scripted, settle, take, type Script } from './stub.ts'
 import { type ReadQuery } from '../line.ts'
 import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -18,11 +18,11 @@ import { putPosition } from '../../client/src/codec/version.ts'
 import { putSteps, readSteps, type Step } from '../../client/src/codec/change.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { END, MESSAGE_HEAD } from '../../client/src/codec/frame.ts'
-import { ENDED as END_ENDED, LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
+import { LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import { DONE } from '../../client/src/error.ts'
+import { DONE, END_CODE } from '../../client/src/codec/code.ts'
 import { layout } from '../../client/test/script.ts'
 import { type Entry } from '../derive/derive.ts'
 import { GROUPS } from '../../client/src/key.ts'
@@ -30,23 +30,13 @@ import { localOf, readMarks, readOne, readPass } from '../derive/local.ts'
 import { derive } from '../derive/index.ts'
 import { namePart } from '../derive/issue.ts'
 
-/** A world, a scripted line and a main thread of three voters with its client, around `fn`. */
-const withMain = async (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
-  const { line, done } = scripted()
+/** A main thread with its client, around `fn`, and the lines it said. */
+const withMain = (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
   const said: string[] = []
-  const m = new Main({
-    founding: { voters: 3 },
-    print: () => {},
+  return aroundMain({
     say: (s) => { said.push(s) },
     ...(client ? { client: (o) => new Client({ ...o, project: 'shop', lease: false }) } : {}),
-  })
-  useMain(m)
-  try {
-    await fn(line, m, said)
-  } finally {
-    useMain(null)
-    done()
-  }
+  }, (line, m) => fn(line, m, said))
 }
 
 /** A server handle of `name`, opened as resource `number` and resolved. */
@@ -78,13 +68,6 @@ const passRow = (w: Writer, key: readonly Step[], n: number, seq: number, value:
 const passEnd = (w: Writer, cursor: number): void => {
   w.u8(0)
   w.varint(cursor)
-}
-
-/** A row key's bytes. */
-const keyOf = (...steps: string[]): Uint8Array => {
-  const w = new Writer(32)
-  putSteps(w, steps)
-  return w.copy()
 }
 
 /** A SUB message of a local reader, `sub` on group 0 of `id`. */
@@ -185,7 +168,7 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     const last = line.calls[line.calls.length - 1] as { call: 'sub', body: Uint8Array }
     assert.equal(last.call, 'sub')
     assert.equal(last.body[0], END)
-    assert.deepEqual(readEnd(last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_ENDED, where: null, earliest: null })
+    assert.deepEqual(readEnd(last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_CODE, where: null, earliest: null })
     line.takes.push(take([BATCH, batch(4, 0, 1)], [ENDED, ended(4, 142)]))
     m.turn()
     assert.deepEqual([batches, ends], [0, 0], 'dropped')

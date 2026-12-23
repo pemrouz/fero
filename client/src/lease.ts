@@ -1,4 +1,4 @@
-// The session's lease, the client's half (client DESIGN 2.7, 2.19). The client writes its lease
+// The session's lease, the client's half (client DESIGN 2.7). The client writes its lease
 // row in `#sessions` once, at its first open, and renews it every `session.ms / 3` with `if: {
 // version }`, one renew out at a time (`presence-rows.1`). The row is keyed by the session's id
 // in hex; its value is a count, 0 at the register and n at the n-th renew, so that each renew
@@ -35,7 +35,7 @@ export class Lease {
   #due: number | null = null
 
   constructor(sessionMs: number) {
-    // A span under 1 ms would renew at every tick (2.19).
+    // A span under 1 ms would renew at every tick (2.7).
     if (!Number.isSafeInteger(sessionMs) || sessionMs < 3) throw new RangeError(`fero: session.ms must be a whole number of at least 3, not ${String(sessionMs)}`)
     this.span = Math.floor(sessionMs / 3)
   }

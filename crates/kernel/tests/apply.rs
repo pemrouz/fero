@@ -31,6 +31,7 @@ use wire::value::{put_value, Value, DEPTH_MAX};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::group;
 
 const RES: [u8; 16] = [7; 16];
@@ -502,21 +503,7 @@ fn long_rows_cross_the_88_byte_line_both_ways() {
 
 // ---- a seeded run against a plain model of rows ----
 
-/// A fixed xorshift, so every run draws the same cases.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
+impl Seeded {
     fn name(&mut self) -> &'static str {
         ["a", "b", "c", "x", "0", "1", "length", "toString"][usize::try_from(self.below(8)).unwrap()]
     }
@@ -581,7 +568,7 @@ fn model_fold(m: &mut Model, key: Vec<u8>, path: &[Step<'_>], new: Option<&[u8]>
 
 #[test]
 fn seeded_applies_agree_with_a_plain_model_of_rows() {
-    let mut rng = Rng(0x243f_6a88_85a3_08d3);
+    let mut rng = Seeded(0x243f_6a88_85a3_08d3);
     let long_key = "K".repeat(95);
     let keys: Vec<Vec<Step<'_>>> = vec![
         vec![s("a")],

@@ -5,34 +5,18 @@
 // as Node's fault; and the take's reader reads kind 12 strictly.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Main, useMain } from '../main.ts'
+import { Main } from '../main.ts'
 import { FRESH, OPENED, readItems } from '../items.ts'
-import { freshEnded, opened, scripted, settle, take, type Script } from './stub.ts'
+import { aroundMain, freshEnded, opened, outcome, take, type Script } from './stub.ts'
 
-/** A world, a scripted line and a main thread of three voters with `orders` open, around `fn`. */
-const withOpen = async (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => {
-  const { line, done } = scripted()
-  const m = new Main({ founding: { voters: 3 }, print: () => {} })
-  useMain(m)
-  try {
-    const p = m.open('orders')
-    line.takes.push(take([OPENED, opened(1)]))
-    m.turn()
-    await p
-    await fn(line, m)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to once the microtasks have run, or 'waiting'. */
-const outcome = async <T>(p: Promise<T>): Promise<T | 'waiting'> => {
-  let out: T | 'waiting' = 'waiting'
-  void p.then((v) => { out = v })
-  await settle()
-  return out
-}
+/** A main thread with `orders` open, around `fn`. */
+const withOpen = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => aroundMain({}, async (line, m) => {
+  const p = m.open('orders')
+  line.takes.push(take([OPENED, opened(1)]))
+  m.turn()
+  await p
+  await fn(line, m)
+})
 
 test('a fresh point is call 9 on the resource, settled by its kind 12', async () => {
   await withOpen(async (line, m) => {

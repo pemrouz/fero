@@ -1715,7 +1715,8 @@ fn join(a: &mut Outgoing, b: Outgoing) {
     let base = len64(a.bytes.len()) - u64::from(frame::HEAD);
     a.bytes.extend_from_slice(&b.bytes[head..]);
     a.parts.extend(b.parts.into_iter().map(|p| Shared { at: p.at + base, bytes: p.bytes }));
-    a.bytes[1] = rule!("cluster-version.1", a.bytes[1], off = 0);
+    let version = rule!("cluster-version.1", a.bytes[1], off = 0);
+    a.bytes[1] = version;
     let len = u32::try_from(la + lb).unwrap_or(u32::MAX);
     a.bytes[4..8].copy_from_slice(&len.to_le_bytes());
     let h = crc::crc32(&a.bytes[..8]);

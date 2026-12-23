@@ -3,10 +3,7 @@
 //! parts at work together against a plain model.
 //!
 //! A test that reaches a rule marker calls `common::arm` first, so a stray
-//! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3). One test may
-//! switch `row-store.1` off: `a_new_place_takes_its_log_end_facts`, and only
-//! in the copy of this binary that the test after it runs (DESIGN 5.4 gate
-//! 10).
+//! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3).
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -18,10 +15,13 @@ use alloc::collections::BTreeMap;
 use kernel::chunks::{Share, CHUNK, CHUNKS_MAX, CHUNK_BITS};
 use kernel::index::{Hole, Id, Index, ID_MAX};
 use kernel::{Big, Chunks, KeyWords, Place};
+#[cfg(feature = "switch")]
+use rule::copy::bites_saying;
 use wire::Version;
 
 #[allow(dead_code, reason = "this file makes no group: it takes common's arm only")]
 mod common;
+use common::draw::Seeded;
 
 /// The message a closure panicked with, or none if it returned.
 fn panic_text(f: impl FnOnce()) -> Option<String> {
@@ -413,29 +413,13 @@ fn a_place_is_given_to_one_key_once() {
     assert_eq!(panic_text(|| q.set_value(&mut big, b"2")).as_deref(), Some(none));
 }
 
-/// Set in the copy of this test binary that
-/// `row_store_1_switched_off_turns_the_new_place_check_red` runs.
-#[cfg(feature = "switch")]
-const COPY: &str = "KERNEL_STORE_TEST_COPY";
-
-/// Every rule on; or, in the copy of this binary the bite test runs,
-/// `row-store.1` off.
-fn arm_unless_copy() {
-    #[cfg(feature = "switch")]
-    if std::env::var_os(COPY).is_some() {
-        rule::switch_off("row-store.1");
-        return;
-    }
-    common::arm();
-}
-
 #[test]
 fn a_new_place_takes_its_log_end_facts() {
     // row-store.1: on a leader, later records of a key may be judged
     // before its first record is applied, so the key's version and
     // presence at the log end are past the record's. The new place takes
     // them, since the judge reads the place from then on (plant X1).
-    arm_unless_copy();
+    common::arm();
     let mut big = Big::new();
     let mut p = Place::EMPTY;
     p.make(&mut big, b"user:7", b"{}", v(1, 5), (v(1, 9), false));
@@ -447,32 +431,14 @@ fn a_new_place_takes_its_log_end_facts() {
     );
 }
 
+/// `row-store.1` at its first site, a new place (DESIGN 5.4 gate 10). The
+/// event tables turn red by the id's other site, in the apply, which says
+/// nothing of this one.
 #[cfg(feature = "switch")]
 #[test]
-fn row_store_1_switched_off_turns_the_new_place_check_red() {
-    // No input of the kernel's door reaches a place before the apply, so
-    // no event table can show row-store.1's first marker bite yet. This
-    // test shows it: it runs the check above in a copy of this binary with
-    // row-store.1 switched off, and wants it red there (DESIGN 5.4 gate
-    // 10). It stays after B4: switched off, the id's site in apply.rs can
-    // turn a table red alone, which says nothing of this site.
-    if std::env::var_os(COPY).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "a_new_place_takes_its_log_end_facts", "--test-threads", "1"])
-        .env(COPY, "1")
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(
-        !out.status.success()
-            && text.contains(" 1 failed;")
-            && text.contains("row-store.1: a new place holds its key's version and presence at the log end"),
-        "the copy with row-store.1 off:\n{text}"
-    );
+fn row_store_1_switched_off_bites() {
+    let says = "row-store.1: a new place holds its key's version and presence at the log end";
+    bites_saying("row-store.1", "a_new_place_takes_its_log_end_facts", says);
 }
 
 // ---- chunks of places ----
@@ -573,17 +539,7 @@ impl Region {
     }
 }
 
-/// A small seeded sequence of numbers (xorshift64).
-struct Draws(u64);
-
-impl Draws {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % n
-    }
-
+impl Seeded {
     fn small(&mut self, n: u64) -> u32 {
         u32::try_from(self.below(n)).unwrap()
     }
@@ -609,7 +565,7 @@ type Fact = (Vec<u8>, Version, bool);
 fn many_steps_on_two_regions_agree_with_a_plain_model() {
     common::arm();
     for seed in 1..=4u64 {
-        let mut d = Draws(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut d = Seeded(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
         let mut c = Chunks::new();
         let mut regions: Vec<Region> = (0..2)
             .map(|_| Region { share: Share::new(), index: Index::new(kernel::index::Key::FIXED), big: Big::new() })
