@@ -100,7 +100,7 @@ const OPTS: Opts =
     Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
 
 /// The dials a leave's ask comes with.
-const DIALS: Dials = Dials { leave_ms: 20_000, by_answer: false };
+const DIALS: Dials = Dials { leave_ms: 20_000 };
 
 /// The kernel threads of the front's cases.
 const THREADS: u32 = 8;

@@ -253,7 +253,7 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
                 b.heal.calls(false);
             }
             if let Some((l, age)) = ask {
-                b.heal.leave(peer(*l), now - age, &Dials { leave_ms: LEAVE, by_answer: false });
+                b.heal.leave(peer(*l), now - age, &Dials { leave_ms: LEAVE });
             }
             let got = b.step(now);
             assert_eq!(&got, want, "round {k}: {w:?}");

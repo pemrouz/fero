@@ -2,12 +2,12 @@
 //! or two stoppers, each a drain or a leave at any time with its own
 //! `leave.ms`, links cut and back, crashes (a stopper's among them, which
 //! comes back as a new life that stops no more, as a drained server does
-//! once it exits), machines down for good, writes, calls running at a
-//! stopping leader, and the owner's seam drawn on or off. Each group's
-//! leader is a `Heal` fed the world's answers, each leaver's group a
-//! `Going`, and each stopper's `Stop` takes its threads' report from the
-//! world's own truth. The world holds the page's properties on every run,
-//! read from that truth, never from what the kernel says:
+//! once it exits), machines down for good, writes, and calls running at a
+//! stopping leader. Each group's leader is a `Heal` fed the world's
+//! answers, each leaver's group a `Going`, and each stopper's `Stop` takes
+//! its threads' report from the world's own truth. The world holds the
+//! page's properties on every run, read from that truth, never from what
+//! the kernel says:
 //! - every group is led, at rest, by a machine not stopping, once one can
 //!   lead it, and a stopping leader hands no group over while its calls
 //!   run;
@@ -16,22 +16,22 @@
 //!   but the leaver that answered within `answer.ms` are a majority, and
 //!   the leaver goes leading no group, the voters but it and the leavers
 //!   gone before it a majority of each (the model's `ExitSafe`);
-//! - the leaver goes only as `clean-stop.2` says: every voter left holds
-//!   every entry it holds, or with the seam on a majority of the voters;
+//! - the leaver goes only as `clean-stop.2` says: the voters but it that
+//!   hold every entry it holds are a majority of the voters;
 //! - a drained server leads nothing at rest that another voter could lead;
 //! - after the calm, every stopper still up has exited (the model's
 //!   `NoStuck`), but for a stop before its due time that may still wait on
 //!   a group (a drain on any, a leave on one with a voter dead or gone for
-//!   good, whose removal waits for `leave.ms`), and for the cases the page
-//!   names: with the seam off, a dead voter of a group the leaver is in
-//!   holds the leave for good (7.3 item 14), and two leavers among one
-//!   group's voters hold each other while no spare takes their places
-//!   (2.7, the builder's pick).
+//!   good, whose removal waits for `leave.ms`, or on one it alone votes in
+//!   with every other machine so), and for the case the page names: two
+//!   leavers among one group's voters hold each other while no spare takes
+//!   their places (2.7, the builder's pick).
 //!
-//! On the code before G10's review fixes, it turns red for four of them:
-//! the retiring count for the yes, the kept ask dropped once its leaver
-//! is not heard retiring, a placed spare counted only while it can be
-//! reached, and a non-voter's waiting ask that gives way.
+//! With a fix of HEAL 2.7's leave left out by hand, it turns red for two:
+//! a voter that says retiring counted for the yes, and a placed spare
+//! counted though it cannot be reached. Their rows catch those and two
+//! it misses in its 800 runs: a kept ask that outlives its leaver's
+//! leave, and a non-voter's waiting ask that holds the place.
 
 use alloc::collections::BTreeMap;
 
@@ -39,7 +39,7 @@ use kernel::heal::Heal;
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{self, Exit, Going, Kind, Report, Stop};
 
-use super::{dials, LEAVE};
+use super::{DIALS, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, M, NOW, OPTS, UP, W};
 
 /// The most machines.
@@ -100,8 +100,6 @@ struct World {
     heard: [u8; MOST as usize],
     groups: Vec<Group>,
     stoppers: Vec<Stopper>,
-    /// The owner's seam (HEAL 7.3 item 14).
-    by_answer: bool,
     t: u64,
 }
 
@@ -219,7 +217,6 @@ fn run(seed: u64) -> Result<(), String> {
         heard: [0; MOST as usize],
         groups: Vec::new(),
         stoppers: Vec::new(),
-        by_answer: d.one_in(2),
         t: 0,
     };
     let all: Vec<u8> = (0..n).collect();
@@ -383,7 +380,7 @@ fn run(seed: u64) -> Result<(), String> {
                     && w.reach(s, l)
                     && w.stoppers[i].going[g].ask(now, crate::heals::AGAIN)
                 {
-                    w.groups[g].heal.leave(peer(s), now, &dials(w.by_answer));
+                    w.groups[g].heal.leave(peer(s), now, &DIALS);
                 }
             }
             // The leader's step on the world's facts.
@@ -567,9 +564,8 @@ fn apply(w: &mut World, g: usize, l: u8, got: Got) -> Result<(), String> {
 
 /// Stopper `i`'s clean exit: a leaver's (`clean-stop.2`, the model's
 /// `ExitSafe`), each group it is a voter of led by another, the voters but
-/// it and the leavers gone before it a majority, and every voter left
-/// holding every entry it holds, or with the seam on a majority of the
-/// voters.
+/// it and the leavers gone before it a majority, and the voters but it
+/// that hold every entry it holds a majority too.
 fn exits_clean(w: &World, i: usize) -> Result<(), String> {
     let s = w.stoppers[i].m;
     if w.stoppers[i].kind == Kind::Drain {
@@ -585,24 +581,19 @@ fn exits_clean(w: &World, i: usize) -> Result<(), String> {
         let left = grp.voters.iter().filter(|&&v| v != s && !w.left(v)).count();
         if left * 2 <= grp.voters.len() {
             return Err(format!(
-                "leaver {s} went from group {g} with the voters left no majority: {:?}, stoppers {:?}, leader {:?}, logs {:?}, the seam {}",
+                "leaver {s} went from group {g} with the voters left no majority: {:?}, stoppers {:?}, leader {:?}, logs {:?}",
                 grp.voters,
                 w.stoppers.iter().map(|s| (s.m, s.kind, s.exited, s.reborn)).collect::<Vec<_>>(),
                 grp.leader,
-                grp.log,
-                w.by_answer
+                grp.log
             ));
         }
         let mine = grp.log[usize::from(s)];
         let behind: Vec<u8> =
             grp.voters.iter().copied().filter(|&v| v != s && grp.log[usize::from(v)] < mine).collect();
         let holders = grp.voters.len() - 1 - behind.len();
-        let fine = if w.by_answer { holders * 2 > grp.voters.len() } else { behind.is_empty() };
-        if !fine {
-            return Err(format!(
-                "leaver {s} went from group {g} holding {mine}, past voters {behind:?} (the seam {})",
-                w.by_answer
-            ));
+        if holders * 2 <= grp.voters.len() {
+            return Err(format!("leaver {s} went from group {g} holding {mine}, past voters {behind:?}"));
         }
     }
     Ok(())
@@ -636,21 +627,24 @@ fn at_rest(w: &World) -> Result<(), String> {
 }
 
 /// The clean-stop model's `NoStuck`, after the calm: every stopper still
-/// up has exited, but for the two cases the page names, each read from
-/// the world's truth: with the seam off, a dead voter of a group the
-/// leaver is in; and another leaver still stopping among the voters of a
-/// group it is a voter of.
+/// up has exited, but for the case the page names, read from the world's
+/// truth: another leaver still stopping among the voters of a group it is
+/// a voter of.
 fn no_stuck(w: &World) -> Result<(), String> {
     for st in w.stoppers.iter().filter(|s| s.stopping()) {
         let s = st.m;
         // Before its due time a stop may wait on a group that needs it: a
-        // drain on any, a leave on one with a voter dead or gone for good,
-        // whose removal waits for `leave.ms`.
+        // drain on any; a leave on one with a voter dead or gone for good,
+        // whose removal waits for `leave.ms`, or on one it alone votes in
+        // while every other machine is, which nothing can take until the
+        // due time stops the leave as a crash (`clean-stop.3`).
         if !st.stop.as_ref().is_some_and(|x| x.late(w.now())) {
+            let lost = |m: u8| w.dead[usize::from(m)] || w.left(m);
             let waits = st.kind == Kind::Drain
                 || w.groups.iter().any(|grp| {
+                    let alone = grp.voters == [s] && (0..w.n).all(|m| m == s || lost(m));
                     (grp.voters.contains(&s) || grp.learners.contains(&s))
-                        && grp.voters.iter().any(|&v| v != s && (w.dead[usize::from(v)] || w.left(v)))
+                        && (alone || grp.voters.iter().any(|&v| v != s && lost(v)))
                 });
             if waits {
                 continue;
@@ -658,11 +652,8 @@ fn no_stuck(w: &World) -> Result<(), String> {
         }
         if st.kind == Kind::Leave {
             let excused = w.groups.iter().any(|grp| {
-                let member = grp.voters.contains(&s) || grp.learners.contains(&s);
-                let dead = !w.by_answer && grp.voters.iter().any(|&v| v != s && w.dead[usize::from(v)]);
-                let other = grp.voters.contains(&s)
-                    && grp.voters.iter().any(|&v| v != s && w.stopping(v).is_some_and(|o| o.kind == Kind::Leave));
-                member && (dead || other)
+                grp.voters.contains(&s)
+                    && grp.voters.iter().any(|&v| v != s && w.stopping(v).is_some_and(|o| o.kind == Kind::Leave))
             });
             if excused {
                 continue;
@@ -687,13 +678,12 @@ fn no_stuck(w: &World) -> Result<(), String> {
             })
             .collect();
         return Err(format!(
-            "stopper {s} ({:?}) never exited: groups {held:?} stoppers {:?} up {:?} dead {:?} heard {:?} the seam {} t {}",
+            "stopper {s} ({:?}) never exited: groups {held:?} stoppers {:?} up {:?} dead {:?} heard {:?} t {}",
             st.kind,
             w.stoppers.iter().map(|s| (s.m, s.kind, s.start, s.exited, s.reborn)).collect::<Vec<_>>(),
             w.up,
             w.dead,
             w.heard,
-            w.by_answer,
             w.t
         ));
     }

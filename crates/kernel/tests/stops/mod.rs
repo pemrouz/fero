@@ -26,11 +26,8 @@ use crate::heals::{peer, Built, Got, NOW, W};
 /// `leave.ms` in the rows, in milliseconds.
 pub const LEAVE: u64 = 20_000;
 
-/// A leave's dials at the leader: `leave.ms` [`LEAVE`], the seam `by`.
-#[must_use]
-pub fn dials(by_answer: bool) -> Dials {
-    Dials { leave_ms: LEAVE, by_answer }
-}
+/// A leave's dials at the leader: `leave.ms` [`LEAVE`].
+pub const DIALS: Dials = Dials { leave_ms: LEAVE };
 
 /// World `w` built, its leader told that this server stops with `kind`,
 /// its calls at the group ended.
@@ -43,11 +40,11 @@ pub fn stopping(w: &W, kind: Kind) -> Built {
 }
 
 /// World `w` built, its leader holding `leaver`'s ask, which came `age`
-/// ago, under dials `d`.
+/// ago, under [`DIALS`].
 #[must_use]
-pub fn asked(w: &W, leaver: u8, age: u64, d: Dials) -> Built {
+pub fn asked(w: &W, leaver: u8, age: u64) -> Built {
     let mut b = w.build();
-    b.heal.leave(peer(leaver), NOW - age, &d);
+    b.heal.leave(peer(leaver), NOW - age, &DIALS);
     b
 }
 

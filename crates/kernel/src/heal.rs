@@ -383,8 +383,6 @@ struct Leave {
     /// Whether another leaver's ask takes its place: its leaver is none of
     /// the voters and its yes waits.
     yields: bool,
-    /// The owner's seam, from the dials its first ask came with.
-    by_answer: bool,
 }
 
 impl Heal {
@@ -566,20 +564,19 @@ impl Heal {
     }
 
     /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
-    /// this server's `dials`: `leave.ms` and the owner's seam, one copy a
-    /// thread, which an ask kept takes from its first ask, so no heal
-    /// holds a copy of its own. One ask is kept at a time: another
-    /// leaver's, while one waits unanswered, is passed over, and its
-    /// leaver asks again; but not while the one kept is a non-voter's
-    /// whose yes waits, since only a voter's kept ask can bring a dead
-    /// voter's removal.
+    /// this server's `dials`, one copy a thread: an ask kept takes its due
+    /// time from its first ask, so no heal holds a copy of `leave.ms`. One
+    /// ask is kept at a time: another leaver's, while one waits
+    /// unanswered, is passed over, and its leaver asks again; but not
+    /// while the one kept is a non-voter's whose yes waits, since only a
+    /// voter's kept ask can bring a dead voter's removal.
     pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
             Some(l) if !l.answered && !l.yields => {}
             _ => {
                 let due = now.saturating_add(dials.leave_ms);
-                self.leave = Some(Leave { peer, due, answered: false, yields: false, by_answer: dials.by_answer });
+                self.leave = Some(Leave { peer, due, answered: false, yields: false });
             }
         }
         self.rest = false;
@@ -1153,9 +1150,12 @@ impl Heal {
             l.yields = !leaver_votes;
         }
         // The voters but the leaver that answer now, this server counted;
-        // and of those, the ones that do not say retiring, since a voter
-        // that leaves too is no voter left for the yes.
+        // of those, the ones that do not say retiring, since a voter that
+        // leaves too is no voter left for the yes; and, for `clean-stop.2`
+        // below, whether each that answers, but this server, holds the
+        // commit index, and the least index they hold.
         let (mut answering, mut staying) = (0u64, 0u64);
+        let (mut all, mut least) = (true, u64::MAX);
         for &x in v.iter().filter(|&&x| x != lv) {
             if x == me {
                 answering += 1;
@@ -1164,6 +1164,10 @@ impl Heal {
                 answering += 1;
                 if !self.retiring(f, x) {
                     staying += 1;
+                }
+                match self.seats.iter().find(|s| s.peer == x) {
+                    Some(s) if s.matched >= f.commit => least = least.min(s.matched),
+                    _ => all = false,
                 }
             }
         }
@@ -1195,20 +1199,11 @@ impl Heal {
                 return Some(Out::Remove(lv));
             }
         }
-        // `clean-stop.2`: every voter left holds the commit index; the yes
-        // names the least index they hold. The owner's seam reads "every
-        // voter left" over those that answer now (HEAL 7.3 item 14).
-        let mut all = true;
-        let mut least = u64::MAX;
-        for &x in v.iter().filter(|&&x| x != lv && x != me) {
-            if ask.by_answer && !self.answers(f, x) {
-                continue;
-            }
-            match self.seats.iter().find(|s| s.peer == x) {
-                Some(s) if s.matched >= f.commit => least = least.min(s.matched),
-                _ => all = false,
-            }
-        }
+        // `clean-stop.2`: every voter left that answers now, a majority
+        // (above), holds the commit index; the yes names the least index
+        // they hold. Read over every voter left, one of the new config
+        // that died behind would hold the leave for good (HEAL 2.7, "One
+        // reading").
         if !sites::holds(all) {
             *wait = true;
             return None;

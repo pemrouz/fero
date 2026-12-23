@@ -29,10 +29,11 @@
 //!   (`no_dead_voter_is_removed_once_the_leave_has_its_yes`,
 //!   `a_yes_is_given_once_an_ask`); `keepmajority`, a draining follower
 //!   that waits only for a leader it heard say draining
-//!   (`a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain`).
-//!   The fourth, `majhold`, is the owner's seam (`Dials::by_answer`, HEAL
-//!   7.3 item 14): `as_written_a_dead_voter_left_behind_holds_the_yes` and
-//!   `with_the_seam_on_a_dead_voter_left_behind_does_not` show each side.
+//!   (`a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain`);
+//!   `majhold`, "hold every entry" read over every voter left, as
+//!   `clean-stop.2` was first written, not over those that answer
+//!   (HEAL 2.7, "One reading"; `a_dead_voter_left_behind_holds_no_yes`,
+//!   `a_dead_new_voter_behind_holds_no_leave`, the world).
 //!
 //! As first built, the drawn world found one more: a dead voter removed
 //! for a leave while the leaver itself had stopped as a crash, which left
