@@ -33,7 +33,7 @@ client/src/   index.ts (the open)  opening.ts (what a server's open checks too)
               world.ts (clock, ids, timers)  node.ts (sockets, child processes)
               rule.ts (marker)  rule-env.ts (RULE_OFF, loaded by a runner)  fault.ts (fault printer)
               data.ts (the one seam onto data 5)
-              net link opens route session attempts queue behind lease (each keeps its part's state)
+              net link opens route stream attempt attempts queue behind lease (each keeps its part's state)
               lens key size write op batch room setfn call handle error (the verbs)
               select reads subs picture fold connect get positions (the reads)
               codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
@@ -41,7 +41,7 @@ client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```
 
-`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `attempts.ts` the writes and calls not ended, `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
+`client.ts` joins the parts: `opens.ts` keeps the resources and their hints, `stream.ts` the session and the other streams, `attempts.ts` the writes and calls not ended (one of them is `attempt.ts`'s `Attempt`), `queue.ts` the queue of 2.3, `behind.ts` what waits for a selection. `select.ts` keeps one read side a resource (`reads.ts`: its store, its selections, what each frame does); `subs.ts` puts the subscriptions on their links, and `picture.ts` joins a picture's parts. `net.ts` is what `client.ts` gives them all: the time, the links, the ways out. `codec/link.ts` is the twin of `wire`'s link.rs (`HELLO`, `PING`); `link.ts` is the link itself. The server imports the client's marker, `world.ts`, `fault.ts`, errors, handles, stream code, step object and codec. The client imports nothing of the server's.
 
 **Walls**, held by `tools/walls.mjs`, and `flow`'s by its `tests/rules.rs`:
 
@@ -557,7 +557,7 @@ Equal bytes are half of it. The other half is that the kernel's apply, into byte
 
 [rule.ts](src/rule.ts) wraps the code that holds a rule: a block, a guard or a value. Switched off, the body is not run and the third argument stands in for it. [rule-env.ts](src/rule-env.ts), which only a runner loads, reads `RULE_OFF=<id>[:rust|:ts]`; no suffix switches both sides. It also makes the file `RULE_HIT_FILE` names once the switched marker is reached, so a runner can tell a rule no test reaches from one whose tests stay green.
 
-It lives in `client/` because the server imports the client's session code, and a browser loads `client/` alone. `flow` uses `rule!`.
+It lives in `client/` because the server imports the client's stream code, and a browser loads `client/` alone. `flow` uses `rule!`.
 
 ### 4.2 Ids held here
 

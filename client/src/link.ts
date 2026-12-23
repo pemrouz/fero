@@ -18,7 +18,7 @@ import { crc32, crcUpdate } from './codec/crc.ts'
 import { type Hello, putHello } from './codec/link.ts'
 import { type AskBody, type AskHead, beginAsk, putAskBody } from './codec/ask.ts'
 import { type Hint } from './opens.ts'
-import { type Attempt } from './session.ts'
+import { type Attempt } from './attempt.ts'
 import { type Sub } from './subs.ts'
 
 /** What one ask on a link is: a copy of an attempt, or an open's hint. */

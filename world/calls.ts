@@ -27,7 +27,7 @@ import { ANSWERS, CALL, LEADERSHIP, MORE, OPENED, type Group, type Item, readIte
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
 import type { MakeClient } from '../server/main.ts'
-import type { Stream } from '../client/src/session.ts'
+import type { Stream } from '../client/src/stream.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { readValue } from '../client/src/codec/value.ts'
 import { DONE } from '../client/src/codec/code.ts'

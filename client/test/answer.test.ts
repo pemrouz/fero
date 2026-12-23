@@ -1,5 +1,5 @@
 // What an answer does to an attempt (client DESIGN 2.4's table, row by row; C-answer in 5.3): for a
-// write, a call and a stream the caller gives, with the holes. Each marker of session.ts, call.ts,
+// write, a call and a stream the caller gives, with the holes. Each marker of attempt.ts, call.ts,
 // route.ts and error.ts has a test in this file, `wait`, `stream`, `call` or `mark` that goes red
 // with it switched off.
 import { test } from 'node:test'

@@ -16,7 +16,7 @@
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, encodeAskCall } from './codec/ask.ts'
-import { type Attempt } from './session.ts'
+import { type Attempt } from './attempt.ts'
 import { codeName } from './codec/code.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
 import { type Key, keyAtIssue, noKey } from './key.ts'

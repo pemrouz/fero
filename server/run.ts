@@ -44,7 +44,7 @@ import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client } from '../client/src/client.ts'
 import type { Resource } from '../client/src/opens.ts'
-import type { Stream } from '../client/src/session.ts'
+import type { Stream } from '../client/src/stream.ts'
 
 /**
  * The hint of a handler's room write on a room of its own group, refused while nothing orders a

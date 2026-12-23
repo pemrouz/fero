@@ -16,7 +16,7 @@
 // This file reads nothing from the system, so a browser loads it as it is. A test run
 // switches a rule off with switchOff(id); rule-env.ts does that from the RULE_OFF
 // environment variable. It sits here because the server imports the client's
-// session code and this file, and the client imports nothing of the server's (BUILD 2.1).
+// stream code and this file, and the client imports nothing of the server's (BUILD 2.1).
 
 let off = ''
 let hits = 0

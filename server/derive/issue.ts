@@ -1,6 +1,6 @@
 // The deriver's issuer (server/derive/DESIGN.md 2.2, 2.3, 2.5, 2.6): one life's marked writes,
 // joins and bare marks, issued through the client's step object, as the server page's pick 14 has
-// own asks use the client's session and stream code.
+// own asks use the client's stream code.
 //
 // A reader name `name` has a name part `h`, the low 50 bits of FNV-1a 64 over its UTF-8. Each
 // source slot `s` has one stream, `sid(h, s)`: bit 63, then `h`, then `s` in the low 12 bits,
@@ -31,7 +31,7 @@
 import { rule } from '../../client/src/rule.ts'
 import { type Client } from '../../client/src/client.ts'
 import { type Resource } from '../../client/src/opens.ts'
-import { type Stream } from '../../client/src/session.ts'
+import { type Stream } from '../../client/src/stream.ts'
 import { type Ack, Handle } from '../../client/src/handle.ts'
 import { type Issued } from '../../client/src/write.ts'
 import { FeroError, refused } from '../../client/src/error.ts'

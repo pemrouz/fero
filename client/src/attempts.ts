@@ -1,6 +1,6 @@
 // The attempts under way (client DESIGN 2.4): each write, bare mark and call of this client not
 // ended, in the order made. An attempt is encoded at issue, then sent as copies, each with a
-// fresh head; its answer is read by 2.4's table, the rows of it that are a stream's in session.ts
+// fresh head; its answer is read by 2.4's table, the rows of it that are a stream's in attempt.ts
 // and the routing's in route.ts. A copy is put on its link inside the client's drain, and only on
 // a link that is up, so none waits on a link for its attempt to end before it.
 import { rule } from './rule.ts'
@@ -22,7 +22,8 @@ import { Queue } from './queue.ts'
 import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
-import { type Attempt, type Stream, type Streams, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
+import { type Attempt, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './attempt.ts'
+import { type Stream, type Streams } from './stream.ts'
 import { type Tally, bodyOf, carriesOp } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */

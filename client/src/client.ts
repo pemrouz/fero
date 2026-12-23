@@ -9,7 +9,7 @@
 // link for its attempt to end before it.
 //
 // It joins the parts, and each keeps its own state: the links (link.ts), the opens with their
-// hints and routes (opens.ts, route.ts), the session and the other streams (session.ts), the
+// hints and routes (opens.ts, route.ts), the session and the other streams (stream.ts), the
 // attempts not ended (attempts.ts), what waits for a selection to catch up (behind.ts), the
 // selections (select.ts) and the lease (lease.ts). A verb's checks at issue are in a file of
 // their own (write.ts, batch.ts, room.ts, setfn.ts, call.ts, get.ts, connect.ts), between the
@@ -27,7 +27,8 @@ import { type Drained, type Link, LinkFault, Links } from './link.ts'
 import { Behind } from './behind.ts'
 import { Attempts, type To, type Told } from './attempts.ts'
 import { type Holder, type OpenEvent, Opens, type Resource, SESSIONS } from './opens.ts'
-import { type Attempt, Stream, Streams } from './session.ts'
+import { type Attempt } from './attempt.ts'
+import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, noKey, textKey } from './key.ts'
 import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
