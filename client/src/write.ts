@@ -11,7 +11,7 @@
 import { rule } from './rule.ts'
 import { Refused } from './codec/num.ts'
 import { type AskBody, type AskWrite, type Guard, type Op, MORE_OP, TTL_MOST, encodeAskItem } from './codec/ask.ts'
-import { type Change, type Step, HAS_MORE } from './codec/change.ts'
+import { type Change, HAS_MORE } from './codec/change.ts'
 import { readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
@@ -26,11 +26,14 @@ export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB
 export const FROM = Symbol('fero.from')
 
 /**
- * A write, checked and encoded, as the deriver's hook takes it; `text`, its key as text, names it
- * in an Ack. `op` is its op's kind and bounds, when its value was an op (op.ts): its change's
- * value is then the operand. `ttl` is its row's ttl in milliseconds, when it has one.
+ * One write as its checks leave it, a batch's item too: its key, what it changes, its guard. `op`
+ * is its op's kind and bounds, when its value was an op (op.ts): its change's value is then the
+ * operand. `ttl` is its row's ttl in milliseconds, when it has one.
  */
-export interface Issued { resource: string, rows: Step[], path: Step[], text: string[], change: Change, guard: Guard, op?: Op, ttl?: number, body: AskBody }
+export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined }
+
+/** A write, checked and encoded, as the deriver's hook takes it. */
+export interface Issued extends Item { resource: string, body: AskBody }
 
 /**
  * A guard from `opts.if` (2.11; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
@@ -162,18 +165,24 @@ const fieldTie = (resource: string, field: boolean, k: string): FeroError | null
 /** Counts of the client's work, for the counted pins (CL1, CL2). */
 export interface Tally { encodes: number, frames: number }
 
+/** An item as the codec writes it: its change, its guard, and its op and ttl when it has them. */
+export const askOf = (w: Item, marked = false): AskWrite => {
+  const ask: AskWrite = { change: w.change, guard: w.guard, marked }
+  if (w.op !== undefined) ask.op = w.op
+  if (w.ttl !== undefined) ask.ttl = w.ttl
+  return ask
+}
+
 /**
  * The item of a write, encoded once (`write-surface.2`), with its op when it has one: a FeroError
  * when the codec refuses it. A value the codec refuses because an op sits inside it is `bad-arg`:
  * an op is a set's whole value only (spec/SURFACE.md 5.6 pick 12).
  */
-export const encodeWrite = (resource: string, key: Key, change: Change, guard: Guard, marked: boolean, tally: Tally, op?: Op, ttl?: number): AskBody | FeroError => {
+export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: Tally): AskBody | FeroError => {
+  const { key, change, op, ttl } = w
   try {
     tally.encodes++
-    const write: AskWrite = { change, guard, marked }
-    if (op !== undefined) write.op = op
-    if (ttl !== undefined) write.ttl = ttl
-    const body = encodeAskItem({ kind: 'write', write })
+    const body = encodeAskItem({ kind: 'write', write: askOf(w, marked) })
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
     // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
     // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8). A touch's

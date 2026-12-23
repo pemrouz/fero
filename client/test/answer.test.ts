@@ -1273,7 +1273,7 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
   assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
   const w = took as unknown as Issued
-  assert.deepEqual(w.text, [keyIn(0), 'n'])
+  assert.deepEqual(w.key.text, [keyIn(0), 'n'])
   assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
   await settle()
   const n = s.got.length

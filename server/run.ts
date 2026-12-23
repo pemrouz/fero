@@ -326,7 +326,7 @@ export class Run {
     // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
     // refusal is the same on either row and makes no stream.
     if (this.#outside(w.key.rows[0])) return this.#ownWrite(steps, type, value, opts)
-    const body = encodeWrite(name, w.key, w.change, guard, false, this.#tally, w.op, ttl)
+    const body = encodeWrite(name, { ...w, guard, ttl }, false, this.#tally)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })
@@ -358,7 +358,7 @@ export class Run {
     }
     const bodies: AskBody[] = []
     for (const i of b.items) {
-      const body = encodeWrite(name, i.key, i.change, i.guard, false, this.#tally, i.op, i.ttl)
+      const body = encodeWrite(name, i, false, this.#tally)
       if (body instanceof FeroError) return ended(name, false, body)
       bodies.push(body)
     }

@@ -319,16 +319,16 @@ export class Issuer {
   #take(rec: Rec, w: Issued): unknown {
     const name = w.resource
     if (!rec.active || this.#stopped !== null) {
-      return refused('bad-arg', name, { key: w.text, detail: 'a from: e after its record\'s fn settled', hint: 'Write with from: e only while fn(e) runs, and await nothing after it ends.' })
+      return refused('bad-arg', name, { key: w.key.text, detail: 'a from: e after its record\'s fn settled', hint: 'Write with from: e only while fn(e) runs, and await nothing after it ends.' })
     }
     if (name !== this.#target.name) {
-      return refused('bad-arg', name, { key: w.text, detail: `a from: e on ${name}, where the deriver writes ${this.#target.name}`, hint: 'Write with from: e only to the deriver\'s target.' })
+      return refused('bad-arg', name, { key: w.key.text, detail: `a from: e on ${name}, where the deriver writes ${this.#target.name}`, hint: 'Write with from: e only to the deriver\'s target.' })
     }
-    const o = slotOfStep(w.rows[0] as Step)
+    const o = slotOfStep(w.key.rows[0] as Step)
     const n = rec.count.get(o) ?? 0
     // Off, no cap: the 257th write runs into the next record's numbers.
     if (rule('srchi-marks.10', () => n >= WRITES_MAX, false)) {
-      return refused('too-many-outputs', name, { key: w.text, detail: `a record's write ${n + 1} to one output slot`, hint: 'Make at most 256 writes to one output slot from one record.' })
+      return refused('too-many-outputs', name, { key: w.key.text, detail: `a record's write ${n + 1} to one output slot`, hint: 'Make at most 256 writes to one output slot from one record.' })
     }
     rec.count.set(o, n + 1)
     const q = BigInt(rec.q)

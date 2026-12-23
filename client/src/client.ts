@@ -17,7 +17,7 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
-import { type AskBody, type AskHead, type AskNumbers, type Op } from './codec/ask.ts'
+import { type AskBody, type AskHead, type AskNumbers } from './codec/ask.ts'
 import { DONE, EMPTY, END_CODE, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
@@ -32,7 +32,7 @@ import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, session
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, keyAtIssue } from './key.ts'
 import { stepBytes } from './size.ts'
-import { type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, optsOf } from './write.ts'
+import { type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, type Item, optsOf } from './write.ts'
 import { acksOf, batchAtIssue } from './batch.ts'
 import { changeAtIssue } from './op.ts'
 import { roomAtIssue } from './room.ts'
@@ -496,14 +496,15 @@ export class Client {
     }
     const w = changeAtIssue(name, steps, type, value, ttl)
     if (w instanceof FeroError) return w
-    const { key, change, op } = w
+    const { key } = w
+    const item: Item = { ...w, guard, ttl }
     const stream = given?.stream ?? this.session
     // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
     const marked = hook !== null || stream.mark
-    const encode = (): AskBody | FeroError => encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
+    const encode = (): AskBody | FeroError => encodeWrite(name, item, marked, this.tally)
     const body = encode()
     if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, ...(op === undefined ? {} : { op }), ...(ttl === undefined ? {} : { ttl }), body })
+    if (hook !== null) return hook({ ...item, resource: name, body })
     // An app's write counts in the queue; a marked one, the lease's and the line's do not.
     const counted = !marked && this.#counts(res)
     const full = counted ? this.#full(name, key.text, body.bytes.length) : null
@@ -545,8 +546,8 @@ export class Client {
     const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
     if (key instanceof FeroError) return key
     const change: Change = { type: 'update', rows: key.rows, path: [], at: null, value: undefined }
-    const op: Op = { kind: 'touch' }
-    const encode = (): AskBody | FeroError => encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
+    const item: Item = { key, change, guard, op: { kind: 'touch' }, ttl }
+    const encode = (): AskBody | FeroError => encodeWrite(name, item, false, this.tally)
     const body = encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
@@ -651,9 +652,9 @@ export class Client {
     const body = w.body
     if (body.kind !== 'item' || !body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
-    const key = { rows: w.rows, path: w.path, text: w.text }
-    const encode = (): AskBody | FeroError => encodeWrite(name, key, w.change, w.guard, true, this.tally, w.op, w.ttl)
-    const slot = slotOfStep(w.rows[0] as Step)
+    const { key } = w
+    const encode = (): AskBody | FeroError => encodeWrite(name, w, true, this.tally)
+    const slot = slotOfStep(key.rows[0] as Step)
     return this.#issue({ res, holder, kind: 'write', stream: given.stream, slot, given: given.number, marked: true, body, encode, key: key.text }) as Handle<Ack>
   }
 
@@ -680,7 +681,7 @@ export class Client {
     const slot = slotOfStep(first.key.rows[0] as Step)
     const encode = (): AskBody | FeroError => {
       // One item: the one write it is, its Ack the batch's one.
-      if (b.body === null) return encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
+      if (b.body === null) return encodeWrite(name, first, false, this.tally)
       this.tally.encodes++
       const again = batchAtIssue(name, writes, undefined)
       return again instanceof FeroError ? again : again.body as AskBody
