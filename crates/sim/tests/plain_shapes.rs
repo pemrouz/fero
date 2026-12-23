@@ -759,6 +759,48 @@ fn an_expiry_has_one_kind_byte() {
     }
 }
 
+/// An expiry of each reason and an outcome of each kind come back whole:
+/// with a tail, which a reader keeps (SHAPES 5.2 field 15), and for an
+/// outcome on a deriver's stream too, whose bit 6 says nothing of the
+/// outcome. An expiry takes the whole row, so a field path of any length is
+/// refused.
+#[test]
+fn an_expiry_and_an_outcome_come_back_whole() {
+    let rows = || vec![Step::Text(b"eu".to_vec()), Step::Text(b"u1".to_vec())];
+    let written = |r: &Record| {
+        let mut out = Vec::new();
+        put_record(&mut out, r);
+        out
+    };
+    let expiries = [Reason::Ttl, Reason::Max, Reason::Where, Reason::Session].map(|why| Body::Expiry(rows(), why));
+    let outcomes = [Outcome::Refusal(1), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing]
+        .map(|o| Body::Outcome(rows(), o));
+    for body in expiries.into_iter().chain(outcomes) {
+        let expiry = matches!(body, Body::Expiry(..));
+        for mark in [false, true] {
+            for tail in [vec![], vec![0], vec![7, 8, 9]] {
+                let numbers = Some(Numbers { stream: u64::from(mark) << 63, number: 300, floor: 300 });
+                let r = Record { seq: 300, more: vec![], numbers, mark, body: body.clone(), tail };
+                let wanted = if expiry && mark { Err(Refused::BadKind) } else { Ok(r.clone()) };
+                assert_eq!(Reader::new(&written(&r)).record(), wanted, "{r:?}");
+            }
+        }
+        if !expiry {
+            continue;
+        }
+        let numbers = Some(Numbers { stream: 0, number: 300, floor: 300 });
+        let bytes = written(&Record { seq: 300, more: vec![], numbers, mark: false, body, tail: vec![] });
+        // The last two bytes are the field path's count, 0, and the reason.
+        let (before, end) = bytes.split_at(bytes.len() - 2);
+        for steps in 1..=3u8 {
+            let path = [&[steps][..], &[1, 1, b'n'].repeat(usize::from(steps)), &end[1..]].concat();
+            let mut bent = [before, &path].concat();
+            bent[0] = u8::try_from(bent.len() - 1).unwrap();
+            assert_eq!(Reader::new(&bent).record(), Err(Refused::BadOutcome), "a path of {steps}");
+        }
+    }
+}
+
 /// A value of every tag (SHAPES 4).
 fn a_value_of_each_kind() -> Vec<Value> {
     let one = || Value::Int(1);
