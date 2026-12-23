@@ -1012,7 +1012,8 @@ The last is the owner's, the rest the builder's.
 - **A held thread.** A thread that stands still stops every resource with a group on it. Held longer, its member inbox fills, its server stops reading its member links, and the whole server drops out of the cluster until the thread goes on. Closes with the watchdog ([HEAL.md](HEAL.md) 2.8), or with frames kept apart for each thread.
 - **A lapse waits for the slowest thread.** `#sessions` applies nothing while one thread is in a long step.
 - **A sub number older than the last 64 ended.** A link that ends more than 64 subs while a thread is behind, and then uses the first number again for a group on another thread, can get the old subscription's last frames under the new one. fero's client never uses a number again.
-- **The world's default.** Seeds run `group`, not the shape that ships, until the kept lines are made again on shared threads.
+- **The world's default.** Seeds run `group`, not the shape that ships, until the kept lines are made again on shared threads. On 2 shared threads, seeds 1 to 200 of each configuration are green. On 3, `churn` seed 102 stops on the world's own guard.
+- **The setting `one`.** It is the base the laptop reads against. Whether it stays after that sitting is open.
 - **The viewer and a killed leader** (the owner's). When a leader is killed within about 200 ms of its gain, its tape may hold no seal of that term, and the viewer's check is red on a write it sealed. Taking the leader from what another thread's tape says would mend it. It is a looser check, so it is the owner's to allow.
 
 ## 3. Bytes

@@ -76,16 +76,16 @@ A bar or a frame never changes after a reading; a bar may only tighten. A run th
 
 ## Current readings
 
-The laptop is an i7-10750H under WSL2, read on 2026-12-20, the middle of three, as built / with link-time optimisation ([its page](../laptop/results/2026-12-20/README.md)). The cloud box is one run as built on 2026-12-22, provisional. Three numbers are 1, 8 and 64 writers.
+The laptop is an i7-10750H under WSL2, read on 2026-12-20, the middle of three, as built / with link-time optimisation ([its page](../laptop/results/2026-12-20/README.md)). The cloud box is one run as built on 2026-12-23, provisional. Three numbers are 1, 8 and 64 writers.
 
 | Pin | Laptop, judged | Cloud box | Verdict |
 |---|---|---|---|
-| PK1 | 2.492, 2.827, 3.319 / 2.543, 2.905, 3.456 | 2.478, 3.125, 4.109 | over at each count, both ways; accepted for slice 1a (V5-47), owed by the first release (V5-63) |
-| PK2 | 2.943, 3.225, 3.571 / 3.196, 3.429, 4.027 | 3.054, 3.736, 5.059 | over at each count, both ways; accepted for slice 1a (V5-48), owed by the first release (V5-63) |
-| PK3 | 2.801 / 2.870 | 2.854 | over; owed by the first release (V5-63) |
-| PK4 | 4.023 / 4.093 | 4.286 | met; the cloud's is a provisional finding (V5-48) |
-| PK5 | 25.6 / 25.5 ns | 37.8 ns | met; the cloud's is a provisional finding (V5-48) |
-| PK6 | 1.390 / 1.436 | 1.217 | over; owed by the first release (V5-63) |
+| PK1 | 2.492, 2.827, 3.319 / 2.543, 2.905, 3.456 | 2.59, 3.13, 4.02 | over at each count, both ways; accepted for slice 1a (V5-47), owed by the first release (V5-63) |
+| PK2 | 2.943, 3.225, 3.571 / 3.196, 3.429, 4.027 | 3.11, 3.83, 4.66 | over at each count, both ways; accepted for slice 1a (V5-48), owed by the first release (V5-63) |
+| PK3 | 2.801 / 2.870 | 2.91 | over; owed by the first release (V5-63) |
+| PK4 | 4.023 / 4.093 | 4.36 | met; the cloud's is a provisional finding (V5-48) |
+| PK5 | 25.6 / 25.5 ns | 38.3 ns | met; the cloud's is a provisional finding (V5-48) |
+| PK6 | 1.390 / 1.436 | 1.40 | over; owed by the first release (V5-63) |
 | PK8 | 19.8 / 16.9 ns | 23.4 ns (2026-12-18) | met |
 | `equals` | not read on all these cases | 1.20 to 2.21 | met on the cloud box, not judged yet (V5-70) |
 
