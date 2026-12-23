@@ -74,10 +74,21 @@ pub(crate) enum Spot {
 pub(crate) enum Kind {
     /// A change of type update: a whole-row set or a field write; true when its value holds bytes.
     Update(bool),
-    /// A change of type remove: a whole remove or a field remove.
+    /// A whole-row set whose record carries the row's end, field 12, right
+    /// after its value (`writer-time.4`; since slice 4's A3): a set with a
+    /// ttl, a touch, or a whole-row op with one. True when its value holds
+    /// bytes, as for [`Kind::Update`].
+    Ending(bool),
+    /// A change of type remove: a whole remove or a field remove, or an
+    /// expiry (record kind 3, `writer-time.5`; since slice 4's A3).
     Remove,
     /// A remove of nothing: an outcome with no change (`judged-writes.4`).
-    Nothing,
+    /// True for a room write that made no record (outcome 4; spec/SURFACE.md
+    /// 5.9, "The answers"), whose answer is its own version on every copy,
+    /// where a remove of nothing's is its row's version before it. A flag,
+    /// not a kind of its own: an eighth kind lays the apply's match of a
+    /// record's kind out as a jump table, 8 instructions a record more.
+    Nothing(bool),
     /// A resend's refusal, logged with its code (`client-sessions.7`), a
     /// deriver's marked write's on any copy (`srchi-marks.6`), or, with
     /// code 60, a session's end in the group, on any copy (stage L,
@@ -199,7 +210,7 @@ impl Row {
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
         let (code, version, current, skipped) = match self.kind {
-            Kind::Update(_) | Kind::Remove | Kind::Nothing => (0, Some(self.version), None, false),
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) => (0, Some(self.version), None, false),
             Kind::Refusal(code) => (code, None, (code == CONFLICT).then_some(self.version), false),
             // A take record's row holds no reply, so no ask is answered
             // from it; a repeat of its call is told `skipped`.
@@ -226,6 +237,9 @@ pub(crate) struct Batch {
     pub(crate) rows: u32,
     /// Its writer time.
     pub(crate) time: u64,
+    /// Whether its apply from tail rows looks for a run of field sets on
+    /// one row (spec/SURFACE.md 5.14): a merge was judged into it.
+    pub(crate) runs: bool,
 }
 
 /// An answer with no record of its own, what it rests on (an entry's
@@ -264,6 +278,10 @@ pub(crate) struct Tail {
     next_list: u64,
     /// The open batch's number: the next batch sealed takes it.
     open: u64,
+    /// Whether a merge was judged into the open batch, so its apply looks
+    /// for runs (spec/SURFACE.md 5.14). A merge undone leaves it set, which
+    /// costs that apply a look and nothing more.
+    runs: bool,
     /// How many batch rows at the front have committed, and how many tail
     /// rows those hold: their answers have gone.
     done: u32,
@@ -346,10 +364,10 @@ impl Tail {
             // A logged refusal leaves once its record has committed.
             // Off, it goes at once (the leader-path page's plant X5).
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
-            // A taken write's answer, a remove of nothing's and a bare
-            // mark's leave once their record has committed. Off, they go
-            // at once (X5).
-            Kind::Update(_) | Kind::Remove | Kind::Nothing | Kind::Mark => {
+            // A taken write's answer, a remove of nothing's, a room write's
+            // that made no record and a bare mark's leave once their record
+            // has committed. Off, they go at once (X5).
+            Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
             // A take record comes by `push_call`: no answer is its own.
@@ -514,11 +532,19 @@ impl Tail {
         self.batches.back().is_some_and(|b| b.index == 0)
     }
 
+    /// A merge was judged into the open batch: its apply from tail rows
+    /// looks for runs (spec/SURFACE.md 5.14).
+    pub(crate) fn may_run(&mut self) {
+        self.runs = true;
+    }
+
     /// E5: the open batch, of `rows` records, sealed in `term` with writer
     /// time `time`. It takes the next local number.
     pub(crate) fn seal(&mut self, term: u64, rows: u32, time: u64) {
         let number = self.open;
-        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time });
+        let runs = self.runs;
+        self.runs = false;
+        self.batches.push_back(Batch { number, index: 0, term, mine: true, rows, time, runs });
         self.open += 1;
         touch!(self, batches, size::<Batch>());
     }
@@ -595,7 +621,7 @@ impl Tail {
     }
 
     /// The tail rows of the oldest batch row.
-    pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> {
+    pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> + Clone {
         let n = self.batches.front().map_or(0, |b| ix(b.rows));
         self.rows.iter().take(n)
     }
@@ -684,6 +710,7 @@ impl Tail {
         self.cuts += 1;
         self.popped = self.pushed;
         self.rows.clear();
+        self.runs = false;
         for (_, m) in self.made.drain(..) {
             forget(&mut self.lists, m);
         }
@@ -713,6 +740,7 @@ impl Tail {
         self.made.clear();
         self.rests.clear();
         self.lists.clear();
+        self.runs = false;
     }
 
     /// E8, E5: the tail row of a record folded from the log at a gain or a
@@ -728,10 +756,11 @@ impl Tail {
     /// of the term this copy leads in, so the copy wrote it, and it
     /// applies from these rows; else its apply reads its bytes. An entry
     /// committed already counts as walked by the commit, since no answer
-    /// waits on its rows.
+    /// waits on its rows. Its apply looks for runs, as one a merge was
+    /// judged into (spec/SURFACE.md 5.14): the log does not say.
     pub(crate) fn fold_batch(&mut self, index: u64, term: u64, rows: u32, time: u64, mine: bool) {
         let number = self.open;
-        self.batches.push_back(Batch { number, index, term, mine, rows, time });
+        self.batches.push_back(Batch { number, index, term, mine, rows, time, runs: true });
         self.open += 1;
         if index <= self.commit {
             self.done += 1;
@@ -824,6 +853,7 @@ impl Tail {
             }
         }
         self.pushed = self.popped + u64::from(kept);
+        self.runs = false;
         while self.made.back().is_some_and(|m| m.0 >= self.pushed) {
             if let Some((_, m)) = self.made.pop_back() {
                 forget(&mut self.lists, m);

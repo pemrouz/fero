@@ -356,7 +356,11 @@ byte for byte, a refusal changing nothing (an inherited name, a value
 that would nest past 60, a new field set to `undefined`): 2,000 seeded
 runs check it, with keys set twice and three times, values 58 to 60 deep,
 the twelve inherited names, number steps and bytes (`tests/edit.rs`). A
-warm room makes no heap call (`tests/alloc.rs`).
+warm room makes no heap call (`tests/alloc.rs`). Since spec/SURFACE.md
+5.14 the room also says what each set did (`EachRoom::did`): refused,
+left its field as it was, or changed it, as `set_at` of each in turn
+gives it, so the kernel's apply can fold a merge's records in one pass
+and still give each record its own notice; the same 2,000 runs check it.
 
 Every read is strict. It never panics and never reads past the end: it
 gives a `Refused` that names what was wrong (`PastEnd`, `LongVarint`,

@@ -21,7 +21,7 @@ export type Why =
   | 'BadStep' | 'StepTooBig' | 'EmptyKey' | 'MustUnderstand' | 'BadKind' | 'BadMark' | 'EmptyFlags' | 'BadSlot'
   | 'BadOutcome' | 'BadLength' | 'BadCrc' | 'BadEntryKind' | 'BadGuard'
   | 'BadMagic' | 'NotZero' | 'TooBig' | 'BadVerb' | 'VerbNotYet' | 'BadFlags' | 'BadCode' | 'BadCursor'
-  | 'BadCount' | 'BadLayout' | 'BadOp' | 'BadRoom'
+  | 'BadCount' | 'BadLayout' | 'BadOp' | 'BadRoom' | 'BadTtl'
   | 'UnsafeNumber' | 'Unencodable' | 'BadVersionText'
 
 /** Bytes, or a value to write, that the codec refuses, by name. */

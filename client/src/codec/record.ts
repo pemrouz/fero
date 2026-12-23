@@ -15,11 +15,20 @@
 //
 // **The kinds** (SHAPES 11.3): 0 a data change; 1 an outcome with no change, then 1 a resent
 // attempt's refusal and its code, 2 a remove of nothing, or 3 a call taken; 2 a bare mark, with
-// no change, only its output slot. 5 and 6 may be skipped: only fields 1 to 4 are read, and
-// the rest is the tail; the skipped record keeps its kind byte's other bits, so it is written
-// back as it came. 3, 4 and 7 must be understood, as must change type 3 in a record of any
+// no change, only its output slot; 3 an expiry (since slice 4's A3), read as a change, the
+// remove of a whole row, with its reason. 5 and 6 may be skipped: only fields 1 to 4 are read,
+// and the rest is the tail; the skipped record keeps its kind byte's other bits, so it is
+// written back as it came. 4 and 7 must be understood, as must change type 3 in a record of any
 // kind: each is refused MustUnderstand, never stepped over (`subscribe.42`'s codec half; the
 // selection ends on it, at step C5).
+//
+// **An expiry time and an expiry** (since slice 4's A3; spec/SURFACE.md 5.13 picks 3 and 4;
+// wire's record.rs). A whole-row set the leader stamps with a row's end has more-flags bit 0 and
+// field 12 after the change, the end as a varint of milliseconds in writer time: the read keeps
+// it in the tail, as before, and `expiryOf` reads it from there. An expiry (kind 3) has one
+// form: change type 2, no `at`, no mark and no more flags (BadKind else); its key with no
+// field-path step, then its reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A
+// record read from one carries `reason`; a record with `reason` is written as one.
 //
 // **Marks** (SHAPES 5.2 fields 2, 5 and 6; server/derive/DESIGN.md 3). A deriver reader writes
 // on a stream of its own, bit 63 set, and its numbers are its marks: the source record's
@@ -54,6 +63,17 @@ import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChan
 export const KIND_CHANGE = 0
 export const KIND_OUTCOME = 1
 export const KIND_MARK = 2
+export const KIND_EXPIRY = 3
+
+/** A record's more-flags bit 0 (SHAPES 5.2 field 3, since slice 4's A3): field 12, the row's end, follows the change. */
+export const MORE_EXPIRY = 0x01
+
+/** Why fero removed a row: an expiry's reason (SHAPES 5.2 field 11 of kind 3), by its byte from 1. */
+export type Reason = 'ttl' | 'max' | 'where' | 'session'
+const REASONS: readonly Reason[] = ['ttl', 'max', 'where', 'session']
+
+/** An expiry's one kind byte: change type 2, a remove, and record kind 3. */
+const EXPIRY_KIND = 2 | (KIND_EXPIRY << 2)
 
 /** The record kind of a kind byte: bits 2 to 4. */
 export const recordKind = (kind: number): number => (kind >> 2) & 7
@@ -72,8 +92,12 @@ export const MARK_STREAM = 1n << 63n
 /** Whether a stream is a deriver reader's, bit 63 set: then its number is a mark, and bit 6 is set. */
 export const isMarkStream = (stream: bigint): boolean => (stream & MARK_STREAM) !== 0n
 
-/** What an outcome record says. A refusal's code is never 0, which means done. */
-export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing' } | { kind: 'call-taken' }
+/**
+ * What an outcome record says. A refusal's code is never 0, which means done. A remove of nothing
+ * is outcome 2; with `room`, outcome 4, a room write that made no record (since slice 4's room
+ * writes; spec/SURFACE.md 5.9, "The answers"): one kind, so a reader of outcomes needs no other.
+ */
+export type Outcome = { kind: 'refusal', code: number } | { kind: 'nothing', room?: true } | { kind: 'call-taken' }
 
 /** What a record holds, by its kind. */
 export type Body =
@@ -82,12 +106,31 @@ export type Body =
   | { kind: 'mark', numbers: Numbers, slot: number }
   | { kind: 'skipped', code: number, bits: number }
 
-/** A record. `more` is the more-flags bytes, empty when bit 7 is clear; `tail` the bytes stepped over. */
-export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array }
+/**
+ * A record. `more` is the more-flags bytes, empty when bit 7 is clear; `tail` the bytes stepped
+ * over. `reason` is there only on an expiry (kind 3), whose body is the remove of a whole row.
+ */
+export interface LogRecord { seq: number, more: Uint8Array, body: Body, tail: Uint8Array, reason?: Reason }
+
+/**
+ * Field 12, a row's end in writer time, when more-flags bit 0 says it follows the change (since
+ * slice 4's A3): the tail's first varint. Null when the bit is clear, or the tail does not start
+ * with a varint, which no writer makes.
+ */
+export const expiryOf = (rec: LogRecord): number | null => {
+  if (rec.more.length === 0 || ((rec.more[0] as number) & MORE_EXPIRY) === 0) return null
+  try {
+    const v = new Reader(rec.tail).varintOrBig()
+    return v < SAFE_END ? v : null
+  } catch {
+    return null
+  }
+}
 
 const OUTCOME_REFUSAL = 1
 const OUTCOME_NOTHING = 2
 const OUTCOME_CALL_TAKEN = 3
+const OUTCOME_ROOM_NOTHING = 4
 
 const NONE = new Uint8Array(0)
 
@@ -107,7 +150,7 @@ export const putOutcome = (w: Writer, rows: readonly Step[], o: Outcome): void =
         w.u8(OUTCOME_REFUSAL)
         w.u8(o.code)
         return
-      case 'nothing': w.u8(OUTCOME_NOTHING); return
+      case 'nothing': w.u8(o.room === true ? OUTCOME_ROOM_NOTHING : OUTCOME_NOTHING); return
       case 'call-taken': w.u8(OUTCOME_CALL_TAKEN); return
       default: throw new Refused('BadOutcome')
     }
@@ -134,6 +177,7 @@ export const readOutcome = (r: Reader): { rows: Step[], outcome: Outcome } => {
       }
       case OUTCOME_NOTHING: outcome = { kind: 'nothing' }; break
       case OUTCOME_CALL_TAKEN: outcome = { kind: 'call-taken' }; break
+      case OUTCOME_ROOM_NOTHING: outcome = { kind: 'nothing', room: true }; break
       default: throw new Refused('BadOutcome')
     }
     return { rows: key.rows, outcome }
@@ -176,7 +220,15 @@ export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
   try {
     const body = rec.body
     let kind: number
-    if (body.kind === 'change') kind = changeBits(body.change)
+    let reason = 0
+    if (rec.reason !== undefined) {
+      // An expiry: the remove of a whole row, on a plain stream, with no more flags.
+      reason = REASONS.indexOf(rec.reason) + 1
+      if (reason === 0) throw new Refused('BadOutcome', `a reason of ${String(rec.reason)}`)
+      if (body.kind !== 'change' || body.change.type !== 'remove' || body.change.at !== null || rec.more.length > 0) throw new Refused('BadKind', 'an expiry that is not the remove of a row')
+      if (body.change.path.length !== 0) throw new Refused('BadOutcome', 'an expiry with a field path')
+      kind = EXPIRY_KIND
+    } else if (body.kind === 'change') kind = changeBits(body.change)
     else if (body.kind === 'outcome') kind = KIND_OUTCOME << 2
     else if (body.kind === 'mark') kind = KIND_MARK << 2
     else {
@@ -221,8 +273,10 @@ export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
         w.varint(number ? 0 : nb.number)
         w.varint(floor ? 0 : nb.floor)
       }
-      if (body.kind === 'change') putChange(w, body.change)
-      else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
+      if (body.kind === 'change') {
+        putChange(w, body.change)
+        if (reason !== 0) w.u8(reason)
+      } else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
       else w.u16(body.slot)
     }
     w.raw(rec.tail)
@@ -285,13 +339,16 @@ export const readRecordLoose = (r: Reader): LogRecord => {
     const inner = new Reader(b)
     const kind = inner.u8()
     let code = recordKind(kind)
-    if ((kind & 3) === 3 || code === 3 || code === 4 || code === 7) {
+    if ((kind & 3) === 3 || code === 4 || code === 7) {
       // A code the client does not know, marked must-understand: refused, never stepped over.
       // Switched off, the record is stepped over as a kind a reader may skip.
       rule('subscribe.42', () => { throw new Refused('MustUnderstand', (kind & 3) === 3 ? 'change type 3' : `record kind ${code}`) })
       code = 5
     } else if (code === KIND_OUTCOME || code === KIND_MARK) {
       if (kind & (3 | HAS_AT) || (code === KIND_MARK && !(kind & HAS_MARK))) throw new Refused('BadKind')
+    } else if (code === KIND_EXPIRY && kind !== EXPIRY_KIND) {
+      // An expiry has one kind byte: a remove, nothing else set.
+      throw new Refused('BadKind', 'an expiry\'s kind byte')
     }
     let more = NONE
     if (kind & HAS_MORE) {
@@ -302,20 +359,29 @@ export const readRecordLoose = (r: Reader): LogRecord => {
     }
     const seq = inner.varintOrBig()
     let body: Body
-    if (code === KIND_CHANGE || code === KIND_OUTCOME || code === KIND_MARK) {
+    let reason: Reason | undefined
+    if (code === KIND_CHANGE || code === KIND_OUTCOME || code === KIND_MARK || code === KIND_EXPIRY) {
       const numbers = readNumbers(inner)
       if (isMarkStream(numbers.stream) !== ((kind & HAS_MARK) !== 0)) throw new Refused('BadMark', 'bit 6 against the stream\'s bit 63')
       if (code === KIND_CHANGE) body = { kind: 'change', numbers, change: readChange(inner, typeOf(kind), (kind & HAS_AT) !== 0) }
       else if (code === KIND_OUTCOME) {
         const o = readOutcome(inner)
         body = { kind: 'outcome', numbers, rows: o.rows, outcome: o.outcome }
-      } else {
+      } else if (code === KIND_MARK) {
         body = { kind: 'mark', numbers, slot: readOutputSlot(inner) }
+      } else {
+        const change = readChange(inner, 'remove', false)
+        if (change.path.length !== 0) throw new Refused('BadOutcome', 'an expiry with a field path')
+        reason = REASONS[inner.u8() - 1]
+        if (reason === undefined) throw new Refused('BadOutcome', 'an expiry\'s reason')
+        body = { kind: 'change', numbers, change }
       }
     } else {
       body = { kind: 'skipped', code: recordKind(kind), bits: kind & SKIPPED_BITS }
     }
-    return { seq, more, body, tail: b.slice(inner.at) }
+    const rec: LogRecord = { seq, more, body, tail: b.slice(inner.at) }
+    if (reason !== undefined) rec.reason = reason
+    return rec
   } catch (e) {
     r.at = at
     throw e

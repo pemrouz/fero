@@ -141,6 +141,7 @@ pub mod chunks;
 mod consensus;
 pub mod effect;
 mod end;
+mod expiry;
 mod fold;
 pub mod found;
 mod fresh;

@@ -870,9 +870,12 @@ fn kernel_source_keeps_the_rules() {
 /// (`shape.rs`) reads a key's records in the batches, folding them into
 /// buffers of its own to read, never into the batch; its sites are listed
 /// so a new one is seen. (Until SR2b the bytes log copied a change a
-/// second time for a key with bytes; it went, DESIGN 2.5.)
-const TAKE_FILES: [&str; 8] =
-    ["batch.rs", "calls.rs", "hand.rs", "judge.rs", "run_stream.rs", "shape.rs", "tail.rs", "whole.rs"];
+/// second time for a key with bytes; it went, DESIGN 2.5.) The seal's
+/// expiries (`expiry.rs`, since slice 4's ttl) write records into the
+/// open batch too: an expiry record holds a row key and no change, and its
+/// sites are listed so a new one is seen.
+const TAKE_FILES: [&str; 9] =
+    ["batch.rs", "calls.rs", "expiry.rs", "hand.rs", "judge.rs", "run_stream.rs", "shape.rs", "tail.rs", "whole.rs"];
 
 /// Words that copy bytes, or make or fill a buffer to copy them into: a
 /// call that copies a slice, a collection built, a value pushed, a type
@@ -923,7 +926,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 54] = [
+const COPY_SITES: [(&str, &str, usize, &str); 67] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -934,6 +937,27 @@ const COPY_SITES: [(&str, &str, usize, &str); 54] = [
         2,
         "an op's record (since slice 4's A2), brought in and called: it copies the change's key once, and the \
          result the judge made, never the operand",
+    ),
+    (
+        "batch.rs",
+        "put_change_record_ending",
+        2,
+        "a whole-row set's record with a ttl (since slice 4's ttl), brought in and called: the one copy of its \
+         change, as `put_change_record`'s, and the row's end after it, a number",
+    ),
+    (
+        "batch.rs",
+        "put_set_record_ending",
+        2,
+        "a whole-row set's record with a ttl whose value the judge gave apart (an op's, a merge's or a touch's, \
+         since slice 4's ttl), brought in and called: as `put_set_record`'s, and the row's end after it, a number",
+    ),
+    (
+        "batch.rs",
+        "put_expiry_record",
+        2,
+        "an expiry record (since slice 4's ttl), brought in and called: it copies a row key once, and holds no \
+         change, only its numbers, a path of one byte and the reason",
     ),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
     ("batch.rs", "put_mark_record", 2, "a bare mark, which copies no change and no key, only its numbers and slot, brought in and called"),
@@ -970,6 +994,55 @@ const COPY_SITES: [(&str, &str, usize, &str); 54] = [
         "the name of a running call's partition moved down when a call before it leaves: a row key's first step, \
          never a change",
     ),
+    ("expiry.rs", "vec", 1, "the path that brings `Vec` in"),
+    (
+        "expiry.rs",
+        "Vec",
+        3,
+        "brought in; the buffer a row's key is copied into for its expiry record, and the room a key kept in the \
+         big table is read into: a key, never a change",
+    ),
+    (
+        "expiry.rs",
+        "copied",
+        2,
+        "a row's two ends read out of the side table by place, and an overlay key's end out of the one by id: numbers",
+    ),
+    (
+        "expiry.rs",
+        "put",
+        3,
+        "`Expiry::put` made, which sets a row's two ends, and called once; and the expiry record into the open \
+         batch: numbers, and a record that copies a row key and no change",
+    ),
+    (
+        "expiry.rs",
+        "put_place",
+        5,
+        "`Expiry::put_place` made, `Expiry::put` on a place already found, and called four times: a row's two \
+         ends, numbers",
+    ),
+    (
+        "expiry.rs",
+        "insert",
+        3,
+        "a row's two ends into the side table by place, as they change and as a loss's or a drop's reset puts \
+         them back; and an overlay key's end into the one by id: numbers",
+    ),
+    ("expiry.rs", "put_overlay", 2, "`Expiry::put_overlay` made, which sets an overlay key's end, and called once: a number"),
+    (
+        "expiry.rs",
+        "push",
+        3,
+        "an end and its row into the heap, as it is put and twice as the heap is made again: numbers",
+    ),
+    (
+        "expiry.rs",
+        "extend_from_slice",
+        2,
+        "the key of a row that goes, from its place or from the overlay, into the expiry's own buffer, which the \
+         record writer copies once into the batch: a key, not a change, copied so the batch may be borrowed",
+    ),
     (
         "hand.rs",
         "push",
@@ -985,18 +1058,20 @@ const COPY_SITES: [(&str, &str, usize, &str); 54] = [
     ),
     ("judge.rs", "vec", 13, "the path that names each of those `Vec`s"),
     ("judge.rs", "extend", 1, "the places of a step's asks with a key, numbers, into the warming's last list"),
-    ("judge.rs", "push", 24, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each; and since the merges, the path's count of one record's change a merge makes, into the room above; and since the rooms, a room's set's row key's count and its path's count (none), a room's remove's path's count, each into the room above, where a given row's step sits, and the `retry` of a room write that does not fit while the batch before waits"),
+    ("judge.rs", "push", 29, "into those lists, the step's answers (a write's, a bare mark's, with its switch off a lapsed session's, and since the seal at 1 MiB the `retry` of an ask that does not fit while the batch before waits) and judgements, which hold numbers, and the tail rows of a record and of a session's end, which hold numbers and where the change sits in the batch; and since A2's batches, what a batch's item changed and gave (`whole.rs`): three kinds of log-end fact, two stream notes and three versions with an op's result, numbers and at most 9 bytes each; and since the merges, the path's count of one record's change a merge makes, into the room above; and since the rooms, a room's set's row key's count and its path's count (none), a room's remove's path's count, each into the room above, where a given row's step sits, and the `retry` of a room write that does not fit while the batch before waits; and since slice 4's ttl, the `retry` of a write with a ttl that does not fit while the batch before waits, of one that needs the writer's time before its term's first seal, and of a batch item that needs it, and the log-end fact of a row's end, twice, for a place and for an overlay key: numbers"),
     (
         "judge.rs",
         "extend_from_slice",
-        6,
+        7,
         "the key of a merge's and a room write's record made in the judge's own room (spec/SURFACE.md 5.9): a \
          merge's row key's bytes; a room's set's room step and its row's step; a room's remove's key; each read \
          strictly and judged. Never a value: a set's value is the ask's own bytes, given apart, which the record \
          writer copies once, as it copies a plain write's change (since the merges' and rooms' review). Only the \
          key, made from the ask's steps, is copied twice (spec/SURFACE.md 7.3 item 23). And the walk of a room \
          puts each held key it removes, its length and its bytes, into a list of its own before any is judged: \
-         a key, not an ask's change",
+         a key, not an ask's change. And since slice 4's ttl, a touch's value, read at the log end, into the \
+         judge's room, which the record writer copies once into the batch: a touch holds no value, so this is \
+         no copy of an ask's change, but the row's value is copied twice (spec/SURFACE.md 5.13 As built)",
     ),
     (
         "judge.rs",
@@ -1008,8 +1083,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 54] = [
     (
         "judge.rs",
         "put",
-        9,
-        "seven records into the open batch (a take, an op's set since A2, a merge's or a room write's set since the merges' and rooms' review, its value given apart, a logged refusal, a session's end, a remove of nothing, a bare mark), one an ask, and a new key into the overlay and its entry into the key index",
+        12,
+        "eight records into the open batch (a take, an op's set since A2, a merge's or a room write's set since the merges' and rooms' review, its value given apart, a logged refusal, a session's end, a remove of nothing, a bare mark, and since slice 4's ttl a whole-row set's with its end), one an ask, a new key into the overlay and its entry into the key index, and since slice 4's ttl a row's two ends set, twice: as a write moves them and as a batch is put back",
+    ),
+    (
+        "judge.rs",
+        "put_overlay",
+        2,
+        "since slice 4's ttl, an overlay key's end set as a write moves it and as a batch is put back: a number",
     ),
     (
         "judge.rs",
@@ -1299,6 +1380,9 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put` 0 times, not 1",
             "batch.rs: `put_change_record` 0 times, not 2",
             "batch.rs: `put_set_record` 0 times, not 2",
+            "batch.rs: `put_change_record_ending` 0 times, not 2",
+            "batch.rs: `put_set_record_ending` 0 times, not 2",
+            "batch.rs: `put_expiry_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
             "batch.rs: `put_mark_record` 0 times, not 2",
             "batch.rs: `put_u32` 0 times, not 2",
@@ -1366,15 +1450,20 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 12] = [
         4,
         "`wire`'s batch open, brought in and called once, inside `Room::open`; `Room::open` made, and called once, by the apply from bytes of a batch the link's read read strictly and marked (`Input::Opened`): it runs no checksum and reads no record, and the records it then walks are counted as `records` is",
     ),
-    ("apply.rs", "records", 2, "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied"),
+    (
+        "apply.rs",
+        "records",
+        2,
+        "the apply from bytes walks its read batch's records twice: their keys hashed first, then applied; a run's later records (spec/SURFACE.md 5.14) are read for its one pass from a copy of the second walk, which then goes on past them, so each is still read twice, but for the run's second, read once more to know a run starts, and, on a row that is not an object, each, read once more to be folded alone",
+    ),
     ("apply.rs", "hash", 2, "the key index's counted hash, by the apply from bytes; and the overlay's kept hash, which moves a key's index entry with no new hash"),
     ("apply.rs", "slot", 1, "the slot from the partition's step, by the apply from bytes; the tail row carries it for the apply from tail rows"),
     ("apply.rs", "slot_of", 1, "`record-key.1`'s off form, by the apply from bytes"),
     (
         "apply.rs",
         "Reader",
-        2,
-        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record",
+        4,
+        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record; and the same read in `path_of`, of a run's later rows' paths (spec/SURFACE.md 5.14), each once as the run's one pass takes its set, or, on a row that is not an object, as each is folded alone; and since slice 4's ttl, a whole-row set's end read as one number right after its value's span, only for a tail row that has one (`Kind::Ending`): a number, not a record",
     ),
     ("overlay.rs", "hash", 1, "the hash the judge kept for an overlay key, given back, not made"),
     (

@@ -13,7 +13,7 @@
 //! | 1 | `ve`: the version at the log end |
 //! | 2 | the take mark: the number of the newest window in which the apply edited the place, or made it; 0 for none |
 //! | 3 | where a long row's bytes are, in its low 32 bits: its buffer in [`Big`], plus 1, 0 for none; where its saved copy is, in its high 32 bits: the copy's number in the window, plus 1, 0 for none |
-//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline, bytes may sit in the applied value (`ba`), a record judged past the applied version may hold bytes (`bp`) |
+//! | 4 | the value's length (bits 0 to 31), the key's length (bits 32 to 55), and the flags: here applied (`pa`), here at the log end (`pe`), inline, bytes may sit in the applied value (`ba`), a record judged past the applied version may hold bytes (`bp`); since slice 4's A3, the row has an end applied (`ea`, bit 61) and at the log end (`ee`, bit 62), the ends themselves in the group's table of ends (`expiry.rs`) |
 //!
 //! Words 5 to 15 hold 88 bytes: always the key's first 88 bytes, and, when
 //! the key and the value fit in 88 bytes together, the value right after
@@ -89,6 +89,11 @@ const PE: u64 = 1 << 57;
 const IN: u64 = 1 << 58;
 const BA: u64 = 1 << 59;
 const BP: u64 = 1 << 60;
+/// Since slice 4's A3 (spec/SURFACE.md 5.13 pick 4): the row has an end,
+/// applied, and at the log end. The ends sit in the group's table of ends
+/// (`expiry.rs`), so a row with none costs no byte.
+const EA: u64 = 1 << 61;
+const EE: u64 = 1 << 62;
 
 /// Word 4's two lengths.
 const VALUE_LEN: u64 = (1 << 32) - 1;
@@ -171,6 +176,36 @@ impl Place {
     /// bytes.
     pub fn set_bytes_pending(&mut self, on: bool) {
         self.set_flag(BP, on);
+    }
+
+    /// Whether the row has an end as applied (`writer-time.4`; since slice
+    /// 4's A3): the group's table of ends holds it.
+    #[must_use]
+    pub fn ends_applied(&self) -> bool {
+        self.meta() & EA != 0
+    }
+
+    /// Whether the row has an end at the log end, which the judge reads.
+    #[must_use]
+    pub fn ends_at_end(&self) -> bool {
+        self.meta() & EE != 0
+    }
+
+    /// Whether the row has an end, applied or at the log end: whether the
+    /// group's table of ends holds an entry for it. One read of word 4.
+    #[must_use]
+    pub fn ends(&self) -> bool {
+        self.meta() & (EA | EE) != 0
+    }
+
+    /// Sets whether the row has an end as applied.
+    pub fn set_ends_applied(&mut self, on: bool) {
+        self.set_flag(EA, on);
+    }
+
+    /// Sets whether the row has an end at the log end.
+    pub fn set_ends_at_end(&mut self, on: bool) {
+        self.set_flag(EE, on);
     }
 
     /// Whether the key and the value are both in the place's words.

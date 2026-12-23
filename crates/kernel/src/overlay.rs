@@ -134,6 +134,29 @@ impl Overlay {
         r.here = here;
     }
 
+    /// For an expiry (`expiry.rs`; since slice 4's A3), off the write's
+    /// path: the key of overlay id `id` if it is still in the overlay and
+    /// there at the log end. It reads the row itself, so the write's own
+    /// helpers keep the callers they had.
+    #[cold]
+    pub(crate) fn there_key(&self, id: u32) -> Option<&[u8]> {
+        let i = u32::try_from((u64::from(id) + IDS - self.first) % IDS).ok()?;
+        let r = self.rows.get(ix(i))?;
+        (r.live && r.here).then(|| &self.keys[ix(r.at)..ix(r.at + r.len)])
+    }
+
+    /// An expiry's record removed overlay id `id`'s key at the log end, at
+    /// version `v`: not there, and named by the expiry's tail row until it
+    /// is applied. Off the write's path, as [`Overlay::there_key`] is.
+    #[cold]
+    pub(crate) fn expired(&mut self, id: u32, v: Version) {
+        let i = ix(self.at(id));
+        let r = &mut self.rows[i];
+        r.end = v;
+        r.here = false;
+        r.refs += 1;
+    }
+
     /// Whether a record judged for overlay id `id` may hold bytes.
     pub(crate) fn bytes(&self, id: u32) -> bool {
         self.rows[ix(self.at(id))].bytes
@@ -188,7 +211,10 @@ impl Overlay {
     }
 
     /// Moves the ring's head past the keys that left and that no tail row
-    /// names, and drops their bytes once they are half the arena.
+    /// names, and drops their bytes once they are half the arena. Kept
+    /// inline, as the window's save is (spec/SURFACE.md 5.13, "Fixed at
+    /// ttl's review").
+    #[inline]
     fn trim(&mut self) {
         while self.rows.front().is_some_and(|r| !r.live && r.refs == 0) {
             self.rows.pop_front();

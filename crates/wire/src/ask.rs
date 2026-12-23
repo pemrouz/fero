@@ -13,6 +13,7 @@
 //! | 15 | the guard | a `u8` kind, then its operand; a bare mark has none |
 //! | 16 | the op | with more-flags bit 5 only ([`MORE_OP`]): a `u8` kind, then for the bounded add its bounds ([`crate::op`]) |
 //! | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
+//! | 20 | the ttl | with more-flags bit 0 only ([`MORE_TTL`], since slice 4's A3): a `varint`, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
 //!
 //! The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value;
 //! 3 `absent`; 4 `present`; 5 `lock`, the lock's name as `text`, then its
@@ -33,7 +34,17 @@
 //! [`Refused::BadOp`]). A kind byte with another record kind, or a
 //! more-flags byte of 0 or with another bit, is refused
 //! ([`Refused::BadKind`]): the other bits wait for their fields (slice 4's
-//! A3).
+//! A3's later parts).
+//!
+//! **A ttl and a touch** (since slice 4's A3; spec/SURFACE.md 5.13 picks 7
+//! and 8). More-flags bit 0 ([`MORE_TTL`]) says field 20, the write's ttl
+//! in milliseconds, follows the guard, before an op: on an update, never
+//! with `at` (else [`Refused::BadTtl`]), from 1 to 2^53 − 1 (else
+//! [`Refused::BadTtl`]). The legal more-flags bytes are 0x01, 0x20, 0x21
+//! and 0x40. A field write may carry a ttl: the leader refuses it
+//! `field-ttl`. Op kind 6 is `touch` ([`Op::Touch`]): its change an update
+//! of a whole row, no `at`, its value `undefined`, in an ask of one write
+//! and in no hand-in (each else [`Refused::BadOp`]).
 //!
 //! **A room write** (spec/SURFACE.md 5.9, since slice 4's merges' and
 //! rooms' step): a more-flags byte of exactly bit 6 ([`MORE_ROOM`]), the
@@ -65,8 +76,8 @@
 use alloc::vec::Vec;
 
 use crate::change::{put_change, Change, Step, Type};
-use crate::num::put_u16;
 use crate::num::Reader;
+use crate::num::{put_u16, put_varint};
 pub use crate::op::MORE_OP;
 
 /// More-flags bit 6 (SHAPES 7.5 field 14; spec/SURFACE.md 5.9): the write
@@ -74,10 +85,21 @@ pub use crate::op::MORE_OP;
 /// room's one step. The ask's alone: a room write's records are plain row
 /// records, so a record's bit 6 stays free.
 pub const MORE_ROOM: u8 = 1 << 6;
+
+/// More-flags bit 0 (SHAPES 7.5 field 14, since slice 4's A3;
+/// spec/SURFACE.md 5.13 pick 8): the write's ttl, field 20, follows the
+/// guard. A record's bit 0 says its expiry time follows (SHAPES 5.2 field
+/// 12): the ask gives a duration, the record the end the leader stamps.
+pub const MORE_TTL: u8 = 1;
+
+/// The most a ttl may be: 2^53 − 1 milliseconds, so a JavaScript client's
+/// number is exact (SHAPES 7.5 field 20).
+pub const TTL_MOST: u64 = (1 << 53) - 1;
 use crate::op::{put_op, Op};
 use crate::record::{record_kind, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, KIND_MARK, MARK_STREAM};
 use crate::text::put_text;
 use crate::value::Keys;
+use crate::value::UNDEFINED;
 use crate::version::{put_position, Version};
 use crate::Refused;
 
@@ -182,6 +204,54 @@ pub fn put_ask_op_write(
     put_op(out, op);
 }
 
+/// Appends one write with any of the more flags an ask draws (SHAPES 7.5
+/// fields 14 to 16 and 20): the kind byte of `ty`, with `at`'s bit and
+/// bit 6 when `marked`, and with bit 7 when `ttl` is not 0 or `op` is
+/// given; then the more-flags byte, bit 0 for the ttl and bit 5 for the
+/// op; the change, the guard, the ttl, then the op. With neither, the
+/// bytes are [`put_ask_write`]'s (or [`put_ask_marked_write`]'s).
+///
+/// It writes what it is given, legal or not; the strict read is the check.
+#[allow(clippy::too_many_arguments)]
+pub fn put_ask_more_write(
+    out: &mut Vec<u8>,
+    marked: bool,
+    ty: Type,
+    rows: &[Step<'_>],
+    path: &[Step<'_>],
+    at: Option<Step<'_>>,
+    value: Option<&[u8]>,
+    guard: Guard<'_>,
+    ttl: u64,
+    op: Option<Op<'_>>,
+) {
+    let more = if ttl != 0 { MORE_TTL } else { 0 } | if op.is_some() { MORE_OP } else { 0 };
+    let kind = ty.code()
+        | (KIND_CHANGE << 2)
+        | if at.is_some() { HAS_AT } else { 0 }
+        | if marked { HAS_MARK } else { 0 }
+        | if more != 0 { HAS_MORE } else { 0 };
+    out.push(kind);
+    if more != 0 {
+        out.push(more);
+    }
+    put_change(out, rows, path, at, value);
+    put_guard(out, guard);
+    if ttl != 0 {
+        put_varint(out, ttl);
+    }
+    if let Some(op) = op {
+        put_op(out, op);
+    }
+}
+
+/// Appends one touch (`judged-writes.5`; spec/SURFACE.md 5.13 pick 7): an
+/// update of the whole row `rows` whose value is `undefined`, with op kind
+/// 6 and, when `ttl` is not 0, the ttl.
+pub fn put_ask_touch(out: &mut Vec<u8>, rows: &[Step<'_>], guard: Guard<'_>, ttl: u64) {
+    put_ask_more_write(out, false, Type::Update, rows, &[], None, Some(&[UNDEFINED]), guard, ttl, Some(Op::Touch));
+}
+
 /// Appends one room write (spec/SURFACE.md 5.9): the kind byte of `ty`
 /// with bit 7, the more-flags byte [`MORE_ROOM`], the change, then the
 /// guard. `room.set(rows)` is an update of `rows`, the room's one step,
@@ -277,6 +347,9 @@ pub struct Write<'a> {
     /// More-flags bit 6 ([`MORE_ROOM`]): a room write, its row key the
     /// room's one step (spec/SURFACE.md 5.9). Never with an op or a mark.
     pub room: bool,
+    /// Field 20, with more-flags bit 0 ([`MORE_TTL`], since slice 4's A3):
+    /// the row's ttl in milliseconds, 1 to [`TTL_MOST`]; 0 for none.
+    pub ttl: u64,
     /// The bytes of the writes after this one in a batch, an ask of count
     /// 2 or more (field 13; spec/SURFACE.md 5.8 pick 1), each read
     /// strictly with the ask; empty for any other write. [`Write::more`]
@@ -405,15 +478,19 @@ impl<'a> Reader<'a> {
         Ok(guard)
     }
 
-    /// One write of an ask: SHAPES 7.5 fields 14 and 15, and field 16 when
-    /// its more-flags byte says an op follows. `keys` is the room the
-    /// values keep a wide object's keys in ([`Keys`]).
+    /// One write of an ask: SHAPES 7.5 fields 14 and 15, field 20 when its
+    /// more-flags byte says a ttl follows, and field 16 when it says an op
+    /// follows. `keys` is the room the values keep a wide object's keys in
+    /// ([`Keys`]).
     ///
     /// # Errors
     /// [`Refused::BadKind`] for a kind byte whose record kind is not 0, and
-    /// for a more-flags byte other than bit 5 or bit 6 alone;
+    /// for a more-flags byte other than 0x01, 0x20, 0x21 or 0x40;
+    /// [`Refused::BadTtl`] for a ttl of 0 or past [`TTL_MOST`], or on a
+    /// change that is not an update with no `at`;
     /// [`Refused::BadOp`] for an op on a change that is not an update with
-    /// no `at`; [`Refused::BadMark`] for a marked room write and
+    /// no `at`, and a touch on a field path or with a value other than
+    /// `undefined`; [`Refused::BadMark`] for a marked room write and
     /// [`Refused::BadRoom`] for one not in its form (the module's page);
     /// [`Refused::MustUnderstand`] for change type 3; and as
     /// [`Reader::change`], [`Reader::guard`] and [`Reader::op`].
@@ -426,29 +503,70 @@ impl<'a> Reader<'a> {
         let more = r.write_head(kind, ty)?;
         let change = r.change(ty, kind & HAS_AT != 0, keys)?;
         let guard = r.guard(keys)?;
-        let room = more == MORE_ROOM;
-        // The room form's check reads a few numbers of the change, never
-        // its address, so the write is still made in place.
-        if room
-            && !room_form(
-                change.rows().left(),
-                change.path().left(),
-                change.ty(),
-                change.value().and_then(|v| v.first().copied()),
-                guard == Guard::None,
-            )
-        {
-            return Err(Refused::BadRoom);
-        }
-        let op = if more == MORE_OP { Some(r.op(keys)?) } else { None };
+        // A plain write has no more flags: one test, and the rest is off its
+        // read. The room form's check and the touch's read a few numbers of
+        // the change, never its address, so the write is still made in
+        // place.
+        let (room, ttl, op) = if more == 0 {
+            (false, 0, None)
+        } else if more == MORE_ROOM {
+            let first = change.value().and_then(|v| v.first().copied());
+            if !room_form(change.rows().left(), change.path().left(), change.ty(), first, guard == Guard::None) {
+                return Err(Refused::BadRoom);
+            }
+            (true, 0, None)
+        } else {
+            let (ttl, op) = r.ttl_and_op(more, keys, change.path().left(), change.value())?;
+            (false, ttl, op)
+        };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, next: &[] })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room, ttl, next: &[] })
+    }
+
+    /// A write's field 20 and field 16, as its more-flags byte `more`
+    /// says, past the room's: the ttl, 0 for none, and the op, a touch
+    /// only on a change of `path` steps none whose value `value` is
+    /// `undefined`. Off the plain write's read.
+    ///
+    /// # Errors
+    /// As [`Reader::ttl`] and [`Reader::op`], and [`Refused::BadOp`] for a
+    /// touch not in its form.
+    #[cold]
+    #[inline(never)]
+    fn ttl_and_op(
+        &mut self,
+        more: u8,
+        keys: &mut Keys,
+        path: u64,
+        value: Option<&[u8]>,
+    ) -> Result<(u64, Option<Op<'a>>), Refused> {
+        let ttl = if more & MORE_TTL != 0 { self.ttl()? } else { 0 };
+        let op = if more & MORE_OP != 0 { Some(self.op(keys)?) } else { None };
+        if matches!(op, Some(Op::Touch)) && !touch_form(path, value) {
+            return Err(Refused::BadOp);
+        }
+        Ok((ttl, op))
+    }
+
+    /// A write's field 20, its ttl (since slice 4's A3).
+    ///
+    /// # Errors
+    /// [`Refused::BadTtl`] for 0 or past [`TTL_MOST`], and as
+    /// [`Reader::varint`].
+    fn ttl(&mut self) -> Result<u64, Refused> {
+        let mut r = *self;
+        let ttl = r.varint()?;
+        if ttl == 0 || ttl > TTL_MOST {
+            return Err(Refused::BadTtl);
+        }
+        *self = r;
+        Ok(ttl)
     }
 
     /// The rest of a write's head after its kind byte `kind` of type `ty`:
     /// the more-flags byte when bit 7 is set. Gives that byte, or 0 when
     /// there is none: [`MORE_OP`], an op follows; [`MORE_ROOM`], a room
-    /// write.
+    /// write; [`MORE_TTL`], a ttl follows, with [`MORE_OP`] or alone.
     fn write_head(&mut self, kind: u8, ty: Type) -> Result<u8, Refused> {
         if record_kind(kind) != KIND_CHANGE {
             return Err(Refused::BadKind);
@@ -464,7 +582,7 @@ impl<'a> Reader<'a> {
                 Ok(MORE_OP)
             }
             MORE_ROOM => room_head(kind, ty),
-            _ => Err(Refused::BadKind),
+            more => ttl_head(kind, ty, more),
         }
     }
 
@@ -532,9 +650,10 @@ impl<'a> Reader<'a> {
         let more = r.write_head(kind, ty)?;
         let change = r.change_as(ty, kind & HAS_AT != 0, crate::value::Check::Structure)?;
         let guard = r.guard_by_structure()?;
-        let op = if more == MORE_OP { Some(r.op_by_structure()?) } else { None };
+        let ttl = if more & MORE_TTL != 0 { r.ttl()? } else { 0 };
+        let op = if more & MORE_OP != 0 { Some(r.op_by_structure()?) } else { None };
         *self = r;
-        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room: more == MORE_ROOM, next: &[] })
+        Ok(Write { change, guard, marked: kind & HAS_MARK != 0, op, room: more == MORE_ROOM, ttl, next: &[] })
     }
 }
 
@@ -552,6 +671,34 @@ fn room_head(kind: u8, ty: Type) -> Result<u8, Refused> {
         return Err(Refused::BadRoom);
     }
     Ok(MORE_ROOM)
+}
+
+/// A more-flags byte `more` past the op's and the room's alone, of a
+/// write's kind byte `kind` of type `ty` (since slice 4's A3;
+/// spec/SURFACE.md 5.13 pick 8): a ttl, alone or with an op, on an update
+/// with no `at` ([`Refused::BadTtl`] else); any other byte
+/// [`Refused::BadKind`]. Off the plain write's read, as [`room_head`] is.
+#[cold]
+#[inline(never)]
+fn ttl_head(kind: u8, ty: Type, more: u8) -> Result<u8, Refused> {
+    if more != MORE_TTL && more != MORE_TTL | MORE_OP {
+        return Err(Refused::BadKind);
+    }
+    if ty != Type::Update || kind & HAS_AT != 0 {
+        return Err(Refused::BadTtl);
+    }
+    Ok(more)
+}
+
+/// Whether a touch's change has its one form (spec/SURFACE.md 5.13 pick
+/// 8): a whole row, its value `undefined`. Its head said an update with no
+/// `at`, as any op's does. It takes the change's numbers and value, not
+/// the change, as [`room_form`] does, so the plain write's read still
+/// makes its write in place.
+#[cold]
+#[inline(never)]
+fn touch_form(path: u64, value: Option<&[u8]>) -> bool {
+    path == 0 && value == Some(&[UNDEFINED][..])
 }
 
 /// Whether a room write's change has a room write's form past its head
@@ -579,6 +726,10 @@ fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Key
     if first.room {
         return Err(Refused::BadRoom);
     }
+    // Nor a touch (spec/SURFACE.md 5.13 pick 8).
+    if first.op == Some(Op::Touch) {
+        return Err(Refused::BadOp);
+    }
     let from = *r;
     // Each write takes a byte at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
@@ -596,6 +747,9 @@ fn batch<'a>(r: &mut Reader<'a>, item: &mut Item<'a>, count: u64, keys: &mut Key
         }
         if w.room {
             return Err(Refused::BadRoom);
+        }
+        if w.op == Some(Op::Touch) {
+            return Err(Refused::BadOp);
         }
     }
     first.next = r.since(from);
@@ -697,24 +851,24 @@ pub const NO_PATH: &[u8] = &[0, 0];
 pub fn begin_ask(out: &mut Vec<u8>, h: &AskHead<'_>) -> u64 {
     let flags = if h.check.is_some() { HAS_CHECK } else { 0 };
     let at = crate::frame::begin_message(out, crate::frame::ASK, flags);
-    crate::num::put_varint(out, h.ask);
+    put_varint(out, h.ask);
     out.push(h.kind.code());
     out.extend_from_slice(&h.resource);
     if let Some(c) = h.check {
         put_text(out, c.name);
         out.push(c.version);
-        crate::num::put_varint(out, c.incarnation);
+        put_varint(out, c.incarnation);
     }
     crate::num::put_u64(out, h.stream);
-    crate::num::put_varint(out, h.number);
-    crate::num::put_varint(out, h.floor);
-    crate::num::put_varint(out, h.copy);
-    crate::num::put_varint(out, h.call_id);
-    crate::num::put_varint(out, h.time_left);
-    crate::num::put_varint(out, h.before);
+    put_varint(out, h.number);
+    put_varint(out, h.floor);
+    put_varint(out, h.copy);
+    put_varint(out, h.call_id);
+    put_varint(out, h.time_left);
+    put_varint(out, h.before);
     out.push(h.stage);
     out.extend_from_slice(h.path);
-    crate::num::put_varint(out, h.count);
+    put_varint(out, h.count);
     at
 }
 
@@ -727,15 +881,21 @@ pub fn put_item(out: &mut Vec<u8>, item: &Item<'_>) {
         Item::Write(w) => {
             let at = if w.change.at().is_some() { HAS_AT } else { 0 };
             let mark = if w.marked { HAS_MARK } else { 0 };
-            let more = if w.op.is_some() || w.room { HAS_MORE } else { 0 };
+            let flags = if w.op.is_some() { MORE_OP } else { 0 }
+                | if w.room { MORE_ROOM } else { 0 }
+                | if w.ttl != 0 { MORE_TTL } else { 0 };
+            let more = if flags != 0 { HAS_MORE } else { 0 };
             out.push(w.change.ty().code() | (KIND_CHANGE << 2) | at | mark | more);
-            if w.op.is_some() {
-                out.push(MORE_OP);
-            } else if w.room {
-                out.push(MORE_ROOM);
+            if flags != 0 {
+                out.push(flags);
             }
             out.extend_from_slice(w.change.bytes());
             put_guard(out, w.guard);
+            // The ttl, after the guard and before the op (since slice 4's
+            // A3).
+            if w.ttl != 0 {
+                put_varint(out, w.ttl);
+            }
             if let Some(op) = w.op {
                 put_op(out, op);
             }

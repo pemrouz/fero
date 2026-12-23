@@ -1458,17 +1458,26 @@ const S3_NAMES: [&str; 22] = [
 ];
 
 /// `set_at` of each set in turn on `row`, a refusal changing nothing: the
-/// row, and whether any set changed it.
-fn one_by_one(row: &[u8], sets: &[(Step<'_>, Vec<u8>)]) -> (Vec<u8>, bool) {
-    let (mut cur, mut changed) = (row.to_vec(), false);
+/// row, whether any set changed it, and what each set did, `None` for a
+/// refusal (since spec/SURFACE.md 5.14).
+fn one_by_one(row: &[u8], sets: &[(Step<'_>, Vec<u8>)]) -> (Vec<u8>, bool, Vec<Option<Edit>>) {
+    let (mut cur, mut changed, mut did) = (row.to_vec(), false, Vec::new());
     for (step, value) in sets {
         let mut out = Vec::new();
-        if let Ok(Edit::Changed) = set_at(&cur, &[*step][..], value, &mut out) {
+        let done = set_at(&cur, &[*step][..], value, &mut out).ok();
+        if done == Some(Edit::Changed) {
             cur = out;
             changed = true;
         }
+        did.push(done);
     }
-    (cur, changed)
+    (cur, changed, did)
+}
+
+/// What `set_each`'s room says each set of its last run did, by its place
+/// in the run.
+fn did(room: &EachRoom, len: usize) -> Vec<Option<Edit>> {
+    (0..u32::try_from(len).unwrap()).map(|i| room.did(i)).collect()
 }
 
 /// `set_each` of `sets` on `row`, with `room`, after a byte in the buffer.
@@ -1496,6 +1505,7 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
     assert_eq!(enc(&hollow(DEPTH_MAX)).len(), 2 * usize::try_from(DEPTH_MAX).unwrap(), "the shortest 60 deep");
     let (mut changed, mut same, mut kept_out, mut added, mut held, mut twice, mut thrice) = (0, 0, 0, 0, 0, 0, 0);
     let (mut deep, mut by_name, mut numbers, mut edge, mut fronts, mut long) = (0, 0, 0, 0, 0, 0);
+    let (mut set_same, mut set_back, mut set_refused) = (0, 0, 0);
     for case in 0..2_000 {
         // A row: an object of up to 24 fields, some named as the pool.
         let mut fields: Vec<(String, Value)> = Vec::new();
@@ -1550,8 +1560,22 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
         if sets.len() < 2 {
             continue;
         }
-        let (want, any) = one_by_one(&row, &sets);
+        let (want, any, outcomes) = one_by_one(&row, &sets);
         let (edit, out) = each(&row, &sets, &mut room);
+        // What each set did, as `set_at` of each in turn gives it (spec/
+        // SURFACE.md 5.14): the apply's notice of each record reads it.
+        assert_eq!(did(&room, sets.len()), outcomes, "case {case}: what each set did, {row_value:?} {names:?}");
+        set_same += outcomes.iter().filter(|d| **d == Some(Edit::Same)).count();
+        set_refused += outcomes.iter().filter(|d| d.is_none()).count();
+        // A set that leaves its field as an earlier set of the run left
+        // it, which the row held otherwise.
+        set_back += (1..sets.len())
+            .filter(|&k| {
+                outcomes[k] == Some(Edit::Same)
+                    && names[..k].contains(&names[k])
+                    && held_as(&names[k]).is_none_or(|v| enc(&v) != sets[k].1)
+            })
+            .count();
         match edit {
             Some(Edit::Changed) => {
                 assert!(any, "case {case}: a change where each in turn changes nothing");
@@ -1599,10 +1623,14 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
             && numbers > 1_000
             && edge > 300
             && fronts > 2_000
-            && long > 30,
+            && long > 30
+            && set_same > 1_000
+            && set_back > 100
+            && set_refused > 1_000,
         "{changed} changed, {same} same, {kept_out} undefined on a field not held, {added} added, {held} held, \
          {twice} named twice, {thrice} three times or more, {deep} deep, {by_name} inherited, {numbers} number \
-         steps, {edge} of 120 bytes 60 deep, {fronts} names sharing their first 8 bytes with another, {long} long runs"
+         steps, {edge} of 120 bytes 60 deep, {fronts} names sharing their first 8 bytes with another, {long} long \
+         runs, {set_same} sets as it was, {set_back} of them as an earlier set left it, {set_refused} refused"
     );
 }
 
@@ -1632,13 +1660,22 @@ fn s3_set_each_by_hand() {
     let deep = nested(DEPTH_MAX);
     let (edit, out) = each(&row, &sets(&[("a", n(1)), ("toString", n(1)), ("c", deep), ("d", U)]), &mut room);
     assert_eq!((edit, out), (Some(Edit::Same), vec![BEFORE]));
-    // A field set and set back is the old row, though it changed.
-    let (edit, out) = each(&row, &sets(&[("a", n(8)), ("a", n(1))]), &mut room);
+    // What each set did (spec/SURFACE.md 5.14): left as it was, refused
+    // twice, left as it was; and none past the run.
+    let same = Some(Edit::Same);
+    assert_eq!(did(&room, 5), [same, None, None, same, None]);
+    // A field set and set back is the old row, though it changed: each set
+    // changed it. Set again to what the run's set before it left, it is as
+    // it was.
+    let (edit, out) = each(&row, &sets(&[("a", n(8)), ("a", n(1)), ("a", n(1))]), &mut room);
     assert_eq!(edit, Some(Edit::Changed));
     assert_eq!(&out[1..], &row[..]);
-    // A row that is not an object is the caller's to write one by one.
+    assert_eq!(did(&room, 3), [Some(Edit::Changed), Some(Edit::Changed), same]);
+    // A row that is not an object is the caller's to write one by one, and
+    // the room says nothing of its sets.
     for not in [n(1), t("ab"), arr(&[n(1)]), Value::Null] {
         assert_eq!(each(&enc(&not), &sets(&[("a", n(1)), ("b", n(2))]), &mut room), (None, vec![BEFORE]));
+        assert_eq!(did(&room, 2), [None, None]);
     }
     // A row that does not read is too, the buffer as it was.
     let mut bad = row.clone();

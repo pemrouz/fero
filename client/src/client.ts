@@ -17,7 +17,7 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
-import { type AskHead, type AskNumbers } from './codec/ask.ts'
+import { type AskHead, type AskNumbers, type Op } from './codec/ask.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { Refused } from './codec/num.ts'
@@ -30,7 +30,7 @@ import { Routes, notNow } from './route.ts'
 import { type Attempt, Stream, gapAgain, isLatest, leftOut, neverLogged, sessionId } from './session.ts'
 import { Ack, Handle, type Tally, bodyOf, carriesOp, depthOf, encodeMark, encodeWrite, ended, guardOf, hookOf, type Issued, keyAtIssue, optsOf, stepBytes } from './write.ts'
 import { acksOf, batchAtIssue, encodeItems } from './batch.ts'
-import { mergeAtIssue, opAtIssue } from './op.ts'
+import { mergeAtIssue, opAtIssue, ttlOnMerge } from './op.ts'
 import { roomAtIssue } from './room.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
@@ -462,6 +462,8 @@ export class Client {
     // A field write's ttl or while is field-ttl (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
+    const ttl = o.ttl
+    if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
     const guard = guardOf(name, o.cond)
     if (guard instanceof FeroError) return guard
     const hook = hookOf(o.from)
@@ -477,24 +479,74 @@ export class Client {
     // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
     const merged = mergeAtIssue(name, made, key.path.length > 0, false)
     if (merged !== null) return merged
+    // A merge makes field records, so its ttl is a field's (spec/SURFACE.md 5.13 picks 9 and 12).
+    const tied = ttlOnMerge(name, made, ttl, key.text)
+    if (tied !== null) return tied
     const stream = given?.stream ?? this.session
     const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
     const op = made?.op
     // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
     const marked = hook !== null || stream.mark
-    const body = encodeWrite(name, key, change, guard, marked, this.tally, op)
+    const body = encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
     if (body instanceof FeroError) return body
-    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, ...(op === undefined ? {} : { op }), body })
+    if (hook !== null) return hook({ resource: name, rows: key.rows, path: key.path, text: key.text, change, guard, ...(op === undefined ? {} : { op }), ...(ttl === undefined ? {} : { ttl }), body })
     // An app's write counts in the queue; a marked one, the lease's and the line's do not.
     const counted = !marked && this.#counts(res)
     const full = counted ? this.#full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     const again = (): typeof body => {
-      const b = encodeWrite(name, key, change, guard, marked, this.tally, op)
+      const b = encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
       return b instanceof FeroError ? body : b
     }
     return this.#issue(res, holder, 'write', stream, slot, given?.number, marked, body, again, [], [], key.text, told, undefined, counted)
+  }
+
+  /**
+   * A touch at issue (`judged-writes.5`; spec/SURFACE.md 5.13 picks 7 and 12): `touch({ ttl, if })`
+   * on a row's lens, or `f.touch([k], opts)`. It sets the row's end anew from its `ttl` and keeps
+   * its value: an update of the whole row whose value is `undefined`, with op kind 6 and the ttl,
+   * which the leader logs as a set of the row's value at the log end. Checked as a write is, then
+   * its number and its attempt, answered as a set is. A FeroError when a check refuses it: a field
+   * (`bad-path`: a touch is a row's verb), no `ttl` (`bad-arg`: no record holds the ttl a row was
+   * given, only its end; 7.3 item 26), `lease` (A9's), and any option a write does not take.
+   */
+  touch(at: Resource | Holder, steps: readonly unknown[], opts: unknown): unknown {
+    const { res, holder } = whose(at)
+    const name = res.name
+    if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a touch on a destroyed handle' })
+    const plain = this.#methodsOnly(res, false)
+    if (plain !== null) return plain
+    if (steps.length > depthOf(name)) {
+      return refused('bad-path', name, { key: steps.map(String), detail: 'touch() on a field', hint: 'Touch the row: a ttl is a row\'s, so a field has no touch.' })
+    }
+    if (opts !== undefined && opts !== null && typeof opts === 'object' && Object.hasOwn(opts, 'lease')) {
+      return refused('bad-arg', name, { detail: 'a touch with a lease', hint: 'Leave lease out: a lease is not built yet.' })
+    }
+    const o = optsOf(name, opts)
+    if (o instanceof FeroError) return o
+    if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from on a touch', hint: 'Leave from out: a touch carries no mark.' })
+    const ttl = o.ttl
+    if (ttl === undefined) {
+      return refused('bad-arg', name, { detail: 'touch() with no ttl', hint: 'Give the row\'s new ttl: touch({ ttl: \'30s\' }).' })
+    }
+    const guard = guardOf(name, o.cond)
+    if (guard instanceof FeroError) return guard
+    const key = keyAtIssue(name, steps, { type: 'update', value: undefined })
+    if (key instanceof FeroError) return key
+    const change: Change = { type: 'update', rows: key.rows, path: [], at: null, value: undefined }
+    const op: Op = { kind: 'touch' }
+    const body = encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
+    if (body instanceof FeroError) return body
+    const counted = this.#counts(res)
+    const full = counted ? this.#full(name, key.text, body.bytes.length) : null
+    if (full !== null) return full
+    const slot = slotOfStep(key.rows[0] as Step)
+    const again = (): typeof body => {
+      const b = encodeWrite(name, key, change, guard, false, this.tally, op, ttl)
+      return b instanceof FeroError ? body : b
+    }
+    return this.#issue(res, holder, 'write', this.session, slot, undefined, false, body, again, [], [], key.text, undefined, undefined, counted)
   }
 
   /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
@@ -595,7 +647,7 @@ export class Client {
     const key = { rows: w.rows, path: w.path, text: w.text }
     const marked = true
     const again = (): Attempt['body'] => {
-      const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally, w.op)
+      const b = encodeWrite(name, key, w.change, w.guard, marked, this.tally, w.op, w.ttl)
       return b instanceof FeroError ? body : b
     }
     const slot = slotOfStep(w.rows[0] as Step)
@@ -626,12 +678,12 @@ export class Client {
     const keys = b.items.map((i) => i.key.text)
     if (b.body === null) {
       // One item: the one write it is, its Ack the batch's one.
-      const body = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
+      const body = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
       if (body instanceof FeroError) return body
       const full = this.#counts(res) ? this.#full(name, undefined, body.bytes.length) : null
       if (full !== null) return full
       const again = (): typeof body => {
-        const e = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op)
+        const e = encodeWrite(name, first.key, first.change, first.guard, false, this.tally, first.op, first.ttl)
         return e instanceof FeroError ? body : e
       }
       return this.#issue(res, holder, 'write', stream, slot, undefined, false, body, again, [], [], first.key.text, undefined, keys, this.#counts(res)) as Handle<Ack[]>

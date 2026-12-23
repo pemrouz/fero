@@ -45,6 +45,12 @@
 //! ([`Refused::BadMark`]), and so is a bare mark ([`Refused::BadKind`]),
 //! as [`Reader::ask_write`] refuses one.
 //!
+//! **No touch.** Since slice 4's A3 a change may carry a ttl as an ask's
+//! write does, but never a touch (op kind 6): a hand-in's cap is reckoned
+//! from its bytes before any row is read, and a touch's record holds its
+//! row's value (spec/SURFACE.md 5.13 pick 7). The read refuses one
+//! ([`Refused::BadOp`]).
+//!
 //! **Group "none"** is all 18 bytes of field 1 zero ([`Head::no_group`]).
 //! A root call has no group and hands down only its end, so a hand-in of
 //! group "none" has one legal form: outcome 1 or 2, and a count of 0. The
@@ -353,6 +359,7 @@ impl<'a> Reader<'a> {
     /// above the number before it, and for group "none" with outcome 0 or
     /// with a change;
     /// [`Refused::BadMark`] for a marked write, once the write has read;
+    /// [`Refused::BadOp`] for a touch;
     /// [`Refused::PastEnd`] for bytes that end inside a field or before the
     /// count of changes does; and as [`Reader::varint`], [`Reader::value`]
     /// and [`Reader::ask_write`] for its parts, a bare mark among them
@@ -419,6 +426,12 @@ impl<'a> Reader<'a> {
             // only once the judge reads the room (spec/SURFACE.md 5.9).
             if w.room {
                 return Err(Refused::BadRoom);
+            }
+            // Nor a touch: a hand-in's cap is reckoned before any row is
+            // read, and a touch's record holds its row's value
+            // (spec/SURFACE.md 5.13 pick 7).
+            if w.op == Some(crate::op::Op::Touch) {
+                return Err(Refused::BadOp);
             }
             merges |= w.op == Some(crate::op::Op::Merge);
         }

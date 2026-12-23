@@ -6,10 +6,12 @@
 // on a refusal: a list that is not an array, an item that is not a plain object, that has another
 // key, both `value` and `remove` or neither, `bad-arg`; each key as a write's is (`write-surface.3`);
 // items in two partitions, `cross-partition` (`write-surface.6`); `from` in the options, `bad-arg`,
-// since a batch takes no mark (`srchi-marks.15`); `once`, `timeout` and a row item's `ttl`,
+// since a batch takes no mark (`srchi-marks.15`); `once`, `timeout` and a row item's `while`,
 // `bad-arg`, not built yet, as a write's options are; a field item's `ttl` or `while`,
-// `field-ttl` (`field-records.2`); an op as an item's whole value, as on a `set`. A list of no
-// item answers `[]` and sends nothing; a list of one goes as that one write.
+// `field-ttl` (`field-records.2`); an op as an item's whole value, as on a `set`. A row item's
+// `ttl` (since A3's ttl step; spec/SURFACE.md 5.13 pick 12) is read as a set's, and a remove
+// item's is `bad-arg`. A list of no item answers `[]` and sends nothing; a list of one goes as
+// that one write.
 //
 // Two items or more are encoded once together (`encodeAskItems`) and go as one ask of that count,
 // with one number in the stream (pick 1). The done answer carries, in field 10, a list with one
@@ -23,12 +25,12 @@ import { type AskBody, type AskWrite, type Guard, type Op, encodeAskItems } from
 import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
-import { type Key, changeBytes, guardOf, keyAtIssue, pastCap, pastRoom } from './write.ts'
+import { type Key, TTL_MORE, changeBytes, durationOf, guardOf, keyAtIssue, pastCap, pastRoom } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
 import { isLens } from './lens.ts'
 
-/** One item of a batch, checked: its key, its change, its guard and its op. */
-export interface BatchItem { key: Key, change: Change, guard: Guard, op?: Op }
+/** One item of a batch, checked: its key, its change, its guard, its op and its row's ttl in milliseconds. */
+export interface BatchItem { key: Key, change: Change, guard: Guard, op?: Op, ttl?: number }
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
 export interface Batched { items: BatchItem[], body: AskBody | null }
@@ -94,17 +96,36 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
     if (field && rule('field-records.2', () => true, false)) {
       return refused('field-ttl', resource, { key: key.text, detail: `${k} on a field item`, hint: `A ${k} is a row's: a field takes none.` })
     }
+    if (k === 'ttl') continue
     return refused('bad-arg', resource, { key: key.text, detail: `a batch item's ${k}`, hint: `Leave ${k} out: it is not built yet.` })
+  }
+  // A row item's ttl (since A3's ttl step; spec/SURFACE.md 5.13 pick 12), as a set's.
+  let ttl: number | undefined
+  if (Object.hasOwn(o, 'ttl')) {
+    if (type === 'remove') return refused('bad-arg', resource, { key: key.text, detail: 'a ttl on a remove item', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its value.' })
+    const d = durationOf(resource, o['ttl'])
+    if (d instanceof FeroError) return d
+    ttl = d
   }
   const guard = guardOf(resource, o['if'])
   if (guard instanceof FeroError) return guard
   const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-  return made === null ? { key, change, guard } : { key, change, guard, op: made.op }
+  const item: BatchItem = { key, change, guard }
+  if (made !== null) item.op = made.op
+  if (ttl !== undefined) item.ttl = ttl
+  return item
+}
+
+/** One item as the codec writes it: its change, its guard, and its op and ttl when it has them. */
+const askOf = (i: BatchItem): AskWrite => {
+  const w: AskWrite = { change: i.change, guard: i.guard }
+  if (i.op !== undefined) w.op = i.op
+  if (i.ttl !== undefined) w.ttl = i.ttl
+  return w
 }
 
 /** A batch's items encoded once together, as wire's `batch` reads them (pick 1); the codec's refusal thrown. */
-export const encodeItems = (items: readonly BatchItem[]): AskBody =>
-  encodeAskItems(items.map((i): AskWrite => (i.op === undefined ? { change: i.change, guard: i.guard } : { change: i.change, guard: i.guard, op: i.op })))
+export const encodeItems = (items: readonly BatchItem[]): AskBody => encodeAskItems(items.map(askOf))
 
 /** Whether two keys' first steps, their partitions, are one (API 3.6). */
 const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]
@@ -140,7 +161,8 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
     // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
     const ops = items.filter((i) => i.op !== undefined).length
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0)), false)) {
+    const ttls = items.filter((i) => i.ttl !== undefined).length * TTL_MORE
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), ttls), false)) {
       return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
     }
     // The count takes a byte in the head already; one of 128 items or more takes more.

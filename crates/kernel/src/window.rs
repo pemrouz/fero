@@ -156,7 +156,10 @@ impl Window {
 
     /// Saves `p` as the last take left it, before the open window's first
     /// edit of it, and marks it. A place the open window already edited, or
-    /// made, is marked already and saves nothing.
+    /// made, is marked already and saves nothing. Always inline: built in
+    /// several codegen units the compiler took it out of line, at a cost to
+    /// every apply (spec/SURFACE.md 5.13, "Fixed at ttl's review"; 5.14).
+    #[inline(always)]
     pub(crate) fn save(&mut self, p: &mut Place, big: &Big) {
         if p.mark() == self.number {
             return;
@@ -213,7 +216,9 @@ impl Window {
     /// `flags` SHAPES 10.6's and `made` whether the record made the place.
     /// While something listens it carries the row's bytes, unless bit 3 or
     /// bit 5 is set, and on the row's first notice in the window bit 2 and
-    /// the row as the last take left it. Gives whether it made one.
+    /// the row as the last take left it. Gives whether it made one. Always
+    /// inline, as [`Window::save`] is.
+    #[inline(always)]
     pub(crate) fn notice(&mut self, p: &Place, big: &Big, row: u32, flags: u8, made: bool) -> bool {
         let version = p.applied();
         if !self.listening {
@@ -312,6 +317,13 @@ impl Window {
             };
             fx.again.push(Again { row: n.row, before });
         }
+    }
+
+    /// Whether something listens in the open window: then each notice
+    /// carries its row after its record, so the apply folds no run in one
+    /// pass (spec/SURFACE.md 5.14).
+    pub(crate) fn listening(&self) -> bool {
+        self.listening
     }
 
     /// E13: a listener comes or goes, from the next take. A switch off is

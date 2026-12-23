@@ -30,7 +30,7 @@
 use alloc::vec::Vec;
 
 use rule::rule;
-use wire::edit::{leaf_span, remove_at, set_at, Edit, FieldPath, Leaf, Span};
+use wire::edit::{leaf_span, remove_at, set_at, set_each, EachRoom, Edit, FieldPath, Leaf, Span};
 use wire::num::{ix64, len32, len64};
 use wire::value::by_value;
 use wire::{Refused, Version};
@@ -38,19 +38,21 @@ use wire::{Refused, Version};
 use crate::big::Big;
 use crate::place::Place;
 
-/// The buffers a fold reuses: a value unpacked from a place's words, and
-/// an edit's new row.
+/// The buffers a fold reuses: a value unpacked from a place's words, an
+/// edit's new row, and the room a run's one pass works in, which keeps
+/// what each set of the run did.
 #[derive(Debug, Default)]
 pub(crate) struct Buffers {
     value: Vec<u8>,
     edit: Vec<u8>,
+    each: EachRoom,
 }
 
 impl Buffers {
     /// Their room in bytes, when the tally is built (CP1).
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
-        crate::tally::cap(&self.value) + crate::tally::cap(&self.edit)
+        crate::tally::cap(&self.value) + crate::tally::cap(&self.edit) + self.each.room()
     }
 }
 
@@ -134,6 +136,43 @@ pub(crate) fn fold<'s>(
     Folded::Moved { same: way == Way::Same }
 }
 
+/// Folds a run of field sets, each one text step deep and each its own
+/// record, into `place`, the place of their row, which is there, in one
+/// pass (spec/SURFACE.md 5.14): `sets` gives each set's name and value, in
+/// the records' order. `wire::edit::set_each` reads the row once and
+/// writes the row that `set_at` of each set in turn gives, which is set
+/// into the place once; it moves no version. Gives how many sets it took:
+/// `Ok` when it wrote them, after which [`run_set`] gives each record's own
+/// fold, in turn; `Err` when the row is not an object read strictly, and
+/// the place is as it was: the caller folds each record by [`fold`].
+pub(crate) fn fold_run<'v>(
+    place: &mut Place,
+    big: &mut Big,
+    buf: &mut Buffers,
+    sets: impl IntoIterator<Item = (&'v [u8], &'v [u8])>,
+) -> Result<u32, u32> {
+    let Buffers { value: unpacked, edit, each } = buf;
+    edit.clear();
+    let (taken, done) = set_each(place.value(big, unpacked), sets, each, edit);
+    match done {
+        Some(Edit::Changed) => place.set_value(big, edit),
+        Some(Edit::Same) => {}
+        None => return Err(taken),
+    }
+    Ok(taken)
+}
+
+/// The fold of set `i` of the run [`fold_run`] folded last, the record of
+/// version `v`, into `place`, whose row the run has written already: what
+/// [`fold`] of that record alone, after the records of the run before it,
+/// gives. A set `set_at` refuses changes nothing; any other moves the
+/// version, and leaves the row as it was when its field was as it sets it.
+pub(crate) fn run_set(place: &mut Place, buf: &Buffers, i: u32, v: Version) -> Folded {
+    let Some(did) = buf.each.did(i) else { return Folded::Nothing };
+    place.set_applied(v, true);
+    Folded::Moved { same: did == Edit::Same }
+}
+
 /// Writes a field edit into the row's bytes, by `wire`'s edits, and says
 /// how.
 fn edit<'s>(
@@ -143,7 +182,7 @@ fn edit<'s>(
     path: impl FieldPath<'s>,
     value: Option<&[u8]>,
 ) -> Result<Way, Refused> {
-    let Buffers { value: unpacked, edit } = buf;
+    let Buffers { value: unpacked, edit, .. } = buf;
     edit.clear();
     let row = place.value(big, unpacked);
     let Some(new) = value else {

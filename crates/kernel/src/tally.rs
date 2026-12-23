@@ -33,6 +33,9 @@ pub struct Tally {
     pub from_parts: u64,
     /// Applies from the log's bytes on a leader: earlier terms' entries.
     pub earlier_from_bytes: u64,
+    /// Runs of field sets the apply folded in one pass (spec/SURFACE.md
+    /// 5.14), from tail rows and from bytes.
+    pub apply_runs: u64,
     /// Calls taken. Stage D.
     pub calls_taken: u64,
     /// Hand-ins dropped as late. Stage D.

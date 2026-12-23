@@ -27,7 +27,7 @@ use wire::Version;
 use crate::batch::OpenMark;
 use crate::effect::Verdict;
 use crate::streams::Kept;
-use crate::tail::{Made, Mark};
+use crate::tail::{Made, Mark, Spot};
 
 /// Why an item of a batch was not taken, kept until the batch is put back.
 #[derive(Clone, Copy, Debug)]
@@ -37,6 +37,10 @@ pub(crate) enum Fail {
     Refused { code: u8 },
     /// Left out: the whole ask is left out.
     LeftOut,
+    /// Refused `retry` at once: an item with a ttl, or an `expired` guard
+    /// on a row with an end, before the term's first seal (spec/SURFACE.md
+    /// 5.13 pick 1).
+    Retry,
 }
 
 /// One log-end fact an item of a batch changed, as it was before.
@@ -49,6 +53,9 @@ pub(crate) enum Fact {
     Overlay { id: u32, end: Version, here: bool, bytes: bool },
     /// A key the item put in the overlay and the key index, by its hash.
     Put { id: u32, hash: u32 },
+    /// A row's end at the log end, 0 for none (`writer-time.4`; since
+    /// slice 4's A3): a place's or a key in the overlay's.
+    Ending { spot: Spot, end: u64 },
 }
 
 /// What one taken item gives its answer, its version and its op's result,

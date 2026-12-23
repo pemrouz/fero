@@ -210,8 +210,6 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (0x04, Refused::BadKind),
         (0x08, Refused::BadKind),
         (0x1c, Refused::BadKind),
-        (0x80, Refused::BadKind),
-        (0x81, Refused::BadKind),
         (0x03, Refused::MustUnderstand),
         (0x23, Refused::MustUnderstand),
         // Type 3 wins over another record kind or more flags in the same
@@ -223,6 +221,20 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     ] {
         let mut bad = ok.clone();
         bad[0] = kind;
+        cases.push((bad, why));
+    }
+    // More flags no field is drawn for, and since slice 4's A3 a ttl on an
+    // insert or a remove (`tests/ttl.rs` holds the rest). The byte after
+    // the kind byte is the more-flags byte.
+    for (kind, more, why) in [
+        (0x80, 0x02, Refused::BadKind),
+        (0x80, 0x04, Refused::BadKind),
+        (0x80, 0x41, Refused::BadKind),
+        (0x81, 0x01, Refused::BadTtl),
+        (0x82, 0x01, Refused::BadTtl),
+    ] {
+        let mut bad = vec![kind, more];
+        bad.extend_from_slice(&ok[1..]);
         cases.push((bad, why));
     }
     // Guard operands that do not read.

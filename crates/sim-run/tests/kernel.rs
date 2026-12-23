@@ -624,8 +624,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // switched copy of the kernel's `tests/values.rs` instead,
     // `writer-judging.6` in one of `tests/batches.rs` and `tests/hand.rs`,
     // and `field-records.1` and the two `room-write` ids in one of
-    // `tests/expand.rs`.
-    let undrawn: [&str; 8] = [
+    // `tests/expand.rs`; A3's ttl step's four (`writer-time.4`, `.5`,
+    // `judged-writes.5` and `field-records.2`), as no world draws a ttl
+    // or a touch, in one of `tests/ttl.rs`.
+    let undrawn: [&str; 12] = [
         "field-guards.1",
         "judged-writes.2",
         "judged-writes.3",
@@ -634,6 +636,10 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "field-records.1",
         "room-write.1",
         "room-write.2",
+        "writer-time.4",
+        "writer-time.5",
+        "judged-writes.5",
+        "field-records.2",
     ];
     // The seal at 1 MiB, the batch's half of `links.4` (spec/SHELL.md 2.6,
     // "Before H4c's switch"): no world of the simulator fills a batch near

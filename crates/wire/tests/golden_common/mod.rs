@@ -139,6 +139,7 @@ pub mod json {
             Outcome::Refusal(code) => format!("[\"refusal\",{}]", num(code)),
             Outcome::Nothing => "[\"nothing\"]".into(),
             Outcome::CallTaken => "[\"call-taken\"]".into(),
+            Outcome::RoomNothing => "[\"room-nothing\"]".into(),
         }
     }
 }
