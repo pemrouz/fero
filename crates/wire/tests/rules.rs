@@ -282,8 +282,8 @@ fn sources(dir: &Path, from: &str, out: &mut Vec<(String, PathBuf)>) {
 
 /// Settings of the target a `cfg` can read. The native build is 64-bit and
 /// the WASM build 32-bit; code chosen by one of these could make the two
-/// builds give different bytes, and P2's byte check does not run this crate
-/// (the kernel's design, risk 10).
+/// builds give different bytes, and the compare of the two sees that only on
+/// the seeds it runs (the kernel's design, risk 10).
 const TARGET: [&str; 10] = [
     "target_pointer_width",
     "target_arch",

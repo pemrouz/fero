@@ -57,8 +57,9 @@
 //!   macro's input. No `cfg_select!`, whose arms read the target with no
 //!   `cfg`, and no `cfg!` brought in under another name. The target's
 //!   settings are also banned as words in any code. The native build is
-//!   64-bit and the WASM build 32-bit, and the two must not split; P2's byte
-//!   check does not run the kernel (the kernel's design, risk 10).
+//!   64-bit and the WASM build 32-bit, and the two must not split. The
+//!   compare of the two builds (gate 4) sees a split only on the seeds it
+//!   runs (the kernel's design, risk 10).
 //!
 //! - a change is copied from its ask once (CP2, DESIGN 5.5), by `wire`'s
 //!   record writer in `batch.rs`. The take's files (`TAKE_FILES`: the
@@ -574,8 +575,8 @@ fn globs(joined: &Joined) -> Vec<usize> {
 
 /// Settings of the target a `cfg` can read. The native build is 64-bit and
 /// the WASM build 32-bit; code chosen by one of these could make the two
-/// builds give different bytes, and P2's byte check does not run this crate
-/// (the kernel's design, risk 10).
+/// builds give different bytes, and the compare of the two sees that only on
+/// the seeds it runs (the kernel's design, risk 10).
 const TARGET: [&str; 10] = [
     "target_pointer_width",
     "target_arch",

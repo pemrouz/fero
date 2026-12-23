@@ -2,7 +2,7 @@
 //! applied to `kernel::home::Home` or `Own`, and what the tables must
 //! hold. A row returns `Err` naming what it found when a table holds
 //! something else, so a planted mistake can be told by the rows it turns
-//! red (`tests/home_plants.rs`).
+//! red (`tests/home.rs`).
 //!
 //! Every record goes in as the bytes a log holds, written by `wire`'s own
 //! writers of a system record. Beside the rows, a plain model of HEAL 2.2's

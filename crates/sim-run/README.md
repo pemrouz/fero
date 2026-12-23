@@ -31,7 +31,7 @@ The native runner of the simulator: seeds in, a line a seed out. It is a command
 
 Flags of the `lead*` modes:
 - `--option` names a stream option of [models/call-stream](../../models/call-stream/README.md) and has no default. `kag-c0` is the one the kernel builds. `ka-c0` is the control: the kernel with `stream-numbers.16` off, which breaks an order on purpose.
-- `--writes-only` makes every call a plain write; `--heal N` allows N calm ticks at a seed's end in place of 200; `lead --plant <P>` plants one of the model page's mistakes.
+- `--writes-only` makes every call a plain write; `--heal N` allows N calm ticks at a seed's end in place of 200; `lead --plant <P>` plants s01, s02, s13 or s17 of the model page; `lead-plants` runs those that are rule ids.
 
 Flags of `full`:
 - `--threads one|group|shared2|shared3|shared4`: how a server's groups sit on its kernel threads, `group` unless given.

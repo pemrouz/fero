@@ -11,9 +11,8 @@
 //!
 //! An ask has one deadline, its timeout counted from when it was made
 //! (`error-shape.3`: "no definite answer within its timeout"); a copy sent
-//! again never moves it (decision E15). A call past it is told `unknown`,
-//! and an ask not yet sent fails `timeout`. A write once sent has no
-//! deadline of its own: it is sent again in the background until it has a
+//! again never moves it (decision E15). A call past it is told `unknown`.
+//! A write has no deadline: it is sent again in the background until it has a
 //! definite answer (API 7, "Answers").
 //!
 //! A **writer** is a session's own code, or one handler run whose asks go
@@ -23,8 +22,7 @@
 //! its whole life. A **server session** is one server life's session: server
 //! code writes through it. An ask of it (or of a run stream on that server)
 //! to a group its own server leads goes to that kernel directly and has no
-//! deadline: no call timeout, no resend timer and no client-wait deadline
-//! (decision E5). Any other ask goes over the network, with a client's
+//! deadline: no call timeout and no resend timer (decision E5). Any other ask goes over the network, with a client's
 //! deadlines; for a server session the deadline counts from its first copy
 //! sent over the network, since before that it had none.
 

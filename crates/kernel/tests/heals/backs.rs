@@ -3,7 +3,7 @@
 //! worlds of [`super`], the preferred member's ask (`Pull`) and the
 //! front's count (`Cap`) alone, and the drawn runs of [`super::pulls`] and
 //! [`super::props`]. The ids that turn a row red when switched off are
-//! named in `tests/heal_plants.rs`.
+//! named in `tests/heal.rs`.
 
 use kernel::heal::{Cap, Key, Pull, PullFacts, PullOut, PullState};
 use kernel::members::{DRAINING, FULL, RETIRING};

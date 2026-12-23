@@ -1,6 +1,6 @@
 //! The rows of a group's local snapshot, each named for what it holds. The
 //! ids that turn a row red when switched off are named in
-//! `tests/snap_plants.rs`.
+//! `tests/snap.rs`.
 
 use kernel::index::Key;
 use kernel::snap::{installed, keeps, Cut, Keep, Load, Log as Span, Piece, Size, Trim, PIECE};

@@ -3,7 +3,7 @@
 //! build, and what the gate, the raises, the take-up and the checks at a
 //! join and an open must give. A row returns `Err` naming what it found
 //! when something else comes out, so a planted mistake can be told by
-//! the rows it turns red (`tests/version_plants.rs`).
+//! the rows it turns red (`tests/version.rs`).
 //!
 //! Apart from the rows, [`world`] runs copies drawn at random, each with
 //! a build that says what it can run, through raises asked at any time,

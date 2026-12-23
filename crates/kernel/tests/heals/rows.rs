@@ -1,6 +1,6 @@
 //! The rows of growth and healing, each named for what it holds. The ids
 //! that turn a row red when switched off are named in
-//! `tests/heal_plants.rs`.
+//! `tests/heal.rs`.
 
 use kernel::members::{FULL, RETIRING};
 
