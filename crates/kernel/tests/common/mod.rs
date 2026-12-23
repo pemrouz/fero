@@ -9,24 +9,16 @@
 //! rule on, and `tests/rules.rs` fails a test file that calls `Group::new`
 //! itself. A test that reaches a marker with no group calls `arm` first.
 //! Tests run on threads that share the one switch, so no test switches a rule
-//! off itself: `rule::plants` does, each rule in a process of its own.
+//! off itself: `rule::plants` and `rule::copy` do, in a process of its own.
 
 use kernel::{Group, GroupOpts};
+pub use rule::copy::arm;
 
+pub mod draw;
 #[allow(dead_code)]
 pub mod fold;
 #[allow(dead_code)]
 pub mod inside;
-
-/// Switches every rule on, when the switch is built in: once for the
-/// process, so a rule that `rule::plants` switches off later stays off.
-pub fn arm() {
-    #[cfg(feature = "switch")]
-    {
-        static ARMED: std::sync::Once = std::sync::Once::new();
-        ARMED.call_once(rule::switch_all_on);
-    }
-}
 
 /// A new group, once every rule is on.
 pub fn group(o: &GroupOpts) -> Group {

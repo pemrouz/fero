@@ -1,61 +1,48 @@
 //! CP1 (DESIGN 5.5): no heap call a record in steady state, and none a
 //! batch when the caller's buffers come back.
 //!
-//! The workspace forbids `unsafe`, in its tests too, so no counting
-//! allocator can watch the calls; that one block waits on the owner
-//! (DESIGN 7.3 item 12). Two checks stand in for it, as `wire`'s
-//! `tests/alloc.rs` does for its writers and reads:
+//! Two checks stand in for watching the heap calls (`scan::heap` says why):
 //! - in every file a record runs through, from the judge to the apply, no
-//!   word that makes a heap block of its own appears, but in the items
+//!   word that makes or gives back a heap block appears, but in the items
 //!   [`LEFT_OUT`] names, each with its reason: a new group's tables, and
 //!   what only a new key or a new stream runs (a table grown, a chunk of
 //!   places taken). So a record can make a heap call only by growing one
-//!   of the group's own buffers past its room. Nor does a word appear by
-//!   which a buffer gives its block back ([`GIVES_BACK`]): the second
-//!   check cannot see that, since a buffer that gives its block back and
-//!   takes one again holds the same room after each round. The scan
-//!   matches words: it cannot see a heap call spelled in a way it does
-//!   not list, or made through a type it does not name, nor a buffer let
-//!   go with the item that holds it (a list of buffers cut short, a field
-//!   written over);
-//! - with the `tally` feature, a group fed steady records: whole-row sets
-//!   whose values cross a place's 88 bytes both ways, wide rows of 20
-//!   keys, field writes of a leaf of its own length and of another, field
-//!   removes, and removes and re-adds, all on known keys in streams
-//!   already noted, each judged, sealed, appended, committed and applied
-//!   from its tail rows, the caller handing each sealed batch on by swap
-//!   and giving its buffer back once applied, and a take each step, with
-//!   something listening, so each notice carries its row's bytes and each
-//!   row edited in a window saves a copy. No buffer gives its block back
-//!   (the scan holds that, by word), so a heap call that grows one shows
-//!   as more room ([`kernel::Group::room`]). After a warm-up the test
-//!   names, no room grows. The sum holds the window's buffers and the
-//!   caller's effects, which a take swaps with them. Each step also takes
-//!   a call and ends the call taken the step before, by a hand-in with up
-//!   to two writes: with a write the end waits for the commit and its
-//!   value is kept, with none the answer goes at once, and every fifth
-//!   call throws. The sum holds the running calls' room and the effects
-//!   that name a handed-in write's answer and an end. One round in four is
-//!   followed by a step of deriver's bare marks among removes of keys never
-//!   made, so the warming's map of keyed places is filled with 3 to 7
-//!   places and its room is held too; such a step takes its call and ends
-//!   the round's by a hand-in with no write. Each step that starts with a
-//!   call running also sends one ask behind that call, in its stream and
-//!   to its partition, which must be refused `retry`: so the steady state
-//!   walks the running calls, compares a name and makes the refusal
-//!   (`stream-numbers.16`). Two tests more hold the running calls' names
-//!   alone: calls overlap round after round, and the older run leaves
-//!   while the newer stays, by an end answered at once in one test and by
-//!   a drop in the other; a name left behind shows only as room, which the
-//!   steady state cannot see (its drops are none, and a commit that
-//!   answers a call closes every hole an end at once left).
-//!   `tests/run_stream.rs` holds the same, but reads the room only with the
-//!   tally, which this file's gate builds (DESIGN 5.4, gate 12).
+//!   of the group's own buffers past its room;
+//! - with the `tally` feature, a group fed steady records, on known keys in
+//!   streams already noted: after a warm-up the test names, no buffer's
+//!   room grows ([`kernel::Group::room`]). The records are whole-row sets
+//!   whose values cross a place's 88 bytes both ways, wide rows of 20 keys,
+//!   field writes of a leaf of its own length and of another, field
+//!   removes, and removes and re-adds. Each is judged, sealed, appended,
+//!   committed and applied from its tail rows, the caller handing each
+//!   sealed batch on by swap and giving its buffer back once applied. Each
+//!   step takes, with something listening, so each notice carries its row's
+//!   bytes and each row edited in a window saves a copy. The sum holds the
+//!   window's buffers and the caller's effects, which a take swaps.
+//!
+//! Each step also takes a call and ends the one taken the step before, by a
+//! hand-in with up to two writes: with a write the end waits for the commit
+//! and its value is kept, with none the answer goes at once, and every
+//! fifth call throws. One ask is sent behind a running call, in its stream
+//! and to its partition, and must be refused `retry`, so the steady state
+//! walks the running calls, compares a name and makes the refusal
+//! (`stream-numbers.16`). One round in four is followed by a step of the
+//! deriver's bare marks among removes of keys never made, so the warming's
+//! map of keyed places is filled with 3 to 7 places.
+//!
+//! Two tests hold the running calls' names alone: calls overlap round after
+//! round, and the older run leaves while the newer stays, by an end
+//! answered at once in one and by a drop in the other. A name left behind
+//! changes no answer and shows only as room, and the steady state cannot
+//! see it: its drops are none, and a commit that answers a call closes
+//! every hole an end at once left.
 
 extern crate alloc;
 
 use std::fs;
 use std::path::Path;
+
+use scan::heap::{Source, MAKES};
 
 /// The files a record runs through: the door, the judge and its walk of
 /// the log end, a call's take and the calls that run, a hand-in, a batch
@@ -90,7 +77,6 @@ const FILES: &[&str] = &[
 /// The items of a file the scan leaves out, by the line that starts each
 /// (its indent aside), and why.
 const LEFT_OUT: &[(&str, &str, &str)] = &[
-    ("group.rs", "pub fn new(o: &GroupOpts) -> Group {", "a new group, made once"),
     ("index.rs", "pub fn new(key: Key) -> Index {", "a new group's key index"),
     ("index.rs", "fn grow(table: &mut Table) {", "a table grows for new keys, not for a known key's record"),
     (
@@ -106,86 +92,16 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
         "fn buffer(&mut self) -> u32 {",
         "a new buffer for a kept value, only when more ends wait at once than ever before",
     ),
-    ("chunks.rs", "use alloc::boxed::Box;", "a chunk of places is a box"),
     ("chunks.rs", "pub struct Chunks {", "the list of chunks, by its type"),
     ("chunks.rs", "pub fn take(&mut self) -> u32 {", "a new chunk of places, which only new keys reach"),
     ("window.rs", "pub(crate) fn new() -> Window {", "a new group's window, made once"),
-    ("time.rs", "use alloc::vec;", "the path that brings `vec!` in, for the readings' list"),
     ("time.rs", "pub(crate) fn new(servers: u32) -> Readings {", "a Node's clock readings, made once"),
     (
         "judge.rs",
         "fn give_back(keys: &mut Keys) -> bool {",
         "an `equals` compare's blocks past 64 KiB, given back after it by `wire`'s `Keys::give_back_past` and counted (`compares_given_back`), so a round that gives back and takes again shows in the count, which `expand::a_large_equals_compare_gives_its_room_back` reads; none in steady state",
     ),
-    ("apply.rs", "mod tests {", "unit tests"),
-    ("window.rs", "mod tests {", "unit tests"),
-    ("fold.rs", "mod tests {", "unit tests"),
-    ("overlay.rs", "mod tests {", "unit tests"),
-    ("streams.rs", "mod tests {", "unit tests"),
 ];
-
-/// Words that make or may make a heap block of their own. Growing one of
-/// the group's own buffers (`push`, `extend_from_slice`, `insert`) is not
-/// here: the room check below sees it. A conversion (`Vec::from`,
-/// `from_iter`, `.into()`) is here, since a slice made into a vector is a
-/// new block whose type the line need not name; so is a vector named with
-/// its type (`Vec::<u8>::from`), made by `Default::default`, whose buffer
-/// a later push then grows, or made by repeating a slice (`.repeat(`).
-/// The scan matches words, so a spelling it does not list passes.
-const MAKES: &[&str] = &[
-    "vec!",
-    "Vec::new",
-    "VecDeque::new",
-    "Vec::<",
-    "VecDeque::<",
-    "Vec::default",
-    "VecDeque::default",
-    "Default::default",
-    ".repeat(",
-    "with_capacity",
-    "Vec::from",
-    "VecDeque::from",
-    "from_iter",
-    ".into()",
-    "Into::into",
-    "From::from",
-    "Box",
-    "into_boxed",
-    "String",
-    "collect(",
-    "collect::",
-    "to_vec",
-    "to_owned",
-    "to_string",
-    "format!",
-    "BTreeMap",
-    "BTreeSet",
-    "Rc<",
-    "Arc<",
-    ".clone()",
-    "concat",
-    ".join(",
-    "mem::take",
-    "mem::replace",
-    ".sort(",
-    "sort_by(",
-    "sort_by_key(",
-    "sort_by_cached_key(",
-];
-
-/// Words by which a buffer gives its block back, or is let go with it,
-/// so that the next record makes a block anew. The room check below
-/// cannot see them: such a buffer holds the same room after each round,
-/// and no room when it is read empty. `mem::take`, `mem::replace` and
-/// `into_boxed` do the same and are in [`MAKES`]. `shrink_to` is listed
-/// beside `shrink_to_fit` though it is the start of that word, so each
-/// reads here as it is written in the code. `give_back_past` is `wire`'s
-/// `Keys::give_back_past`, which gives the blocks an `equals` compare
-/// kept back past a size. A buffer let go with the item that holds it has
-/// no word of its own: a list of buffers cut short (`truncate`, `clear`,
-/// `pop`, `remove`, `drain`), or a field written over. The scan cannot
-/// see those.
-const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "drop(", "give_back_past"];
 
 /// Text of a file that holds a word of [`MAKES`] and makes no heap block,
 /// passed over with its reason: the file, the text, how many times it is
@@ -227,138 +143,22 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
     ),
 ];
 
-/// How much deeper in brackets the code of a line leaves the file.
-fn depth_change(code: &str) -> i64 {
-    code.chars()
-        .map(|c| match c {
-            '{' | '[' | '(' => 1,
-            '}' | ']' | ')' => -1,
-            _ => 0,
-        })
-        .sum()
-}
-
-/// Whether the code of a line holds a bracket inside a string or a
-/// character, which would throw the count of depth off.
-fn bracket_quoted(code: &str) -> bool {
-    let brackets = |t: &str| t.contains(['{', '}', '[', ']', '(', ')']);
-    let in_string = code.split('"').skip(1).step_by(2).any(brackets);
-    let in_char = ["'{'", "'}'", "'['", "']'", "'('", "')'"].iter().any(|c| code.contains(c));
-    in_string || in_char
-}
-
-/// The scan of one file's text: each line, outside the items left out,
-/// that holds a word of [`MAKES`] or of [`GIVES_BACK`], and how many items
-/// it left out.
-fn scan(file: &str, text: &str) -> (Vec<String>, usize) {
-    let (mut found, mut left_out) = (Vec::new(), 0);
-    let mut depth = 0i64;
-    let mut skip: Option<i64> = None;
-    for (n, line) in text.lines().enumerate() {
-        let code = line.split("//").next().unwrap();
-        let at = format!("{file}:{}", n + 1);
-        // A panic's message may hold a bracket: the depth counts code.
-        let counted =
-            if bracket_quoted(code) { code.split('"').step_by(2).collect::<String>() } else { code.to_string() };
-        if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == file && line.trim() == head) {
-            skip = Some(depth);
-            left_out += 1;
-        }
-        depth += depth_change(&counted);
-        if let Some(start) = skip {
-            if depth <= start {
-                skip = None;
-            }
-            continue;
-        }
-        let mut code = code.to_string();
-        for &(_, text, _, _) in NOT_MAKES.iter().filter(|n| n.0 == file) {
-            code = code.replace(text, " ");
-        }
-        for word in MAKES {
-            if code.contains(word) {
-                found.push(format!("{at}: `{word}` may make a heap block: {line}"));
-            }
-        }
-        for word in GIVES_BACK {
-            if code.contains(word) {
-                found.push(format!("{at}: `{word}` gives a heap block back: {line}"));
-            }
-        }
-    }
-    assert_eq!((depth, skip), (0, None), "{file}: the brackets do not balance");
-    (found, left_out)
-}
-
 #[test]
 fn a_record_runs_through_no_word_that_makes_a_heap_block() {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut left_out = 0;
+    let root = env!("CARGO_MANIFEST_DIR");
     for file in FILES {
-        let text = fs::read_to_string(src.join(file)).unwrap();
-        let (found, out) = scan(file, &text);
-        assert!(found.is_empty(), "{}", found.join("\n"));
-        left_out += out;
+        let left_out: Vec<_> = LEFT_OUT.iter().filter(|l| l.0 == *file).map(|l| (l.1, l.2)).collect();
+        let kept: Vec<_> = NOT_MAKES.iter().filter(|n| n.0 == *file).map(|n| (n.1, n.3)).collect();
+        Source::of(root, file).may_grow().none_but(&left_out, &kept);
     }
-    // Every item left out is there to be left out, so a renamed one is
-    // scanned, not passed over; and so is every text passed over.
-    assert_eq!(left_out, LEFT_OUT.len());
-    for &(file, text, count, why) in NOT_MAKES {
-        let there = fs::read_to_string(src.join(file)).unwrap().matches(text).count();
-        assert!(there == count && !why.is_empty(), "{file}: `{text}` is passed over {count} times, and there {there}");
+    // Each item left out is one item, and each text is there as often as
+    // its reason was read for.
+    let items = LEFT_OUT.iter().map(|&(file, head, _)| (file, head, 1));
+    for (file, text, count) in items.chain(NOT_MAKES.iter().map(|&(file, text, count, _)| (file, text, count))) {
+        assert!(FILES.contains(&file), "{file} is not read");
+        let there = fs::read_to_string(Path::new(root).join("src").join(file)).unwrap().matches(text).count();
+        assert_eq!(there, count, "{file}: `{text}` is passed over {count} times, and there {there}");
     }
-}
-
-#[test]
-fn the_heap_scan_can_fail() {
-    // Each line makes a heap block of its own, a conversion among them,
-    // planted in the judge: the scan finds each.
-    let planted = [
-        "let v: Vec<u8> = Vec::from(bytes);",
-        "let v = Vec::<u8>::from_iter(bytes.iter().copied());",
-        "let v: Vec<u8> = bytes.into();",
-        "let v: Vec<u8> = Into::into(bytes);",
-        "let v: Vec<u8> = From::from(bytes);",
-        "let q = VecDeque::from([1, 2]);",
-        "let v = bytes.to_vec();",
-        "let v = bytes.iter().copied().collect::<Vec<u8>>();",
-        "let v = Vec::<u8>::from(bytes);",
-        "let v = bytes.repeat(1);",
-        "let mut v: Vec<u8> = Default::default();\n    v.extend_from_slice(bytes);",
-        "let v: Vec<u8> = Vec::default();",
-        "let v = self.held.repeat(1);",
-    ];
-    for line in planted {
-        let text = format!("fn judge(bytes: &[u8]) {{\n    {line}\n}}\n");
-        let (found, _) = scan("judge.rs", &text);
-        assert!(!found.is_empty(), "the scan missed `{line}`");
-    }
-    // Each line gives a buffer's block back, or lets the buffer go, so
-    // the next record would make a block anew with no room to show it:
-    // the scan finds each, by its own word.
-    let given_back = [
-        ("self.values[0].shrink_to_fit();", "shrink_to_fit"),
-        ("self.held.shrink_to(0);", "shrink_to"),
-        ("let rest = self.held.split_off(0);", "split_off"),
-        ("drop(held);", "drop("),
-    ];
-    for (line, word) in given_back {
-        let text = format!("fn judge(&mut self) {{\n    {line}\n}}\n");
-        let (found, _) = scan("judge.rs", &text);
-        let named = format!("`{word}` gives a heap block back");
-        assert!(found.iter().any(|f| f.contains(&named)), "the scan missed `{line}`");
-    }
-    // The same line in a comment, or in an item left out with its
-    // reason, is passed over.
-    let commented = "fn judge(bytes: &[u8]) {\n    // Vec::from(bytes) would copy.\n}\n";
-    assert_eq!(scan("judge.rs", commented), (Vec::new(), 0));
-    // The judge's own answer to a repeat is no slice repeated, in the
-    // judge alone.
-    let answer = "fn judge(&mut self) {\n    self.repeat(ask, sid, mark, fx);\n}\n";
-    assert_eq!(scan("judge.rs", answer), (Vec::new(), 0));
-    assert!(!scan("apply.rs", answer).0.is_empty());
-    let left = "impl Index {\n    fn grow(table: &mut Table) {\n        let v: Vec<u32> = Vec::from([1]);\n    }\n}\n";
-    assert_eq!(scan("index.rs", left), (Vec::new(), 1));
 }
 
 #[cfg(feature = "tally")]
@@ -378,6 +178,7 @@ mod room {
     use wire::value::{put_value, Value};
     use wire::{Keys, Reader};
 
+    use super::common::draw::Seeded;
     use super::common::group;
 
     const OPTS: GroupOpts =
@@ -410,16 +211,6 @@ mod room {
     /// steady writers' (1 to `STREAMS`), and the first such key.
     const GONE: u64 = 9;
     const NEVER: u64 = 1_000;
-
-    /// A small seeded source of numbers.
-    struct Seeded(u64);
-
-    impl Seeded {
-        fn below(&mut self, n: u64) -> u64 {
-            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-            (self.0 >> 33) % n
-        }
-    }
 
     /// The row key of known key `k`.
     fn rows(k: u64) -> [String; 2] {
@@ -718,14 +509,12 @@ mod room {
     /// room go round the long rows' free list, so their growth falls off
     /// slowly (DESIGN 6, B6's row), and a key index table may double once
     /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
-    /// the last room grew in round 1,766 of 60,000 *(measured, with a call
-    /// taken and ended each step)*; the test checks the 6,000 rounds after
-    /// a warm-up of 2,000. A window of steady records reaches its most bytes
-    /// only when the draw puts enough long rows in one step, so the windows
-    /// of the longest rows come first; and the buffers a sealed batch goes
-    /// round in reach their most only when a handler hands in long rows, so
-    /// each of those windows also ends a call whose handler hands in two
-    /// sets of the longest row (DESIGN 5.5).
+    /// the last room grew in round 1,766 of 60,000. Two draws keep it so:
+    /// the windows of the longest rows come first, since a window reaches
+    /// its most bytes only when the draw puts enough long rows in one step
+    /// (without them a buffer grew in round 2,225); and each of those
+    /// windows ends a call whose handler hands in two sets of the longest
+    /// row (without that, in round 4,478).
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
 
@@ -1252,17 +1041,16 @@ mod room {
     }
 }
 
-/// CP1 over `src/consensus/` (spec/SHELL.md 2.6; as built at H4b, and
-/// since the cuts before H4c's switch): each word of [`MAKES`] in its
-/// shipped code, by file, counted, with whether it is a heap call on the
-/// steady path (each batch, each entry or each Raft message) and why it is
+/// CP1 over `src/consensus/` (spec/SHELL.md 2.6): each word of [`MAKES`]
+/// in its shipped code, by file, counted, with whether it is a heap call on
+/// the steady path (each batch, each entry or each Raft message) and why it is
 /// there. The batch half's bar is one heap call a batch at most, the
 /// buffer Raft keeps; each steady line here is a call past it, a miss for
 /// the owner, never a looser bar.
 const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("mod.rs", "BTreeMap", 11, false, "the copies, and a leader's matches, pins and reads in flight, by key: grown at an open, a new voter or a read-back; how many rows each resource's copies handed out this life (2 of the 11): grown at a resource's first row"),
     ("mod.rs", "VecDeque::new", 2, false, "the held answers' queue and the restores' queue, made once; they grow to the most held at once"),
-    ("mod.rs", "Vec::new", 15, false, "the drive's lists, made once (12), and its turns, which grow at an open (1), each kept with its room since the cuts before H4c's switch; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
+    ("mod.rs", "Vec::new", 15, false, "the drive's lists, made once (12), and its turns, which grow at an open (1), each kept with its room; a tick's list of the voters' progress (1), once a tick; with the tally only, the list of what the steps did, made once the world asks (1)"),
     ("mod.rs", "collect(", 4, false, "a tail at a gain or a drop (2), a read-back's entries (1), a restore's tail (1)"),
     ("mod.rs", ".clone()", 5, false, "a copy's log handle (1); a restore's batches, copied in (1), and its entries' handles (1); an applied entry's handle, a count and no heap block (1); with the tally only, once the world asks, each batch sealed, kept for its `after-lapse` monitor (1; no server's build has it)"),
     ("mod.rs", "to_vec", 2, true, "each entry row's batch, copied out of the entry's handle, since a row goes to the journal's thread and a handle cannot (1, steady, on every copy); a read-back's batches, copied in (1)"),
@@ -1282,9 +1070,7 @@ const CONSENSUS: &[(&str, &str, u32, bool, &str)] = &[
     ("ping.rs", "BTreeMap", 2, false, "the member links' times, grown at a new link"),
 ];
 
-/// The port's heap calls left on the steady path after the cuts before
-/// H4c's switch (an entry's data a shared handle, a `Ready`'s lists kept
-/// by `ready_into`, the unstable log's list kept), each a function of
+/// The port's heap calls on the steady path, each a function of
 /// `crates/raft/src` that must still be there, and why it makes one: the
 /// list CP1 owes until the owner allows the counting allocator (kernel
 /// DESIGN 7.3 item 12). Each is a list of handles: no batch's bytes are
@@ -1313,9 +1099,9 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     let mut found: Vec<(String, &str, u32)> = Vec::new();
     for file in &files {
         let text = fs::read_to_string(src.join(file)).unwrap();
-        let shipped = text.split("#[cfg(test)]").next().unwrap();
+        let shipped = scan::shipped(&text).unwrap();
         for word in MAKES {
-            let n = shipped.lines().filter(|l| l.split("//").next().unwrap().contains(word)).count();
+            let n = shipped.iter().filter(|l| l.bare.contains(word)).count();
             if n > 0 {
                 found.push((file.clone(), word, u32::try_from(n).unwrap()));
             }
@@ -1333,19 +1119,24 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     assert!(CONSENSUS.iter().any(|c| c.3), "the steady calls are named");
 }
 
-/// With the `tally` feature: merges and room writes in steady state make
-/// no heap call, and put back each of the four buffers they take out of the
-/// judge's warm room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). After a
-/// warm-up at the largest sizes, rounds of a `room.set` that gives some rows
-/// and removes the others, a take, a merge of a drawn count of keys, a
-/// `room.remove()` and a take, each ask judged, sealed, appended, committed
-/// and applied, hold the warm room, the walk's room (a merge's run read as
-/// one by the field write after it, 5.12), the apply's room (the run folded
-/// in one pass, 5.14) and the window's with the effects' a take swaps with
-/// (rows made, made and removed, and removed, 5.15) as the warm-up left
-/// them, each of the four buffers with room, and every round folds a run.
-/// It runs with nothing listening and with a listener. The heap scan passes
-/// over the buffers' takes by text; a buffer not put back is seen here.
+/// With the `tally` feature: merges and room writes in steady state make no
+/// heap call, and put back each of the four buffers they take out of the
+/// judge's warm room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). The heap scan
+/// passes over those takes by text; a buffer not put back is seen here, as
+/// a buffer with no room, even when no round grows one.
+///
+/// After a warm-up at the largest sizes, each round is a `room.set` that
+/// gives some rows and removes the others, a take, a merge of a drawn count
+/// of keys, a `room.remove()` and a take, each ask judged, sealed,
+/// appended, committed and applied. A merge of two keys or more is followed, in its batch, by a
+/// field write on the merged row, whose read folds the merge's sets as one
+/// run (`wire::edit::set_each`, SURFACE 5.12), and the apply folds each
+/// merge's run in one pass too (5.14): every such round is seen to fold a
+/// run. The warm room, the walk's, the apply's and the window's with the
+/// effects' a take swaps with (rows made, made and removed, and removed,
+/// 5.15) are held as the warm-up left them; its warm-up takes a round for
+/// each merge size, since the apply's run reads its row once. It runs with
+/// nothing listening and with a listener.
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1534,10 +1325,10 @@ mod expand {
         g.round(ROWS - 1, KEYS, 1);
         g.round(ROWS - 1, KEYS, 99);
         // A round for each merge size, at the smallest values and the
-        // largest: the apply folds a merge's run reading its row once, so the
-        // largest row short enough to sit in a place, which the field write
-        // after the run reads, comes from a merge of a few keys, not of the
-        // most.
+        // largest: the apply folds a merge's run in one pass, reading its
+        // row once (spec/SURFACE.md 5.14), so the largest row short enough
+        // to sit in a place, which the field write after the run reads,
+        // comes from a merge of a few keys, not of the most.
         for keys in 1..=KEYS {
             g.round(1, keys, 0);
             g.round(1, keys, 99);
@@ -1575,8 +1366,8 @@ mod expand {
     /// An `equals` compare keeps its members and their order in the
     /// apply's room for keys. Past 64 KiB it gives them back after the
     /// compare, counted, so one large compare does not hold them for the
-    /// group's life; under that it keeps them warm (spec/SURFACE.md 5.11,
-    /// "Fixed at `equals`' review"; CP1).
+    /// group's life; under that it keeps them warm (spec/SURFACE.md 5.11;
+    /// CP1).
     #[test]
     fn a_large_equals_compare_gives_its_room_back() {
         let mut g = G::new(false);

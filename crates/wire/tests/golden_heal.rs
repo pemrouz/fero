@@ -17,10 +17,12 @@
 //! reader where it was. Every such file has a case here, and every case a
 //! file.
 
+mod draw;
 mod golden_common;
 
 use std::fs;
 
+use draw::Rng;
 use golden_common::json::{hex, list, num, text};
 use golden_common::{bytes_of, golden_dir, meaning_of};
 use wire::file::Header;
@@ -1122,37 +1124,11 @@ fn the_any_row_reader_reads_slice_1s_rows_as_slice_1_does() {
     }
 }
 
-/// A fixed xorshift, so the loop below always draws the same rounds.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n.max(1)
-    }
-
-    fn byte(&mut self) -> u8 {
-        self.next().to_le_bytes()[0]
-    }
-
-    /// A place in `0..=len`.
-    fn place(&mut self, len: usize) -> usize {
-        let n = u64::try_from(len).unwrap() + 1;
-        usize::try_from(self.below(n)).unwrap()
-    }
-}
-
 /// `b` changed once: a bit flipped, a byte set, cut short, a byte put in
 /// or taken out, or a run of random bytes.
 fn mutate(rng: &mut Rng, b: &[u8]) -> Vec<u8> {
     let mut out = b.to_vec();
-    let at = rng.place(b.len());
+    let at = rng.index(b.len() + 1);
     match rng.below(6) {
         0 if at < out.len() => out[at] ^= 1 << rng.below(8),
         1 if at < out.len() => out[at] = rng.byte(),

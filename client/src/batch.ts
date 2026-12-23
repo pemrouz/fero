@@ -126,7 +126,7 @@ const askOf = (i: BatchItem): AskWrite => {
 }
 
 /** A batch's items encoded once together, as wire's `batch` reads them (pick 1); the codec's refusal thrown. */
-export const encodeItems = (items: readonly BatchItem[]): AskBody => encodeAskItems(items.map(askOf))
+const encodeItems = (items: readonly BatchItem[]): AskBody => encodeAskItems(items.map(askOf))
 
 /** Whether two keys' first steps, their partitions, are one (API 3.6). */
 const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]

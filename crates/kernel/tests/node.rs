@@ -105,6 +105,8 @@ use kernel::{
     resource_id, Feed, FlowFault, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Notice, Row, RowBody, Tape,
     BAD_SHAPE, ENDED, WRONG_PROJECT,
 };
+#[cfg(feature = "switch")]
+use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
 use wire::ask::{
     begin_ask, put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_op_write, put_ask_write, put_call,
@@ -119,10 +121,6 @@ use wire::raft::Kind;
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_NODE_TEST_OFF";
 
 /// A member of the cluster, and another.
 const PEER: [u8; 16] = [9; 16];
@@ -164,16 +162,6 @@ const DIALS: Dials = Dials {
     frame_budget: flow::FRAME_BUDGET,
     past_cap: flow::PAST_CAP,
 };
-
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn start() {
-    common::arm();
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-}
 
 /// A golden file's meaning line and bytes.
 fn golden(name: &str) -> (String, Vec<u8>) {
@@ -256,7 +244,7 @@ impl T {
 
     /// A Node made with `opts`.
     fn made(opts: &NodeOpts<'_>) -> T {
-        start();
+        common::arm();
         let tape = Tape::new(&Header { epoch: 1, member: opts.member }, 1);
         let peers = Peers::new(opts.project, opts.members, opts.member, opts.seed);
         T { node: Node::new(opts), tape, out: NodeOut::default(), peers, watched: None }
@@ -440,7 +428,7 @@ fn nonce(seed: [u8; 16], link: u32) -> [u8; 16] {
 /// N6 (`cluster-version.1`): every frame Node makes carries its version.
 #[test]
 fn n_link_node_s_hello_is_one_frame_of_version_1() {
-    start();
+    common::arm();
     let node = Node::new(&OPTS);
     let mut f = Vec::new();
     node.hello(5, &mut f);
@@ -648,24 +636,6 @@ fn n_frame_past_the_cap_or_of_another_version_closes_the_link() {
     // It is the cap that refuses it, not its message.
     let read = frame::read(&f, frame::CAP).err();
     assert_eq!(read, Some(wire::Refused::TooBig));
-}
-
-/// Runs `test` in a copy of this binary with `id` switched off, and wants
-/// it to fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }
 
 /// N6 (`cluster-version.1`): Node's `HELLO`, and since S3f a frame sealed
@@ -3922,26 +3892,6 @@ fn n18_subscribe_6_node_s_half_off_bites() {
         "subscribe.6",
         "n_flow_a_reader_gets_every_batch_though_the_ring_drops_it",
         "the first member gets every batch",
-    );
-}
-
-/// As [`bites`], and the copy fails where `says` says.
-#[cfg(feature = "switch")]
-fn bites_saying(id: &str, test: &str, says: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(
-        !out.status.success() && text.contains(" 1 failed;") && text.contains(says),
-        "the copy with {id} off:\n{text}"
     );
 }
 

@@ -39,6 +39,7 @@ use wire::value::{by_value, put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::fold::one_a_row;
 use common::group;
 
@@ -401,20 +402,6 @@ fn agree(at: &str, m: &Model, copies: &[(&str, &Copy, bool)]) {
             let want = m.taken.get(&key(k)).and_then(|(_, v, b)| b.clone().map(|b| (*v, b)));
             assert_eq!(copy.read(&key(k)), want, "{at}: the {name}'s read of row {k} as of the last take");
         }
-    }
-}
-
-/// A small seeded source of numbers.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
     }
 }
 

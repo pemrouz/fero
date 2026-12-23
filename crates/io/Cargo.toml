@@ -57,6 +57,8 @@ rustls = { version = "=0.23.49", default-features = false, features = ["ring", "
 # The tests switch markers off one at a time (tests/plants.rs), as flow's
 # do. A dev-dependency's features reach only the test build.
 rule = { path = "../rule", features = ["plants", "switch"] }
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
 # The world's replay loop (spec/SHELL.md 2.9): a real dir's lives replayed
 # through the loop the world's tapes go through
 # (`sim::replay::replay_made`). A test dependency only: it brings the

@@ -27,6 +27,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use common::inside::{self, Key, Peers, Raft};
 use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
 use wire::change::{Step, Type};
@@ -36,10 +38,6 @@ use wire::record::Body;
 use wire::tape::{self, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Version};
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_SESSIONS_TEST_OFF";
 
 /// The cluster: this server is number 0.
 const MEMBERS: [Member<'static>; 3] = [
@@ -60,16 +58,6 @@ const ORDERS: &str = "orders";
 
 /// The client link every row's asks come on.
 const LINK: u32 = 1;
-
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn start() {
-    common::arm();
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-}
 
 /// A lease row's key: a session's id in 16 lower-case hex digits.
 fn key(session: u64) -> String {
@@ -208,7 +196,7 @@ impl T {
 
     /// As [`T::new`], with no tick yet.
     fn bare(seed: u8) -> T {
-        start();
+        common::arm();
         let o = NodeOpts {
             project: "shop",
             member: [1; 16],
@@ -398,23 +386,6 @@ impl T {
         let read = tape::read(&self.tape.buf).unwrap_or_else(|r| panic!("the tape does not read: {r:?}"));
         assert_eq!(read.torn, 0);
     }
-}
-
-/// Runs `test` in a copy of this binary with `id` off: it must fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }
 
 /// A lease lapses only past its end, writer time and span, and then once:

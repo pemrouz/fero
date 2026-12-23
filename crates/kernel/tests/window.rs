@@ -32,6 +32,7 @@ use wire::value::{put_value, Value, NAN};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::fold::one_a_row;
 use common::group;
 
@@ -482,16 +483,6 @@ fn a_row_saved_by_a_refused_edit_gets_its_own_notice() {
     let u = Type::Update.code();
     let notices = vec![(u, 1, v(4), None, None), (u, 0, v(5), None, None)];
     assert_eq!(r.take(), Took { notices, ..Took::default() });
-}
-
-/// A small seeded source of numbers.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
 }
 
 /// A plain model of one group's rows: each key's row number, version and

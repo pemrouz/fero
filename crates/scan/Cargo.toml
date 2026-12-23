@@ -1,0 +1,16 @@
+[package]
+name = "scan"
+version = "0.0.0"
+description = "Reads Rust source as the compiler does, for the tests that hold each crate to its rules (its tests/rules.rs). For tests alone: no crate that ships depends on it."
+license = "Apache-2.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+
+[lints]
+workspace = true

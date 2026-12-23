@@ -37,6 +37,7 @@ use wire::value::{by_value, put_value, Value};
 use wire::{Keys, Reader, Version};
 
 mod common;
+use common::draw::Seeded;
 use common::fold::{one_a_row, Made, Noted};
 use common::group;
 
@@ -486,28 +487,15 @@ impl T {
     }
 }
 
-/// A small seeded source of numbers.
-struct Seeded(u64);
-
-impl Seeded {
-    fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    fn of(&mut self, from: &[&'static str]) -> &'static str {
-        from[usize::try_from(self.below(u64::try_from(from.len()).unwrap())).unwrap()]
-    }
-
-    fn small(&mut self) -> i32 {
-        i32::try_from(self.below(3)).unwrap()
-    }
+/// A small number a write sets: 0, 1 or 2.
+fn small(s: &mut Seeded) -> i32 {
+    i32::try_from(s.below(3)).unwrap()
 }
 
 /// A row's value: an object of fields `a` and `b`, some long, or a number
 /// or a text, held by value.
 fn seeded_value(s: &mut Seeded) -> Value {
-    let n = s.small();
+    let n = small(s);
     match s.below(6) {
         0 => int(n),
         1 => text(if n == 0 { "t" } else { "u" }),
@@ -522,14 +510,14 @@ fn seeded_value(s: &mut Seeded) -> Value {
 /// then a whole set, room writes and writes on a room's rows, and a row
 /// made and removed. `fresh` counts the rows made and removed.
 fn seeded_writes(s: &mut Seeded, t: &T, fresh: &mut u32) -> Vec<A> {
-    let row = s.of(&ROWS);
+    let row = *s.pick(&ROWS);
     match s.below(18) {
         0..=2 => vec![set(row, &[], &seeded_value(s))],
-        3 | 4 => vec![set(row, &["a"], &int(s.small()))],
+        3 | 4 => vec![set(row, &["a"], &int(small(s)))],
         5 => vec![set(row, &["b"], &text("s"))],
         6 => vec![remove(row, &["b"])],
         7 => vec![remove(row, &[])],
-        8 => vec![merge(row, &obj(&[("a", int(s.small())), ("c", int(s.small()))]))],
+        8 => vec![merge(row, &obj(&[("a", int(small(s))), ("c", int(small(s)))]))],
         9 => vec![add(row, &["a"], 1)],
         10 => vec![with_ttl(row, &seeded_value(s), 1 + s.below(40))],
         11 => vec![touch(row, 1 + s.below(40))],
@@ -539,7 +527,7 @@ fn seeded_writes(s: &mut Seeded, t: &T, fresh: &mut u32) -> Vec<A> {
         },
         13 => {
             // One row or two, each named once.
-            let (x, y) = (s.of(&ROOM), s.of(&ROOM));
+            let (x, y) = (*s.pick(&ROOM), *s.pick(&ROOM));
             let mut rows = vec![(x, seeded_value(s))];
             if y != x {
                 rows.push((y, seeded_value(s)));
@@ -547,10 +535,10 @@ fn seeded_writes(s: &mut Seeded, t: &T, fresh: &mut u32) -> Vec<A> {
             vec![A::Room(Some(obj(&rows)))]
         }
         14 => {
-            vec![if s.below(3) == 0 { A::Room(None) } else { set(s.of(&ROOM), &["a"], &int(s.small())).in_room("r") }]
+            vec![if s.below(3) == 0 { A::Room(None) } else { set(s.pick(&ROOM), &["a"], &int(small(s))).in_room("r") }]
         }
         15 => {
-            let x = s.of(&ROOM);
+            let x = *s.pick(&ROOM);
             vec![set(x, &[], &seeded_value(s)).in_room("r")]
         }
         16 => {
@@ -558,7 +546,7 @@ fn seeded_writes(s: &mut Seeded, t: &T, fresh: &mut u32) -> Vec<A> {
             let name = format!("n{fresh}");
             vec![set(&name, &[], &seeded_value(s)), remove(&name, &[])]
         }
-        _ => vec![set(row, &["a"], &int(s.small())), set(row, &[], &seeded_value(s))],
+        _ => vec![set(row, &["a"], &int(small(s))), set(row, &[], &seeded_value(s))],
     }
 }
 

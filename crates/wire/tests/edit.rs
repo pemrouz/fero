@@ -8,6 +8,9 @@
 //! `shallowCopy` (line 199), which it calls; `remove` (line 532) and
 //! `pathDelete` (line 238). Each test names the lines it reads.
 
+mod draw;
+
+use draw::Rng;
 use wire::change::{put_change, Type};
 use wire::edit::{
     leaf_at, leaf_span, names_inherited, remove_at, set_at, set_each, EachRoom, Edit, FieldPath, Leaf, Span, Step,
@@ -728,34 +731,16 @@ fn depth_of(v: &Js) -> u32 {
     }
 }
 
-/// A fixed xorshift, so every run draws the same cases.
-struct Rng(u64);
-
 impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % u64::try_from(n).unwrap()).unwrap()
-    }
-
-    fn pick<'a, T>(&mut self, from: &'a [T]) -> &'a T {
-        &from[self.below(from.len())]
-    }
-
     fn name(&mut self) -> String {
         self.pick(&["a", "b", "x", "0", "1", "2", "01", "length", "", "toString", "a", "b", "x", "0", "1"]).to_string()
     }
 
     fn value(&mut self, deep: u32) -> Value {
-        match self.below(if deep == 0 { 8 } else { 12 }) {
+        match self.index(if deep == 0 { 8 } else { 12 }) {
             0 => Value::Null,
             1 => Value::Undefined,
-            2 => Value::Bool(self.below(2) == 1),
+            2 => Value::Bool(self.index(2) == 1),
             3 => Value::Int(*self.pick(&[0, 1, 2, 3, -1, 200, 4096])),
             // -0, a NaN, 1.5, the infinities, 2^31 and the largest number.
             4 => Value::Float(*self.pick(&[
@@ -771,7 +756,7 @@ impl Rng {
             7 => Value::Bytes(self.pick::<&[u8]>(&[&[], &[1], &[1, 2], &[0, 255, 3]]).to_vec()),
             8..=10 => {
                 let mut fields: Vec<(String, Value)> = Vec::new();
-                for _ in 0..self.below(4) {
+                for _ in 0..self.index(4) {
                     let key = self.name();
                     if fields.iter().all(|(k, _)| *k != key) {
                         let v = self.value(deep - 1);
@@ -780,7 +765,7 @@ impl Rng {
                 }
                 Value::Object(fields)
             }
-            _ => Value::Array((0..self.below(3)).map(|_| self.value(deep - 1)).collect()),
+            _ => Value::Array((0..self.index(3)).map(|_| self.value(deep - 1)).collect()),
         }
     }
 
@@ -788,10 +773,10 @@ impl Rng {
     fn path(&mut self, row: &Js) -> Vec<String> {
         let mut path = Vec::new();
         let mut cur = row.clone();
-        for _ in 0..self.below(5) {
+        for _ in 0..self.index(5) {
             let name = match &cur {
-                Js::Object(f) if !f.is_empty() && self.below(4) > 0 => self.pick(f).0.clone(),
-                Js::Array(a) if !a.is_empty() && self.below(4) > 0 => self.below(a.len()).to_string(),
+                Js::Object(f) if !f.is_empty() && self.index(4) > 0 => self.pick(f).0.clone(),
+                Js::Array(a) if !a.is_empty() && self.index(4) > 0 => self.index(a.len()).to_string(),
                 _ => self.name(),
             };
             cur = get(&cur, &name);
@@ -805,7 +790,7 @@ impl Rng {
 fn steps<'a>(path: &'a [String], rng: &mut Rng) -> Vec<Step<'a>> {
     path.iter()
         .map(|p| match index(p) {
-            Some(i) if rng.below(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
+            Some(i) if rng.index(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
             _ => Step::Text(p),
         })
         .collect()
@@ -1125,7 +1110,7 @@ fn seeded_leaf_spans_agree_with_set_at() {
         };
         // Half the time, a new value of the old leaf's length.
         let new_bytes = match old {
-            Leaf::Value(v) if rng.below(2) == 0 => {
+            Leaf::Value(v) if rng.index(2) == 0 => {
                 (0..32).map(|_| enc(&rng.value(2))).find(|b| b.len() == v.len()).unwrap_or_else(|| enc(&rng.value(2)))
             }
             _ => enc(&rng.value(2)),
@@ -1509,10 +1494,10 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
     for case in 0..2_000 {
         // A row: an object of up to 24 fields, some named as the pool.
         let mut fields: Vec<(String, Value)> = Vec::new();
-        for f in 0..rng.below(24) {
-            let key = if rng.below(2) == 0 { rng.pick(&pool).to_string() } else { format!("f{f}") };
+        for f in 0..rng.index(24) {
+            let key = if rng.index(2) == 0 { rng.pick(&pool).to_string() } else { format!("f{f}") };
             if fields.iter().all(|(k, _)| *k != key) {
-                let v = if rng.below(8) == 0 { U } else { rng.value(2) };
+                let v = if rng.index(8) == 0 { U } else { rng.value(2) };
                 fields.push((key, v));
             }
         }
@@ -1524,13 +1509,13 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
         // eight is quiet: each set leaves its field as it was, by
         // `Object.is`, or is refused.
         let quiet = case % 8 == 0;
-        let len = if case % 50 == 1 { 150 + rng.below(251) } else { 2 + rng.below(39) };
+        let len = if case % 50 == 1 { 150 + rng.index(251) } else { 2 + rng.index(39) };
         let held_as = |name: &str| fields.iter().find(|(f, _)| f == name).map(|(_, v)| v.clone());
         let names: Vec<String> = (0..len)
-            .map(|_| match rng.below(10) {
+            .map(|_| match rng.index(10) {
                 0..=2 if !fields.is_empty() => rng.pick(&fields).0.clone(),
                 3 => rng.pick(&OBJECT_PROTOTYPE).to_string(),
-                4 if len > 100 => format!("n{}", rng.below(len)),
+                4 if len > 100 => format!("n{}", rng.index(len)),
                 _ => rng.pick(&pool).to_string(),
             })
             .filter(|name| !quiet || held_as(name).is_none_or(|v| wire::value::by_value(&enc(&v))))
@@ -1539,13 +1524,13 @@ fn s3_set_each_gives_set_at_of_each_set_in_turn() {
             .iter()
             .map(|name| {
                 let step = match index(name) {
-                    Some(i) if rng.below(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
+                    Some(i) if rng.index(2) == 0 => Step::Number(u64::try_from(i).unwrap()),
                     _ => Step::Text(name),
                 };
-                let value = match rng.below(12) {
+                let value = match rng.index(12) {
                     _ if quiet => held_as(name).unwrap_or(U),
                     0..=2 => U,
-                    3 => match rng.below(5) {
+                    3 => match rng.index(5) {
                         // 120 bytes, 60 deep: walked, and too deep; and 118
                         // bytes, 59 deep, not walked.
                         0 => hollow(DEPTH_MAX),

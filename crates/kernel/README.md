@@ -56,6 +56,7 @@ Each file's head says how it works.
 | `watch.rs` | the watchdog: is the main thread stalled | 2.8 |
 | `quiet.rs` | when a copy goes quiet, and when it wakes | 2.9 |
 | `snap.rs` | a snapshot's cut, load and install, and the trim floor | 2.10 |
+| `full.rs` | a full disk: free space, data writes refused, a full follower | 2.11 |
 | `repair.rs` | bad batches, and their repair from a peer | 2.12 |
 | `version.rs` | the write gate, and the checks on settings and versions | 2.14 |
 
@@ -131,5 +132,5 @@ From outside, `sim` runs the kernel beside a plain model and in the full-stack w
 
 - [DESIGN.md](DESIGN.md): the judge (2.5), the tail and the apply (2.6), dropped proposals (2.7), rules and plants (4), tests and pins (5), open points (7).
 - [spec/SURFACE.md](../../spec/SURFACE.md): guards and ops (5.6), batches (5.8), merges and rooms (5.9), rows with an end (5.13).
-- [spec/SHAPES.md](../../spec/SHAPES.md): every byte. [spec/ROWSTORE.md](../../spec/ROWSTORE.md): the row store on paper.
+- [spec/SHAPES.md](../../spec/SHAPES.md): every byte. [spec/ROWSTORE.md](../../spec/ROWSTORE.md): how the row store keeps its rows, and why.
 - [server/derive/DESIGN.md](../../server/derive/DESIGN.md) 2.9: a deriver's marks. [spec/RECORDER.md](../../spec/RECORDER.md) 2: the tape. [spec/SHELL.md](../../spec/SHELL.md) 2.15: groups that share threads.

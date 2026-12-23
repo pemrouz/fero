@@ -324,6 +324,9 @@ impl Group {
                 Item::Write(w) => {
                     if outside {
                         crate::hand::leave_out_own(ask.reply, ask.parts.copy, fx);
+                    } else if self.open.short && crate::full::refused(ask, w, fx) {
+                        // A full disk (spec/HEAL.md 2.11): a data write is
+                        // refused at once, before its stream is read.
                     } else if ask.parts.count != 1 || (w.room | (w.ttl != 0)) {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
@@ -2477,9 +2480,9 @@ fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
     judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
 }
 
-/// An answer to `ask`.
-fn answer(ask: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
-    Answer { reply: ask.reply, copy: ask.parts.copy, code, version, current, skipped, server: None }
+/// An answer to ask `a`.
+pub(crate) fn answer(a: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skip: bool) -> Answer {
+    Answer { reply: a.reply, copy: a.parts.copy, code, version, current, skipped: skip, server: None }
 }
 
 /// The judgement the simulator's `judge` monitor reads, when the tally is

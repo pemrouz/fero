@@ -113,6 +113,13 @@ pub struct Machine {
     pub says: u8,
     /// Whether it is gone to this server: silent past `evict.after`.
     pub gone: bool,
+    /// When its pings first said [`FULL`], while they still say it; none
+    /// once a ping does not (HEAL 2.11, F-20).
+    pub full: Option<u64>,
+    /// Whether its pings have said full past `evict.after`, so healing
+    /// counts it gone (`full::gone`): found at a tick and told once, as
+    /// [`Change::Full`]; cleared with [`Machine::full`].
+    pub full_past: bool,
     /// When this side last asked to dial it, while no link has come.
     pub dialled: Option<u64>,
     /// The copies it holds, as a directory last listed it.
@@ -133,6 +140,9 @@ pub enum Change {
     Back(u32),
     /// Its `PING`'s flags changed.
     Said(u32),
+    /// Its pings have said full past `evict.after`: healing counts it gone
+    /// (HEAL 2.11).
+    Full(u32),
 }
 
 /// What the table's inputs give, in buffers the caller owns and clears.
@@ -297,6 +307,8 @@ impl Machines {
             reached: None,
             says: 0,
             gone: false,
+            full: None,
+            full_past: false,
             dialled: None,
             copies: 0,
             room: 0,
@@ -442,6 +454,15 @@ impl Machines {
         let says = flags & SAYS;
         if m.says != says {
             m.says = says;
+            // HEAL 2.11: when it first said full, kept while it says so;
+            // the tick looks again once `evict.after` has passed.
+            if says & FULL == 0 {
+                m.full = None;
+                m.full_past = false;
+            } else if m.full.is_none() {
+                m.full = Some(now);
+                self.soonest = self.soonest.min(now.saturating_add(self.evict));
+            }
             fx.changes.push(Change::Said(n));
         }
     }
@@ -456,6 +477,7 @@ impl Machines {
             for m in &mut self.rows {
                 m.heard = m.heard.max(now);
                 m.reached = m.reached.map(|at| at.max(now));
+                m.full = m.full.map(|at| at.max(now));
             }
             self.soonest = now.saturating_add(self.evict);
             return;
@@ -469,6 +491,15 @@ impl Machines {
             #[cfg(feature = "tally")]
             {
                 self.looked += 1;
+            }
+            // HEAL 2.11: full past `evict.after`, whether silent or not.
+            if let (Some(at), false) = (m.full, m.full_past) {
+                if crate::full::gone(m, now, self.evict) {
+                    m.full_past = true;
+                    fx.changes.push(Change::Full(n));
+                } else {
+                    soonest = soonest.min(at.saturating_add(self.evict));
+                }
             }
             if m.gone {
                 continue;
@@ -618,6 +649,8 @@ impl Machines {
             reached: None,
             says: 0,
             gone: false,
+            full: None,
+            full_past: false,
             dialled: None,
             copies: 0,
             room: 0,

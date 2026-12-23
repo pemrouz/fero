@@ -583,8 +583,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
     // each id is pinned as turning no table red, and bites in a switched
     // copy of its own plants test instead (`tests/members.rs`,
     // `tests/snap.rs`, `tests/home.rs`, `tests/heal.rs`,
-    // `tests/quiet.rs`, `tests/found.rs`).
-    let healing: [&str; 96] = [
+    // `tests/quiet.rs`, `tests/found.rs`, `tests/full.rs`).
+    let healing: [&str; 97] = [
         "clean-stop.1",
         "clean-stop.2",
         "clean-stop.3",
@@ -636,6 +636,7 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         "healing-self.7",
         "healing-self.8",
         "home-records.1",
+        "journal.15",
         "judging-state.1",
         "learners.3",
         "link-pings.2",

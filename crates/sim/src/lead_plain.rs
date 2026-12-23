@@ -497,7 +497,7 @@ impl Facts {
             Said { code: OK, version: Some((0, it.seq)), current: None, skipped: false }
         } else if it.outcome == 2 {
             Said { code: OK, version: Some(before), current: None, skipped: false }
-        } else if it.outcome == 3 || it.outcome == 4 {
+        } else if it.outcome == 3 {
             CALL_SAID
         } else {
             let current = if it.code == CONFLICT { Some(before) } else { None };

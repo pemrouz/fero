@@ -7,7 +7,7 @@
 //
 //   1  a local reader's batch: its sub number, the group (16-byte id, u16), then one batch (5.3)
 //   2  a call up: the link, then one whole ASK message to the item's end, read
-//      strictly: a call on a row, or since S7b a root call, with no row step; its link is a
+//      strictly: a call on a row, or a root call, with no row step; its link is a
 //      client's, or local link 0 with bit 31 set for a server's own call
 //   3  leadership: the group, a u8 1 gained or 0 lost, then the term
 //   7  notices: the group, then notices to the item's end, each as 10.6 draws it, one a row
@@ -30,7 +30,7 @@
 //      left items behind (10.3)
 //
 // Anything else is refused, naming the item and what failed, so the runner fails the seed.
-// `readEntries` reads call 1's entries the same way: own asks, and since S7a runs' hand-ins
+// `readEntries` reads call 1's entries the same way: own asks, and runs' hand-ins
 // (SHAPES 10.2), so the `turn` monitor knows each write a run handed in.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'

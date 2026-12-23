@@ -865,3 +865,23 @@ REJECTED: keeping either.
 Consequences:
 - Five of the leader-path page's planted mistakes can no longer run, since the kernel has no switch for them (crates/kernel/DESIGN.md 4.4). The free list's script and its two minima come back with slice 3's `row-store.7`.
 - No rule, budget, bar or byte shape moves.
+
+## V5-75 — Eight points of healing, settled (2026-12-23; the owner's answers to spec/HEAL.md 7.3 items 2, 9, 13, 14, 21, 22 and 23, each the page's lean)
+
+Context: slice 2's kernel halves left eight points open for the owner, each written out with a lean in spec/HEAL.md 7.3, each before the step that needs it. Five were asked together and three after, once a model of the recover command with terms (models/heal-recover-terms) and the stop model's second reading had run.
+
+Decision:
+1. **Which log a recovery restarts from** (item 2): the known order. Of the answering copies' logs that hold every entry any of them knows is committed, the one whose last entry has the highest term, and of those the longest (HEAL 2.15, "Which log"). The listing says plainly that any write acknowledged past the highest commit an answering copy knows may be lost: on a group of five that lost three, no order keeps or names every acknowledged write. `recover.1` and `.3` say so. The command's surface stays open (item 2).
+2. **No standbys for a resource of one group** in slice 2 (item 9): a `standbys` setting above 0 there is refused, and healing removes a learner the placement leaves out at any number of groups. The refusal's name stays among item 9's names.
+3. **A small or sleeping project's `election.ms` is never below 200 ms** (item 9): near 100 ms a ping's jitter wakes quiet groups for nothing, and up to about 200 ms one lost ping does (HEAL 2.9).
+4. **PERF-12's 1 % counts the whole idle process** (item 13), ticks and timers included, since that is what a host pays.
+5. **`clean-stop.2`'s words** (item 14): a leaver goes once the voters left that answer the leader, a majority of the new config, have it and hold every entry the leaver holds. The model checked this reading; as first written a leave could lose a write or wait for ever. `Dials::by_answer`, the seam that held both readings, goes.
+6. **A stuck kernel thread** (item 21): gone still reads the pings alone. The front judges each kernel thread as it judges the main thread, names a stuck one in health, and its groups go to other servers (HEAL 2.8).
+7. **A term row's term is written twice** (item 22), so one bad row at the journal's end cannot take it, and boot starts Raft at or above the lost term (HEAL 7.2 item 14). Users see nothing of it.
+8. **A founding's seed is kept on disk** (item 23) beside the candidate until every opening is held, and a later life reads it from there, not from its own open (HEAL 2.3).
+
+REJECTED: for 1, the longest log (V5-26's words), which can lose an acknowledged write on four voters, and Raft's own order, which can on five; for 2, standbys built for one group now; for 3, any floor below 200 ms; for 4, the groups' own work alone; for 5, the words as first written; for 6, reading Raft's own signs beside the pings, which changes what `healing-self.15`'s "gone to the leader" means; for 7, an unsure copy that refuses its old term, which stops a group whose majority needs that copy and still loses when the lost term is two or more above; for 8, an open that must hand the same seed again, which users would see as an open error.
+
+Consequences:
+- Closes HEAL 7.3 items 13, 14, 21, 22 and 23, and the parts of items 2 and 9 above. The ledger texts of `recover.1`, `recover.3` and `clean-stop.2` change; no budget, bar or byte shape moves. Item 8's file is new in SHAPES 6, drawn before `io`'s founding.
+- Code: the kernel drops `by_answer` (5) and the one-group exception in healing's learners (2), and a founding of one group refuses `standbys` above 0 (2). The floor of 200 ms (3) holds where `small-project-timers.1` is built; the stuck thread's judge (6), the term written twice (7) and the kept seed (8) are built with Node and `io` after HT.

@@ -5,6 +5,7 @@
 
 pub mod bare;
 pub mod calls;
+pub mod client;
 pub mod fault;
 pub mod grows;
 pub mod jr;
@@ -12,6 +13,7 @@ pub mod jrows;
 pub mod lrows;
 pub mod replay;
 pub mod rows;
+pub mod server;
 pub mod srows;
 
 use std::fs;

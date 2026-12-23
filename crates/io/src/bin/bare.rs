@@ -107,12 +107,12 @@ mod linux {
     use ::io::clock;
     use ::io::dials::Dials;
     use ::io::disk::{Disk, RealDisk, SlowFlush};
-    use ::io::kthread::{self, Call, Loop};
+    use ::io::kthread::{self, Call};
     use ::io::meter::Meter;
     use ::io::room::Room;
     use ::io::server::{self, Opts, Server};
     use ::io::timing::AskTimes;
-    use ::io::{journal, lease, links, sock, tape};
+    use ::io::{lease, sock, tape};
 
     /// A test switch's value from the environment.
     fn switch(name: &str) -> Option<String> {
@@ -196,17 +196,19 @@ mod linux {
                 std::process::exit(2)
             }
         });
-        let mut link_dials = links::Dials::default();
-        let mut raft = kernel::Dials {
-            transfer: switch("FERO_BARE_LEAD")
-                .and_then(|v| v.parse::<u32>().ok())
-                .map(|k| (kernel::Dials::EVERY_GROUP, k)),
-            ..kernel::Dials::default()
+        let mut opts = Opts {
+            disk,
+            early: switch("FERO_BARE_EARLY").is_some(),
+            asks: asks.clone(),
+            tape_off,
+            tls,
+            meter: meter.clone(),
+            threads,
+            ..Opts::new(project, hosts, me, dir)
         };
-        let mut run = Loop::SHELL;
         if let Some(v) = switch("FERO_BARE_DIALS") {
             match Dials::read(&v) {
-                Ok(d) => d.set(&mut link_dials, &mut raft, &mut run),
+                Ok(d) => d.set(&mut opts.links, &mut opts.raft, &mut opts.run),
                 Err(e) => {
                     let _ = writeln!(io::stderr(), "bare: FERO_BARE_DIALS: {e}");
                     std::process::exit(2)
@@ -215,37 +217,16 @@ mod linux {
         }
         // What the dials' runs read back (spec/SHELL.md 5.5): the values
         // this server runs with, switch or none.
-        say(&Dials::of(&link_dials, &raft, &run).said());
-        let opts = Opts {
-            project,
-            hosts,
-            me,
-            dir,
-            disk,
-            lease: switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()).map_or(lease::Dials::SHELL, |ms| {
-                let lease_ns = ms * 1_000_000;
-                lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 }
-            }),
-            journal: journal::Dials::SHELL,
-            links: link_dials,
-            raft,
-            flow: kernel::flow::Dials::default(),
-            run,
-            tape: tape::Dials::SHELL,
-            wake: Some(kthread::unpark(thread::current())),
-            on_lost: lease::stop_process(),
-            halt: server::stop_process(),
-            early: switch("FERO_BARE_EARLY").is_some(),
-            asks: asks.clone(),
-            tape_off,
-            time_steps: false,
-            tls,
-            meter: meter.clone(),
-            threads,
-        };
+        say(&Dials::of(&opts.links, &opts.raft, &opts.run).said());
+        opts.raft.transfer =
+            switch("FERO_BARE_LEAD").and_then(|v| v.parse::<u32>().ok()).map(|k| (kernel::Dials::EVERY_GROUP, k));
+        if let Some(ms) = switch("FERO_BARE_LEASE_MS").and_then(|v| v.parse::<u64>().ok()) {
+            let lease_ns = ms * 1_000_000;
+            opts.lease = lease::Dials { lease_ns, touch_ns: lease_ns / 20, poll_ns: lease_ns / 60 };
+        }
         let s = match Server::start(opts) {
             Ok(s) => s,
-            Err(server::Error::Refused(r)) => r.stop(),
+            Err(r) => r.stop(),
         };
         // The standard input's end is the clean stop; a line `time` starts
         // the asks' timing.

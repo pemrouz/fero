@@ -45,6 +45,8 @@ use std::panic::catch_unwind;
 
 use kernel::judge::{CROSS_PARTITION, FORBIDDEN, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::ask::{put_ask_op_write, put_ask_write, Guard};
 use wire::batch::read;
 use wire::change::{put_steps, Step, Type};
@@ -66,10 +68,6 @@ const CONFLICT: u8 = 50;
 const UNKNOWN: u8 = 91;
 const MOVED: u8 = 141;
 const GAP: u8 = 144;
-
-/// Set in a copy of this binary: the id it names is switched off (B7).
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_HAND_OFF";
 
 /// The partition every test's rows are in, and one in the other slot.
 const P: &str = "p";
@@ -298,13 +296,7 @@ struct T {
 
 impl T {
     fn follower() -> T {
-        let t = T { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), next: 1 };
-        // In the copy of this binary that a bite runs, with one id off.
-        #[cfg(feature = "switch")]
-        if let Some(id) = std::env::var_os(OFF) {
-            rule::switch_off(id.to_str().unwrap());
-        }
-        t
+        T { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), term: None, log: Vec::new(), next: 1 }
     }
 
     /// A new copy that leads in `term`, with nothing to fold.
@@ -1707,28 +1699,8 @@ fn b7_a_whole_hand_in_past_any_batch_is_too_large_while_the_batch_before_waits()
     assert_eq!(t.waiting(), [plain(first, 2), plain(second, 3), (refused(c, TOO_LARGE), 1)]);
 }
 
-/// B7 (gate 10): in a copy of this binary with `id` off, each test of
-/// `tests` goes red.
-#[cfg(feature = "switch")]
-fn bites(id: &str, tests: &[&str]) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let failed = format!(" {} failed;", tests.len());
-    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
-}
-
 #[cfg(feature = "switch")]
 #[test]
 fn b7_writer_judging_6_switched_off_bites() {
-    bites("writer-judging.6", &["b7_a_whole_hand_in_is_taken_whole_or_not_at_all"]);
+    bites("writer-judging.6", "b7_a_whole_hand_in_is_taken_whole_or_not_at_all");
 }

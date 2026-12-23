@@ -47,10 +47,6 @@ pub struct Dials {
     /// `leave.ms`: from a leave's first ask, how long its leader waits
     /// before it removes a dead voter for it (`clean-stop.5`).
     pub leave_ms: u64,
-    /// The owner's seam (HEAL 7.3 item 14): off, `clean-stop.2`'s "hold
-    /// every committed entry" is read over every voter left, as written;
-    /// on, over the voters left that answer now, a majority.
-    pub by_answer: bool,
 }
 
 /// What one kernel thread says of its part in a stop (kind 23's form 23).

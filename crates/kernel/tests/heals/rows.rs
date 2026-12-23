@@ -82,7 +82,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_leader_is_never_removed", the_leader_is_never_removed),
     ("the_leader_is_never_made_a_learner", the_leader_is_never_made_a_learner),
     ("two_groups_keep_no_standby", two_groups_keep_no_standby),
-    ("one_group_leaves_an_unplaced_learner", one_group_leaves_an_unplaced_learner),
+    ("one_group_keeps_no_standby", one_group_keeps_no_standby),
     ("a_healthy_group_rests", a_healthy_group_rests),
     ("a_tick_at_rest_gives_nothing", a_tick_at_rest_gives_nothing),
     ("nothing_goes_into_the_log_while_a_change_is_in_flight", nothing_goes_into_the_log_while_a_change_is_in_flight),
@@ -701,9 +701,11 @@ fn two_groups_keep_no_standby() -> Result<(), String> {
     expect(&w, Got::Remove(D))
 }
 
-fn one_group_leaves_an_unplaced_learner() -> Result<(), String> {
+/// HEAL 2.5 item 6: a resource of one group keeps no standby either, so
+/// a learner the placement leaves out goes.
+fn one_group_keeps_no_standby() -> Result<(), String> {
     let w = W { learners: vec![D], record: Some(updated(&[A, B, C], &[D], &[A, B, C], 10)), ..healthy() };
-    expect(&w, Got::Rest)
+    expect(&w, Got::Remove(D))
 }
 
 fn a_healthy_group_rests() -> Result<(), String> {
@@ -857,7 +859,7 @@ fn a_record_ask_is_sent_again_only_after_a_while() -> Result<(), String> {
     same("the step", b.step(NOW), Got::Update(10))?;
     same("a step soon after", b.step(NOW + AGAIN - 1), Got::Wait)?;
     same("a step a dial's time after", b.step(NOW + AGAIN), Got::Update(10))?;
-    b.config(16, &[A, B, C], &[D]);
+    b.config(16, &[A, B, C], &[]);
     same("a later config, at once", b.step(NOW + AGAIN + 1), Got::Update(16))
 }
 

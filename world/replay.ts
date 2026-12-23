@@ -10,7 +10,7 @@
 //       makes the fault seed again in this tree (`base` seed 1, one batch gone bad on server 1's
 //       disk) and holds 2.5's test: the run is red by a trap naming `batch-checksum.1`; exactly
 //       one server's replay faults, with the run's text, at its last tape's last input, a boot
-//       piece (a Raft fact until H4c's step 4) with no digest after it; every other replay is the
+//       piece with no digest after it; every other replay is the
 //       same. Ends `ok replay fault: ...`, or `FAIL replay fault: ...`. With `--keep` the trace is
 //       written there, with `want.txt`.
 //   RULE_OFF=<id>:rust node world/replay.ts --fault --plant

@@ -2,7 +2,15 @@
 
 These pages steer the build: a change starts here, then goes to the code. [STATUS.md](../STATUS.md) says what is built.
 
-1. [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen. [SHAPES.md](SHAPES.md): the shapes in bytes, a draft. [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows, settled on paper before its code. [RECORDER.md](RECORDER.md): the recorder, its tape, one trace format for simulated and real runs, and replay, settled on paper before its code. [HOSTED.md](HOSTED.md): what a host needs from the engine, a checklist each slice's page reads at its start (V5-65). [SKETCHES.md](SKETCHES.md): what the top-down sketches found, as asks of named slices (V5-65). [SURFACE.md](SURFACE.md): slice 4, the full API, on paper before its code.
+1. The pages:
+   - [SYSTEM.md](SYSTEM.md): what fero v5 is, on one screen.
+   - [SHAPES.md](SHAPES.md): every shape in bytes.
+   - [SURFACE.md](SURFACE.md): what an app calls, and the rules behind it (slice 4).
+   - [SHELL.md](SHELL.md): the server's process: files, sockets, threads, the addon.
+   - [ROWSTORE.md](ROWSTORE.md): how a server's row store keeps its rows.
+   - [HEAL.md](HEAL.md): groups that heal, grow, stop and come back (slice 2).
+   - [RECORDER.md](RECORDER.md): the record of a run, one trace format for simulated and real runs, and replay. [DEBUGGER.md](DEBUGGER.md): finding one write among many.
+   - [HOSTED.md](HOSTED.md): what a host needs from the engine, a checklist each slice's page reads at its start (V5-65). [SKETCHES.md](SKETCHES.md): what the top-down sketches found, as asks of named slices.
 2. [ledger.json](ledger.json): every first-build rule, one record each, sorted by layer then id. [later.json](later.json): rules kept for after the first build. [retired.json](retired.json): ids that were given up and are never used again.
 3. [slices.json](slices.json): the nine slices, 0 to 8, each with its rule count, its models, its pins and what the owner sees and runs.
 4. [budget.json](budget.json): the most rule records each layer, each slice and the whole may hold. The owner sets it, by a card; the card that set it last is named in the file. The budget is on the margins only; no cell of the grid has one.

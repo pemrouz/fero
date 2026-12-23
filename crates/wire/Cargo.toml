@@ -12,5 +12,9 @@ doctest = false
 
 [dependencies]
 
+[dev-dependencies]
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
+
 [lints]
 workspace = true

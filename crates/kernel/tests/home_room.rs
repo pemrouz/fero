@@ -4,110 +4,37 @@
 //! into a list with no heap call; the apply runs once a home-log record,
 //! and a record like the last one must fit the room the last one left.
 //!
-//! The workspace forbids `unsafe`, in its tests too, so no counting
-//! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as
-//! `tests/alloc.rs` says). Two checks stand in, as `tests/members_room.rs`
-//! has them:
-//! - the code a lookup runs, in `src/home.rs`, names no word that makes or
-//!   gives back a heap block;
+//! Two checks stand in for watching the heap calls (`scan::heap` says why):
+//! - the code in `src/home.rs`, but an apply's, names no word that makes
+//!   or gives back a heap block;
 //! - with the `tally` feature, a warm table of 1,000 groups fed rounds of
 //!   every record it keeps, each the same size as the round before's,
 //!   holds the same room (`Home::room`, `Own::room`) through 100 rounds.
-//!   Run as the kernel's alloc test is:
-//!   `cargo test --release -p kernel --features switch,tally --test home_room`.
 
 extern crate alloc;
 
+use scan::heap::Source;
+
 mod homes;
-
-/// Words that make a heap block of their own, or give one back; as
-/// `tests/members_room.rs` lists them.
-const HEAP: &[&str] = &[
-    "vec!",
-    "Vec::",
-    "String",
-    "Box",
-    "BTreeMap",
-    "BTreeSet",
-    "with_capacity",
-    "collect",
-    "to_vec",
-    "to_owned",
-    "to_string",
-    "format!",
-    ".clone()",
-    "insert(",
-    "entry(",
-    "from(",
-    ".into()",
-    "shrink_to",
-    "split_off",
-    "drop(",
-    "mem::take",
-    "mem::replace",
-    "resize",
-    "push",
-];
-
-/// The body of the function whose head starts with `head`, to its closing
-/// brace at the head's indent.
-fn body<'a>(text: &'a str, head: &str) -> &'a str {
-    let at = text.find(head).unwrap_or_else(|| panic!("`{head}` is in home.rs"));
-    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let indent = &text[line_start..at];
-    let close = format!("\n{indent}}}\n");
-    let end = text[at..].find(&close).unwrap_or_else(|| panic!("`{head}` closes"));
-    &text[at..at + end]
-}
-
-/// The heap words a body's code names, comments left out. A number's
-/// widening (`u32::from(`) makes no block, so it is not read as `from(`.
-fn heap_words(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in body.lines() {
-        let mut code = line.split("//").next().unwrap().to_string();
-        for widen in ["u16::from(", "u32::from(", "u64::from("] {
-            code = code.replace(widen, "");
-        }
-        for word in HEAP {
-            if code.contains(word) {
-                found.push(format!("`{word}`: {}", line.trim()));
-            }
-        }
-    }
-    found
-}
 
 #[test]
 fn a_lookup_names_no_heap_word() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/home.rs")).unwrap();
-    for head in [
-        "pub fn record(",
-        "pub fn preferred(",
-        "pub fn incarnation(",
-        "pub fn leader(",
-        "pub fn prefers(",
-        "pub fn without(",
-        "pub fn member(",
-        "pub fn group_of(",
-        "fn rec(",
-        "fn count_of(",
-        "fn read(&self)",
-    ] {
-        let found = heap_words(body(&text, head));
-        assert!(found.is_empty(), "{head}: {}", found.join("\n"));
-    }
-    // The scan can fail: each planted line is found.
-    for planted in [
-        "let v = Vec::new();",
-        "let s = String::from(a);",
-        "self.slots.push(0);",
-        "let w = m.clone();",
-        "let b = Box::from(u32::from(a));",
-    ] {
-        let text = format!("    pub fn record(&self) {{\n        {planted}\n    }}\n");
-        assert!(!heap_words(body(&text, "pub fn record(")).is_empty(), "the scan missed `{planted}`");
-    }
+    let applies = "a record's apply, which the room check below watches";
+    Source::of(env!("CARGO_MANIFEST_DIR"), "home.rs").none_but(
+        &[
+            ("pub address: String,", "a machine's address, held in its row"),
+            ("pub reason: String,", "a group's reason, held in the table"),
+            ("-> Own {", "made once"),
+            ("pub fn apply(", applies),
+            ("fn keep(", applies),
+            ("fn take_members(", applies),
+            ("fn group(&mut self", applies),
+            ("fn prefer(", applies),
+            ("fn take(", applies),
+            ("fn cap_of(", "the room a text holds, for the tally"),
+        ],
+        &[],
+    );
 }
 
 /// With the tally: a table of a resource with 16 runs or fewer keeps no

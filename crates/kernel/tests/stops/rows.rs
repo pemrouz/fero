@@ -4,7 +4,7 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, dials, hold, same, step_yes, stopping, Row, LEAVE};
+use super::{asked, hold, same, step_yes, stopping, Row, DIALS, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
 pub const ROWS: &[(&str, Row)] = &[
@@ -82,12 +82,8 @@ pub const ROWS: &[(&str, Row)] = &[
     ("no_yes_while_a_change_is_in_flight", no_yes_while_a_change_is_in_flight),
     ("no_yes_without_a_majority_of_the_voters_left", no_yes_without_a_majority_of_the_voters_left),
     ("a_voter_that_says_retiring_is_not_counted_for_the_yes", a_voter_that_says_retiring_is_not_counted_for_the_yes),
-    ("as_written_a_dead_voter_left_behind_holds_the_yes", as_written_a_dead_voter_left_behind_holds_the_yes),
-    ("with_the_seam_on_a_dead_voter_left_behind_does_not", with_the_seam_on_a_dead_voter_left_behind_does_not),
-    (
-        "as_written_a_dead_new_voter_behind_holds_the_leave_for_good",
-        as_written_a_dead_new_voter_behind_holds_the_leave_for_good,
-    ),
+    ("a_dead_voter_left_behind_holds_no_yes", a_dead_voter_left_behind_holds_no_yes),
+    ("a_dead_new_voter_behind_holds_no_leave", a_dead_new_voter_behind_holds_no_leave),
     ("a_yes_is_given_once_an_ask", a_yes_is_given_once_an_ask),
     (
         "under_steady_writes_a_voter_that_leaves_drops_every_yes",
@@ -517,7 +513,7 @@ fn the_leader_removes_a_retiring_leaver_from_two_voters() -> Result<(), String> 
     let w =
         W { voters: vec![A, B], placement: vec![A, B], record: Some(updated(&[A, B], &[], &[A, B], 10)), ..healthy() }
             .says(B, RETIRING);
-    let mut b = asked(&w, B, 0, dials(false));
+    let mut b = asked(&w, B, 0);
     same("the step", b.step(NOW), Got::Remove(B))
 }
 
@@ -528,7 +524,7 @@ fn three_no_spare() -> W {
 
 /// `clean-stop.1`: the leaver stays a voter, absent, and gets its yes.
 fn a_leave_with_no_spare_gets_its_yes_and_stays_a_voter() -> Result<(), String> {
-    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    let mut b = asked(&three_no_spare(), B, 0);
     let (got, yes) = step_yes(&mut b);
     hold(got != Got::Remove(B), "a retiring voter with no spare removed")?;
     same("the yes", yes, Some((B, 12)))
@@ -537,7 +533,7 @@ fn a_leave_with_no_spare_gets_its_yes_and_stays_a_voter() -> Result<(), String> 
 /// A spare `D` can take `B`'s place: the step heals first, and the leave
 /// waits for it.
 fn a_leave_waits_while_a_spare_can_take_its_place() -> Result<(), String> {
-    let mut b = asked(&three_no_spare().with(D, UP), B, 0, dials(false));
+    let mut b = asked(&three_no_spare().with(D, UP), B, 0);
     let (got, yes) = step_yes(&mut b);
     same("the yes", yes, None)?;
     hold(matches!(got, Got::Place(_)), &format!("the step gave {got:?}, not the spare's place"))
@@ -558,14 +554,14 @@ fn a_placed_spare_that_cannot_be_reached_holds_no_leave() -> Result<(), String> 
     }
     .with(D, M { st: St::Down(10), ..UP })
     .answer(D, 0, None);
-    let mut b = asked(&w, B, 0, dials(false));
+    let mut b = asked(&w, B, 0);
     let mut yes = None;
     for k in 0..3 {
         b.step(NOW + k);
         yes = yes.or(b.heal.yes().map(|(p, i)| (crate::heals::letter(p), i)));
     }
     same("the yes", yes, Some((B, 12)))?;
-    let mut b = asked(&w.answer(D, 12, Some(0)), B, 0, dials(false));
+    let mut b = asked(&w.answer(D, 12, Some(0)), B, 0);
     let (_, yes) = step_yes(&mut b);
     same("a learner that answers", yes, None)
 }
@@ -578,7 +574,7 @@ fn a_leaver_out_of_the_config_gets_its_yes() -> Result<(), String> {
         ..healthy()
     }
     .says(B, RETIRING);
-    let mut b = asked(&w, B, 0, dials(false));
+    let mut b = asked(&w, B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 12)))
 }
@@ -586,20 +582,20 @@ fn a_leaver_out_of_the_config_gets_its_yes() -> Result<(), String> {
 /// `clean-stop.2` and the model's `goindex`: the yes names the least index
 /// the voters left hold, `C`'s.
 fn the_yes_names_the_least_index_the_voters_left_hold() -> Result<(), String> {
-    let mut b = asked(&three_no_spare().answer(C, 14, Some(0)), B, 0, dials(false));
+    let mut b = asked(&three_no_spare().answer(C, 14, Some(0)), B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 14)))
 }
 
 fn no_yes_while_a_voter_left_lacks_the_commit() -> Result<(), String> {
-    let mut b = asked(&three_no_spare().answer(C, 11, Some(0)), B, 0, dials(false));
+    let mut b = asked(&three_no_spare().answer(C, 11, Some(0)), B, 0);
     let (got, yes) = step_yes(&mut b);
     same("the yes", yes, None)?;
     same("the step", got, Got::Wait)
 }
 
 fn no_yes_while_a_change_is_in_flight() -> Result<(), String> {
-    let mut b = asked(&W { busy: Some(13), ..three_no_spare() }, B, 0, dials(false));
+    let mut b = asked(&W { busy: Some(13), ..three_no_spare() }, B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, None)
 }
@@ -607,7 +603,7 @@ fn no_yes_while_a_change_is_in_flight() -> Result<(), String> {
 /// `C` does not answer now: the voters left that answer, `A` alone, are
 /// not a majority of three.
 fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
-    let mut b = asked(&three_no_spare().answer(C, 12, Some(5_000)), B, 0, dials(false));
+    let mut b = asked(&three_no_spare().answer(C, 12, Some(5_000)), B, 0);
     let (got, yes) = step_yes(&mut b);
     same("the yes", yes, None)?;
     same("the step", got, Got::Wait)
@@ -620,7 +616,7 @@ fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
 /// `B` and then `C` each had one).
 fn a_voter_that_says_retiring_is_not_counted_for_the_yes() -> Result<(), String> {
     let w = three_no_spare().says(C, RETIRING);
-    let mut b = asked(&w, B, 0, dials(false));
+    let mut b = asked(&w, B, 0);
     let (got, yes) = step_yes(&mut b);
     same("the yes, of three", yes, None)?;
     same("the step, of three", got, Got::Wait)?;
@@ -633,7 +629,7 @@ fn a_voter_that_says_retiring_is_not_counted_for_the_yes() -> Result<(), String>
     }
     .says(B, RETIRING)
     .says(C, RETIRING);
-    let mut b = asked(&w, B, 0, dials(false));
+    let mut b = asked(&w, B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes, of five", yes, Some((B, 12)))
 }
@@ -647,28 +643,20 @@ fn five_one_behind() -> W {
         .answer(E, 10, Some(5_000))
 }
 
-/// The owner's seam off (HEAL 7.3 item 14): "every voter left" read as
-/// written, so `E` holds the yes.
-fn as_written_a_dead_voter_left_behind_holds_the_yes() -> Result<(), String> {
-    let mut b = asked(&five_one_behind(), B, 0, dials(false));
-    let (_, yes) = step_yes(&mut b);
-    same("the yes", yes, None)
-}
-
-/// The seam on: the voters left that answer, `A`, `C` and `D`, are a
-/// majority of five and hold the commit.
-fn with_the_seam_on_a_dead_voter_left_behind_does_not() -> Result<(), String> {
-    let mut b = asked(&five_one_behind(), B, 0, dials(true));
+/// `clean-stop.2` (HEAL 2.7, "One reading"): the voters left that
+/// answer, `A`, `C` and `D`, are a majority of five and hold the commit,
+/// so `E`, dead behind it, holds no yes.
+fn a_dead_voter_left_behind_holds_no_yes() -> Result<(), String> {
+    let mut b = asked(&five_one_behind(), B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 12)))
 }
 
-/// HEAL 2.7's seam, the clean-stop model's `lv-nomajhold`: `B` is out of
-/// the config `A`, `C`, `D`, and `D`, its new voter, is gone for good
-/// behind the commit, with no spare. As written no yes ever comes, and
-/// `B` is none of the voters, so the group keeps it and `.3` never stops
-/// it: the leave waits for good. With the seam on, the yes comes.
-fn as_written_a_dead_new_voter_behind_holds_the_leave_for_good() -> Result<(), String> {
+/// The clean-stop model's `lv-nomajhold`: `B` is out of the config `A`,
+/// `C`, `D`, and `D`, its new voter, is gone for good behind the commit,
+/// with no spare. `A` and `C` answer, a majority, so the yes comes; read
+/// over every voter left, none would, and the leave would wait for good.
+fn a_dead_new_voter_behind_holds_no_leave() -> Result<(), String> {
     let three = [A, C, D];
     let w = W {
         voters: three.to_vec(),
@@ -679,17 +667,9 @@ fn as_written_a_dead_new_voter_behind_holds_the_leave_for_good() -> Result<(), S
     .says(B, RETIRING)
     .st(D, St::Gone)
     .answer(D, 10, Some(5_000));
-    let mut b = asked(&w, B, 10 * LEAVE, dials(false));
+    let mut b = asked(&w, B, 10 * LEAVE);
     let (_, yes) = step_yes(&mut b);
-    same("the yes, as written", yes, None)?;
-    let mut b = asked(&w, B, 10 * LEAVE, dials(true));
-    let (_, yes) = step_yes(&mut b);
-    same("the yes, the seam on", yes, Some((B, 12)))?;
-    let at_b = W { me: B, ..w }.build();
-    let kept = keeps(peer(B), &peers(&three), &at_b.machines);
-    hold(kept, "the group does not keep the leaver")?;
-    let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
-    same("long past the due time", s.exit(T + 100 * LEAVE), Exit::Wait)
+    same("the yes", yes, Some((B, 12)))
 }
 
 /// HEAL 7.2 item 15, open: under a write each round trip, the voters'
@@ -712,7 +692,7 @@ fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), Strin
         b.heal.answer(peer(B), end - 1, false, now);
         b.heal.answer(peer(C), end - 1, false, now);
         if going.ask(now, AGAIN) {
-            b.heal.leave(peer(B), now, &dials(false));
+            b.heal.leave(peer(B), now, &DIALS);
         }
         b.step(now);
         if let Some((_, index)) = b.heal.yes() {
@@ -727,12 +707,12 @@ fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), Strin
 }
 
 fn a_yes_is_given_once_an_ask() -> Result<(), String> {
-    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    let mut b = asked(&three_no_spare(), B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the first yes", yes, Some((B, 12)))?;
     let (_, yes) = step_yes(&mut b);
     same("a second step", yes, None)?;
-    b.heal.leave(peer(B), NOW, &dials(false));
+    b.heal.leave(peer(B), NOW, &DIALS);
     let (_, yes) = step_yes(&mut b);
     same("a new ask", yes, Some((B, 12)))
 }
@@ -746,7 +726,7 @@ fn three_one_dead() -> W {
 /// `clean-stop.5`: past `leave.ms` since the ask first came, the voters
 /// but the leaver that answer, `A`, are not a majority: `C` goes.
 fn a_dead_voter_is_removed_for_a_leave_past_leave_ms() -> Result<(), String> {
-    let mut b = asked(&three_one_dead(), B, LEAVE, dials(false));
+    let mut b = asked(&three_one_dead(), B, LEAVE);
     same("the step", b.step(NOW), Got::Remove(C))
 }
 
@@ -764,19 +744,19 @@ fn a_dead_voter_of_five_is_removed_for_a_leave_past_leave_ms() -> Result<(), Str
     .says(B, RETIRING)
     .answer(D, 12, Some(5_000))
     .answer(E, 12, Some(5_000));
-    let mut b = asked(&w, B, LEAVE, dials(false));
+    let mut b = asked(&w, B, LEAVE);
     same("the step", b.step(NOW), Got::Remove(D))
 }
 
 fn no_dead_voter_is_removed_before_leave_ms() -> Result<(), String> {
-    let mut b = asked(&three_one_dead(), B, LEAVE - 1, dials(false));
+    let mut b = asked(&three_one_dead(), B, LEAVE - 1);
     same("the step", b.step(NOW), Got::Wait)
 }
 
 /// Five voters, `B` leaving, `E` dead: `A`, `C` and `D` answer, a
 /// majority, so nothing is removed for the leave.
 fn no_dead_voter_is_removed_while_a_majority_answers() -> Result<(), String> {
-    let mut b = asked(&five_one_behind(), B, LEAVE, dials(false));
+    let mut b = asked(&five_one_behind(), B, LEAVE);
     let got = b.step(NOW);
     hold(got != Got::Remove(E), "a dead voter removed while a majority answers")
 }
@@ -786,7 +766,7 @@ fn no_dead_voter_is_removed_while_a_majority_answers() -> Result<(), String> {
 /// so nothing is removed while the leaver does not answer.
 fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String> {
     let w = three_one_dead().answer(B, 12, Some(5_000));
-    let mut b = asked(&w, B, LEAVE, dials(false));
+    let mut b = asked(&w, B, LEAVE);
     same("the step", b.step(NOW), Got::Wait)
 }
 
@@ -804,9 +784,9 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     }
     .says(D, RETIRING);
     let mut b = w.build();
-    b.heal.leave(peer(D), NOW - LEAVE, &dials(false));
+    b.heal.leave(peer(D), NOW - LEAVE, &DIALS);
     same("the learner's ask", b.step(NOW), Got::Wait)?;
-    b.heal.leave(peer(B), NOW - LEAVE, &dials(false));
+    b.heal.leave(peer(B), NOW - LEAVE, &DIALS);
     same("the ask kept", b.heal.leaver().map(crate::heals::letter), Some(B))?;
     same("the voter's leave", b.step(NOW + 1), Got::Remove(C))
 }
@@ -816,11 +796,11 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
 /// it left is dropped, so no voter is removed and no yes is given for it
 /// (as first built, `C` was removed for it).
 fn a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring() -> Result<(), String> {
-    let mut b = asked(&healthy().answer(C, 12, Some(5_000)), B, LEAVE, dials(false));
+    let mut b = asked(&healthy().answer(C, 12, Some(5_000)), B, LEAVE);
     let got = b.step(NOW);
     hold(got != Got::Remove(C), "a dead voter removed for a leave that no longer runs")?;
     same("the ask kept", b.heal.leaver().map(crate::heals::letter), None)?;
-    let mut b = asked(&healthy(), B, 0, dials(false));
+    let mut b = asked(&healthy(), B, 0);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, None)
 }
@@ -828,7 +808,7 @@ fn a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring() -> Result<(), S
 /// The clean-stop model's `deadask`: once the ask has its yes, a voter
 /// that dies later is not removed for it.
 fn no_dead_voter_is_removed_once_the_leave_has_its_yes() -> Result<(), String> {
-    let mut b = asked(&three_no_spare(), B, LEAVE, dials(false));
+    let mut b = asked(&three_no_spare(), B, LEAVE);
     let (_, yes) = step_yes(&mut b);
     same("the yes", yes, Some((B, 12)))?;
     // Time passes: only the leaver answers now, `C` does not.
@@ -839,7 +819,7 @@ fn no_dead_voter_is_removed_once_the_leave_has_its_yes() -> Result<(), String> {
 }
 
 fn a_gain_forgets_the_last_terms_ask() -> Result<(), String> {
-    let mut b = asked(&three_no_spare(), B, 0, dials(false));
+    let mut b = asked(&three_no_spare(), B, 0);
     b.heal.lead(12);
     same("the leaver kept", b.heal.leaver(), None)?;
     let (_, yes) = step_yes(&mut b);

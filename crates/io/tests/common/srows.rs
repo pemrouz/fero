@@ -45,20 +45,22 @@
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, RealDisk};
 use ::io::journal;
-use ::io::kthread::{Call, Loop};
+use ::io::kthread::Call;
 use ::io::links::{self, Close};
 use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
+use ::io::tape::Threads;
 use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
+use super::server::{self, leads, ports, turn_all, turn_until, Halts};
 use super::{held_off, open_with, shown, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
@@ -75,62 +77,16 @@ pub const SERVER_ROWS: &[(&str, Row)] = &[
 /// the cloud box, past the lease's 300 ms.
 const WRITES: u64 = 600_000;
 
-pub type Halts = Arc<Mutex<Vec<String>>>;
-
+/// A server of one on `dir` and `disk`, with a short lease and `piece` the
+/// most a restore's piece holds, its groups on one kernel thread.
 fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, piece: u64, halts: &Halts) -> Opts {
-    let h = Arc::clone(halts);
-    let l = Arc::clone(halts);
     Opts {
-        project: "shop".into(),
-        hosts: hosts.to_vec(),
-        me: 0,
-        dir: dir.path().to_path_buf(),
         disk,
         lease: DIALS,
         journal: journal::Dials { piece, ..journal::Dials::SHELL },
-        links: links::Dials::default(),
-        raft: kernel::Dials::default(),
-        flow: kernel::flow::Dials::default(),
-        run: Loop::SHELL,
-        tape: ::io::tape::Dials::SHELL,
-        wake: Some(::io::kthread::unpark(thread::current())),
-        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
-        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        early: false,
-        asks: None,
-        tape_off: false,
-        time_steps: false,
-        tls: None,
-        meter: None,
-        threads: ::io::tape::Threads::One,
+        threads: Threads::One,
+        ..server::opts(dir, hosts, 0, halts)
     }
-}
-
-/// Turns until `what` holds or `ms` pass: whether it did.
-fn turn_until(s: &Server, room: &mut Room, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
-    let end = Instant::now() + Duration::from_millis(ms);
-    while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL
-        // 2.2).
-        if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(room);
-        }
-        if what(s) {
-            return true;
-        }
-    }
-    false
-}
-
-fn leads(s: &Server) -> bool {
-    let st = s.stats();
-    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
-}
-
-/// `n` ports free on loopback now.
-pub fn ports(n: usize) -> Vec<String> {
-    let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();
-    held.iter().map(|l| l.local_addr().unwrap().to_string()).collect()
 }
 
 /// Server `me` of `hosts` on `dir` and the real disk, with `raft`'s and
@@ -144,27 +100,6 @@ pub fn member_opts(
     halts: &Halts,
 ) -> Opts {
     Opts { me, raft, links, ..opts(dir, hosts, Arc::new(RealDisk), journal::Dials::SHELL.piece, halts) }
-}
-
-/// The stand-in main thread of every server in `servers` at once: each
-/// server that woke gets a turn, until `what` holds or `ms` pass. Whether
-/// it held.
-pub fn turn_all(servers: &[&Server], room: &mut Room, ms: u64, what: impl Fn() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_millis(ms);
-    while Instant::now() < end {
-        for s in servers {
-            if s.woke() {
-                let _ = s.turn(room);
-            }
-        }
-        if what() {
-            return true;
-        }
-        // Any server's wake unparks this thread; each one's count says
-        // which.
-        thread::park_timeout(Duration::from_millis(5));
-    }
-    false
 }
 
 /// The links' counts of every server: closes for silence, dials.
@@ -208,18 +143,17 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
-    let mut room = Room::new(64 << 20);
     // The first life: the writes, in entries of many writes each.
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    check!(turn_until(&s, &mut room, 10_000, leads), "the first life leads");
+    check!(turn_until(&s, 10_000, leads), "the first life leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
     o.rows = 100_000;
     let stop = Arc::new(AtomicBool::new(false));
     let st = Arc::clone(&stop);
     let writer = thread::spawn(move || Load::new(o).run(WRITES, &st, true));
-    check!(turn_until(&s, &mut room, 60_000, |_| writer.is_finished()), "the writes end");
+    check!(turn_until(&s, 60_000, |_| writer.is_finished()), "the writes end");
     writer.join().unwrap()?;
     let applied = s.stats().applied[0].load(Ordering::Acquire);
     check!(s.stop(), "the first life stops cleanly");
@@ -250,7 +184,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
         let _ = o.life.release();
         return Err("the starter took the dir from a live holder, whose kernel thread was in a long step".into());
     }
-    let caught = turn_until(&s, &mut room, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
+    let caught = turn_until(&s, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
     drop(s);
     check!(held_off(&r), "the starter was refused, not dir-held: {}", shown(&r));
     check!(still, "the starter's judgement outlasted the step: no bite here");
@@ -264,19 +198,18 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
-    let mut room = Room::new(64 << 20);
-    let group = |o: Opts| Opts { threads: ::io::tape::Threads::Group, ..o };
+    let group = |o: Opts| Opts { threads: Threads::Group, ..o };
     // The first life: the writes, all in one partition, so one group.
     let s = Server::start(group(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts))).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    check!(turn_until(&s, &mut room, 10_000, leads), "the first life leads");
+    check!(turn_until(&s, 10_000, leads), "the first life leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
     o.rows = 100_000;
     let stop = Arc::new(AtomicBool::new(false));
     let st = Arc::clone(&stop);
     let writer = thread::spawn(move || Load::new(o).run(WRITES, &st, true));
-    check!(turn_until(&s, &mut room, 60_000, |_| writer.is_finished()), "the writes end");
+    check!(turn_until(&s, 60_000, |_| writer.is_finished()), "the writes end");
     writer.join().unwrap()?;
     let applied: Vec<u64> = s.stats().applied.iter().map(|a| a.load(Ordering::Acquire)).collect();
     check!(s.stop(), "the first life stops cleanly");
@@ -313,7 +246,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let starter = FaultDisk::new(who_ns2(42), &world);
     let r = open_with(&starter, &dir);
     let still = views[long].stats.steps.load(Ordering::Acquire) == last[long].0;
-    let caught = turn_until(&s, &mut room, 30_000, |s| {
+    let caught = turn_until(&s, 30_000, |s| {
         s.stats().applied.iter().zip(&applied).all(|(a, &b)| a.load(Ordering::Acquire) >= b)
     });
     drop(s);
@@ -339,7 +272,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let tiny = journal::Dials { segment: 4 << 20, margin: (1 << 20) + 4096, cap: 1 << 20, ..journal::Dials::SHELL };
     // The tape off: the room is the journal's.
     let o = Opts {
-        threads: ::io::tape::Threads::Group,
+        threads: Threads::Group,
         journal: tiny,
         tape_off: true,
         ..opts(&dir, &hosts, disk, journal::Dials::SHELL.piece, &halts)
@@ -347,7 +280,7 @@ fn the_journal_s_stop_halts_every_kernel_thread() -> Result<(), String> {
     let s = Server::start(o).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
     let mut room = Room::new(64 << 10);
-    check!(turn_until(&s, &mut room, 10_000, leads), "this server leads both groups");
+    check!(turn_until(&s, 10_000, leads), "this server leads both groups");
     check!(s.views().len() == 3, "{} kernel threads, not 3", s.views().len());
     // From here no file may grow by more than a little: the spare cannot
     // be made. The writes are of both groups.
@@ -428,10 +361,9 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let dir = Scratch::new();
     let hosts = vec![TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()];
     let halts: Halts = Arc::default();
-    let mut room = Room::new(1 << 20);
     let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), 1 << 20, &halts)).map_err(|e| e.to_string())?;
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    check!(turn_until(&s, &mut room, 10_000, leads), "the server leads");
+    check!(turn_until(&s, 10_000, leads), "the server leads");
     let mut o = load::Opts::new("shop", &hosts, "orders", 0xfa17);
     o.window = 64;
     let stop = Arc::new(AtomicBool::new(false));
@@ -439,7 +371,7 @@ fn a_kernel_fault_leaves_its_input_last_on_the_tape() -> Result<(), String> {
     let writer = thread::spawn(move || Load::new(o).run(1 << 40, &st, false));
     // Writes go on until the tape writer has some of the tape.
     let tape = Arc::clone(s.tape_counts());
-    let wrote = turn_until(&s, &mut room, 20_000, |_| tape.done.load(Ordering::Acquire) >= 4);
+    let wrote = turn_until(&s, 20_000, |_| tape.done.load(Ordering::Acquire) >= 4);
     // The plant, with no turn after it: a call the kernel thread never
     // takes would never be answered.
     s.post(Call::Fresh { resource: 1_000 });

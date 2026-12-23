@@ -33,9 +33,10 @@ use wire::value::{put_value, Value};
 use wire::version::Version;
 
 use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE, PROJECT};
-use common::grows::{halted, head, opts, part, red_rows, sealed, Client};
+use common::client::{head, part, sealed, Client};
+use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
-use common::srows::{ports, turn_all, Halts};
+use common::server::{halted, ports, turn_all, Halts};
 use common::Scratch;
 
 /// A write guarded on a row that is there, and refused for it.

@@ -3,7 +3,8 @@
 // answer.test.ts, that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CONFLICT, FeroError, TIMEOUT, codeName, refused } from '../src/error.ts'
+import { CONFLICT, TIMEOUT, codeName } from '../src/codec/code.ts'
+import { FeroError, refused } from '../src/error.ts'
 import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TTL_MORE, changeBytes } from '../src/size.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { op, open } from '../src/index.ts'
@@ -15,22 +16,10 @@ import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
 import { putValue } from '../src/codec/value.ts'
-import { Script, keyIn, opened, settle, settled } from './script.ts'
+import { fails, keyIn, opened, Script, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** What a handle rejects with, or 'resolved'. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The write of the last ASK sent. */
 const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
@@ -500,7 +489,7 @@ test('a version guard that is not one version\'s one text is refused bad-positio
   assert.equal(s.kind('write').length, n)
 })
 
-test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and, since A2, a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)

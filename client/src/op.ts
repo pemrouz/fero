@@ -22,7 +22,8 @@
 import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
-import { INHERITED } from './key.ts'
+import type { Change } from './codec/change.ts'
+import { INHERITED, type Key, keyAtIssue } from './key.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
@@ -160,3 +161,23 @@ export const ttlOnMerge = (resource: string, made: OpAtIssue | null, ttl: number
   made?.op.kind === 'merge' && ttl !== undefined && rule('field-records.2', () => true, false)
     ? refused('field-ttl', resource, { key, detail: 'a ttl on op.merge', hint: 'Set the ttl with a whole-row set: a merge writes fields, and a field takes no ttl.' })
     : null
+
+/**
+ * What one write changes, checked at issue: its op, when its value is one, whose operand is then
+ * the change's value; its key; and a merge's place and ttl. A FeroError at the first that is wrong.
+ */
+export const changeAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, ttl: number | undefined):
+{ key: Key, change: Change, op: WireOp | undefined } | FeroError => {
+  const made = type === 'update' ? opAtIssue(resource, value) : null
+  if (made instanceof FeroError) return made
+  const set = made === null ? value : made.operand
+  const key = keyAtIssue(resource, steps, { type, value: set })
+  if (key instanceof FeroError) return key
+  // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
+  const merged = mergeAtIssue(resource, made, key.path.length > 0, false)
+  if (merged !== null) return merged
+  // A merge makes field records, so its ttl is a field's (spec/SURFACE.md 5.13 picks 9 and 12).
+  const tied = ttlOnMerge(resource, made, ttl, key.text)
+  if (tied !== null) return tied
+  return { key, change: { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }, op: made?.op }
+}

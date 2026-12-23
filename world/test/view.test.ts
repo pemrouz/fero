@@ -4,8 +4,8 @@
 // answer at that position; and every write the runner saw told done is one the viewer checked. What
 // the seeds must show is counted, so the test cannot pass by reading nothing. The check's rows:
 // each fault planted in what the viewer found is red by its name, RP10's join by the ask number
-// alone among them. Hop 9 on `derive` seed 1; the lines, the page and the command. Since HT6
-// (spec/SHELL.md 2.15) each runs under `group`, the runner's own setting, a tape a kernel thread,
+// alone among them. Hop 9 on `derive` seed 1; the lines, the page and the command. Each
+// (spec/SHELL.md 2.15) runs under `group`, the runner's own setting, a tape a kernel thread,
 // and what must hold under both under `one` beside it; and what a life's threads had between them,
 // an ask of a frame taken in part and a hand-off, each red by name when a side of it is taken away.
 import { test } from 'node:test'

@@ -15,7 +15,10 @@ doctest = false
 # Only the simulator turns it on. A build that ships must never have it; the
 # check `node tools/kernel-switch.mjs` says why a test here cannot hold that.
 switch = ["rule/switch"]
-# The counters the simulator's minima read. Off, they compile to nothing.
+# The counters the simulator's minima and the tests of a buffer's room read.
+# Off, they compile to nothing. A test run of the whole workspace has them,
+# since the simulator does; the kernel's tests alone want
+# `--features switch,tally`.
 tally = []
 # For timing only: the overlay A2's timed reading set beside the walk
 # (spec/SURFACE.md 5.6). A build that ships never turns it on.
@@ -35,6 +38,8 @@ wire = { path = "../wire" }
 # The runner of healing's tables. It turns no switch on, so the kernel's own
 # tests run without the markers unless `switch` is asked for.
 rule = { path = "../rule", features = ["plants"] }
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
 
 [lints]
 workspace = true

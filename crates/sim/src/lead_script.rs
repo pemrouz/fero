@@ -20,7 +20,7 @@
 //! drives it; the handlers' programs are below.
 
 use crate::exec::{Chaos, Exec};
-use crate::lead::{AnswerOut, Path, Plant, Plantable, RowRead, StreamOption, Val, Verdict, Version, Writer};
+use crate::lead::{AnswerOut, Path, Plant, RowRead, StreamOption, Val, Verdict, Version, Writer};
 use crate::lead::{Ask, AskBody, Call, CallId, Change, ChangeKind, Config, Guard, HandIn, Key, LeadWorld, Method};
 use crate::lead::{GROUPS, MOVED, SERVERS};
 use crate::lead_client::Status;
@@ -273,7 +273,7 @@ fn script_config(name: &'static str) -> Config {
 }
 
 /// A script's run: the executive, and the scenario's name for messages.
-struct Run<P: Path + Plantable> {
+struct Run<P: Path> {
     e: Exec<World<P>>,
     name: &'static str,
 }
@@ -299,7 +299,7 @@ fn obj() -> Val {
     Val::Obj(vec![(b"g".to_vec(), Val::Int(1))])
 }
 
-impl<P: Path + Plantable> Run<P> {
+impl<P: Path> Run<P> {
     /// A calm world, ticked until both groups lead.
     fn new(name: &'static str, plant: Plant, opt: StreamOption) -> Result<Run<P>, String> {
         Run::with(name, plant, opt, script_config(name))
@@ -510,7 +510,7 @@ impl<P: Path + Plantable> Run<P> {
 /// Runs one scenario with a planted mistake switched on (or `Plant::None`).
 /// A monitor that fires panics; a scenario that does not reach its point
 /// returns an error.
-pub fn scenario<P: Path + Plantable>(name: &str, plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+pub fn scenario<P: Path>(name: &str, plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     match name {
         "lag-two-writes" => lag_two_writes::<P>(plant, opt),
         "new-key-tail" => new_key_tail::<P>(plant, opt),
@@ -539,7 +539,7 @@ fn sell(k: &Key, pick: u32) -> Call {
 
 /// `sell-race` (M5): `sell` reads a hot row as of the last take; a plain
 /// write to it is taken meanwhile; the hand-in comes late.
-fn sell_race<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn sell_race<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("sell-race", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let p = key(0, "a");
@@ -562,7 +562,7 @@ fn sell_race<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<Sce
 
 /// `read-between` (M6, a listener on): a row written and applied after
 /// the stand-in's last take reads as of that take.
-fn read_between<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn read_between<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let cfg = Config { listen: true, reads_per_take: 8, ..script_config("read-between") };
     let mut r = Run::<P>::with("read-between", plant, opt, cfg)?;
     for s in 0..SERVERS {
@@ -582,9 +582,9 @@ fn read_between<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<
 }
 
 /// `listen-window` (M7, a listener on): a window with records on two rows,
-/// two of them on one row, which the kernel's path tells one notice a row
-/// (spec/SURFACE.md 5.15) and the model's a notice a record.
-fn listen_window<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+/// two of them on one row, which the kernel tells one notice a row
+/// (spec/SURFACE.md 5.15).
+fn listen_window<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let cfg = Config { listen: true, reads_per_take: 8, ..script_config("listen-window") };
     let mut r = Run::<P>::with("listen-window", plant, opt, cfg)?;
     for s in 0..SERVERS {
@@ -612,7 +612,7 @@ fn listen_window<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result
 
 /// `late-hand-in` (X4, s03): a run's hand-in held on its way down while its
 /// server loses its leadership and wins one again in a later term.
-fn late_hand_in<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn late_hand_in<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("late-hand-in", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let p = key(0, "a");
@@ -644,7 +644,7 @@ fn late_hand_in<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<
 /// `call-unknown` (s01, s02, s10): a repeat waits for an entry not yet
 /// committed; then a call is told `unknown` while the write before it in
 /// its stream is lost, and the writer's next ask follows the rechain.
-fn call_unknown<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn call_unknown<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let cfg = Config {
         timeout_min: 3,
         timeout_span: 1,
@@ -735,14 +735,11 @@ impl BehindCounts {
 /// refused `gap` or `retry` sent again after 1 tick, client timeouts off.
 /// A handler's writes are handed in 1 tick after its turn (the page leaves
 /// that dial open).
-pub fn call_behind<P: Path + Plantable>(opt: StreamOption) -> Result<BehindCounts, String> {
+pub fn call_behind<P: Path>(opt: StreamOption) -> Result<BehindCounts, String> {
     call_behind_run::<P>(Plant::None, opt).map(|(_, b)| b)
 }
 
-fn call_behind_run<P: Path + Plantable>(
-    plant: Plant,
-    opt: StreamOption,
-) -> Result<(&'static str, BehindCounts), String> {
+fn call_behind_run<P: Path>(plant: Plant, opt: StreamOption) -> Result<(&'static str, BehindCounts), String> {
     let off = u32::MAX / 4;
     let cfg = Config {
         chaos: Chaos { ticks: 0, delay_min: 1, delay_span: 1, ..Chaos::CALM },
@@ -786,7 +783,7 @@ fn call_behind_run<P: Path + Plantable>(
 /// `nested`, `nest-pipe`, `nest-cross` and `chain`: models/call-stream's
 /// scripts `Nest`, `NestPipe`, `NestCross` and `Chain`, by server code on
 /// one server that leads both groups.
-fn nested<P: Path + Plantable>(name: &str, plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn nested<P: Path>(name: &str, plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let n = match name {
         "nested" => "nested",
         "nest-pipe" => "nest-pipe",
@@ -842,7 +839,7 @@ fn nested<P: Path + Plantable>(name: &str, plant: Plant, opt: StreamOption) -> R
 /// `cross-trees`: two clients' calls on rows led by two servers; each
 /// handler calls a row of the other server's group, whose handler calls
 /// back through its own server's session.
-fn cross_trees<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn cross_trees<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("cross-trees", plant, opt)?;
     let s1 = r.w().leader_of(0).expect("a leader");
     let s2 = (s1 + 1) % SERVERS;
@@ -862,7 +859,7 @@ fn cross_trees<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<S
 
 /// `leader-stream` (s14): hand-ins in two terms of a group; a gain builds
 /// the slot leader's stream again.
-fn leader_stream<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn leader_stream<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("leader-stream", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let p = key(0, "a");
@@ -882,7 +879,7 @@ fn leader_stream<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result
 /// `lag-two-writes` (M1): two writes with the same guard while the first
 /// waits to apply. The second must be refused conflict with the first's
 /// version.
-fn lag_two_writes<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn lag_two_writes<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("lag-two-writes", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -907,7 +904,7 @@ fn lag_two_writes<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Resul
 /// `new-key-tail` (M1o, X1, X2): a new key written, then written again with
 /// its first version as the guard while the first waits to apply; then, once
 /// the first applied and the second not, a third with the second's version.
-fn new_key_tail<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn new_key_tail<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("new-key-tail", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let n = key(0, "n0");
@@ -941,7 +938,7 @@ fn new_key_tail<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<
 
 /// `remove-tail` (M1p, G1, G2, G3): a row removed, then removed again and
 /// written to by a field, all while the first remove waits to apply.
-fn remove_tail<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn remove_tail<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("remove-tail", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -968,7 +965,7 @@ fn remove_tail<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<S
 /// `gain-fold` (M2, M2c, M2t): the leader dies with three batches the
 /// followers hold unapplied, the last not yet committed there; then a write
 /// with the old guard at the new leader.
-fn gain_fold<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn gain_fold<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("gain-fold", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -1009,7 +1006,7 @@ fn gain_fold<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<Sce
 /// heal, A's tail is cut and B's entries commit; then A leads again. While
 /// A is cut, every client message is lost, so the writes in A's tail come
 /// back only once A leads again: B's writes are server code on B.
-fn cut_and_replace<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn cut_and_replace<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("cut-and-replace", plant, opt)?;
     let a_srv = r.w().leader_of(0).expect("a leader");
     let (b, c, d) = (key(0, "b"), key(0, "c"), key(0, "d"));
@@ -1056,7 +1053,7 @@ fn cut_and_replace<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Resu
 /// `answer-timing` (X5, X6): a write and a refusal judged by a leader whose
 /// links to other servers are cut: nothing may answer before it commits, and
 /// both answer `unknown` when the leader steps down.
-fn answer_timing<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn answer_timing<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("answer-timing", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -1082,7 +1079,7 @@ fn answer_timing<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result
 
 /// `field-97` (X7): 110 field writes to one row, which the followers apply
 /// from the log's bytes.
-fn field_97<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn field_97<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("field-97", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -1103,7 +1100,7 @@ fn field_97<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<Scen
 /// `transfer-drop` (D1): a leader transfer starts, then a write is proposed,
 /// and Raft drops it. The write is refused `moved`, naming the transfer's
 /// target (`writer-judging.11`), and lands once the transfer ends.
-fn transfer_drop<P: Path + Plantable>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
+fn transfer_drop<P: Path>(plant: Plant, opt: StreamOption) -> Result<ScenarioReport, String> {
     let mut r = Run::<P>::new("transfer-drop", plant, opt)?;
     let l = r.w().leader_of(0).expect("a leader");
     let a = key(0, "a");
@@ -1186,12 +1183,9 @@ mod tests {
         extern crate std;
         const ALONE: &str = "LEAD_ORDER_ALONE";
         if std::env::var_os(ALONE).is_none() {
-            let me = std::env::current_exe().expect("this test's binary");
             let name = "lead_script::tests::the_order_monitor_sees_a_break_that_applies_after_its_answer";
-            let out = std::process::Command::new(me).args(["--exact", name]).env(ALONE, "1").output();
-            let out = out.expect("the test runs again");
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            let (passed, text) = rule::copy::again(&[name], &[(ALONE, "1")]);
+            assert!(passed, "{text}");
             return;
         }
         // Under the control a write made behind a call to its partition is

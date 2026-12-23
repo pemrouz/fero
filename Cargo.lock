@@ -44,6 +44,7 @@ name = "directory"
 version = "0.0.0"
 dependencies = [
  "rule",
+ "scan",
  "wire",
 ]
 
@@ -58,6 +59,7 @@ name = "flow"
 version = "0.0.0"
 dependencies = [
  "rule",
+ "scan",
  "wire",
 ]
 
@@ -81,6 +83,7 @@ dependencies = [
  "nix",
  "rule",
  "rustls",
+ "scan",
  "sim",
  "wire",
 ]
@@ -92,6 +95,7 @@ dependencies = [
  "flow",
  "raft",
  "rule",
+ "scan",
  "wire",
 ]
 
@@ -129,6 +133,7 @@ name = "node"
 version = "0.0.0"
 dependencies = [
  "io",
+ "scan",
 ]
 
 [[package]]
@@ -146,6 +151,7 @@ name = "raft-harness"
 version = "0.0.0"
 dependencies = [
  "raft",
+ "scan",
 ]
 
 [[package]]
@@ -201,6 +207,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "scan"
+version = "0.0.0"
+
+[[package]]
 name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -213,6 +223,7 @@ dependencies = [
  "kernel",
  "raft",
  "rule",
+ "scan",
  "wire",
 ]
 
@@ -342,6 +353,9 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 [[package]]
 name = "wire"
 version = "0.0.0"
+dependencies = [
+ "scan",
+]
 
 [[package]]
 name = "zeroize"

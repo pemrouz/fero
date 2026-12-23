@@ -43,6 +43,7 @@
 // that the bytes cannot hold, or missing where they need one, is Unencodable), and leaves the
 // writer as it was.
 import { Reader, Writer, Refused, SAFE_END, checkList, checkUint, isWide } from './num.ts'
+import { CONFLICT, DONE, FENCED, INVALID, MOVED, RULE, SCHEMA, THREW, WRONG_CLUSTER, isNamed } from './code.ts'
 import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
 import { readValue, putValue } from './value.ts'
@@ -60,26 +61,17 @@ export const HAS_RESULT = 4
 /** Flag bit 3: a version follows (field 4). */
 export const HAS_VERSION = 8
 
-/** Code 0: done. */
-export const DONE = 0
-/** wrong-cluster (11.7): a failed resource check. */
-export const WRONG_CLUSTER = 124
-
-/** Whether a code is 0, done, or one of the refusal codes SHAPES 11.7 names. */
-export const isNamed = (code: number): boolean =>
-  (code >= 0 && code <= 26) || (code >= 50 && code <= 60) || (code >= 70 && code <= 75) || (code >= 90 && code <= 93)
-  || (code >= 100 && code <= 109) || (code >= 120 && code <= 132) || (code >= 140 && code <= 146)
 /** A leader hint that names no member. */
 export const NO_LEADER_HINT = 255
 
 /** Whether a code carries field 6, retry after: no-leader, moved, retry and the "not now" codes, 70 to 89. */
 export const hasRetry = (code: number): boolean => (code >= 140 && code <= 142) || (code >= 70 && code <= 89)
 /** Whether a code carries field 7, where: moved. */
-export const hasWhere = (code: number): boolean => code === 141
+export const hasWhere = (code: number): boolean => code === MOVED
 /** Whether a code carries field 8, current: conflict and fenced. */
-export const hasCurrent = (code: number): boolean => code === 50 || code === 51
+export const hasCurrent = (code: number): boolean => code === CONFLICT || code === FENCED
 /** Whether a code carries field 9, reason: rule, invalid, schema and threw. */
-export const hasReason = (code: number): boolean => code === 52 || code === 19 || code === 18 || code === 56
+export const hasReason = (code: number): boolean => code === RULE || code === INVALID || code === SCHEMA || code === THREW
 
 /** One run of a layout (field 12, part 5): `len` slots from `first`, held by group `group`. */
 export interface LayoutRun { first: number, len: number, group: number }

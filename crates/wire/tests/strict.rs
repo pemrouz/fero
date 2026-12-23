@@ -5,31 +5,22 @@
 //! The full fuzz loop over records and batches comes with them (the
 //! kernel's design, 3.5 and step B11).
 
+mod draw;
+
+use draw::Rng;
 use wire::num::{put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::text::{put_bytes, put_text};
 use wire::version::put_position;
 use wire::{Reader, Refused};
 
-/// A fixed xorshift, so every run reads the same bytes.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0
-    }
-
-    /// A byte, drawn often from the edges a varint and UTF-8 turn on.
-    fn byte(&mut self) -> u8 {
-        let x = self.next();
-        let edges = [0x00, 0x01, 0x7f, 0x80, 0x81, 0xc3, 0xa9, 0xef, 0xff];
-        if x.is_multiple_of(2) {
-            edges[usize::try_from(x >> 8).unwrap() % edges.len()]
-        } else {
-            (x >> 16).to_le_bytes()[0]
-        }
+/// A byte, drawn often from the edges a varint and UTF-8 turn on.
+fn byte(rng: &mut Rng) -> u8 {
+    let x = rng.next();
+    let edges = [0x00, 0x01, 0x7f, 0x80, 0x81, 0xc3, 0xa9, 0xef, 0xff];
+    if x.is_multiple_of(2) {
+        edges[usize::try_from(x >> 8).unwrap() % edges.len()]
+    } else {
+        (x >> 16).to_le_bytes()[0]
     }
 }
 
@@ -57,7 +48,7 @@ fn random_bytes_are_read_strictly() {
     let mut accepted = [0u32; 9];
     for _ in 0..200_000 {
         let len = usize::try_from(rng.next() % 16).unwrap();
-        let bytes: Vec<u8> = (0..len).map(|_| rng.byte()).collect();
+        let bytes: Vec<u8> = (0..len).map(|_| byte(&mut rng)).collect();
         let k = rng.next() % 9;
         let mut r = Reader::new(&bytes);
         match read_and_write(k, &mut r) {

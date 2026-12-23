@@ -29,5 +29,11 @@ wire = { path = "../wire" }
 # The rule switch the kernel's path arms before each call.
 rule = { path = "../rule", features = ["switch"] }
 
+[dev-dependencies]
+# Runs a test binary again with a switch of its own (src/copy.rs).
+rule = { path = "../rule", features = ["plants"] }
+# Reads the source for tests/rules.rs.
+scan = { path = "../scan" }
+
 [lints]
 workspace = true

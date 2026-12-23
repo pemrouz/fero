@@ -18,10 +18,13 @@
 
 #![allow(dead_code)]
 
+#[path = "../common/draw.rs"]
+mod draw;
 pub mod port;
 pub mod rows;
 pub mod world;
 
+pub use draw::Seeded as Draw;
 use kernel::found::{Bad, Founding, Held, Opener, Opts, Out, Seed};
 use kernel::home::{Home, Own};
 use wire::change::{put_change, Type};
@@ -486,21 +489,7 @@ pub fn bad(r: Result<u32, Bad>) -> Result<u32, String> {
     r.map_err(|e| format!("{e:?}"))
 }
 
-/// A seeded draw: the 64-bit linear congruential generator `homes` uses.
-pub struct Draw(pub u64);
-
 impl Draw {
-    /// A number below `n`.
-    pub fn below(&mut self, n: u64) -> u64 {
-        self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
-        (self.0 >> 33) % n
-    }
-
-    /// Whether a one-in-`n` chance came.
-    pub fn one_in(&mut self, n: u64) -> bool {
-        self.below(n) == 0
-    }
-
     /// Sixteen bytes.
     pub fn bytes(&mut self) -> [u8; 16] {
         let mut b = [0; 16];

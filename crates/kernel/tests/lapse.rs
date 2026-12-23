@@ -26,6 +26,8 @@
 extern crate alloc;
 
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::answer::LAPSED;
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::batch::read;
@@ -36,6 +38,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
 mod common;
+use common::group;
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [7; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -49,21 +52,6 @@ const NO_LEADER: u8 = 140;
 const S: u64 = 1;
 const OTHER: u64 = 2;
 const READER: u64 = MARK_STREAM | S;
-
-/// Set in a copy of this test binary to the rule id the copy switches off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_LAPSE_TEST_OFF";
-
-/// Every rule on, then, in a copy of this binary, the one its caller names
-/// off.
-fn group(o: &GroupOpts) -> Group {
-    let g = common::group(o);
-    #[cfg(feature = "switch")]
-    if let Some(id) = std::env::var_os(OFF) {
-        rule::switch_off(id.to_str().unwrap());
-    }
-    g
-}
 
 /// One attempt: a whole-row set of 7 on `[part, row]`, or a call on that
 /// path; its stream, number, number before and copy. `marked`: a deriver's
@@ -595,22 +583,4 @@ fn client_sessions_5_off_bites() {
 #[test]
 fn client_sessions_9_off_bites() {
     bites("client-sessions.9", "every_later_attempt_is_lapsed_never_gap_or_done_and_waits_for_the_end");
-}
-
-/// Runs `test` in a copy of this binary with `id` switched off, and wants
-/// it to fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, test: &str) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", test, "--test-threads", "1"])
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(!out.status.success() && text.contains(" 1 failed;"), "the copy with {id} off:\n{text}");
 }

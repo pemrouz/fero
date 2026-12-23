@@ -10,43 +10,22 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
 import { ANSWERS, LEADERSHIP, OPENED } from '../items.ts'
-import { type Own, type Script, answer, answerItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { answer, answerItem, aroundMain, leadership, opened, outcome, scripted, settle, take, type Own, type Script } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
-import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/error.ts'
+import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/codec/code.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { layout, spanned } from '../../client/test/script.ts'
 
 /** The step object with `session.ms` 1,500, as the world's clients have it (no option names it since V5-61). */
 const ShortClient = spanned(1_500)
 
-/**
- * A world, a scripted line and a main thread of three voters that makes its client, around `fn`.
- * Its client holds no lease unless `lease`: the lease's own row holds it.
- */
-const withMain = async (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number, lineWait = 0): Promise<void> => {
-  const { line, done } = scripted(undefined, now)
-  const m = new Main({
-    founding: { voters: 3 },
-    print: () => {},
+/** A main thread that makes its client, around `fn`. The client holds no lease unless `lease`: the lease's own row holds it. */
+const withMain = (fn: (line: Script, m: Main) => Promise<void>, client = true, lease = false, now?: () => number, lineWait = 0): Promise<void> =>
+  aroundMain({
+    ...(now ? { now } : {}),
     ...(client ? { client: (o) => new ShortClient({ ...o, project: 'shop', lineWait, ...(lease ? {} : { lease: false }) }) } : {}),
-  })
-  useMain(m)
-  try {
-    await fn(line, m)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
-const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
-  let out: T | Error | 'waiting' = 'waiting'
-  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
-  await settle()
-  return out
-}
+  }, fn)
 
 /** A server handle of `orders`, opened and resolved. */
 const handle = async (line: Script, m: Main, first = true): Promise<ServerOpened> => {

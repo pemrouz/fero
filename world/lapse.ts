@@ -26,6 +26,7 @@
 // `conflict` is followed at that tick by a new session's register. Its counts go on the error
 // stream: `lease <config>: lapsed <n>, stopped <n>, renewed late <n>, answered late <n>, renews
 // told conflict <n>`, the last the client's reach (f) (2.20 pick 5).
+import { CONFLICT, DONE } from '../client/src/codec/code.ts'
 import { type GroupLog, type Rec } from './log.ts'
 import { type History } from './history.ts'
 import { type LeaseTrip, type Watch, leaseTripKey } from './watch.ts'
@@ -102,10 +103,6 @@ export const checkLapse = (sessions: readonly GroupLog[], logs: readonly GroupLo
   }
   return { removed: removed.size, ended, told }
 }
-
-/** SHAPES 11.7's `done` and `conflict`. */
-const DONE = 0
-const CONFLICT = 50
 
 /** What M-lease counted on one seed, and the client's reach (f). */
 export interface LeaseCounts { lapsed: number, stopped: number, renewed: number, answered: number, conflicts: number }

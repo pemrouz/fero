@@ -124,12 +124,6 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ("value.rs", "pub const fn new() -> Self {", "an empty room: `Vec::new` takes no block"),
     (
         "value.rs",
-        "mod tests {",
-        "the crate's one unit test, E3, which counts the bytes `equals` reads with the count only its build keeps; \
-         never shipped",
-    ),
-    (
-        "value.rs",
         "pub fn equals(a: &[u8], b: &[u8]) -> bool {",
         "a compare with a room of its own, as a caller with none calls it; no read or writer calls it, and \
          `equals_in` takes the caller's room",
@@ -194,39 +188,10 @@ const MAKES: &[&str] = &[
     "sort_by_cached_key(",
 ];
 
-/// How much deeper in brackets the code of a line leaves the file: each
-/// `{`, `[` or `(` opens one and each `}`, `]` or `)` closes one.
-fn depth_change(code: &str) -> i64 {
-    code.chars()
-        .map(|c| match c {
-            '{' | '[' | '(' => 1,
-            '}' | ']' | ')' => -1,
-            _ => 0,
-        })
-        .sum()
-}
-
-/// Whether the code of a line holds a bracket inside a string or a
-/// character, which would throw the count of depth off.
-fn bracket_quoted(code: &str) -> bool {
-    let brackets = |t: &str| t.contains(['{', '}', '[', ']', '(', ')']);
-    let in_string = code.split('"').skip(1).step_by(2).any(brackets);
-    let in_char = ["'{'", "'}'", "'['", "']'", "'('", "')'"].iter().any(|c| code.contains(c));
-    in_string || in_char
-}
-
-/// Whether a character can be part of a name.
-fn in_name(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_'
-}
-
 /// Where `word` stands in `code` as a whole name: the text before each and
 /// the text after it.
 fn named<'a>(code: &'a str, word: &str) -> Vec<(&'a str, &'a str)> {
-    code.match_indices(word)
-        .map(|(at, _)| (&code[..at], &code[at + word.len()..]))
-        .filter(|(before, after)| !before.ends_with(in_name) && !after.starts_with(in_name))
-        .collect()
+    scan::places(code, word).into_iter().map(|at| (&code[..at], &code[at + word.len()..])).collect()
 }
 
 /// Whether a `Keys` with `before` in front of it and `after` behind it is
@@ -235,7 +200,7 @@ fn named<'a>(code: &'a str, word: &str) -> Vec<(&'a str, &'a str)> {
 /// such as `&mut Keys::new()` goes on past the name, so it is not one.
 fn given(before: &str, after: &str) -> bool {
     let Some(head) = before.strip_suffix("mut ") else { return false };
-    let lifetime = head.strip_suffix(' ').map(|h| h.trim_end_matches(in_name));
+    let lifetime = head.strip_suffix(' ').map(|h| h.trim_end_matches(scan::is_ident));
     let borrowed = head.ends_with('&') || lifetime.is_some_and(|h| h.ends_with("&'") && !head.ends_with("' "));
     borrowed && after.starts_with([')', ',', '>'])
 }
@@ -270,60 +235,35 @@ fn room_fault(file: &str, code: &str, in_room_impl: bool) -> Option<&'static str
 /// `file:line: why: the line`; then how many of [`LEFT_OUT`]'s items it
 /// left out, and which of [`DEFAULTS`]'s lines it met.
 fn faults(file: &str, text: &str) -> (Vec<String>, usize, Vec<usize>) {
-    let mut out = Vec::new();
-    let (mut left_out, mut defaults) = (0, Vec::new());
-    // The depth in brackets before each line; while an item is left out,
-    // the depth it started at; and inside the room's `impl`, the depth that
-    // started at.
-    let mut depth = 0i64;
-    let mut skip: Option<i64> = None;
-    let mut room_impl: Option<i64> = None;
-    for (n, line) in text.lines().enumerate() {
-        // The code before a comment; these files hold no `//` in a string.
-        let code = line.split("//").next().unwrap();
-        let mut fault = |why: &str| out.push(format!("{file}:{}: {why}: {line}", n + 1));
-        if bracket_quoted(code) {
-            fault("a bracket in a string or a character");
-        }
-        if skip.is_none() && LEFT_OUT.iter().any(|&(f, head, _)| f == file && line.trim() == head) {
-            skip = Some(depth);
+    let lines = scan::shipped(text).unwrap();
+    let (mut out, mut left_out, mut defaults) = (Vec::new(), 0, Vec::new());
+    // Where the room's `impl` ends, once met.
+    let (mut at, mut room_end) = (0, 0);
+    while at < lines.len() {
+        let line = lines[at].bare.trim_end();
+        if LEFT_OUT.iter().any(|&(f, head, _)| f == file && line.trim() == head) {
             left_out += 1;
-        }
-        let before = depth;
-        depth += depth_change(code);
-        if let Some(start) = skip {
-            // The item ends on the line that brings the depth back.
-            if depth <= start {
-                skip = None;
-            }
+            at = scan::item(&lines, at);
             continue;
         }
+        let mut fault = |why: &str| out.push(format!("{file}:{}: {why}: {line}", lines[at].n));
         for word in MAKES {
-            if code.contains(word) {
+            if line.contains(word) {
                 fault(&format!("`{word}` may allocate"));
             }
         }
-        if let Some(why) = room_fault(file, code, room_impl.is_some()) {
+        if let Some(why) = room_fault(file, line, at < room_end) {
             fault(why);
         }
-        defaults.extend(DEFAULTS.iter().position(|&(f, l, _)| f == file && l == code.trim()));
-        if code.trim() == "impl Keys {" {
-            room_impl = Some(before);
-        } else if room_impl.is_some_and(|start| depth <= start) {
-            room_impl = None;
+        defaults.extend(DEFAULTS.iter().position(|&(f, l, _)| f == file && l == line.trim()));
+        if line.trim() == "impl Keys {" {
+            room_end = scan::item(&lines, at);
         }
-        if code.trim() == "use alloc::vec::Vec;" {
-            continue;
-        }
-        let named = code.matches("Vec").count();
-        let given = code.matches("&mut Vec<u8>").count();
-        if named != given {
+        if line.trim() != "use alloc::vec::Vec;" && line.matches("Vec").count() != line.matches("&mut Vec<u8>").count()
+        {
             fault("a `Vec` that is not the buffer a caller gives");
         }
-    }
-    // The brackets balance, so no item left out ran past its end.
-    if (depth, skip) != (0, None) {
-        out.push(format!("{file}: the brackets do not balance"));
+        at += 1;
     }
     (out, left_out, defaults)
 }

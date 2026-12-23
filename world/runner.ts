@@ -10,7 +10,8 @@ import path from 'node:path'
 import type { Client } from '../client/src/client.ts'
 import { Reader, Writer } from '../client/src/codec/num.ts'
 import { readText } from '../client/src/codec/text.ts'
-import { FeroError, RETRY } from '../client/src/error.ts'
+import { RETRY } from '../client/src/codec/code.ts'
+import { FeroError } from '../client/src/error.ts'
 import { switchAllOn, switchOff } from '../client/src/rule.ts'
 import { install, seeded, uninstall } from '../client/src/world.ts'
 import type { Data, MakeData } from '../server/backing.ts'
@@ -74,7 +75,7 @@ interface Server {
   joinsOut: number
 }
 /**
- * The server step running now, as the `turn` monitor reads its line calls; since S6 the
+ * The server step running now, as the `turn` monitor reads its line calls, with the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
 interface Step { at: number, kind: number, takes: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
@@ -85,22 +86,22 @@ export interface Counts {
   turns: number, takes: number, handIns: number, faults: number, ownDone: number
   /** Turns that only fell due, a ticker's (R4b's pick 5, and S5c's points): they take nothing. */
   dueTurns: number
-  /** Since S7a: the runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
+  /** The runs' entries handed in, the kind 9 items for their writes, the calls ended, and the runs' writes told `done`. */
   runEntries: number, runAnswers: number, calls: number, runDone: number
-  /** Since C8, CL7's: calls with a copy on the client's frames, the still ones and their copies. */
+  /** CL7's: calls with a copy on the client's frames, the still ones and their copies. */
   trips: number, still: number, stillCopies: number
   /** The milliseconds the client's monitors took: their reads in the loop and their checks at the end. */
   monitors: number
-  /** Since C9a: the milliseconds Porcupine took, the seed's writes written out and checked. */
+  /** The milliseconds Porcupine took, the seed's writes written out and checked. */
   porcupine: number
   /** The takes' strict read: items read, their bytes, and the items of each kind (an index is a kind). */
   items: number, takeBytes: number, kinds: number[]
-  /** Since S5c: fresh points asked, reached and not reached (server/DESIGN.md 2.13), and read states dropped as another life's, from the world's counts 7 to 10. */
+  /** Fresh points asked, reached and not reached (server/DESIGN.md 2.13), and read states dropped as another life's, from the world's counts 7 to 10. */
   fresh: number[]
-  /** Since S5b: lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12). */
+  /** Lease rows removed, sessions ended in a group, and writes told `lapsed` (server/DESIGN.md 2.12). */
   lapse: LapseCounts
   lease: LeaseCounts
-  /** Since S5b: the steps client 0's stop passed over on `lapse`. */
+  /** The steps client 0's stop passed over on `lapse`. */
   stopped: number
   /** On `text-key`: the `outputs` monitor's captures and states compared across servers, and the takes told to `data`. */
   outputs: { captures: number, compared: number, told: number }

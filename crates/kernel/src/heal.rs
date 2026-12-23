@@ -34,8 +34,9 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::num::{ix, len64};
 
+use crate::full;
 use crate::home::{Home, Own};
-use crate::members::{Machine, Machines, DRAINING, FULL, RETIRING};
+use crate::members::{Machine, Machines, DRAINING, RETIRING};
 use crate::stop::{self, sites};
 use crate::version;
 
@@ -382,8 +383,6 @@ struct Leave {
     /// Whether another leaver's ask takes its place: its leaver is none of
     /// the voters and its yes waits.
     yields: bool,
-    /// The owner's seam, from the dials its first ask came with.
-    by_answer: bool,
 }
 
 impl Heal {
@@ -565,20 +564,19 @@ impl Heal {
     }
 
     /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
-    /// this server's `dials`: `leave.ms` and the owner's seam, one copy a
-    /// thread, which an ask kept takes from its first ask, so no heal
-    /// holds a copy of its own. One ask is kept at a time: another
-    /// leaver's, while one waits unanswered, is passed over, and its
-    /// leaver asks again; but not while the one kept is a non-voter's
-    /// whose yes waits, since only a voter's kept ask can bring a dead
-    /// voter's removal.
+    /// this server's `dials`, one copy a thread: an ask kept takes its due
+    /// time from its first ask, so no heal holds a copy of `leave.ms`. One
+    /// ask is kept at a time: another leaver's, while one waits
+    /// unanswered, is passed over, and its leaver asks again; but not
+    /// while the one kept is a non-voter's whose yes waits, since only a
+    /// voter's kept ask can bring a dead voter's removal.
     pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
             Some(l) if !l.answered && !l.yields => {}
             _ => {
                 let due = now.saturating_add(dials.leave_ms);
-                self.leave = Some(Leave { peer, due, answered: false, yields: false, by_answer: dials.by_answer });
+                self.leave = Some(Leave { peer, due, answered: false, yields: false });
             }
         }
         self.rest = false;
@@ -827,18 +825,17 @@ impl Heal {
                 *wait = true;
             }
         }
-        // 6. A gone learner goes; then, with two or more groups, one the
-        // placement leaves out. `growth.4`: off, a gone learner stays.
+        // 6. A gone learner goes; then one the placement leaves out.
+        // `growth.4`: off, a gone learner stays.
         if let Some(&x) = l.iter().find(|&&x| self.gone(f, x)) {
             if rule!("growth.4", true, off = false) {
                 return Some(Out::Remove(x));
             }
         }
         if let Some(&x) = l.iter().find(|&&x| !p.contains(&x)) {
-            // `healing-self.20`: a resource of two or more groups keeps no
-            // standby. Off, it keeps one. With one group, `standbys` is
-            // the owner's (HEAL 7.3 item 9): the learner stays.
-            if f.home.groups().nth(1).is_some() && rule!("healing-self.20", true, off = false) {
+            // `healing-self.20`: no resource keeps a standby, of one group
+            // or more (HEAL 2.5 item 6). Off, it keeps one.
+            if rule!("healing-self.20", true, off = false) {
                 return Some(Out::Remove(x));
             }
         }
@@ -928,7 +925,7 @@ impl Heal {
                 continue;
             }
             let Some((n, m)) = row(f, x) else { continue };
-            if self.gone_row(n, m) || full(m) {
+            if self.gone_row(n, m) || full::says(m) {
                 continue;
             }
             // `meta-members.2` and `meta-catalog.3`: never a machine that
@@ -1152,9 +1149,12 @@ impl Heal {
             l.yields = !leaver_votes;
         }
         // The voters but the leaver that answer now, this server counted;
-        // and of those, the ones that do not say retiring, since a voter
-        // that leaves too is no voter left for the yes.
+        // of those, the ones that do not say retiring, since a voter that
+        // leaves too is no voter left for the yes; and, for `clean-stop.2`
+        // below, whether each that answers, but this server, holds the
+        // commit index, and the least index they hold.
         let (mut answering, mut staying) = (0u64, 0u64);
+        let (mut all, mut least) = (true, u64::MAX);
         for &x in v.iter().filter(|&&x| x != lv) {
             if x == me {
                 answering += 1;
@@ -1163,6 +1163,10 @@ impl Heal {
                 answering += 1;
                 if !self.retiring(f, x) {
                     staying += 1;
+                }
+                match self.seats.iter().find(|s| s.peer == x) {
+                    Some(s) if s.matched >= f.commit => least = least.min(s.matched),
+                    _ => all = false,
                 }
             }
         }
@@ -1194,20 +1198,11 @@ impl Heal {
                 return Some(Out::Remove(lv));
             }
         }
-        // `clean-stop.2`: every voter left holds the commit index; the yes
-        // names the least index they hold. The owner's seam reads "every
-        // voter left" over those that answer now (HEAL 7.3 item 14).
-        let mut all = true;
-        let mut least = u64::MAX;
-        for &x in v.iter().filter(|&&x| x != lv && x != me) {
-            if ask.by_answer && !self.answers(f, x) {
-                continue;
-            }
-            match self.seats.iter().find(|s| s.peer == x) {
-                Some(s) if s.matched >= f.commit => least = least.min(s.matched),
-                _ => all = false,
-            }
-        }
+        // `clean-stop.2`: every voter left that answers now, a majority
+        // (above), holds the commit index; the yes names the least index
+        // they hold. Read over every voter left, one of the new config
+        // that died behind would hold the leave for good (HEAL 2.7, "One
+        // reading").
         if !sites::holds(all) {
             *wait = true;
             return None;
@@ -1347,7 +1342,7 @@ impl Heal {
         if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
             return true;
         }
-        full(m)
+        full::says(m)
     }
 
     /// Whether follower `x`'s last answer came within two heartbeat
@@ -1377,7 +1372,7 @@ impl Heal {
             if best.is_some_and(|(k, _)| key >= k) {
                 continue;
             }
-            if placed.contains(&m.peer) || self.gone_row(n, m) || full(m) {
+            if placed.contains(&m.peer) || self.gone_row(n, m) || full::says(m) {
                 continue;
             }
             if !rule!("healing-self.16", self.reached(f, n, m), off = true) {
@@ -1422,7 +1417,7 @@ impl Heal {
             if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
                 continue;
             }
-            if retiring(n, m) || full(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
+            if retiring(n, m) || full::says(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
             best = Some((key, n));
@@ -1477,7 +1472,7 @@ impl Heal {
     /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
     /// now").
     fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
-        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
         !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
     }
 
@@ -1485,7 +1480,7 @@ impl Heal {
     /// promotion: `healing-self.14` and `learners.3`.
     fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
         let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
-        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
         let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
         // `healing-self.14`: only a learner that answers now. Off, one that
         // answered once.
@@ -1498,7 +1493,7 @@ impl Heal {
     /// Whether voter `y` answers now and holds the commit index, for a
     /// surplus removal.
     fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
-        let full = row(f, y).is_some_and(|(_, m)| full(m));
+        let full = row(f, y).is_some_and(|(_, m)| full::says(m));
         self.seats.iter().any(|s| {
             s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
         })
@@ -1527,14 +1522,14 @@ impl Heal {
         row(f, x).is_some_and(|(n, m)| self.gone_row(n, m))
     }
 
-    /// Whether row `n`, `m`, is gone: silent past `evict.after`, or named
-    /// by a gone hint while this server's own link to it is down. This
-    /// server's own row never is.
+    /// Whether row `n`, `m`, is gone: silent past `evict.after`, full
+    /// past it (HEAL 2.11), or named by a gone hint while this server's
+    /// own link to it is down. This server's own row never is.
     fn gone_row(&self, n: u32, m: &Machine) -> bool {
         if n == 0 {
             return false;
         }
-        if m.gone {
+        if m.gone || m.full_past {
             return true;
         }
         // `planner-hints.2`: a gone hint taken makes the machine gone at
@@ -1588,12 +1583,6 @@ fn same(a: &[u64], b: &[u64]) -> bool {
 /// does here (its leave hands its leadership over first, HEAL 2.7).
 fn retiring(n: u32, m: &Machine) -> bool {
     n != 0 && m.says & RETIRING != 0
-}
-
-/// Whether a machine said its disk is too full to take entries (HEAL
-/// 2.11).
-fn full(m: &Machine) -> bool {
-    m.says & FULL != 0
 }
 
 /// A machine's load as a key, the quietest least: its copies, its room

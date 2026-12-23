@@ -33,6 +33,8 @@
 
 use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
 use wire::op::{put_number, Op};
@@ -48,10 +50,6 @@ const OPTS: GroupOpts =
 
 /// A deriver reader's stream: bit 63, a name part, source slot 7.
 const DERIVER: u64 = MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7;
-
-/// Set in a copy of this binary: the id it names is switched off (V11).
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_VALUES_OFF";
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -243,11 +241,6 @@ impl J {
     fn new() -> J {
         let mut j =
             J { g: group(&OPTS), c: Chunks::new(), fx: Effects::new(), entries: Vec::new(), waits: None, next: 1 };
-        // In the copy of this binary that a bite runs, with one id off.
-        #[cfg(feature = "switch")]
-        if let Some(id) = std::env::var_os(OFF) {
-            rule::switch_off(id.to_str().unwrap());
-        }
         j.g.step(&mut j.c, Input::Gained { term: 1, tail: &[] }, &mut j.fx);
         j
     }
@@ -943,55 +936,35 @@ fn a_guard_on_an_op_is_judged_before_it() {
     assert_eq!(sent, want, "the refused first sends rest on the open batch");
 }
 
-/// V11 (gate 10): in a copy of this binary with `id` off, each test of
-/// `tests` goes red.
-#[cfg(feature = "switch")]
-fn bites(id: &str, tests: &[&str]) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let failed = format!(" {} failed;", tests.len());
-    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
-}
-
 #[cfg(feature = "switch")]
 #[test]
 fn v11_field_guards_1_switched_off_bites() {
-    bites("field-guards.1", &["v1_a_fields_absent_and_present_read_the_field_at_the_log_end"]);
-    bites("field-guards.1", &["q2_a_fields_equals_reads_the_field_at_the_log_end"]);
+    bites("field-guards.1", "v1_a_fields_absent_and_present_read_the_field_at_the_log_end");
+    bites("field-guards.1", "q2_a_fields_equals_reads_the_field_at_the_log_end");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn v11_judged_writes_1_switched_off_bites() {
-    bites("judged-writes.1", &["q1_a_rows_equals_reads_the_row_at_the_log_end"]);
+    bites("judged-writes.1", "q1_a_rows_equals_reads_the_row_at_the_log_end");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn v11_judged_writes_2_switched_off_bites() {
-    bites("judged-writes.2", &["v3_an_ops_result_is_a_plain_set_and_its_answer_carries_it"]);
+    bites("judged-writes.2", "v3_an_ops_result_is_a_plain_set_and_its_answer_carries_it");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn v11_judged_writes_3_switched_off_bites() {
-    bites("judged-writes.3", &["v4_an_op_on_what_is_missing_starts_from_its_identity"]);
+    bites("judged-writes.3", "v4_an_op_on_what_is_missing_starts_from_its_identity");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn v11_writer_judging_8_switched_off_bites() {
-    bites(
+    bites_each(
         "writer-judging.8",
         &["v8_a_field_op_keeps_its_row_within_64_mib", "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large"],
     );

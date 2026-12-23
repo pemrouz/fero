@@ -5,10 +5,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { AGAIN_MS } from '../src/select.ts'
+import { BACKPRESSURE, BAD_CURSOR, END_CODE, EXPIRED, MOVED, REDEPLOYED, RETRY, VIEW_TOO_BIG } from '../src/codec/code.ts'
 import { FeroError } from '../src/error.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
 import { type Cursor, readCursor } from '../src/codec/cursor.ts'
-import { BACKPRESSURE, BAD_CURSOR, ENDED, EXPIRED, MOVED, ONE_READ, PARTITION, REDEPLOYED, RETRY, STATE, VIEW_TOO_BIG, WHOLE, putDelta, putSnap } from '../src/codec/flow.ts'
+import { ONE_READ, PARTITION, STATE, WHOLE, putDelta, putSnap } from '../src/codec/flow.ts'
 import { type LogRecord, MARK_STREAM } from '../src/codec/record.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -519,7 +520,7 @@ test('a record past the next is a gap: END, and SUB again from the cursor, the r
   s.deltaOf(w0, [b2])
   await go(s)
   assert.equal(h.value[K], undefined, 'not taken')
-  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub, e.end.code]), [[w0.link, w0.sub.sub, ENDED]])
+  assert.deepEqual(s.ends.map((e) => [e.link, e.end.sub, e.end.code]), [[w0.link, w0.sub.sub, END_CODE]])
   s.tick(AGAIN_MS)
   await settle()
   const again = whole(s, 0)
@@ -659,7 +660,7 @@ test('END retry, backpressure and moved: again after 200 ms, at another member o
 })
 
 test('END end, bad-cursor, expired, redeployed and view-too-big stop the subscription with one named fault; the handle keeps its value', async () => {
-  for (const code of [ENDED, BAD_CURSOR, EXPIRED, REDEPLOYED, VIEW_TOO_BIG]) {
+  for (const code of [END_CODE, BAD_CURSOR, EXPIRED, REDEPLOYED, VIEW_TOO_BIG]) {
     const { s, f } = await start()
     s.put({ [K]: { n: 1 } })
     const h = f.data.connect()
@@ -895,7 +896,7 @@ test('the last disconnect sends END on each subscription at once, and the rows n
   b.disconnect()
   b.disconnect()
   await settle()
-  assert.deepEqual(s.ends.map((e) => [e.end.sub, e.end.code]).sort(), [[0, ENDED], [1, ENDED]])
+  assert.deepEqual(s.ends.map((e) => [e.end.sub, e.end.code]).sort(), [[0, END_CODE], [1, END_CODE]])
   assert.deepEqual(s.client.reads.held('orders'), [])
   assert.equal(s.client.reads.live, 0)
   await a.closed
@@ -1221,7 +1222,7 @@ test('a link forgets a subscription once it ended: one-time reads, a disconnect 
   assert.equal(s.client.numbered, 0, 'each read ended, its number forgotten')
   const r = subOf(s, ONE_READ, K)
   // A late frame for a forgotten number: dropped, with no fault.
-  s.end(r.link, { sub: r.sub.sub, code: ENDED, where: null, earliest: null })
+  s.end(r.link, { sub: r.sub.sub, code: END_CODE, where: null, earliest: null })
   await go(s)
   assert.deepEqual([s.faults.length, s.closed.length], [0, 0])
   const h = f.data.connect()
@@ -1240,7 +1241,7 @@ test('a link forgets a subscription once it ended: one-time reads, a disconnect 
   assert.equal(s.client.numbered, 0, 'the selection ended: its numbers forgotten')
   // A number the link never named is still a fault.
   const link = whole(s, 1).link
-  s.end(link, { sub: 99, code: ENDED, where: null, earliest: null })
+  s.end(link, { sub: 99, code: END_CODE, where: null, earliest: null })
   await go(s)
   assert.ok(s.closed.includes(link))
 })

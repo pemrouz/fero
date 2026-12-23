@@ -167,9 +167,7 @@ fn every_rule_is_on_in_a_door_test() {
     // A run of the whole workspace builds the kernel with `switch`, and
     // `rule` with the runner's `switch-env`, since Cargo unifies features.
     // Then the first marker a test reaches reads `RULE_OFF` from the shell,
-    // and a stray variable could turn a door test red. The review of step
-    // B1 saw that happen with a marker planted. A group made as the tests
-    // here make one has every rule on, whatever the shell says.
+    // and a stray variable could turn a door test red.
     //
     // In the copy of the binary the next test runs, this test runs alone,
     // so it may switch a rule off: first `row-store.1` is made off, read
@@ -188,24 +186,12 @@ fn every_rule_is_on_in_a_door_test() {
     }
 }
 
+/// The test above bites in a plain run only in a process of its own, with
+/// `RULE_OFF` set: this runs it so.
 #[cfg(feature = "switch")]
 #[test]
 fn every_rule_is_on_whatever_the_shell_says() {
-    // The test above bites in a plain run only in a process of its own,
-    // with `RULE_OFF` set: this test runs it so, in a copy of this binary,
-    // and no shell variable is needed. The check of step B1's fixes found
-    // that the test above failed only when the shell set `RULE_OFF`, which
-    // no gate does.
-    if std::env::var_os(COPY).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "every_rule_is_on_in_a_door_test", "--test-threads", "1"])
-        .env(COPY, "1")
-        .env("RULE_OFF", "row-store.1")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    assert!(out.status.success() && text.contains(" 1 passed;"), "the copy with RULE_OFF set:\n{text}");
+    let (passed, text) =
+        rule::copy::again(&["every_rule_is_on_in_a_door_test"], &[(COPY, "1"), ("RULE_OFF", "row-store.1")]);
+    assert!(passed, "the copy with RULE_OFF set:\n{text}");
 }

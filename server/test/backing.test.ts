@@ -13,7 +13,7 @@ import { Main, useMain } from '../main.ts'
 import { AGAIN, CALL, LEADERSHIP, NOTICES, OPENED, readItems } from '../items.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import type { FieldList, ReadQuery } from '../line.ts'
-import { ID, callItem, leadership, opened, scripted, settle, take, type Script } from './stub.ts'
+import { aroundMain, ID, callItem, leadership, opened, scripted, settle, take, type Script } from './stub.ts'
 import { Reader, Writer } from '../../client/src/codec/num.ts'
 import { type Step, putSteps, readSteps } from '../../client/src/codec/change.ts'
 import { putPosition } from '../../client/src/codec/version.ts'
@@ -212,18 +212,13 @@ class Rows {
 
 /** A world, a scripted line answering call 6 from `rows`, and a main thread with a maker of backed sources. */
 const withData = async (fn: (o: { line: Script, m: Main, rows: Rows, lines: string[] }) => Promise<void> | void): Promise<void> => {
-  const { line, done } = scripted()
-  const rows = new Rows()
-  line.answer = (_res, q) => rows.answer(q)
   const lines: string[] = []
-  const m = new Main({ founding: { voters: 3 }, print: (where, e) => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }, data: lifeData() })
-  useMain(m)
-  try {
+  const print = (where: string, e: unknown): void => { lines.push(`${where}: ${e instanceof Error ? e.message : String(e)}`) }
+  await aroundMain({ print, data: lifeData() }, async (line, m) => {
+    const rows = new Rows()
+    line.answer = (_res, q) => rows.answer(q)
     await fn({ line, m, rows, lines })
-  } finally {
-    useMain(null)
-    done()
-  }
+  })
 }
 
 /** Opens `orders` (number 1) on `m`, its kind 10 taken. */

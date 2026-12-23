@@ -6,17 +6,10 @@
 //! change writes its placement into the caller's room, which a warm heal
 //! has already grown.
 //!
-//! The workspace forbids `unsafe`, in its tests too, so no counting
-//! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as
-//! `tests/alloc.rs` says). Two checks stand in, as `tests/home_room.rs`
-//! has them:
-//! - the code a step runs, in `src/heal.rs`, names no word that makes or
-//!   gives back a heap block, but in `change`, whose one heap word writes
-//!   a change's placement into [`Fx`], a list that keeps its room, which
-//!   the second check watches; nor do the calls Node makes at each answer
-//!   and each proposal, an ask or a lead hint; nor does the preferred
-//!   member's ask (`Pull`, plain words with no list), nor the front's
-//!   count but where an ask or a grant pushes into its lists;
+//! Two checks stand in for watching the heap calls (`scan::heap` says why):
+//! - the code in `src/heal.rs` names no word that makes or gives back a
+//!   heap block, but where the test says why: a hint or a `HELLO` taken, a
+//!   seat made, a change's placement, the front's lists;
 //! - with the `tally` feature, one warm heal, its room and its caller's,
 //!   steps through rounds of every change it gives (a placement with a
 //!   pick, an add, a promotion, a removal, an update of the record, a
@@ -25,161 +18,45 @@
 //!   `Codes::room`) through 100 rounds, and then through a long term of
 //!   1,000 turns of answers, gone hints and steps after one gain; and a
 //!   warm front's count, through 100 rounds of asks, withdraws, grants
-//!   and returns, holds the same room (`Cap::room`). Run as the kernel's
-//!   alloc test is:
-//!   `cargo test --release -p kernel --features switch,tally --test heal_room`.
+//!   and returns, holds the same room (`Cap::room`).
 
 extern crate alloc;
 
+use scan::heap::Source;
+
 mod heals;
-
-/// Words that make a heap block of their own, or give one back; as
-/// `tests/home_room.rs` lists them.
-const HEAP: &[&str] = &[
-    "vec!",
-    "Vec::",
-    "String",
-    "Box",
-    "BTreeMap",
-    "BTreeSet",
-    "with_capacity",
-    "collect",
-    "to_vec",
-    "to_owned",
-    "to_string",
-    "format!",
-    ".clone()",
-    "insert(",
-    "entry(",
-    "from(",
-    ".into()",
-    "shrink_to",
-    "split_off",
-    "drop(",
-    "mem::take",
-    "mem::replace",
-    "resize",
-    "push",
-    "extend",
-];
-
-/// The body of the function whose head starts with `head`, to its closing
-/// brace at the head's indent.
-fn body<'a>(text: &'a str, head: &str) -> &'a str {
-    let at = text.find(head).unwrap_or_else(|| panic!("`{head}` is in heal.rs"));
-    let line_start = text[..at].rfind('\n').map_or(0, |n| n + 1);
-    let indent = &text[line_start..at];
-    let close = format!("\n{indent}}}\n");
-    let end = text[at..].find(&close).unwrap_or_else(|| panic!("`{head}` closes"));
-    &text[at..at + end]
-}
-
-/// The heap words a body's code names, comments left out. A number's
-/// widening (`u64::from(`) or narrowing (`u32::try_from(`) makes no
-/// block, so it is not read as `from(`.
-fn heap_words(body: &str) -> Vec<String> {
-    let mut found = Vec::new();
-    for line in body.lines() {
-        let mut code = line.split("//").next().unwrap().to_string();
-        for widen in ["u16::from(", "u32::from(", "u64::from(", "u32::try_from("] {
-            code = code.replace(widen, "");
-        }
-        for word in HEAP {
-            if code.contains(word) {
-                found.push(format!("`{word}`: {}", line.trim()));
-            }
-        }
-    }
-    found
-}
 
 #[test]
 fn a_step_names_no_heap_word() {
-    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal.rs")).unwrap();
-    for head in [
-        "pub fn step(",
-        "pub fn tick(",
-        "pub fn at_rest(",
-        "pub fn proposed(",
-        "pub fn dropped(",
-        "pub fn runs(",
-        "pub fn clear(",
-        "fn record(",
-        "fn pick(",
-        "fn dial(",
-        "fn dial_waits(",
-        "fn count(",
-        "fn ready(",
-        "fn holds(",
-        "fn leaving(",
-        "fn retiring(&self",
-        "fn gone(",
-        "fn gone_row(",
-        "fn reached(",
-        "fn row<",
-        "fn member(",
-        "fn retiring(n",
-        "fn full(",
-        "fn rank(",
-        "pub fn asked(",
-        "pub fn lead_hint(",
-        "fn transfer(",
-        "fn hint_record(",
-        "fn hint_stands(",
-        "fn target(",
-        "fn barred(",
-        "fn caught_up(",
-        "fn voter(",
-        "fn wants(f",
-        "fn halved(",
-        "fn busy(",
-        "pub fn returned(",
-        "pub fn withdrawn(",
-        "pub fn held(",
-        "pub fn waiting(",
-    ] {
-        let found = heap_words(body(&text, head));
-        assert!(found.is_empty(), "{head}: {}", found.join("\n"));
-    }
-    // The preferred member's ask, every call.
-    let pull = &text[text.find("impl Pull {").expect("Pull's calls")..];
-    for head in [
-        "pub fn new(",
-        "pub fn step(",
-        "pub fn granted(",
-        "pub fn takes(",
-        "pub fn wrote(",
-        "pub fn writes(",
-        "pub fn due(",
-        "pub fn state(",
-        "pub fn close(",
-        "fn settle(",
-        "fn idle(",
-        "fn to(",
-        "fn back(",
-    ] {
-        let found = heap_words(body(pull, head));
-        assert!(found.is_empty(), "Pull's {head}: {}", found.join("\n"));
-    }
+    let heal = Source::of(env!("CARGO_MANIFEST_DIR"), "heal.rs");
+    let list = "a front's list, which the room check below watches";
+    heal.none_but(
+        &[
+            ("pub fn said(", "a machine's code hashes, once a `HELLO`"),
+            ("pub fn listed(", "a directory's listing, which grows the table for a new machine alone"),
+            (
+                "pub fn spoke(",
+                "a machine's versions, once a `HELLO`, into a row that keeps its room (`tests/stop_room.rs`)",
+            ),
+            ("-> Heal {", "made once a gain"),
+            ("-> Cap {", "made once"),
+            ("pub fn answer(", "a new seat, once a voter: below"),
+            ("pub fn refused(", "the same"),
+            ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
+            ("pub fn place_hint(", "the same, in a list that keeps its room"),
+            ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
+            ("pub fn ask(", list),
+            ("pub fn grant(", list),
+        ],
+        &[],
+    );
     // `answer` and `refused` push only a seat they have not made: once an
     // answer, the seat found first.
     for head in ["pub fn answer(", "pub fn refused("] {
-        let answer = body(&text, head);
+        let answer = heal.item(head);
         let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
         let pushed = answer.find("push(").expect("an answer makes a seat");
         assert!(found < pushed, "{head} finds the seat before it makes one");
-    }
-    // The scan can fail: each planted line is found.
-    for planted in [
-        "let v = Vec::new();",
-        "let s = String::from(a);",
-        "self.seats.push(s);",
-        "fx.placement.extend_from_slice(p);",
-        "let w = m.clone();",
-        "let b = Box::from(u64::from(a));",
-    ] {
-        let text = format!("    pub fn step(&self) {{\n        {planted}\n    }}\n");
-        assert!(!heap_words(body(&text, "pub fn step(")).is_empty(), "the scan missed `{planted}`");
     }
 }
 

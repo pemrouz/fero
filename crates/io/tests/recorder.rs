@@ -41,8 +41,8 @@
 
 mod common;
 
-use std::io::{self as stdio, Read as _, Write as _};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self as stdio, Write as _};
+use std::net::TcpStream;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -50,85 +50,33 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, FileId, Handle, RealDisk};
-use ::io::kthread::{self, Call, Loop};
+use ::io::kthread::Call;
 use ::io::load::{self, Load};
-use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
-use ::io::{journal, lease, links, tape};
-use common::bare::{boot_dir, cluster_up, group0, load_on, logs, ports, tokens, until, Proc, LEASE};
+use ::io::{journal, tape};
+use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, Proc, LEASE};
+use common::client::{answer_to, hello, root_call, sealed, write};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
+use common::server::{self, led, ports, turn_until, Halts};
 use common::Scratch;
-use kernel::resource_id;
 use wire::answer::DONE;
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
 use wire::tape::{kind, Event};
-use wire::value::{put_value, Value};
-use wire::Keys;
 
 /// One test at a time: a replay switches every rule on for the whole
 /// process, and the split-socket test switches one off.
 static ONE: Mutex<()> = Mutex::new(());
 
-/// What the server's threads stopped with, if anything.
-type Halts = Arc<Mutex<Vec<String>>>;
-
-fn port() -> String {
-    TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string()
-}
-
+/// A server of one on `dir` and `disk`, with small journal files, a kernel
+/// thread a group.
 fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> Opts {
-    let h = Arc::clone(halts);
-    let l = Arc::clone(halts);
     Opts {
-        project: "shop".into(),
-        hosts: hosts.to_vec(),
-        me: 0,
-        dir: dir.path().to_path_buf(),
         disk,
-        lease: lease::Dials::SHELL,
         journal: journal::Dials { segment: 16 << 20, margin: 6 << 20, ..journal::Dials::SHELL },
-        links: links::Dials::default(),
-        raft: kernel::Dials::default(),
-        flow: kernel::flow::Dials::default(),
-        run: Loop::SHELL,
-        tape: tape::Dials::SHELL,
-        wake: Some(kthread::unpark(thread::current())),
-        on_lost: Box::new(move |r| l.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{r}"))),
-        halt: Box::new(move |x| h.lock().unwrap_or_else(PoisonError::into_inner).push(format!("{x:?}"))),
-        early: false,
-        asks: None,
-        tape_off: false,
-        time_steps: false,
-        tls: None,
-        meter: None,
-        threads: ::io::tape::Threads::Group,
+        threads: tape::Threads::Group,
+        ..server::opts(dir, hosts, 0, halts)
     }
-}
-
-/// Turns after each wake until `what` holds, at most `ms`: whether it did.
-fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
-    let end = Instant::now() + Duration::from_millis(ms);
-    let mut room = Room::new(1 << 20);
-    while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL 2.2).
-        if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room);
-        }
-        if what(s) {
-            return true;
-        }
-    }
-    false
-}
-
-fn leads(s: &Server) -> bool {
-    let st = s.stats();
-    st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
 }
 
 /// `n` writes through `load` while the test thread turns.
@@ -165,12 +113,10 @@ fn all_same(dir: &Scratch, lives: usize) {
 fn a_server_of_ones_lives_replay_the_same() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     for (life, stream) in [(1, 0x11), (2, 0x22)] {
-        let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-        assert!(turn_until(&s, 10_000, leads), "life {life} leads");
+        let s = led(opts(&dir, &hosts, Arc::new(RealDisk), &halts));
         writes(&s, &hosts, 2_000, stream);
         assert!(s.stop(), "life {life} stops cleanly");
     }
@@ -211,11 +157,9 @@ fn a_quiet_servers_tapes_are_on_disk() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     for (threads, tapes) in [(tape::Threads::One, 1), (tape::Threads::Group, 3)] {
         let (dir, copy) = (Scratch::new(), Scratch::new());
-        let hosts = vec![port()];
+        let hosts = ports(1);
         let halts: Halts = Arc::default();
-        let s = Server::start(Opts { threads, ..opts(&dir, &hosts, Arc::new(RealDisk), &halts) }).unwrap();
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        let s = led(Opts { threads, ..opts(&dir, &hosts, Arc::new(RealDisk), &halts) });
         writes(&s, &hosts, 20, 0x33);
         assert!(!turn_until(&s, 500, |_| false));
         copy_dir(dir.path(), copy.path());
@@ -252,17 +196,15 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     for threads in [tape::Threads::One, tape::Threads::Group, tape::Threads::Shared(2)] {
         let dir = Scratch::new();
-        let hosts = vec![port()];
+        let hosts = ports(1);
         let halts: Halts = Arc::default();
         let disk = Arc::new(SlowReads::default());
         let as_disk: Arc<dyn Disk> = Arc::clone(&disk) as Arc<dyn Disk>;
-        let s = Server::start(Opts { threads, ..opts(&dir, &hosts, as_disk, &halts) }).unwrap();
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        let s = led(Opts { threads, ..opts(&dir, &hosts, as_disk, &halts) });
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
-        c.write_all(&hello_frame()).unwrap();
+        c.write_all(&hello()).unwrap();
         disk.held.store(true, Ordering::Release);
-        let all: Vec<u8> = (1..=3_000).flat_map(|n| ask_frame(n, false)).collect();
+        let all: Vec<u8> = (1..=3_000).flat_map(write_frame).collect();
         c.write_all(&all).unwrap();
         let asks = |s: &Server| s.views().iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
         assert!(turn_until(&s, 10_000, |s| asks(s) > 3_000), "{threads:?}: {} inputs stepped", asks(&s));
@@ -294,23 +236,21 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     for threads in [tape::Threads::Group, tape::Threads::Shared(2)] {
         let dir = Scratch::new();
-        let hosts = vec![port()];
+        let hosts = ports(1);
         let halts: Halts = Arc::default();
         let disk = Arc::new(SlowReads::default());
         let mut o = Opts { threads, ..opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts) };
         o.run.outbox = 4 << 10;
-        let s = Server::start(o).unwrap();
-        let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-        assert!(turn_until(&s, 10_000, leads), "{threads:?}: leads");
+        let s = led(o);
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
-        c.write_all(&hello_frame()).unwrap();
+        c.write_all(&hello()).unwrap();
         disk.held.store(true, Ordering::Release);
         let mut all = Vec::new();
         for n in 1..=FRAMES {
             let mut m = Vec::new();
-            grows::write(&mut m, 2 * n, n, 0);
-            grows::write(&mut m, 2 * n + 1, n, 1);
-            all.extend_from_slice(&grows::sealed(&m));
+            write(&mut m, 2 * n, n, 0);
+            write(&mut m, 2 * n + 1, n, 1);
+            all.extend_from_slice(&sealed(&m));
         }
         c.write_all(&all).unwrap();
         let paused = |s: &Server| s.views().iter().filter(|v| v.stats.paused.load(Ordering::Acquire)).count();
@@ -338,23 +278,21 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
 fn a_halt_in_the_last_pass_waits_for_no_thread_that_ended() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
     let disk = Arc::new(SlowReads::default());
-    let s = Server::start(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts)).unwrap();
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "leads");
+    let s = led(opts(&dir, &hosts, Arc::clone(&disk) as Arc<dyn Disk>, &halts));
     let views = s.views();
     let held = Arc::clone(&views[1].stats);
     grows::held_through(&held).unwrap();
     disk.held.store(true, Ordering::Release);
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
-    c.write_all(&hello_frame()).unwrap();
+    c.write_all(&hello()).unwrap();
     for n in 1..=9 {
         let mut m = Vec::new();
-        grows::write(&mut m, 2 * n, n, 0);
-        grows::write(&mut m, 2 * n + 1, n, 1);
-        c.write_all(&grows::sealed(&m)).unwrap();
+        write(&mut m, 2 * n, n, 0);
+        write(&mut m, 2 * n + 1, n, 1);
+        c.write_all(&sealed(&m)).unwrap();
     }
     thread::sleep(Duration::from_millis(200));
     let from = Instant::now();
@@ -485,87 +423,18 @@ impl Disk for SlowReads {
     }
 }
 
-/// A client's `HELLO`, framed alone.
-fn hello_frame() -> Vec<u8> {
-    let mut f = Vec::new();
-    begin(&mut f);
-    let h = Hello {
-        project: "shop",
-        version: VERSION,
-        lowest: VERSION,
-        role: Role::Client,
-        member: [0; 16],
-        nonce: [6; 16],
-    };
-    put_hello(&mut f, &h).unwrap();
-    seal(&mut f, VERSION, &[]).unwrap();
-    f
+/// A frame of one write, ask `n` and write `n` of group 0's stream.
+fn write_frame(n: u64) -> Vec<u8> {
+    let mut m = Vec::new();
+    write(&mut m, n, n, 0);
+    sealed(&m)
 }
 
-/// A frame of one `ASK`, ask `n`: a root call of method `m` when `root`
-/// (numbered 0, as a call with no row is), else a write of `[part0,
-/// "s<n>"]`, number `n` of stream 91.
-fn ask_frame(n: u64, root: bool) -> Vec<u8> {
-    let number = if root { 0 } else { n };
-    let mut f = Vec::new();
-    begin(&mut f);
-    let head = AskHead {
-        ask: n,
-        kind: if root { AskKind::Call } else { AskKind::Write },
-        resource: resource_id("shop", "orders"),
-        check: None,
-        stream: 91,
-        number,
-        floor: number,
-        copy: 0,
-        call_id: n,
-        time_left: 5_000,
-        before: number.saturating_sub(1),
-        stage: 0,
-        path: NO_PATH,
-        count: u64::from(!root),
-    };
-    let at = begin_ask(&mut f, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    if root {
-        put_call(&mut f, "m", &v);
-    } else {
-        let part = load::part0();
-        let row = format!("s{n}");
-        put_ask_write(&mut f, Type::Update, &[Step::Text(&part), Step::Text(&row)], &[], None, Some(&v), Guard::None);
-    }
-    end_message(&mut f, at, 0).unwrap();
-    seal(&mut f, VERSION, &[]).unwrap();
-    f
-}
-
-/// The code of the answer to ask `ask` on `s`, once it comes; `None` if
-/// the link ends first.
-fn answer_to(s: &mut TcpStream, ask: u64) -> Option<u8> {
-    let mut inb = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        while inb.len() >= 12 {
-            let len = usize::try_from(u32::from_le_bytes([inb[4], inb[5], inb[6], inb[7]])).unwrap();
-            if inb.len() < 12 + len {
-                break;
-            }
-            let f: Vec<u8> = inb.drain(..12 + len).collect();
-            for m in frame::read(&f, CAP).unwrap().messages() {
-                if m.verb == ANSWER {
-                    let a = wire::answer::answer(m.flags, m.body, &mut Keys::new()).unwrap();
-                    if a.ask == ask {
-                        return Some(a.code);
-                    }
-                }
-            }
-        }
-        match s.read(&mut buf) {
-            Ok(0) | Err(_) => return None,
-            Ok(n) => inb.extend_from_slice(&buf[..n]),
-        }
-    }
+/// A frame of one root call, ask 1.
+fn root_frame() -> Vec<u8> {
+    let mut m = Vec::new();
+    root_call(&mut m, 1);
+    sealed(&m)
 }
 
 /// A life's tape events, owned: each one's kind, its link for a link up
@@ -593,11 +462,9 @@ fn events_of(tape: &[u8]) -> Vec<(u8, u32, Vec<u8>)> {
 fn a_root_call_during_a_slow_restore_waits_for_its_open() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "the first life leads");
+    let s = led(opts(&dir, &hosts, Arc::new(RealDisk), &halts));
     writes(&s, &hosts, 1_000, 0x16);
     assert!(s.stop());
 
@@ -610,8 +477,8 @@ fn a_root_call_during_a_slow_restore_waits_for_its_open() {
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
     let mut c = TcpStream::connect(&hosts[0]).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-    c.write_all(&hello_frame()).unwrap();
-    c.write_all(&ask_frame(1, true)).unwrap();
+    c.write_all(&hello()).unwrap();
+    c.write_all(&root_frame()).unwrap();
     let got = Arc::new(Mutex::new(None));
     let g = Arc::clone(&got);
     let reader = thread::spawn(move || {
@@ -663,18 +530,16 @@ fn frames_split_on_the_socket_are_whole_on_the_tape() {
 /// holds each frame as one kind 1 event, whole, in order.
 fn split_socket() -> Result<(), String> {
     let dir = Scratch::new();
-    let hosts = vec![port()];
+    let hosts = ports(1);
     let halts: Halts = Arc::default();
-    let s = Server::start(opts(&dir, &hosts, Arc::new(RealDisk), &halts)).unwrap();
-    let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 10_000, leads), "the server leads");
-    let frames: Vec<Vec<u8>> = (1..=40).map(|n| ask_frame(n, false)).collect();
+    let s = led(opts(&dir, &hosts, Arc::new(RealDisk), &halts));
+    let frames: Vec<Vec<u8>> = (1..=40).map(write_frame).collect();
     let sent = frames.clone();
     let writer = thread::spawn(move || {
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
         c.set_nodelay(true).unwrap();
         c.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
-        c.write_all(&hello_frame()).unwrap();
+        c.write_all(&hello()).unwrap();
         let pause = || thread::sleep(Duration::from_millis(2));
         for (i, f) in sent.iter().enumerate() {
             if i == 0 {
