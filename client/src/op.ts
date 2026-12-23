@@ -23,7 +23,7 @@ import { rule } from './rule.ts'
 import type { Op as WireOp } from './codec/ask.ts'
 import { FeroError, refused } from './error.ts'
 import type { Change } from './codec/change.ts'
-import { INHERITED, type Key, keyAtIssue } from './key.ts'
+import { type Key, badStep, keyAtIssue } from './key.ts'
 
 /** An op's name, as API.md 6 declares them. */
 export type OpName = 'incr' | 'push' | 'merge' | 'max' | 'min' | 'now'
@@ -122,7 +122,7 @@ export const opAtIssue = (resource: string, value: unknown): OpAtIssue | FeroErr
       }
       const keys = Object.keys(fields as object)
       if (keys.length === 0) return notBuilt('op.merge of an object with no key', 'Give op.merge at least one field to set.')
-      const bad = keys.find((k) => k === '' || INHERITED.has(k))
+      const bad = keys.find(badStep)
       if (bad !== undefined) return refused('invalid-key', resource, { detail: bad === '' ? 'op.merge of an empty key' : `op.merge of the key ${bad}` })
       return { op: { kind: 'merge' }, operand: fields }
     }
