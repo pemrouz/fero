@@ -1171,7 +1171,7 @@ Not built yet: a nightly job (6).
 - **`io`'s bite and both crates' walls run inside `cargo test`**: `io/tests/plants.rs`, `io/tests/rules.rs` and `node/tests/rules.rs`. The last counts the addon's `unsafe` blocks and declared functions and holds them to 2.8's list (V5-58), so a new block changes that list first.
 - **CP1 over Raft in Node** is the row `alloc`: a scan that lists each heap call of `src/consensus/` with its reason, and a run with whole batches through Raft whose buffers must not grow (2.6).
 - **T4's bar is 85 %** of a page's switched ids caught when off. `plants.rs` catches all of `io`'s; `node world/tally.ts` reads the kernel's, the server's, the client's, the deriver's and the recorder's.
-- **By hand, not in the table:** the sweep of 1,000 seeds, `world/tally.ts`, `world/plants.ts`, the TLA+ models and the timed pins (5.5): at a slice's end, and when a change moves what they read.
+- **By hand, not in the table:** the sweep of 1,000 seeds, the whole `world/tally.ts` (nightly runs two parts of it), the TLA+ models and the timed pins (5.5): at a slice's end, and when a change moves what they read.
 - **At a slice's end** a review counts the stand-ins left in product code, which must be none, and checks that a test meets each refusal of 2.14 by name.
 
 ### 5.5 Pins and the laptop's sheet

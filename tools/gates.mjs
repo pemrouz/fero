@@ -77,7 +77,7 @@ const GATES = [
   // The rest of the world's configurations, and each check shown to catch the mistake it is for.
   { id: 'world-rest-group', set: 'nightly', cargo: true, run: kept('group', REST, 'rest'), ends: 'ok sweep' },
   { id: 'world-rest-one', set: 'nightly', cargo: true, run: kept('one', REST, 'rest'), ends: 'ok sweep' },
-  { id: 'world-plants', set: 'nightly', cargo: true, run: 'node world/plants.ts', ends: 'ok plants' },
+  { id: 'world-plants', set: 'nightly', cargo: true, run: 'node world/tally.ts --page client', ends: 'ok tally client' },
   { id: 'tally', set: 'nightly', cargo: true, run: 'node world/tally.ts --tables', ends: 'ok tally' },
   { id: 'bench-plants', set: 'nightly', cargo: true, run: 'node perf/kernel-vs-best/plants.mjs', ends: 'ok plants' },
   { id: 'links-tls', set: 'nightly', cargo: true, run: 'cargo test -q --release -p io --features tls-timing --test links' },
