@@ -57,7 +57,7 @@ export class Handle<T> implements PromiseLike<T> {
   /** Whether it has ended. */
   get settled(): boolean { return this.#state !== 0 }
 
-  /** Whether anyone has awaited it: its promise is made at the first `then` (2.15 pick 1). */
+  /** Whether anyone has awaited it: its promise is made at the first `then` (2.15). */
   get awaited(): boolean { return this.#promise !== null }
 
   #made(): Promise<T> {

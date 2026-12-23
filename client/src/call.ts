@@ -19,7 +19,8 @@ import { type AskBody, encodeAskCall } from './codec/ask.ts'
 import { type Attempt } from './session.ts'
 import { codeName } from './codec/code.ts'
 import { FeroError, NEVER_LEFT, refused } from './error.ts'
-import { pastCap } from './size.ts'
+import { type Key, keyAtIssue, noKey } from './key.ts'
+import { pastCap, stepBytes } from './size.ts'
 import { type Tally } from './write.ts'
 
 /** A call's deadline, from when it was made (`error-shape.3`): client/DESIGN.md has no E15; it is models/leader-path's decision E15 */
@@ -40,7 +41,7 @@ export const unknownIsFinal = (): boolean =>
  * built yet. Any key (`once`, `retry` or another) is `bad-arg`, and so is a second argument that
  * is not an object. Gives null, or the refusal.
  */
-export const callOpts = (resource: string, key: readonly string[], opts: unknown): FeroError | null => {
+const callOpts = (resource: string, key: readonly string[], opts: unknown): FeroError | null => {
   if (opts === undefined) return null
   if (opts === null || typeof opts !== 'object') {
     return refused('bad-arg', resource, { key, detail: 'call options that are not an object', hint: 'Call the method with its argument alone: its options are not built yet.' })
@@ -50,7 +51,7 @@ export const callOpts = (resource: string, key: readonly string[], opts: unknown
 }
 
 /** A call's method and argument, encoded once (`write-surface.2`), or a FeroError at issue. */
-export const encodeCall = (resource: string, key: readonly string[], steps: number, method: string, arg: unknown, tally: Tally): AskBody | FeroError => {
+const encodeCall = (resource: string, key: readonly string[], steps: number, method: string, arg: unknown, tally: Tally): AskBody | FeroError => {
   try {
     tally.encodes++
     const body = encodeAskCall({ method, arg })
@@ -61,6 +62,26 @@ export const encodeCall = (resource: string, key: readonly string[], steps: numb
     if (!(e instanceof Refused)) throw e
     return refused('unencodable', resource, { key, detail: e.message })
   }
+}
+
+/**
+ * A call's checks at issue (2.6): its path, as a write's key is checked; its options; and that
+ * the codec can put its steps. Gives its key, and what encodes its method and argument.
+ */
+export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, encode: () => AskBody | FeroError } | FeroError => {
+  const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
+  if (key instanceof FeroError) return key
+  const bad = callOpts(resource, key.text, opts)
+  if (bad !== null) return bad
+  // A step the codec cannot put (one with no UTF-8 form) is refused here, never thrown.
+  let bytes: number
+  try {
+    bytes = stepBytes(key.rows, key.path)
+  } catch (e) {
+    if (!(e instanceof Refused)) throw e
+    return refused('unencodable', resource, { key: key.text, detail: e.message })
+  }
+  return { key, encode: () => encodeCall(resource, key.text, bytes, method, arg, tally) }
 }
 
 /**

@@ -1,4 +1,4 @@
-// `get()` (client DESIGN 2.9; 2.14 pick 15): a value read once.
+// `get()` (client DESIGN 2.9): a value read once.
 //
 // On a row or a field, the store answers, with no trip (`get.2`), where the partition is held
 // on purpose here (its own selection's subscription goes on, or the whole resource's picture of
@@ -88,8 +88,7 @@ export const everyRow = (store: Store): Record<string, unknown> => {
 
 /**
  * The refusal of `get()` on the root with no whole resource held (7.3 item 6), or with one whose
- * subscription of group `stopped` stopped behind this process's floor there (2.14 pick 15's
- * recheck amendment).
+ * subscription of group `stopped` stopped behind this process's floor there (2.9).
  */
 export const notHeld = (resource: string, stopped: number | null = null): FeroError =>
   stopped === null

@@ -4,7 +4,9 @@
 // call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { GAP_MS, NOT_NOW_MS, SESSIONS, WRITE_MS, type Resource } from '../src/client.ts'
+import { SESSIONS, type Resource } from '../src/opens.ts'
+import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
+import { NOT_NOW_MS } from '../src/route.ts'
 import { AGAIN_MS } from '../src/select.ts'
 import { CALL_MS } from '../src/call.ts'
 import { FeroError, streamHex } from '../src/error.ts'
@@ -1205,6 +1207,12 @@ test('a call\'s options are not built yet: { once }, { retry } and any other are
     assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'])
     assert.match(e.hint, /^Leave (once|retry|timeout) out of the call: it is not built yet\.$/)
   }
+  // A root call names no row: its error's key is empty, and its own, whatever app code did to another's.
+  for (let i = 0; i < 2; i++) {
+    const e = await rejection((f.data as Any).ping(1, { once: 'order-981' }) as Handle<unknown>) as FeroError
+    assert.deepEqual(e.key, [])
+    ;(e.key as string[]).push('mine')
+  }
   for (const odd of [null, 'order-981', 7]) {
     const e = await rejection((f.data as Any)[k].pay(1, odd) as Handle<unknown>)
     assert.ok(e instanceof FeroError, String(e))
@@ -1273,7 +1281,7 @@ test('a write the hook took goes out later on a reader\'s stream with its number
   const e = { [FROM]: (w: Issued) => { took = w; return 'held' } }
   assert.equal(f.set([keyIn(0), 'n'], 7, { from: e }), 'held')
   const w = took as unknown as Issued
-  assert.deepEqual(w.text, [keyIn(0), 'n'])
+  assert.deepEqual(w.key.text, [keyIn(0), 'n'])
   assert.equal(w.body.kind === 'item' ? w.body.marked : null, true, 'the hook\'s encode is marked: only a deriver\'s e carries a hook')
   await settle()
   const n = s.got.length

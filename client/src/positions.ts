@@ -1,4 +1,4 @@
-// Positions (client DESIGN 2.8; 2.14 picks 11 and 13): a place in one slot's order, its epoch
+// Positions (client DESIGN 2.8): a place in one slot's order, its epoch
 // then its sequence (SHAPES 3.1).
 //
 // `Positions` is a process's highest position per slot of one resource, from any frame or

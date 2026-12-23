@@ -7,8 +7,9 @@
 //
 // Node's types are looked for, in order, in $FERO_TYPES (a folder holding `node/`), the repo's
 // node_modules/@types, and the @types folder of each global node_modules (`npm root -g`, and
-// each NODE_PATH entry). Each tsconfig.json is strict, emits nothing, and allows only syntax
-// Node's type stripping can erase, so the code that passes is the code Node runs.
+// each NODE_PATH entry). Each tsconfig.json is strict, refuses a name nobody uses, emits nothing,
+// and allows only syntax Node's type stripping can erase, so the code that passes is the code
+// Node runs.
 //
 // It ends `ok typecheck: ...` when every folder passes, and `FAILED typecheck` otherwise,
 // also when tsc or Node's types are not found: a check that cannot run never passes.

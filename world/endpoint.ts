@@ -7,7 +7,8 @@
 // the client cannot read is a fault, and the seed is red. Each frame on the client's own links,
 // sent or handed, and each link's loss, also go to the client's watch (`watch.ts`; client DESIGN
 // 5.1), a frame handed before the client reads it.
-import { Client, SESSIONS } from '../client/src/client.ts'
+import { Client } from '../client/src/client.ts'
+import { SESSIONS } from '../client/src/opens.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
 import { seeded } from '../client/src/world.ts'

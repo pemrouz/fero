@@ -17,7 +17,8 @@
 // run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
 // `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
 import assert from 'node:assert/strict'
-import { Client, type Drained } from '../src/client.ts'
+import { Client } from '../src/client.ts'
+import { type Drained } from '../src/link.ts'
 import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { Writer } from '../src/codec/num.ts'

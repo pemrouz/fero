@@ -3,7 +3,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { codeNumber } from '../src/codec/code.ts'
-import { FeroError } from '../src/error.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItems, putAsk, readAsk } from '../src/codec/ask.ts'

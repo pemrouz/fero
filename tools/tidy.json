@@ -13,7 +13,6 @@
   "story": 101,
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],
   "over": {
-    "client/src/client.ts": 1650,
     "client/src/select.ts": 1300,
     "client/test/answer.test.ts": 1400,
     "client/test/select.test.ts": 2250,

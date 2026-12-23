@@ -20,21 +20,18 @@
 // has no version (spec/SURFACE.md 7.3 item 16).
 import { rule } from './rule.ts'
 import { Reader, Refused, varintLen } from './codec/num.ts'
-import { type AskBody, type AskWrite, type Guard, type Op, encodeAskItems } from './codec/ask.ts'
+import { type AskBody, encodeAskItems } from './codec/ask.ts'
 import { type Change } from './codec/change.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key, keyAtIssue } from './key.ts'
 import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
-import { durationOf, guardOf } from './write.ts'
+import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
-import { isLens } from './lens.ts'
-
-/** One item of a batch, checked: its key, its change, its guard, its op and its row's ttl in milliseconds. */
-export interface BatchItem { key: Key, change: Change, guard: Guard, op?: Op, ttl?: number }
+import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
-export interface Batched { items: BatchItem[], body: AskBody | null }
+export interface Batched { items: Item[], body: AskBody | null }
 
 /** The keys an item may hold: `while` only so a field item's is `field-ttl` (pick 10). */
 const ITEM_KEYS: ReadonlySet<string> = new Set(['key', 'value', 'remove', 'if', 'ttl', 'while'])
@@ -59,7 +56,7 @@ const batchOpts = (resource: string, opts: unknown): FeroError | null => {
 }
 
 /** One item, checked as a write is (pick 9): its shape, its key, its options, its value. */
-const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
+const itemOf = (resource: string, x: unknown): Item | FeroError => {
   if (x === null || typeof x !== 'object' || Array.isArray(x) || isLens(x)) {
     return refused('bad-arg', resource, { detail: 'a batch item that is not an object', hint: ITEM_HINT })
   }
@@ -79,7 +76,7 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
   }
   const type = hasRemove ? 'remove' : 'update'
   const value = o['value']
-  if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+  if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
   const made = type === 'update' ? opAtIssue(resource, value) : null
@@ -111,37 +108,23 @@ const itemOf = (resource: string, x: unknown): BatchItem | FeroError => {
   const guard = guardOf(resource, o['if'])
   if (guard instanceof FeroError) return guard
   const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-  const item: BatchItem = { key, change, guard }
-  if (made !== null) item.op = made.op
-  if (ttl !== undefined) item.ttl = ttl
-  return item
+  return { key, change, guard, op: made?.op, ttl }
 }
-
-/** One item as the codec writes it: its change, its guard, and its op and ttl when it has them. */
-const askOf = (i: BatchItem): AskWrite => {
-  const w: AskWrite = { change: i.change, guard: i.guard }
-  if (i.op !== undefined) w.op = i.op
-  if (i.ttl !== undefined) w.ttl = i.ttl
-  return w
-}
-
-/** A batch's items encoded once together, as wire's `batch` reads them (pick 1); the codec's refusal thrown. */
-const encodeItems = (items: readonly BatchItem[]): AskBody => encodeAskItems(items.map(askOf))
 
 /** Whether two keys' first steps, their partitions, are one (API 3.6). */
 const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]
 
 /**
  * A batch at issue (pick 9): its options, its items checked in order, the first refusal given
- * back, then their partition, then, for two items or more, their one encode.
+ * back, then their partition, then, for two items or more, their one encode, counted in `tally`.
  */
-export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): Batched | FeroError => {
+export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, tally?: Tally): Batched | FeroError => {
   if (!Array.isArray(writes)) {
     return refused('bad-arg', resource, { detail: 'a batch that is not an array', hint: 'Give batch() an array of items: f.batch([{ key: [k], value }]).' })
   }
   const bad = batchOpts(resource, opts)
   if (bad !== null) return bad
-  const items: BatchItem[] = []
+  const items: Item[] = []
   for (const x of writes as unknown[]) {
     const item = itemOf(resource, x)
     if (item instanceof FeroError) return item
@@ -150,7 +133,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
   const first = items[0]
   // Off, items in two partitions go, in the first item's slot.
   if (first !== undefined && rule('write-surface.6', () => items.some((i) => !samePartition(i.key, first.key)), false)) {
-    const other = items.find((i) => !samePartition(i.key, first.key)) as BatchItem
+    const other = items.find((i) => !samePartition(i.key, first.key)) as Item
     return refused('cross-partition', resource, {
       detail: `items in the partitions ${String(first.key.text[0])} and ${String(other.key.text[0])}`,
       hint: 'Batch the changes of one partition: a batch is all or none in one partition, and across partitions there is no order.',
@@ -158,7 +141,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
   }
   if (items.length < 2) return { items, body: null }
   try {
-    const body = encodeItems(items)
+    const body = encodeAskItems(items.map((i) => askOf(i)))
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
     // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
     const ops = items.filter((i) => i.op !== undefined).length
@@ -170,6 +153,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown): 
     if (pastCap(resource, 2, body.bytes.length + varintLen(items.length) - 1)) {
       return refused('too-large', resource, { detail: `a batch of ${body.bytes.length} bytes, past one frame with its head`, hint: 'Write less in one batch: it must fit one frame.' })
     }
+    if (tally !== undefined) tally.encodes++
     return { items, body }
   } catch (e) {
     if (!(e instanceof Refused)) throw e

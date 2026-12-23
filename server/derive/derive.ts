@@ -18,7 +18,8 @@
 //
 // No timer: the pause ends at the first tick at or past its end, and the shell ticks the loop.
 import { rule } from '../../client/src/rule.ts'
-import { type Client, type Resource } from '../../client/src/client.ts'
+import { type Client } from '../../client/src/client.ts'
+import { type Resource } from '../../client/src/opens.ts'
 import { FROM, type Issued } from '../../client/src/write.ts'
 import { EXPIRED, codeName } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'

@@ -20,7 +20,7 @@ import { slotOfText } from '../../../client/src/codec/slot.ts'
 import { type Groups, server } from './groups.ts'
 import { hid, namePart, partitionOf, sid } from '../issue.ts'
 import { claimRow, homeSlot } from '../marks.ts'
-import { type Entry, type Loop, PAUSE_MS, options, start } from '../derive.ts'
+import { type Entry, type Loop, options, start } from '../derive.ts'
 import { type Fed, type Feed } from '../reader.ts'
 
 const TARGET = 'totals'
@@ -49,7 +49,6 @@ const [A0, A1] = keysIn(0, 2) as [string, string]
 const [B0] = keysIn(1, 1) as [string]
 const SA0 = slotOfText(A0)
 const SA1 = slotOfText(A1)
-const SB0 = slotOfText(B0)
 
 /** A target key whose slot is not home. */
 const OUT = ((): string => {

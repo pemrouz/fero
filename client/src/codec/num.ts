@@ -1,5 +1,5 @@
 // Whole numbers in bytes (SHAPES 1), the strict reader and the growing writer: the base of
-// the client's own codec (client DESIGN pick 2). It is the twin of `wire`'s num.rs, byte for
+// the client's own codec (client DESIGN 3.3). It is the twin of `wire`'s num.rs, byte for
 // byte, and its golden files are the oracle (client DESIGN 3.3).
 //
 // - u8, u16, u32, u64: least significant byte first. A u64 is a bigint here, since a

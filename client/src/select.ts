@@ -1,4 +1,4 @@
-// Selections (client DESIGN 2.8; 2.14 picks 5 to 11, 15 and 16): what a client holds live, and
+// Selections (client DESIGN 2.8, 2.9): what a client holds live, and
 // the subscriptions that feed it.
 //
 // A resource read here has one store (data.ts) and, at most, one whole-resource selection and
@@ -39,7 +39,7 @@ import { type Entry, type Folder, type FoldTally, type Taken, Unfoldable, adds, 
 import { type Callback, type Handle, type Holder, Link } from './connect.ts'
 import { answersHere, everyRow, keepsRow, leafAt, notHeld, valueHere, withVersion } from './get.ts'
 import { fromWire, refused } from './error.ts'
-import { type Resource } from './client.ts'
+import { type Resource } from './opens.ts'
 
 /**
  * The wait before another try: of a subscription sent away, of a hint whose link is lost, of an
@@ -49,10 +49,13 @@ export const AGAIN_MS = 200
 
 const ZERO: Parts = { epoch: 0, seq: 0 }
 
-/** What the client gives its selections. */
+/** What the client gives its parts: its selections, its opens (opens.ts) and its attempts (attempts.ts). */
 export interface Net {
+  /** The client's time, its last tick's. */
   readonly now: number
-  /** The session's id: it turns the order of a group's members (2.8). */
+  /** The resend span: how long an ask waits for its answer before it goes again (2.4). */
+  readonly span: number
+  /** The session's id: a hint's stream, and what turns the order of a group's members (2.8). */
   readonly session: bigint
   readonly rt: Rt
   readonly tally: FoldTally
@@ -62,6 +65,7 @@ export interface Net {
   isUp(address: string): boolean
   /** A hint with `res`'s check on `link`, unless one is out there (2.2). */
   hint(res: Resource, link: Wire): void
+  /** Asks the driver for a drain. */
   poke(): void
   /** A link's fault, or a named fault (link -1). */
   fault(link: number, e: unknown): void
@@ -207,7 +211,7 @@ interface Base {
   readonly places: Places
   /**
    * Per slot, the floor it must reach before it is ready: the highest position this process had
-   * seen there when its rows came, where they came from behind it (2.14 pick 7's amendment).
+   * seen there when its rows came, where they came from behind it (2.8).
    */
   readonly need: Map<number, Parts>
 }
@@ -310,7 +314,7 @@ export class Selections {
     return r
   }
 
-  // ---- connect (2.9; picks 5, 13 and 14) ----
+  // ---- connect (2.9) ----
 
   /** A link on `rows` (none: the root; one: a row) and `path` below it. */
   connect(net: Net, res: Resource, rows: readonly string[], path: readonly Step[], fn: Callback | null): Handle {
@@ -355,7 +359,7 @@ export class Selections {
 
   /**
    * The same for a partition whose own subscription stopped: one fresh picture, unless the whole
-   * reads its group now, whose handover (pick 10) takes it over.
+   * reads its group now, whose handover (2.8, "The handover") takes it over.
    */
   #restartPart(reads: Reads, p: Part): void {
     if (p.sub === null || p.sub.state !== 'stopped' || this.#covers(reads, p.group)) return
@@ -397,7 +401,7 @@ export class Selections {
   /**
    * A partition that reads the whole's rows is ready once the whole's place for its slot is at
    * the floor this process held when it began to read them; the whole's `DELTA`s carry every
-   * record of the group, so it gets there (2.14 pick 7's amendment).
+   * record of the group, so it gets there (2.8).
    */
   #coverReady(reads: Reads, p: Part): void {
     if (p.ready || p.done || p.sub !== null) return
@@ -417,13 +421,13 @@ export class Selections {
   }
 
   /**
-   * Who holds `key`'s row in `slot` here on purpose (2.14 picks 15 and 16): a partition's own
+   * Who holds `key`'s row in `slot` here on purpose (2.8, 2.9): a partition's own
    * subscription, else the whole's for the group, if it has not stopped. `at` is its place there,
    * or null while its picture is pending; null when none holds it.
    */
-  #holding(reads: Reads, key: string | null, slot: number): { at: Parts | null } | null {
+  #holding(reads: Reads, key: string, slot: number): { at: Parts | null } | null {
     // A number step's text names no partition: its slot is not the text's.
-    const p = key === null ? undefined : reads.parts.get(key)
+    const p = reads.parts.get(key)
     if (p !== undefined && p.slot === slot && !p.done && p.sub !== null && p.sub.state !== 'stopped') return { at: p.ready ? p.places.get(slot) : null }
     const w = reads.whole
     const g = reads.res.routes?.groupOf(slot)
@@ -500,9 +504,9 @@ export class Selections {
   }
 
   /**
-   * Removes, as one change, the rows no selection holds (pick 3). A whole holds a group's rows
+   * Removes, as one change, the rows no selection holds (2.9). A whole holds a group's rows
    * once its picture is in, still once its subscription there stopped, since its handles keep
-   * their last value (pick 9), and while a later connect's fresh picture of the group is on its
+   * their last value (2.8, "How a subscription ends"), and while a later connect's fresh picture of the group is on its
    * way, which replaces them.
    */
   #prune(reads: Reads): void {
@@ -580,7 +584,7 @@ export class Selections {
     if (s.link !== null && s.link.state === 'up' && (s.state === 'out' || s.state === 'live')) this.#ends.push({ link: s.link, no: s.no })
   }
 
-  // ---- get (pick 15) ----
+  // ---- get (2.9) ----
 
   /** A one-time read of `rows` at `path`; on the root, every row. With `version`, the row's version beside the value (`get.3`). */
   get(net: Net, res: Resource, rows: readonly string[], path: readonly Step[], version = false): Promise<unknown> {
@@ -812,7 +816,7 @@ export class Selections {
     // A picture behind the floor this process holds, of a partition's own subscription or of a
     // selection that shows rows already, is not taken: it would show a row older than one seen
     // here. It goes again elsewhere, as on END retry. A whole not ready yet takes it, and is
-    // ready once its DELTAs reach the floor (2.14 pick 7's amendment).
+    // ready once its DELTAs reach the floor (2.8).
     if (place !== null && (sel.kind === 'part' || sel.ready) && this.#behind(reads, place)) {
       this.#again(net, s, null, true)
       return
@@ -914,7 +918,7 @@ export class Selections {
    * What a root `get()` does now (M-mono). It answers once the ready whole's place in every slot
    * is at the floor this process holds, and waits while some slot is behind. It is refused
    * `not-held` with no ready whole, or where a slot behind the floor is a stopped group's, whose
-   * place never moves, so the wait would never end (2.14 pick 15's recheck amendment).
+   * place never moves, so the wait would never end (2.9).
    */
   #rootRead(reads: Reads): 'answer' | 'wait' | { stopped: number | null } {
     const w = reads.whole
@@ -1206,7 +1210,7 @@ export class Selections {
     s.state = 'new'
   }
 
-  /** Stops a subscription for good, with one named fault (pick 9). */
+  /** Stops a subscription for good, with one named fault (2.8, "How a subscription ends"). */
   #stop(net: Net, s: Sub, e: Stopped): void {
     if (s.state === 'stopped') return
     this.#endMsg(s)
@@ -1233,7 +1237,7 @@ export class Selections {
     this.#told(net, sel.reads)
   }
 
-  // ---- Links and the resource (picks 6, 9, 16 and 17) ----
+  // ---- Links and the resource (2.8) ----
 
   /** A link is lost: each subscription on it, or waiting on it, goes elsewhere. */
   lost(net: Net, link: Wire): void {
@@ -1258,11 +1262,11 @@ export class Selections {
   }
 
   /**
-   * Where a selection here holds `key`'s row in `slot` (pick 16): the place its holder has
+   * Where a selection here holds `key`'s row in `slot` (2.8): the place its holder has
    * reached there, `at` null while its picture is pending, which holds a write too; null when
    * none holds it.
    */
-  heldAt(res: string, slot: number, key: string | null): { at: Parts | null } | null {
+  heldAt(res: string, slot: number, key: string): { at: Parts | null } | null {
     const reads = this.#reads.get(res)
     return reads === undefined ? null : this.#holding(reads, key, slot)
   }
