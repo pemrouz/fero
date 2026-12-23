@@ -55,9 +55,9 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
   // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
-  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind' },
+  behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', after: 16 },
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
-  // R4c's amendment 1: `cut-one` pauses after 16 records, not 4.
+  // R4c's amendment 1: `cut-one` pauses after 16 records, not 4; so does `behind` since the relay change.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
   // The recorder's R6 (its page's 5.4, as built at R6): three servers, one client, `orders` alone, no chaos; its app
   // makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
