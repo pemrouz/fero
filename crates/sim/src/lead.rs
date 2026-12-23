@@ -546,6 +546,11 @@ pub type Again = (u32, Option<(Version, Vec<u8>)>);
 #[derive(Clone, Debug, Default)]
 pub struct Taken {
     pub notices: Vec<Notice>,
+    /// The records the window applied that moved a version. The model's
+    /// path tells a notice a record, so they are its notices; the kernel's
+    /// tells one a row (spec/SURFACE.md 5.15), so they are what its applies
+    /// made.
+    pub records: u64,
     /// Whether these notices carry bytes: a listener was on in the window.
     pub listened: bool,
     /// The rows to read again, in place of the notices, at a take something
@@ -1791,7 +1796,10 @@ pub struct Counters {
     /// past its last take.
     pub reads: u64,
     pub reads_between: u64,
-    /// Notices a listener took, and windows with two records on one row.
+    /// The records behind the notices a listener took (a notice a record
+    /// on the model's path; on the kernel's a notice folds a row's records,
+    /// spec/SURFACE.md 5.15), and windows with two records on one row: more
+    /// records than rows noticed.
     pub notices_listened: u64,
     pub windows_two: u64,
     /// Calls answered ok, then a later ask of the same writer to their
@@ -3872,7 +3880,7 @@ impl<P: Path + Plantable> LeadWorld<P> {
             // Rows to read again ask for the full pass, as a first take does.
             let m = match (mirror, t.listened && t.again.is_empty()) {
                 (Some(mut m), true) => {
-                    self.counters.notices_listened += len64(&t.notices);
+                    self.counters.notices_listened += t.records;
                     let mut rows = BTreeMap::new();
                     for n in &t.notices {
                         // A row's bytes before are the mirror's row.
@@ -3889,7 +3897,9 @@ impl<P: Path + Plantable> LeadWorld<P> {
                             e.0 = n.version;
                         }
                     }
-                    if rows.values().any(|c| *c >= 2) {
+                    // A row made and taken out has records and, told one a
+                    // row, no notice.
+                    if t.records > u64::try_from(rows.len()).expect("a count of rows fits 64 bits") {
                         self.counters.windows_two += 1;
                     }
                     m

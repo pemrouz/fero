@@ -1770,8 +1770,9 @@ impl Path for ModelPath {
             .filter_map(|id| self.calls.get(id))
             .map(|r| CallUp { ask: r.ask.clone(), group: self.group, term: lt })
             .collect();
-        let t =
-            Taken { notices: core::mem::take(&mut self.window), listened: self.listening, again: Vec::new(), calls };
+        let notices = core::mem::take(&mut self.window);
+        let records = len64(&notices);
+        let t = Taken { notices, records, listened: self.listening, again: Vec::new(), calls };
         // @rule row-store.4: a listener's switch takes effect at the take.
         if let Some(on) = self.listen_next.take() {
             self.listening = on;

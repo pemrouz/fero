@@ -90,7 +90,7 @@ fn the_scripts_run_on_the_kernels_path_with_no_plant() {
     assert_eq!(lines.len(), 11, "one line a script, no plant runs, and the last: {out}");
     let reads = "scenario read-between: passes: read Some(Version { epoch: 0, seq: 1 }) as of the take, after a write";
     assert!(lines.contains(&reads), "{out}");
-    assert!(lines.contains(&"scenario listen-window: passes: 5 notices taken with a listener"), "{out}");
+    assert!(lines.contains(&"scenario listen-window: passes: 5 records told to a listener"), "{out}");
     assert_eq!(lines.last(), Some(&"ok lead scripts kag-c0: 10 of 10, writes-only, kernel path"));
 }
 
