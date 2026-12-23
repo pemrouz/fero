@@ -1333,14 +1333,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `run_seed`")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
     fn run_seed_refuses_a_world_whose_starts_run_outside() {
         let _ = Exec::new(Tiny::outside()).run_seed(1, calm(1));
     }
 
     /// `run_seed` reads the world's answer at its own `begin`, not before.
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `run_seed`")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
     fn run_seed_refuses_a_world_that_says_so_after_new() {
         let mut e = Exec::new(Tiny::default());
         e.world_mut().outside = true;
@@ -1490,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `run_seed`")]
+    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `Exec::run_seed`")]
     fn run_seed_refuses_a_world_that_says_its_clients_run_outside_after_new() {
         let mut e = Exec::new(Tiny::default());
         e.world_mut().clients_out = true;
