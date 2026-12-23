@@ -27,9 +27,6 @@
 //!   step, a record whose row is new to its window also saves a copy of
 //!   the row, a seventh table, and nothing more.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::judge::CONFLICT;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 use wire::ask::{put_ask_write, Guard};
@@ -42,7 +39,8 @@ use wire::{Keys, Reader, Refused, Version};
 
 mod common;
 use common::draw::Seeded;
-use common::group;
+use common::golden::golden;
+use common::{group, panic_text};
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -290,15 +288,6 @@ fn table(g: &Group) -> Vec<TableItem> {
     out
 }
 
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
-}
-
 #[test]
 fn a_seal_of_no_record_gives_no_batch_and_moves_no_time() {
     let mut t = T::new(&OPTS, 1);
@@ -391,19 +380,6 @@ fn a_sealed_batch_reads_strictly_and_is_what_wires_writers_give() {
     t.judge(&[set("z", &[], Value::Int(6), 5)]);
     let data = t.seal(1_001);
     assert_eq!(read(&data, &mut Keys::new()).unwrap().head().time, 1_001, "a clock ahead is stamped as given");
-}
-
-/// The bytes of one of `wire`'s golden files: each line's hex before its
-/// comment, the first line, its meaning, left out.
-fn golden(name: &str) -> Vec<u8> {
-    let path = format!("{}/../wire/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(path).unwrap();
-    let mut out = Vec::new();
-    for line in text.lines().filter(|l| !l.starts_with('=')) {
-        let hex = line.split('#').next().unwrap();
-        out.extend(hex.split_whitespace().map(|b| u8::from_str_radix(b, 16).unwrap()));
-    }
-    out
 }
 
 /// `wire`'s golden `batch-three`, made by hand from SHAPES, is what the

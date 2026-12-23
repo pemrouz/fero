@@ -50,16 +50,16 @@ fn n_link_another_project_is_refused() {
 fn n_link_a_hello_that_does_not_read_or_of_another_version_closes_its_link() {
     let mut t = T::new();
     let mut bodies: Vec<(String, Vec<u8>)> = Vec::new();
-    for name in files("bad-msg-hello-") {
+    for name in golden_names("bad-msg-hello-") {
         // A flag is the message's, which `LinkUp` does not carry.
         if name == "bad-msg-hello-flags" {
             continue;
         }
-        bodies.push((name.clone(), golden(&name).1[6..].to_vec()));
+        bodies.push((name.clone(), golden(&name)[6..].to_vec()));
     }
     // Version 2, from SHAPES's member file; version 0; a body cut short;
     // no body.
-    bodies.push(("msg-hello-member".into(), golden("msg-hello-member").1[6..].to_vec()));
+    bodies.push(("msg-hello-member".into(), golden("msg-hello-member")[6..].to_vec()));
     bodies.push(("version 0".into(), hello("shop", 0, Role::Client, [0; 16])));
     let cut = hello("shop", 1, Role::Client, [0; 16]);
     bodies.push(("cut".into(), cut[..cut.len() - 1].to_vec()));
@@ -202,11 +202,11 @@ fn on_both(bytes: &[u8]) -> [Seen; 2] {
 
 #[test]
 fn n_frame_each_link_message_in_a_frame() {
-    let names: Vec<String> = files("msg-").into_iter().chain(files("bad-msg-")).collect();
+    let names: Vec<String> = golden_names("msg-").into_iter().chain(golden_names("bad-msg-")).collect();
     let mut kinds = [0; 5];
     let mut legal_again = 0;
     for name in &names {
-        let (_, bytes) = golden(name);
+        let bytes = golden(name);
         let [(client, client_asks), (member, member_asks)] = on_both(&framed(&bytes, 1));
         // An `ASK` the strict read refuses only for a form with one meaning
         // is kept in its legal form (`links.5`), as a long call id is.
@@ -264,8 +264,8 @@ fn one_meaning(flags: u8, body: &[u8]) -> Option<Vec<u8>> {
 #[test]
 fn n_frame_each_frame_file_whole() {
     let (mut checked, mut cut) = (0, 0);
-    for name in files("frame-").into_iter().chain(files("bad-frame-")) {
-        let (meaning, bytes) = golden(&name);
+    for name in golden_names("frame-").into_iter().chain(golden_names("bad-frame-")) {
+        let (meaning, bytes) = golden_said(&name);
         if !one_frame(&bytes) {
             // A link layer never hands Node bytes it did not cut as one
             // frame: Node panics before its record.
@@ -291,10 +291,10 @@ fn n_frame_each_frame_file_whole() {
 /// legal form; one with none closes the link.
 #[test]
 fn n_frame_again_files_keep_the_legal_form() {
-    let names: Vec<String> = files("again-").into_iter().chain(files("bad-again-")).collect();
+    let names: Vec<String> = golden_names("again-").into_iter().chain(golden_names("bad-again-")).collect();
     let mut kept = 0;
     for name in &names {
-        let (meaning, bytes) = golden(name);
+        let (meaning, bytes) = golden_said(name);
         let both = on_both(&framed(&bytes, 1));
         if meaning.contains("\"strict\":null") {
             let legal = meaning.split("\"legal\":\"").nth(1).unwrap().split('"').next().unwrap();
@@ -313,7 +313,7 @@ fn n_frame_again_files_keep_the_legal_form() {
 /// of it goes on.
 #[test]
 fn n_frame_a_flipped_byte_closes_the_link() {
-    let (_, three) = golden("frame-three");
+    let three = golden("frame-three");
     assert!(on_both(&three)[0].0);
     for i in (0..three.len()).filter(|i| !(4..8).contains(i)) {
         let mut b = three.clone();
@@ -322,14 +322,14 @@ fn n_frame_a_flipped_byte_closes_the_link() {
     }
     // An `ASK` that reads, then a message that does not: the link closes,
     // and the ask does not go on.
-    let mut two = golden("msg-ask-write").1;
-    two.extend_from_slice(&golden("bad-msg-ping-trailing").1);
+    let mut two = golden("msg-ask-write");
+    two.extend_from_slice(&golden("bad-msg-ping-trailing"));
     assert_eq!(on_both(&framed(&two, 1)), [(false, Vec::new()), (false, Vec::new())]);
 }
 
 #[test]
 fn n_frame_past_the_cap_or_of_another_version_closes_the_link() {
-    let ping = golden("msg-ping").1;
+    let ping = golden("msg-ping");
     for (version, up) in [(0, false), (1, true), (2, false), (255, false)] {
         assert_eq!(on_both(&framed(&ping, version))[0].0, up, "version {version}");
     }

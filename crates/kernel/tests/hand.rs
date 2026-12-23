@@ -40,9 +40,6 @@
 //!   drop, a loss and when it is late, but only the refused change of one
 //!   put back (since the batches' review).
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::judge::{CROSS_PARTITION, FORBIDDEN, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, CallAsk, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 #[cfg(feature = "switch")]
@@ -58,7 +55,7 @@ use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
 
 mod common;
-use common::group;
+use common::{group, panic_text};
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [6; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -534,15 +531,6 @@ impl T {
         out.sort();
         out
     }
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 /// Each record of a sealed batch: its sequence, its stream, number and

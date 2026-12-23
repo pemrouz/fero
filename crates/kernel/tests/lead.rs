@@ -26,9 +26,6 @@
 //! - a gain on a leader, a gain with answers waiting, a loss on a copy that
 //!   leads in no term and a drop with no batch waiting for its place panic.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::judge::CONFLICT;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem};
 #[cfg(feature = "switch")]
@@ -42,7 +39,7 @@ use wire::{Keys, Reader, Version};
 
 mod common;
 use common::draw::Seeded;
-use common::group;
+use common::{group, panic_text};
 
 const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 3, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };
@@ -362,15 +359,6 @@ fn table(t: &T) -> Vec<TableItem> {
     t.g.table(&mut |i| out.push(i));
     out.sort_unstable();
     out
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 /// One step's seeded asks, numbered on from `number`: whole sets, some

@@ -20,7 +20,6 @@
 
 extern crate alloc;
 
-#[allow(dead_code)]
 mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};

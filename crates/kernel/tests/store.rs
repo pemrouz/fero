@@ -5,9 +5,6 @@
 //! A test that reaches a rule marker calls `common::arm` first, so a stray
 //! `RULE_OFF` in the shell cannot turn it red (DESIGN 1.3).
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
@@ -19,18 +16,9 @@ use kernel::{Big, Chunks, KeyWords, Place};
 use rule::copy::bites_saying;
 use wire::Version;
 
-#[allow(dead_code, reason = "this file makes no group: it takes common's arm only")]
 mod common;
 use common::draw::Seeded;
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
-}
+use common::panic_text;
 
 // ---- long rows ----
 

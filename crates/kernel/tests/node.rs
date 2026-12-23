@@ -8,6 +8,5 @@
 //! binary, which must fail (the kernel's DESIGN 5.4, gate 10); N1 and N5
 //! also on an own-ask row.
 
-#[allow(dead_code)]
 mod common;
 mod nodes;

@@ -18,8 +18,6 @@
 extern crate alloc;
 
 use alloc::collections::BTreeMap;
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
 
 use kernel::chunks::CHUNK;
 use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input};
@@ -32,7 +30,7 @@ use wire::{Keys, Reader, Version};
 
 mod common;
 use common::draw::Seeded;
-use common::group;
+use common::{group, panic_text};
 
 const RES: [u8; 16] = [7; 16];
 const OPTS: GroupOpts = GroupOpts { resource: RES, group: 3, slots: 16, held: (0, 16), key: kernel::index::Key::FIXED };
@@ -180,15 +178,6 @@ impl Run {
         assert!(found.len() <= 1, "one row a key: {found:?}");
         found.into_iter().next().map(|(_, v, b)| (v, Reader::new(&b).value_tree().expect("a row reads strictly")))
     }
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 const K1: [Step<'static>; 1] = [Step::Text("k1")];

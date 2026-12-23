@@ -17,13 +17,12 @@ extern crate alloc;
 
 use crate::common::{
     self,
+    golden::{golden, golden_names, golden_said, hex},
     inside::{self, Peers, Raft},
 };
 
 use core::panic::AssertUnwindSafe;
-use std::fs;
 use std::panic::catch_unwind;
-use std::path::Path;
 
 use flow::{Cause, Dials, GroupNo, LinkId};
 use kernel::{
@@ -91,39 +90,6 @@ const DIALS: Dials = Dials {
     frame_budget: flow::FRAME_BUDGET,
     past_cap: flow::PAST_CAP,
 };
-
-/// A golden file's meaning line and bytes.
-fn golden(name: &str) -> (String, Vec<u8>) {
-    let text = fs::read_to_string(dir().join(format!("{name}.txt"))).unwrap();
-    let meaning = text.lines().next().unwrap().to_string();
-    let bytes = text
-        .lines()
-        .skip(1)
-        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
-        .collect();
-    (meaning, bytes)
-}
-
-fn dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden")
-}
-
-/// The golden files a prefix starts, sorted, without `.txt`.
-fn files(prefix: &str) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(dir())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with(prefix))
-        .map(|n| n.trim_end_matches(".txt").to_string())
-        .collect();
-    names.sort();
-    names
-}
-
-/// Hex digits to bytes.
-fn hex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
 
 /// A `HELLO` body.
 fn hello(project: &str, version: u8, role: Role, member: [u8; 16]) -> Vec<u8> {
@@ -214,7 +180,7 @@ impl T {
     /// takes, closes a link that is up and changes nothing on one that is
     /// not. So the probe closes the link.
     fn was_up(&mut self, link: u32) -> bool {
-        let snap = framed(&golden("msg-snap-whole").1, 1);
+        let snap = framed(&golden("msg-snap-whole"), 1);
         match self.frame(link, &snap)[..] {
             [] => false,
             [(l, BAD_SHAPE)] if l == link => true,

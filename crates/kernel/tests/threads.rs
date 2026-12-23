@@ -37,7 +37,6 @@
 //! lapse's two phases are each switched off in a copy of this binary,
 //! which must fail (gate 10).
 
-#[allow(dead_code)]
 mod common;
 
 extern crate alloc;

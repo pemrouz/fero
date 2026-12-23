@@ -26,15 +26,13 @@
 //! raft-door table's) and `.6` is switched off in a copy of this test
 //! binary, which must fail (RP1 to RP4; the kernel's DESIGN 5.4, gate 10).
 
-#[allow(dead_code)]
 mod common;
 
+use common::golden::{golden, hex};
 use common::inside::{self, Peers, Raft};
 
 use core::panic::AssertUnwindSafe;
-use std::fs;
 use std::panic::catch_unwind;
-use std::path::Path;
 
 use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Row, RowBody, Tape};
 #[cfg(feature = "switch")]
@@ -78,21 +76,6 @@ const DIALS: flow::Dials = flow::Dials {
     frame_budget: flow::FRAME_BUDGET,
     past_cap: flow::PAST_CAP,
 };
-
-/// A golden file's bytes.
-fn golden(name: &str) -> Vec<u8> {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
-    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
-    text.lines()
-        .skip(1)
-        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
-        .collect()
-}
-
-/// Hex digits to bytes.
-fn hex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
 
 /// The tape's events, read whole and strictly.
 fn events(t: &Tape) -> Vec<Vec<u8>> {

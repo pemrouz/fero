@@ -12,14 +12,9 @@
 //! Node from the golden files at 2^62. Last, three `Inside` Nodes elect a
 //! leader and answer a client's write once a majority holds it.
 
-#[allow(dead_code)]
-mod common;
-
 extern crate alloc;
 
 use alloc::collections::{BTreeMap, VecDeque};
-use std::fs;
-use std::path::Path;
 
 use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, RowBody, Tape, BAD_SHAPE};
 #[cfg(feature = "switch")]
@@ -34,6 +29,9 @@ use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Refused};
+
+mod common;
+use common::golden::{golden_names, golden_said};
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -588,19 +586,6 @@ fn d8_a_verb_for_a_group_not_here_is_dropped() {
 
 // D9: `links.7`.
 
-/// A golden file's meaning line and bytes.
-fn golden(name: &str) -> (String, Vec<u8>) {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden");
-    let text = fs::read_to_string(dir.join(format!("{name}.txt"))).unwrap();
-    let meaning = text.lines().next().unwrap().to_string();
-    let bytes = text
-        .lines()
-        .skip(1)
-        .flat_map(|l| l.split('#').next().unwrap().split_whitespace().map(|t| u8::from_str_radix(t, 16).unwrap()))
-        .collect();
-    (meaning, bytes)
-}
-
 /// The golden files' sender and receiver, by peer id.
 const GOLDEN_FROM: u64 = 0x1d4c_7aa8_0e5f_31b2;
 const GOLDEN_TO: u64 = 0x9a3e_0b17_c2d4_6f05;
@@ -616,16 +601,11 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
         Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
         Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
     ];
-    let mut names: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../wire/golden"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("bad-raft-") && n.ends_with("-2-62.txt"))
-        .map(|n| n.trim_end_matches(".txt").to_string())
-        .collect();
-    names.sort();
+    let mut names = golden_names("bad-raft-");
+    names.retain(|n| n.ends_with("-2-62"));
     assert_eq!(names.len(), 15);
     for name in &names {
-        let (meaning, bytes) = golden(name);
+        let (meaning, bytes) = golden_said(name);
         assert!(meaning.contains("RaftTooBig"), "{name}: {meaning}");
         assert_eq!(rv::read(bytes[0], bytes[1], &bytes[6..], rv::MOST).err(), Some(Refused::RaftTooBig), "{name}");
         let mut t = T {

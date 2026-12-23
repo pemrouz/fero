@@ -14,25 +14,13 @@
 //! - with the `switch` feature, a test's group has every rule on, whatever
 //!   `RULE_OFF` says in the shell or a rule switched off before it.
 
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-
 use kernel::{Answer, CallEnd, Chunks, Effects, EndItem, GroupOpts, HandAnswer, Input, Reply, Span, TableItem};
 
 mod common;
-use common::group;
+use common::{group, panic_text};
 
 fn opts(slots: u32) -> GroupOpts {
     GroupOpts { resource: [7; 16], group: 0, slots, held: (0, slots), key: kernel::index::Key::FIXED }
-}
-
-/// The message a closure panicked with, or none if it returned.
-fn panic_text(f: impl FnOnce()) -> Option<String> {
-    let err = catch_unwind(AssertUnwindSafe(f)).err()?;
-    if let Some(s) = err.downcast_ref::<String>() {
-        return Some(s.clone());
-    }
-    Some(err.downcast_ref::<&str>().map_or_else(String::new, |s| (*s).to_string()))
 }
 
 fn filled() -> Effects {
