@@ -5,10 +5,12 @@
 //! is; and a full leader leads on.
 
 use kernel::full;
-use kernel::members::{self, FULL, RETIRING};
+use kernel::members::{self, Change, Machines, FULL, RETIRING};
 
 use super::*;
-use crate::heals::{founding, healthy, model, peer, step, updated, Built, Got, St, A, B, C, D, EVICT, NOW, W};
+use crate::heals::{
+    founding, healthy, model, peer, step, updated, who, Built, Got, St, A, AGAIN, B, C, D, EVICT, NOW, T0, W,
+};
 
 /// One voter, `A`, placed with `B` and `C`, which are not in the config.
 fn grown() -> W {
@@ -136,6 +138,82 @@ fn a_row_says_full_and_is_gone_past_evict_after() -> Result<(), String> {
     same("gone once freed", full::gone(&m, NOW + 2 * EVICT, EVICT), false)
 }
 
+/// The table finds a machine full past `evict.after` at a tick, whether
+/// it pings or not, and tells it once, as [`Change::Full`]; a ping that
+/// does not say full clears it, and the count starts again.
+fn the_table_tells_full_past_evict_after_once() -> Result<(), String> {
+    let mut b = healthy().build();
+    let n = b.machines.server(peer(C)).ok_or("C has a row")?;
+    let mut fx = members::Fx::new();
+    let past = |b: &Built| b.machines.get(n).is_some_and(|m| m.full_past);
+    // C's own changes: the others fall silent as time passes.
+    let told = |fx: &members::Fx| -> Vec<Change> {
+        fx.changes.iter().copied().filter(|c| matches!(c, Change::Full(k) | Change::Said(k) if *k == n)).collect()
+    };
+    b.machines.ping(n, FULL, NOW + 10, &mut fx);
+    fx.clear();
+    b.machines.tick(NOW + 10 + EVICT, &mut fx);
+    same("at evict.after", (told(&fx), past(&b)), (Vec::new(), false))?;
+    b.machines.ping(n, FULL, NOW + 11 + EVICT, &mut fx);
+    b.machines.tick(NOW + 11 + EVICT, &mut fx);
+    same("past it", (told(&fx), past(&b)), (vec![Change::Full(n)], true))?;
+    fx.clear();
+    b.machines.tick(NOW + 12 + EVICT, &mut fx);
+    b.machines.tick(NOW + 3 * EVICT, &mut fx);
+    same("told once", told(&fx), Vec::new())?;
+    b.machines.ping(n, 0, NOW + 3 * EVICT, &mut fx);
+    same("freed", (told(&fx), past(&b)), (vec![Change::Said(n)], false))?;
+    b.machines.ping(n, FULL, NOW + 3 * EVICT + 1, &mut fx);
+    fx.clear();
+    b.machines.tick(NOW + 4 * EVICT + 1, &mut fx);
+    same("full again, at evict.after", past(&b), false)?;
+    b.machines.tick(NOW + 4 * EVICT + 2, &mut fx);
+    same("full again, silent and past it", (told(&fx), past(&b)), (vec![Change::Full(n)], true))
+}
+
+/// A full time from before the table's first tick counts from that tick,
+/// as a row's silence does.
+fn a_full_time_before_the_first_tick_counts_from_it() -> Result<(), String> {
+    let o = members::Opts { me: who(A), address: "me:7000", hosts: &[], evict_ms: EVICT, dial_ms: AGAIN };
+    let mut t = Machines::new(&o);
+    let mut fx = members::Fx::new();
+    let n = t.up(1, true, who(C), T0 - 50, &mut fx).map_err(|why| format!("{why:?}"))?;
+    t.ping(n, FULL, T0 - 50, &mut fx);
+    t.tick(T0, &mut fx);
+    same("full from the first tick", t.get(n).and_then(|m| m.full), Some(T0))?;
+    t.ping(n, FULL, T0 + EVICT, &mut fx);
+    t.tick(T0 + EVICT, &mut fx);
+    same("at evict.after from it", t.get(n).is_some_and(|m| m.full_past), false)?;
+    t.tick(T0 + EVICT + 1, &mut fx);
+    same("past it", t.get(n).is_some_and(|m| m.full_past), true)
+}
+
+/// A heal at rest beside a full voter stays at rest as time passes, since
+/// time alone moves nothing healing reads; once the table tells the voter
+/// full past `evict.after`, the step Node calls at that change heals as
+/// for a silent voter: its place given to `D`, as [`four`]'s is.
+fn a_heal_at_rest_beside_a_full_voter_wakes_at_the_table_s_word() -> Result<(), String> {
+    let w = healthy().st(D, St::Up(300)).says(C, FULL);
+    let mut b = w.build();
+    same("full within evict.after", b.step(NOW), Got::Rest)?;
+    let at = NOW + EVICT + 1;
+    same("a tick past it, before the table's tick", b.tick(at), Got::Rest)?;
+    let n = b.machines.server(peer(C)).ok_or("C has a row")?;
+    let mut fx = members::Fx::new();
+    for l in w.others() {
+        if let Some(k) = b.machines.server(peer(l)) {
+            b.machines.ping(k, w.m(l).says, at, &mut fx);
+        }
+    }
+    b.machines.tick(at, &mut fx);
+    hold(fx.changes.contains(&Change::Full(n)), "the table told C full past evict.after")?;
+    same("a tick after the table's word, still at rest", b.tick(at), Got::Rest)?;
+    for &l in &[B, C] {
+        b.heal.answer(peer(l), b.commit, false, at);
+    }
+    same("the step at the change", b.step(at), Got::Place(vec![A, B, D]))
+}
+
 /// A voter whose pings have said full for longer than `evict.after` is
 /// gone to healing, though it pings and answers: removed from four as a
 /// silent voter is. At exactly `evict.after` it is not yet.
@@ -147,13 +225,13 @@ fn a_full_voter_past_evict_after_is_gone() -> Result<(), String> {
     live_at(&mut b, &w, at, &[]);
     same("full for evict.after", b.step(at), Got::Wait)?;
     live_at(&mut b, &w, at + 1, &[]);
-    same("full past it", b.step(at + 1), Got::Remove(C))
+    same("full past it", b.step(at + 1), step(&four().st(C, St::Gone)))
 }
 
-/// The same voter silent past `evict.after` is removed the same way: the
-/// two are one to healing.
-fn a_silent_voter_is_removed_as_a_full_one_is() -> Result<(), String> {
-    same("silent", step(&four().st(C, St::Gone)), Got::Remove(C))
+/// The same voter silent past `evict.after` is healed the same way, its
+/// place given to `D` first: the two are one to healing.
+fn a_silent_voter_is_healed_as_a_full_one_is() -> Result<(), String> {
+    same("silent", step(&four().st(C, St::Gone)), Got::Place(vec![A, B, D]))
 }
 
 /// A voter whose pings stopped saying full, even for one ping, counts its
@@ -168,7 +246,7 @@ fn a_voter_freed_for_one_ping_starts_its_count_again() -> Result<(), String> {
     same("past evict.after from its first ping", b.step(at), Got::Wait)?;
     let later = NOW + EVICT / 2 + 1 + EVICT + 1;
     live_at(&mut b, &w, later, &[]);
-    same("past it from its new first ping", b.step(later), Got::Remove(C))
+    same("past it from its new first ping", b.step(later), Got::Place(vec![A, B, D]))
 }
 
 /// A learner full past `evict.after` is dropped, as a gone learner is; full
@@ -206,7 +284,13 @@ pub const ROWS: &[(&str, Row)] = &[
     ("the_table_keeps_when_a_machine_first_said_full", the_table_keeps_when_a_machine_first_said_full),
     ("a_row_says_full_and_is_gone_past_evict_after", a_row_says_full_and_is_gone_past_evict_after),
     ("a_full_voter_past_evict_after_is_gone", a_full_voter_past_evict_after_is_gone),
-    ("a_silent_voter_is_removed_as_a_full_one_is", a_silent_voter_is_removed_as_a_full_one_is),
+    ("a_silent_voter_is_healed_as_a_full_one_is", a_silent_voter_is_healed_as_a_full_one_is),
+    ("the_table_tells_full_past_evict_after_once", the_table_tells_full_past_evict_after_once),
+    ("a_full_time_before_the_first_tick_counts_from_it", a_full_time_before_the_first_tick_counts_from_it),
+    (
+        "a_heal_at_rest_beside_a_full_voter_wakes_at_the_table_s_word",
+        a_heal_at_rest_beside_a_full_voter_wakes_at_the_table_s_word,
+    ),
     ("a_voter_freed_for_one_ping_starts_its_count_again", a_voter_freed_for_one_ping_starts_its_count_again),
     ("a_full_learner_past_evict_after_is_dropped", a_full_learner_past_evict_after_is_dropped),
     ("a_full_leader_is_never_gone_and_still_heals", a_full_leader_is_never_gone_and_still_heals),

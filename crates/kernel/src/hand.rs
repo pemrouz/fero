@@ -254,12 +254,17 @@ impl Group {
             Some(CROSS_PARTITION)
         } else if never {
             Some(TOO_LARGE)
+        } else if self.open.short && crate::full::whole(writes) {
+            // A full disk (spec/HEAL.md 2.11): refused whole, at its first
+            // change, as `too-large` is.
+            Some(crate::full::DISK_FULL)
         } else {
             None
         };
         if let Some(code) = code {
-            // A first send's final refusal: it rests on the log end, as a
-            // handed-in write's does, and leaves no record.
+            // A first send's final refusal, or `disk-full`'s not now: it
+            // rests on the log end, as a handed-in write's does, and leaves
+            // no record.
             let (answers, stand) = (fx.count(), self.tail.stand());
             let a = Answer { reply, copy: 0, code, version: None, current: None, skipped: false, server: None };
             self.tail.rest(a, self.open.count, false, fx);

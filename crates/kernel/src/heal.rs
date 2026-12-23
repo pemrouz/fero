@@ -1478,7 +1478,7 @@ impl Heal {
     /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
     /// now").
     fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
-        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        let full = row(f, x).is_some_and(|(_, m)| crate::full::says(m));
         !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
     }
 
@@ -1486,7 +1486,7 @@ impl Heal {
     /// promotion: `healing-self.14` and `learners.3`.
     fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
         let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
-        let full = row(f, x).is_some_and(|(_, m)| full(m));
+        let full = row(f, x).is_some_and(|(_, m)| crate::full::says(m));
         let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
         // `healing-self.14`: only a learner that answers now. Off, one that
         // answered once.
@@ -1499,7 +1499,7 @@ impl Heal {
     /// Whether voter `y` answers now and holds the commit index, for a
     /// surplus removal.
     fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
-        let full = row(f, y).is_some_and(|(_, m)| full(m));
+        let full = row(f, y).is_some_and(|(_, m)| crate::full::says(m));
         self.seats.iter().any(|s| {
             s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
         })
@@ -1528,14 +1528,14 @@ impl Heal {
         row(f, x).is_some_and(|(n, m)| self.gone_row(n, m))
     }
 
-    /// Whether row `n`, `m`, is gone: silent past `evict.after`, or named
-    /// by a gone hint while this server's own link to it is down. This
-    /// server's own row never is.
+    /// Whether row `n`, `m`, is gone: silent past `evict.after`, full
+    /// past it (HEAL 2.11), or named by a gone hint while this server's
+    /// own link to it is down. This server's own row never is.
     fn gone_row(&self, n: u32, m: &Machine) -> bool {
         if n == 0 {
             return false;
         }
-        if m.gone {
+        if m.gone || m.full_past {
             return true;
         }
         // `planner-hints.2`: a gone hint taken makes the machine gone at

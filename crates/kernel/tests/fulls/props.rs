@@ -13,8 +13,11 @@
 //! 2. Healing's step on drawn worlds whose machines say full and stop
 //!    saying it, as time passes past `evict.after`: never a promotion or
 //!    an add of a machine whose last ping said full; and never a transfer
-//!    to, nor a placement that newly names, a machine whose pings have said
-//!    full for longer than `evict.after`.
+//!    to a machine whose pings have said full for longer than
+//!    `evict.after`, nor a placement that newly picks one from outside
+//!    the config. A voter it leaves out is placed again by growth as a
+//!    silent one is (HEAL 2.5, growth), and goes at four voters; the home
+//!    record's longer placement goes in as home picked it (HEAL 2.2).
 
 use alloc::collections::BTreeMap;
 
@@ -395,9 +398,15 @@ impl Heal {
             }
             Got::Transfer(x, _) if self.full_gone(x) => return Err(format!("{got:?}: full past evict.after")),
             Got::Place(ref p) => {
+                // The home record's longer placement goes in as it is
+                // (HEAL 2.2): home picked it, not this step.
+                let recorded = self.b.home.record(self.b.own.group()).map(|r| letters(r.placement));
                 let placed = letters(self.b.own.placement());
-                if let Some(x) = p.iter().find(|&&x| !placed.contains(&x) && self.full_gone(x)) {
-                    return Err(format!("{got:?} newly names {x}, full past evict.after"));
+                let picked = |x: u8| !placed.contains(&x) && !config.contains(&x);
+                if recorded.as_ref() != Some(p) {
+                    if let Some(x) = p.iter().find(|&&x| picked(x) && self.full_gone(x)) {
+                        return Err(format!("{got:?} newly picks {x}, full past evict.after"));
+                    }
                 }
             }
             _ => {}

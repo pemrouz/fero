@@ -225,6 +225,23 @@ pub type Call = (u32, u64);
 /// One change of a hand-in: its number in the run and its write.
 pub type Change = (u64, It);
 
+/// The rule `tests/full_plants.rs` switches off, if any, switched off
+/// again after each group is made, since `common::group` switches every
+/// rule on first.
+#[cfg(feature = "switch")]
+pub static OFF: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// A group of [`OPTS`], made through `common`, with the plant's rule off
+/// again.
+fn group() -> Group {
+    let g = crate::common::group(&OPTS);
+    #[cfg(feature = "switch")]
+    if let Some(id) = *OFF.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+        rule::switch_off(id);
+    }
+    g
+}
+
 /// One group that leads in term 1, with its log.
 pub struct J {
     pub g: Group,
@@ -246,7 +263,7 @@ impl J {
     #[must_use]
     pub fn new() -> J {
         let mut j = J {
-            g: crate::common::group(&OPTS),
+            g: group(),
             c: Chunks::new(),
             fx: Effects::new(),
             log: Vec::new(),
