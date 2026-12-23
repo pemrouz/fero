@@ -391,12 +391,11 @@ mod tests {
     #[should_panic(expected = "monitor: new-peer: peer 2 is machine 1's, and machine 0 sent a Raft message to it on \
                                a link to machine 3")]
     fn new_peer_fails_a_peer_id_on_a_second_machine() {
+        // Field 3: machine 0 sends to peer 2 on its link to machine 1, then
+        // on its link to machine 3.
         let mut w = seeded(&FullConfig::WIPE, 1);
-        let how = |t: &'static str| move || String::from(t);
-        w.peer(1, 0, &how("machine 0 sent a Raft message under it"));
-        w.peer(2, 1, &how("machine 1 sent a Raft message under it"));
-        w.peer(2, 1, &how("machine 0 sent a Raft message to it on a link to machine 1"));
-        w.peer(2, 3, &how("machine 0 sent a Raft message to it on a link to machine 3"));
+        w.sent(0, Some(1), (1, 2, false));
+        w.sent(0, Some(3), (1, 2, false));
     }
 
     #[test]
