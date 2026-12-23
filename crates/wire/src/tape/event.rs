@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 
 use super::hands::{put_hand, Hand};
 use super::{kind, POINTED};
+use crate::line::call;
 use crate::num::{len64, put_u16, put_u32, put_u64, put_varint, varint_len};
 use crate::text::put_text;
 
@@ -432,17 +433,17 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
 /// The tape kind whose body a line call's input is (SHAPES 10.1's call
 /// numbers to 10.4's kinds), for kind 24; none for a number past 9 or 0.
 #[must_use]
-pub const fn call_kind(call: u8) -> Option<u8> {
-    match call {
-        1 => Some(kind::HAND_IN),
-        2 => Some(kind::TAKE),
-        3 => Some(kind::SUB),
-        4 => Some(kind::HEALTH),
-        5 => Some(kind::DRAIN),
-        6 => Some(kind::READ),
-        7 => Some(kind::LISTEN),
-        8 => Some(kind::OPEN),
-        9 => Some(kind::FRESH),
+pub const fn call_kind(number: u8) -> Option<u8> {
+    match number {
+        call::HAND_IN => Some(kind::HAND_IN),
+        call::TAKE => Some(kind::TAKE),
+        call::SUB => Some(kind::SUB),
+        call::HEALTH => Some(kind::HEALTH),
+        call::DRAIN => Some(kind::DRAIN),
+        call::READ => Some(kind::READ),
+        call::LISTEN => Some(kind::LISTEN),
+        call::OPEN => Some(kind::OPEN),
+        call::FRESH => Some(kind::FRESH),
         _ => None,
     }
 }
@@ -452,15 +453,15 @@ pub const fn call_kind(call: u8) -> Option<u8> {
 #[must_use]
 pub const fn kind_call(kind: u8) -> Option<u8> {
     match kind {
-        kind::HAND_IN => Some(1),
-        kind::TAKE => Some(2),
-        kind::SUB => Some(3),
-        kind::HEALTH => Some(4),
-        kind::DRAIN => Some(5),
-        kind::READ => Some(6),
-        kind::LISTEN => Some(7),
-        kind::OPEN => Some(8),
-        kind::FRESH => Some(9),
+        kind::HAND_IN => Some(call::HAND_IN),
+        kind::TAKE => Some(call::TAKE),
+        kind::SUB => Some(call::SUB),
+        kind::HEALTH => Some(call::HEALTH),
+        kind::DRAIN => Some(call::DRAIN),
+        kind::READ => Some(call::READ),
+        kind::LISTEN => Some(call::LISTEN),
+        kind::OPEN => Some(call::OPEN),
+        kind::FRESH => Some(call::FRESH),
         _ => None,
     }
 }

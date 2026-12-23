@@ -301,7 +301,7 @@ impl Group {
     /// ask past both it gives the slot, the stream's number in the stream
     /// table and its mark.
     pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<(u16, u32, u64)> {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
         let slot =

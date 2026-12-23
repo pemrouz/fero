@@ -296,7 +296,7 @@ impl Group {
         let head = batch.head();
         check_head(opts, e, &head, base, "at the log end");
         time.end = time.end.max(head.time);
-        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = opts.mask();
         // Where each record starts in the entry: the batch's records come
         // after its head.
         let mut at = HEAD;

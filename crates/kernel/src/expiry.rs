@@ -337,7 +337,7 @@ impl Group {
     /// batch.
     #[cold]
     pub(crate) fn expire(&mut self, c: &mut Chunks, now: u64) {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         let mut key = core::mem::take(&mut self.expiry.key);
         while let Some((end, who)) = self.expiry.due(now) {
             // The pair's row, if its end at the log end is still this one.

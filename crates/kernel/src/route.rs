@@ -44,9 +44,11 @@ use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckG
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
+use wire::line::item;
 use wire::link::Role;
 use wire::num::{ix, ix64, len32, len64, put_u32, put_varint};
 use wire::record::MARK_STREAM;
+use wire::slot::SLOT_MASK;
 use wire::value::TEXT;
 use wire::Reader;
 
@@ -54,13 +56,10 @@ use crate::effect::Reply;
 use crate::input::{Ask as Judged, CallAsk, Input};
 use crate::judge::LEFT_OUT;
 use crate::lead::{MOVED, NO_LEADER, UNKNOWN};
-use crate::line::{item, ANSWERS};
+use crate::line::item;
 use crate::link::{self, BAD_SHAPE, VERSION};
-use crate::node::{Held, Node, NodeOut, Resource, LOCAL, SLOTS, SPLIT};
+use crate::node::{slot_group, Held, Node, NodeOut, Resource, LOCAL, SLOTS, SPLIT};
 use crate::sessions::LAPSE_LINK;
-
-/// The low 12 bits of the slot's hash: the slot of 4,096 (SHAPES 2).
-const MASK: u16 = 4095;
 
 /// Bit 0 of a reply's tag: the answer carries field 12.
 const OWED: u32 = 1;
@@ -177,7 +176,7 @@ impl Node {
         // once.
         let parts = a.parts();
         let slot = match (a.kind, &parts) {
-            (AskKind::Call, _) => match a.rows.slot(MASK) {
+            (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
                 Some(slot) => slot,
                 None => {
                     self.take_root(number, link, flags, body, a.ask, owed);
@@ -185,13 +184,13 @@ impl Node {
                 }
             },
             (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(MASK),
+                Item::Write(w) => w.change.slot(SLOT_MASK),
                 Item::Mark(slot) => *slot,
             },
             (_, None) => return,
         };
         // 4. The slot and its group.
-        let group = u16::from(u32::from(slot) >= SPLIT);
+        let group = slot_group(slot);
         let h = self.resources[&number].groups[ix(u32::from(group))].as_ref().expect(
             "kernel: an ask for the other group's slot on a thread is the hub's fault: it routes each ask by its \
              slot (spec/SHELL.md 2.15)",
@@ -389,7 +388,7 @@ impl Node {
         msg.clear();
         put_answer(&mut msg, said).expect("kernel: an answer fits a message");
         let from = len64(&self.answered);
-        item(&mut self.answered, ANSWERS, |b| {
+        item(&mut self.answered, item::ANSWERS, |b| {
             put_u32(b, link);
             put_varint(b, ask);
             put_varint(b, number);
@@ -439,7 +438,7 @@ impl Node {
         if local {
             // An own ask's number in a run is 0, which no handed-in write's
             // is.
-            item(&mut self.answered, ANSWERS, |b| {
+            item(&mut self.answered, item::ANSWERS, |b| {
                 put_u32(b, link & !LOCAL);
                 put_varint(b, a.ask);
                 put_varint(b, 0);

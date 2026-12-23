@@ -42,6 +42,7 @@ pub mod groupseg;
 pub mod hand;
 pub mod ids;
 pub mod journal;
+pub mod line;
 pub mod link;
 pub mod link_heal;
 pub mod marks;

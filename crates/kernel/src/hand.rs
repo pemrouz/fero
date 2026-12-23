@@ -278,7 +278,7 @@ impl Group {
             judged(fx, Verdict::Refused(code), None, 0);
             return last;
         }
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         let undo = self.undo_mark(first.write.change.slot(mask));
         let records = self.open.count;
         self.whole.begin(false);
@@ -330,7 +330,7 @@ impl Group {
     /// judged; read only with the rule off.
     #[cfg_attr(not(feature = "switch"), allow(unused_variables))]
     fn hand_ask<'a>(&self, reply: Reply, run: Option<u32>, w: &Write<'a>) -> Ask<'a> {
-        let mask = u16::try_from(self.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = self.opts.mask();
         // The slot's next sequence, which the record takes if the write is
         // taken (`batch.rs` holds the rule's site).
         let next = self.seq.end(w.change.slot(mask)) + 1;

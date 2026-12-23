@@ -300,7 +300,7 @@ impl Group {
     /// folded in one pass (spec/SURFACE.md 5.14).
     fn walk_bytes<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
         let Group { opts, next, share, index, big, window, room, overlay, seq, streams, lapses, expiry, .. } = self;
-        let mask = u16::try_from(opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = opts.mask();
         let mut made = 0u32;
         let mut k = 0u32;
         let mut recs = batch.records();

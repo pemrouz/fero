@@ -5,7 +5,8 @@
 use kernel::heal::{Pull, PullFacts, PullState};
 use kernel::members::{DRAINING, FULL, RETIRING};
 use kernel::quiet::{self, Quiet};
-use kernel::watch::{Told, Verdict, Watch, NEVER, TAKE};
+use kernel::watch::{Told, Verdict, Watch, NEVER};
+use wire::line::call::TAKE;
 use wire::raft::{self, Appended, Head, Kind, Raft};
 use wire::raft_heal;
 use wire::tape::Group;

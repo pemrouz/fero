@@ -376,6 +376,11 @@ pub(crate) const SLOTS: u32 = 4096;
 /// below, group 1 the rest (server/DESIGN.md 2.4).
 pub(crate) const SPLIT: u32 = 2048;
 
+/// The group of a resource's two that holds `slot`.
+pub(crate) fn slot_group(slot: u16) -> u16 {
+    u16::from(u32::from(slot) >= SPLIT)
+}
+
 /// Bit 31 of a link's number inside Node: a local link, the line's, whose
 /// answers go up as kind 9 items, not on a socket (server/DESIGN.md 2.10).
 /// A socket's link is numbered below it.

@@ -795,7 +795,7 @@ impl Cut {
             None => wire::batch::read(data, keys),
         };
         let Ok(b) = read else { return mark };
-        let mask = u16::try_from(g.opts.slots - 1).expect("kernel: at most 65,536 slots");
+        let mask = g.opts.mask();
         for rec in b.records() {
             // The streams the record notes, copied first if the pieces
             // have not reached them: a bare mark's, and a row record's by

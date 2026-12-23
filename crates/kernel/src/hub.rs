@@ -36,8 +36,12 @@ use alloc::vec::Vec;
 
 use wire::ask::{ask as read_ask, AskKind, Item};
 use wire::frame::{ANSWER, ASK, END, PING, SUB};
+use wire::line::{item, HAND_IN_VERB};
 use wire::num::{ix, ix64, len64, put_varint};
+use wire::slot::SLOT_MASK;
 use wire::{Keys, Reader};
+
+use crate::node::slot_group;
 
 mod line;
 mod seats;
@@ -51,23 +55,10 @@ pub const FRONT: u64 = 0;
 /// Where a forward's ask number keeps its thread: bits 40 up.
 pub const THREAD_SHIFT: u32 = 40;
 
-/// The item kinds as SHAPES 10.3 numbers them, as the take reads them.
-const NOTICES: u8 = 7;
-const AGAIN: u8 = 8;
-const CALL: u8 = 2;
-const MORE: u8 = 13;
 /// An item's head (its kind and its body's length) and a group (its
 /// resource id and number).
 const HEAD: u64 = 5;
 const GROUP: u64 = 18;
-
-/// Where a slot's group splits (server/DESIGN.md 2.4) and the mask a slot
-/// is read with.
-const SPLIT: u16 = 2048;
-const MASK: u16 = 4095;
-
-/// Verb 0 of call 1: a hand-in (SHAPES 10.1).
-const HAND_IN: u8 = 0;
 
 /// Pick 16's order (server/DESIGN.md 2.5): an item kind's place in a take.
 ///
@@ -208,7 +199,7 @@ fn lay(parts: &mut [Gathered<'_>], list: &mut List, root: &mut Root<'_>) {
                 assert!(end <= len64(p.items), "kernel: a gathered item runs past its part");
                 let kind = p.items[ix64(at)];
                 if rank(kind) == r {
-                    if r == rank(NOTICES) {
+                    if r == rank(item::NOTICES) {
                         let (id, group) = group_of(&p.items[ix64(at + HEAD)..ix64(end)]);
                         let place = *told.entry(id).or_insert(next);
                         next = next.max(place + 1);
@@ -216,7 +207,7 @@ fn lay(parts: &mut [Gathered<'_>], list: &mut List, root: &mut Root<'_>) {
                     } else {
                         put_item(list, p, at, end);
                     }
-                    if kind == CALL {
+                    if kind == item::CALL {
                         root_call(&p.items[ix64(at + HEAD)..ix64(end)], &mut keys, &mut |call, a| root(call, a, p));
                     }
                 }
@@ -296,7 +287,7 @@ pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
     if at == end {
         return at - start;
     }
-    buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+    buf[n..n + 5].copy_from_slice(&[item::MORE, 0, 0, 0, 0]);
     at - start + 5
 }
 
@@ -318,7 +309,7 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     // The entries after the first: where a part may end.
     let lo = list.cuts.partition_point(|&e| e <= start + HEAD + GROUP);
     let hi = list.cuts.partition_point(|&e| e < stop);
-    let cut = (kind == NOTICES || kind == AGAIN)
+    let cut = (kind == item::NOTICES || kind == item::AGAIN)
         .then(|| list.cuts[lo..hi].iter().rev().find(|&&e| e - start + 5 <= room).copied())
         .flatten();
     let Some(e) = cut else {
@@ -333,7 +324,7 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     buf[..n].copy_from_slice(&list.items[s..ix64(e)]);
     let body = u32::try_from(e - start - HEAD).expect("kernel: a part is shorter than its item");
     buf[1..5].copy_from_slice(&body.to_le_bytes());
-    buf[n..n + 5].copy_from_slice(&[MORE, 0, 0, 0, 0]);
+    buf[n..n + 5].copy_from_slice(&[item::MORE, 0, 0, 0, 0]);
     // The rest: its group, then its head, just before its first entry.
     let h = ix64(e - HEAD - GROUP);
     list.items.copy_within(s + ix64(HEAD)..s + ix64(HEAD + GROUP), h + ix64(HEAD));
@@ -582,17 +573,17 @@ impl Router {
         let home = o.threads[0];
         let slot = match (a.kind, a.parts()) {
             (AskKind::Hint, _) => return home,
-            (AskKind::Call, _) => match a.rows.slot(MASK) {
+            (AskKind::Call, _) => match a.rows.slot(SLOT_MASK) {
                 Some(slot) => slot,
                 None => return home,
             },
             (_, Some(p)) => match &p.item {
-                Item::Write(w) => w.change.slot(MASK),
+                Item::Write(w) => w.change.slot(SLOT_MASK),
                 Item::Mark(slot) => *slot,
             },
             (_, None) => return home,
         };
-        o.threads[ix(u32::from(slot >= SPLIT))]
+        o.threads[ix(u32::from(slot_group(slot)))]
     }
 
     /// Call 1's buffer split by entry (spec/SHELL.md 2.15): a hand-in by
@@ -616,7 +607,7 @@ impl Router {
             let flags = rd.u8().expect(bad);
             let len = rd.u32().expect(bad);
             let body = rd.take(u64::from(len)).expect(bad);
-            let to = if verb == HAND_IN { self.hand(body) } else { self.ask(flags, body) };
+            let to = if verb == HAND_IN_VERB { self.hand(body) } else { self.ask(flags, body) };
             out.entry(to).or_default().extend_from_slice(rd.since(from));
         }
         out
@@ -666,8 +657,8 @@ const OPERANDS: &str = "kernel: a read's operands that do not read are the calle
 /// form 2's by its number's lowest bit.
 fn entry_group(form: u8, rd: &mut Reader<'_>) -> u8 {
     if form == 1 {
-        let slot = rd.steps().expect(OPERANDS).slot(MASK).expect("kernel: a read's key holds its partition");
-        u8::from(slot >= SPLIT)
+        let slot = rd.steps().expect(OPERANDS).slot(SLOT_MASK).expect("kernel: a read's key holds its partition");
+        u8::from(slot_group(slot) == 1)
     } else {
         u8::try_from(rd.varint().expect(OPERANDS) & 1).expect("one bit")
     }

@@ -45,6 +45,12 @@ impl GroupOpts {
     pub(crate) fn bare_slots(&self) -> u32 {
         self.slots.min(u32::from(wire::slot::SLOTS))
     }
+
+    /// The mask that takes a partition's hash to its slot (SHAPES 2).
+    #[inline]
+    pub(crate) fn mask(&self) -> u16 {
+        u16::try_from(self.slots - 1).expect("kernel: at most 65,536 slots")
+    }
 }
 
 /// One entry of the log as Raft holds it: its index, its term and its

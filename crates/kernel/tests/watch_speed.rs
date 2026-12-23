@@ -101,7 +101,8 @@ use std::time::Instant;
 
 use heals::{healthy, peer, Built, B, C, NOW, W};
 use kernel::heal::{Facts, Heal, Opts, Out};
-use kernel::watch::{Told, Verdict, Watch, NEVER, TAKE};
+use kernel::watch::{Told, Verdict, Watch, NEVER};
+use wire::line::call::TAKE;
 
 /// W, in milliseconds.
 const WAIT: u64 = 2_000;

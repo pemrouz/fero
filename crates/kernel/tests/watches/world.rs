@@ -43,7 +43,8 @@
 use alloc::collections::VecDeque;
 
 use kernel::heal::{Facts, Fx, Heal, Out, Pull};
-use kernel::watch::{Told, Verdict, Watch, TAKE};
+use kernel::watch::{Told, Verdict, Watch};
+use wire::line::call::TAKE;
 use wire::raft::{self, Appended, Head, Kind, Raft};
 use wire::raft_heal;
 use wire::tape::Group;
