@@ -34,8 +34,9 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::num::{ix, len64};
 
+use crate::full;
 use crate::home::{Home, Own};
-use crate::members::{Machine, Machines, DRAINING, FULL, RETIRING};
+use crate::members::{Machine, Machines, DRAINING, RETIRING};
 use crate::stop::{self, sites};
 use crate::version;
 
@@ -928,7 +929,7 @@ impl Heal {
                 continue;
             }
             let Some((n, m)) = row(f, x) else { continue };
-            if self.gone_row(n, m) || full(m) {
+            if self.gone_row(n, m) || full::says(m) {
                 continue;
             }
             // `meta-members.2` and `meta-catalog.3`: never a machine that
@@ -1347,7 +1348,7 @@ impl Heal {
         if rule!("planner-hints.6", m.says & (DRAINING | RETIRING) != 0, off = false) {
             return true;
         }
-        full(m)
+        full::says(m)
     }
 
     /// Whether follower `x`'s last answer came within two heartbeat
@@ -1377,7 +1378,7 @@ impl Heal {
             if best.is_some_and(|(k, _)| key >= k) {
                 continue;
             }
-            if placed.contains(&m.peer) || self.gone_row(n, m) || full(m) {
+            if placed.contains(&m.peer) || self.gone_row(n, m) || full::says(m) {
                 continue;
             }
             if !rule!("healing-self.16", self.reached(f, n, m), off = true) {
@@ -1422,7 +1423,7 @@ impl Heal {
             if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
                 continue;
             }
-            if retiring(n, m) || full(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
+            if retiring(n, m) || full::says(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
             best = Some((key, n));
@@ -1477,7 +1478,7 @@ impl Heal {
     /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
     /// now").
     fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
-        let full = row(f, x).is_some_and(|(_, m)| crate::full::says(m));
+        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
         !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
     }
 
@@ -1485,7 +1486,7 @@ impl Heal {
     /// promotion: `healing-self.14` and `learners.3`.
     fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
         let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
-        let full = row(f, x).is_some_and(|(_, m)| crate::full::says(m));
+        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
         let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
         // `healing-self.14`: only a learner that answers now. Off, one that
         // answered once.
@@ -1498,7 +1499,7 @@ impl Heal {
     /// Whether voter `y` answers now and holds the commit index, for a
     /// surplus removal.
     fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
-        let full = row(f, y).is_some_and(|(_, m)| crate::full::says(m));
+        let full = row(f, y).is_some_and(|(_, m)| full::says(m));
         self.seats.iter().any(|s| {
             s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
         })
@@ -1588,12 +1589,6 @@ fn same(a: &[u64], b: &[u64]) -> bool {
 /// does here (its leave hands its leadership over first, HEAL 2.7).
 fn retiring(n: u32, m: &Machine) -> bool {
     n != 0 && m.says & RETIRING != 0
-}
-
-/// Whether a machine said its disk is too full to take entries (HEAL
-/// 2.11).
-fn full(m: &Machine) -> bool {
-    m.says & FULL != 0
 }
 
 /// A machine's load as a key, the quietest least: its copies, its room

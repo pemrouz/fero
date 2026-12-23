@@ -2480,9 +2480,9 @@ fn leave_out(ask: &Ask<'_>, mark: u64, fx: &mut Effects) {
     judged(fx, Verdict::Refused(LEFT_OUT), None, mark);
 }
 
-/// An answer to `ask`.
-fn answer(ask: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skipped: bool) -> Answer {
-    Answer { reply: ask.reply, copy: ask.parts.copy, code, version, current, skipped, server: None }
+/// An answer to ask `a`.
+pub(crate) fn answer(a: &Ask<'_>, code: u8, version: Option<Version>, current: Option<Version>, skip: bool) -> Answer {
+    Answer { reply: a.reply, copy: a.parts.copy, code, version, current, skipped: skip, server: None }
 }
 
 /// The judgement the simulator's `judge` monitor reads, when the tally is

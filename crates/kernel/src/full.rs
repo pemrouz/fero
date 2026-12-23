@@ -25,10 +25,10 @@ use wire::ask::Write;
 use wire::change::Type;
 use wire::hand::Writes;
 
-use crate::effect::{Answer, Effects, Verdict};
+use crate::effect::{Effects, Verdict};
 use crate::group::Group;
 use crate::input::Ask;
-use crate::judge::judged;
+use crate::judge::{answer, judged};
 use crate::members::{Machine, FULL};
 
 /// SHAPES 11.7's `disk-full`: a "not now" code (70 to 89), given at once
@@ -145,15 +145,7 @@ pub(crate) fn refused(ask: &Ask<'_>, w: &Write<'_>, fx: &mut Effects) -> bool {
     if !data(w) && !w.more().any(|m| m.is_ok_and(|m| data(&m))) {
         return false;
     }
-    fx.answers.push(Answer {
-        reply: ask.reply,
-        copy: ask.parts.copy,
-        code: DISK_FULL,
-        version: None,
-        current: None,
-        skipped: false,
-        server: None,
-    });
+    fx.answers.push(answer(ask, DISK_FULL, None, None, false));
     // Nothing of the stream is read, so the judgement's mark is 0, as at
     // the cap's `retry`.
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);
