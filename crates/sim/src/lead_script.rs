@@ -738,10 +738,7 @@ pub fn call_behind<P: Path>(opt: StreamOption) -> Result<BehindCounts, String> {
     call_behind_run::<P>(Plant::None, opt).map(|(_, b)| b)
 }
 
-fn call_behind_run<P: Path>(
-    plant: Plant,
-    opt: StreamOption,
-) -> Result<(&'static str, BehindCounts), String> {
+fn call_behind_run<P: Path>(plant: Plant, opt: StreamOption) -> Result<(&'static str, BehindCounts), String> {
     let off = u32::MAX / 4;
     let cfg = Config {
         chaos: Chaos { ticks: 0, delay_min: 1, delay_span: 1, ..Chaos::CALM },
