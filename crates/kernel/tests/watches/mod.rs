@@ -23,7 +23,7 @@ pub mod world;
 
 use kernel::watch::{Told, Verdict};
 
-pub use crate::heals::{hold, same, Row};
+pub use rule::plants::{hold, same, Table};
 
 /// The watchdog's wait W, in milliseconds (HEAL 2.8).
 pub const WAIT: u64 = 2_000;

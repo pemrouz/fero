@@ -14,6 +14,7 @@
 pub mod rows;
 
 use directory::{Directory, Effect, Effects, Input, LinkNo, Named, Why};
+pub use rule::plants::{hold, same, Table};
 use wire::frame::{LISTING, PING};
 use wire::link_heal::{self, Link, Machine};
 
@@ -34,26 +35,6 @@ pub const C: &str = "10.0.0.9:47101";
 pub const ID: [u8; 16] =
     [0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f];
 pub const OLD: [u8; 16] = [0x11; 16];
-
-pub type Row = fn() -> Result<(), String>;
-
-/// A check: `Err(what)` when false.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` with both sides when they differ.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
 
 /// A golden file's bytes: each line's hex, before its comment.
 pub fn golden(name: &str) -> Vec<u8> {

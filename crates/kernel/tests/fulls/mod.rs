@@ -36,7 +36,7 @@ use wire::op::Op;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader};
 
-pub use crate::heals::{hold, same, Row};
+pub use rule::plants::{hold, same, Table};
 
 pub const OPTS: GroupOpts =
     GroupOpts { resource: [5; 16], group: 1, slots: 2, held: (0, 2), key: kernel::index::Key::FIXED };

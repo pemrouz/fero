@@ -9,11 +9,11 @@ use kernel::version::{
 
 use super::{
     all_say, both, build, fold, held_settings, hold, row_of, same, settings, settings_taken, version, version_taken,
-    Row, NEW, OPTIONS,
+    Table, NEW, OPTIONS,
 };
 use crate::heals::{healthy, peer, peers, updated, Built, Got, St, A, B, C, D, HASH, NOW, UP, W};
 
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_build_speaks_its_range_and_version_0", a_build_speaks_its_range_and_version_0),
     (
         "a_machine_speaks_only_what_its_hello_said_since_its_link_opened",

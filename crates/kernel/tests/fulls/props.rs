@@ -629,7 +629,7 @@ fn healing_never_promotes_a_full_follower() -> Result<(), String> {
 }
 
 /// The two checks, as rows.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("no_data_write_is_taken_while_short", no_data_write_is_taken_while_short),
     ("healing_never_promotes_a_full_follower", healing_never_promotes_a_full_follower),
 ];

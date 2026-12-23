@@ -7,7 +7,7 @@ use kernel::members::{FULL, RETIRING};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     // Growth (HEAL 2.4).
     ("growth_sends_a_first_placement_of_three", growth_sends_a_first_placement_of_three),
     ("growth_places_every_machine_while_fewer_than_three", growth_places_every_machine_while_fewer_than_three),

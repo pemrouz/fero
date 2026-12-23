@@ -19,8 +19,8 @@ use kernel::heal::Codes;
 use kernel::version::{Build, Pair};
 use wire::system::{put_fold, put_settings, put_settings_taken, put_version, put_version_taken, Gate, Settings};
 
-pub use crate::heals::{hold, same, Row};
 use crate::heals::{peer, record, Built, HASH};
+pub use rule::plants::{hold, same, Table};
 
 /// The new build's code hash, beside the allowed [`HASH`].
 pub const NEW: [u8; 16] = [0x6b; 16];

@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use alloc::collections::BTreeMap;
 
 use flow::{Dials, Effect, Effects, GroupNo, GroupOpts, Input, LinkId, Links, Span, Took};
+pub use rule::plants::{hold, same, Table};
 use wire::batch::Head;
 use wire::change::{put_steps, Step};
 use wire::flow::{put_sub, LOG, ONE_READ, PARTITION, STATE, WHOLE};
@@ -42,26 +43,6 @@ pub const L4: LinkId = LinkId { no: 4, local: false };
 pub const LOCAL: LinkId = LinkId { no: 0, local: true };
 /// A writer time, and the one twelve milliseconds on.
 pub const T: u64 = 1_700_000_000_000;
-
-pub type Row = fn() -> Result<(), String>;
-
-/// A bytes check: `Err` with both sides when they differ.
-pub fn same<A: core::fmt::Debug + PartialEq>(what: &str, got: A, want: A) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
-
-/// A check: `Err(what)` when false.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
 
 /// A golden file's bytes: each line's hex, before its comment.
 pub fn golden(name: &str) -> Vec<u8> {

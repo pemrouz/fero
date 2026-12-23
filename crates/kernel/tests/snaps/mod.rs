@@ -18,6 +18,7 @@ use alloc::collections::BTreeMap;
 use kernel::index::Key;
 use kernel::snap::{Cut, Load, Piece, Size};
 use kernel::{Answer, Ask, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply, TableItem};
+pub use rule::plants::{hold, same, Table};
 use wire::ask::{put_ask_write, AskParts, Guard, Item};
 use wire::change::{put_steps, Step, Type};
 use wire::file::Header;
@@ -26,12 +27,6 @@ use wire::snapshot::{put_snapshot, read, Row, Snapshot};
 use wire::tape;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Version};
-
-/// What a row gives: nothing, or what it found.
-pub type Said = Result<(), String>;
-
-/// One row of the table.
-pub type Case = fn() -> Said;
 
 /// The group the rows cut: one group alone, holding every slot.
 pub const OPTS: GroupOpts = GroupOpts { resource: [5; 16], group: 1, slots: 4096, held: (0, 4096), key: Key::FIXED };
@@ -534,18 +529,9 @@ pub fn loaded(o: &GroupOpts, bytes: &[u8], size: Size) -> Result<Copy, String> {
     Ok(x)
 }
 
-/// `Err` naming `what` unless `a` equals `b`.
-pub fn same<T: PartialEq + core::fmt::Debug>(a: T, b: T, what: &str) -> Said {
-    if a == b {
-        Ok(())
-    } else {
-        Err(format!("{what}: {a:?} against {b:?}"))
-    }
-}
-
 /// `Err` naming `what` unless the two files hold the same bytes; the
 /// first byte they differ at.
-pub fn same_bytes(a: &[u8], b: &[u8], what: &str) -> Said {
+pub fn same_bytes(what: &str, a: &[u8], b: &[u8]) -> Result<(), String> {
     if a == b {
         return Ok(());
     }
@@ -553,20 +539,11 @@ pub fn same_bytes(a: &[u8], b: &[u8], what: &str) -> Said {
     Err(format!("{what}: {} and {} bytes, first differ at byte {at}", a.len(), b.len()))
 }
 
-/// `Err` naming `what` unless `ok`.
-pub fn check(ok: bool, what: &str) -> Said {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
 /// Runs `f`, which must panic: `Err` if it returns.
-pub fn panics(f: impl FnOnce(), what: &str) -> Said {
+pub fn panics(what: &str, f: impl FnOnce()) -> Result<(), String> {
     let hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
     let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(f));
     std::panic::set_hook(hook);
-    check(r.is_err(), what)
+    hold(r.is_err(), what)
 }

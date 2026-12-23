@@ -14,6 +14,7 @@
 pub mod rows;
 
 use kernel::members::{Change, Fx, Host, Machines, Opts, Who};
+pub use rule::plants::{hold, same, Table};
 use wire::link_heal::{self, Link, List, Machine as Listed};
 use wire::system::{put_members, put_record, Body, Member as Listed5, Members};
 use wire::Reader;
@@ -115,29 +116,9 @@ pub fn listed(bytes: &[u8]) -> List<'_> {
     }
 }
 
-/// A check: `Err(what)` when false.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` with both sides when they differ.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
-
 /// The changes the table told since `fx` was last cleared, then cleared.
 pub fn told(fx: &mut Fx) -> Vec<Change> {
     let c = fx.changes.clone();
     fx.clear();
     c
 }
-
-pub type Row = fn() -> Result<(), String>;

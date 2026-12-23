@@ -11,7 +11,7 @@ use kernel::members::{DRAINING, FULL, RETIRING};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     // The leader's half: a hand-back ask.
     ("a_preferred_members_ask_is_handed_the_leadership", a_preferred_members_ask_is_handed_the_leadership),
     ("an_ask_from_a_machine_not_preferred_is_dropped", an_ask_from_a_machine_not_preferred_is_dropped),

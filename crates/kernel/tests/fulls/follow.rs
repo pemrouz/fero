@@ -277,7 +277,7 @@ fn a_full_leader_is_never_gone_and_still_heals() -> Result<(), String> {
     same("its heal", b.step(at), Got::Promote(C))
 }
 
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_full_learner_caught_up_is_not_promoted", a_full_learner_caught_up_is_not_promoted),
     ("a_full_voter_caught_up_holds_back_a_surplus_removal", a_full_voter_caught_up_holds_back_a_surplus_removal),
     ("a_learner_full_and_retiring_is_not_promoted", a_learner_full_and_retiring_is_not_promoted),

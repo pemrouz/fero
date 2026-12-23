@@ -583,7 +583,7 @@ fn a_resend_while_short_is_refused_then_answered_as_a_repeat() -> Result<(), Str
     same("the repeat", answered.iter().map(|a| (a.3, a.4)).collect::<Vec<_>>(), vec![(0, version)])
 }
 
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("space_with_nothing_posted_is_not_short", space_with_nothing_posted_is_not_short),
     ("space_below_the_threshold_is_short", space_below_the_threshold_is_short),
     ("space_exactly_at_the_threshold_is_not_short", space_exactly_at_the_threshold_is_not_short),

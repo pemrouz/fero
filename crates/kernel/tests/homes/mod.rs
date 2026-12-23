@@ -20,6 +20,7 @@ use alloc::collections::BTreeMap;
 pub use draw::Seeded as Draw;
 
 use kernel::home::{Applied, Home, Own, Record};
+pub use rule::plants::{hold, same, Table};
 use wire::answer::Run;
 use wire::system::{
     put_fold, put_group, put_members, put_placement, put_record, put_recover, put_settings, put_settings_taken,
@@ -234,26 +235,6 @@ pub fn own(o: &mut Own, index: u64, record: &[u8]) -> Result<Applied, String> {
 pub fn rec(h: &Home, group: u16) -> Result<Record<'_>, String> {
     h.record(group).ok_or_else(|| format!("group {group} has no record"))
 }
-
-/// A check: `Err(what)` when false.
-pub fn hold(ok: bool, what: &str) -> Result<(), String> {
-    if ok {
-        Ok(())
-    } else {
-        Err(what.to_string())
-    }
-}
-
-/// `Err` with both sides when they differ.
-pub fn same<X: core::fmt::Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
-    if got == want {
-        Ok(())
-    } else {
-        Err(format!("{what}: got {got:?}, want {want:?}"))
-    }
-}
-
-pub type Row = fn() -> Result<(), String>;
 
 /// One group's record in the plain model.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -11,7 +11,7 @@ use wire::Version;
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("state_sub_before_loaded_retries", state_sub_before_loaded_retries),
     ("log_sub_before_loaded_retries", log_sub_before_loaded_retries),
     ("state_cursor_past_fold_retries", state_cursor_past_fold_retries),

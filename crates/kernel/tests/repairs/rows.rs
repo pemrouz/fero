@@ -7,7 +7,7 @@ use kernel::repair::{Counts, Facts, Taken, NEVER};
 use super::*;
 
 /// Every row, by name.
-pub const ROWS: &[(&str, Row)] = &[
+pub const ROWS: Table = &[
     ("a_copy_with_no_mark_votes_and_stands", a_copy_with_no_mark_votes_and_stands),
     ("boot_marks_each_bad_batch_and_asks_every_other_copy", boot_marks_each_bad_batch_and_asks_every_other_copy),
     ("boot_takes_the_filed_marks", boot_takes_the_filed_marks),

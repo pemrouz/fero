@@ -16,6 +16,7 @@
 //! With `PLANTS_SHOW=<id>` set it runs every row with that one rule off and
 //! prints which go red (`cargo test ... -- --nocapture`).
 
+use core::fmt::Debug;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
@@ -34,6 +35,24 @@ pub type Check = fn() -> Result<(), String>;
 
 /// A table of rows, each a name and its check.
 pub type Table = &'static [(&'static str, Check)];
+
+/// What a check finds: `Err(what)` when false.
+pub fn hold(ok: bool, what: &str) -> Result<(), String> {
+    if ok {
+        Ok(())
+    } else {
+        Err(what.to_string())
+    }
+}
+
+/// What a check finds: `Err` with both sides when they differ.
+pub fn same<X: Debug + PartialEq>(what: &str, got: X, want: X) -> Result<(), String> {
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!("{what}: got {got:?}, want {want:?}"))
+    }
+}
 
 /// A crate's or a file's plants. The fields a check has no use for come
 /// from [`Plants::NONE`].
