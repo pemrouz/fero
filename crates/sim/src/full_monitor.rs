@@ -148,6 +148,10 @@ struct Life {
     /// The tick phase 8 gave the server a turn, until the turn's first take
     /// pays it.
     turn: Option<u32>,
+    /// A take outside a turn came since Node's wake: a driver of its own,
+    /// as the WASM build's client check, may take so, and take what the
+    /// wake was for.
+    took_early: bool,
     /// The last tick a wake of Node's was owed a turn in this life: the
     /// tick it was set, or a server tick that found it still owed.
     last_owed: Option<u32>,
@@ -491,6 +495,9 @@ impl Monitor {
     /// owes a turn.
     pub fn woke(&mut self, server: u32, now: u32) {
         let life = self.lives.entry(server).or_default();
+        if life.woken.is_none() {
+            life.took_early = false;
+        }
         let _ = life.woken.get_or_insert(now);
         life.last_owed = Some(now);
     }
@@ -530,7 +537,8 @@ impl Monitor {
     /// The server's main thread takes (call 2) (`world`): the first take
     /// after phase 8 gave a turn is that turn, running, and pays it. That
     /// take gives an item, or lets go rows made and removed since the wake
-    /// (SURFACE 5.15); `nothing` says it did neither.
+    /// (SURFACE 5.15), unless a take outside a turn came since the wake;
+    /// `nothing` says it did neither.
     ///
     /// # Panics
     /// `monitor: turn: ...` when a turn's first take did neither.
@@ -538,7 +546,13 @@ impl Monitor {
         if let Some(life) = self.lives.get_mut(&server) {
             if life.turn.take().is_some() {
                 self.counts.turns += 1;
-                assert!(!nothing, "monitor: turn: server {server} woke to nothing: its turn's first take gave nothing");
+                assert!(
+                    !nothing || life.took_early,
+                    "monitor: turn: server {server} woke to nothing: its turn's first take gave nothing"
+                );
+                life.took_early = false;
+            } else if life.woken.is_some() {
+                life.took_early = true;
             }
         }
     }
@@ -1095,11 +1109,16 @@ mod tests {
     }
 
     /// `turn`: a woken turn's first take that gave nothing and let no row
-    /// go is red; a take with no turn owed may give nothing.
+    /// go is red, unless a take outside a turn came since the wake; a take
+    /// with no turn owed may give nothing.
     #[test]
     #[should_panic(expected = "monitor: turn: server 0 woke to nothing: its turn's first take gave nothing")]
     fn turn_fails_a_woken_take_that_gave_nothing() {
         let mut m = Monitor::default();
+        m.woke(0, 1);
+        m.took(0, false);
+        m.asked(0, true, 1);
+        m.took(0, true);
         m.took(0, true);
         m.woke(0, 3);
         m.asked(0, true, 3);
