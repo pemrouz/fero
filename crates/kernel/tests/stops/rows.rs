@@ -85,6 +85,10 @@ pub const ROWS: &[(&str, Row)] = &[
         as_written_a_dead_new_voter_behind_holds_the_leave_for_good,
     ),
     ("a_yes_is_given_once_an_ask", a_yes_is_given_once_an_ask),
+    (
+        "under_steady_writes_a_voter_that_leaves_drops_every_yes",
+        under_steady_writes_a_voter_that_leaves_drops_every_yes,
+    ),
     ("a_dead_voter_is_removed_for_a_leave_past_leave_ms", a_dead_voter_is_removed_for_a_leave_past_leave_ms),
     ("no_dead_voter_is_removed_before_leave_ms", no_dead_voter_is_removed_before_leave_ms),
     ("no_dead_voter_is_removed_while_a_majority_answers", no_dead_voter_is_removed_while_a_majority_answers),
@@ -625,6 +629,41 @@ fn as_written_a_dead_new_voter_behind_holds_the_leave_for_good() -> Result<(), S
     hold(kept, "the group does not keep the leaver")?;
     let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
     same("long past the due time", s.exit(T + 100 * LEAVE), Exit::Wait)
+}
+
+/// HEAL 7.2 item 15, open: under a write each round trip, the voters'
+/// answers trail the leader's appends by one, so each yes names an index
+/// below the leaving voter's own log end, which took the newest append:
+/// it drops every yes and asks again for as long as the writes go on.
+/// The row holds what is built, the case the page leaves open, for 50
+/// rounds of 2 ms.
+fn under_steady_writes_a_voter_that_leaves_drops_every_yes() -> Result<(), String> {
+    const ROUND: u64 = 2;
+    let mut b = three_no_spare().build();
+    b.heal.stop_dials(dials(false));
+    let mut going = Going::new();
+    let (mut end, mut yeses) = (b.commit, 0u32);
+    for k in 0..50 {
+        let now = NOW + k * ROUND;
+        // A write appended; `B` holds it, the answers name the one before.
+        end += 1;
+        b.commit = end - 1;
+        b.applied = b.commit;
+        b.heal.answer(peer(B), end - 1, false, now);
+        b.heal.answer(peer(C), end - 1, false, now);
+        if going.ask(now, AGAIN) {
+            b.heal.leave(peer(B), now);
+        }
+        b.step(now);
+        if let Some((_, index)) = b.heal.yes() {
+            yeses += 1;
+            same("the yes's index", index, end - 1)?;
+            hold(!going.yes(index, end), "a yes below the leaver's log end taken")?;
+        }
+    }
+    same("the yeses", yeses, 50)?;
+    same("those dropped", going.dropped(), 50)?;
+    hold(!going.done(), "the group done under steady writes")
 }
 
 fn a_yes_is_given_once_an_ask() -> Result<(), String> {
