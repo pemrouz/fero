@@ -263,17 +263,19 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
-test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn)', async () => {
+test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn), its value before its row\'s slot', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
       twice(_v: unknown, ctx: Ctx) {
         const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack> }>
         const both = [P0, P1].map((p) => root[p]!.set(() => 1, { if: { version: 'junk' } }))
-        return Promise.all(both.map((r) => outcome(r).then(code)))
+        // A lone surrogate has no slot, since it has no UTF-8.
+        const deep = [P0, P1, '\ud800'].map((p) => root[p]!.set(op.merge(3 as never)))
+        return Promise.all([...both, ...deep].map((r) => outcome(r).then(code)))
       },
     })
     await call(line, m, 7, 'twice', null)
-    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-position refused', 'bad-position refused']], []]])
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-position refused', 'bad-position refused', 'bad-arg refused', 'bad-arg refused', 'bad-arg refused']], []]])
   })
 })
 

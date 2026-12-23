@@ -263,7 +263,7 @@ export class Run {
     return group === null || ((typeof s === 'string' || typeof s === 'number') && this.place.groupOf(slotOfStep(s)) !== group)
   }
 
-  /** A write to a row outside the run's group: an own ask, checked and encoded once by the client. */
+  /** A write to a row outside the run's group: an own ask, encoded by the client. */
   #ownWrite(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const way = this.#ownWay()
     if (way instanceof Error) return way
@@ -320,11 +320,12 @@ export class Run {
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
       return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
-    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
-    // write is an own ask in the run's stream (`stream-numbers.12`), whose key and value the client checks.
-    if (this.#outside(steps[0])) return this.#ownWrite(steps, type, value, opts)
     const w = changeAtIssue(name, steps, type, value, ttl)
     if (w instanceof FeroError) return w
+    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
+    // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
+    // refusal is the same on either row and makes no stream.
+    if (this.#outside(w.key.rows[0])) return this.#ownWrite(steps, type, value, opts)
     const body = encodeWrite(name, w.key, w.change, guard, false, this.#tally, w.op, ttl)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
