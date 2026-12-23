@@ -81,12 +81,14 @@ impl Build {
 }
 
 /// What a copy's held log names, applied or not, from Node: its last fold
-/// record, and its last take-up of a resource version (the home group's:
-/// its last version record).
+/// record, its last take-up of a resource version (the home group's: its
+/// last version record), and its last take-up of a settings version (0
+/// for none; the home group takes none up).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Held {
     pub fold: Option<Pair>,
     pub version: u8,
+    pub settings: u64,
 }
 
 /// A group's gate, on its thread.
@@ -128,11 +130,12 @@ impl Gate {
         // build cannot run what its own logs name, the home log's version
         // among them, does not stand. Off, it stands.
         self.stands = rule!("fold-version.5", writes && build.speaks(home.version()), off = true);
-        // The settings the group took up past the home table's, or a
-        // version, mean the table lags: the gate it would read is not yet
-        // known, so the write waits.
+        // The settings the group took up past the home table's, or holds
+        // taken up and not yet applied, or a version, mean the table lags:
+        // the gate it would read is not yet known, so the write waits.
         let set = home.settings().map_or(0, |s| s.version);
-        let lags = own.settings().is_some_and(|(v, _)| v > set) || taken > home.version();
+        let settings = own.settings().map_or(0, |(v, _)| v).max(held.settings);
+        let lags = settings > set || taken > home.version();
         let shut = home.settings().is_some_and(|s| s.read_only);
         self.refuse = if !self.stands || lags {
             RETRY

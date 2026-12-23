@@ -42,6 +42,7 @@ pub const ROWS: &[(&str, Row)] = &[
     ("an_open_gate_judges_every_write", an_open_gate_judges_every_write),
     ("the_gate_opens_again_with_the_settings", the_gate_opens_again_with_the_settings),
     ("a_table_behind_the_groups_take_up_waits", a_table_behind_the_groups_take_up_waits),
+    ("a_settings_take_up_held_and_not_applied_holds_writes", a_settings_take_up_held_and_not_applied_holds_writes),
     (
         "a_copy_that_cannot_speak_its_groups_version_takes_no_write",
         a_copy_that_cannot_speak_its_groups_version_takes_no_write,
@@ -200,7 +201,7 @@ fn a_log_that_names_no_fold_gets_the_highest_every_copy_runs() -> Result<(), Str
 fn a_log_that_names_a_fold_gets_none() -> Result<(), String> {
     let mut b = healthy().build();
     all_say(&mut b, &[A, B, C], 1, &[(1, 1)]);
-    let held = Held { fold: Some((1, 1)), version: 0 };
+    let held = Held { fold: Some((1, 1)), version: 0, settings: 0 };
     same("the fold due", fold_due(held, &build(1, 1), &peers(&[A, B, C]), &[], &b.machines, &b.codes), None)
 }
 
@@ -279,13 +280,26 @@ fn a_table_behind_the_groups_take_up_waits() -> Result<(), String> {
     same("the refusal", gate(&home, &took(2), &build(1, 1), Held::default()).writes(), RETRY)
 }
 
+/// The group took settings 1 up and its held log holds a take-up of 2,
+/// read-only, not yet applied; this thread's table still holds 1, open:
+/// the gate in force is not known, so the write waits (G10's review: as
+/// first built, `Held` named no settings take-up and the write was
+/// judged).
+fn a_settings_take_up_held_and_not_applied_holds_writes() -> Result<(), String> {
+    let held = Held { settings: 2, ..Held::default() };
+    let g = gate(&home_with(&[]), &took(1), &build(1, 1), held);
+    same("the table behind", g.writes(), RETRY)?;
+    let g = gate(&home_with(&[settings(2, &HASH, Some("a move"))]), &took(1), &build(1, 1), held);
+    same("the table caught up", g.writes(), READ_ONLY)
+}
+
 /// The format model's `stand` and `rtake`: the group took 2 up; this build
 /// speaks 1.
 fn a_copy_that_cannot_speak_its_groups_version_takes_no_write() -> Result<(), String> {
     let home = home_with(&[version(2)]);
     let mut own = took(1);
     own.apply(4, &version_taken(2)).expect("a take-up");
-    let g = gate(&home, &own, &build(1, 1), Held { fold: None, version: 2 });
+    let g = gate(&home, &own, &build(1, 1), Held { fold: None, version: 2, settings: 0 });
     same("the refusal", g.writes(), RETRY)?;
     hold(!g.stands(), "a copy that cannot speak its group's version stands")
 }
@@ -294,10 +308,10 @@ fn a_copy_that_cannot_speak_its_groups_version_takes_no_write() -> Result<(), St
 /// not yet applied, that this build cannot run.
 fn a_copy_that_cannot_run_its_held_fold_does_not_stand() -> Result<(), String> {
     let home = home_with(&[]);
-    let g = gate(&home, &took(1), &build(1, 1), Held { fold: Some((1, 3)), version: 0 });
+    let g = gate(&home, &took(1), &build(1, 1), Held { fold: Some((1, 3)), version: 0, settings: 0 });
     hold(!g.stands(), "a copy that cannot run its held fold stands")?;
     same("the refusal", g.writes(), RETRY)?;
-    let g = gate(&home, &took(1), &build(1, 1), Held { fold: Some((1, 1)), version: 0 });
+    let g = gate(&home, &took(1), &build(1, 1), Held { fold: Some((1, 1)), version: 0, settings: 0 });
     hold(g.stands(), "a copy that runs its held fold does not stand")
 }
 
@@ -314,7 +328,7 @@ fn a_copy_raised_past_its_build_in_the_home_table_does_not_stand() -> Result<(),
 /// this build speaks 1 and 2: the group runs at 1 until its take-up.
 fn the_version_in_force_is_the_groups_take_up() -> Result<(), String> {
     let home = home_with(&[version(2)]);
-    let g = gate(&home, &took(1), &build(1, 2), Held { fold: None, version: 1 });
+    let g = gate(&home, &took(1), &build(1, 2), Held { fold: None, version: 1, settings: 0 });
     same("the refusal", g.writes(), 0)?;
     hold(g.stands(), "a copy that speaks both does not stand")
 }
@@ -324,7 +338,7 @@ fn a_copy_applies_only_under_a_fold_it_runs() -> Result<(), String> {
     let home = home_with(&[]);
     let mut own = took(1);
     own.apply(4, &fold((1, 3))).expect("a fold record");
-    let g = gate(&home, &own, &build(1, 1), Held { fold: Some((1, 3)), version: 0 });
+    let g = gate(&home, &own, &build(1, 1), Held { fold: Some((1, 3)), version: 0, settings: 0 });
     same("the fold in force", g.fold(), Some((1, 3)))?;
     hold(!g.applies(), "a copy applies under a fold it cannot run")
 }
@@ -334,10 +348,10 @@ fn the_fold_in_force_moves_at_its_entry() -> Result<(), String> {
     let mut own = took(1);
     own.apply(4, &fold((1, 1))).expect("a fold record");
     let me = Build::new(1, 1, &[(1, 1), (1, 2)]);
-    let g = gate(&home, &own, &me, Held { fold: Some((1, 2)), version: 0 });
+    let g = gate(&home, &own, &me, Held { fold: Some((1, 2)), version: 0, settings: 0 });
     same("before the new fold's entry", (g.fold(), g.applies()), (Some((1, 1)), true))?;
     own.apply(5, &fold((1, 2))).expect("a fold record");
-    let g = gate(&home, &own, &me, Held { fold: Some((1, 2)), version: 0 });
+    let g = gate(&home, &own, &me, Held { fold: Some((1, 2)), version: 0, settings: 0 });
     same("after it", (g.fold(), g.applies()), (Some((1, 2)), true))
 }
 

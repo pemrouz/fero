@@ -51,7 +51,7 @@ fn drawn_build(d: &mut Draw) -> Build {
     Build::new(1, highest, &folds)
 }
 
-/// The fold record and the take-up last in `log`'s first `held` entries.
+/// The fold record and the take-ups last in `log`'s first `held` entries.
 fn held_of(log: &[Entry], held: usize) -> Held {
     let mut h = Held::default();
     for e in &log[..held] {
@@ -59,19 +59,21 @@ fn held_of(log: &[Entry], held: usize) -> Held {
             if pair.is_some() {
                 h.fold = *pair;
             }
-            if let Some(v) = taken(bytes) {
-                h.version = h.version.max(v);
-            }
+            let (v, s) = taken(bytes);
+            h.version = h.version.max(v);
+            h.settings = h.settings.max(s);
         }
     }
     h
 }
 
-/// The version a take-up record names.
-fn taken(bytes: &[u8]) -> Option<u8> {
+/// The resource and settings versions a take-up record names, 0 for none.
+fn taken(bytes: &[u8]) -> (u8, u64) {
     let mut own = Own::new(1);
-    own.apply(1, bytes).ok()?;
-    own.version().map(|(v, _)| v)
+    if own.apply(1, bytes).is_err() {
+        return (0, 0);
+    }
+    (own.version().map_or(0, |(v, _)| v), own.settings().map_or(0, |(s, _)| s))
 }
 
 /// One drawn run; `Err` names the first property it breaks.
