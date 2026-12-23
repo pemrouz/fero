@@ -12,7 +12,7 @@ import { ONE_READ, WHOLE } from '../src/codec/flow.ts'
 import { type AskItem } from '../src/codec/ask.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type Batch, type Got, type ServerSub, Script, keyIn, opened, settle, settled } from './script.ts'
+import { answer, keyIn, opened, rejection, Script, settle, settled, type Batch, type Got, type ServerSub } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -25,17 +25,6 @@ const start = async (): Promise<{ s: Script, f: Any }> => {
   const f = await opened(s)
   s.auto.writes = false
   return { s, f }
-}
-
-/** What a handle rejects with. */
-const fails = async (p: PromiseLike<unknown>): Promise<unknown> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    return e
-  }
-  throw new Error('it resolved')
 }
 
 /** A write's item. */
@@ -53,13 +42,6 @@ const reads = (s: Script): ServerSub[] => s.subs.filter((x) => x.sub.selector ==
 
 /** A batch's version, as an answer carries it. */
 const at = (b: Batch): { epoch: number, seq: number } => ({ epoch: 0, seq: b.recs[0]!.rec.seq })
-
-/** Answers `g`, and lets the client take it. */
-const answer = async (s: Script, g: Got, r: Parameters<Script['reply']>[1]): Promise<void> => {
-  s.reply(g, r)
-  s.flush()
-  await settle()
-}
 
 test('F1: a row that changes under set(fn): it reads again, calls fn with the new row and wins (write-surface.7)', async () => {
   const { s, f } = await start()
@@ -106,7 +88,7 @@ test('F2: giving up: every write refused conflict, fn is called 8 times and 8 wr
   assert.equal(TRIES, 8)
   assert.equal(calls, 8, 'fn called 8 times')
   assert.equal(writes(s).length, 8, '8 writes sent')
-  const e = await fails(h)
+  const e = await rejection(h)
   assert.ok(e instanceof FeroError)
   assert.deepEqual([e.code, e.outcome, e.current], ['conflict', 'refused', versionText(last.epoch, last.seq)], 'the eighth, as it came')
   assert.deepEqual(e.key, [K])
@@ -279,7 +261,7 @@ test('F5: a destroy() while set(fn) waits for the fold ends it destroyed, with n
   await settle()
   assert.equal(calls, 1, 'it waits for the fold')
   await f.destroy()
-  const e = await fails(h)
+  const e = await rejection(h)
   assert.ok(e instanceof FeroError)
   assert.deepEqual([e.code, e.outcome, e.key], ['destroyed', 'refused', [K]])
   await settle()
@@ -312,7 +294,7 @@ test('F5: with two handles, a destroy() of the other leaves a waiting set(fn) wa
   await answer(s, writes(s)[1]!, { code: CONFLICT, current: at(b) })
   await settle()
   await g.destroy()
-  const e = await fails(other)
+  const e = await rejection(other)
   assert.ok(e instanceof FeroError)
   assert.equal(e.code, 'destroyed', 'its own handle\'s destroy() ends it')
   assert.equal(await settled(mine), false, 'the other handle\'s set(fn) still waits')
@@ -350,18 +332,18 @@ test('F5: not held, the second one-time read\'s cursor names the conflict\'s cur
 test('F6: set(fn) takes no from and no if; ttl on a field is field-ttl; nothing sent (srchi-marks.15)', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
-  const from = await fails(f.set([K], () => 1, { from: {} }))
+  const from = await rejection(f.set([K], () => 1, { from: {} }))
   assert.ok(from instanceof FeroError)
   assert.deepEqual([from.code, from.hint], ['bad-arg', 'Leave from out: set(fn) takes no mark.'])
-  const cond = await fails(f.set([K], () => 1, { if: { version: versionText(0, 1) } }))
+  const cond = await rejection(f.set([K], () => 1, { if: { version: versionText(0, 1) } }))
   assert.ok(cond instanceof FeroError)
   assert.equal(cond.code, 'bad-arg')
   assert.match(cond.hint, /its own guard/)
-  const ttl = await fails(f.set([K, 'm'], () => 1, { ttl: 5 }))
+  const ttl = await rejection(f.set([K, 'm'], () => 1, { ttl: 5 }))
   assert.ok(ttl instanceof FeroError)
   assert.equal(ttl.code, 'field-ttl')
   for (const o of [{ ttl: 5 }, { once: 'x' }, { timeout: 5 }]) {
-    const e = await fails(f.set([K], () => 1, o))
+    const e = await rejection(f.set([K], () => 1, o))
     assert.ok(e instanceof FeroError)
     assert.equal(e.code, 'bad-arg', JSON.stringify(o))
   }
@@ -373,8 +355,8 @@ test('F7: a throw from fn rejects with it; fn giving a function is bad-arg; an a
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
   const boom = new Error('boom')
-  assert.equal(await fails(f.set([K], () => { throw boom })), boom, 'the throw itself')
-  const fn = await fails(f.set([K], () => () => 1))
+  assert.equal(await rejection(f.set([K], () => { throw boom })), boom, 'the throw itself')
+  const fn = await rejection(f.set([K], () => () => 1))
   assert.ok(fn instanceof FeroError)
   assert.equal(fn.code, 'bad-arg')
   assert.equal(writes(s).length, 0, 'nothing sent')
@@ -415,7 +397,7 @@ test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and th
   assert.equal((s.printed[2] as FeroError).code, 'conflict')
   // A verb's handle is the app's to read: nothing is printed for it.
   const h = f.set([K], () => { throw boom })
-  assert.equal(await fails(h), boom)
+  assert.equal(await rejection(h), boom)
   data[K] = () => undefined
   await settle()
   assert.equal(s.printed.length, 3, 'nothing more printed')
@@ -425,12 +407,12 @@ test('F7: an assignment\'s set(fn) has no reader, so a throw from its fn, and th
 test('F7: an async fn gives a promise, which is no value: unencodable, its hint naming the promise, nothing sent; a promise that rejects is not left unhandled', async () => {
   const { s, f } = await start()
   s.put({ [K]: { n: 1 } })
-  const e = await fails(f.set([K], async (now: { n: number }) => ({ n: now.n + 1 })))
+  const e = await rejection(f.set([K], async (now: { n: number }) => ({ n: now.n + 1 })))
   assert.ok(e instanceof FeroError)
   assert.equal(e.code, 'unencodable')
   assert.equal(e.hint, 'Give back the new value itself, not a promise: fn cannot be async.')
   const later = new Error('later')
-  const r = await fails(f.set([K], async () => { throw later }))
+  const r = await rejection(f.set([K], async () => { throw later }))
   assert.ok(r instanceof FeroError)
   assert.equal(r.code, 'unencodable')
   await settle()

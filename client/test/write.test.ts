@@ -16,22 +16,10 @@ import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
 import { putValue } from '../src/codec/value.ts'
-import { Script, keyIn, opened, settle, settled } from './script.ts'
+import { fails, keyIn, opened, Script, settle, settled } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** What a handle rejects with, or 'resolved'. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The write of the last ASK sent. */
 const lastWrite = (s: Script): AskItem & { kind: 'write' } => {

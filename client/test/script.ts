@@ -16,7 +16,9 @@
 // after its first part, while `cuts` says. Each batch committed after that goes to each live subscription as a `DELTA` of one
 // run, after the write's `ANSWER` in the same flush. A test turns these off (`auto.subs`,
 // `auto.deltas`) and writes its own `SNAP`, `DELTA` and `END` with `snap`, `delta` and `end`.
+import assert from 'node:assert/strict'
 import { Client, type Drained } from '../src/client.ts'
+import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
@@ -637,4 +639,24 @@ export const settled = async (p: PromiseLike<unknown>): Promise<boolean> => {
   Promise.resolve(p).then(() => { done = true }, () => { done = true })
   await settle()
   return done
+}
+
+/** What `p` rejects with: it must have ended by now. */
+export const rejection = async (p: PromiseLike<unknown>): Promise<unknown> => {
+  assert.ok(await settled(p), 'the handle has not ended')
+  return Promise.resolve(p).then(() => { throw new Error('it resolved') }, (e: unknown) => e)
+}
+
+/** The FeroError `p` rejects with; another error is thrown on. */
+export const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
+  const e = await rejection(p)
+  if (e instanceof FeroError) return e
+  throw e
+}
+
+/** Answers `g` and lets the client take it. */
+export const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> => {
+  s.reply(g, r)
+  s.flush()
+  await settle()
 }

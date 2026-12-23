@@ -3,6 +3,7 @@
 // it, then 0. Items are made by hand, in SHAPES 10.3's bytes. A hand-in is read as Node reads
 // it, own asks each a local link and a whole ASK, and gives their count. So is a run's
 // hand-in, verb 0 and SHAPES 10.2's bytes, read strictly here.
+import { Main, useMain } from '../main.ts'
 import { installLine, uninstallLine, type FieldList, type Line, type ReadQuery } from '../line.ts'
 import { install, seeded, uninstall } from '../../client/src/world.ts'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -248,3 +249,27 @@ export const callItem = (link: number, ask: number, method: string, arg: unknown
 
 /** Runs the microtasks queued now, and those they queue. */
 export const settle = (): Promise<void> => new Promise((ok) => { setImmediate(ok) })
+
+/** What a promise came to once the microtasks have run: its value, its error, or 'waiting'. */
+export const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
+  let out: T | Error | 'waiting' = 'waiting'
+  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
+  await settle()
+  return out
+}
+
+/** What a test's main thread is made with, over three voters and a printer that says nothing. */
+type Around = Partial<ConstructorParameters<typeof Main>[0]> & { bound?: (name: string) => boolean, now?: () => number }
+
+/** A world, a scripted line and a main thread made with `o`, around `fn`. */
+export const aroundMain = async ({ bound, now, ...o }: Around, fn: (line: Script, m: Main) => Promise<void> | void): Promise<void> => {
+  const { line, done } = scripted(bound, now)
+  const m = new Main({ founding: { voters: 3 }, print: () => {}, ...o })
+  useMain(m)
+  try {
+    await fn(line, m)
+  } finally {
+    useMain(null)
+    done()
+  }
+}

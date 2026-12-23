@@ -12,7 +12,7 @@ import { fero, type ServerOpened } from '../open.ts'
 import { Main, useMain } from '../main.ts'
 import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../run.ts'
-import { type Hand, type Own, type Script, answer, answerItem, callItem, leadership, opened, scripted, settle, take } from './stub.ts'
+import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, scripted, settle, take, type Hand, type Own, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
 import { CONFLICT, DONE, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
@@ -35,28 +35,11 @@ const rowOf = (g: number, from = 0): string => {
 const P0 = rowOf(0)
 const P1 = rowOf(1)
 
-/** A world, a scripted line and a main thread of three voters, around `fn`. */
-const withMain = async (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => {
-  const { line, done } = scripted()
-  const m = new Main({ founding: { voters: 3 }, print: () => {}, client: (o) => new Client({ ...o, project: 'shop', lease: false }) })
-  useMain(m)
-  try {
-    await fn(line, m)
-  } finally {
-    useMain(null)
-    done()
-  }
-}
-
-/** What a promise came to, once the microtasks have run: its value, its error, or 'waiting'. */
-const outcome = async <T>(p: PromiseLike<T>): Promise<T | Error | 'waiting'> => {
-  let out: T | Error | 'waiting' = 'waiting'
-  Promise.resolve(p).then((v) => { out = v }, (e: unknown) => { out = e instanceof Error ? e : new Error(String(e)) })
-  await settle()
-  return out
-}
-
 const code = (x: unknown): string => (x instanceof FeroError ? `${x.code} ${x.outcome}` : x instanceof Error ? `error: ${x.message}` : String(x))
+
+/** A main thread with its client, around `fn`. */
+const withMain = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> =>
+  aroundMain({ client: (o) => new Client({ ...o, project: 'shop', lease: false }) }, fn)
 
 /** `orders` opened with `methods`, held, and its group `g` led in term 1. */
 const open = async (line: Script, m: Main, methods: unknown, g = 0): Promise<ServerOpened> => {

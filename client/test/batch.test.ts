@@ -9,22 +9,10 @@ import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItems, putAsk, readAsk } from '../src/codec/ask.ts'
 import { Reader, Writer } from '../src/codec/num.ts'
 import { readFrame, readMessage } from '../src/codec/frame.ts'
-import { Script, keyIn, opened, positionBytes, settle, settled } from './script.ts'
+import { fails, keyIn, opened, positionBytes, Script, settle, settled } from './script.ts'
 
 /** A value as app code gives it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** What a handle rejects with. */
-const fails = async (p: PromiseLike<unknown>): Promise<FeroError> => {
-  assert.ok(await settled(p), 'the handle has not ended')
-  try {
-    await p
-  } catch (e) {
-    if (e instanceof FeroError) return e
-    throw e
-  }
-  throw new Error('it resolved')
-}
 
 /** The writes of an ASK: its first and the batch's others. */
 const writesOf = (items: { item: AskItem | null, more?: AskItem[] }): AskItem[] => [items.item as AskItem, ...(items.more ?? [])]

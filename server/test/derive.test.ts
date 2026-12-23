@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'
 import { FRESH_BASE, Main, useMain } from '../main.ts'
 import { ANSWERS, BATCH, ENDED, NOTICES, OPENED } from '../items.ts'
-import { type Script, answer, answerItem, batch, ended, notices, opened, scripted, settle, take } from './stub.ts'
+import { answer, answerItem, aroundMain, batch, ended, notices, opened, scripted, settle, take, type Script } from './stub.ts'
 import { type ReadQuery } from '../line.ts'
 import { Client } from '../../client/src/client.ts'
 import { FeroError } from '../../client/src/error.ts'
@@ -30,23 +30,13 @@ import { localOf, readMarks, readOne, readPass } from '../derive/local.ts'
 import { derive } from '../derive/index.ts'
 import { namePart } from '../derive/issue.ts'
 
-/** A world, a scripted line and a main thread of three voters with its client, around `fn`. */
-const withMain = async (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
-  const { line, done } = scripted()
+/** A main thread with its client, around `fn`, and the lines it said. */
+const withMain = (fn: (line: Script, m: Main, said: string[]) => Promise<void>, client = true): Promise<void> => {
   const said: string[] = []
-  const m = new Main({
-    founding: { voters: 3 },
-    print: () => {},
+  return aroundMain({
     say: (s) => { said.push(s) },
     ...(client ? { client: (o) => new Client({ ...o, project: 'shop', lease: false }) } : {}),
-  })
-  useMain(m)
-  try {
-    await fn(line, m, said)
-  } finally {
-    useMain(null)
-    done()
-  }
+  }, (line, m) => fn(line, m, said))
 }
 
 /** A server handle of `name`, opened as resource `number` and resolved. */
