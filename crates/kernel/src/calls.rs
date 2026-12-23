@@ -59,7 +59,7 @@ use wire::change::Steps;
 use wire::code::DONE;
 use wire::num::{ix, len32, len64};
 use wire::record::{Numbers, Outcome};
-use wire::{Reader, Version};
+use wire::Reader;
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
@@ -70,7 +70,7 @@ use crate::judge::{count, judged, retry, version_of, Seat, Sent, TOO_LARGE};
 use crate::lead::UNKNOWN;
 use crate::run_stream::Part;
 use crate::streams::{Kept, Side};
-use crate::tail::{Bytes, Kind, Row, Spot, Tail, BATCH};
+use crate::tail::{Kind, Row, Tail, BATCH};
 #[cfg(feature = "tally")]
 use crate::tally::{size, CallList};
 
@@ -522,19 +522,7 @@ impl Group {
         rule!("stream-numbers.5", {
             let w = self.open.put(&mut self.seq, slot, &numbers, Put::Outcome(&call.rows, Outcome::CallTaken));
             touch!(self.tally, seqs, 8);
-            self.tail.push_call(Row {
-                seq: w.seq,
-                number: call.number,
-                floor: call.floor,
-                sid,
-                slot,
-                kind: Kind::Call,
-                spot: Spot::None,
-                path: Bytes::default(),
-                value: Bytes::default(),
-                version: Version::ZERO,
-                reply: None,
-            });
+            self.tail.push_silent(Row::new(w.seq, &numbers, sid, slot, Kind::Call));
             stamped = Some(version_of(w.seq));
             on = at;
         });

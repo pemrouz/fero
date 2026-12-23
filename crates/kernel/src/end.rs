@@ -109,14 +109,3 @@ pub(crate) fn after(here: bool, whole: bool, remove: bool, v: Version) -> Option
         (true, true) | (false, _) => here.then_some((v, !(whole && remove))),
     }
 }
-
-/// Whether bytes may sit in a key's records judged past its applied
-/// version once a change is taken on it (DESIGN 2.3's `bp`, 2.5): when
-/// the key's applied value may hold bytes (`applied`, its `ba`), when they
-/// may already (`pending`, its `bp`, unless `settled` says no record was
-/// judged past the applied version, so `pending` says nothing), or when
-/// the change's value `holds` bytes. The key's `bp` becomes the answer;
-/// `shape-rule.3` reads the log end only where it is on.
-pub(crate) fn may_hold(applied: bool, pending: bool, settled: bool, holds: bool) -> bool {
-    applied || (pending && !settled) || holds
-}

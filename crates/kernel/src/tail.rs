@@ -43,6 +43,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 use wire::num::{ix, ix64, len64};
+use wire::record::Numbers;
 use wire::Version;
 
 use crate::effect::{Answer, Effects, Reply};
@@ -207,6 +208,26 @@ pub(crate) struct Row {
 }
 
 impl Row {
+    /// The row of a record of sequence `seq` with its writer's numbers `n`,
+    /// and no more: no place, no bytes, no version its answer names, and
+    /// no answer that waits on it. Each maker adds what its record has.
+    #[inline]
+    pub(crate) fn new(seq: u64, n: &Numbers, sid: u32, slot: u16, kind: Kind) -> Row {
+        Row {
+            seq,
+            number: n.number,
+            floor: n.floor,
+            sid,
+            slot,
+            kind,
+            spot: Spot::None,
+            path: Bytes::default(),
+            value: Bytes::default(),
+            version: Version::ZERO,
+            reply: None,
+        }
+    }
+
     /// The answer this record gives the ask that made it.
     fn answer(&self, reply: Reply, copy: u64) -> Answer {
         let (code, version, current, skipped) = match self.kind {
@@ -369,7 +390,7 @@ impl Tail {
             Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }
-            // A take record comes by `push_call`: no answer is its own.
+            // A take record comes by `push_silent`: no answer is its own.
             Kind::Call => panic!("kernel: a take record's tail row has no answer of its own to wait or go"),
         };
         if waits {
@@ -386,10 +407,12 @@ impl Tail {
         touch!(self, tail, size::<Row>());
     }
 
-    /// Takes the tail row of a record of a client's batch (`whole.rs`),
-    /// with no answer of its own: the batch's last row takes the batch's
-    /// by [`Tail::reply_last`].
-    pub(crate) fn push_quiet(&mut self, row: Row) {
+    /// Takes the tail row of a record with no answer of its own: one of a
+    /// client's batch (`whole.rs`), whose last row takes the batch's by
+    /// [`Tail::reply_last`]; a take record, whose call's answer is its
+    /// run's (`calls.rs`); an expiry's; and one folded from the log at a
+    /// gain or a drop (E8, E5).
+    pub(crate) fn push_silent(&mut self, row: Row) {
         self.rows.push_back(row);
         self.pushed += 1;
         touch!(self, tail, size::<Row>());
@@ -451,15 +474,6 @@ impl Tail {
                 forget(&mut self.lists, made);
             }
         }
-    }
-
-    /// Takes the tail row of a take record just put in the open batch
-    /// (`calls.rs`). No answer waits on it and none goes: a call's answer
-    /// is its run's.
-    pub(crate) fn push_call(&mut self, row: Row) {
-        self.rows.push_back(row);
-        self.pushed += 1;
-        touch!(self, tail, size::<Row>());
     }
 
     /// Sends an answer that rests on the log end it was judged on (DESIGN
@@ -742,13 +756,6 @@ impl Tail {
         self.rests.clear();
         self.lists.clear();
         self.runs = false;
-    }
-
-    /// E8, E5: the tail row of a record folded from the log at a gain or a
-    /// drop. No answer waits on it.
-    pub(crate) fn push_folded(&mut self, row: Row) {
-        self.rows.push_back(row);
-        self.pushed += 1;
     }
 
     /// E8, E5: the batch row of an entry folded from the log, at `index`

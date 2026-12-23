@@ -97,7 +97,7 @@ use wire::Version;
 use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
-use crate::end::{after, end_of, may_hold, At, Store, Warmed};
+use crate::end::{after, end_of, At, Store, Warmed};
 use crate::end_value::{work, EndRead, Found, Want};
 use crate::group::Group;
 use crate::index::Id;
@@ -407,19 +407,7 @@ impl Group {
         let w = self.open.put(&mut self.seq, slot, &n, Put::Outcome(rows, Outcome::Refusal(LAPSED)));
         touch!(self.tally, seqs, 8);
         self.lapses.ended_at_end(s.stream);
-        let row = Row {
-            seq: w.seq,
-            number: n.number,
-            floor: n.floor,
-            sid,
-            slot,
-            kind: Kind::Refusal(LAPSED),
-            spot: Spot::None,
-            path: w.path,
-            value: w.value,
-            version: Version::ZERO,
-            reply: None,
-        };
+        let row = Row::new(w.seq, &n, sid, slot, Kind::Refusal(LAPSED));
         let stand = self.tail.stand();
         self.tail.push(row, s.reply, s.copy, None, fx);
         // A call's: an answer to a copy of a call, `unknown` at a drop, as
@@ -828,8 +816,6 @@ impl Group {
         } else {
             made.is_none() && ch.holds(BYTES)
         };
-        // Whether bytes may sit in the key's records past its applied
-        // version (`bp`, 2.3, 2.5).
         if let Some((ve, here)) = after(end.here, whole, remove, v) {
             match end.at {
                 At::Row(r) => {
@@ -839,14 +825,11 @@ impl Group {
                             Fact::Place { row: r, end: p.end(), here: p.here_at_end(), bytes: p.bytes_pending() };
                         self.whole.facts.push(fact);
                     }
-                    let settled = p.end() == p.applied();
-                    let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
                     // The row's end at the log end moves on a whole-row
                     // write: set with a ttl, else cleared, when it has one
                     // (5.13 pick 6). One test of word 4 on a plain write.
                     let moved = T || (whole && p.ends_at_end());
-                    p.set_end(ve, here);
-                    p.set_bytes_pending(bytes);
+                    p.move_end(ve, here, holds);
                     // Word 1 and word 4 (DESIGN 2.3).
                     touch!(self.tally, places, 16);
                     if moved {
@@ -858,9 +841,7 @@ impl Group {
                         let (end, here) = self.overlay.end(o);
                         self.whole.facts.push(Fact::Overlay { id: o, end, here, bytes: self.overlay.bytes(o) });
                     }
-                    let bytes = may_hold(false, self.overlay.bytes(o), false, holds);
-                    self.overlay.set_end(o, ve, here);
-                    self.overlay.set_bytes(o, bytes);
+                    self.overlay.move_end(o, ve, here, holds);
                     touch!(self.tally, overlay, 0);
                     if T || (whole && self.expiry.ending(o) != 0) {
                         self.end_moved::<B>(c, spot, ends);
@@ -1007,23 +988,12 @@ impl Group {
         if let Spot::Overlay(o) = spot {
             self.overlay.hold(o);
         }
-        let row = Row {
-            seq: w.seq,
-            number: ask.parts.number,
-            floor: ask.parts.floor,
-            sid: seat.sid,
-            slot: seat.slot,
-            kind,
-            spot,
-            path: w.path,
-            value: w.value,
-            version,
-            reply: None,
-        };
+        let row = Row::new(w.seq, &ask.numbers(), seat.sid, seat.slot, kind);
+        let row = Row { spot, path: w.path, value: w.value, version, ..row };
         // An item of a client's batch has no answer of its own: the batch's
         // goes on its last row (`whole.rs`).
         if self.whole.on && self.whole.quiet {
-            self.tail.push_quiet(row);
+            self.tail.push_silent(row);
         } else {
             self.tail.push(row, ask.reply, ask.parts.copy, made, fx);
         }

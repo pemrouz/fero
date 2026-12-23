@@ -54,13 +54,12 @@ use wire::record::{Numbers, Reason};
 
 use crate::batch::{Fit, Put, RECORD_MOST};
 use crate::chunks::Chunks;
-use crate::end::may_hold;
 use crate::group::Group;
 use crate::hand::OWN;
 use crate::judge::version_of;
 use crate::place::Place;
 use crate::streams::{Kept, Side};
-use crate::tail::{Bytes, Kind, Row, Spot};
+use crate::tail::{Kind, Row, Spot};
 
 /// A heap pair's second half for a key in the overlay: its id past this
 /// bit. A place's is its row number, below it.
@@ -397,31 +396,13 @@ impl Group {
         let Some(w) = written else { return };
         let v = version_of(w.seq);
         match spot {
-            Spot::Row(r) => {
-                let p = c.place_mut(r);
-                let settled = p.end() == p.applied();
-                let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, false);
-                p.set_end(v, false);
-                p.set_bytes_pending(bytes);
-            }
+            Spot::Row(r) => c.place_mut(r).move_end(v, false, false),
             Spot::Overlay(id) => self.overlay.expired(id, v),
             Spot::None => {}
         }
         let sid = self.streams.find(slot, OWN);
         let kept = Kept::new(s, DONE, false, Some(v), None, self.tail.open_mark());
         self.streams.note(sid, Side::End, s, kept, true);
-        self.tail.push_quiet(Row {
-            seq: w.seq,
-            number: s,
-            floor: s,
-            sid,
-            slot,
-            kind: Kind::Remove,
-            spot,
-            path: w.path,
-            value: Bytes::default(),
-            version: v,
-            reply: None,
-        });
+        self.tail.push_silent(Row { spot, path: w.path, version: v, ..Row::new(w.seq, &n, sid, slot, Kind::Remove) });
     }
 }

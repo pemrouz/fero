@@ -69,7 +69,7 @@ use wire::Version;
 use crate::apply::{check_head, kept, parts, version};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects};
-use crate::end::{after, may_hold};
+use crate::end::after;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::Entry;
@@ -319,19 +319,7 @@ impl Group {
                 let sid = streams.find(slot, numbers.stream);
                 let k = kept(&rec.body, numbers.number, version(e.index, rec.seq), Version::ZERO, e.index);
                 streams.note(sid, Side::End, numbers.floor, k, true);
-                tail.push_folded(Row {
-                    seq: rec.seq,
-                    number: numbers.number,
-                    floor: numbers.floor,
-                    sid,
-                    slot,
-                    kind: Kind::Mark,
-                    spot: Spot::None,
-                    path: Bytes::default(),
-                    value: Bytes::default(),
-                    version: Version::ZERO,
-                    reply: None,
-                });
+                tail.push_silent(Row::new(rec.seq, &numbers, sid, slot, Kind::Mark));
                 rows += 1;
                 continue;
             }
@@ -380,16 +368,11 @@ impl Group {
                     // to it, or clears it; a field record keeps it.
                     let ending = rec.expiry();
                     let ends = if remove { 0 } else { ending.unwrap_or(0) };
-                    // Whether bytes may sit in the key's records past its
-                    // applied version, as the judge sets it (DESIGN 2.5).
                     if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
                             Ok(Id::Row(r)) => {
                                 let p = c.place_mut(r);
-                                let settled = p.end() == p.applied();
-                                let bytes = may_hold(p.bytes_applied(), p.bytes_pending(), settled, holds);
-                                p.set_end(ve, there);
-                                p.set_bytes_pending(bytes);
+                                p.move_end(ve, there, holds);
                                 // Only a row that has an end or gets one
                                 // reaches its place again (PK7).
                                 if whole && (ends != 0 || p.ends()) {
@@ -398,9 +381,7 @@ impl Group {
                                 }
                             }
                             Ok(Id::Overlay(o)) => {
-                                let bytes = may_hold(false, overlay.bytes(o), false, holds);
-                                overlay.set_end(o, ve, there);
-                                overlay.set_bytes(o, bytes);
+                                overlay.move_end(o, ve, there, holds);
                                 if whole {
                                     expiry.put_overlay(o, ends);
                                 }
@@ -457,19 +438,8 @@ impl Group {
             if let Spot::Overlay(o) = spot {
                 overlay.hold(o);
             }
-            tail.push_folded(Row {
-                seq: rec.seq,
-                number: numbers.number,
-                floor: numbers.floor,
-                sid,
-                slot,
-                kind,
-                spot,
-                path,
-                value,
-                version: answer,
-                reply: None,
-            });
+            let row = Row::new(rec.seq, &numbers, sid, slot, kind);
+            tail.push_silent(Row { spot, path, value, version: answer, ..row });
             rows += 1;
         }
         tail.fold_batch(e.index, e.term, rows, head.time, mine);

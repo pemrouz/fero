@@ -307,6 +307,22 @@ impl Place {
         self.set_flag(PE, here);
     }
 
+    /// Moves the log end to a record's just judged on the key: its version
+    /// and presence, and whether its value `holds` bytes. Bytes may then
+    /// sit in the records judged past the applied version (DESIGN 2.3's
+    /// `bp`, 2.5) when the applied value may hold some, when an earlier
+    /// such record may, or when this one does. `shape-rule.3` reads the
+    /// log end only where it is on.
+    #[inline]
+    pub(crate) fn move_end(&mut self, v: Version, here: bool, holds: bool) {
+        // With the log end at the applied version no earlier record is
+        // left, whatever the flag says.
+        let settled = self.end() == self.applied();
+        let bytes = self.bytes_applied() || (self.bytes_pending() && !settled) || holds;
+        self.set_end(v, here);
+        self.set_bytes_pending(bytes);
+    }
+
     /// Gives this empty place to `key`, at the key's first apply, a
     /// whole-row set of `value` at version `applied`. `end` is the key's
     /// version and presence at the log end, which the caller finds where
