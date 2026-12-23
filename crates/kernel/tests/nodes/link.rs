@@ -14,7 +14,7 @@
 //!   `again-` files; a frame past the cap, of another version, or with a
 //!   byte flipped closes the link.
 
-use super::inside::hello_to;
+use super::peers::hello_to;
 use super::*;
 
 #[test]

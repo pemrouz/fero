@@ -90,7 +90,7 @@ fn n_own_with_no_leader_known_is_refused_at_once() {
     assert_eq!(t.own(), [a(0, 0, NO_LEADER).hints(NONE).sent()]);
     // The leader known, with its member link down: `moved` to it.
     t.peer_leads(1);
-    t.step(NodeIn::LinkDown { link: inside::LINK + 1 });
+    t.step(NodeIn::LinkDown { link: peers::LINK + 1 });
     assert_eq!(t.hand(&[w(1, 1, 1)]), 1);
     assert_eq!(t.own(), [a(0, 1, MOVED).to("peer:2").hints([255, 0]).sent()]);
     t.done();

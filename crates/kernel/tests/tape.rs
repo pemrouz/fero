@@ -19,7 +19,7 @@
 //!
 //! Node runs in a cluster of three: a row that needs a copy to
 //! lead moves it by its peers' messages, written by the harness of
-//! `tests/common/inside.rs`.
+//! `tests/common/peers.rs`.
 //!
 //! Every tape a row writes reads whole with `wire::tape::read`. Each of
 //! `input-recorder.1`, `.2`, `.3` (at its log site; its frame site is the
@@ -29,7 +29,7 @@
 mod common;
 
 use common::golden::{golden, hex};
-use common::inside::{self, framed, hello, hello_to, Peers, Raft};
+use common::peers::{self, framed, hello, hello_to, Peers, Raft};
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -64,7 +64,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: 20,
     session_ms: 1_500,
     election_ms: 10,
-    consensus: inside::DIALS,
+    consensus: peers::DIALS,
     threads: kernel::Threads::One,
 };
 
@@ -492,7 +492,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         Row { chain: 2, group, body: RowBody::Hard { term: 1, vote: 1, commit: 1 } },
     ];
     let restored = NodeOpts {
-        consensus: kernel::Dials { first_chain: 3, held: true, ..inside::DIALS },
+        consensus: kernel::Dials { first_chain: 3, held: true, ..peers::DIALS },
         threads: kernel::Threads::One,
         ..OPTS
     };
@@ -745,6 +745,6 @@ fn the_digest_folds_a_fresh_points_read_indexes() {
             read.messages().map(|m| (*link, m.verb)).collect::<Vec<_>>()
         })
         .collect();
-    let link = inside::LINK + 1;
+    let link = peers::LINK + 1;
     assert_eq!(verbs, [(link, wire::frame::APPEND), (link, wire::frame::APPEND)], "a heartbeat and a read index");
 }

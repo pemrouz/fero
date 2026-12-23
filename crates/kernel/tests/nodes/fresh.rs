@@ -57,7 +57,7 @@ impl T {
             _ => (self.peers.helper(), Kind::Heartbeat, self.peers.beats[&key].clone()),
         };
         let (id, me) = (self.peers.id(from), self.peers.id(self.peers.me));
-        let m = inside::appended(key, (id, me, v.term), index, kind, Some(&ctx));
+        let m = peers::appended(key, (id, me, v.term), index, kind, Some(&ctx));
         self.by_peer(from, &m);
     }
 
@@ -243,7 +243,7 @@ fn n_fresh_the_tape_holds_the_call_and_the_read_index() {
     let at = events.iter().position(|e| matches!(e, tape::Event::Fresh { resource: 1 })).expect("the call");
     // The read index comes back in its leader's frame, on the tape as that
     // frame, the last input.
-    let frame = |e: &&tape::Event<'_>| matches!(e, tape::Event::Frame { link, .. } if *link == inside::LINK + 1);
+    let frame = |e: &&tape::Event<'_>| matches!(e, tape::Event::Frame { link, .. } if *link == peers::LINK + 1);
     assert_eq!(events[at..].iter().filter(frame).count(), 1, "{events:?}");
     t.done();
 }

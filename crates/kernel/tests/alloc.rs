@@ -766,7 +766,7 @@ mod room {
         use wire::raft::{self as rv, Kind, Raft};
         use wire::Keys;
 
-        use super::super::common::inside::hello;
+        use super::super::common::peers::hello;
         use super::{put_write, steady, Seeded, KEYS, PER, STREAMS};
 
         const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];

@@ -1,7 +1,7 @@
 //! Node over a set of groups (spec/SHELL.md 2.15): Nodes of one server
 //! under `Threads::Group`, each a kernel thread that holds one group of a
 //! resource, or none (the front, thread 0), each driving its own Raft
-//! through the harness of `tests/common/inside.rs`. Every hand-off between
+//! through the harness of `tests/common/peers.rs`. Every hand-off between
 //! them (tape kind 23) is carried by hand, as `io` will carry it, and the
 //! hub's pure part (`kernel::hub`) merges and takes their gathers.
 //!
@@ -44,7 +44,7 @@ extern crate alloc;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use common::inside::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
+use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
@@ -255,7 +255,7 @@ impl T {
     /// Kernel thread `thread` of a server of life seed 7, with a first tick
     /// at 1 ms.
     fn new(thread: u64) -> T {
-        T::with(thread, inside::DIALS)
+        T::with(thread, peers::DIALS)
     }
 
     /// The same, its Raft on `dials`.
@@ -295,7 +295,7 @@ impl T {
         self.hands.extend(self.out.hands.iter().cloned());
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
-            if *link >= inside::LINK {
+            if *link >= peers::LINK {
                 continue;
             }
             let read = frame::read(f, frame::CAP).unwrap();
@@ -358,7 +358,7 @@ impl T {
         let p = self.peers.helper();
         let (from, me) = (self.peers.id(p), self.peers.me_id());
         let term = self.view(key).term;
-        self.by_peer(p, &inside::appended(key, (from, me, term), index, Kind::Entries, None));
+        self.by_peer(p, &peers::appended(key, (from, me, term), index, Kind::Entries, None));
     }
 
     /// The index of the first batch appended for group `g` of `name` and
@@ -886,7 +886,7 @@ impl T {
         let v = self.view(key);
         let ctx = self.peers.context(point);
         let (from, me) = (self.peers.id(1), self.peers.me_id());
-        let m = inside::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
+        let m = peers::appended(key, (from, me, v.term), index, Kind::ReadIndex, Some(&ctx));
         self.by_peer(1, &m);
     }
 
@@ -1223,7 +1223,7 @@ fn a_forward_s_ask_number_is_its_thread_s_tag() {
 #[test]
 fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
     const PEER_LINK: u32 = 7;
-    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..inside::DIALS };
+    let dials = kernel::Dials { ping_ms: 100, ping_most_ms: 1_000, ..peers::DIALS };
     for idle in [false, true] {
         let dials = kernel::Dials { ping_idle: idle, ..dials };
         let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
@@ -1253,7 +1253,7 @@ fn after_each_thread_s_first_ping_the_front_alone_pings_every_ping_ms() {
 /// `#sessions` on threads 1 and 2, `ORDERS`' group 0 on thread 3, and the
 /// front, thread 0: each leading its group, a client on `LINK` of each.
 fn lapse_world() -> World {
-    lapse_world_with(inside::DIALS)
+    lapse_world_with(peers::DIALS)
 }
 
 /// The same, `#sessions`' group 0 thread's Raft on `dials`.
@@ -1651,7 +1651,7 @@ fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
 /// applies, then K + 1 commits and applies.
 #[test]
 fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
-    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..inside::DIALS });
+    let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..peers::DIALS });
     let s = session(0, 1);
     lapse_proposed(&mut w, s);
     let k = w.ts[1].first_pending(SESSIONS, 0);
@@ -2051,7 +2051,7 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     a.durable();
     b.durable();
     let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
-    let dials = kernel::Dials { held: true, ..inside::DIALS };
+    let dials = kernel::Dials { held: true, ..peers::DIALS };
     for (old, thread, g) in [(&a, 1u64, 0u16), (&b, 2, 1)] {
         let mut t = T::with(thread, dials);
         t.open(ORDERS_NO, g, ORDERS);
@@ -2101,11 +2101,11 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     let (from, me) = (fa.peers.id(1), fa.peers.me_id());
     let mut m = Vec::new();
     for (g, b) in [(0u16, &batches[0]), (1, &batches[1])] {
-        let append = |k| inside::append(k, (from, me, 1), (0, 0), 0, Kind::Entries, None, &[(1, Some(b.as_slice()))]);
+        let append = |k| peers::append(k, (from, me, 1), (0, 0), 0, Kind::Entries, None, &[(1, Some(b.as_slice()))]);
         m.extend_from_slice(&append(key_of(ORDERS, g)));
     }
     let f = framed(&m);
-    let link = inside::LINK + 1;
+    let link = peers::LINK + 1;
     for (t, place, g) in [(&mut fa, 0u64, 0usize), (&mut fb, 1, 1)] {
         let mut list = Vec::new();
         tape::put_rising(&mut list, &[place]);
@@ -2164,7 +2164,7 @@ fn home(r: u64) -> u16 {
 /// A thread of `n` groups, each of a resource of its own, on the shell's
 /// Raft tick.
 fn crowd(n: u64) -> T {
-    let mut t = T::with(1, kernel::Dials { tick_ms: 50, ..inside::DIALS });
+    let mut t = T::with(1, kernel::Dials { tick_ms: 50, ..peers::DIALS });
     for r in 1..=n {
         t.open(r, home(r), &format!("r{r}"));
     }

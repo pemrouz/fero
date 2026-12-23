@@ -1131,7 +1131,7 @@ A change that moves the world's draws or bytes moves these. The commit that make
 
 #### Node's own tests
 
-The kernel's tests of Node need no world. One harness, `crates/kernel/tests/common/inside.rs`, plays the peers by hand. Raft's tick and the pings are dialled past any row's clock, so nothing comes but by a row's own messages.
+The kernel's tests of Node need no world. One harness, `crates/kernel/tests/common/peers.rs`, plays the peers by hand. Raft's tick and the pings are dialled past any row's clock, so nothing comes but by a row's own messages.
 
 ### 5.2 Real processes
 

@@ -18,7 +18,7 @@ extern crate alloc;
 use crate::common::{
     self,
     golden::{golden, golden_names, golden_said, hex},
-    inside::{self, hello, Peers, Raft},
+    peers::{self, hello, Peers, Raft},
 };
 
 use core::panic::AssertUnwindSafe;
@@ -71,7 +71,7 @@ const OPTS: NodeOpts<'static> = NodeOpts {
     fresh_ms: FRESH_MS,
     session_ms: SESSION_MS,
     election_ms: ELECTION_MS,
-    consensus: inside::DIALS,
+    consensus: peers::DIALS,
     threads: kernel::Threads::One,
 };
 
@@ -480,7 +480,7 @@ impl T {
     }
 
     /// Group `g` of `NAME`, as the harness names it.
-    fn key(g: u16) -> inside::Key {
+    fn key(g: u16) -> peers::Key {
         (id(), g)
     }
 

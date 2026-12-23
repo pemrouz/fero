@@ -294,7 +294,7 @@ fn n_refuse_with_no_leader_known_at_once() {
     assert_eq!(t.send(1, &[w(0, 0, 1)]), [a(1, 0, NO_LEADER).hints(NONE).sent()]);
     // The leader known, with its member link down: `moved` to it.
     t.peer_leads(1);
-    t.step(NodeIn::LinkDown { link: inside::LINK + 1 });
+    t.step(NodeIn::LinkDown { link: peers::LINK + 1 });
     assert_eq!(t.send(1, &[w(1, 1, 1)]), [a(1, 1, MOVED).to("peer:2").hints([255, 0]).sent()]);
     t.done();
 }
@@ -441,7 +441,7 @@ fn n_refuse_a_loss_answers_unknown_and_a_drop_no_leader() {
     assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
     assert_eq!(t.lose(0), [a(1, 0, UNKNOWN).hints(NONE).sent()]);
     t.done();
-    let mut t = T::made(&NodeOpts { consensus: kernel::Dials { uncommitted: 1, ..inside::DIALS }, ..OPTS });
+    let mut t = T::made(&NodeOpts { consensus: kernel::Dials { uncommitted: 1, ..peers::DIALS }, ..OPTS });
     assert_eq!(t.open(NAME), 1);
     t.gain(0, 1);
     t.client(1);

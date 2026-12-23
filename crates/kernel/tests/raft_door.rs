@@ -32,7 +32,7 @@ use wire::{Keys, Refused};
 
 mod common;
 use common::golden::{golden_names, golden_said};
-use common::inside::{framed, hello};
+use common::peers::{framed, hello};
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -222,7 +222,8 @@ impl T {
         t
     }
 
-    fn inside() -> T {
+    /// With the usual dials.
+    fn usual() -> T {
         T::new(dials())
     }
 
@@ -378,7 +379,7 @@ fn entry(chain: u64, index: u64, term: u64) -> Row {
 /// the `VOTED` waits for the durable mark to reach it.
 #[test]
 fn d1_a_vote_s_hard_state_is_a_row_and_its_answer_waits_for_the_mark() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
     assert_eq!(t.rows(), (vec![hard(1, 1, PEER_ID, 0)], true));
     // A mark below the row lets nothing go.
@@ -394,7 +395,7 @@ fn d1_a_vote_s_hard_state_is_a_row_and_its_answer_waits_for_the_mark() {
 /// the mark reaches its own.
 #[test]
 fn d2_a_storage_append_with_only_answers_waits_for_the_rows_before_it() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false)), []);
     let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
     assert_eq!(t.heard(TO_PEER, &one), []);
@@ -412,7 +413,7 @@ fn d2_a_storage_append_with_only_answers_waits_for_the_rows_before_it() {
 /// no flush; the entry it commits is applied, from the storage apply.
 #[test]
 fn d3_a_commit_only_hard_state_marks_no_flush() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]));
     t.durable(2);
@@ -429,7 +430,7 @@ fn d3_a_commit_only_hard_state_marks_no_flush() {
 /// a server's meter.
 #[test]
 fn node_entries_counts_every_group_s_entries() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.node.entries(), 0);
     for (g, terms) in [(0u16, &[1u64, 1, 1][..]), (1, &[1, 1][..])] {
         t.heard(TO_PEER, &vote_in(g, PEER_ID, ME_ID, 1, (0, 0), false));
@@ -449,7 +450,7 @@ fn node_entries_counts_every_group_s_entries() {
 #[test]
 #[should_panic(expected = "past the last row handed out")]
 fn d4_a_mark_past_the_rows_handed_out_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(2);
 }
@@ -457,7 +458,7 @@ fn d4_a_mark_past_the_rows_handed_out_is_the_caller_s_fault() {
 #[test]
 #[should_panic(expected = "below the last")]
 fn d4_a_mark_that_falls_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.durable(0);
@@ -467,7 +468,7 @@ fn d4_a_mark_that_falls_is_the_caller_s_fault() {
 /// at once, in the same step.
 #[test]
 fn d4_a_mark_that_came_first_lets_a_later_append_s_answers_go_at_once() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let one = append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1]);
@@ -495,7 +496,7 @@ fn until_sent(t: &mut T, from: u64) -> Vec<(u32, V)> {
 /// the leader its own entry only once the mark reaches the entry's.
 #[test]
 fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.tick(0);
     let s = until_sent(&mut t, 1);
     let pre = |to| V::Vote { from: ME_ID, to, term: 1, last: (0, 0), pre: true };
@@ -536,7 +537,7 @@ fn d5_a_leader_counts_its_own_vote_and_entry_only_once_flushed() {
 #[test]
 fn d6_a_raft_verb_from_a_client_closes_the_link() {
     let v = vote(PEER_ID, ME_ID, 1, (0, 0), false);
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.up(7, Role::Client, [0; 16]), []);
     assert_eq!(t.frame(7, &v), [(7, BAD_SHAPE)]);
 }
@@ -545,9 +546,9 @@ fn d6_a_raft_verb_from_a_client_closes_the_link() {
 /// not this server, closes the link as a bad message does.
 #[test]
 fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.frame(TO_PEER, &vote(OTHER_ID, ME_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
-    let mut t = T::inside();
+    let mut t = T::usual();
     assert_eq!(t.frame(TO_PEER, &vote(PEER_ID, OTHER_ID, 1, (0, 0), false)), [(TO_PEER, BAD_SHAPE)]);
     assert_eq!(t.rows(), (vec![], false));
 }
@@ -556,7 +557,7 @@ fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
 /// dropped: a peer may open a resource first.
 #[test]
 fn d8_a_verb_for_a_group_not_here_is_dropped() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     let mut other = Vec::new();
     let h =
         Head { group: Group { resource: resource_id("shop", "carts"), group: 0 }, from: PEER_ID, to: ME_ID, term: 1 };
@@ -1317,7 +1318,7 @@ fn append_batch(batch: &[u8]) -> Vec<u8> {
 /// batch is taken.
 #[test]
 fn d19_batch_checksum_1_a_member_s_bad_batch_closes_the_link_before_it_is_a_row() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let mut good = Vec::new();
@@ -1349,7 +1350,7 @@ fn d19_batch_checksum_1_off_bites() {
 /// `bad-shape` there, and never becomes a row.
 #[test]
 fn d19_batch_checksum_1_a_member_s_batch_whose_records_do_not_read_closes_the_link() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     let mut bad = Vec::new();
@@ -1431,7 +1432,7 @@ fn kinds(t: &mut T) -> Vec<u8> {
 /// waits for the replay.
 #[test]
 fn d20_a_reopen_restores_its_copies_from_the_journal() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     // A vote for PEER in term 1, then entries 1 and 2, 1 committed.
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
@@ -1472,7 +1473,7 @@ fn d20_a_reopen_restores_its_copies_from_the_journal() {
 /// still taken and passed over, and a reopen asks again.
 #[test]
 fn d20_a_close_during_a_restore_drops_it() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
@@ -1494,7 +1495,7 @@ fn d20_a_close_during_a_restore_drops_it() {
 #[test]
 #[should_panic(expected = "no restore waiting")]
 fn d20_a_piece_with_no_restore_waiting_is_the_caller_s_fault() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     let rows: Vec<Row> = t.journal.values().cloned().collect();
     t.step(NodeIn::Boot { first: 1, last: 1, end: true, rows: &rows });
@@ -1588,7 +1589,7 @@ fn d23_under_the_cap_the_floor_is_the_slowest_voter_s_match() {
 /// another life is dropped, and one of this life reaches its point.
 #[test]
 fn d24_a_read_state_of_another_life_is_dropped() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     // PEER leads both groups in term 1.
     for g in 0..2 {
         let mut m = Vec::new();
@@ -1666,7 +1667,7 @@ fn d25_a_tick_gives_its_whole_raft_ticks_keeps_a_remainder_and_drops_past_ten() 
 /// the entries, then the hard state.
 #[test]
 fn d26_a_follower_s_cut_row_comes_before_the_entries_that_replace_its_tail() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 0, Kind::Entries, &[1, 1]));
     let last = *t.journal.keys().last().unwrap();
     t.durable(last);
@@ -1938,7 +1939,7 @@ fn d29_links_4_off_bites() {
 /// The rows a life hands out before it ends: a vote for PEER in term 1,
 /// then entries 1 and 2 with 1 committed, each flushed.
 fn a_life_before() -> Vec<Row> {
-    let mut t = T::inside();
+    let mut t = T::usual();
     t.heard(TO_PEER, &vote(PEER_ID, ME_ID, 1, (0, 0), false));
     t.durable(1);
     t.heard(TO_PEER, &append(PEER_ID, ME_ID, 1, (0, 0), 1, Kind::Entries, &[1, 1]));
@@ -2039,7 +2040,7 @@ fn events_from(tape: &Tape, at: usize) -> Vec<wire::tape::Event<'_>> {
 fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
     let (b1, b2) = two_batches();
     common::arm();
-    let mut t = T::inside();
+    let mut t = T::usual();
     let mut m = Vec::new();
     let a = AppendHead {
         head: head(PEER_ID, ME_ID, 1),
@@ -2097,7 +2098,7 @@ fn d31_input_recorder_3_off_bites() {
 /// record: the bit marks kind 1's pointer form (SHAPES 10.4).
 #[test]
 fn a_frame_on_a_link_with_bit_31_is_the_caller_s_fault_before_its_record() {
-    let mut t = T::inside();
+    let mut t = T::usual();
     let at = t.tape.buf.len();
     let f = framed(&appended(PEER_ID, ME_ID, 1, 0));
     let r = std::panic::catch_unwind(core::panic::AssertUnwindSafe(|| {

@@ -1,7 +1,7 @@
 //! N-sessions (server/DESIGN.md 2.12): `#sessions`' leader half in Node,
 //! with no world, on a Node of a cluster of three that drives its own
 //! Raft, its peers' messages written by the harness of
-//! `tests/common/inside.rs`, as `tests/node.rs` does.
+//! `tests/common/peers.rs`, as `tests/node.rs` does.
 //!
 //! - A lease row's table entry comes from an applied update. No lapse
 //!   comes before the lease's end, nor before `election_ms` after a gain;
@@ -24,7 +24,7 @@ mod common;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 
-use common::inside::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
+use common::peers::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::{resource_id, LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
 #[cfg(feature = "switch")]
 use rule::copy::bites;
@@ -176,7 +176,7 @@ impl T {
             fresh_ms: 20,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus: inside::DIALS,
+            consensus: peers::DIALS,
             threads: kernel::Threads::One,
         };
         let mut t = T {
@@ -204,7 +204,7 @@ impl T {
         assert_eq!(self.out.closed, [], "a row closes no link");
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
-            if *link >= inside::LINK {
+            if *link >= peers::LINK {
                 // The harness's member links: Raft's messages.
                 continue;
             }
