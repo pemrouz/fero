@@ -5,7 +5,7 @@
 //! 2. maybe cut one server's links for a while;
 //! 3. restart each server whose time down has ended;
 //! 4. hand over each message that is due, in the order it was sent;
-//! 5. maybe one client write;
+//! 5. one draw that nothing reads;
 //! 6. tick each live server;
 //! 7. tick each client, in a world that has clients;
 //! 8. in a world whose starts run outside, give a turn to each live server
@@ -67,31 +67,11 @@ pub struct Chaos {
     /// A message takes `delay_min` to `delay_min + delay_span - 1` ticks.
     pub delay_min: u32,
     pub delay_span: u32,
-    /// The chance of a client write in a tick.
-    pub write_per_1000: u32,
 }
 
 impl Chaos {
-    /// Every fault at once, for this file's tests: 130 ticks; 2 % to
-    /// crash a server for 3 to 12 ticks; 2 % to cut a server's links for 5 to
-    /// 14 ticks; 5 % loss; 1 to 3 ticks of delay; a write in 60 % of ticks.
-    pub const STORM: Chaos = Chaos {
-        ticks: 130,
-        crash_per_1000: 20,
-        crash_min: 3,
-        crash_span: 10,
-        cut_per_1000: 20,
-        cut_min: 5,
-        cut_span: 10,
-        loss_per_1000: 50,
-        client_loss_per_1000: 0,
-        delay_min: 1,
-        delay_span: 3,
-        write_per_1000: 600,
-    };
-
-    /// No crash, no cut, no loss, one tick of delay, no client. For a short
-    /// scripted scenario.
+    /// No crash, no cut, no loss, one tick of delay. For a short scripted
+    /// scenario.
     pub const CALM: Chaos = Chaos {
         ticks: 0,
         crash_per_1000: 0,
@@ -104,7 +84,6 @@ impl Chaos {
         client_loss_per_1000: 0,
         delay_min: 1,
         delay_span: 1,
-        write_per_1000: 0,
     };
 }
 
@@ -174,9 +153,8 @@ pub trait World {
     }
     /// True if a life's start runs outside Rust: [`Exec::step`] stops with
     /// [`Outside::Start`] after `begin` and after each restart, and
-    /// [`Exec::tick`], [`Exec::run`] and [`Exec::run_seed`] refuse the
-    /// world. Read at [`Exec::new`] and at each
-    /// `begin`. False unless a world says so.
+    /// [`Exec::tick`] and [`Exec::run`] refuse the world. Read at
+    /// [`Exec::new`] and at each `begin`. False unless a world says so.
     fn starts_outside(&self) -> bool {
         false
     }
@@ -228,8 +206,6 @@ pub trait World {
     }
     /// A message arrives at a live server, or at a client.
     fn deliver(&mut self, from: u32, to: u32, msg: Self::Msg, out: &mut Out<'_, Self::Msg>);
-    /// One client write. The world draws what and where from `rng`.
-    fn client(&mut self, rng: &mut Rng, out: &mut Out<'_, Self::Msg>);
     /// The server stops. It keeps only what it persisted.
     fn crash(&mut self, server: u32);
     /// The server starts again from what it persisted.
@@ -241,7 +217,7 @@ pub trait World {
 /// The result of one run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
-    /// Calls into replicas: ticks, messages, client writes, restarts.
+    /// Calls into replicas: ticks, messages, restarts.
     pub events: u64,
     /// The trace hash.
     pub hash: u64,
@@ -256,7 +232,6 @@ const T_RESTART: u8 = 0x05;
 const T_DELIVER: u8 = 0x06;
 const T_UNDELIVERED: u8 = 0x07;
 const T_SEND: u8 = 0x08;
-const T_CLIENT: u8 = 0x09;
 const T_SERVER_TICK: u8 = 0x0a;
 const T_END: u8 = 0x0b;
 const T_CLIENT_TICK: u8 = 0x0c;
@@ -530,13 +505,12 @@ impl<W: World> Exec<W> {
         self.at = At::Messages;
     }
 
-    /// Phases 4 to 6 of a tick: the messages, a client write, the servers'
+    /// Phases 4 to 6 of a tick: the messages, the idle draw, the servers'
     /// ticks. In a world whose clients run outside, phase 4 stops after each
     /// message it hands a client.
     fn messages(&mut self) -> Option<Outside> {
         let n = self.world.servers();
         let now = self.now;
-        let c = self.chaos;
         while let Some(e) = self.due.pop() {
             let open = self.alive[ix(e.to)] && self.net.is_open(e.from, e.to, now);
             self.trace.u8(if open { T_DELIVER } else { T_UNDELIVERED });
@@ -554,12 +528,9 @@ impl<W: World> Exec<W> {
             }
         }
 
-        if self.rng.chance(c.write_per_1000) {
-            self.trace.u8(T_CLIENT);
-            let mut out = Out { trace: &mut self.trace, now, outbox: &mut self.outbox, events: &mut self.events };
-            self.world.client(&mut self.rng, &mut out);
-            self.flush();
-        }
+        // A write by the executive was drawn here. The draw stays: every
+        // later choice of a seed, and so every kept trace, hangs on it.
+        let _ = self.rng.next_u64();
         for s in 0..n {
             if self.alive[ix(s)] {
                 self.trace.u8(T_SERVER_TICK);
@@ -746,20 +717,39 @@ impl<W: World> Exec<W> {
         self.world.dump(&mut self.trace);
         Outcome { events: self.events, hash: self.trace.value() }
     }
-
-    /// Runs one seed whole, in a world with no outside step.
-    pub fn run_seed(&mut self, seed: u64, chaos: Chaos) -> Outcome {
-        self.begin(seed, chaos);
-        self.refuse_outside("run_seed");
-        self.run();
-        self.end()
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::collections::BTreeMap;
+
+    /// Every fault at once: 130 ticks; 2 % to crash a server for 3 to 12
+    /// ticks; 2 % to cut a server's links for 5 to 14 ticks; 5 % loss; 1 to 3
+    /// ticks of delay.
+    const STORM: Chaos = Chaos {
+        ticks: 130,
+        crash_per_1000: 20,
+        crash_min: 3,
+        crash_span: 10,
+        cut_per_1000: 20,
+        cut_min: 5,
+        cut_span: 10,
+        loss_per_1000: 50,
+        client_loss_per_1000: 0,
+        delay_min: 1,
+        delay_span: 3,
+    };
+
+    impl<W: World> Exec<W> {
+        /// Runs one seed whole, in a world with no outside step.
+        fn run_seed(&mut self, seed: u64, chaos: Chaos) -> Outcome {
+            self.begin(seed, chaos);
+            self.refuse_outside("run_seed");
+            self.run();
+            self.end()
+        }
+    }
 
     /// Two servers and one client (endpoint 2). Each tick, server 0 sends to
     /// server 1 and to the client, and the client sends to server 0. As the
@@ -868,7 +858,6 @@ mod tests {
                 self.woke.push(to);
             }
         }
-        fn client(&mut self, _rng: &mut Rng, _out: &mut Out<'_, u32>) {}
         fn crash(&mut self, server: u32) {
             self.crashed.push(server);
         }
@@ -1104,7 +1093,7 @@ mod tests {
 
     #[test]
     fn a_start_is_in_the_trace_and_a_seed_runs_the_same_twice() {
-        let chaos = Chaos { client_loss_per_1000: 50, ..Chaos::STORM };
+        let chaos = Chaos { client_loss_per_1000: 50, ..STORM };
         let mut e = Exec::new(Tiny::outside());
         let mut restarts = 0;
         for seed in 1..=20 {
@@ -1132,9 +1121,9 @@ mod tests {
     fn a_world_with_no_outside_step_ticks_as_it_steps() {
         let mut e = Exec::new(Tiny::default());
         for seed in 1..=20 {
-            let stepped = e.run_seed(seed, Chaos::STORM);
-            e.begin(seed, Chaos::STORM);
-            for _ in 0..Chaos::STORM.ticks {
+            let stepped = e.run_seed(seed, STORM);
+            e.begin(seed, STORM);
+            for _ in 0..STORM.ticks {
                 e.tick();
             }
             assert_eq!(e.end(), stepped, "seed {seed}");
@@ -1344,14 +1333,14 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `run_seed`")]
     fn run_seed_refuses_a_world_whose_starts_run_outside() {
         let _ = Exec::new(Tiny::outside()).run_seed(1, calm(1));
     }
 
     /// `run_seed` reads the world's answer at its own `begin`, not before.
     #[test]
-    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run_seed`")]
+    #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `run_seed`")]
     fn run_seed_refuses_a_world_that_says_so_after_new() {
         let mut e = Exec::new(Tiny::default());
         e.world_mut().outside = true;
@@ -1402,10 +1391,10 @@ mod tests {
         let mut out = Exec::new(Tiny::clients_out());
         let mut inside = Exec::new(Tiny::default());
         for seed in 1..=20 {
-            out.begin(seed, Chaos::STORM);
+            out.begin(seed, STORM);
             let stops = steps(&mut out);
             assert!(!stops.is_empty());
-            assert_eq!(out.end(), inside.run_seed(seed, Chaos::STORM), "seed {seed}");
+            assert_eq!(out.end(), inside.run_seed(seed, STORM), "seed {seed}");
         }
     }
 
@@ -1461,7 +1450,7 @@ mod tests {
 
     #[test]
     fn every_message_is_delivered_dropped_or_still_on_its_way() {
-        let chaos = Chaos { client_loss_per_1000: 100, ..Chaos::STORM };
+        let chaos = Chaos { client_loss_per_1000: 100, ..STORM };
         let mut e = Exec::new(Tiny::default());
         let mut dropped = 0;
         for seed in 1..=40 {
@@ -1487,7 +1476,7 @@ mod tests {
         // The chaos's own cuts too.
         let mut told = 0;
         for seed in 1..=20 {
-            e.begin(seed, Chaos::STORM);
+            e.begin(seed, STORM);
             e.run();
             told += e.world().cuts.len();
         }
@@ -1501,7 +1490,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `Exec::run_seed`")]
+    #[should_panic(expected = "a world whose clients run outside runs by `Exec::step`, not `run_seed`")]
     fn run_seed_refuses_a_world_that_says_its_clients_run_outside_after_new() {
         let mut e = Exec::new(Tiny::default());
         e.world_mut().clients_out = true;

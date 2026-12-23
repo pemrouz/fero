@@ -197,7 +197,6 @@ impl FullConfig {
             client_loss_per_1000: 20,
             delay_min: 1,
             delay_span: 3,
-            write_per_1000: 0,
         },
         heal_ticks: 300,
         scripted: true,
@@ -228,7 +227,6 @@ impl FullConfig {
             client_loss_per_1000: 0,
             delay_min: 1,
             delay_span: 1,
-            write_per_1000: 0,
         },
         heal_ticks: 300,
         scripted: false,
@@ -3042,8 +3040,6 @@ impl World for FullWorld {
             }
         }
     }
-
-    fn client(&mut self, _rng: &mut crate::rng::Rng, _out: &mut Out<'_, Msg>) {}
 
     fn crash(&mut self, server: u32) {
         self.counters.crashes += 1;

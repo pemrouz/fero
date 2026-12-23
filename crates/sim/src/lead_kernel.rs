@@ -89,7 +89,7 @@ use wire::{Keys, Reader};
 
 use crate::lead::{Answer, AnswerOut, Ask, AskBody, CallId, CallUp, Change, ChangeKind, EndItem};
 use crate::lead::{Guard, HandIn, HandOutcome, Judged, Key, LogEntry, Notice, NumberedVisit, Path, PathTally};
-use crate::lead::{Plant, Plantable, RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version};
+use crate::lead::{Plant, RowVisit, StreamOption, TableItem, Taken, Val, Verdict, Version};
 use crate::lead::{DONE, RESOURCE, SLOTS, THREW};
 use crate::num::{ix, len32, len64};
 
@@ -389,22 +389,6 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
     kernel::Ask { reply: reply_of(ask), parts }
 }
 
-impl Plantable for KernelPath {
-    /// A kernel plant switches one rule id off; a client's or the world's
-    /// switches none. Under the control the switch already holds the
-    /// control's rule, so a kernel plant is refused by name there.
-    fn set_plant(&mut self, p: Plant) {
-        self.off = match p {
-            Plant::None => None,
-            Plant::RuleOff(id) if self.control => panic!(
-                "the kernel's path: the kernel plant {id} is not read under the control ka-c0, which runs with {CONTROL_OFF} off; the switch holds one rule id"
-            ),
-            Plant::RuleOff(id) => Some(id),
-            _ => None,
-        };
-    }
-}
-
 impl Path for KernelPath {
     fn new_copy(server: u32, group: u32, opt: StreamOption) -> KernelPath {
         let group = u16::try_from(group).expect("a group number fits 16 bits");
@@ -639,6 +623,20 @@ impl Path for KernelPath {
     fn listen(&mut self, on: bool) {
         self.arm();
         self.step(Input::Listen(on));
+    }
+
+    /// A kernel plant switches one rule id off; a client's or the world's
+    /// switches none. Under the control the switch already holds the
+    /// control's rule, so a kernel plant is refused by name there.
+    fn set_plant(&mut self, p: Plant) {
+        self.off = match p {
+            Plant::None => None,
+            Plant::RuleOff(id) if self.control => panic!(
+                "the kernel's path: the kernel plant {id} is not read under the control ka-c0, which runs with {CONTROL_OFF} off; the switch holds one rule id"
+            ),
+            Plant::RuleOff(id) => Some(id),
+            _ => None,
+        };
     }
 }
 
