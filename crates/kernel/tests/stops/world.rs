@@ -475,7 +475,11 @@ fn report(w: &mut World, i: usize) -> Report {
             Kind::Drain => {
                 let leader = grp.leader.map_or(0, peer);
                 let view = w.view(s, g).build();
-                !stop::free(peer(s), leader, &peers(&grp.voters), &view.machines)
+                let free = stop::free(peer(s), leader, &peers(&grp.voters), &view.machines);
+                let at = |l: u8| view.machines.server(peer(l)).unwrap_or(u32::MAX);
+                let rows: Vec<u32> = grp.voters.iter().map(|&v| at(v)).collect();
+                assert_eq!(free, stop::free_rows(grp.leader.map(at), &rows, &view.machines), "free by rows");
+                !free
             }
             // A group it leads is held until handed over, as a group it is
             // in is until its yes holds (the model's `Exit`).
@@ -486,7 +490,11 @@ fn report(w: &mut World, i: usize) -> Report {
         };
         if held {
             r.held += 1;
-            if stop::keeps(peer(s), &peers(&w.groups[g].voters), &me.machines) {
+            let keeps = stop::keeps(peer(s), &peers(&w.groups[g].voters), &me.machines);
+            let rows: Vec<u32> =
+                w.groups[g].voters.iter().map(|&v| me.machines.server(peer(v)).unwrap_or(u32::MAX)).collect();
+            assert_eq!(keeps, stop::keeps_rows(&rows, &me.machines), "keeps by rows");
+            if keeps {
                 r.carried += 1;
             }
         }

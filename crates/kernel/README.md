@@ -1201,7 +1201,9 @@ Pure state, no I/O, time as an input; Node calls them once step HT ends
   the exit (`exit`: wait, clean, or due). Each group's part: `free`,
   whether a draining follower may go; `carried`, whether a hand-over can
   still finish a leave's group, and `keeps`, whether a group keeps the
-  leaver waiting past `leave.ms`; `writes`, whether a leader takes a write;
+  leaver waiting past `leave.ms`, each also by the voters' row numbers
+  (`free_rows`, `carried_rows`, `keeps_rows`), the forms a report calls,
+  which look up no peer id; `writes`, whether a leader takes a write;
   and `Going`, a leaver's ask of the group's leader and the yes it
   takes, kept only while its log holds no more than the yes's index. In
   `heal.rs`, a stopping leader hands each group over once its calls

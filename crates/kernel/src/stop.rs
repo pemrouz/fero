@@ -9,7 +9,9 @@
 //! - Each group's part, on the thread that holds it: [`free`], whether a
 //!   draining follower may go; [`carried`], whether a hand-over can still
 //!   finish a leave's group, and [`keeps`], whether the group keeps a
-//!   leave waiting past `leave.ms`; [`Going`], a leaver's ask of the group's
+//!   leave waiting past `leave.ms`, each also by the voters' row numbers
+//!   ([`free_rows`], [`carried_rows`], [`keeps_rows`]), which look up no
+//!   peer id; [`Going`], a leaver's ask of the group's
 //!   leader and the yes it takes; and in `heal.rs`, the stopping leader's
 //!   hand-over and the leader's side of a leave, at the reads of this
 //!   file's functions, so every marker sits here.
@@ -244,7 +246,33 @@ pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
     if leader == 0 || leader == me {
         return true;
     }
-    let Some(lm) = row(machines, leader) else { return true };
+    // The leader's row, found once, is read again for its own place in the
+    // count.
+    let lm = row(machines, leader);
+    let others = voters.iter().filter(|&&v| v != me).map(|&v| if v == leader { lm } else { row(machines, v) });
+    free_of(lm, len64(voters), others)
+}
+
+/// [`free`] with the group's leader and voters by their numbers in the
+/// table of machines, as Node keeps them at each config change (a row's
+/// number never changes), so it looks up no peer id: row 0 is this server,
+/// `leader` is `None` while none is known, and a voter with no row is
+/// given as `u32::MAX`, past any row.
+#[must_use]
+pub fn free_rows(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
+    match leader {
+        None | Some(0) => true,
+        Some(l) => {
+            free_of(machines.get(l), len64(voters), voters.iter().filter(|&&n| n != 0).map(|&n| machines.get(n)))
+        }
+    }
+}
+
+/// [`free`]'s count, over the leader's row and those of the voters but
+/// this server, of `n` voters.
+#[inline]
+fn free_of<'a>(lm: Option<&Machine>, n: u64, others: impl Iterator<Item = Option<&'a Machine>>) -> bool {
+    let Some(lm) = lm else { return true };
     if lm.says & DRAINED != 0 || lm.link.is_none() || lm.gone {
         return true;
     }
@@ -252,20 +280,12 @@ pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
     // need it to commit, unless the voters other than it that neither say
     // draining nor are gone are a majority without it (the clean-stop
     // model's `keepmajority`). It waits on any leader, heard draining or
-    // not, since pings lag. Off, it goes at once. The leader's row, found
-    // above, is read again for its own place in the count.
+    // not, since pings lag. Off, it goes at once.
     rule!(
         "clean-stop.7",
         {
-            let stay = voters
-                .iter()
-                .filter(|&&v| v != me)
-                .filter(|&&v| {
-                    let m = if v == leader { Some(lm) } else { row(machines, v) };
-                    m.is_some_and(|m| !m.gone && m.says & DRAINING == 0)
-                })
-                .fold(0u64, |n, _| n + 1);
-            stay * 2 > len64(voters)
+            let stay = others.filter(|m| m.is_some_and(|m| !m.gone && m.says & DRAINING == 0)).fold(0u64, |k, _| k + 1);
+            stay * 2 > n
         },
         off = true
     )
@@ -277,16 +297,31 @@ pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
 /// and one of those it hears does not say retiring.
 #[must_use]
 pub fn carried(me: u64, voters: &[u64], machines: &Machines) -> bool {
+    carried_of(len64(voters), voters.iter().map(|&v| if v == me { None } else { Some(row(machines, v)) }))
+}
+
+/// [`carried`] with the voters by their row numbers, as [`free_rows`].
+#[must_use]
+pub fn carried_rows(voters: &[u32], machines: &Machines) -> bool {
+    carried_of(len64(voters), voters.iter().map(|&n| if n == 0 { None } else { Some(machines.get(n)) }))
+}
+
+/// [`carried`]'s count over `n` voters, each `None` for the leaver and
+/// otherwise its row.
+#[inline]
+fn carried_of<'a>(n: u64, voters: impl Iterator<Item = Option<Option<&'a Machine>>>) -> bool {
     let (mut heard, mut stays) = (0u64, false);
-    for &v in voters {
-        if v == me {
-            heard += 1;
-        } else if let Some(m) = row(machines, v).filter(|m| m.link.is_some() && !m.gone) {
-            heard += 1;
-            stays |= m.says & RETIRING == 0;
+    for v in voters {
+        match v {
+            None => heard += 1,
+            Some(Some(m)) if m.link.is_some() && !m.gone => {
+                heard += 1;
+                stays |= m.says & RETIRING == 0;
+            }
+            Some(_) => {}
         }
     }
-    stays && heard * 2 > len64(voters)
+    stays && heard * 2 > n
 }
 
 /// Whether a group with voters `voters` that leaver `me` still holds keeps
@@ -297,6 +332,12 @@ pub fn carried(me: u64, voters: &[u64], machines: &Machines) -> bool {
 #[must_use]
 pub fn keeps(me: u64, voters: &[u64], machines: &Machines) -> bool {
     !voters.contains(&me) || carried(me, voters, machines)
+}
+
+/// [`keeps`] with the voters by their row numbers, as [`free_rows`].
+#[must_use]
+pub fn keeps_rows(voters: &[u32], machines: &Machines) -> bool {
+    !voters.contains(&0) || carried_rows(voters, machines)
 }
 
 /// Whether a leader `me` whose last appended config has voters `voters`

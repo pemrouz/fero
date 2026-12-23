@@ -17,14 +17,17 @@
 //! - `told, exit`: a thread's report at the front and the exit's check
 //!   after it, on a process of 8 kernel threads;
 //! - `drain sweep`: a thread's report in a drain, over every group it
-//!   follows: `stop::free` on each, its leader up and draining, so the
-//!   voters that stay are counted, then `Stop::told` and `Stop::exit`;
+//!   follows: `stop::free_rows` on each, by the voters' and the leader's
+//!   row numbers, its leader up and draining, so the voters that stay are
+//!   counted, then `Stop::told` and `Stop::exit`;
 //! - `leave sweep`: a thread's report in a leave: each group's `Going`
-//!   read (`Going::kept`), half done, and `stop::keeps` on each not
+//!   read (`Going::kept`), half done, and `stop::keeps_rows` on each not
 //!   done, then `Stop::told` and `Stop::exit`;
 //! - `hand over`: a stopping leader's step that hands its group to a
-//!   voter, one a group, the heal's `won` 2 ms and its answers' time long,
-//!   so each step may give the transfer again, the clock moved on 2 ms;
+//!   voter, one heal a group, every group on one table set, as a thread's
+//!   groups share this server's tables, the heal's `won` 2 ms and its
+//!   answers' time long, so each step may give the transfer again, the
+//!   clock moved on 2 ms;
 //! - `yes`: a leader's step that answers a kept leave with its yes, the
 //!   ask kept again before each.
 //!
@@ -42,31 +45,30 @@
 //!
 //! The pairs. The front's sum moved by each report's difference (kept)
 //! against the sum taken again over every thread at each report
-//! (`Summed` below): 7.8 to 8.3 ns against 12.2 to 13.0 for a report and
-//! the exit's check on 8 threads. A drain's part with the leader's row
-//! found once and read again for its place in the count (kept, the faster
-//! form tried and kept) against the first form, which found it twice
-//! (`free_twice` below): 12.1 to 19.3 ns a group against 15.2 to 24.8 at
-//! 100 and 4,096 groups (16 to 22 % less), 14.9 against 16.9 ns at one,
-//! in the last of three readings; the two before it, read before the
-//! form moved into `stop.rs`, gave the same order at 100 and 4,096 and,
-//! at one, the same time once and 2.4 ns more once. Tried and not kept: `Going` with its ask's time
-//! `u64::MAX` before the first (`Packed` below) in place of an `Option`,
-//! 24 bytes in place of 32: a leave's sweep the same within the swing at
-//! every count (5.5 to 6.6 ns a group at 100 and 4,096, 8.7 to 12.6 ns at
-//! one, both forms).
+//! (`Summed` below): 6.9 against 10.3 ns for a report and the exit's
+//! check on 8 threads. A sweep by the voters' row numbers, which Node
+//! finds once at each config change (kept), against the same sweep by
+//! peer id (`stop::free`, `stop::keeps`), which looks each voter up in
+//! the table's tree: a drain's 4.0 to 4.1 ns a group against 9.2 to 9.5
+//! at 100 and 4,096 groups (about 57 % less), 9.4 against 12.0 ns at one;
+//! a leave's 2.4 to 2.6 against 5.0 to 5.1 (about half), the same at one.
+//! Earlier pairs, kept in the history: the peer-id form with the
+//! leader's row found once against the form that found it twice, 16 to
+//! 22 % less a group; and `Going` with its ask's time `u64::MAX` before
+//! the first in place of an `Option`, 24 bytes in place of 32, a leave's
+//! sweep the same within the swing, so not kept.
 //!
 //! Read on this box, the box's swing about twice from one run to the next
 //! (each line's ratio to its yardstick holds better): each read of a
-//! group's gate 0.4 ns (a field read, half a list's index), its fold 0.9;
-//! the gate read again at a system record's apply 14 to 15 ns; the two
-//! guards about 1 ns and a join's check 1.1 to 1.7; a thread's drain
-//! report 12 to 19 ns a group with its leader up (about 50 µs at 4,096
-//! groups), a leave's 5.5 to 6.6 (about 24 µs at 4,096); a stopping
-//! leader's step that hands its group over 48 to 52 ns a group at 1 and
-//! 100 groups and 170 to 270 at 4,096, where each group's world sits
-//! apart in memory (its facts built: the step itself, not a sweep), and a
-//! leader's yes 95 to 160 ns.
+//! group's gate 0.3 to 0.4 ns (a field read, half a list's index), its
+//! fold 0.7; the gate read again at a system record's apply 7.6 ns; the
+//! two guards 0.7 to 0.8 ns and a join's check 0.9; a thread's drain
+//! report 4.0 to 4.1 ns a group with its leader up (about 17 µs at 4,096
+//! groups), a leave's 2.4 to 2.6 (about 10 µs at 4,096); a stopping
+//! leader's step that hands its group over 41 to 42 ns a group at 1, 100
+//! and 4,096 groups on one table set (the first reading built a table set
+//! a group, and at 4,096 read 148 to 270 ns, the cache's misses, not the
+//! step); and a leader's yes 200 to 210 ns.
 //!
 //! Ignored in the suite: run it alone with
 //! `cargo test --release -p kernel --test stop_speed -- --ignored --nocapture`.
@@ -81,10 +83,10 @@ use core::hint::black_box;
 use std::time::Instant;
 
 use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
-use kernel::heal::{Facts, Heal, Opts, Out};
+use kernel::heal::{Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
-use kernel::stop::{free, keeps, Dials, Going, Kind, Report, Stop};
+use kernel::stop::{free, free_rows, keeps, keeps_rows, Dials, Going, Kind, Report, Stop};
 use kernel::version::{self, Build, Gate, Held};
 
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
@@ -180,58 +182,6 @@ impl Front for Summed {
     #[inline]
     fn exits(&self, now: u64) -> u8 {
         Summed::exit(self, now)
-    }
-}
-
-/// The faster form tried for a leave's part: the ask's time `u64::MAX`
-/// before the first, in place of an `Option`.
-#[derive(Clone, Copy)]
-struct Packed {
-    asked: u64,
-    index: u64,
-    dropped: u32,
-    done: bool,
-}
-
-impl Packed {
-    fn new() -> Packed {
-        Packed { asked: u64::MAX, index: 0, dropped: 0, done: false }
-    }
-
-    fn yes(&mut self, index: u64, last: u64) -> bool {
-        self.index = index;
-        self.done = true;
-        self.kept(last)
-    }
-
-    #[inline]
-    fn kept(&mut self, last: u64) -> bool {
-        if self.done && last > self.index {
-            self.done = false;
-            self.asked = u64::MAX;
-            self.dropped += 1;
-        }
-        self.done
-    }
-}
-
-/// The read a leave's sweep makes of each group, so one sweep times
-/// either form.
-trait Part {
-    fn kept(&mut self, last: u64) -> bool;
-}
-
-impl Part for Going {
-    #[inline]
-    fn kept(&mut self, last: u64) -> bool {
-        Going::kept(self, last)
-    }
-}
-
-impl Part for Packed {
-    #[inline]
-    fn kept(&mut self, last: u64) -> bool {
-        Packed::kept(self, last)
     }
 }
 
@@ -355,6 +305,23 @@ fn step(b: &mut Built, now: u64) -> Option<Out> {
     b.heal.step(&f, &mut b.fx)
 }
 
+/// A heal's step on `b`'s tables, `heal` and `fx` in place of its own.
+fn step_on(b: &Built, heal: &mut Heal, fx: &mut Fx, now: u64) -> Option<Out> {
+    let f = Facts {
+        now,
+        voters: &b.voters,
+        learners: &b.learners,
+        config_at: b.config_at,
+        applied: b.applied,
+        commit: b.commit,
+        machines: &b.machines,
+        codes: &b.codes,
+        home: &b.home,
+        own: &b.own,
+    };
+    heal.step(&f, fx)
+}
+
 /// World `w` built, its heal made again with [`OPTS`], fed each voter's
 /// answer, and told `kind` with its calls ended.
 fn stopping(w: &W, kind: Option<Kind>) -> Built {
@@ -372,11 +339,14 @@ fn stopping(w: &W, kind: Option<Kind>) -> Built {
 }
 
 /// A thread's groups: each three voters of five machines, this server `A`
-/// among them, led by another, and the table of machines as `A` holds it.
+/// among them, led by another, by peer id and by row number, and the table
+/// of machines as `A` holds it.
 struct Groups {
     me: u64,
     voters: Vec<[u64; 3]>,
     leaders: Vec<u64>,
+    rows: Vec<[u32; 3]>,
+    leader_rows: Vec<u32>,
     machines: Machines,
 }
 
@@ -392,40 +362,25 @@ fn groups(n: u32, says: u8) -> Groups {
         voters.push([peer(A), peer(x), peer(y)]);
         leaders.push(peer(x));
     }
-    Groups { me: peer(A), voters, leaders, machines }
+    let row = |p: u64| machines.server(p).unwrap();
+    let rows = voters.iter().map(|v| v.map(row)).collect();
+    let leader_rows = leaders.iter().map(|&l| row(l)).collect();
+    Groups { me: peer(A), voters, leaders, rows, leader_rows, machines }
 }
 
-/// The first form of a drain's part, read beside the kept one: the
-/// leader's row found again for its own place in the count.
+/// A drain's report over `g`, then the front's report and exit, by the
+/// voters' row numbers (`free_rows`) or by their peer ids (`free`).
 #[inline]
-fn free_twice(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
-    let row = |p: u64| machines.server(p).and_then(|n| machines.get(n));
-    if leader == 0 || leader == me {
-        return true;
-    }
-    let Some(lm) = row(leader) else { return true };
-    if lm.says & kernel::members::DRAINED != 0 || lm.link.is_none() || lm.gone {
-        return true;
-    }
-    let stay = voters
-        .iter()
-        .filter(|&&v| v != me)
-        .filter(|&&v| row(v).is_some_and(|m| !m.gone && m.says & DRAINING == 0))
-        .fold(0u64, |n, _| n + 1);
-    stay * 2 > u64::try_from(voters.len()).unwrap()
-}
-
-/// A drain's report over `g`, then the front's report and exit, by
-/// `free` or by its first form.
-#[inline]
-fn drain_sweep(g: &Groups, front: &mut Stop, now: u64, first: bool) -> u8 {
-    let me = g.me;
+fn drain_sweep(g: &Groups, front: &mut Stop, now: u64, by_rows: bool) -> u8 {
+    let me = black_box(g.me);
     let mut held = 0;
-    for (v, &l) in g.voters.iter().zip(&g.leaders) {
-        let f =
-            if first { free_twice(black_box(me), l, v, &g.machines) } else { free(black_box(me), l, v, &g.machines) };
-        if !f {
-            held += 1;
+    if by_rows {
+        for (v, &l) in g.rows.iter().zip(&g.leader_rows) {
+            held += u32::from(!free_rows(Some(l), v, &g.machines));
+        }
+    } else {
+        for (v, &l) in g.voters.iter().zip(&g.leaders) {
+            held += u32::from(!free(me, l, v, &g.machines));
         }
     }
     front.told(0, Report { asks: 0, calls: 0, held, carried: 0 });
@@ -433,17 +388,17 @@ fn drain_sweep(g: &Groups, front: &mut Stop, now: u64, first: bool) -> u8 {
 }
 
 /// A leave's report over `g` and `parts`, then the front's report and
-/// exit.
+/// exit, by the voters' row numbers (`keeps_rows`) or by their peer ids
+/// (`keeps`).
 #[inline]
-fn leave_sweep(g: &Groups, parts: &mut [impl Part], front: &mut Stop, now: u64) -> u8 {
-    let me = g.me;
+fn leave_sweep(g: &Groups, parts: &mut [Going], front: &mut Stop, now: u64, by_rows: bool) -> u8 {
+    let me = black_box(g.me);
     let (mut held, mut carry) = (0, 0);
-    for (v, p) in g.voters.iter().zip(parts.iter_mut()) {
+    for ((v, r), p) in g.voters.iter().zip(&g.rows).zip(parts.iter_mut()) {
         if !p.kept(black_box(10)) {
             held += 1;
-            if keeps(me, v, &g.machines) {
-                carry += 1;
-            }
+            let k = if by_rows { keeps_rows(r, &g.machines) } else { keeps(me, v, &g.machines) };
+            carry += u32::from(k);
         }
     }
     front.told(0, Report { asks: 0, calls: 0, held, carried: carry });
@@ -455,12 +410,12 @@ fn leave_sweep(g: &Groups, parts: &mut [impl Part], front: &mut Stop, now: u64) 
 #[allow(clippy::too_many_lines)]
 fn speed() {
     println!(
-        "sizes: Gate {} bytes, Going {}, Packed {}, Report {}, Stop {}",
+        "sizes: Gate {} bytes, Going {}, Report {}, Stop {}, Heal {}",
         size_of::<Gate>(),
         size_of::<Going>(),
-        size_of::<Packed>(),
         size_of::<Report>(),
-        size_of::<Stop>()
+        size_of::<Stop>(),
+        size_of::<Heal>()
     );
     let words: Vec<u64> = (0..4_096).collect();
     let mask = 1_023;
@@ -577,52 +532,59 @@ fn speed() {
         let g = groups(n, DRAINING);
         let (mut kfront, mut ofront) = (Stop::new(Kind::Drain, NOW, 20_000, 1), Stop::new(Kind::Drain, NOW, 20_000, 1));
         assert!(!free(peer(A), g.leaders[0], &g.voters[0], &g.machines), "the leader drains: the follower stays");
-        for (v, &l) in g.voters.iter().zip(&g.leaders) {
-            assert_eq!(free(g.me, l, v, &g.machines), free_twice(g.me, l, v, &g.machines), "the same answer");
+        for (k, (v, &l)) in g.voters.iter().zip(&g.leaders).enumerate() {
+            let r = free_rows(Some(g.leader_rows[k]), &g.rows[k], &g.machines);
+            assert_eq!(free(g.me, l, v, &g.machines), r, "the same answer");
         }
         pair(
             &format!("drain sweep, {n}"),
-            "leader twice",
+            "by peer id",
             n,
             inputs,
-            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut kfront, NOW, false)))),
-            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut ofront, NOW, true)))),
+            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut kfront, NOW, true)))),
+            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut ofront, NOW, false)))),
             word(inputs, n),
         );
         let g = groups(n, 0);
         let (mut kfront, mut pfront) = (Stop::new(Kind::Leave, NOW, 20_000, 1), Stop::new(Kind::Leave, NOW, 20_000, 1));
-        let mut kept: Vec<Going> = (0..n)
-            .map(|k| {
-                let mut p = Going::new();
-                p.yes(10 - u64::from(k & 1), 10);
-                p
-            })
-            .collect();
-        let mut packed: Vec<Packed> = (0..n)
-            .map(|k| {
-                let mut p = Packed::new();
-                p.yes(10 - u64::from(k & 1), 10);
-                p
-            })
-            .collect();
+        let parts = |n: u32| -> Vec<Going> {
+            (0..n)
+                .map(|k| {
+                    let mut p = Going::new();
+                    p.yes(10 - u64::from(k & 1), 10);
+                    p
+                })
+                .collect()
+        };
+        let (mut kept, mut by_peer) = (parts(n), parts(n));
+        for (v, r) in g.voters.iter().zip(&g.rows) {
+            assert_eq!(keeps(g.me, v, &g.machines), keeps_rows(r, &g.machines), "the same answer");
+        }
         pair(
             &format!("leave sweep, {n}"),
-            "packed",
+            "by peer id",
             n,
             inputs,
-            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut kept, &mut kfront, NOW)))),
-            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut packed, &mut pfront, NOW)))),
+            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut kept, &mut kfront, NOW, true)))),
+            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut by_peer, &mut pfront, NOW, false)))),
             word(inputs, n),
         );
-        assert_eq!(kept.iter().filter(|p| p.done()).count(), packed.iter().filter(|p| p.done).count(), "the same done");
 
+        // The hand-over: one heal a group, every group on one table set,
+        // as one thread's groups share this server's tables.
         let steps = 200_000 / n.min(100);
         let w = healthy().says(B, 0);
-        let mut built: Vec<Built> = (0..n).map(|_| stopping(&w, Some(Kind::Drain))).collect();
+        let mut tables = stopping(&w, Some(Kind::Drain));
+        let mut heals: Vec<Heal> = (0..n).map(|_| tables.heal.clone()).collect();
         let mut now = NOW;
-        for b in &mut built {
-            assert_eq!(step(b, now), Some(Out::Transfer { to: peer(B), hand_back: false }), "hand over");
+        for h in &mut heals {
+            assert_eq!(
+                step_on(&tables, h, &mut tables.fx.clone(), now),
+                Some(Out::Transfer { to: peer(B), hand_back: false }),
+                "hand over"
+            );
         }
+        let mut fx = Fx::new();
         read(
             &format!("hand over, {n}"),
             n,
@@ -630,14 +592,15 @@ fn speed() {
             || {
                 timed(steps, |_| {
                     now += 2;
-                    for b in &mut built {
-                        black_box(step(black_box(b), black_box(now)));
+                    for h in &mut heals {
+                        black_box(step_on(black_box(&tables), black_box(h), &mut fx, black_box(now)));
                     }
                 })
             },
             word(steps, n),
         );
-        drop(built);
+        drop(heals);
+        tables.fx.clear();
     }
 
     println!("a leader's yes:");
