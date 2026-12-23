@@ -1987,9 +1987,7 @@ impl FullWorld {
         let local = if let Event::Sub { message, .. } = &e { Some(message.to_vec()) } else { None };
         let took = matches!(e, Event::Take { .. });
         let filled = took || matches!(e, Event::Read { .. } | Event::Health { .. });
-        if took {
-            self.monitor.took(server);
-        }
+        let let_go = if took { self.rows_let_go(server) } else { 0 };
         // The room grows to the largest asked and is never zeroed: Node
         // writes each byte it fills, and only those are copied out.
         let mut fill = core::mem::take(&mut self.room);
@@ -2036,6 +2034,8 @@ impl FullWorld {
         }
         if took {
             self.taken(server, buf);
+            let nothing = buf.is_empty() && self.rows_let_go(server) == let_go;
+            self.monitor.took(server, nothing);
         }
         out.trace.u8(T_CALL);
         out.trace.varint(u64::from(server));
@@ -2133,6 +2133,14 @@ impl FullWorld {
                  gathered"
             );
         }
+    }
+
+    /// The notices the server's windows let go at their takes, summed over
+    /// the groups it holds (SURFACE 5.15).
+    fn rows_let_go(&self, server: u32) -> u64 {
+        let s = &self.servers[ix(server)];
+        let held = s.numbers.keys().flat_map(|&n| (0..2u16).filter_map(move |g| s.holder(n, g)?.group(n, g)));
+        held.map(|(g, _)| g.tally().let_go).sum()
     }
 
     /// The first entry of a group's log on `server` after `from`, up to

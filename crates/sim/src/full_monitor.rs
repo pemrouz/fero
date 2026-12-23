@@ -528,11 +528,17 @@ impl Monitor {
     }
 
     /// The server's main thread takes (call 2) (`world`): the first take
-    /// after phase 8 gave a turn is that turn, running, and pays it.
-    pub fn took(&mut self, server: u32) {
+    /// after phase 8 gave a turn is that turn, running, and pays it. That
+    /// take gives an item, or lets go rows made and removed since the wake
+    /// (SURFACE 5.15); `nothing` says it did neither.
+    ///
+    /// # Panics
+    /// `monitor: turn: ...` when a turn's first take did neither.
+    pub fn took(&mut self, server: u32, nothing: bool) {
         if let Some(life) = self.lives.get_mut(&server) {
             if life.turn.take().is_some() {
                 self.counts.turns += 1;
+                assert!(!nothing, "monitor: turn: server {server} woke to nothing: its turn's first take gave nothing");
             }
         }
     }
@@ -1072,11 +1078,11 @@ mod tests {
     #[test]
     fn world_counts_a_turn_by_its_first_take() {
         let mut m = Monitor::default();
-        m.took(0);
+        m.took(0, false);
         m.woke(0, 3);
         m.asked(0, true, 3);
-        m.took(0);
-        m.took(0);
+        m.took(0, false);
+        m.took(0, false);
         m.turn_due(0, 4);
         m.turns_ran();
         assert_eq!((m.counts.turns, m.last_owed(0, 4)), (1, Some(3)));
@@ -1086,6 +1092,18 @@ mod tests {
         m.turn_due(0, 7);
         m.turns_ran();
         assert_eq!((m.counts.turns, m.last_owed(0, 7)), (1, None));
+    }
+
+    /// `turn`: a woken turn's first take that gave nothing and let no row
+    /// go is red; a take with no turn owed may give nothing.
+    #[test]
+    #[should_panic(expected = "monitor: turn: server 0 woke to nothing: its turn's first take gave nothing")]
+    fn turn_fails_a_woken_take_that_gave_nothing() {
+        let mut m = Monitor::default();
+        m.took(0, true);
+        m.woke(0, 3);
+        m.asked(0, true, 3);
+        m.took(0, true);
     }
 
     /// The readers' check at `finish` reads the last tick a wake was owed
@@ -1102,7 +1120,7 @@ mod tests {
         m.lives.get_mut(&0).expect("a life").last_owed = None;
         m.turn_due(0, 3);
         assert_eq!(m.last_owed(0, 9), Some(9), "a turn given, not yet run");
-        m.took(0);
+        m.took(0, false);
         assert_eq!(m.last_owed(0, 9), Some(3), "the server tick that found it owed");
         m.turn_due(0, 4);
         assert_eq!(m.last_owed(0, 9), Some(3), "nothing owed at tick 4");

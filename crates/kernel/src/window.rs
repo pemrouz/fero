@@ -140,6 +140,9 @@ pub(crate) struct Window {
     /// built (CP9, CP5).
     #[cfg(feature = "tally")]
     pub(crate) touched: Touched,
+    /// The notices let go at its takes, when the tally is built.
+    #[cfg(feature = "tally")]
+    pub(crate) let_go: u64,
 }
 
 impl Window {
@@ -160,6 +163,8 @@ impl Window {
             bytes: Vec::new(),
             #[cfg(feature = "tally")]
             touched: Touched::default(),
+            #[cfg(feature = "tally")]
+            let_go: 0,
         }
     }
 
@@ -373,6 +378,10 @@ impl Window {
         self.notices.clear();
         self.arena.clear();
         self.before.clear();
+        #[cfg(feature = "tally")]
+        {
+            self.let_go += u64::from(self.dropped);
+        }
         self.dropped = 0;
         fx.listened = self.listening;
         if let Some(on) = self.next.take() {

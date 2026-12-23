@@ -36,6 +36,9 @@ pub struct Tally {
     /// Runs of field sets the apply folded in one pass (spec/SURFACE.md
     /// 5.14), from tail rows and from bytes.
     pub apply_runs: u64,
+    /// Notices let go at takes: rows made and removed in one window
+    /// (spec/SURFACE.md 5.15).
+    pub let_go: u64,
     /// Calls taken. Stage D.
     pub calls_taken: u64,
     /// Hand-ins dropped as late. Stage D.

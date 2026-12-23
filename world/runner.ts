@@ -77,7 +77,7 @@ interface Server {
  * The server step running now, as the `turn` monitor reads its line calls; since S6 the
  * resources, by id as hex, whose kind 7 or kind 8 items its takes held.
  */
-interface Step { at: number, kind: number, takes: number, firstTake: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
+interface Step { at: number, kind: number, takes: number, lastTake: number, more: boolean, handIns: number, noticed: Set<string>, runs: number, lastRun: string | null }
 /** A seed's counts, for the drain measure. */
 export interface Counts {
   steps: number, lines: number, waits: number, scripted: number, tally: Tally
@@ -254,7 +254,6 @@ export class Runner {
     const st = this.#step as Step
     const s = this.#servers[st.at] as Server
     const n = out.length
-    if (st.takes === 0) st.firstTake = n
     st.takes++
     st.lastTake = n
     st.more = false
@@ -813,7 +812,7 @@ export class Runner {
       this.counts.turns++
     }
     this.#server = at
-    this.#step = { at, kind, takes: 0, firstTake: -1, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
+    this.#step = { at, kind, takes: 0, lastTake: -1, more: false, handIns: 0, noticed: new Set(), runs: 0, lastRun: null }
     this.#current = { fill: (into) => { if (s.fill === null) throw new Error(`world: server ${at} draws before its life`); s.fill(into) } }
     try {
       if (kind === START) this.#start(s)
@@ -843,7 +842,6 @@ export class Runner {
       m.finish()
       const st = this.#step as Step
       if (woke) {
-        if (st.firstTake === 0) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} woke to nothing: its turn's first take gave nothing`)
         if (st.more) throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at}'s turn ended with a take that left items behind (kind 13)`)
       } else if (kind === TURN && st.takes !== 0) {
         throw new Red(`tick ${this.#tick}`, `monitor: turn: server ${at} took in a turn that only fell due`)

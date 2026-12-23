@@ -484,6 +484,7 @@ impl Group {
             ends_runs: self.ends.runs,
             touched: self.tally.touched.plus(self.tail.touched).plus(self.window.touched),
             call_list: self.calls.counted(),
+            let_go: self.window.let_go,
             ..self.tally
         }
     }
