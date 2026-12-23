@@ -66,7 +66,7 @@ use crate::effect::{Answer, CallUp, Effects, Reply, Verdict};
 use crate::group::Group;
 use crate::hand::{leave_out_own, OWN};
 use crate::input::CallAsk;
-use crate::judge::{count, judged, retry, version_of, Sent, TOO_LARGE};
+use crate::judge::{count, judged, retry, version_of, Seat, Sent, TOO_LARGE};
 use crate::lead::UNKNOWN;
 use crate::run_stream::Part;
 use crate::streams::{Kept, Side};
@@ -489,7 +489,7 @@ impl Group {
             before: call.before,
             call: true,
         };
-        let Some((slot, sid, mark)) = self.stream(&call.rows, &sent, fx) else { return };
+        let Some(Seat { slot, sid, mark }) = self.stream(&call.rows, &sent, fx) else { return };
         if self.behind(|| call.rows, &sent, false, mark, fx) {
             return;
         }

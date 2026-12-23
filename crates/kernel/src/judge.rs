@@ -172,6 +172,15 @@ impl Sent {
     }
 }
 
+/// What the stream check gives of an ask past it: its slot, its stream's
+/// number in the stream table, and its stream's mark.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Seat {
+    pub(crate) slot: u16,
+    pub(crate) sid: u32,
+    pub(crate) mark: u64,
+}
+
 /// The warming's room, reused step after step.
 #[derive(Debug, Default)]
 pub(crate) struct Warm {
@@ -305,19 +314,13 @@ impl Group {
     /// own write passes over (`run_stream.rs`). Gives what the first gave,
     /// or none once the ask is answered.
     #[inline]
-    pub(crate) fn admit(
-        &mut self,
-        ask: &Ask<'_>,
-        w: &Write<'_>,
-        own: bool,
-        fx: &mut Effects,
-    ) -> Option<(u16, u32, u64)> {
+    pub(crate) fn admit(&mut self, ask: &Ask<'_>, w: &Write<'_>, own: bool, fx: &mut Effects) -> Option<Seat> {
         let sent = Sent::of(ask);
-        let at = self.stream(&w.change.rows(), &sent, fx)?;
-        if self.behind(|| w.change.rows(), &sent, own, at.2, fx) {
+        let seat = self.stream(&w.change.rows(), &sent, fx)?;
+        if self.behind(|| w.change.rows(), &sent, own, seat.mark, fx) {
             return None;
         }
-        Some(at)
+        Some(seat)
     }
 
     /// The stream check, the first step for a write and for a call alike
@@ -327,7 +330,7 @@ impl Group {
     /// `gap`; each is answered here, and the check gives nothing. For an
     /// ask past both it gives the slot, the stream's number in the stream
     /// table and its mark.
-    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<(u16, u32, u64)> {
+    pub(crate) fn stream(&mut self, rows: &Steps<'_>, s: &Sent, fx: &mut Effects) -> Option<Seat> {
         let mask = self.opts.mask();
         // The slot from the partition's step alone. Off, from the whole row
         // key, so two rows of one partition may part.
@@ -376,7 +379,7 @@ impl Group {
             judged(fx, Verdict::Gap, None, mark);
             return None;
         }
-        Some((slot, sid, mark))
+        Some(Seat { slot, sid, mark })
     }
 
     /// An attempt of a session ended at the log end: `lapsed`, with no
@@ -444,9 +447,9 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let Some(at) = self.admit(ask, w, own, fx) else { return };
+        let Some(seat) = self.admit(ask, w, own, fx) else { return };
         let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
-        self.judge_one::<false, false>(c, ask, w, None, at, found, never, held, fx);
+        self.judge_one::<false, false>(c, ask, w, None, seat, found, never, held, fx);
     }
 
     /// A write with a ttl, `ask`'s one write `w` (`writer-time.4`;
@@ -481,16 +484,15 @@ impl Group {
                 Fit::Fits => {}
             }
         }
-        let Some(at) = self.admit(ask, w, own, fx) else { return false };
+        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
         let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<false, true>(c, ask, w, None, at, (h, found), never, held, fx);
+        self.judge_one::<false, true>(c, ask, w, None, seat, (h, found), never, held, fx);
         false
     }
 
-    /// The judge of one write past its stream's check, `(slot, sid, mark)`
-    /// as the check gave them, its key's hash and what a find of it gave
-    /// in `found`: an ask's one write, or with `B` an item of a batch
+    /// The judge of one write past its stream's check, which gave `seat`,
+    /// with its key's hash and what a find of it gave in `found`: an ask's one write, or with `B` an item of a batch
     /// (`whole.rs`), whose refusal is kept, not sent, whose log-end facts
     /// are written down before each change, and whose stream note waits
     /// for the batch's end. With `B`, `given` is the value of a set a
@@ -508,7 +510,7 @@ impl Group {
         ask: &Ask<'_>,
         w: &Write<'_>,
         given: Option<Given<'_>>,
-        (slot, sid, mark): (u16, u32, u64),
+        seat: Seat,
         (h, found): (u32, Warmed),
         never: bool,
         held: &dyn Held,
@@ -517,6 +519,7 @@ impl Group {
         let p = &ask.parts;
         let ch = w.change;
         let numbers = ask.numbers();
+        let Seat { slot, sid, mark } = seat;
         // What slice 1 leaves out by anything but a name of the path: left
         // out whatever the path names, so it changes nothing, not even the
         // mark (DESIGN 2.5).
@@ -539,7 +542,7 @@ impl Group {
         // `wire`'s edits do.
         let shape = rule!("shape-rule.2", true, off = false);
         if shape && names_proto(ch.path()) {
-            self.refuse(ask, w, slot, sid, &numbers, Spot::None, BAD_KEY, Version::ZERO, mark, fx);
+            self.refuse(ask, w, seat, Spot::None, BAD_KEY, Version::ZERO, fx);
             return;
         }
         if T {
@@ -549,10 +552,10 @@ impl Group {
             // resend. Off, the write is judged as if it had no ttl.
             if ch.path().left() != 0 || w.op == Some(Op::Merge) {
                 if rule!("field-records.2", true, off = false) {
-                    self.refuse(ask, w, slot, sid, &numbers, Spot::None, FIELD_TTL, Version::ZERO, mark, fx);
+                    self.refuse(ask, w, seat, Spot::None, FIELD_TTL, Version::ZERO, fx);
                 } else {
                     let plain = Write { ttl: 0, ..*w };
-                    self.judge_one::<B, false>(c, ask, &plain, given, (slot, sid, mark), (h, found), never, held, fx);
+                    self.judge_one::<B, false>(c, ask, &plain, given, seat, (h, found), never, held, fx);
                 }
                 return;
             }
@@ -588,7 +591,7 @@ impl Group {
         // refusal, logged on a resend (spec/SHELL.md 2.6; SHAPES question
         // 27).
         if never {
-            self.too_large(ask, w, slot, sid, &numbers, spot_of(end.at), mark, fx);
+            self.too_large(ask, w, seat, spot_of(end.at), fx);
             return;
         }
         // The value at the log end, read once for every rule that needs it
@@ -625,14 +628,14 @@ impl Group {
             count!(self, compares_given_back);
         }
         if let Some(code) = read.refusal {
-            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+            self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
             return;
         }
         // The shape check, before the guard: a field write to a row not
         // there. Off, the field write is taken.
         if rule!("judged-writes.6", !whole && !remove && !end.here, off = false) {
             count!(self, absent);
-            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
+            self.refuse(ask, w, seat, spot_of(end.at), ABSENT_ROW, end.version, fx);
             return;
         }
         match w.guard {
@@ -643,7 +646,7 @@ impl Group {
                 // The guard is tested at the log end. Off, every guard passes.
                 if rule!("judged-writes.1", g != end.version, off = false) {
                     count!(self, conflicts);
-                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
                     return;
                 }
             }
@@ -662,7 +665,7 @@ impl Group {
                     if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
                 if rule!("judged-writes.1", there != want, off = false) {
                     count!(self, conflicts);
-                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
                     return;
                 }
             }
@@ -682,7 +685,7 @@ impl Group {
                 let passed = !end.here || now.is_some_and(|now| ends != 0 && ends < now);
                 if rule!("judged-writes.1", !passed, off = false) {
                     count!(self, conflicts);
-                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
                     return;
                 }
             }
@@ -695,7 +698,7 @@ impl Group {
                 let equal = if end.here { read.equal } else { operand == [UNDEFINED] };
                 if rule!("judged-writes.1", !equal, off = false) {
                     count!(self, conflicts);
-                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                    self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
                     return;
                 }
             }
@@ -703,7 +706,7 @@ impl Group {
         }
         if remove && !end.here {
             count!(self, nothing);
-            self.nothing(ask, w, slot, sid, &numbers, spot_of(end.at), end.version, mark, fx);
+            self.nothing(ask, w, seat, spot_of(end.at), end.version, fx);
             return;
         }
         // An op (`judged-writes.2`; spec/SURFACE.md 5.6, A2's picks 3 to 9):
@@ -728,7 +731,7 @@ impl Group {
                 }
                 if !end.here {
                     count!(self, absent);
-                    self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), ABSENT_ROW, end.version, mark, fx);
+                    self.refuse(ask, w, seat, spot_of(end.at), ABSENT_ROW, end.version, fx);
                     return;
                 }
                 match self.touch_value(c, &ch, end.at, held) {
@@ -738,7 +741,7 @@ impl Group {
                         return;
                     }
                     Err(code) => {
-                        self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+                        self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
                         return;
                     }
                 }
@@ -754,13 +757,13 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, (slot, sid, mark), held, fx);
+                            self.merge(c, ask, w, seat, held, fx);
                             return;
                         }
                         Found::Object => {}
                         _ => {
                             count!(self, conflicts);
-                            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), CONFLICT, end.version, mark, fx);
+                            self.refuse(ask, w, seat, spot_of(end.at), CONFLICT, end.version, fx);
                             return;
                         }
                     }
@@ -778,14 +781,14 @@ impl Group {
                         // else `too-large`, a final refusal. Off, nothing
                         // is checked.
                         if rule!("writer-judging.8", self.too_big(c, &ch, end.at, read.row, held), off = false) {
-                            self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), TOO_LARGE, end.version, mark, fx);
+                            self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
                             return;
                         }
                         Some(Made::of(&self.warm.made))
                     }
                     Err(code) => {
                         count!(self, conflicts);
-                        self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+                        self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
                         return;
                     }
                 }
@@ -896,7 +899,7 @@ impl Group {
         } else {
             Kind::Update(holds)
         };
-        self.keep(ask, slot, sid, &numbers, kind, spot, w, v, made, fx);
+        self.keep(ask, seat, kind, spot, w, v, made, fx);
         #[cfg(feature = "overlay")]
         if self.entered {
             self.enter(c, spot, held);
@@ -993,9 +996,7 @@ impl Group {
     fn keep(
         &mut self,
         ask: &Ask<'_>,
-        slot: u16,
-        sid: u32,
-        n: &Numbers,
+        seat: Seat,
         kind: Kind,
         spot: Spot,
         w: Written,
@@ -1008,10 +1009,10 @@ impl Group {
         }
         let row = Row {
             seq: w.seq,
-            number: n.number,
-            floor: n.floor,
-            sid,
-            slot,
+            number: ask.parts.number,
+            floor: ask.parts.floor,
+            sid: seat.sid,
+            slot: seat.slot,
             kind,
             spot,
             path: w.path,
@@ -1064,13 +1065,10 @@ impl Group {
         &mut self,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        slot: u16,
-        sid: u32,
-        n: &Numbers,
+        seat: Seat,
         spot: Spot,
         code: u8,
         current: Version,
-        mark: u64,
         fx: &mut Effects,
     ) {
         // An item of a batch: kept, and the batch answers it once put back
@@ -1093,16 +1091,17 @@ impl Group {
             || rule!("client-sessions.7", ask.parts.copy != 0, off = true);
         if !logged {
             self.rest(Answer { current, ..ask.answer(code) }, fx);
-            judged(fx, verdict, None, mark);
+            judged(fx, verdict, None, seat.mark);
             return;
         }
         let rows = w.change.rows();
-        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, Outcome::Refusal(code)));
+        let n = ask.numbers();
+        let w = self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, Outcome::Refusal(code)));
         touch!(self.tally, seqs, 8);
         let kept = Kept::new(n.number, code, false, None, current, self.tail.open_mark());
-        self.streams.note(sid, Side::End, n.floor, kept, true);
+        self.streams.note(seat.sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, n, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
+        self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
         judged(fx, verdict, Some(version_of(w.seq)), n.number);
     }
 
@@ -1111,42 +1110,27 @@ impl Group {
     /// steps alone. One whose row steps alone could never fit an empty
     /// batch either is not logged, on a resend too: it is answered as a
     /// first send's is, and a resend is refused again (spec/SHELL.md 2.6).
-    #[allow(clippy::too_many_arguments)]
     #[cold]
-    pub(crate) fn too_large(
-        &mut self,
-        ask: &Ask<'_>,
-        w: &Write<'_>,
-        slot: u16,
-        sid: u32,
-        n: &Numbers,
-        spot: Spot,
-        mark: u64,
-        fx: &mut Effects,
-    ) {
+    pub(crate) fn too_large(&mut self, ask: &Ask<'_>, w: &Write<'_>, seat: Seat, spot: Spot, fx: &mut Effects) {
         if !self.whole.on && RECORD_MOST + len64(w.change.rows().bytes()) > ROOM_MOST {
             self.rest(ask.answer(TOO_LARGE), fx);
-            judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
+            judged(fx, Verdict::Refused(TOO_LARGE), None, seat.mark);
             return;
         }
-        self.refuse(ask, w, slot, sid, n, spot, TOO_LARGE, Version::ZERO, mark, fx);
+        self.refuse(ask, w, seat, spot, TOO_LARGE, Version::ZERO, fx);
     }
 
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
     /// stands. Off, nothing is logged, and the answer rests on the log end
     /// (plant G2).
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn nothing(
         &mut self,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        slot: u16,
-        sid: u32,
-        n: &Numbers,
+        seat: Seat,
         spot: Spot,
         v: Version,
-        mark: u64,
         fx: &mut Effects,
     ) {
         // Without the switch the block always runs, so the first value is
@@ -1169,7 +1153,7 @@ impl Group {
             if self.whole.on {
                 return;
             }
-            judged(fx, Verdict::Nothing(v), None, mark);
+            judged(fx, Verdict::Nothing(v), None, seat.mark);
             return;
         }
         let rows = w.change.rows();
@@ -1178,19 +1162,20 @@ impl Group {
         // its row's version before it (spec/SURFACE.md 5.9, "The answers").
         let room = w.room;
         let outcome = if room { Outcome::RoomNothing } else { Outcome::Nothing };
-        let w = self.open.put(&mut self.seq, slot, n, Put::Outcome(&rows, outcome));
+        let n = ask.numbers();
+        let w = self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome));
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
         if self.whole.on {
-            self.whole.notes.push((sid, n.floor, kept));
+            self.whole.notes.push((seat.sid, n.floor, kept));
             let stamped = Some(version_of(w.seq));
             self.whole.taken.push(Taken { version: v, made: None, verdict: Verdict::Nothing(v), stamped });
         } else {
-            self.streams.note(sid, Side::End, n.floor, kept, true);
+            self.streams.note(seat.sid, Side::End, n.floor, kept, true);
         }
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, n, Kind::Nothing(room), spot, w, v, None, fx);
+        self.keep(ask, seat, Kind::Nothing(room), spot, w, v, None, fx);
         if !self.whole.on {
             judged(fx, Verdict::Nothing(v), Some(version_of(w.seq)), n.number);
         }
@@ -1257,7 +1242,7 @@ impl Group {
         let v = version_of(w.seq);
         self.streams.note(sid, Side::End, p.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
-        self.keep(ask, slot, sid, &numbers, Kind::Mark, Spot::None, w, Version::ZERO, None, fx);
+        self.keep(ask, Seat { slot, sid, mark }, Kind::Mark, Spot::None, w, Version::ZERO, None, fx);
         judged(fx, Verdict::Taken(v), Some(v), p.number);
     }
 

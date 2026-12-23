@@ -36,7 +36,7 @@ use crate::end::{end_of, Store};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
-use crate::judge::{judged, leave_out, retry, spot_of, version_of, CROSS_PARTITION, ROOM_TOO_LARGE, UNENCODABLE};
+use crate::judge::{judged, leave_out, retry, spot_of, version_of, Seat, CROSS_PARTITION, ROOM_TOO_LARGE, UNENCODABLE};
 use crate::place::KeyWords;
 use crate::streams::{Kept, Side};
 use crate::tail::{Made, Mark, Spot};
@@ -225,8 +225,8 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let Some((slot, sid, mark)) = self.admit(ask, w, own, fx) else { return };
-        let (p, numbers) = (&ask.parts, ask.numbers());
+        let Some(seat) = self.admit(ask, w, own, fx) else { return };
+        let p = &ask.parts;
         let first = w.change.rows().next();
         let (mut n, mut cross, mut bad) = (1u64, false, w.marked);
         for m in w.more() {
@@ -240,18 +240,18 @@ impl Group {
             n += 1;
         }
         if bad || n != p.count {
-            leave_out(ask, mark, fx);
+            leave_out(ask, seat.mark, fx);
             return;
         }
         if cross {
-            self.refuse(ask, w, slot, sid, &numbers, Spot::None, CROSS_PARTITION, Version::ZERO, mark, fx);
+            self.refuse(ask, w, seat, Spot::None, CROSS_PARTITION, Version::ZERO, fx);
             return;
         }
         if never {
-            self.too_large(ask, w, slot, sid, &numbers, Spot::None, mark, fx);
+            self.too_large(ask, w, seat, Spot::None, fx);
             return;
         }
-        let undo = self.undo_mark(slot);
+        let undo = self.undo_mark(seat.slot);
         self.whole.begin(true);
         let mut refused = None;
         for m in core::iter::once(Ok(*w)).chain(w.more()) {
@@ -261,9 +261,9 @@ impl Group {
             let h = self.index.hash(one.change.rows().bytes());
             let found = self.index.first(h);
             if one.ttl != 0 {
-                self.judge_one::<true, true>(c, &a, &one, None, (slot, sid, mark), (h, found), false, held, fx);
+                self.judge_one::<true, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
             } else {
-                self.judge_one::<true, false>(c, &a, &one, None, (slot, sid, mark), (h, found), false, held, fx);
+                self.judge_one::<true, false>(c, &a, &one, None, seat, (h, found), false, held, fx);
             }
             if self.whole.fail.is_some() {
                 refused = Some(one);
@@ -274,7 +274,7 @@ impl Group {
         match (self.whole.fail, refused) {
             (Some(f), Some(one)) => {
                 self.undo_batch(c, undo);
-                self.refuse_item(c, ask, &one, (slot, sid, mark), f, fx);
+                self.refuse_item(c, ask, &one, seat, f, fx);
             }
             _ => {
                 // Taken: one note, the last write's kept answer, and one
@@ -328,29 +328,29 @@ impl Group {
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
-        let Some((slot, sid, mark)) = self.admit(ask, w, own, fx) else { return false };
-        let (p, numbers) = (&ask.parts, ask.numbers());
+        let Some(seat) = self.admit(ask, w, own, fx) else { return false };
+        let p = &ask.parts;
         // A hand-in carries no room write, and a room write no mark: the
         // reads refuse both, so this is a guard.
         if own || check_mark(p.stream, w.marked).is_err() {
-            leave_out(ask, mark, fx);
+            leave_out(ask, seat.mark, fx);
             return false;
         }
         let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = wire::code::TOO_LARGE);
         if never {
-            self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+            self.refuse(ask, w, seat, Spot::None, too_large, Version::ZERO, fx);
             return false;
         }
         let rows = w.change.rows().bytes();
         let fields = match w.change.value().map(part) {
             Some(Ok(Part::Object(f))) => Some(f),
             Some(_) => {
-                leave_out(ask, mark, fx);
+                leave_out(ask, seat.mark, fx);
                 return false;
             }
             None => None,
         };
-        let undo = self.undo_mark(slot);
+        let undo = self.undo_mark(seat.slot);
         let held_records = self.open.count != 0;
         self.whole.begin(true);
         let mut buf = core::mem::take(&mut self.whole.key);
@@ -358,7 +358,6 @@ impl Group {
         let mut given = core::mem::take(&mut self.whole.given);
         steps.clear();
         given.clear();
-        let at = (slot, sid, mark);
         // The sets, one a row given.
         for field in fields.into_iter().flatten() {
             let Ok((key, value)) = field else {
@@ -380,7 +379,7 @@ impl Group {
             buf.extend_from_slice(&steps[ix64(from)..]);
             buf.push(0);
             let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
-            if !self.room_one(c, ask, w, &buf, Some(set), at, held, fx) {
+            if !self.room_one(c, ask, w, &buf, Some(set), seat, held, fx) {
                 break;
             }
         }
@@ -403,7 +402,7 @@ impl Group {
                     stop = Some(fit);
                     break;
                 }
-                if !self.room_one(c, ask, w, &buf, None, at, held, fx) {
+                if !self.room_one(c, ask, w, &buf, None, seat, held, fx) {
                     break;
                 }
             }
@@ -416,7 +415,7 @@ impl Group {
         if let Some(fit) = stop {
             self.undo_batch(c, undo);
             if !held_records || fit == Fit::Never {
-                self.refuse(ask, w, slot, sid, &numbers, Spot::None, too_large, Version::ZERO, mark, fx);
+                self.refuse(ask, w, seat, Spot::None, too_large, Version::ZERO, fx);
                 return false;
             }
             if fit == Fit::Wait {
@@ -427,14 +426,14 @@ impl Group {
         }
         if let Some(f) = self.whole.fail {
             self.undo_batch(c, undo);
-            self.refuse_item(c, ask, w, at, f, fx);
+            self.refuse_item(c, ask, w, seat, f, fx);
             return false;
         }
         if self.whole.taken.is_empty() {
             // No record: one outcome record, as a remove of nothing logs,
             // answered with its own version (`judged-writes.4`).
-            let v = version_of(self.seq.end(slot) + 1);
-            self.nothing(ask, w, slot, sid, &numbers, Spot::None, v, mark, fx);
+            let v = version_of(self.seq.end(seat.slot) + 1);
+            self.nothing(ask, w, seat, Spot::None, v, fx);
             return false;
         }
         self.taken_whole(ask, &undo, fx);
@@ -452,7 +451,7 @@ impl Group {
         w: &Write<'_>,
         key: &[u8],
         set: Option<Given<'_>>,
-        at: (u16, u32, u64),
+        seat: Seat,
         held: &dyn Held,
         fx: &mut Effects,
     ) -> bool {
@@ -466,7 +465,7 @@ impl Group {
         let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..ask.parts } };
         let h = self.index.hash(change.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<true, false>(c, &a, &one, set, at, (h, found), false, held, fx);
+        self.judge_one::<true, false>(c, &a, &one, set, seat, (h, found), false, held, fx);
         self.whole.fail.is_none()
     }
 
@@ -522,24 +521,22 @@ impl Group {
     /// (5.8 pick 15); refused, put back and answered by that key's
     /// refusal, as the whole merge's.
     #[cold]
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        at: (u16, u32, u64),
+        seat: Seat,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
-        let (slot, _, mark) = at;
         let p = &ask.parts;
         let Some(Ok(Part::Object(fields))) = w.change.value().map(part) else {
             // `op_left_out` let through only an object with a key.
-            leave_out(ask, mark, fx);
+            leave_out(ask, seat.mark, fx);
             return;
         };
-        let undo = self.undo_mark(slot);
+        let undo = self.undo_mark(seat.slot);
         self.whole.begin(true);
         // Its field sets, one text step deep on one row, are a run the
         // apply from tail rows folds in one pass (spec/SURFACE.md 5.14).
@@ -567,7 +564,7 @@ impl Group {
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             let h = self.index.hash(rows);
             let found = self.index.first(h);
-            self.judge_one::<true, false>(c, &a, &one, Some(set), at, (h, found), false, held, fx);
+            self.judge_one::<true, false>(c, &a, &one, Some(set), seat, (h, found), false, held, fx);
             if self.whole.fail.is_some() {
                 break;
             }
@@ -576,7 +573,7 @@ impl Group {
         self.whole.on = false;
         if let Some(f) = self.whole.fail {
             self.undo_batch(c, undo);
-            self.refuse_item(c, ask, w, at, f, fx);
+            self.refuse_item(c, ask, w, seat, f, fx);
             return;
         }
         self.taken_whole(ask, &undo, fx);
@@ -614,40 +611,37 @@ impl Group {
         w: &Write<'_>,
         held: &dyn Held,
         fx: &mut Effects,
-    ) -> Option<(u16, u32, u64)> {
-        let at = self.admit(ask, w, true, fx)?;
+    ) -> Option<Seat> {
+        let seat = self.admit(ask, w, true, fx)?;
         let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
         if w.ttl != 0 {
-            self.judge_one::<true, true>(c, ask, w, None, at, (h, found), false, held, fx);
+            self.judge_one::<true, true>(c, ask, w, None, seat, (h, found), false, held, fx);
         } else {
-            self.judge_one::<true, false>(c, ask, w, None, at, (h, found), false, held, fx);
+            self.judge_one::<true, false>(c, ask, w, None, seat, (h, found), false, held, fx);
         }
-        Some(at)
+        Some(seat)
     }
 
     /// Answers `ask`, whose write `w` was a batch's refused item, once the
     /// batch is put back: by `f`, its refusal, as a final refusal of the
-    /// ask, or left out. `(slot, sid, mark)` as its stream's check gave.
+    /// ask, or left out. `seat` as its stream's check gave.
     /// The item's key is found again at the log end put back, so a
     /// `conflict` names the row's version as it stands, never one an item
     /// before it gave and the put back took away, and a logged refusal's
     /// tail row names where the key sits now.
-    #[allow(clippy::too_many_arguments)]
     pub(crate) fn refuse_item(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
-        at: (u16, u32, u64),
+        seat: Seat,
         f: Fail,
         fx: &mut Effects,
     ) {
-        let (slot, sid, mark) = at;
-        let numbers = ask.numbers();
         match f {
-            Fail::LeftOut => leave_out(ask, mark, fx),
-            Fail::Retry => retry(ask.reply, ask.parts.copy, mark, fx),
+            Fail::LeftOut => leave_out(ask, seat.mark, fx),
+            Fail::Retry => retry(ask.reply, ask.parts.copy, seat.mark, fx),
             Fail::Refused { code } => {
                 let rows = w.change.rows().bytes();
                 let h = self.index.hash(rows);
@@ -655,7 +649,7 @@ impl Group {
                 let key = KeyWords::pack(rows);
                 let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
                 let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
-                self.refuse(ask, w, slot, sid, &numbers, spot_of(end.at), code, end.version, mark, fx);
+                self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
             }
         }
     }
