@@ -35,26 +35,22 @@
 //!   to two writes: with a write the end waits for the commit and its
 //!   value is kept, with none the answer goes at once, and every fifth
 //!   call throws. The sum holds the running calls' room and the effects
-//!   that name a handed-in write's answer and an end. Since stage M's
-//!   review, one round in four is followed by a step of deriver's bare
-//!   marks among removes of keys never made, so the warming's map of keyed
-//!   places is filled with 3 to 7 places and its room is held too (DESIGN
-//!   5.5, CP1). Such a step takes its call and ends the round's by a
-//!   hand-in with no write, as any step. Since the reviews of step D3,
-//!   each step that starts with a call running also sends one ask behind
-//!   that call, in its stream and to its partition, which must be refused
-//!   `retry`: so the steady state walks the running calls, compares a name
-//!   and makes the refusal (`stream-numbers.16`). Since the reviews of
-//!   step D4, two tests more, of the running calls' names alone: calls
-//!   overlap round after round, and the older run leaves while the newer
-//!   stays, by an end answered at once in one test and by a drop in the
-//!   other. A name left behind changes no answer and shows only as room.
-//!   The steady state above cannot see either: its drops are none, and a
-//!   commit that answers a call closes every hole an end at once left.
-//!   `tests/run_stream.rs` holds the same two ways and the commit's, but
-//!   reads the room only where the tally is built, which a run of the
-//!   kernel's tests alone does not do; this file's gate names the feature
-//!   itself (DESIGN 5.4, gate 12).
+//!   that name a handed-in write's answer and an end. One round in four is
+//!   followed by a step of deriver's bare marks among removes of keys never
+//!   made, so the warming's map of keyed places is filled with 3 to 7
+//!   places and its room is held too; such a step takes its call and ends
+//!   the round's by a hand-in with no write. Each step that starts with a
+//!   call running also sends one ask behind that call, in its stream and
+//!   to its partition, which must be refused `retry`: so the steady state
+//!   walks the running calls, compares a name and makes the refusal
+//!   (`stream-numbers.16`). Two tests more hold the running calls' names
+//!   alone: calls overlap round after round, and the older run leaves
+//!   while the newer stays, by an end answered at once in one test and by
+//!   a drop in the other; a name left behind shows only as room, which the
+//!   steady state cannot see (its drops are none, and a commit that
+//!   answers a call closes every hole an end at once left).
+//!   `tests/run_stream.rs` holds the same, but reads the room only with the
+//!   tally, which this file's gate builds (DESIGN 5.4, gate 12).
 
 extern crate alloc;
 
@@ -722,22 +718,14 @@ mod room {
     /// room go round the long rows' free list, so their growth falls off
     /// slowly (DESIGN 6, B6's row), and a key index table may double once
     /// for a step whose keys all fall in it (CP3's room, 5.6). On this seed
-    /// the last room grew in round 1,766 of 60,000 *(measured after a
-    /// review of step D2, with a call taken and a call ended each step and
-    /// the handlers' writes whole sets of the three kinds on the known
-    /// keys; it was round 1,908 before the calls' writes were drawn so,
-    /// measured while writing the test and again at step B8)*; the test
-    /// checks the 6,000 rounds after a warm-up of 2,000. Without the
-    /// windows of the longest rows first, the window's buffers last grew
-    /// in round 2,225 of 8,000 *(measured at B8)*: a window of steady
-    /// records reaches its most bytes only when the draw puts enough long
-    /// rows in one step. A handler's writes are the same: when those
-    /// windows' runs hand in short rows, the buffers a sealed batch goes
-    /// round in still grow in rounds 3,173, 4,004 and 4,478 *(measured
-    /// after that review)*. So each of those windows also ends a call
-    /// whose handler hands in two sets of the longest row. At step D2 the
-    /// draw was narrowed instead, to short rows on keys of the handlers'
-    /// own, after such a red run; it is put back (DESIGN 5.5).
+    /// the last room grew in round 1,766 of 60,000 *(measured, with a call
+    /// taken and ended each step)*; the test checks the 6,000 rounds after
+    /// a warm-up of 2,000. A window of steady records reaches its most bytes
+    /// only when the draw puts enough long rows in one step, so the windows
+    /// of the longest rows come first; and the buffers a sealed batch goes
+    /// round in reach their most only when a handler hands in long rows, so
+    /// each of those windows also ends a call whose handler hands in two
+    /// sets of the longest row (DESIGN 5.5).
     const ROUNDS: u64 = 8_000;
     const WARM: u64 = 2_000;
 
@@ -1345,31 +1333,19 @@ fn consensus_s_heap_calls_are_each_listed_with_a_reason() {
     assert!(CONSENSUS.iter().any(|c| c.3), "the steady calls are named");
 }
 
-/// With the `tally` feature, since the merges' and rooms' review: merges
-/// and room writes in steady state make no heap call, and put back each of
-/// the four buffers they take out of the judge's warm room (DESIGN 5.5,
-/// CP1; spec/SURFACE.md 5.9). After a warm-up at the largest sizes, rounds
-/// of a `room.set` that gives some rows and removes the others, a merge of
-/// a drawn count of keys and a `room.remove()`, each judged, sealed,
-/// appended, committed and applied, hold the warm room after each ask as
-/// the warm-up left it, and each of the four buffers with room. The heap scan passes over
-/// their takes by text; a buffer not put back is seen here, as a buffer
-/// with no room, even when no round grows one. Since the speed items'
-/// review, each merge of two keys or more is followed, in its batch, by a
-/// field write on the merged row, whose read folds the merge's sets as one
-/// run (`wire::edit::set_each`, spec/SURFACE.md 5.12); the walk's room,
-/// the run's among it, is held as the warm-up left it too, and every such
-/// round is seen to fold a run. Since the apply's step (spec/SURFACE.md
-/// 5.14) the apply folds each merge's run in one pass too, nothing
-/// listening, so the apply's room, which holds that run's room, is held as
-/// the warm-up left it as well; its warm-up takes a round for each merge
-/// size, since the run reads its row once (5.14, "Found at its first
-/// run"). Since one notice a row (spec/SURFACE.md 5.15), each round takes
-/// twice, the first take's window holding rows made and rows made and
-/// removed, let go at the take, and the second's rows removed; and the test
-/// runs once with nothing listening and once with a listener, so the
-/// listened take writes each row's bytes: the window's room and the
-/// effects' it swaps with are held as the warm-up left them too.
+/// With the `tally` feature: merges and room writes in steady state make
+/// no heap call, and put back each of the four buffers they take out of the
+/// judge's warm room (DESIGN 5.5, CP1; spec/SURFACE.md 5.9). After a
+/// warm-up at the largest sizes, rounds of a `room.set` that gives some rows
+/// and removes the others, a take, a merge of a drawn count of keys, a
+/// `room.remove()` and a take, each ask judged, sealed, appended, committed
+/// and applied, hold the warm room, the walk's room (a merge's run read as
+/// one by the field write after it, 5.12), the apply's room (the run folded
+/// in one pass, 5.14) and the window's with the effects' a take swaps with
+/// (rows made, made and removed, and removed, 5.15) as the warm-up left
+/// them, each of the four buffers with room, and every round folds a run.
+/// It runs with nothing listening and with a listener. The heap scan passes
+/// over the buffers' takes by text; a buffer not put back is seen here.
 #[cfg(feature = "tally")]
 mod expand {
     use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
@@ -1557,9 +1533,8 @@ mod expand {
         g.round(1, KEYS, 0);
         g.round(ROWS - 1, KEYS, 1);
         g.round(ROWS - 1, KEYS, 99);
-        // Since the apply's step (spec/SURFACE.md 5.14), a round for each
-        // merge size, at the smallest values and the largest: the apply
-        // folds a merge's run in one pass, reading its row once, so the
+        // A round for each merge size, at the smallest values and the
+        // largest: the apply folds a merge's run reading its row once, so the
         // largest row short enough to sit in a place, which the field write
         // after the run reads, comes from a merge of a few keys, not of the
         // most.
