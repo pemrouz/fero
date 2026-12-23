@@ -107,8 +107,8 @@ use kernel::{
 };
 use wire::answer::Member;
 use wire::ask::{
-    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_op_write, put_ask_write, put_call, AskHead, AskKind, Check,
-    Guard, NO_PATH,
+    begin_ask, put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_op_write, put_ask_write, put_call,
+    AskHead, AskKind, Check, Guard, NO_PATH,
 };
 use wire::change::{Step, Type};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
@@ -783,6 +783,8 @@ struct W {
     row: &'static str,
     /// A remove of the row, with no value.
     remove: bool,
+    /// A whole-row set's ttl in milliseconds, field 20; 0 for none.
+    ttl: u64,
 }
 
 /// A write to `["<a partition of group g>", "r"]`, ask `ask` on its link,
@@ -811,6 +813,7 @@ fn w(ask: u64, g: u16, number: u64) -> W {
         value: 1,
         row: "r",
         remove: false,
+        ttl: 0,
     }
 }
 
@@ -868,6 +871,19 @@ impl W {
                     put_ask_op_write(&mut out, self.marked, &rows, &path, &t, Guard::None, Op::Add);
                 } else if self.marked {
                     put_ask_marked_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
+                } else if self.ttl != 0 {
+                    put_ask_more_write(
+                        &mut out,
+                        false,
+                        Type::Update,
+                        &rows,
+                        &path,
+                        None,
+                        Some(&v),
+                        guard,
+                        self.ttl,
+                        None,
+                    );
                 } else {
                     put_ask_write(&mut out, Type::Update, &rows, &path, None, Some(&v), guard);
                 }
@@ -1217,6 +1233,159 @@ fn n_route_each_write_goes_to_the_group_its_slot_names() {
         assert_eq!(&batch[4..20], &id(), "group {g}'s batch names the resource");
     }
     assert_eq!(t.commits(1), [a(1, 0, DONE).version(1).hints([2, 2]).sent()]);
+    t.done();
+}
+
+/// The expiry records a batch holds, each its reason (`wire`'s record
+/// read in place).
+fn expiries(batch: &[u8]) -> Vec<Option<wire::record::Reason>> {
+    let mut keys = Keys::new();
+    let b = wire::batch::read(batch, &mut keys).expect("a proposed batch reads strictly");
+    b.records().map(|r| r.reason()).collect()
+}
+
+/// A row with a ttl in a group that takes no other write goes once its
+/// end passes, at a tick and nothing else (spec/SURFACE.md 5.13, "Found on
+/// v5"; 7.2 item 31). An expiry record is made at a seal, and a step's
+/// end seals only the groups the step touched (spec/SHARED.md 4), so
+/// before the fix a tick made no batch, and the row stayed for ever.
+#[test]
+fn n_route_a_quiet_group_s_row_goes_at_a_tick_past_its_end() {
+    let mut t = T::cluster();
+    t.tick(10);
+    t.gain(0, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]), []);
+    assert_eq!(t.proposed().len(), 1, "the write's batch");
+    assert_eq!(t.commits(0), [a(1, 0, DONE).version(1).hints(ME_0).sent()]);
+    // Ticks alone: none before the end makes a batch.
+    for ms in [20, 500, 1_000] {
+        t.tick(ms);
+        assert_eq!(t.proposed(), [], "no batch at {ms} ms, before the row's end");
+    }
+    // The first tick past the end seals the group: one expiry, reason ttl.
+    t.tick(1_100);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [0], "the quiet group's batch at the tick past its end");
+    assert_eq!(expiries(&p[0].1), [Some(wire::record::Reason::Ttl)]);
+    // Committed, the row is gone, and no tick after makes another batch.
+    assert_eq!(t.commits(0), []);
+    for ms in [1_200, 5_000] {
+        t.tick(ms);
+        assert_eq!(t.proposed(), [], "no batch at {ms} ms: nothing is left to go");
+    }
+    t.done();
+}
+
+/// A follower that gains builds its heap of ends from the rows it applied,
+/// and so owes Node its earliest end as a wake (spec/SURFACE.md 5.13,
+/// "Found on v5"): a row with a ttl it applied from its leader goes at the
+/// first tick past its end once it leads, with no write.
+#[test]
+fn n_route_a_follower_s_row_goes_once_it_leads() {
+    let mut first = T::cluster();
+    first.tick(10);
+    first.gain(0, 1);
+    first.client(1);
+    assert_eq!(first.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]), []);
+    let batch = first.proposed().remove(0).1;
+    let mut t = T::cluster();
+    t.tick(10);
+    t.peer_leads(0);
+    t.feed(T::key(0), 1, &[&[], &batch], true);
+    t.tick(20);
+    t.gain(0, 2);
+    for ms in [30, 1_000] {
+        t.tick(ms);
+        assert_eq!(t.proposed(), [], "no batch at {ms} ms, before the row's end");
+    }
+    t.tick(1_100);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [0], "the batch at the tick past its end");
+    assert_eq!(expiries(&p[0].1), [Some(wire::record::Reason::Ttl)]);
+    t.done();
+}
+
+/// A copy that leads again builds its heap of ends from the rows it holds,
+/// and so owes Node its earliest end as a wake (spec/SURFACE.md 5.13,
+/// "Found on v5"): a row with a ttl set in its first term goes at the
+/// first tick past its end once it leads again, with no write.
+#[test]
+fn n_route_a_row_s_end_wakes_a_copy_that_leads_again() {
+    let mut t = T::cluster();
+    t.tick(10);
+    t.gain(0, 1);
+    t.client(1);
+    assert_eq!(t.send(1, &[W { ttl: 1_000, ..w(0, 0, 1) }]), []);
+    assert_eq!(t.commits(0).len(), 1, "the write's answer");
+    t.lose(0);
+    t.tick(20);
+    t.gain(0, 3);
+    for ms in [30, 1_000] {
+        t.tick(ms);
+        assert_eq!(t.proposed(), [], "no batch at {ms} ms, before the row's end");
+    }
+    t.tick(1_100);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [0], "the batch at the tick past its end");
+    assert_eq!(expiries(&p[0].1), [Some(wire::record::Reason::Ttl)]);
+    t.done();
+}
+
+/// The wakes over two groups, a row written again with no ttl, and the
+/// heap made again (spec/SURFACE.md 5.13, "Found on v5"): each group's
+/// rows go at the first tick past their end, a wake whose end went makes
+/// no batch, and 65 wakes each below the last, one past the heap's first
+/// room of 64, so the last seal makes it again, all still go, each at the
+/// first tick past its end.
+#[test]
+fn n_route_a_quiet_group_s_wakes_keep_each_end() {
+    let mut t = T::cluster();
+    t.tick(10);
+    t.gain(0, 1);
+    t.gain(1, 1);
+    t.client(1);
+    let set = |t: &mut T, ask: u64, g: u16, number: u64, row: &'static str, ttl: u64| {
+        assert_eq!(t.send(1, &[W { ttl, row, ..w(ask, g, number) }]), []);
+        assert_eq!(t.commits(g).len(), 1, "the write's answer");
+    };
+    // Group 0 ends at 1,010 and group 1 at 2,010; group 0's other row is
+    // written again with no ttl, so its wake at 510 finds no end.
+    set(&mut t, 0, 0, 1, "a", 1_000);
+    set(&mut t, 1, 1, 1, "b", 2_000);
+    set(&mut t, 2, 0, 2, "c", 500);
+    set(&mut t, 3, 0, 3, "c", 0);
+    t.tick(600);
+    assert_eq!(t.proposed(), [], "the wake at 510 finds its end gone: no batch");
+    t.tick(1_100);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [0], "group 0's row goes, group 1's waits");
+    assert_eq!(expiries(&p[0].1), [Some(wire::record::Reason::Ttl)]);
+    t.commits(0);
+    t.tick(2_100);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [1], "group 1's row goes at its end");
+    t.commits(1);
+    // 65 rows, each set at the same writer time, 2,100, with a ttl below
+    // the one before: every seal pushes a wake.
+    let rows: Vec<&'static str> = (0..65).map(|k| &*Box::leak(format!("w{k}").into_boxed_str())).collect();
+    for (k, row) in (0u64..).zip(&rows) {
+        set(&mut t, 10 + k, 0, 4 + k, row, 10_000 - 100 * k);
+    }
+    // Row k ends at 12,100 - 100 k, from 5,700 to 12,100; at each tick,
+    // the rows whose end is below it have gone, and no other.
+    let mut gone = 0;
+    for ms in (5_000..12_400).step_by(50) {
+        t.tick(ms);
+        for (g, batch) in t.proposed() {
+            assert_eq!(g, 0);
+            gone += expiries(&batch).len();
+        }
+        let due = (0..65u64).filter(|k| 12_100 - 100 * k < ms).count();
+        assert_eq!(gone, due, "the rows gone at {ms}");
+        t.commits(0);
+    }
+    assert_eq!(gone, 65, "every row went");
     t.done();
 }
 

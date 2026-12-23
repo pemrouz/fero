@@ -13,13 +13,13 @@
 //! built yet panics after its record, naming the step that builds it, as
 //! the door does.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use rule::rule;
 use wire::answer::Member;
-use wire::num::ix;
+use wire::num::{ix, len64};
 use wire::slot::fnv1a64;
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
@@ -555,6 +555,17 @@ pub struct Node {
     /// take cost nothing for a resource left alone ([`Node::touch`]).
     pub(crate) touched: Vec<u64>,
     pub(crate) owing: Vec<u64>,
+    /// The wakes: each an end and the resource whose group holds it, the
+    /// least first. A seal of a group this copy leads that owes one (an end
+    /// went below its others, its heap was built, or its wake passed)
+    /// pushes its earliest end, and each step's end, before its seals,
+    /// notes touched each resource whose wake is below its writer time, so
+    /// a group that takes no write still seals, and its rows expire, once
+    /// an end passes (spec/SURFACE.md 5.13, "Found on v5"). A wake whose
+    /// end moved costs one empty seal. Past `wakes_room` pairs, the heap
+    /// keeps each resource's least alone.
+    pub(crate) wakes: BinaryHeap<core::cmp::Reverse<(u64, u64)>>,
+    pub(crate) wakes_room: u64,
     /// Whether the main thread has taken since the last wake.
     pub(crate) taken: bool,
     /// Room for one message, and for a check's answer.
@@ -694,6 +705,8 @@ impl Node {
             list: crate::hub::List::default(),
             touched: Vec::new(),
             owing: Vec::new(),
+            wakes: BinaryHeap::new(),
+            wakes_room: WAKES_ROOM,
             taken: true,
             msg: Vec::new(),
             check: Vec::new(),
@@ -833,7 +846,7 @@ impl Node {
             // thread's group's rows in its range of chain numbers (spec/
             // SHELL.md 2.15, as built at HT2, pick 5): rising, inside it.
             let whole = if self.thread.is_none() {
-                wire::num::len64(rows) == last - first + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
+                len64(rows) == last - first + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
             } else {
                 rows.windows(2).all(|w| w[0].chain < w[1].chain)
                     && rows.iter().all(|r| (*first..=*last).contains(&r.chain))
@@ -961,6 +974,7 @@ impl Node {
             self.leader_gone(out);
         }
         let clock = self.writer_clock();
+        self.woken(clock);
         self.seal(clock, out);
         self.settle(clock, out);
         self.lost_lead(out);
@@ -978,8 +992,49 @@ impl Node {
         self.handed_off(out);
         self.wake(take, out);
         #[cfg(feature = "tally")]
-        self.none_missed();
+        self.none_missed(clock);
         self.touched.clear();
+    }
+
+    /// Notes touched each resource whose wake is below `clock`, the step's
+    /// writer time, so the step's end seals its groups and makes their
+    /// expiry records (spec/SURFACE.md 5.13, "Found on v5"). The wake goes,
+    /// and each group's seal owes the earliest end it leaves as its next
+    /// one. A resource closed since is passed over.
+    #[inline]
+    fn woken(&mut self, clock: u64) {
+        while let Some(&core::cmp::Reverse((end, number))) = self.wakes.peek() {
+            if end >= clock {
+                return;
+            }
+            self.wakes.pop();
+            let Some(r) = self.resources.get_mut(&number) else { continue };
+            for h in r.groups.iter_mut().flatten() {
+                h.g.owe_wake();
+            }
+            self.touch(number);
+        }
+    }
+
+    /// Group `h` of resource `number` just sealed, and owes Node its
+    /// earliest end: that end is a wake now. Out of the seal's loop, since
+    /// only a group whose rows have an end reaches it, so a plain write's
+    /// seal keeps its code as it was. Past `room` pairs (a wake whose end
+    /// moved stays until it is popped), the heap keeps each resource's
+    /// least wake alone, which is enough: a wake that passes makes every
+    /// group of its resource owe its own again ([`Node::woken`]).
+    #[cold]
+    #[inline(never)]
+    fn wake_push(wakes: &mut BinaryHeap<core::cmp::Reverse<(u64, u64)>>, room: &mut u64, h: &mut Held, number: u64) {
+        let Some(end) = h.g.take_wake() else { return };
+        wakes.push(core::cmp::Reverse((end, number)));
+        if len64(wakes.as_slice()) > *room {
+            let mut pairs = core::mem::take(wakes).into_vec();
+            pairs.sort_unstable_by_key(|&core::cmp::Reverse((end, number))| (number, end));
+            pairs.dedup_by_key(|&mut core::cmp::Reverse((_, number))| number);
+            *room = 2 * len64(&pairs) + WAKES_ROOM;
+            *wakes = BinaryHeap::from(pairs);
+        }
     }
 
     /// Notes that something of resource `number` may have moved: every way
@@ -993,10 +1048,11 @@ impl Node {
     }
 
     /// With the tally: a resource the step did not touch owes nothing at
-    /// its end, and one not touched since the last gather owes the main
-    /// thread nothing. The world and the tests run it at every step.
+    /// its end, a row past its end below `clock` among it, and one not
+    /// touched since the last gather owes the main thread nothing. The
+    /// world and the tests run it at every step.
     #[cfg(feature = "tally")]
-    fn none_missed(&self) {
+    fn none_missed(&self, clock: u64) {
         for (n, r) in &self.resources {
             for h in r.groups.iter().flatten() {
                 if self.touched.binary_search(n).is_err() {
@@ -1006,6 +1062,10 @@ impl Node {
                     assert!(
                         h.term.is_none() || h.waits || h.g.unsealed() == 0,
                         "kernel: resource {n} has records to seal, and the step did not note it"
+                    );
+                    assert!(
+                        h.term.is_none() || h.waits || h.g.next_end().is_none_or(|e| e >= clock),
+                        "kernel: resource {n} holds a row past its end, and the step did not note it"
                     );
                     assert!(
                         self.thread.is_none() || (h.told == Some(now) && !half),
@@ -1164,6 +1224,9 @@ impl Node {
                     continue;
                 }
                 h.g.step(&mut r.chunks, Input::Seal { clock }, &mut self.fx);
+                if h.g.owes_wake() {
+                    Node::wake_push(&mut self.wakes, &mut self.wakes_room, h, *number);
+                }
                 if !self.fx.batch.is_empty() {
                     let o = h.g.opts();
                     // The sealed buffer goes to Raft, which keeps it; the
@@ -1633,6 +1696,10 @@ pub(crate) fn note(list: &mut Vec<u64>, number: u64) {
     }
 }
 
+/// The pairs Node's heap of wakes holds past twice its resources' least
+/// wakes before it keeps those alone ([`Node::wake_push`]).
+const WAKES_ROOM: u64 = 64;
+
 /// A resource's group `group`, made: 4,096 slots, its half of them held,
 /// its key index keyed by the life's key `key` ([`Key::group`]).
 pub(crate) fn made(id: [u8; 16], group: u16, key: &Key) -> Held {
@@ -1666,7 +1733,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
         NodeIn::Back { group, first, entries, chains } => {
             let mut rows = Vec::new();
             wire::tape::put_chains(&mut rows, chains);
-            tape.put(&Event::Back { group: *group, first: *first, count: wire::num::len64(entries), rows: &rows });
+            tape.put(&Event::Back { group: *group, first: *first, count: len64(entries), rows: &rows });
         }
         // `input-recorder.6`: a call over the line is recorded like a
         // frame. Off, it is not recorded.
@@ -1689,8 +1756,7 @@ fn record(input: &NodeIn<'_>, tape: &mut Tape) {
 fn one_message(message: &[u8]) -> bool {
     match message {
         &[verb, _, a, b, c, d, ..] if verb == wire::frame::SUB || verb == wire::frame::END => {
-            u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::MESSAGE_HEAD)
-                == wire::num::len64(message)
+            u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::MESSAGE_HEAD) == len64(message)
         }
         _ => false,
     }
@@ -1701,7 +1767,7 @@ fn one_message(message: &[u8]) -> bool {
 fn one_frame(bytes: &[u8]) -> bool {
     match bytes.get(4..8) {
         Some(&[a, b, c, d]) => {
-            u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::HEAD) == wire::num::len64(bytes)
+            u64::from(u32::from_le_bytes([a, b, c, d])) + u64::from(wire::frame::HEAD) == len64(bytes)
         }
         _ => false,
     }

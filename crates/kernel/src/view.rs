@@ -135,6 +135,35 @@ impl Group {
         self.calls.fresh()
     }
 
+    /// The earliest end of a row this copy leads, or one a moved end left
+    /// in its heap (`expiry.rs`), for Node's own check that a step's end
+    /// missed no group past its end.
+    #[cfg(feature = "tally")]
+    #[must_use]
+    pub(crate) fn next_end(&self) -> Option<u64> {
+        self.expiry.next()
+    }
+
+    /// Whether Node is owed this group's earliest end as its wake, so a
+    /// group that takes no write still seals once a row's end passes
+    /// (spec/SURFACE.md 5.13, "Found on v5"; `expiry.rs`). A group whose
+    /// rows have no end never owes one.
+    #[inline]
+    #[must_use]
+    pub(crate) fn owes_wake(&self) -> bool {
+        self.expiry.owes()
+    }
+
+    /// Node takes the wake it is owed: the group's earliest end, if any.
+    pub(crate) fn take_wake(&mut self) -> Option<u64> {
+        self.expiry.take_wake()
+    }
+
+    /// The group's wake passed: its next seal owes Node its earliest end.
+    pub(crate) fn owe_wake(&mut self) {
+        self.expiry.owe_wake();
+    }
+
     /// How many records the open batch holds, for Node's own check that a
     /// step's end missed no group.
     #[cfg(feature = "tally")]
