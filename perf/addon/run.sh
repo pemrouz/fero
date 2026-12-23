@@ -61,6 +61,15 @@
 # what the files name. ADDON_BUILD names a folder `perf/pins/keep.sh` made:
 # its addon runs in place of the tree's, with the tree's TypeScript and
 # `load`.
+#
+# For the laptop's next sitting (spec/SHELL.md 5.5): ADDON_RUNS=<n> runs
+# each case n times (3; 1 when short), each run also printing its windows'
+# buckets with the wake counted, so a reader may pool runs made apart;
+# ADDON_CASES picks p4-real's cases (plain calls sum); ADDON_DIALS goes to
+# each server as FERO_PINS_DIALS (io::dials), and each run says each
+# server's dials; ADDON_OWN=1 gives server 1 the first half of the
+# processors alone and every other process the rest (`taskset`); and the
+# line row times each take in server 1's main thread (`--takes`).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
@@ -97,13 +106,17 @@ if [ -n "$abuild" ]; then
   fi
   abuild=$(cd "$abuild" && pwd)
   addon=$abuild/libfero_node.so
-  echo "build: kept, $(head -1 "$abuild/build.txt"); load and the TypeScript the tree's"
+  echo "build: kept, $(head -1 "$abuild/build.txt"), profile $(sed -n 's/^profile //p' "$abuild/build.txt" | grep . || echo release); load and the TypeScript the tree's"
+  # A kept build may be older than the step-time switch's name, FERO_PINS_STEPS; it reads FERO_PINS_SPLIT.
+  export FERO_PINS_SPLIT=1
 else
   # The test build, in a target of its own: the plain addon is never built over.
   CARGO_TARGET_DIR="$root/target/pins" cargo build -q --release -p node --features pins
   addon=$root/target/pins/release/libfero_node.so
-  echo "build: the tree's"
+  echo "build: the tree's, profile release"
 fi
+dials=${ADDON_DIALS:-}
+if [ -n "$dials" ]; then export FERO_PINS_DIALS="$dials" && echo "dials: $dials"; else unset FERO_PINS_DIALS; fi
 kthreads=${ADDON_THREADS:-}
 case $kthreads in
 '') unset FERO_PINS_THREADS ;;
@@ -129,6 +142,17 @@ hosts="$h0,$h1,$h2"
 to1="$h1,$h0,$h2"
 echo "started $(date -u +%Y-%m-%dT%H:%M:%SZ), $(nproc) processors, load $(cut -d' ' -f1-3 /proc/loadavg)"
 echo "servers: three on the addon's test build on $hosts, dirs under $base, leaders on server 1"
+# Server 1 alone on the first half of the processors, all else on the
+# rest: this shell first, so whatever it starts takes the rest.
+alone=
+if [ -n "${ADDON_OWN:-}" ]; then
+  n=$(nproc)
+  half=$((n / 2))
+  [ "$half" -ge 1 ] || { echo "FAIL addon: ADDON_OWN needs two processors" && exit 2; }
+  alone=0-$((half - 1))
+  taskset -pc "$half-$((n - 1))" $$ >/dev/null
+  echo "processors: server 1 alone on $alone, every other process on $half-$((n - 1))"
+fi
 
 rows=1000000
 secs=60
@@ -141,6 +165,16 @@ if [ -n "$short" ]; then
   each=625
   runs=1
 fi
+case ${ADDON_RUNS:-$runs} in
+[1-9]) runs=${ADDON_RUNS:-$runs} ;;
+*) echo "FAIL addon: ADDON_RUNS is 1 to 9" && exit 2 ;;
+esac
+cases=${ADDON_CASES:-plain calls sum}
+for c in $cases; do
+  case $c in plain | calls | sum) ;; *) echo "FAIL addon: ADDON_CASES names plain, calls or sum, not $c" && exit 2 ;; esac
+done
+[ "$runs" = 3 ] || echo "runs: $runs a case"
+[ "$cases" = "plain calls sum" ] || echo "cases: $cases"
 want=$((sessions * each))
 # The sum of the fill's values: write n's is n mod 1,000,000.
 fillsum=$(awk -v r=$rows 'BEGIN { s = r * (r + 1) / 2; if (r >= 1000000) s -= 1000000 * int(r / 1000000); printf "%.0f\n", s }')
@@ -171,15 +205,18 @@ wait_for() {
 start() {
   have=$1
   shift
+  given="$*"
   for i in 0 1 2; do
     rm -f "$work/in$i" "$work/out$i" "$work/err$i"
     mkdir -p "$work/s$i"
     mkfifo "$work/in$i"
     sf=""
-    [ $i = 1 ] && sf="$*"
+    [ $i = 1 ] && sf="$given"
+    set -- node
+    if [ -n "$alone" ] && [ $i = 1 ]; then set -- taskset -c "$alone" node; fi
     # shellcheck disable=SC2086
     FERO_ADDON=$addon FERO_PINS_LEAD=1 FERO_PINS_STEPS=1 FERO_PINS_REPORT=1 \
-      node --experimental-strip-types --no-warnings perf/addon/server.ts $i "$work/s$i" "$hosts" $sf \
+      "$@" --experimental-strip-types --no-warnings perf/addon/server.ts $i "$work/s$i" "$hosts" $sf \
       <"$work/in$i" >"$work/out$i" 2>"$work/err$i" &
     eval "srv$i=\$!"
     pids="$pids $!"
@@ -190,6 +227,7 @@ start() {
   wait_for "$work/out1" "leads orders/0" 60 "server 1" "$srv1"
   wait_for "$work/out1" "leads orders/1" 60 "server 1" "$srv1"
   wait_for "$work/out1" "rows $have\$" 600 "server 1" "$srv1"
+  if [ -n "$alone" ]; then sed -n 's/^Cpus_allowed_list:[[:space:]]*//p' "/proc/$srv1/status" >"$work/cpus1"; fi
 }
 
 # Stops the three by closing their inputs; reads each `stopped` line and
@@ -316,6 +354,7 @@ run() {
   pass) flags="--pass" ;;
   pictures) side=pictures ;;
   esac
+  [ "$row" = line ] && flags="$flags --takes"
   fill
   start $rows $flags
   if [ "$case_" = sum ]; then wait_for "$work/out1" "sum $fillsum\$" 120 "server 1" "$srv1"; fi
@@ -336,6 +375,17 @@ run() {
   say "$row $case_ run $k: answered $answered in $secs s, $rate a second; held its rate: $held"
   say "$row $case_ run $k: $ln"
   say "$row $case_ run $k: $wa (kernel); $(grep '^flow ' "$work/err1" || echo 'flow none')"
+  for i in 0 1 2; do say "server $i: $(grep '^dials ' "$work/err$i" || echo 'dials ?')"; done
+  if [ -n "$alone" ]; then say "$row $case_ run $k: server 1's processors $(cat "$work/cpus1" 2>/dev/null || echo '?')"; fi
+  say "$row $case_ run $k: $(grep '^wake-buckets' "$work/out1" || echo 'wake-buckets')"
+  if [ "$row" = line ]; then
+    tk=$(grep '^takes ' "$work/out1" || echo "takes - ns - p50 - p99 - bytes -")
+    # shellcheck disable=SC2086
+    set -- $tk $ln
+    say "$(awk -v n="$2" -v t="$4" -v p50="$6" -v p99="$8" -v b="${10}" -v w="${23}" -v r="$row" -v c="$case_" -v k="$k" 'BEGIN {
+      if (t !~ /^[0-9]+$/ || w !~ /^[0-9]+$/ || w == 0) { printf "%s %s run %d: takes not read", r, c, k; exit }
+      printf "%s %s run %d: takes %d, %.3f ms inside them, %.1f %% of the windows; a take p50 %.1f us p99 %.1f us; %d bytes taken", r, c, k, n, t / 1e6, 100 * t / w, p50 / 1000, p99 / 1000, b }')"
+  fi
   if [ "$case_" = pass ]; then say "$row $case_ run $k: $(grep '^pass ' "$work/out1" || echo 'pass none')"; fi
   if [ "$case_" = pictures ]; then say "$row $case_ run $k: pictures whole $(grep -c '^pictured' "$work/pics" 2>/dev/null || true), cut $(grep -c '^cut' "$work/pics" 2>/dev/null || true)"; fi
   if [ "$case_" = sum ] || [ "$case_" = plain ]; then
@@ -385,7 +435,7 @@ reading() {
 
 case $row in
 p4-real)
-  for c in plain calls sum; do
+  for c in $cases; do
     k=1
     while [ $k -le $runs ]; do
       run $c $k

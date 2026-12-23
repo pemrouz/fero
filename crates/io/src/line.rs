@@ -39,6 +39,7 @@ use wire::Reader;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::dials::Dials;
 use crate::disk::{Disk, RealDisk};
 use crate::hub::View;
 use crate::kthread::{Call, Loop, Stats, Wake};
@@ -133,25 +134,43 @@ pub struct Pins {
     /// `FERO_PINS_THREADS=one|group|shared`: where the groups run, the
     /// product's `shared` when unset (spec/SHELL.md 2.15).
     pub threads: Option<Threads>,
+    /// `FERO_PINS_DIALS=<name>=<value>,...`: the dials, as `bare`'s
+    /// `FERO_BARE_DIALS` sets them ([`Dials::read`]); the shell's when
+    /// unset.
+    pub dials: Option<Dials>,
 }
 
 impl Pins {
     /// The switches, from the environment.
     ///
     /// # Errors
-    /// `config` when `FERO_PINS_THREADS` names no setting.
+    /// `config` when `FERO_PINS_THREADS` names no setting, or when
+    /// `FERO_PINS_DIALS` is refused.
     #[cfg(feature = "pins")]
     pub fn read() -> Result<Pins, Refused> {
-        let on = |name: &str| std::env::var_os(name).is_some_and(|v| v == "1");
-        let threads = std::env::var("FERO_PINS_THREADS").ok().map(|v| {
+        Pins::read_from(&|name| std::env::var(name).ok())
+    }
+
+    /// [`Pins::read`] over a source of the switches' values: the
+    /// environment's, or a test's.
+    ///
+    /// # Errors
+    /// As [`Pins::read`].
+    #[cfg(feature = "pins")]
+    pub fn read_from(var: &dyn Fn(&str) -> Option<String>) -> Result<Pins, Refused> {
+        let on = |name: &str| var(name).is_some_and(|v| v == "1");
+        let threads = var("FERO_PINS_THREADS").map(|v| {
             let why = || Refused::config(format!("FERO_PINS_THREADS is `one`, `group` or `shared`, not `{v}`"));
             Threads::of(&v).ok_or_else(why)
         });
+        let dials = var("FERO_PINS_DIALS")
+            .map(|v| Dials::read(&v).map_err(|e| Refused::config(format!("FERO_PINS_DIALS: {e}"))));
         Ok(Pins {
-            lead: std::env::var("FERO_PINS_LEAD").ok().and_then(|v| v.parse().ok()),
+            lead: var("FERO_PINS_LEAD").and_then(|v| v.parse().ok()),
             time_steps: on("FERO_PINS_STEPS"),
             report: on("FERO_PINS_REPORT"),
             threads: threads.transpose()?,
+            dials: dials.transpose()?,
         })
     }
 
@@ -161,7 +180,7 @@ impl Pins {
     /// None.
     #[cfg(not(feature = "pins"))]
     pub const fn read() -> Result<Pins, Refused> {
-        Ok(Pins { lead: None, time_steps: false, report: false, threads: None })
+        Ok(Pins { lead: None, time_steps: false, report: false, threads: None, dials: None })
     }
 
     /// The report's lines, as `bare` says them, each count summed over the
@@ -276,6 +295,13 @@ impl Settings {
     /// the product's stops (pick 6), and a test build's switches.
     fn opts(self, wake: Wake, pins: Pins, threads: Threads) -> Opts {
         let disk: Arc<dyn Disk> = Arc::new(RealDisk);
+        let mut links = links::Dials::default();
+        let mut raft =
+            kernel::Dials { transfer: pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k)), ..kernel::Dials::default() };
+        let mut run = Loop::SHELL;
+        if let Some(d) = pins.dials {
+            d.set(&mut links, &mut raft, &mut run);
+        }
         Opts {
             project: self.project,
             hosts: self.hosts,
@@ -284,13 +310,10 @@ impl Settings {
             disk,
             lease: lease::Dials::SHELL,
             journal: journal::Dials::SHELL,
-            links: links::Dials::default(),
-            raft: kernel::Dials {
-                transfer: pins.lead.map(|k| (kernel::Dials::EVERY_GROUP, k)),
-                ..kernel::Dials::default()
-            },
+            links,
+            raft,
             flow: kernel::flow::Dials::default(),
-            run: Loop::SHELL,
+            run,
             tape: tape::Dials::SHELL,
             wake: Some(wake),
             on_lost: lease::stop_process(),
@@ -331,6 +354,8 @@ pub struct Shell {
     read: Room,
     /// A test build's switches, read at the start.
     pins: Pins,
+    /// The dials this server runs with, which the report says first.
+    dials: Dials,
 }
 
 impl Shell {
@@ -358,8 +383,10 @@ impl Shell {
         crate::start::check().map_err(Error::Refused)?;
         let take = Held::take()?;
         let pins = Pins::read().map_err(Error::Refused)?;
-        let server = Server::start(settings.opts(wake, pins, threads))?;
-        Ok(Shell { server, take, read: Room::new(0), pins })
+        let opts = settings.opts(wake, pins, threads);
+        let dials = Dials::of(&opts.links, &opts.raft, &opts.run);
+        let server = Server::start(opts)?;
+        Ok(Shell { server, take, read: Room::new(0), pins, dials })
     }
 
     /// The take room's first byte and its length, for the addon's one
@@ -479,7 +506,8 @@ impl Shell {
     /// dangles and the next start takes into it again.
     ///
     /// With a test build's `FERO_PINS_REPORT=1`, the report then goes on
-    /// the error stream ([`Pins::report`]).
+    /// the error stream: the dials it ran with ([`Dials::said`]), then
+    /// [`Pins::report`].
     pub fn stop(self) -> bool {
         if !self.pins.report {
             return self.server.stop();
@@ -489,6 +517,7 @@ impl Shell {
         let released = self.server.stop();
         let lines = Pins::report(&views, tape.lost.load(Ordering::Acquire), released);
         let mut err = std::io::stderr().lock();
+        let _ = writeln!(err, "{}", self.dials.said());
         for l in lines {
             let _ = writeln!(err, "{l}");
         }
