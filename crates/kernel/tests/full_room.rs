@@ -60,7 +60,7 @@ const HEAP: &[&str] = &[
 
 /// The one heap word `src/full.rs` may name: a refusal's answer pushed
 /// into the effects' answers, which keep their room.
-const ANSWER: &str = "fx.answers.push(Answer {";
+const ANSWER: &str = "fx.answers.push(answer(ask, DISK_FULL, None, None, false));";
 
 /// The heap words a text's code names, comments left out, but the
 /// refusal's one push.

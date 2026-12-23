@@ -119,7 +119,6 @@ fn a_step_names_no_heap_word() {
         "fn row<",
         "fn member(",
         "fn retiring(n",
-        "fn full(",
         "fn rank(",
         "pub fn asked(",
         "pub fn lead_hint(",
