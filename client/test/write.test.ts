@@ -16,32 +16,20 @@ import { NOT_NOW_MS } from '../src/route.ts'
 import { MARK_STREAM } from '../src/codec/record.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { readVersionText, versionText } from '../src/codec/version.ts'
-import { type AskItem, encodeAskItem } from '../src/codec/ask.ts'
+import { encodeAskItem } from '../src/codec/ask.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
 import { putValue } from '../src/codec/value.ts'
-import { fails, keyIn, opened, Script, settle, settled } from './script.ts'
+import { fails, keyIn, lastWrite, opened, Script, settle, settled, throwsCode } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** The write of the last ASK sent. */
-const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
-  const item = s.last().ask.item
-  assert.ok(item !== null && item.kind === 'write')
-  return item
-}
 
 /** A value nested `n` deep. */
 const deep = (n: number): unknown => {
   let v: unknown = 1
   for (let i = 0; i < n; i++) v = { v }
   return v
-}
-
-/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
-const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
-  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
 }
 
 test('a step keeps nothing and sends nothing, over a million steps (lens.1)', async () => {

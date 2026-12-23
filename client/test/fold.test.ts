@@ -11,18 +11,10 @@ import { Reader } from '../src/codec/num.ts'
 import { readCursor } from '../src/codec/cursor.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Change } from '../src/codec/change.ts'
-import { slotOfText } from '../src/codec/slot.ts'
 import { versionText } from '../src/codec/version.ts'
-import { type ServerSub, Script, EPOCH_MS, keyIn, opened, settle, settled } from './script.ts'
+import { type ServerSub, Script, EPOCH_MS, opened, settle, settled } from './script.ts'
+import { type Any, J, K, NONE, X, slot } from './reading.ts'
 
-/** The lens and handles as app code holds them, untyped. */
-type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-const K = keyIn(0)
-const J = keyIn(0, 1)
-const X = keyIn(1)
-const slot = slotOfText
-const NONE = new Uint8Array(0)
 const SRC = resolve(dirname(fileURLToPath(import.meta.url)), '../src')
 
 /** A script with `orders` open and its whole resource connected with `fn`, ready. */

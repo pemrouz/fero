@@ -1,0 +1,89 @@
+// What the tests of the reads share: the keys, a script with `orders` open, a server's records and
+// frames made by hand, and a callback that keeps what it is told.
+import assert from 'node:assert/strict'
+import { Reader, Writer } from '../src/codec/num.ts'
+import { type Cursor, readCursor } from '../src/codec/cursor.ts'
+import { WHOLE } from '../src/codec/flow.ts'
+import { type LogRecord } from '../src/codec/record.ts'
+import { slotOfText } from '../src/codec/slot.ts'
+import { putValue } from '../src/codec/value.ts'
+import { type ServerSub, Script, groupOfSlot, keyIn, opened, settle } from './script.ts'
+
+/** The lens and handles as app code holds them, untyped. */
+export type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
+
+/** Three keys of group 0. */
+export const K = keyIn(0)
+export const J = keyIn(0, 1)
+export const M = keyIn(0, 2)
+/** A key of group 1. */
+export const X = keyIn(1)
+export const slot = slotOfText
+export const NONE = new Uint8Array(0)
+
+/** A script with `orders` open. */
+export const start = async (): Promise<{ s: Script, f: Any }> => {
+  const s = new Script()
+  const f = await opened(s)
+  return { s, f }
+}
+
+/** The messages the script has put go to the client; its drains and callbacks run. */
+export const go = async (s: Script): Promise<void> => {
+  s.flush()
+  await settle()
+}
+
+/** The latest SUB of a whole resource's group `g`. */
+export const whole = (s: Script, g: number): ServerSub => {
+  const x = s.subs.filter((y) => y.sub.selector === WHOLE && y.sub.group === g).at(-1)
+  assert.ok(x !== undefined, `no SUB of group ${g}`)
+  return x
+}
+
+/** The latest SUB of selector `sel` for `key`. */
+export const subOf = (s: Script, sel: number, key: string): ServerSub => {
+  const x = s.subs.filter((y) => y.sub.selector === sel && y.sub.key?.[0] === key).at(-1)
+  assert.ok(x !== undefined, `no SUB of selector ${sel} for ${key}`)
+  return x
+}
+
+/** A cursor's text, read back. */
+export const cursorOf = (text: string): Cursor => readCursor(new Reader(new Uint8Array(Buffer.from(text, 'base64url'))))
+
+/** The sequence a cursor names for `s`, if any. */
+export const seqIn = (slots: Cursor['slots'], s: number): number | undefined => slots.find((x) => x.slot === s)?.at.seq
+
+/** A callback that keeps what it is handed. */
+export const keeper = (): { fn: (v: unknown, c: Any) => void, got: { v: unknown, c: Any }[] } => {
+  const got: { v: unknown, c: Any }[] = []
+  return { fn: (v, c) => { got.push({ v: JSON.parse(JSON.stringify(v ?? null)), c }) }, got }
+}
+
+/** A change record of `key` at `seq`. */
+export const change = (key: string, seq: number, value: unknown, path: string[] = []): LogRecord =>
+  ({ seq, more: NONE, body: { kind: 'change', numbers: { stream: 1n, number: seq, floor: 0 }, change: { type: 'update', rows: [key], path, at: null, value } }, tail: NONE })
+
+/** A DELTA of one run on `ss`'s link, its slots touched given. */
+export const deltaOn = (s: Script, ss: ServerSub, touched: [number, number][], records: LogRecord[], step = 1): void => {
+  s.delta(ss.link, { sub: ss.sub.sub, touched: touched.map(([sl, seq]) => ({ slot: sl, at: { epoch: 0, seq } })), runs: [{ timeStep: step, records }] })
+}
+
+/** A whole resource's place for group `g`, every slot at the book's sequence but those given. */
+export const placeOf = (s: Script, g: number, at: Record<number, number> = {}): { slot: number, at: { epoch: number, seq: number } }[] => {
+  const out = []
+  for (let sl = 0; sl < 4096; sl++) if (groupOfSlot(sl) === g) out.push({ slot: sl, at: { epoch: 0, seq: at[sl] ?? s.book().seq.get(sl) ?? 0 } })
+  return out
+}
+
+
+/** A value's bytes, as a row's bytes hold it (SHAPES 4). */
+export const valueBytes = (v: unknown): Uint8Array => {
+  const w = new Writer(64)
+  putValue(w, v)
+  return w.copy()
+}
+
+
+/** A view's rows as a plain object. */
+export const plain = (v: unknown): unknown => JSON.parse(JSON.stringify(v))

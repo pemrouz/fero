@@ -21,11 +21,12 @@ import { Client } from '../src/client.ts'
 import { type Drained } from '../src/link.ts'
 import { FeroError } from '../src/error.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
+import { type Resource } from '../src/opens.ts'
 import { Writer } from '../src/codec/num.ts'
 import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
-import { type Ask, readAsk } from '../src/codec/ask.ts'
+import { type Ask, type AskItem, readAsk } from '../src/codec/ask.ts'
 import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
@@ -660,4 +661,25 @@ export const answer = async (s: Script, g: Got, r: Reply = {}): Promise<void> =>
   s.reply(g, r)
   s.flush()
   await settle()
+}
+
+/** A script with an open resource, whose writes and calls it does not answer by itself. */
+export const manual = async (name = 'orders'): Promise<{ s: Script, f: Opened, res: Resource }> => {
+  const s = new Script()
+  const f = await opened(s, name)
+  s.auto.writes = false
+  s.auto.calls = false
+  return { s, f, res: s.client.resource(name, ['a']) }
+}
+
+/** The write of the last ASK sent. */
+export const lastWrite = (s: Script): AskItem & { kind: 'write' } => {
+  const item = s.last().ask.item
+  assert.ok(item !== null && item.kind === 'write')
+  return item
+}
+
+/** `fn` throws a FeroError of `code`, its hint matching `hint`. */
+export const throwsCode = (fn: () => unknown, code: string, hint?: RegExp): void => {
+  assert.throws(fn, (e: unknown) => e instanceof FeroError && e.code === code && (hint === undefined || hint.test(e.hint)))
 }

@@ -17,9 +17,7 @@
   ],
   "unread": ["models/**", "docs/DECISIONS.md", "spec/cards/*", "tools/tidy.mjs"],
   "over": {
-    "client/test/answer.test.ts": 1400,
-    "client/test/select.test.ts": 2250,
-    "client/test/write.test.ts": 1250,
+    "client/test/answer.test.ts": 1350,
     "crates/flow/tests/common/rows.rs": 2200,
     "crates/io/src/kthread.rs": 1750,
     "crates/io/src/links.rs": 1900,

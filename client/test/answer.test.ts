@@ -4,7 +4,7 @@
 // call.ts, route.ts and error.ts has a test here that goes red with it switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { SESSIONS, type Resource } from '../src/opens.ts'
+import { SESSIONS } from '../src/opens.ts'
 import { GAP_MS, WRITE_MS } from '../src/attempts.ts'
 import { NOT_NOW_MS } from '../src/route.ts'
 import { AGAIN_MS } from '../src/net.ts'
@@ -17,19 +17,10 @@ import { MARK_STREAM } from '../src/codec/record.ts'
 import { versionText } from '../src/codec/version.ts'
 import { slotOfText } from '../src/codec/slot.ts'
 import { op } from '../src/op.ts'
-import { answer, groupOfSlot, keyIn, layout, opened, rejection, Script, settle, settled, slotOfAsk, type Got, type Reply } from './script.ts'
+import { answer, groupOfSlot, keyIn, layout, manual, opened, rejection, Script, settle, settled, slotOfAsk, type Got, type Reply } from './script.ts'
 
 /** The lens as app code holds it, untyped. */
 type Any = any // eslint-disable-line @typescript-eslint/no-explicit-any
-
-/** A script with an open resource, whose writes and calls it does not answer by itself. */
-const manual = async (): Promise<{ s: Script, f: Awaited<ReturnType<typeof opened>>, res: Resource }> => {
-  const s = new Script()
-  const f = await opened(s)
-  s.auto.writes = false
-  s.auto.calls = false
-  return { s, f, res: s.client.resource('orders', ['a']) }
-}
 
 /**
  * Answers `g` `code`, `retry` or `no-leader`, with a retry after of 0, as the kernel does, and
