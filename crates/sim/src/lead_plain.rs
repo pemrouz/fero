@@ -647,9 +647,10 @@ fn item_from(r: Record) -> Item {
                 Outcome::Refusal(code) => (1, code),
                 Outcome::Nothing => (2, 0),
                 Outcome::CallTaken => (3, 0),
+                Outcome::RoomNothing => panic!("plain: a room write is not in the model"),
             };
         }
-        Body::Mark(_) | Body::Skipped(_) => panic!("plain: a record kind not in the model"),
+        Body::Mark(_) | Body::Expiry(..) | Body::Skipped(_) => panic!("plain: a record kind not in the model"),
     }
     it
 }

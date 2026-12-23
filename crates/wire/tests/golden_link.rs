@@ -19,7 +19,7 @@ mod link_common;
 
 use std::fs;
 
-use golden_common::json::{guard, hex, num, outcome, step, steps, text, value, version};
+use golden_common::json::{guard, hex, num, op, outcome, reason, step, steps, text, value, version};
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 use link_common::again;
 use wire::answer::{self, CheckAnswer};
@@ -29,9 +29,8 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
-use wire::op::Op;
 use wire::raft::{self, Kind, Raft};
-use wire::record::{Body, Reason, Record, HAS_MARK};
+use wire::record::{Body, Record, HAS_MARK};
 use wire::{Keys, Reader, Refused};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
@@ -378,22 +377,6 @@ fn change(c: &Change<'_>) -> String {
     )
 }
 
-/// An op (SHAPES 7.5 field 16, since slice 4's step A2): its kind, and for
-/// the bounded add its bounds. A write with no op prints no `op` key, so a
-/// file of before ops reads as it did.
-fn op(o: Op<'_>) -> String {
-    match o {
-        Op::Add => "[\"add\"]".into(),
-        Op::Max => "[\"max\"]".into(),
-        Op::Min => "[\"min\"]".into(),
-        Op::Merge => "[\"merge\"]".into(),
-        Op::Touch => "[\"touch\"]".into(),
-        Op::Bounded { min, max } => {
-            format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", opt(min, value_of), opt(max, value_of))
-        }
-    }
-}
-
 /// A record, as golden.rs prints one: bit 6 from its kind byte.
 fn record(rec: &Record<'_>) -> String {
     let mut r = Reader::new(rec.bytes);
@@ -417,17 +400,9 @@ fn record(rec: &Record<'_>) -> String {
     });
     // An expiry's reason prints only on an expiry (since slice 4's A3), so
     // a file of before reads as it did.
-    let reason = rec.reason().map_or_else(String::new, |r| {
-        let word = match r {
-            Reason::Ttl => "ttl",
-            Reason::Max => "max",
-            Reason::Where => "where",
-            Reason::Session => "session",
-        };
-        format!(",\"reason\":\"{word}\"")
-    });
+    let why = rec.reason().map_or_else(String::new, |r| format!(",\"reason\":{}", reason(r)));
     format!(
-        "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{mark},\"body\":{body},\"tail\":{}{reason}}}",
+        "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{mark},\"body\":{body},\"tail\":{}{why}}}",
         num(rec.seq),
         hex(rec.more),
         hex(rec.tail),

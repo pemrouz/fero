@@ -200,16 +200,19 @@ pub enum Refused {
     /// partition first (`record-key.1`).
     EmptyKey,
     /// A code a reader must understand and this one does not know yet:
-    /// change type 3, record kind 3 (an expiry, slice 4), 4 (a system
-    /// record, whose bodies are not drawn yet) or 7 (SHAPES 11.3, 11.11),
-    /// or a value tag past the base set, 11 and up, whose body's length fits
-    /// (11.2; tags 11 to 13 are kept by name with no layout yet).
+    /// change type 3, record kind 4 (a system record, which only its own
+    /// reader takes, [`crate::Reader::system_record`]) or 7 (SHAPES 11.3,
+    /// 11.11), or a value tag past the base set, 11 and up, whose body's
+    /// length fits (11.2; tags 11 to 13 are kept by name with no layout
+    /// yet).
     MustUnderstand,
     /// A kind byte whose bits do not fit together (SHAPES 5.2): an outcome
-    /// or a bare mark with a change type or `at`, or a bare mark with bit 6
-    /// clear. In an ask's item (SHAPES 7.5 field 14), a record kind other
-    /// than a data change or a bare mark, or more flags, which an ask has no
-    /// fields for yet; a bare mark's kind byte is `0x48` and nothing else.
+    /// or a bare mark with a change type or `at`, a bare mark with bit 6
+    /// clear, or an expiry whose kind byte is not a remove's alone. In an
+    /// ask's item (SHAPES 7.5 field 14), a record kind other than a data
+    /// change or a bare mark, or a more-flags byte other than a ttl's, an
+    /// op's, both, or a room write's alone; a bare mark's kind byte is
+    /// `0x48` and nothing else.
     /// An ask's write alone ([`crate::Reader::ask_write`]) also refuses a
     /// bare mark, and so does a hand-in's change, which is read as one
     /// (SHAPES 10.2). In a record and an ask alike, change type 3 is refused
@@ -314,13 +317,15 @@ pub enum Refused {
     /// refusal code of SHAPES 11.7.
     RaftTooBig,
     /// An op's bytes (SHAPES 7.5 field 16, since slice 4's step A2) not in
-    /// their one form: a kind other than 1 to 5, a bounds byte of 0 or
+    /// their one form: a kind other than 1 to 6, a bounds byte of 0 or
     /// with a bit other than 0 and 1, or an op on a change that is not an
-    /// update with no `at`.
+    /// update with no `at`; or a touch (kind 6) on a field path, with a
+    /// value other than `undefined`, or in a hand-in.
     BadOp,
     /// A room write (SHAPES 7.5 field 14 with more-flags bit 6, since
     /// slice 4's merges' and rooms' step; spec/SURFACE.md 5.9) not in its
-    /// one form: a row key of more or fewer steps than one, a field path,
+    /// one form: a row key of more steps than one (one of none is
+    /// [`Refused::EmptyKey`], as any write's is), a field path,
     /// `at` or an insert, an update whose value is not an object, a guard
     /// other than none, or a room write in a batch; or a hand-in's change
     /// that is a room write, since a handler's room write is an own ask.

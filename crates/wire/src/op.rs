@@ -102,7 +102,7 @@ impl<'a> Reader<'a> {
     /// keeps a wide object's keys in ([`Keys`]).
     ///
     /// # Errors
-    /// [`Refused::BadOp`] for a kind other than 1 to 5, and for a bounds
+    /// [`Refused::BadOp`] for a kind other than 1 to 6, and for a bounds
     /// byte of 0 or with a bit other than 0 and 1; and as
     /// [`Reader::value`] for a bound.
     pub fn op(&mut self, keys: &mut Keys) -> Result<Op<'a>, Refused> {

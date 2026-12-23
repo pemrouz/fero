@@ -1,0 +1,7 @@
+= {"form":"ask-write","refused":"BadKind"}
+80              # SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+00              # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: 0, though bit 7 of the kind byte says a flag is set; refused
+01 01 02 75 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00              # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+05 0e           # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 7
+00              # SHAPES 7.5 field 15 guard kind 0: none

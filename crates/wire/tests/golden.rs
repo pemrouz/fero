@@ -17,15 +17,19 @@ use std::fs;
 
 use golden_common::{bytes_of, golden_dir, is_link, meaning_of};
 
-use wire::ask::{put_ask_mark, put_ask_marked_write, put_ask_write, Guard, Item, Write};
+use wire::ask::{
+    put_ask_mark, put_ask_marked_write, put_ask_more_write, put_ask_room_write, put_ask_write, Guard, Item, Write,
+    TTL_MOST,
+};
 use wire::batch::{self, Head};
 use wire::change::{put_change, put_steps, Change, Step, Steps, Type};
 use wire::crc::crc32;
 use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandWrite};
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
+use wire::op::Op;
 use wire::record::{
-    put_change_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers, Outcome, Record,
-    HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, MARK_STREAM,
+    put_change_record, put_expiry_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers,
+    Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, MARK_STREAM,
 };
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
@@ -131,6 +135,8 @@ enum RB<'a> {
     Outcome(&'a [Step<'a>], Outcome),
     /// A bare mark's output slot.
     Mark(u16),
+    /// An expiry (kind 3): the row it removes, and its reason.
+    Expiry(&'a [Step<'a>], Reason),
     Skipped(u8),
 }
 
@@ -153,6 +159,8 @@ enum RBBack<'a> {
     Change(CBack<'a>),
     Outcome(Vec<Step<'a>>, Outcome),
     Mark(u16),
+    /// An expiry: the remove it reads as, and its reason.
+    Expiry(CBack<'a>, Reason),
     Skipped(u8),
 }
 
@@ -188,6 +196,11 @@ impl<'a> R<'a> {
                 put_outcome_record(out, self.seq, &n, &steps, *outcome);
             }
             (RB::Mark(slot), Some(n), true) => put_mark_record(out, self.seq, &n, *slot),
+            (RB::Expiry(rows, reason), Some(n), true) => {
+                let mut b = Vec::new();
+                put_steps(&mut b, rows);
+                put_expiry_record(out, self.seq, &n, &b, *reason);
+            }
             _ => self.lay_out(out),
         }
     }
@@ -198,6 +211,7 @@ impl<'a> R<'a> {
             RB::Change(c) => c.kind() | flags,
             RB::Outcome(..) => (1 << 2) | flags,
             RB::Mark(_) => (2 << 2) | flags,
+            RB::Expiry(..) => unreachable!("an expiry has no more flags and no tail here"),
             RB::Skipped(kind) => (kind << 2) | flags,
         }];
         inner.extend_from_slice(self.more);
@@ -215,7 +229,7 @@ impl<'a> R<'a> {
                 put_outcome(&mut inner, &Reader::new(&b).steps().unwrap(), *outcome);
             }
             RB::Mark(slot) => put_u16(&mut inner, *slot),
-            RB::Skipped(_) => {}
+            RB::Expiry(..) | RB::Skipped(_) => {}
         }
         inner.extend_from_slice(self.tail);
         put_varint(out, len64(&inner));
@@ -232,6 +246,10 @@ impl<'a> R<'a> {
                 RB::Change(c) => RBBack::Change(c.back()),
                 RB::Outcome(rows, outcome) => RBBack::Outcome(rows.to_vec(), *outcome),
                 RB::Mark(slot) => RBBack::Mark(*slot),
+                RB::Expiry(rows, reason) => {
+                    let gone = C { ty: Type::Remove, rows, path: &[], at: None, value: None };
+                    RBBack::Expiry(gone.back(), *reason)
+                }
                 RB::Skipped(kind) => RBBack::Skipped(*kind),
             },
             tail: self.tail,
@@ -242,7 +260,10 @@ impl<'a> R<'a> {
 impl<'a> RBack<'a> {
     fn of(rec: &Record<'a>) -> Self {
         let (numbers, body) = match rec.body {
-            Body::Change { numbers, change } => (Some(numbers), RBBack::Change(CBack::of(&change))),
+            Body::Change { numbers, change } => {
+                let c = CBack::of(&change);
+                (Some(numbers), rec.reason().map_or(RBBack::Change(c.clone()), |why| RBBack::Expiry(c, why)))
+            }
             Body::Outcome { numbers, row, outcome } => (Some(numbers), RBBack::Outcome(row.collect(), outcome)),
             Body::Mark { numbers, slot } => (Some(numbers), RBBack::Mark(slot)),
             Body::Skipped { kind } => (None, RBBack::Skipped(kind)),
@@ -280,13 +301,56 @@ enum HOBack {
     Refused(u8, Value),
 }
 
+/// What a write's more flags say (SHAPES 7.5 fields 14, 16 and 20): its ttl
+/// in milliseconds, 0 for none, its op, and whether it is a room write. A
+/// bound of an op is a value's bytes, as [`Guard::Equals`]'s is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct X<'a> {
+    ttl: u64,
+    op: Option<Op<'a>>,
+    room: bool,
+}
+
+/// A write with no more flags.
+const PLAIN: X<'static> = X { ttl: 0, op: None, room: false };
+/// A room write.
+const ROOM: X<'static> = X { room: true, ..PLAIN };
+
+/// A write with a ttl.
+const fn with_ttl(ms: u64) -> X<'static> {
+    X { ttl: ms, ..PLAIN }
+}
+
+/// A write with an op, and a ttl unless it is 0.
+const fn with_op(op: Op<'_>, ttl: u64) -> X<'_> {
+    X { ttl, op: Some(op), room: false }
+}
+
+/// Writes one write of an ask, by the writer of `wire`'s that is made for
+/// what it holds.
+fn put_one(out: &mut Vec<u8>, c: &C<'_>, guard: Guard<'_>, marked: bool, x: X<'_>) {
+    let value = c.value.as_ref().map(|v| {
+        let mut b = Vec::new();
+        put_value(&mut b, &v.value());
+        b
+    });
+    let value = value.as_deref();
+    match (x.room, x.ttl != 0 || x.op.is_some(), marked) {
+        (true, false, false) => put_ask_room_write(out, c.ty, c.rows, c.path, c.at, value, guard),
+        (true, ..) => unreachable!("a room write has no mark, no ttl and no op"),
+        (false, true, _) => put_ask_more_write(out, marked, c.ty, c.rows, c.path, c.at, value, guard, x.ttl, x.op),
+        (false, false, true) => put_ask_marked_write(out, c.ty, c.rows, c.path, c.at, value, guard),
+        (false, false, false) => put_ask_write(out, c.ty, c.rows, c.path, c.at, value, guard),
+    }
+}
+
 /// One change of a hand-in, as a golden case says it (SHAPES 10.2 field 6):
-/// its number in the run, then the write's change and its guard. It has no
-/// mark: a hand-in holds none.
-type HC<'a> = (u64, C<'a>, Guard<'a>);
+/// its number in the run, then the write's change, its guard and what its
+/// more flags say. It has no mark: a hand-in holds none.
+type HC<'a> = (u64, C<'a>, Guard<'a>, X<'a>);
 
 /// One change of a hand-in, as the reader gives it back.
-type HCBack<'a> = (u64, CBack<'a>, Guard<'a>);
+type HCBack<'a> = (u64, CBack<'a>, Guard<'a>, X<'a>);
 
 /// A hand-in as a golden case says it (SHAPES 10.2).
 #[derive(Clone, Debug, PartialEq)]
@@ -317,7 +381,7 @@ impl<'a> H<'a> {
                 HO::Ended(v) => HOBack::Ended(v.value()),
                 HO::Refused(code, v) => HOBack::Refused(*code, v.value()),
             },
-            changes: self.changes.iter().map(|(n, c, g)| (*n, c.back(), *g)).collect(),
+            changes: self.changes.iter().map(|(n, c, g, x)| (*n, c.back(), *g, *x)).collect(),
         }
     }
 }
@@ -362,11 +426,12 @@ enum Meaning<'a> {
     Batch(Head, &'a [R<'a>]),
     /// A batch as the reader gives it back.
     BatchBack(Head, Vec<RBack<'a>>),
-    /// One write of an ask (SHAPES 7.5 fields 14 and 15): its change, its
-    /// guard, and bit 6 of its kind byte, a deriver's mark.
-    AskWrite(C<'a>, Guard<'a>, bool),
+    /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20): its change,
+    /// its guard, bit 6 of its kind byte, a deriver's mark, and what its
+    /// more flags say.
+    AskWrite(C<'a>, Guard<'a>, bool, X<'a>),
     /// One write of an ask as the reader gives it back.
-    AskWriteBack(CBack<'a>, Guard<'a>, bool),
+    AskWriteBack(CBack<'a>, Guard<'a>, bool, X<'a>),
     /// A bare mark as an ask's item (SHAPES 7.5 field 14): its output slot.
     AskMark(u16),
     /// A hand-in (SHAPES 10.2).
@@ -497,6 +562,18 @@ const THREE: &[R<'static>] = &[
         tail: &[],
     },
 ];
+/// An expiry of the row `eu`, `u1`, at sequence 300 of the slot leader's own
+/// stream.
+const fn expiry(why: Reason) -> R<'static> {
+    R {
+        seq: 300,
+        more: &[],
+        numbers: Some(Numbers { stream: 0, number: 300, floor: 300 }),
+        mark: false,
+        body: RB::Expiry(&[Step::Text("eu"), U1], why),
+        tail: &[],
+    }
+}
 /// A version, made in a constant.
 const fn version(epoch: u32, seq: u64) -> Version {
     match Version::new(epoch, seq) {
@@ -504,6 +581,18 @@ const fn version(epoch: u32, seq: u64) -> Version {
         Err(_) => panic!("not a version"),
     }
 }
+/// A change to row `u1` that sets it to `value`, or its field `n` when
+/// `path` says so.
+const fn u1_set<'a>(path: &'a [Step<'a>], value: V<'a>) -> C<'a> {
+    C { ty: Type::Update, rows: &[U1], path, at: None, value: Some(value) }
+}
+/// Field `n`.
+const N: &[Step<'static>] = &[Step::Text("n")];
+/// A room `g1`'s one step.
+const G1: &[Step<'static>] = &[Step::Text("g1")];
+/// A room's rows: `u1`, 1.
+const ROWS: V<'static> = V::Object(&[("u1", V::Int(1))]);
+
 /// A change to row `u1` that sets it to null: 7 bytes.
 const U1_NULL: C<'static> = C { ty: Type::Update, rows: &[U1], path: &[], at: None, value: Some(V::Null) };
 
@@ -687,6 +776,7 @@ const CASES: &[(&str, Case)] = &[
     ("outcome-refused", Good(Meaning::Outcome(&[U1], Outcome::Refusal(50)))),
     ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
     ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
+    ("outcome-room-nothing", Good(Meaning::Outcome(&[Step::Text("g1")], Outcome::RoomNothing))),
     ("bad-outcome-path", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-5", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-code-0", Bad(Form::Outcome, Refused::BadOutcome)),
@@ -857,6 +947,19 @@ const CASES: &[(&str, Case)] = &[
             tail: &[],
         })),
     ),
+    // An expiry (spec/SURFACE.md 5.13 pick 3): the slot leader's own stream,
+    // its number and floor the slot sequence, and its one legal form.
+    ("record-expiry-ttl", Good(Meaning::Record(expiry(Reason::Ttl)))),
+    ("record-expiry", Good(Meaning::Record(expiry(Reason::Max)))),
+    ("record-expiry-where", Good(Meaning::Record(expiry(Reason::Where)))),
+    ("record-expiry-session", Good(Meaning::Record(expiry(Reason::Session)))),
+    ("bad-record-expiry-update", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-at", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-mark", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-more", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-path", Bad(Form::Record, Refused::BadOutcome)),
+    ("bad-record-expiry-reason-0", Bad(Form::Record, Refused::BadOutcome)),
+    ("bad-record-expiry-reason-5", Bad(Form::Record, Refused::BadOutcome)),
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-7", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
@@ -889,6 +992,7 @@ const CASES: &[(&str, Case)] = &[
             C { ty: Type::Update, rows: &[U1], path: &[Step::Text("name")], at: None, value: Some(V::Text("ab")) },
             Guard::Version(version(1, 300)),
             false,
+            PLAIN,
         )),
     ),
     (
@@ -897,6 +1001,7 @@ const CASES: &[(&str, Case)] = &[
             C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None },
             Guard::None,
             false,
+            PLAIN,
         )),
     ),
     (
@@ -905,9 +1010,10 @@ const CASES: &[(&str, Case)] = &[
             C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
             Guard::Equals(&[0x05, 0x02]),
             false,
+            PLAIN,
         )),
     ),
-    ("ask-write-lock", Good(Meaning::AskWrite(U1_NULL, Guard::Lock("l", version(0, 7)), false))),
+    ("ask-write-lock", Good(Meaning::AskWrite(U1_NULL, Guard::Lock("l", version(0, 7)), false, PLAIN))),
     (
         "ask-write-mark",
         Good(Meaning::AskWrite(
@@ -920,6 +1026,7 @@ const CASES: &[(&str, Case)] = &[
             },
             Guard::Absent,
             true,
+            PLAIN,
         )),
     ),
     ("ask-mark", Good(Meaning::AskMark(9))),
@@ -935,9 +1042,105 @@ const CASES: &[(&str, Case)] = &[
     ("bad-ask-type-3", Bad(Form::AskWrite, Refused::MustUnderstand)),
     ("bad-ask-type-3-outcome", Bad(Form::AskWrite, Refused::MustUnderstand)),
     ("bad-ask-type-3-more", Bad(Form::AskWrite, Refused::MustUnderstand)),
+    // What a write's more flags say (since slice 4): a ttl, an op, and a
+    // room write (SHAPES 7.5 fields 14, 16 and 20).
+    ("ask-write-ttl", Good(Meaning::AskWrite(u1_set(&[], V::Int(7)), Guard::None, false, with_ttl(1000)))),
+    ("ask-write-ttl-most", Good(Meaning::AskWrite(u1_set(N, V::Int(7)), Guard::Absent, false, with_ttl(TTL_MOST)))),
+    ("ask-write-op-add", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Add, 0)))),
+    ("ask-write-op-max", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Max, 0)))),
+    ("ask-write-op-min", Good(Meaning::AskWrite(u1_set(N, V::Int(-1)), Guard::None, false, with_op(Op::Min, 0)))),
+    (
+        "ask-write-op-merge",
+        Good(Meaning::AskWrite(
+            u1_set(&[], V::Object(&[("a", V::Int(1))])),
+            Guard::Present,
+            false,
+            with_op(Op::Merge, 0),
+        )),
+    ),
+    (
+        "ask-write-op-min-bound",
+        Good(Meaning::AskWrite(
+            u1_set(N, V::Int(1)),
+            Guard::None,
+            false,
+            with_op(Op::Bounded { min: Some(&[0x05, 0x00]), max: None }, 0),
+        )),
+    ),
+    (
+        "ask-write-op-max-bound",
+        Good(Meaning::AskWrite(
+            u1_set(N, V::Int(1)),
+            Guard::None,
+            false,
+            with_op(Op::Bounded { min: None, max: Some(&[0x05, 0xd0, 0x0f]) }, 0),
+        )),
+    ),
+    (
+        "ask-write-op-ttl",
+        Good(Meaning::AskWrite(
+            u1_set(N, V::Int(1)),
+            Guard::None,
+            true,
+            with_op(Op::Bounded { min: Some(&[0x05, 0x00]), max: Some(&[0x05, 0xd0, 0x0f]) }, 300),
+        )),
+    ),
+    (
+        "ask-write-touch",
+        Good(Meaning::AskWrite(u1_set(&[], V::Undefined), Guard::None, false, with_op(Op::Touch, 1000))),
+    ),
+    (
+        "ask-write-room-set",
+        Good(Meaning::AskWrite(
+            C { ty: Type::Update, rows: G1, path: &[], at: None, value: Some(ROWS) },
+            Guard::None,
+            false,
+            ROOM,
+        )),
+    ),
+    (
+        "ask-write-room-remove",
+        Good(Meaning::AskWrite(
+            C { ty: Type::Remove, rows: G1, path: &[], at: None, value: None },
+            Guard::None,
+            false,
+            ROOM,
+        )),
+    ),
+    ("bad-ask-ttl-0", Bad(Form::AskWrite, Refused::BadTtl)),
+    ("bad-ask-ttl-past", Bad(Form::AskWrite, Refused::BadTtl)),
+    ("bad-ask-ttl-remove", Bad(Form::AskWrite, Refused::BadTtl)),
+    ("bad-ask-ttl-at", Bad(Form::AskWrite, Refused::BadTtl)),
+    ("bad-ask-more-0", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-more-room-ttl", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-more-room-op", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-more-tie-ttl", Bad(Form::AskWrite, Refused::BadKind)),
+    ("bad-ask-op-0", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-7", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-bounds-0", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-bounds-4", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-op-insert", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-touch-field", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-touch-value", Bad(Form::AskWrite, Refused::BadOp)),
+    ("bad-ask-room-mark", Bad(Form::AskWrite, Refused::BadMark)),
+    ("bad-ask-room-guard", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-two-steps", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-path", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-not-object", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-insert", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-at", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-three-steps", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-array", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-remove-at", Bad(Form::AskWrite, Refused::BadRoom)),
+    ("bad-ask-room-remove-guard", Bad(Form::AskWrite, Refused::BadRoom)),
     (
         "hand-goes-one",
-        Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Goes, changes: &[(1, U1_NAME, Guard::None)] })),
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Goes,
+            changes: &[(1, U1_NAME, Guard::None, PLAIN)],
+        })),
     ),
     ("hand-goes-empty", Good(Meaning::Hand(H { head: HAND, whole: false, outcome: HO::Goes, changes: &[] }))),
     (
@@ -961,8 +1164,14 @@ const CASES: &[(&str, Case)] = &[
                         value: Some(V::Object(&[("a", V::Int(1))])),
                     },
                     Guard::None,
+                    PLAIN,
                 ),
-                (2, C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None }, Guard::None),
+                (
+                    2,
+                    C { ty: Type::Remove, rows: &[U1], path: &[Step::Text("x")], at: None, value: None },
+                    Guard::None,
+                    PLAIN,
+                ),
             ],
         })),
     ),
@@ -973,11 +1182,12 @@ const CASES: &[(&str, Case)] = &[
             whole: false,
             outcome: HO::Goes,
             changes: &[
-                (2, U1_NULL, Guard::None),
+                (2, U1_NULL, Guard::None, PLAIN),
                 (
                     5,
                     C { ty: Type::Update, rows: &[Step::Text("u2")], path: &[], at: None, value: Some(V::Bool(true)) },
                     Guard::None,
+                    PLAIN,
                 ),
             ],
         })),
@@ -988,7 +1198,7 @@ const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Goes,
-            changes: &[(1, U1_NAME, Guard::Version(version(1, 300)))],
+            changes: &[(1, U1_NAME, Guard::Version(version(1, 300)), PLAIN)],
         })),
     ),
     (
@@ -1001,6 +1211,7 @@ const CASES: &[(&str, Case)] = &[
                 1,
                 C { ty: Type::Update, rows: &[U1], path: &[Step::Text("a")], at: None, value: Some(V::Int(2)) },
                 Guard::Equals(&[0x05, 0x02]),
+                PLAIN,
             )],
         })),
     ),
@@ -1020,6 +1231,7 @@ const CASES: &[(&str, Case)] = &[
                     value: Some(V::Int(7)),
                 },
                 Guard::Absent,
+                PLAIN,
             )],
         })),
     ),
@@ -1045,7 +1257,7 @@ const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: false,
             outcome: HO::Refused(56, V::Text("boom")),
-            changes: &[(4, U1_NULL, Guard::None)],
+            changes: &[(4, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
     (
@@ -1058,6 +1270,7 @@ const CASES: &[(&str, Case)] = &[
                 1 << 32,
                 C { ty: Type::Remove, rows: &[Step::Number(300)], path: &[], at: None, value: None },
                 Guard::None,
+                PLAIN,
             )],
         })),
     ),
@@ -1067,7 +1280,7 @@ const CASES: &[(&str, Case)] = &[
             head: hand::Head { resource: RESOURCE_1_TO_16, group: 0, link: 7, ask: 3 },
             whole: false,
             outcome: HO::Goes,
-            changes: &[(1, U1_NULL, Guard::None)],
+            changes: &[(1, U1_NULL, Guard::None, PLAIN)],
         })),
     ),
     (
@@ -1092,7 +1305,21 @@ const CASES: &[(&str, Case)] = &[
             head: HAND,
             whole: true,
             outcome: HO::Goes,
-            changes: &[(1, U1_NAME, Guard::None), (2, U1_NULL, Guard::Absent)],
+            changes: &[(1, U1_NAME, Guard::None, PLAIN), (2, U1_NULL, Guard::Absent, PLAIN)],
+        })),
+    ),
+    // A handler's ttl and op (since slice 4's A2 and A3).
+    (
+        "hand-ttl-op",
+        Good(Meaning::Hand(H {
+            head: HAND,
+            whole: false,
+            outcome: HO::Goes,
+            changes: &[
+                (1, u1_set(&[], V::Int(7)), Guard::None, with_ttl(1000)),
+                (2, u1_set(N, V::Int(1)), Guard::None, with_op(Op::Add, 0)),
+                (3, C { ty: Type::Remove, rows: &[U1], path: &[], at: None, value: None }, Guard::None, PLAIN),
+            ],
         })),
     ),
     ("bad-hand-whole-check", Bad(Form::Hand, Refused::BadHand)),
@@ -1117,6 +1344,9 @@ const CASES: &[(&str, Case)] = &[
     ("bad-hand-count-long", Bad(Form::Hand, Refused::LongVarint)),
     ("bad-hand-ends-no-value", Bad(Form::Hand, Refused::BadTag)),
     ("bad-hand-goes-value", Bad(Form::Hand, Refused::PastEnd)),
+    ("bad-hand-touch", Bad(Form::Hand, Refused::BadOp)),
+    ("bad-hand-room", Bad(Form::Hand, Refused::BadRoom)),
+    ("bad-hand-ttl-0", Bad(Form::Hand, Refused::BadTtl)),
     ("bad-hand-write-more-flags", Bad(Form::Hand, Refused::BadKind)),
     ("bad-hand-write-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
     ("bad-hand-result-key-twice", Bad(Form::Hand, Refused::DuplicateKey)),
@@ -1158,7 +1388,7 @@ impl Meaning<'_> {
             Meaning::Outcome(rows, outcome) => Meaning::OutcomeBack(rows.to_vec(), *outcome),
             Meaning::Record(rec) => Meaning::RecordBack(rec.back()),
             Meaning::Batch(head, records) => Meaning::BatchBack(*head, records.iter().map(R::back).collect()),
-            Meaning::AskWrite(c, guard, mark) => Meaning::AskWriteBack(c.back(), *guard, *mark),
+            Meaning::AskWrite(c, guard, mark, x) => Meaning::AskWriteBack(c.back(), *guard, *mark, *x),
             Meaning::Hand(h) => Meaning::HandBack(h.back()),
             other => other.clone(),
         }
@@ -1208,22 +1438,7 @@ impl Meaning<'_> {
                 }
                 batch::seal(out, &head, u32::try_from(records.len()).unwrap()).unwrap();
             }
-            Meaning::AskWrite(ref c, guard, false) => {
-                let value = c.value.as_ref().map(|v| {
-                    let mut b = Vec::new();
-                    put_value(&mut b, &v.value());
-                    b
-                });
-                put_ask_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
-            }
-            Meaning::AskWrite(ref c, guard, true) => {
-                let value = c.value.as_ref().map(|v| {
-                    let mut b = Vec::new();
-                    put_value(&mut b, &v.value());
-                    b
-                });
-                put_ask_marked_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), guard);
-            }
+            Meaning::AskWrite(ref c, guard, mark, x) => put_one(out, c, guard, mark, x),
             Meaning::AskMark(slot) => put_ask_mark(out, slot),
             Meaning::Hand(ref h) => {
                 let mut value = Vec::new();
@@ -1243,14 +1458,9 @@ impl Meaning<'_> {
                 } else {
                     put_hand_in(out, &h.head, outcome, len64(h.changes));
                 }
-                for (number, c, guard) in h.changes {
-                    let value = c.value.as_ref().map(|v| {
-                        let mut b = Vec::new();
-                        put_value(&mut b, &v.value());
-                        b
-                    });
+                for (number, c, guard, x) in h.changes {
                     put_number(out, *number);
-                    put_ask_write(out, c.ty, c.rows, c.path, c.at, value.as_deref(), *guard);
+                    put_one(out, c, *guard, false, *x);
                 }
             }
             Meaning::ChangeBack(_)
@@ -1303,10 +1513,19 @@ mod json {
             RB::Change(c) => format!("[\"change\",{}]", change(c)),
             RB::Outcome(rows, o) => format!("[\"outcome\",{},{}]", steps(rows), outcome(*o)),
             RB::Mark(slot) => format!("[\"mark\",{}]", num(slot)),
+            RB::Expiry(rows, _) => {
+                let gone = C { ty: Type::Remove, rows, path: &[], at: None, value: None };
+                format!("[\"change\",{}]", change(&gone))
+            }
             RB::Skipped(kind) => format!("[\"skipped\",{}]", num(kind)),
         };
+        // An expiry says its reason after its tail; no other record does.
+        let why = match &r.body {
+            RB::Expiry(_, why) => format!(",\"reason\":{}", reason(*why)),
+            _ => String::new(),
+        };
         format!(
-            "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}}}",
+            "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}{why}}}",
             num(r.seq),
             hex(r.more),
             r.mark,
@@ -1333,10 +1552,9 @@ mod json {
             HO::Ended(v) => format!("[\"ended\",{}]", value(&v.value())),
             HO::Refused(code, v) => format!("[\"refused\",{},{}]", num(code), value(&v.value())),
         };
-        let changes = h
-            .changes
-            .iter()
-            .map(|(n, c, g)| format!("{{\"number\":{},\"change\":{},\"guard\":{}}}", num(n), change(c), guard(*g)));
+        let changes = h.changes.iter().map(|(n, c, g, x)| {
+            format!("{{\"number\":{},\"change\":{},\"guard\":{}{}}}", num(n), change(c), guard(*g), more(*x))
+        });
         // A whole hand-in says so; any other's meaning is as before it.
         let whole = if h.whole { ",\"whole\":true" } else { "" };
         format!(
@@ -1347,6 +1565,14 @@ mod json {
             num(h.head.ask),
             list(changes),
         )
+    }
+
+    /// What a write's more flags say, each only when it is there, so a
+    /// write with none prints as it did before them.
+    fn more(x: X<'_>) -> String {
+        let ttl = if x.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(x.ttl)) };
+        let op = x.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o)));
+        format!("{ttl}{op}{}", if x.room { ",\"room\":true" } else { "" })
     }
 
     pub fn form(f: Form) -> &'static str {
@@ -1398,8 +1624,8 @@ mod json {
                     Meaning::Batch(h, rs) => {
                         format!("\"head\":{},\"records\":{}", head(h), list(rs.iter().map(record)))
                     }
-                    Meaning::AskWrite(c, g, m) => {
-                        format!("\"change\":{},\"guard\":{},\"mark\":{m}", change(c), guard(*g))
+                    Meaning::AskWrite(c, g, m, x) => {
+                        format!("\"change\":{},\"guard\":{},\"mark\":{m}{}", change(c), guard(*g), more(*x))
                     }
                     Meaning::AskMark(slot) => format!("\"slot\":{}", num(slot)),
                     Meaning::Hand(h) => hand_fields(h),
@@ -1477,16 +1703,9 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
             Meaning::BatchBack(b.head(), records)
         }
         Form::AskWrite => {
-            let Write { change, guard, marked, op, room, ttl, next: _ } = r.ask_write(&mut Keys::new())?;
-            // An op's write, and a room's, live in `ask` files alone: the
-            // simulator's plain codec reads this form, and neither is a
-            // form of its (SHAPES 7.5 field 16, since slice 4's step A2;
-            // spec/SURFACE.md 5.9; `tests/golden_link.rs`).
-            assert_eq!(op, None, "an ask-write file holds an op");
-            assert!(!room, "an ask-write file holds a room write");
-            // A ttl too (SHAPES 7.5 field 20, since slice 4's A3).
-            assert_eq!(ttl, 0, "an ask-write file holds a ttl");
-            Meaning::AskWriteBack(CBack::of(&change), guard, marked)
+            let Write { change, guard, marked, op, room, ttl, next } = r.ask_write(&mut Keys::new())?;
+            assert!(next.is_empty(), "one write read alone has writes after it");
+            Meaning::AskWriteBack(CBack::of(&change), guard, marked, X { ttl, op, room })
         }
         Form::AskMark => match r.ask_item(&mut Keys::new())? {
             Item::Mark(slot) => Meaning::AskMark(slot),
@@ -1506,7 +1725,8 @@ fn read<'a>(form: Form, r: &mut Reader<'a>) -> Result<Meaning<'a>, Refused> {
                 .writes()
                 .map(|HandWrite { number, write }| {
                     assert!(!write.marked, "the walk gave a marked write, and a hand-in holds no mark");
-                    (number, CBack::of(&write.change), write.guard)
+                    let Write { op, room, ttl, .. } = write;
+                    (number, CBack::of(&write.change), write.guard, X { ttl, op, room })
                 })
                 .collect();
             assert_eq!(len64(&changes), h.count(), "the walk gave fewer changes than the count");

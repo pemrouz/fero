@@ -1,0 +1,28 @@
+= {"form":"hand-in","resource":"00000000000000000000000000000000","group":"1","link":"7","ask":"3","outcome":["goes"],"changes":[{"number":"1","change":{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["int","7"]},"guard":["none"],"ttl":"1000"},{"number":"2","change":{"type":"update","rows":[["text","u1"]],"path":[["text","n"]],"at":null,"value":["int","1"]},"guard":["none"],"op":["add"]},{"number":"3","change":{"type":"remove","rows":[["text","u1"]],"path":[],"at":null,"value":null},"guard":["none"]}]}
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  # SHAPES 10.2 field 1 group: the resource id, 16 bytes, zero as the simulator's groups have
+01 00           # SHAPES 10.2 field 1 group: the group number, u16, 1
+07 00 00 00     # SHAPES 10.2 field 2 link: u32, 7
+03              # SHAPES 10.2 field 2 ask number: 3
+00              # SHAPES 10.2 field 3 outcome 0: the handler goes on
+03              # SHAPES 10.2 field 6 count: 3 changes
+01              # SHAPES 10.2 field 6 the change's number in the run: 1
+80              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+01              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 0, a ttl follows the guard
+01 01 02 75 31  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+05 0e           # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, int 7
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none
+e8 07           # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 20 ttl: 1000 ms
+02              # SHAPES 10.2 field 6 the change's number in the run: 2
+80              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 0 update, record kind 0, no at, no mark, bit 7 more flags
+20              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 5, an op follows the guard
+01 01 02 75 31  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+01 01 01 6e     # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 1 step, "n"
+05 02           # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: the value, the operand, int 1
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none
+01              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 16 op kind 1: add
+03              # SHAPES 10.2 field 6 the change's number in the run: 3
+02              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0, no at, bits 6 and 7 clear
+01 01 02 75 31  # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: row key, 1 step, "u1"
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 14 the change: field path, 0 steps
+00              # SHAPES 10.2 field 6 the write, as SHAPES 7.5 field 15 guard kind 0: none

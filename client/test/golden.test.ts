@@ -40,9 +40,11 @@ const GOLDEN = new URL('../../crates/wire/golden/', import.meta.url)
 /**
  * At least this many files are checked: every file of SHAPES 1 to 5 and an ask's items at M1
  * (124), with W1's link messages, frames and cursors at C3 (298), the float's and a value tag of
- * 11 and up since B11 (328), and W2's call id and partition's link at C4b (341).
+ * 11 and up since B11 (328), W2's call id and partition's link at C4b (341), and an expiry's
+ * and a room write's outcome with all slice 4 had added before them (419), and a write's more
+ * flags (457).
  */
-const BUILT_AT_LEAST = 341
+const BUILT_AT_LEAST = 457
 
 type J = any
 

@@ -1,0 +1,4 @@
+= {"form":"outcome","rows":[["text","g1"]],"outcome":["room-nothing"]}
+01 01 02 67 31  # SHAPES 5.2 field 11 outcome: its key's row key, 1 step, "g1", the room
+00              # SHAPES 5.2 field 11 outcome: its key's field path, 0 steps
+04              # SHAPES 5.2 field 11 outcome 4: a room write that made no record

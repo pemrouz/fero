@@ -52,9 +52,10 @@
 //! one step, no field path, its value an object, each own key a row's key
 //! and its value the row; `room.remove()` is a remove of the room's one
 //! step, no field path. Its guard is none. Anything else is refused
-//! [`Refused::BadRoom`]: a row key of more or fewer steps than one, a
-//! field path, `at` or an insert, an update whose value is not an object,
-//! a guard, and a room write in a batch (a count above 1). Bits 5 and 6
+//! [`Refused::BadRoom`]: a row key of more steps than one (one of none is
+//! [`Refused::EmptyKey`], as any write's is), a field path, `at` or an
+//! insert, an update whose value is not an object, a guard, and a room
+//! write in a batch (a count above 1). Bits 5 and 6
 //! together are [`Refused::BadKind`]; a room write takes no mark
 //! ([`Refused::BadMark`], `srchi-marks.15`). Change type 3 must be understood ([`Refused::MustUnderstand`]), as
 //! must a value tag past the base set, 11 and up (SHAPES 11.2).

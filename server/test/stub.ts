@@ -14,6 +14,7 @@ import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
+import { codeName } from '../../client/src/error.ts'
 import { MORE } from '../items.ts'
 
 /** One call the line took: its name and what it was given. */
@@ -40,7 +41,13 @@ export interface Hand {
   changes: { number: number, write: AskWrite }[]
 }
 
-/** One hand-in's bytes, read strictly: every byte, each change's number above the one before. */
+/** SHAPES 11.7's `threw`: the only refusal that comes with changes. */
+const THREW = 56
+
+/**
+ * One hand-in's bytes, read strictly, as Node's reader does (SHAPES 10.2): every byte, each
+ * change's number above the one before, and each of the page's laws on a hand-in's own fields.
+ */
 export const readHand = (b: Uint8Array): Hand => {
   const r = new Reader(b)
   const resource = r.take(16).slice()
@@ -50,22 +57,30 @@ export const readHand = (b: Uint8Array): Hand => {
   const byte = r.u8()
   // Bit 7: taken whole, never on group "none", all 18 bytes of field 1 zero (SHAPES 10.2).
   const whole = (byte & 0x80) !== 0
-  if (whole && group === 0 && resource.every((x) => x === 0)) throw new Error('a hand-in taken whole on group "none"')
+  const none = group === 0 && resource.every((x) => x === 0)
+  if (whole && none) throw new Error('a hand-in taken whole on group "none"')
   const o = byte & 0x7f
   const outcome: Hand['outcome'] = o === 0 ? { kind: 'goes' }
     : o === 1 ? { kind: 'ended', value: readValue(r) }
     : o === 2 ? { kind: 'refused', code: r.u8(), reason: readValue(r) }
     : (() => { throw new Error(`a hand-in of outcome ${o}`) })()
+  if (outcome.kind === 'refused' && codeName(outcome.code) === null) throw new Error(`a hand-in refused with code ${outcome.code}, which SHAPES 11.7 does not name`)
+  if (none && outcome.kind === 'goes') throw new Error('group "none" with outcome 0')
   // Field 7: a whole hand-in's checks, 0 until A9 draws their kinds.
   if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
   const count = r.varint()
+  if (count !== 0 && none) throw new Error('group "none" with a change')
+  if (count !== 0 && outcome.kind === 'refused' && outcome.code !== THREW) throw new Error(`a change after a refusal of code ${outcome.code}`)
   const changes: Hand['changes'] = []
   for (let k = 0; k < count; k++) {
     const number = r.varint()
     if (number <= (changes[changes.length - 1]?.number ?? 0)) throw new Error(`a change numbered ${number}`)
     const write = readAskWrite(r)
+    if (write.marked === true) throw new Error('a hand-in\'s change that is marked (BadMark)')
     // A handler's room write is an own ask: wire's hand-in reader refuses one (BadRoom).
     if (write.room === true) throw new Error('a hand-in\'s change that is a room write (BadRoom)')
+    // Nor a touch (BadOp): its record would hold the row's value, which a hand-in's cap cannot count.
+    if (write.op?.kind === 'touch') throw new Error('a hand-in\'s change that is a touch (BadOp)')
     changes.push({ number, write })
   }
   if (!r.done()) throw new Error('bytes after a hand-in\'s last change')

@@ -1,0 +1,11 @@
+= {"form":"record","refused":"BadKind"}
+1b                          # SHAPES 5.2 field 1 length: 27 bytes follow
+0c                          # SHAPES 5.2 field 2 kind: type 0 update, record kind 3 an expiry, which is a remove alone; refused
+ac 02                       # SHAPES 5.2 field 4 slot sequence: 300
+00 00 00 00 00 00 00 00     # SHAPES 5.2 field 5 stream: u64, 0, the slot leader's own
+ac 02                       # SHAPES 5.2 field 6 number: 300, the slot sequence
+ac 02                       # SHAPES 5.2 field 7 floor: 300, the slot sequence
+02 01 02 65 75 01 02 75 31  # SHAPES 5.2 field 11 the remove, as SHAPES 5.1: row key, 2 steps, "eu" then "u1"
+00                          # SHAPES 5.2 field 11 the remove, as SHAPES 5.1: field path, 0 steps
+01                          # SHAPES 5.2 field 11 the change, as SHAPES 5.1: the value, null
+02                          # SHAPES 5.2 field 11 the reason: 2, max

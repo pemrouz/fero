@@ -1,0 +1,7 @@
+= {"form":"ask-write","refused":"BadTtl"}
+82              # SHAPES 7.5 field 14 kind byte: type 2 remove, record kind 0, no at, no mark, bit 7 more flags
+01              # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 0, a ttl, on a remove, which leaves no row to end; refused
+01 01 02 75 31  # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
+00              # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
+00              # SHAPES 7.5 field 15 guard kind 0: none
+e8 07           # SHAPES 7.5 field 20 ttl: 1000 ms

@@ -57,7 +57,8 @@ pub fn golden_dir() -> std::path::PathBuf {
 pub mod json {
     use wire::ask::Guard;
     use wire::change::Step;
-    use wire::record::Outcome;
+    use wire::op::Op;
+    use wire::record::{Outcome, Reason};
     use wire::value::Value;
     use wire::{Reader, Version};
 
@@ -134,6 +135,21 @@ pub mod json {
         }
     }
 
+    /// An op (SHAPES 7.5 field 16, since slice 4's step A2): its kind, and
+    /// for the bounded add its bounds. A write with no op prints no `op`
+    /// key, so a file of before ops reads as it did.
+    pub fn op(o: Op<'_>) -> String {
+        let bound = |b: Option<&[u8]>| b.map_or("null".into(), |v| value(&Reader::new(v).value_tree().unwrap()));
+        match o {
+            Op::Add => "[\"add\"]".into(),
+            Op::Max => "[\"max\"]".into(),
+            Op::Min => "[\"min\"]".into(),
+            Op::Merge => "[\"merge\"]".into(),
+            Op::Touch => "[\"touch\"]".into(),
+            Op::Bounded { min, max } => format!("[\"bounded\",{{\"min\":{},\"max\":{}}}]", bound(min), bound(max)),
+        }
+    }
+
     pub fn outcome(o: Outcome) -> String {
         match o {
             Outcome::Refusal(code) => format!("[\"refusal\",{}]", num(code)),
@@ -141,5 +157,15 @@ pub mod json {
             Outcome::CallTaken => "[\"call-taken\"]".into(),
             Outcome::RoomNothing => "[\"room-nothing\"]".into(),
         }
+    }
+
+    /// An expiry's reason, by its word.
+    pub fn reason(r: Reason) -> String {
+        text(match r {
+            Reason::Ttl => "ttl",
+            Reason::Max => "max",
+            Reason::Where => "where",
+            Reason::Session => "session",
+        })
     }
 }

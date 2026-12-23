@@ -8,21 +8,25 @@
 //! laws on purpose, and writes it with the plain writer, which writes what
 //! it is given. It knows how many laws it bent, so a hand-in bent past none
 //! must be taken by both readers, and one bent past any must be refused by
-//! both. One input in four then has a byte changed, cut or added: there the
-//! fuzz knows nothing, and the readers are held only to each other.
+//! both, and bent past one alone, by that law's own name. One input in four
+//! then has a byte changed, cut or added: there the fuzz knows nothing, and
+//! the readers are held only to each other.
 //!
 //! A refusal's code is drawn from the whole byte half the time, so every
 //! code SHAPES 11.7 names and every one it does not is tried, with changes
 //! and without: only a named code reads, and only `threw` reads with
-//! changes.
+//! changes. A handler's write may carry a ttl and an op (since slice 4's A2
+//! and A3), and the hand-in may be taken whole (since its batches), so the
+//! fuzz draws all three.
 //!
 //! This file and the slot test are the two tests here that name `wire`
 //! (`tests/rules.rs` checks): each holds one thing of wire's against the
 //! simulator's own. The plain codec and its golden test still take nothing
 //! from `wire`.
 
+use core::fmt::Debug;
 use sim::lead_plain_shapes::{
-    code_name, put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Position, Step, Turn, Type, Value,
+    code_name, put_hand_in, read_hand_in, AskWrite, Change, Guard, HandIn, Op, Position, Step, Turn, Type, Value,
 };
 use wire::hand;
 use wire::Keys;
@@ -52,35 +56,52 @@ impl Rng {
     }
 }
 
-/// The laws of the page the fuzz bends, each by name.
-const LAWS: [&str; 13] = [
-    "a text that is not UTF-8",
-    "a value nested past 60",
-    "a float in a form that is not its one form",
-    "an object's key named twice",
-    "a number step of 2^53",
-    "an epoch of 2^16",
-    "a sequence of 2^47",
-    "a row key of no step",
-    "a marked write",
-    "a number of 0, or not above the one before it",
-    "group \"none\" with outcome 0 or with a change",
-    "a refusal code 11.7 does not name",
-    "a change after a refusal code other than `threw`",
+/// The laws of the page the fuzz bends, each with the name both readers
+/// refuse it by when it alone is bent.
+const LAWS: [(&str, &str); 21] = [
+    ("a text that is not UTF-8", "NotUtf8"),
+    ("a value nested past 60", "TooDeep"),
+    ("a float that holds a whole number of `i32`", "IntAsFloat"),
+    ("a NaN in other bits than its one form", "OtherNan"),
+    ("an object's key named twice", "DuplicateKey"),
+    ("a number step of 2^53", "StepTooBig"),
+    ("an epoch of 2^16", "EpochTooBig"),
+    ("a sequence of 2^47", "SeqTooBig"),
+    ("a row key of no step", "EmptyKey"),
+    ("a marked write", "BadMark"),
+    ("a ttl of 0, or of 2^53 or more", "BadTtl"),
+    ("a ttl on a change that is no update, or has `at`", "BadTtl"),
+    ("an op on a change that is no update, or has `at`", "BadOp"),
+    ("an add with bounds that names none", "BadOp"),
+    ("a touch", "BadOp"),
+    ("a room write", "BadRoom"),
+    ("a number of 0, or not above the one before it", "BadHand"),
+    ("group \"none\" with outcome 0 or with a change", "BadHand"),
+    ("group \"none\" taken whole", "BadHand"),
+    ("a refusal code 11.7 does not name", "BadHand"),
+    ("a change after a refusal code other than `threw`", "BadHand"),
 ];
 const TEXT: usize = 0;
 const DEEP: usize = 1;
 const FLOAT: usize = 2;
-const KEY_TWICE: usize = 3;
-const STEP: usize = 4;
-const EPOCH: usize = 5;
-const SEQ: usize = 6;
-const NO_ROW: usize = 7;
-const MARK: usize = 8;
-const NUMBER: usize = 9;
-const NONE: usize = 10;
-const UNNAMED: usize = 11;
-const NAMED_WITH_CHANGES: usize = 12;
+const NAN: usize = 3;
+const KEY_TWICE: usize = 4;
+const STEP: usize = 5;
+const EPOCH: usize = 6;
+const SEQ: usize = 7;
+const NO_ROW: usize = 8;
+const MARK: usize = 9;
+const TTL: usize = 10;
+const TTL_ON: usize = 11;
+const OP_ON: usize = 12;
+const NO_BOUND: usize = 13;
+const TOUCH: usize = 14;
+const ROOM: usize = 15;
+const NUMBER: usize = 16;
+const NONE: usize = 17;
+const NONE_WHOLE: usize = 18;
+const UNNAMED: usize = 19;
+const NAMED_WITH_CHANGES: usize = 20;
 
 /// A maker of hand-ins that counts the laws it bends: `bent` is 0 for a
 /// hand-in the page allows, and `last` is the law bent last.
@@ -129,8 +150,11 @@ impl Maker {
             4 => {
                 // A whole number of `i32` as a float, or a NaN in other
                 // bits than its one form: each has one form, and not this.
-                if self.bend(200, FLOAT) {
-                    return Value::Float(self.rng.pick(&[2.0f64.to_bits(), 0.0f64.to_bits(), 0x7ff8_0000_0000_0001]));
+                if self.bend(300, FLOAT) {
+                    return Value::Float(self.rng.pick(&[2.0f64.to_bits(), 0.0f64.to_bits()]));
+                }
+                if self.bend(600, NAN) {
+                    return Value::Float(self.rng.pick(&[0x7ff8_0000_0000_0001, 0xfff8_0000_0000_0000]));
                 }
                 Value::Float(self.rng.pick(&[
                     1.5f64.to_bits(),
@@ -175,14 +199,54 @@ impl Maker {
         Position { epoch, seq }
     }
 
-    /// One write of an ask (SHAPES 7.5 fields 14 and 15).
+    /// A write's ttl (SHAPES 7.5 field 20), often one of its ends.
+    fn ttl(&mut self) -> u64 {
+        // A ttl of 0, or past 2^53 - 1.
+        if self.bend(100, TTL) {
+            return self.rng.pick(&[0, 1 << 53, u64::MAX]);
+        }
+        self.rng.pick(&[1, 127, 128, 1000, 86_400_000, (1 << 53) - 1])
+    }
+
+    /// A write's op (SHAPES 7.5 field 16), of those a handler's write takes.
+    fn op(&mut self) -> Op {
+        match self.rng.below(7) {
+            0 => Op::Add,
+            1 => Op::Max,
+            2 => Op::Min,
+            3 => Op::Merge,
+            4 => Op::Bounded(Some(self.value(1)), None),
+            5 => Op::Bounded(None, Some(self.value(1))),
+            // Bounds that name none: a plain add's own form is not this.
+            _ if self.bend(40, NO_BOUND) => Op::Bounded(None, None),
+            _ => Op::Bounded(Some(self.value(1)), Some(self.value(1))),
+        }
+    }
+
+    /// One write of an ask (SHAPES 7.5 fields 14 to 16 and 20).
     fn write(&mut self) -> AskWrite {
+        // A touch, or a room write, as an ask of its own holds one: a
+        // hand-in holds neither.
+        if self.bend(100, TOUCH) {
+            let value = Some(Value::Undefined);
+            let change = Change { ty: Type::Update, rows: vec![self.step()], path: vec![], at: None, value };
+            let ttl = self.rng.rarely(2).then(|| self.ttl());
+            return AskWrite { ttl, op: Some(Op::Touch), ..AskWrite::plain(change, Guard::None) };
+        }
+        if self.bend(100, ROOM) {
+            let (ty, value) = self.rng.pick(&[(Type::Update, true), (Type::Remove, false)]);
+            let value = value.then(|| Value::Object(vec![(b"u1".to_vec(), self.value(1))]));
+            let change = Change { ty, rows: vec![self.step()], path: vec![], at: None, value };
+            return AskWrite { room: true, ..AskWrite::plain(change, Guard::None) };
+        }
         let ty = self.rng.pick(&[Type::Update, Type::Insert, Type::Remove]);
         // A row key of no step.
         let rows =
             if self.bend(400, NO_ROW) { Vec::new() } else { (0..1 + self.rng.below(2)).map(|_| self.step()).collect() };
         let path = (0..self.rng.below(3)).map(|_| self.step()).collect();
-        let at = (ty == Type::Insert && self.rng.rarely(2)).then(|| self.step());
+        // `at`: on an insert half the time, on another change seldom.
+        let seldom = if ty == Type::Insert { 2 } else { 16 };
+        let at = self.rng.rarely(seldom).then(|| self.step());
         let value = (ty != Type::Remove).then(|| self.value(2));
         let guard = match self.rng.below(7) {
             0 => Guard::None,
@@ -195,7 +259,14 @@ impl Maker {
         };
         // A marked write: a hand-in holds no mark.
         let mark = self.bend(60, MARK);
-        AskWrite { change: Change { ty, rows, path, at, value }, guard, mark }
+        // A ttl and an op, each one time in three on a change that takes
+        // them, an update with no `at`; on any other, a law bent.
+        let sets = ty == Type::Update && at.is_none();
+        let ttl = if sets { self.rng.rarely(3) } else { self.bend(100, TTL_ON) };
+        let ttl = ttl.then(|| if sets { self.ttl() } else { 1000 });
+        let op = if sets { self.rng.rarely(3) } else { self.bend(100, OP_ON) };
+        let op = op.then(|| if sets { self.op() } else { self.rng.pick::<fn() -> Op>(&[|| Op::Add, || Op::Merge])() });
+        AskWrite { change: Change { ty, rows, path, at, value }, guard, mark, ttl, op, room: false }
     }
 
     /// A hand-in (SHAPES 10.2), and whether its code was drawn alone: a
@@ -244,10 +315,15 @@ impl Maker {
             }
             changes.push((number, self.write()));
         }
+        // Taken whole, one time in six.
+        let whole = self.rng.rarely(6);
         // The page's laws on a hand-in's own fields, each bent or kept by
         // what was drawn above.
         if none && (turn == Turn::Goes || !changes.is_empty()) {
             self.bent(NONE);
+        }
+        if none && whole {
+            self.bent(NONE_WHOLE);
         }
         if let Turn::Refused(code, _) = &turn {
             match code_name(*code) {
@@ -260,7 +336,7 @@ impl Maker {
             group,
             link: self.rng.pick(&[0, 7, u32::MAX]),
             ask: self.rng.pick(&[0, 1, 127, 128, 300, u64::MAX]),
-            whole: false,
+            whole,
             turn,
             changes,
         }
@@ -280,19 +356,24 @@ struct Tally {
     /// change), and `threw` with a change.
     bare_code: u32,
     threw_with_changes: u32,
+    /// Taken: whole, and with a write that has a ttl, and with one that has
+    /// an op.
+    whole: u32,
+    with_ttl: u32,
+    with_op: u32,
     /// Refused, bent past one law alone: how many for each of [`LAWS`].
     alone: [u32; LAWS.len()],
 }
 
 /// Reads `bytes` with both readers. They must both take them or both
-/// refuse them; taken, they must say the same hand-in. Gives whether they
-/// took them.
-fn both(bytes: &[u8], keys: &mut Keys) -> bool {
+/// refuse them; taken, they must say the same hand-in. Refused, gives why,
+/// by `wire`'s reader and then by the plain one.
+fn both(bytes: &[u8], keys: &mut Keys) -> Result<(), (impl Debug, impl Debug)> {
     let by_wire = hand::read(bytes, keys);
     let by_plain = read_hand_in(bytes);
     let (h, tree) = match (by_wire, by_plain) {
         (Ok(h), Ok(tree)) => (h, tree),
-        (Err(_), Err(_)) => return false,
+        (Err(w), Err(p)) => return Err((w, p)),
         (w, p) => panic!(
             "the readers part on {bytes:02x?}: wire {:?}, plain {:?}",
             w.map(|_| "took it"),
@@ -318,8 +399,33 @@ fn both(bytes: &[u8], keys: &mut Keys) -> bool {
     };
     assert!(same_turn, "{bytes:02x?}: the readers give two outcomes");
     assert!(h.writes().map(|w| w.number).eq(tree.changes.iter().map(|(number, _)| *number)), "{bytes:02x?}");
-    assert!(h.writes().zip(&tree.changes).all(|(w, (_, plain))| w.write.marked == plain.mark), "{bytes:02x?}");
-    true
+    for (w, (_, plain)) in h.writes().zip(&tree.changes) {
+        let flags = (w.write.marked, w.write.ttl, w.write.room);
+        assert_eq!(flags, (plain.mark, plain.ttl.unwrap_or(0), plain.room), "{bytes:02x?}");
+        assert!(same_op(&w.write.op, &plain.op), "{bytes:02x?}: the ops {:?} and {:?}", w.write.op, plain.op);
+    }
+    let merges = tree.changes.iter().any(|(_, plain)| plain.op == Some(Op::Merge));
+    assert_eq!(h.merges(), merges, "{bytes:02x?}: the readers part on a merge");
+    Ok(())
+}
+
+/// Whether `by_wire`, an op of `wire`'s, is `plain`, by what it prints: its
+/// name, and for an add with bounds which of the two it has. The bounds'
+/// values are held by the bytes, which the plain writer gave back.
+fn same_op(by_wire: &Option<impl Debug>, plain: &Option<Op>) -> bool {
+    let (by_wire, plain) = match (by_wire, plain) {
+        (None, None) => return true,
+        (Some(w), Some(p)) => (format!("{w:?}"), p),
+        _ => return false,
+    };
+    match plain {
+        Op::Bounded(lowest, highest) => {
+            by_wire.starts_with("Bounded ")
+                && by_wire.contains("min: None") == lowest.is_none()
+                && by_wire.contains("max: None") == highest.is_none()
+        }
+        plain => by_wire == format!("{plain:?}"),
+    }
 }
 
 #[test]
@@ -347,18 +453,24 @@ fn the_two_readers_of_a_hand_in_take_and_refuse_the_same_bytes() {
                 2 => bytes.insert(i, maker.rng.pick(&[0x00, 0x01, 0x02, 0x38, 0x40, 0x80, 0xff])),
                 _ => bytes.push(maker.rng.pick(&[0x00, 0x01, 0xff])),
             }
-            if both(&bytes, &mut keys) {
+            if both(&bytes, &mut keys).is_ok() {
                 t.mutated_taken += 1;
             } else {
                 t.mutated_refused += 1;
             }
             continue;
         }
-        let took = both(&bytes, &mut keys);
+        let read = both(&bytes, &mut keys);
+        let took = read.is_ok();
         // The fuzz's own count of the laws it bent says which.
         assert_eq!(took, maker.bent == 0, "bent past {} laws, and the readers say {took}: {h:?}", maker.bent);
         t.taken += u32::from(took);
         t.refused += u32::from(!took);
+        if took {
+            t.whole += u32::from(h.whole);
+            t.with_ttl += u32::from(h.changes.iter().any(|(_, w)| w.ttl.is_some()));
+            t.with_op += u32::from(h.changes.iter().any(|(_, w)| w.op.is_some()));
+        }
         if let Turn::Refused(code, _) = &h.turn {
             let named = code_name(*code).is_some();
             let threw = code_name(*code) == Some("threw");
@@ -371,8 +483,12 @@ fn the_two_readers_of_a_hand_in_take_and_refuse_the_same_bytes() {
                 codes[usize::from(*code)] |= took == named;
             }
         }
-        // Bent past one law alone: both readers hold that law by itself.
-        if maker.bent == 1 {
+        // Bent past one law alone: both readers hold that law by itself,
+        // and by its own name.
+        if let (1, Err((by_wire, by_plain))) = (maker.bent, read) {
+            let (law, why) = LAWS[maker.last];
+            let named = (format!("{by_wire:?}"), format!("{by_plain:?}"));
+            assert_eq!((&named.0[..], &named.1[..]), (why, why), "{law}: refused by another name: {h:?}");
             t.alone[maker.last] += 1;
         }
     }
@@ -382,9 +498,10 @@ fn the_two_readers_of_a_hand_in_take_and_refuse_the_same_bytes() {
     assert!(t.taken > 300_000 && t.refused > 150_000, "{t:?}");
     assert!(t.mutated_taken > 20_000 && t.mutated_refused > 100_000, "{t:?}");
     assert!(t.bare_code > 20_000 && t.threw_with_changes > 20_000, "{t:?}");
+    assert!(t.whole > 20_000 && t.with_ttl > 20_000 && t.with_op > 20_000, "{t:?}");
     assert!(t.alone[UNNAMED] > 20_000 && t.alone[NAMED_WITH_CHANGES] > 20_000, "{t:?}");
     // Each law was bent alone, with every other law kept, and refused.
-    for (law, alone) in LAWS.iter().zip(t.alone) {
+    for ((law, _), alone) in LAWS.iter().zip(t.alone) {
         assert!(alone >= 100, "{law}: bent alone {alone} times");
     }
     // Every code of the byte was drawn with nothing else amiss: read if
