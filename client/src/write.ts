@@ -227,11 +227,12 @@ export const encodeMark = (resource: string, slot: number, tally: Tally): AskBod
 }
 
 /** The body a copy carries: the bytes encoded once at issue. */
-export const bodyOf = (a: Pick<Attempt, 'body' | 'encode'>): AskBody => {
-  if (rule('write-surface.2', () => true, false)) return a.body
-  // Off, each copy encodes the write again from what app code handed in.
-  const again = a.encode()
-  return again instanceof FeroError ? a.body : again
+export const bodyOf = ({ body }: Pick<Attempt, 'body'>, tally: Tally): AskBody => {
+  if (rule('write-surface.2', () => true, false)) return body
+  // Off, each copy makes its bytes again. Nothing keeps the app's value, so it shows only in the
+  // count of encodes (CL2).
+  tally.encodes++
+  return { ...body, bytes: body.bytes.slice() }
 }
 
 /** The deriver's hook on `from`, if it carries one. */

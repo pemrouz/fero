@@ -18,7 +18,6 @@
 import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
-import { type AskBody } from './codec/ask.ts'
 import { EMPTY, END_CODE, STALE_ATTEMPT } from './codec/code.ts'
 import { type Answer, readAnswer } from './codec/answer.ts'
 import { ANSWER, DELTA, END, HELLO, PING, SNAP, type Message } from './codec/frame.ts'
@@ -151,7 +150,7 @@ export class Client {
     this.reads = new Selections(net)
     this.#behind = new Behind(this.reads)
     this.#opens = new Opens(net, this.#links, this.reads, (res, fresh) => { this.#attempts.learned(res, fresh) })
-    this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, lineWait)
+    this.#attempts = new Attempts(net, this.#links, this.#opens, this.#streams, this.reads, this.#behind, this.tally, lineWait)
     const lease = opts.line === true ? opts.lease === true : opts.lease !== false
     this.#lease = lease ? new Lease(this.sessionMs()) : null
   }
@@ -254,15 +253,14 @@ export class Client {
     }
     const item = itemAtIssue(name, steps, type, value, o)
     if (item instanceof FeroError) return item
-    if (hook !== null) {
-      // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
-      // (2.15): `writeGiven` sends it later.
-      const body = encodeWrite(name, item, true, this.tally)
-      return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
-    }
     const stream = given?.stream ?? this.session
-    const marked = stream.mark
-    return this.#attempts.issue(to, { kind: 'write', stream, given: given?.number, marked, key: item.key, told, encode: () => encodeWrite(name, item, marked, this.tally) })
+    // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
+    // (2.15): `writeGiven` sends it later.
+    const marked = hook !== null || stream.mark
+    const body = encodeWrite(name, item, marked, this.tally)
+    if (body instanceof FeroError) return body
+    if (hook !== null) return hook({ ...item, resource: name, body })
+    return this.#attempts.issue(to, { kind: 'write', stream, given: given?.number, marked, key: item.key, told, body })
   }
 
   /**
@@ -313,7 +311,7 @@ export class Client {
     if (w.resource !== name) throw new RangeError(`fero: a write to ${w.resource} issued on ${name}`)
     if (!given.stream.mark) throw new RangeError('fero: a write the hook took goes on a deriver\'s stream, bit 63 set')
     if (w.body.kind !== 'item' || !w.body.marked) throw new RangeError('fero: a write the hook took, encoded marked')
-    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body, encode: () => encodeWrite(name, w, true, this.tally) }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream: given.stream, given: given.number, marked: true, key: w.key, body: w.body }) as Handle<Ack>
   }
 
   /** `touch({ ttl, if })` on a row's lens, or `f.touch([k], opts)` (2.29): the row's end anew, its value kept. Answered as a set is. */
@@ -323,7 +321,9 @@ export class Client {
     const name = to.res.name
     const item = touchAtIssue(name, steps, opts)
     if (item instanceof FeroError) return item
-    return this.#attempts.issue(to, { kind: 'write', stream: this.session, marked: false, key: item.key, encode: () => encodeWrite(name, item, false, this.tally) }) as Handle<Ack>
+    const body = encodeWrite(name, item, false, this.tally)
+    if (body instanceof FeroError) return body
+    return this.#attempts.issue(to, { kind: 'write', stream: this.session, marked: false, key: item.key, body }) as Handle<Ack>
   }
 
   /**
@@ -343,12 +343,9 @@ export class Client {
     if (b instanceof FeroError) return b
     const [first] = b.items
     if (first === undefined) return ended<Ack[]>(name, true, [])
-    const encode = (): AskBody | FeroError => {
-      if (b.body === null) return encodeWrite(name, first, false, this.tally)
-      const again = batchAtIssue(name, writes, undefined, this.tally)
-      return again instanceof FeroError ? again : again.body as AskBody
-    }
-    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body: b.body, encode }) as Handle<Ack[]>
+    const body = b.body ?? encodeWrite(name, first, false, this.tally)
+    if (body instanceof FeroError) return body
+    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: first.key, items: b.items.map((i) => i.key.text), body }) as Handle<Ack[]>
   }
 
   /**
@@ -365,11 +362,7 @@ export class Client {
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
     const r = roomAtIssue(name, steps, type, rows, opts, this.tally)
     if (r instanceof FeroError) return r
-    const encode = (): AskBody | FeroError => {
-      const again = roomAtIssue(name, steps, type, rows, undefined, this.tally)
-      return again instanceof FeroError ? again : again.body
-    }
-    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, key: r.key, body: r.body, encode }) as Handle<Ack>
+    return this.#attempts.issue(to, { kind: 'write', stream, marked: false, ...r }) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
@@ -378,7 +371,9 @@ export class Client {
     if (to instanceof FeroError) return to
     if (!stream.mark) throw new RangeError('fero: a bare mark goes on a deriver\'s stream, bit 63 set')
     if (!(Number.isInteger(slot) && slot >= 0 && slot < SLOTS)) throw new RangeError(`fero: an output slot below 4,096, not ${slot}`)
-    return this.#attempts.issue(to, { kind: 'mark', stream, given: number, marked: true, key: noKey(), slot, encode: () => encodeMark(to.res.name, slot, this.tally) }) as Handle<Ack>
+    const body = encodeMark(to.res.name, slot, this.tally)
+    if (body instanceof FeroError) return body
+    return this.#attempts.issue(to, { kind: 'mark', stream, given: number, marked: true, key: noKey(), slot, body }) as Handle<Ack>
   }
 
   /**
@@ -389,7 +384,7 @@ export class Client {
     const to = this.#to(at, 'a call', null)
     if (to instanceof FeroError) return to
     const c = callAtIssue(to.res.name, steps, method, arg, opts, this.tally)
-    return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, key: c.key, encode: c.encode })
+    return c instanceof FeroError ? c : this.#attempts.issue(to, { kind: 'call', stream, marked: false, ...c })
   }
 
   /**

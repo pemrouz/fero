@@ -23,7 +23,7 @@ import { NOT_NOW_MS, notNow } from './route.ts'
 import { AGAIN_MS, type Net } from './net.ts'
 import { type Selections } from './select.ts'
 import { type Attempt, type Stream, type Streams, gapAgain, isLatest, leftOut, neverLogged, numbersOf } from './session.ts'
-import { bodyOf, carriesOp } from './write.ts'
+import { type Tally, bodyOf, carriesOp } from './write.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -52,9 +52,8 @@ export interface Ask {
   /** A bare mark's output slot; any other ask's slot is its key's. */
   readonly slot?: number
   readonly items?: Attempt['items']
-  readonly encode: Attempt['encode']
-  /** What `encode` gave the verb already, so it is encoded once. */
-  readonly body?: AskBody | null
+  /** What it asks, encoded once by the verb (`write-surface.2`). */
+  readonly body: AskBody
   /** Called with the answer, after the handle. */
   readonly told?: Told | undefined
 }
@@ -82,6 +81,7 @@ export class Attempts {
   readonly #reads: Selections
   readonly #behind: Behind
   readonly #streams: Streams
+  readonly #tally: Tally
   /** The app's writes among them: each holds its bytes in `queued` until its end. */
   readonly #queue = new Queue()
   /** On the line, how long a copy refused not now waits (2.4, "The wait after not now"). */
@@ -90,13 +90,14 @@ export class Attempts {
   /** The copies waiting out a not-now wait. */
   readonly #notNow = new Set<Attempt>()
 
-  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, lineWait: number) {
+  constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally, lineWait: number) {
     this.#net = net
     this.#links = links
     this.#opens = opens
     this.#streams = streams
     this.#reads = reads
     this.#behind = behind
+    this.#tally = tally
     this.#lineWait = lineWait
   }
 
@@ -118,13 +119,11 @@ export class Attempts {
   }
 
   /**
-   * An ask whose checks are made goes: its one encode; the queue's limit, for an app's write (a
-   * marked one is a deriver's); its number, none on a root call; and its attempt. Gives its handle.
+   * An ask whose checks are made goes: the queue's limit, for an app's write (a marked one is a
+   * deriver's); its number, none on a root call; and its attempt. Gives its handle.
    */
   issue({ res, holder }: To, ask: Ask): Handle<unknown> | FeroError {
-    const { kind, stream, given, told, key, items } = ask
-    const body = ask.body ?? ask.encode()
-    if (body instanceof FeroError) return body
+    const { kind, stream, given, told, key, items, body } = ask
     const queued = kind === 'write' && !ask.marked && this.#counts(res) ? body.bytes.length : -1
     const full = queued < 0 ? null : this.#queue.full(res.name, items === undefined ? key.text : undefined, queued)
     if (full !== null) return full
@@ -147,7 +146,7 @@ export class Attempts {
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
     this.#open.push({
-      kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body, encode: ask.encode,
+      kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
       resource: res.name, holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
@@ -221,7 +220,7 @@ export class Attempts {
       rows: a.rows.slice(),
       path: a.path.slice(),
     }
-    link.ask(head, bodyOf(a), { attempt: a, copy, left: false, hint: null })
+    link.ask(head, bodyOf(a, this.#tally), { attempt: a, copy, left: false, hint: null })
     link.checked.add(res.name)
     a.state = 'out'
     a.at = now + span

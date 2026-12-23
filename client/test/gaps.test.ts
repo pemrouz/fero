@@ -322,7 +322,7 @@ test('a stream\'s hex is 16 digits, zeros first', () => {
   assert.equal(streamHex((1n << 64n) - 1n), 'ffffffffffffffff')
 })
 
-test('a copy\'s bytes are the bytes made at issue: a value changed after issue does not change them (write-surface.2)', async () => {
+test('a copy\'s bytes are the bytes made at issue: a value changed after issue does not change them', async () => {
   const { s, f } = await manual()
   const v: { n: number, list: number[] } = { n: 1, list: [1, 2] }
   f.set([keyIn(0)], v)

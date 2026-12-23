@@ -25,7 +25,7 @@ import { type AskBody, type AskNumbers } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { isMarkStream } from './codec/record.ts'
 import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
-import { type AttemptName, type FeroError, streamHex } from './error.ts'
+import { type AttemptName, streamHex } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }
@@ -302,8 +302,6 @@ export interface Attempt {
   readonly marked: boolean
   /** The item or the call's method and argument, encoded once (`write-surface.2`). */
   readonly body: AskBody
-  /** Encodes `body` from what was issued: called again only by `write-surface.2`'s off form. */
-  readonly encode: () => AskBody | FeroError
   /** A call's path (SHAPES 7.5 field 12): its row key, then its field path. Empty for a write. */
   readonly rows: readonly Step[]
   readonly path: readonly Step[]

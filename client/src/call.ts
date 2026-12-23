@@ -66,9 +66,9 @@ const encodeCall = (resource: string, key: readonly string[], steps: number, met
 
 /**
  * A call's checks at issue (2.6): its path, as a write's key is checked; its options; and that
- * the codec can put its steps. Gives its key, and what encodes its method and argument.
+ * the codec can put its steps. Gives its key, and its method and argument encoded once.
  */
-export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, encode: () => AskBody | FeroError } | FeroError => {
+export const callAtIssue = (resource: string, steps: readonly unknown[], method: string, arg: unknown, opts: unknown, tally: Tally): { key: Key, body: AskBody } | FeroError => {
   const key = steps.length === 0 ? noKey() : keyAtIssue(resource, steps, { type: 'remove', value: undefined })
   if (key instanceof FeroError) return key
   const bad = callOpts(resource, key.text, opts)
@@ -81,7 +81,8 @@ export const callAtIssue = (resource: string, steps: readonly unknown[], method:
     if (!(e instanceof Refused)) throw e
     return refused('unencodable', resource, { key: key.text, detail: e.message })
   }
-  return { key, encode: () => encodeCall(resource, key.text, bytes, method, arg, tally) }
+  const body = encodeCall(resource, key.text, bytes, method, arg, tally)
+  return body instanceof FeroError ? body : { key, body }
 }
 
 /**
