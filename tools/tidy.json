@@ -27,7 +27,6 @@
     "crates/kernel/tests/raft_door.rs": 2550,
     "crates/kernel/tests/threads.rs": 3050,
     "crates/raft/src/raft.rs": 2650,
-    "crates/sim-run/tests/kernel.rs": 1700,
     "crates/sim/src/full.rs": 3650,
     "crates/sim/src/full_threads.rs": 2150,
     "crates/sim/src/kernel_events.rs": 3600,
