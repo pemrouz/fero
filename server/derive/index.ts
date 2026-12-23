@@ -60,7 +60,7 @@ export const derive = (source: unknown, target: unknown, fn: unknown, opts?: unk
     groups: c.resource(GROUPS, ['line']),
     local: localOf(m, into, GROUPS),
     source: { name: from, id, groups: RESOURCE_GROUPS },
-    feed: { fresh: () => m.fresh(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
+    feed: { nextSub: () => m.nextSub(), sub: (message, fed) => { m.sub(message, fed) }, close: (sub) => { m.unsub(sub) } },
     fn: fn as (e: Entry) => unknown,
     name: picked.name,
     print: m.print,

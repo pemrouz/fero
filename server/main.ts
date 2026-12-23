@@ -115,8 +115,8 @@ interface Res {
   backed: Backed | null
 }
 
-/** Where fresh sub numbers start: app code may give its own local readers any number below. */
-export const FRESH_BASE = 2 ** 31
+/** Where `nextSub` starts: app code may give its own local readers any number below. */
+export const SUB_BASE = 2 ** 31
 
 /** What a step's start ticks: a deriver's runner. */
 export interface Ticker {
@@ -665,7 +665,7 @@ export class Main {
   }
 
   /** A sub number no subscription of this life holds: one above the highest made, from 2^31 up, so app code may number its own below. */
-  fresh(): number { return Math.max(this.#lastSub, FRESH_BASE) + 1 }
+  nextSub(): number { return Math.max(this.#lastSub, SUB_BASE) + 1 }
 
   /** Closes local reader `sub` (call 3, an `END` of code `end`, as the client's own close); anything that still names it is dropped. */
   unsub(sub: number): void {

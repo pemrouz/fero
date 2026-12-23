@@ -68,7 +68,7 @@ class Source implements Feed {
   #base = [1, 1]
   time = 1_700_000_000_000
 
-  fresh(): number { return ++this.#n }
+  nextSub(): number { return ++this.#n }
   sub(message: Uint8Array, fed: Fed): void {
     this.subs.push({ sub: readSub(message.subarray(MESSAGE_HEAD)), fed, closed: false, served: 0 })
   }
@@ -625,7 +625,7 @@ test('a SUB that throws closes the life\'s SUBs already open before the throw go
   const closed: number[] = []
   let n = 0
   const feed: Feed = {
-    fresh: () => ++n,
+    nextSub: () => ++n,
     sub: () => { if (n === 2) throw new Error('no room') },
     close: (sub) => { closed.push(sub) },
   }
