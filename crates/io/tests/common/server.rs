@@ -2,13 +2,14 @@
 //! the ports it listens on, and the test thread as its main thread.
 
 use std::net::TcpListener;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::kthread::Call;
 use ::io::line::TAKE_ROOM;
+use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 
@@ -80,6 +81,23 @@ pub fn ports(n: usize) -> Vec<String> {
 pub fn leads(s: &Server) -> bool {
     let st = s.stats();
     st.leads[0].load(Ordering::Acquire) && st.leads[1].load(Ordering::Acquire)
+}
+
+/// Runs a `load` of `o` for `n` writes on a thread of its own while this
+/// one turns `servers`, at most `ms`: each write answered, as
+/// [`Load::done`] gives them.
+///
+/// # Errors
+/// `load`'s own, and one when the time ran out.
+pub fn load_while_turning(servers: &[&Server], o: load::Opts, n: u64, ms: u64) -> Result<Vec<(u64, bool)>, String> {
+    let writer = thread::spawn(move || {
+        let mut l = Load::new(o);
+        l.run(n, &AtomicBool::new(false), true).map(|()| l.done().to_vec())
+    });
+    if !turn_all(servers, &mut Room::new(TAKE_ROOM), ms, || writer.is_finished()) {
+        return Err(format!("{n} writes of load do not end in {ms} ms"));
+    }
+    writer.join().map_err(|_| "load panicked".to_string())?
 }
 
 /// Turns of `s` until `what` holds, at most `ms`: whether it did.

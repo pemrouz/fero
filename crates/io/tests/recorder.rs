@@ -50,7 +50,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ::io::disk::{Disk, Hooked, Op, RealDisk};
-use ::io::load::{self, Load};
+use ::io::load;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
 use ::io::{journal, tape};
@@ -58,7 +58,7 @@ use common::bare::{boot_dir, cluster_up, group0, load_on, logs, tokens, until, P
 use common::client::{answer_to, hello, root_call, sealed, write};
 use common::grows;
 use common::replay::{replay_dir, replay_life, Replayed};
-use common::server::{self, led, open, ports, turn_until, Halts};
+use common::server::{self, led, load_while_turning, open, ports, turn_until, Halts};
 use common::Scratch;
 use wire::answer::DONE;
 use wire::tape::{kind, Event};
@@ -80,12 +80,8 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
 
 /// `n` writes through `load` while the test thread turns.
 fn writes(s: &Server, hosts: &[String], n: u64, stream: u64) {
-    let stop = Arc::new(AtomicBool::new(false));
     let o = load::Opts::new("shop", hosts, "orders", stream);
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(o).run(n, &st, true));
-    assert!(turn_until(s, 30_000, |_| writer.is_finished()), "load ends");
-    writer.join().unwrap().unwrap();
+    load_while_turning(&[s], o, n, 30_000).unwrap();
 }
 
 /// How many lives a trace holds: its epochs, each with a tape a kernel

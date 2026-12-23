@@ -60,7 +60,7 @@ use ::io::tape::Threads;
 use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
-use super::server::{self, leads, open, ports, turn_all, turn_until, Halts};
+use super::server::{self, leads, load_while_turning, open, ports, turn_all, turn_until, Halts};
 use super::{held_off, open_with, shown, tape_files, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
@@ -150,11 +150,7 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
     o.rows = 100_000;
-    let stop = Arc::new(AtomicBool::new(false));
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(o).run(WRITES, &st, true));
-    check!(turn_until(&s, 60_000, |_| writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&[&s], o, WRITES, 60_000)?;
     let applied = s.stats().applied[0].load(Ordering::Acquire);
     check!(s.stop(), "the first life stops cleanly");
 
@@ -206,11 +202,7 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x1ea5e);
     o.window = 256;
     o.rows = 100_000;
-    let stop = Arc::new(AtomicBool::new(false));
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(o).run(WRITES, &st, true));
-    check!(turn_until(&s, 60_000, |_| writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&[&s], o, WRITES, 60_000)?;
     let applied: Vec<u64> = s.stats().applied.iter().map(|a| a.load(Ordering::Acquire)).collect();
     check!(s.stop(), "the first life stops cleanly");
 

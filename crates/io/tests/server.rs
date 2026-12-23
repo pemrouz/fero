@@ -31,7 +31,7 @@ use ::io::timing::AskTimes;
 use ::io::{journal, links};
 use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
-use common::server::{self, leads, led, led_within, open, ports, turn_until, Halts};
+use common::server::{self, leads, led, led_within, load_while_turning, open, ports, turn_until, Halts};
 use common::{tape_files, who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
@@ -157,15 +157,8 @@ fn a_server_of_one_answers_writes_and_a_call_then_boots_again() {
     assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
 
     // `load`: 200 writes, 8 in flight.
-    let stop = Arc::new(AtomicBool::new(false));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(200, &st, true).map(|()| l.done().to_vec())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    let done = writer.join().unwrap().unwrap();
+    let done = load_while_turning(&[&s], o, 200, 20_000).unwrap();
     let mut numbers: Vec<u64> = done.iter().map(|d| d.0).collect();
     numbers.sort_unstable();
     assert_eq!(numbers, (1..=200).collect::<Vec<_>>(), "each write answered once");
@@ -229,12 +222,7 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
     o.tape_off = true;
     let s = led(o);
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
     assert_eq!(s.tape_counts().lost.load(Ordering::Acquire), 0, "nothing let go");
@@ -263,12 +251,7 @@ fn a_server_with_its_meter_on_counts_where_its_time_goes() {
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
     let (asks0, applied0) = (r(&m.asks), r(&m.applied));
     let o = load::Opts::new(PROJECT, &hosts, NAME, 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     assert!(turn_until(&s, 5_000, |_| r(&m.applied) > applied0), "the writes' entries applied");
     assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
     let client = ::io::steps::Input::Client as usize;
@@ -311,12 +294,7 @@ fn the_meter_counts_entries_of_every_resource() {
     let r = |c: &std::sync::atomic::AtomicU64| c.load(Ordering::Relaxed);
     let (entries0, applied0) = (r(&m.entries), r(&m.applied));
     let o = load::Opts::new(PROJECT, &hosts, names[1], 0x5eed);
-    let writer = thread::spawn(move || {
-        let mut l = Load::new(o);
-        l.run(50, &AtomicBool::new(false), true).map(|()| l.done().len())
-    });
-    assert!(turn_until(&s, 20_000, |_| writer.is_finished()), "load ends");
-    assert_eq!(writer.join().unwrap().unwrap(), 50, "each write answered");
+    assert_eq!(load_while_turning(&[&s], o, 50, 20_000).unwrap().len(), 50, "each write answered");
     let rise = || (r(&m.entries) - entries0, r(&m.applied) - applied0);
     let settled = turn_until(&s, 5_000, |_| {
         let (entries, applied) = rise();

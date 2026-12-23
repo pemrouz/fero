@@ -150,7 +150,7 @@ use wire::tape::{kind, Event};
 use wire::value::{put_value, Value};
 
 use super::client::{call, head, int, part, root_call, sealed, write, write_row, write_under, Client, Flowed};
-use super::server::{self, halted, leads, open, ports, take, turn_all, Halts};
+use super::server::{self, halted, leads, load_while_turning, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch, DIALS};
 use crate::check;
 
@@ -457,9 +457,7 @@ fn answers_to_two_threads_forwards_on_one_member_link_reach_each() -> Result<(),
     // write again gets one through on both groups first.
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x79);
     (o.first, o.rows, o.spread) = (1, 64, true);
-    let first = thread::spawn(move || Load::new(o).run(64, &AtomicBool::new(false), true));
-    check!(turn_all(&servers, &mut room, 20_000, || first.is_finished()), "the first writes end");
-    first.join().map_err(|_| "load panicked".to_string())??;
+    load_while_turning(&servers, o, 64, 20_000)?;
     let mut c = Client::new(&hosts[1]);
     let mut m = Vec::new();
     write(&mut m, 1, 1, 0);
@@ -497,12 +495,7 @@ fn a_thread_made_after_its_links_are_up_holds_them() -> Result<(), String> {
     }
     let led = |g: usize| servers.iter().any(|s| s.stats().leads[g].load(Ordering::Acquire));
     check!(turn_all(&servers, &mut room, 20_000, || led(0) && led(1)), "both groups elect a leader");
-    let stop = Arc::new(AtomicBool::new(false));
-    let o = load::Opts::new("shop", &hosts, "orders", 0x7a);
-    let st = Arc::clone(&stop);
-    let writer = thread::spawn(move || Load::new(o).run(400, &st, true));
-    check!(turn_all(&servers, &mut room, 30_000, || writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&servers, load::Opts::new("shop", &hosts, "orders", 0x7a), 400, 30_000)?;
     for s in started {
         check!(s.stop(), "a clean stop");
     }
@@ -1039,10 +1032,7 @@ fn a_take_s_record_names_each_thread_it_gathered() -> Result<(), String> {
     let _ = s.call(Call::Listen { resource: 1, on: true, fields: vec![0] });
     let mut o = load::Opts::new("shop", &hosts, "orders", 0x21);
     o.spread = true;
-    let stop = AtomicBool::new(false);
-    let writer = thread::spawn(move || Load::new(o).run(200, &stop, true));
-    check!(turn_all(&[&s], &mut room, 30_000, || writer.is_finished()), "the writes end");
-    writer.join().unwrap()?;
+    load_while_turning(&[&s], o, 200, 30_000)?;
     let _ = turn_all(&[&s], &mut room, 100, || false);
     check!(s.stop(), "a clean stop");
     check!(halted(&halts).is_empty(), "halted: {:?}", halted(&halts));
