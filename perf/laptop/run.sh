@@ -16,6 +16,8 @@
 #                                   flush ten times back to back, ten minutes' rest, once more
 #   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
 #                                   most bytes a Ready hands out, each value in turn, three rounds
+#   sh perf/laptop/run.sh shared    the sitting on shared kernel threads, alone, after part 2: the
+#                                   pins against the base, the dials, then two questions
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
 #   sh perf/laptop/run.sh status    the steps done so far
@@ -132,11 +134,12 @@ setup() {
 # data at tools/data.mjs's pin, linked for the world and the addon rows (part 2).
 data_pin() {
   [ -n "$DATA_PIN" ] || die "no pin in tools/data.mjs"
-  d=$SP/data-pin
-  [ -d "$d" ] || git clone -q https://github.com/pemrouz/data "$d"
-  if [ "$(git -C "$d" rev-parse HEAD)" != "$DATA_PIN" ]; then
-    git -C "$d" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$d" fetch -q origin
-    git -C "$d" checkout -q --detach "$DATA_PIN"
+  # Its own name: a step's folder is in `d`, which this must not move.
+  dp=$SP/data-pin
+  [ -d "$dp" ] || git clone -q https://github.com/pemrouz/data "$dp"
+  if [ "$(git -C "$dp" rev-parse HEAD)" != "$DATA_PIN" ]; then
+    git -C "$dp" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$dp" fetch -q origin
+    git -C "$dp" checkout -q --detach "$DATA_PIN"
   fi
   DATA_DIR=$SP/data-pin node "$ROOT/tools/data.mjs" >&2
 }
@@ -276,32 +279,96 @@ disk() {
   mark disk
 }
 
-# The dials' runs (5.5, "The dials: the picks"): perf/dials/judge.py's plan, each run a server pin
-# with its dial's value after the idle check, then the judge's readings and verdict a dial.
+# The dials' runs (5.5, "The dials"): perf/dials/judge.py's plan, each run a server pin, or P4's
+# plain case once on the addon, with its dial's value after the idle check; then the judge's
+# readings and verdict a dial. dials <folder> <mark> <dial>...
 dials() {
-  d=$OUT/dials
-  mkdir -p "$d"
-  say "the dials: io's binaries built first, untimed"
+  dd=$1 dm=$2
+  shift 2
+  mkdir -p "$dd"
+  data_pin
+  say "the dials: io's binaries and the addon's test build first, untimed"
   cargo build -q --release -p io --bins
-  for dial in threads ready; do
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  for dial in "$@"; do
     # shellcheck disable=SC2046
     set -- $(python3 -I "$ROOT/perf/dials/judge.py" plan "$dial")
-    while [ $# -ge 3 ]; do
-      round=$1 value=$2 pin=$3
-      shift 3
+    while [ $# -ge 4 ]; do
+      round=$1 value=$2 pin=$3 sw=$4
+      shift 4
       run=$dial-$value-$pin-$round
-      marked "dials.$run" && continue
-      if [ "$value" = code ]; then v=; else v="$dial=$value"; fi
-      rm -rf "$SP/pins-work"
-      timed "dials-$run" "$d/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$v" sh "$ROOT/perf/pins/run.sh" "$pin"
-      rm -rf "$SP/pins-work"
-      tail -n 1 "$d/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $d/$run.txt.part"
-      mv "$d/$run.txt.part" "$d/$run.txt"
-      mark "dials.$run"
+      marked "$dm.$run" && continue
+      [ "$sw" != - ] || sw=
+      rm -rf "$SP/pins-work" "$SP/addon-work"
+      if [ "$pin" = p4-real ]; then
+        timed "$dm-$run" "$dd/$run.txt" env ADDON_DIR="$SP/addon-work" ADDON_DIALS="$sw" ADDON_CASES=plain ADDON_RUNS=1 sh "$ROOT/perf/addon/run.sh" p4-real
+      else
+        timed "$dm-$run" "$dd/$run.txt" env PINS_DIR="$SP/pins-work" PINS_DIALS="$sw" sh "$ROOT/perf/pins/run.sh" "$pin"
+      fi
+      rm -rf "$SP/pins-work" "$SP/addon-work"
+      tail -n 1 "$dd/$run.txt.part" | grep -q '^ended ' || die "the dials' run $run did not end (exit $rc): see $dd/$run.txt.part"
+      mv "$dd/$run.txt.part" "$dd/$run.txt"
+      mark "$dm.$run"
     done
-    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$d" > "$d/$dial.txt"
-    tail -n 1 "$d/$dial.txt" >&2
+    python3 -I "$ROOT/perf/dials/judge.py" judge "$dial" "$dd" > "$dd/$dial.txt"
+    tail -n 1 "$dd/$dial.txt" >&2
   done
+}
+
+# The sitting on shared kernel threads (5.5, "The laptop's next sitting"): the base built once at
+# its commit; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed
+# run makes; the link threads and the spin as dials; then the free processors, only for a row where
+# shared read worse than the base, and the take times. Its runs and marks are its own (shared/,
+# shared.*), so an earlier sitting's do not hold it back.
+BASE_AT=8c257c76
+sitting() {
+  sd=$OUT/shared
+  mkdir -p "$sd"
+  data_pin
+  say "the sitting: io's binaries and the addon's test build first, untimed; the base at $BASE_AT once"
+  cargo build -q --release -p io --bins
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  if ! marked shared.base; then
+    rm -rf "$SP/base"
+    sh "$ROOT/perf/pins/keep.sh" "$SP/base" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
+    mark shared.base
+  fi
+  # PERF-08's own bar, C + 0.5 ms, from the floors' C.
+  c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
+  for s in perf08 perf09 perf09-meter perf09-writer perf11 p4-real kernel-step; do series "$s" base one shared; done
+  dials "$sd/dials" shared.dials threads spin
+  for s in perf11 p4-real; do
+    if grep -q '^turns shared.* against base: .*: worse$' "$sd/$s/turns.txt"; then series "$s-own" base shared; fi
+  done
+  series line base one shared
+}
+
+# One series of the sitting: series <name> <setting>..., the name a pin or a row on the addon, with
+# -meter or -own for that kind of form; the turns' reading in <name>/turns.txt.
+series() {
+  name=$1
+  shift
+  marked "shared.$name" && return 0
+  pin=${name%-meter}
+  pin=${pin%-own}
+  kind=
+  case $name in *-meter) kind=+meter ;; *-own) kind=+own ;; esac
+  forms=
+  for f in "$@"; do forms="$forms $f$kind"; done
+  case $pin in p4-real | kernel-step | line) pin=addon:$pin ;; esac
+  so=$sd/$name
+  # A series stopped after its last run, but before its mark, reads its runs again.
+  rm -f "$so/turns.txt"
+  log_start "shared-$name"
+  rc=0
+  # shellcheck disable=SC2086
+  env TURNS_BASE="$SP/base" TURNS_TIMING="sh $LAP/run.sh before shared-$name" PINS_DIR="$SP/pins-work" \
+    ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
+  log_stop "shared-$name"
+  stopped
+  [ $rc = 0 ] || die "the series $name stopped (exit $rc): see $so.log"
+  mark "shared.$name"
+  tail -n 3 "$so/turns.txt" >&2
 }
 
 # PERF-09's look on the laptop (5.5, "PERF-09's look on the laptop"): PERF-09 six times, plain and
@@ -541,8 +608,9 @@ step() {
     rt1) pins rt1 1 ;;
     tls) pins tls ;;
     disk) disk ;;
-    dials) dials ;;
+    dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
+    shared) sitting ;;
     *) die "no step $1" ;;
   esac
 }
@@ -572,12 +640,19 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials | meter)
+  disk | dials | meter | shared)
     ready
     rm -f "$OUT/stopped"
     step env
     step "$1" ;;
+  before)
+    # Before each run of a series (turns.sh's TURNS_TIMING): the work folders cleared, then the
+    # checks `timed` makes.
+    rm -rf "$SP/pins-work" "$SP/addon-work"
+    alone
+    idle "$2"
+    stopped ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,21p' "$0"; exit 2 ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac

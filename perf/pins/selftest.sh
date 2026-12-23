@@ -1,15 +1,16 @@
 #!/bin/sh
-# The self-test of perf/pins's readers (spec/SHELL.md 5.5, "The look at a
-# thread a group: what `perf/` reads, the picks"), on made-up readings: a
-# server's `meter` lines and snaps under one kernel thread and under a
-# thread a group, `look.py split`'s (a) to (c) with each bar met and each
-# missed, `ran.sh`'s check of the setting, and `turns.py`'s readings
-# against the base with a void run. Plain sh and python3, nothing built.
-# It ends `ok pins selftest`.
+# The self-test of perf/pins's readers (spec/SHELL.md 5.5, "Turns of
+# builds and thread settings" and "The laptop's next sitting"), on made-up
+# readings: a server's `meter` lines and snaps under one kernel thread,
+# under a thread a group and under shared threads, `look.py split`'s (a)
+# to (c) with each bar met and each missed, `ran.sh`'s check of the
+# setting, and `turns.py`'s readings: each form against the base of its
+# kind with a void run, P4's buckets pooled, and what is recorded beside.
+# Plain sh and python3, nothing built. It ends `ok pins selftest`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 fake=$(mktemp -d "${TMPDIR:-/tmp}/pins-self.XXXXXX")
-trap 'rm -rf "$fake"' EXIT
+trap '[ -n "${KEEP_FAKE:-}" ] || rm -rf "$fake"' EXIT
 python3 -I - "$fake" <<'PY'
 import json, os, sys
 f = sys.argv[1]
@@ -23,12 +24,12 @@ def line(at, v, head=''):
         kv.append('records=%d' % v['records'])
     return 'meter %sat=%d %s' % (head, at, ' '.join(kv))
 W = 2000000
-def run(folder, threads, records, run_ns, spin=10**8):
+def run(folder, threads, records, run_ns, spin=10**8, seats=None):
     """threads: [(k, group)]; one line pair and one snap thread each, on every server."""
     os.makedirs(folder)
     open(folder + '/writes', 'w').write('%d\n' % W)
     for s in '012':
-        out = ['up']
+        out = ['up'] + (['seats 1 %d %d' % seats] if seats else [])
         for (k, g), rec in zip(threads, records):
             head = '' if g == 'all' else 'thread=%d group=%s ' % (k, g)
             a = {'records': 0} if rec is not None else {}
@@ -60,6 +61,12 @@ for i, scale in enumerate([1.0, 1.1, 0.9]):
 # group, each bar missed: 70 % and 30 %, the busiest 5.5 s of work (65.5 %), the sum 11.0 s (1.31 times).
 for i in range(3):
     run('%s/bad-meter-%d' % (f, i + 1), grp, [0, 1400000, 600000], [3.1e9, 5.6e9, 2.6e9])
+# shared: every thread holding a group is `opened`; the seats line names the pin's two, 1 and 2, and
+# thread 3 holds none of its records. The work sums 6.3 s with the empty thread's 0.1 s.
+shr = [(0, 'none'), (1, 'opened'), (2, 'opened'), (3, 'opened')]
+for i in range(3):
+    run('%s/shared-meter-%d' % (f, i + 1), shr, [0, 1040000, 960000, 0], [0.5e9, 3.1e9, 2.9e9, 0.2e9], seats=(1, 2))
+    run('%s/seatless-meter-%d' % (f, i + 1), shr, [0, 1040000, 960000, 0], [0.5e9, 3.1e9, 2.9e9, 0.2e9])
 PY
 look=$here/look.py
 python3 -I "$look" meter "$fake/group-meter-1/out1" 1 2000000 "$fake/group-meter-1/threads-3" "$fake/group-meter-1/threads-13" >"$fake/m.txt"
@@ -88,6 +95,13 @@ python3 -I "$look" split "$fake"/one-meter-1 "$fake"/one-meter-2 -- "$fake"/grou
 want n.txt 'split server 2: not judged: 2 of 3 runs of one and 3 of 3 of group read'
 python3 -I "$look" split "$fake"/group-meter-? -- "$fake"/group-meter-? >"$fake/w.txt"
 want w.txt 'split server 1: left out, group-meter-1: 3 kernel threads in a run of one'
+python3 -I "$look" split-shared "$fake"/one-meter-? -- "$fake"/shared-meter-? >"$fake/sh.txt"
+want sh.txt 'split: 3 runs of one, 3 of shared'
+want sh.txt 'split server 1: (a) holds: thread 1 answers 52.0 % (middle of 52.0, 52.0, 52.0); thread 2 answers 48.0 % (middle of 48.0, 48.0, 48.0), within 35 to 65 %'
+want sh.txt "split server 1: (b) holds: the busiest kernel thread 1.50 us a write, 35.7 % of one's, at most 60 % (middle of 1.50, 1.50, 1.50)"
+want sh.txt "split server 1: (c) holds: the kernel threads summed 3.15 us a write, 0.75 times one's, at most 1.3 (middle of 3.15, 3.15, 3.15)"
+python3 -I "$look" split-shared "$fake"/one-meter-? -- "$fake"/seatless-meter-? >"$fake/sl.txt"
+want sl.txt 'split server 1: left out, seatless-meter-1: not two group threads with records'
 # ran.sh: what each server ran, from its node files.
 mkdir -p "$fake/r/a" "$fake/r/b/life" "$fake/r/c"
 echo 'fero-node 2 seed=1 first=1' >"$fake/r/a/node-1"
@@ -134,6 +148,45 @@ python3 -I "$here/turns.py" "$fake/t" perf09 3 base one group tree >"$fake/turns
 want turns.txt 'turns one: middle 250000 writes a second, of 250000, 245000, 270000'
 want turns.txt "turns one against base: middle 250000 against the base's worst 250000 writes a second, higher is better: not worse"
 want turns.txt "turns tree against base: middle 200000 against the base's worst 250000 writes a second, higher is better: worse"
-want turns.txt 'turns group against base: not judged, a void run (round 2: a session held)'
+want turns.txt 'turns group against base: not judged, a void run (group round 2: a session held)'
 want turns.txt "turns group round 2: 300000; build: the tree's; kernel threads group; void: a session held"
+# turns.py: a form on half the processors against the base so placed, with the writes a batch beside.
+mkdir -p "$fake/o"
+for form in base shared base-own shared-own; do
+  for r in 1 2 3; do
+    case $form in base) v=1100000 ;; shared) v=1000000 ;; base-own) v=1200000 ;; *) v=$((1190000 + r * 10000)) ;; esac
+    { printf 'pin perf11\nbuild: the tree%ss\nthe recorder: tape lost 0 bytes on all three\n' "'"
+      case $form in *-own) printf 'server 2: processors 0-5\n' ;; esac
+      printf 'perf11: delivered %d deliveries over seconds 3 to 13; %d a core-second against 3000000\n' $((v * 10)) $v
+      printf 'perf11 batches: server 2 built 9000 batches for 140000 writes answered, 15.56 writes a batch (recorded)\nstatus 0\n'
+    } >"$fake/o/$form-$r.txt"
+  done
+done
+python3 -I "$here/turns.py" "$fake/o" perf11 3 base shared base+own shared+own >"$fake/own.txt"
+want own.txt "turns shared against base: middle 1000000 against the base's worst 1100000 a core-second, higher is better: worse"
+want own.txt "turns shared+own against base+own: middle 1210000 against the base's worst 1200000 a core-second, higher is better: not worse"
+want own.txt "turns shared+own round 1: 1200000 (beside: 15.56); build: the tree's; kernel threads unsaid; processors server 2 0-5"
+# turns.py: P4's buckets pooled over a form's runs, against its bar.
+mkdir -p "$fake/p"
+for form in base shared; do
+  for r in 1 2 3; do
+    case $form in base) b='100:99 700:1' ;; *) b='100:98 700:2' ;; esac
+    printf 'row p4-real\np4-real plain run 1: with the wake counted p50 0.0505 p99 0.0505 max 0.3505 ms\np4-real plain run 1: wake-buckets %s\np4-real plain run 1: stop: yes\nstatus 0\n' "$b" >"$fake/p/$form-$r.txt"
+  done
+done
+python3 -I "$here/turns.py" "$fake/p" addon:p4-real 3 base shared >"$fake/p4.txt"
+want p4.txt 'turns base plain: the wake counted, pooled over 3 runs: p99 0.0505 ms, within 0.3 ms'
+want p4.txt 'turns shared plain: the wake counted, pooled over 3 runs: p99 0.3505 ms, over 0.3 ms, a miss'
+want p4.txt "turns shared plain against base: middle 0.0505 against the base's worst 0.0505 ms, p99 with the wake, lower is better: not worse"
+# turns.py: the time inside takes, with a take's p50 and p99 beside.
+mkdir -p "$fake/l"
+for form in base shared; do
+  for r in 1 2 3; do
+    case $form in base) v=2.5 ;; *) v=3.$r ;; esac
+    printf 'row line\nline plain run 1: takes 500, 1.250 ms inside them, %s %% of the windows; a take p50 2.0 us p99 6.0 us; 123456 bytes taken\nstatus 0\n' $v >"$fake/l/$form-$r.txt"
+  done
+done
+python3 -I "$here/turns.py" "$fake/l" addon:line 3 base shared >"$fake/line.txt"
+want line.txt "turns shared plain against base: middle 3.2 against the base's worst 2.5 % of the windows inside takes, lower is better: worse"
+want line.txt "turns base round 1: plain 2.5 (beside: p50 2.0 us p99 6.0 us); build: unsaid; kernel threads unsaid"
 echo "ok pins selftest"
