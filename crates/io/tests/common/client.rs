@@ -17,6 +17,7 @@ use wire::change::{Step, Type};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, VERSION};
 use wire::link::{put_hello, Hello, Role};
 use wire::value::{put_value, Value};
+use wire::version::Version;
 use wire::Keys;
 
 /// A frame of `messages`, sealed.
@@ -73,25 +74,45 @@ pub fn head<'a>(ask: u64, kind: AskKind, stream: u64, number: u64, path: &'a [u8
     }
 }
 
+/// An `ASK` message under `head`: `value` put at `[key]`, or a remove with
+/// none, guarded by `guard`.
+pub fn write_under(m: &mut Vec<u8>, head: &AskHead<'_>, key: &[&str], value: Option<&Value>, guard: Guard<'_>) {
+    let at = begin_ask(m, head);
+    let mut v = Vec::new();
+    if let Some(x) = value {
+        put_value(&mut v, x);
+    }
+    let steps: Vec<Step<'_>> = key.iter().map(|k| Step::Text(k)).collect();
+    let ty = if value.is_some() { Type::Update } else { Type::Remove };
+    put_ask_write(m, ty, &steps, &[], None, value.map(|_| &v[..]), guard);
+    end_message(m, at, 0).unwrap();
+}
+
+/// An ask's number as the value it writes.
+pub fn int(n: u64) -> Value {
+    Value::Int(i32::try_from(n).unwrap())
+}
+
 /// An `ASK` message, ask `n`: write `number` of stream `100 + g`, of
 /// `[<group g's partition>, "r<n>"]`.
 pub fn write(m: &mut Vec<u8>, n: u64, number: u64, g: u16) {
-    let at = begin_ask(m, &head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let (p, r) = (part(g), format!("r{n}"));
-    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-    end_message(m, at, 0).unwrap();
+    let h = head(n, AskKind::Write, 100 + u64::from(g), number, NO_PATH, 1);
+    write_under(m, &h, &[&part(g), &format!("r{n}")], Some(&int(n)), Guard::None);
 }
 
 /// An `ASK` message, ask `n`: write `number` of `stream`, of `[<group g's
 /// partition>, row]`, guarded as a new row.
 pub fn write_row(m: &mut Vec<u8>, n: u64, (stream, number): (u64, u64), (g, row): (u16, &str)) {
-    let at = begin_ask(m, &head(n, AskKind::Write, stream, number, NO_PATH, 1));
+    let h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
+    write_under(m, &h, &[&part(g), row], Some(&int(n)), Guard::Version(Version::ZERO));
+}
+
+/// An `ASK` message under `head`: a call of method `m` with 7.
+pub fn call_under(m: &mut Vec<u8>, head: &AskHead<'_>) {
+    let at = begin_ask(m, head);
     let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let new = Guard::Version(wire::version::Version::ZERO);
-    put_ask_write(m, Type::Update, &[Step::Text(&part(g)), Step::Text(row)], &[], None, Some(&v), new);
+    put_value(&mut v, &Value::Int(7));
+    put_call(m, "m", &v);
     end_message(m, at, 0).unwrap();
 }
 
@@ -105,20 +126,12 @@ pub fn call(m: &mut Vec<u8>, ask: u64, number: u64, g: u16) {
 pub fn call_in(m: &mut Vec<u8>, ask: u64, (stream, number): (u64, u64), g: u16) {
     let mut path = Vec::new();
     wire::change::put_key(&mut path, &[Step::Text(&part(g)), Step::Text("r")], &[]);
-    let at = begin_ask(m, &head(ask, AskKind::Call, stream, number, &path, 0));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(m, "m", &v);
-    end_message(m, at, 0).unwrap();
+    call_under(m, &head(ask, AskKind::Call, stream, number, &path, 0));
 }
 
 /// An `ASK` message: a root call (no row key) of method `m`, ask `ask`.
 pub fn root_call(m: &mut Vec<u8>, ask: u64) {
-    let at = begin_ask(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(m, "m", &v);
-    end_message(m, at, 0).unwrap();
+    call_under(m, &head(ask, AskKind::Call, 300, 0, NO_PATH, 0));
 }
 
 /// The bytes a link has brought, as whole frames.

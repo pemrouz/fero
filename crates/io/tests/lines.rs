@@ -23,12 +23,13 @@ use ::io::load::{self, Load};
 use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
+use common::client::{head, write_under};
 use common::replay::{line, setting, viewed};
 use common::server::{items, open, ports, Halts};
 use common::srows::member_opts;
 use common::Scratch;
-use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{put_steps, Step, Type};
+use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
+use wire::change::{put_steps, Step};
 use wire::hand::{put_hand_in, Head, Outcome};
 use wire::tape::{kind, Event, Hand};
 use wire::value::{put_value, Value};
@@ -367,27 +368,8 @@ fn cut(mut trace: Trace, seen: &[Vec<u8>]) {
 /// An own ask on local link 0: a write of row `r` of partition `p` of `name`.
 fn own_ask(out: &mut Vec<u8>, ask: u64, name: &str, p: &str) {
     out.extend_from_slice(&[0; 4]);
-    let head = AskHead {
-        ask,
-        kind: AskKind::Write,
-        resource: kernel::resource_id("shop", name),
-        check: None,
-        stream: 0,
-        number: 1,
-        floor: 1,
-        copy: 0,
-        call_id: ask,
-        time_left: 5_000,
-        before: 0,
-        stage: 0,
-        path: NO_PATH,
-        count: 1,
-    };
-    let at = begin_ask(out, &head);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(1));
-    put_ask_write(out, Type::Update, &[Step::Text(p), Step::Text("r")], &[], None, Some(&v), Guard::None);
-    wire::frame::end_message(out, at, 0).unwrap();
+    let head = AskHead { resource: kernel::resource_id("shop", name), ..head(ask, AskKind::Write, 0, 1, NO_PATH, 1) };
+    write_under(out, &head, &[p, "r"], Some(&Value::Int(1)), Guard::None);
 }
 
 /// A resource closed with an own ask's answer not yet taken, beside

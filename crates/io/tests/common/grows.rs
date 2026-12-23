@@ -144,13 +144,12 @@ use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{begin_ask, put_ask_write, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::{self, end_message, CAP};
+use wire::ask::{AskKind, Guard, NO_PATH};
+use wire::frame::{self, CAP};
 use wire::tape::{kind, Event};
 use wire::value::{put_value, Value};
 
-use super::client::{call, head, part, root_call, sealed, write, write_row, Client, Flowed};
+use super::client::{call, head, int, part, root_call, sealed, write, write_row, write_under, Client, Flowed};
 use super::server::{self, halted, leads, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch, DIALS};
 use crate::check;
@@ -298,12 +297,8 @@ pub fn told(
 /// in stream 0, which the door answers `forbidden` at once, on whatever
 /// copy takes it.
 fn forbidden(m: &mut Vec<u8>, n: u64, g: u16) {
-    let at = begin_ask(m, &head(n, AskKind::Write, 0, 1, NO_PATH, 1));
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-    let (p, r) = (part(g), format!("r{n}"));
-    put_ask_write(m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-    end_message(m, at, 0).unwrap();
+    let h = head(n, AskKind::Write, 0, 1, NO_PATH, 1);
+    write_under(m, &h, &[&part(g), &format!("r{n}")], Some(&int(n)), Guard::None);
 }
 
 /// Call 1's entry: the end of root call `ask` on `link`, group "none".
@@ -1480,12 +1475,9 @@ fn a_link_one_thread_closes_hands_out_what_waits_for_another() -> Result<(), Str
     let mut all = Vec::new();
     for n in 1..=20 {
         let mut m = Vec::new();
-        let at = begin_ask(&mut m, &head(2 * n, AskKind::Write, 100, n, NO_PATH, 1));
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Text("x".repeat(20 << 10)));
-        let (p, r) = (part(0), format!("r{n}"));
-        put_ask_write(&mut m, Type::Update, &[Step::Text(&p), Step::Text(&r)], &[], None, Some(&v), Guard::None);
-        end_message(&mut m, at, 0).unwrap();
+        let h = head(2 * n, AskKind::Write, 100, n, NO_PATH, 1);
+        let long = Value::Text("x".repeat(20 << 10));
+        write_under(&mut m, &h, &[&part(0), &format!("r{n}")], Some(&long), Guard::None);
         write(&mut m, 2 * n + 1, n, 1);
         all.extend_from_slice(&sealed(&m));
     }

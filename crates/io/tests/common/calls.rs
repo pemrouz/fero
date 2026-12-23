@@ -71,14 +71,12 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use kernel::resource_id;
 use wire::answer::{DONE, LAPSED};
-use wire::ask::{begin_ask, put_ask_write, AskKind, Check, Guard, NO_PATH};
-use wire::change::{Step, Type};
-use wire::frame::end_message;
+use wire::ask::{AskKind, Check, Guard, NO_PATH};
 use wire::tape::{kind, put_hand, Group, Hand};
-use wire::value::{put_value, Value};
+use wire::value::Value;
 use wire::Reader;
 
-use super::client::{call, head, part, root_call, sealed, write, write_row, Client};
+use super::client::{call, head, part, root_call, sealed, write, write_row, write_under, Client};
 use super::grows::{beside, holders, one_server, opts, root_end, tape_bytes, threads_events, told, Seen};
 use super::server::{halted, leads, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch};
@@ -191,15 +189,7 @@ fn write_to(
     let mut h = head(n, AskKind::Write, stream, number, NO_PATH, 1);
     h.resource = if checked { [0; 16] } else { resource_id("shop", name) };
     h.check = checked.then_some(Check { name, version: 1, incarnation: 0 });
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    if let Some(x) = value {
-        put_value(&mut v, &Value::Int(x));
-    }
-    let steps: Vec<Step<'_>> = key.iter().map(|k| Step::Text(k)).collect();
-    let ty = if value.is_some() { Type::Update } else { Type::Remove };
-    put_ask_write(&mut m, ty, &steps, &[], None, value.map(|_| &v[..]), Guard::None);
-    end_message(&mut m, at, 0).unwrap();
+    write_under(&mut m, &h, key, value.map(Value::Int).as_ref(), Guard::None);
     m
 }
 

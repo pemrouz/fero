@@ -25,16 +25,13 @@ use ::io::server::{hand_call, Opts, Server, SHARED_PIECE};
 use ::io::tape::{Threads, Trace};
 use kernel::resource_id;
 use wire::answer::{DONE, WRONG_CLUSTER};
-use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_PATH};
-use wire::change::{Step, Type};
+use wire::ask::{AskHead, AskKind, Guard, NO_PATH};
 use wire::code::CONFLICT;
-use wire::frame::end_message;
 use wire::tape::Event;
-use wire::value::{put_value, Value};
 use wire::version::Version;
 
 use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE, PROJECT};
-use common::client::{head, part, sealed, Client};
+use common::client::{call_under, head, int, part, sealed, write_under, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
 use common::server::{halted, open, ports, take, turn_all, Halts};
@@ -79,12 +76,8 @@ fn write(resource: &str, ask: u64, (stream, number): (u64, u64), (g, row): (u16,
     let mut m = Vec::new();
     let h =
         AskHead { resource: resource_id("shop", resource), ..head(ask, AskKind::Write, stream, number, NO_PATH, 1) };
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(i32::try_from(ask).unwrap()));
     let guard = if new { Guard::Version(Version::ZERO) } else { Guard::None };
-    put_ask_write(&mut m, Type::Update, &[Step::Text(&part(g)), Step::Text(row)], &[], None, Some(&v), guard);
-    end_message(&mut m, at, 0).unwrap();
+    write_under(&mut m, &h, &[&part(g), row], Some(&int(ask)), guard);
     sealed(&m)
 }
 
@@ -264,12 +257,8 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let mut c = Client::new(&hosts[0]);
     let mut m = Vec::new();
     // Numbered 0, as a call with no row is.
-    let h = AskHead { resource: resource_id("shop", "c"), floor: 0, ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
-    let at = begin_ask(&mut m, &h);
-    let mut v = Vec::new();
-    put_value(&mut v, &Value::Int(7));
-    put_call(&mut m, "m", &v);
-    end_message(&mut m, at, 0).unwrap();
+    let h = AskHead { resource: resource_id("shop", "c"), ..head(1, AskKind::Call, 7, 0, NO_PATH, 0) };
+    call_under(&mut m, &h);
     c.send(&sealed(&m));
     // Taken by hand, so the close comes between the call and its end.
     let mut hands = Vec::new();
