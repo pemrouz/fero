@@ -897,7 +897,8 @@ impl Monitor {
                             panic!("monitor: frames: server {server} sent Raft verb {v:#x} that does not read: {e:?}")
                         });
                         let h = rv.head();
-                        let asks = matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
+                        let asks =
+                            matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
                         self.raft_heads.push((*link, h.from, h.to, asks));
                         if let wire::raft::Raft::Append(a) = rv {
                             for e in a.entries().filter_map(|e| e.batch) {
