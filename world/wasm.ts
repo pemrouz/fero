@@ -16,8 +16,8 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key', 'grow', 'heal', 'wipe'] as const
 export type ConfigName = typeof CONFIGS[number]
 
-/** The module's worlds, by their index: crates/sim's `FullConfig::ALL`. */
-const WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe']
+/** The module's worlds, by their index: crates/sim's `FullConfig::ALL` (test/dash.test.ts holds the two equal). */
+export const MODULE_WORLDS: readonly ConfigName[] = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'grow', 'heal', 'wipe']
 
 /** One seed in this many rests (server/DESIGN.md 2.5). */
 const REST_EVERY = 4n
@@ -90,7 +90,7 @@ export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe']
 export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still' && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
-export const rustIndex = (config: ConfigName): number => WORLDS.indexOf(CONFIG[config].world ?? config)
+export const rustIndex = (config: ConfigName): number => MODULE_WORLDS.indexOf(CONFIG[config].world ?? config)
 
 /** One group's cut of a log: its number, its cut index, each slot's last sequence up to it. */
 export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }

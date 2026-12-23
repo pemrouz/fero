@@ -1,7 +1,7 @@
 // The dashboard (world/dash.ts; spec/RECORDER.md 2.11), on small files of seed lines written in a
 // temporary folder: the counts with a red line among green ones, the chaos in words, a red seed's
-// two commands, the same bytes twice, a page with nothing from outside, the box, and the copy of
-// `FullConfig` held to crates/sim/src/full.rs.
+// two commands, the same bytes twice, a page with nothing from outside, the box, and the copies of
+// `FullConfig` held to crates/sim: its fields and the module's world index.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { HEAL, WORLDS, chaos, read } from '../dash.ts'
-import { CONFIG, CONFIGS, ROOT } from '../wasm.ts'
+import { CONFIG, CONFIGS, MODULE_WORLDS, ROOT } from '../wasm.ts'
 
 const DASH = path.join(ROOT, 'world', 'dash.ts')
 const line = (c: string, seed: number, heal: number, lost = 40): string => `${c} ${seed} ${1000 + seed} ${'0123456789abcdef'} heal ${heal} crashes 2 cuts 1 lost ${lost} gains 9`
@@ -186,10 +186,11 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown> } => {
   return { all: [...all.matchAll(/"([^"]+)"/g)].map((x) => x[1] as string), worlds }
 }
 
-test('the copy of FullConfig is full.rs\'s, field for field, and the heal is runner.ts\'s', () => {
+test('the copy of FullConfig is full.rs\'s, field for field, as is the module\'s world index; the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
   assert.equal(rust.all.length, 15)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
+  assert.deepEqual(MODULE_WORLDS, rust.all, 'the module\'s worlds, by index, are FullConfig::ALL')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
   for (const c of CONFIGS) assert.ok(WORLDS[CONFIG[c].world ?? c] !== undefined, `configuration ${c} has a world`)
   const runner = readFileSync(path.join(ROOT, 'world', 'runner.ts'), 'utf8')
