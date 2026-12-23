@@ -231,20 +231,42 @@ impl Window {
     /// The notice of a record that moved `p`'s version, `row` its number
     /// and `flags` SHAPES 10.6's for the record alone (its change type, and
     /// bits 3 and 5), folded into the row's notice in the open window
-    /// (spec/SURFACE.md 5.15, pick 1). `fresh` says the open window saved or
+    /// (spec/SURFACE.md 5.15). `fresh` says the open window saved or
     /// made `p` in this record, so the row has no notice yet and its notice
     /// goes where the copy or the mark noted: it is pushed with no look.
-    /// Any other record finds the row's notice out of line. Always inline,
-    /// as [`Window::save`] is.
+    /// Any other record finds the row's notice out of line. Gives where the
+    /// row's notice is in the window's notices. Always inline, as
+    /// [`Window::save`] is.
     #[inline(always)]
-    pub(crate) fn notice(&mut self, p: &mut Place, row: u32, flags: u8, fresh: bool) {
+    pub(crate) fn notice(&mut self, p: &mut Place, row: u32, flags: u8, fresh: bool) -> u32 {
         let version = p.applied();
         if fresh {
+            let at = self.next_notice();
             self.notices.push(Notice { flags, row, version, bytes: None });
             touch!(self, window, size::<Notice>());
-            return;
+            return at;
         }
-        self.fold(p, row, flags, version);
+        self.fold(p, row, flags, version)
+    }
+
+    /// The notice of a later record of a run (spec/SURFACE.md 5.14), a
+    /// field set on a row there, whose run's notice [`Window::notice`] gave
+    /// as `at`: folded into it with no look but that it names the row (its
+    /// version, its change type, bit 3 while every record left the row as
+    /// it was; no such record takes the row out), else as `notice` folds
+    /// it. Gives where the row's notice is.
+    #[inline]
+    pub(crate) fn notice_at(&mut self, p: &mut Place, at: u32, row: u32, flags: u8) -> u32 {
+        let version = p.applied();
+        match self.notices.get_mut(ix(at)) {
+            Some(n) if n.row == row => {
+                touch!(self, window, size::<Notice>());
+                n.version = version;
+                n.flags = (flags & Notice::TYPE) | (n.flags & flags & Notice::SAME);
+                at
+            }
+            _ => self.fold(p, row, flags, version),
+        }
     }
 
     /// The notice of a record on a row that may have its notice in the open
@@ -255,14 +277,14 @@ impl Window {
     /// bit 3 while every record left the row as it was, bit 5 when the row
     /// was there as the last take left it and is not now, and let go when it
     /// was not there then and is not now. Not found, a notice is pushed and
-    /// its place noted.
+    /// its place noted. Gives where the row's notice is.
     ///
     /// # Panics
     /// When the open window neither saved nor made `p`: the apply saves a
     /// found place before any record that can move it (`apply.rs`).
     #[cold]
     #[inline(never)]
-    fn fold(&mut self, p: &mut Place, row: u32, flags: u8, version: Version) {
+    fn fold(&mut self, p: &mut Place, row: u32, flags: u8, version: Version) -> u32 {
         assert!(p.mark() == self.number, "row-store.4: a notice of a row the open window neither saved nor made");
         // Whether the row was there as the last take left it, and where its
         // notice is.
@@ -290,6 +312,7 @@ impl Window {
                 if back {
                     self.dropped -= 1;
                 }
+                at
             }
             _ => {
                 let at = self.next_notice();
@@ -306,6 +329,7 @@ impl Window {
                     Some(k) => self.saved[ix(k)].notice = at,
                     None => p.set_made_notice(at),
                 }
+                at
             }
         }
     }
@@ -514,7 +538,7 @@ mod tests {
     }
 
     /// A row's records fold into its one notice in the window
-    /// (spec/SURFACE.md 5.15, pick 1): the version after its last record,
+    /// (spec/SURFACE.md 5.15): the version after its last record,
     /// the last record's change type, bit 3 while every record left the
     /// row as it was, bit 5 when it was there as the last take left it and
     /// is not now; a row made in the window and taken out is let go, and a

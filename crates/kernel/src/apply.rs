@@ -225,7 +225,7 @@ impl Group {
             // Runs are looked for only in a batch a merge was judged into
             // (spec/SURFACE.md 5.14), so every other batch walks a loop with
             // no look for one; whether or not something listens, since a
-            // take's notices are one a row (5.15, pick 4).
+            // take's notices are one a row (5.15).
             if self.tail.front().is_some_and(|b| b.runs) && !self.alone() {
                 self.apply_rows::<true>(c, e, fx);
             } else {
@@ -611,7 +611,7 @@ impl Rows<'_> {
         // is read in each arm from what it reads already, and done there, in
         // one cold call on the place the arm holds.
         // `fresh`: the open window saved or made the row in this record, so
-        // the row has no notice yet (spec/SURFACE.md 5.15, pick 3).
+        // the row has no notice yet (spec/SURFACE.md 5.15).
         let (row, folded, fresh) = match to {
             To::Row(r) => {
                 let p = c.place_mut(r);
@@ -707,7 +707,7 @@ impl Rows<'_> {
     /// [`Rows::ran`] does not mirror makes it false here, in one place. A
     /// walk looks for runs whether or not something listens: a take's
     /// notices are one a row, so no notice carries a row inside the run
-    /// (spec/SURFACE.md 5.15, pick 4). Off,
+    /// (spec/SURFACE.md 5.15). Off,
     /// each of `fold-all.1` and `row-version.1` folds the run a record at a
     /// time, where that id's own site in the fold breaks the rule as before
     /// the run's pass.
@@ -760,7 +760,7 @@ impl Rows<'_> {
         let p = c.place_mut(row);
         let fresh = self.window.save(p, self.big);
         let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
-        let mut made = 0u32;
+        let (mut made, mut at) = (0u32, if fresh { RunNotice::Fresh } else { RunNotice::Find });
         let (Ok(count) | Err(count)) = taken;
         for i in 0..count {
             let r = if i == 0 {
@@ -781,7 +781,7 @@ impl Rows<'_> {
             made += u32::from(match taken {
                 Ok(_) => {
                     touch!(self, places, 16 + u64::from(r.value.len));
-                    self.ran(c, row, i, bytes, v, fresh)
+                    self.ran(c, row, i, bytes, v, &mut at)
                 }
                 // The row is not an object: each record alone. A run's
                 // records are field sets, which carry no end.
@@ -851,7 +851,7 @@ impl Rows<'_> {
         let p = c.place_mut(row);
         let fresh = self.window.save(p, self.big);
         let taken = fold_run(p, self.big, self.fold, core::iter::once(set).chain(more));
-        let mut made = 0u32;
+        let (mut made, mut at) = (0u32, if fresh { RunNotice::Fresh } else { RunNotice::Find });
         let (Ok(count) | Err(count)) = taken;
         let mut again = *recs;
         for i in 0..count {
@@ -877,7 +877,7 @@ impl Rows<'_> {
                     #[cfg(feature = "tally")]
                     let len = if i == 0 { change.value().map_or(0, len64) } else { u64::from(r.len) };
                     touch!(self, places, 16 + len);
-                    self.ran(c, row, i, r.bytes, v, fresh)
+                    self.ran(c, row, i, r.bytes, v, &mut at)
                 }
                 // The row is not an object: each record alone, read again.
                 Err(_) => {
@@ -899,15 +899,14 @@ impl Rows<'_> {
     /// version `v`, as [`Rows::change`] applies it alone: the run's pass
     /// wrote the row, so only what that record does beside the row is done
     /// here, from what its set did. Gives whether it moved the version,
-    /// folded into the row's notice (`fresh`: the pass saved the row before
-    /// it, so set 0's notice is the row's first in the window). Its caller
-    /// counts the place's touch, with the value's length.
+    /// folded into the run's notice, which `at` finds. Its caller counts
+    /// the place's touch, with the value's length.
     ///
     /// This and `change` are one law: each step here mirrors one of
     /// `change`'s for a field set on a row there, and a step added to
     /// `change` for such a record is mirrored here or stops a run in
     /// [`Rows::can_run`].
-    fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version, fresh: bool) -> bool {
+    fn ran(&mut self, c: &mut Chunks, row: u32, i: u32, bytes: bool, v: Version, at: &mut RunNotice) -> bool {
         let p = c.place_mut(row);
         let folded = run_set(p, self.fold, i, v);
         p.set_bytes_applied(bytes || p.bytes_applied());
@@ -920,9 +919,25 @@ impl Rows<'_> {
         }
         let Folded::Moved { same } = folded else { return false };
         let flags = Type::Update.code() | if same { Notice::SAME } else { 0 };
-        self.window.notice(c.place_mut(row), row, flags, fresh && i == 0);
+        let p = c.place_mut(row);
+        *at = RunNotice::At(match *at {
+            RunNotice::At(k) => self.window.notice_at(p, k, row, flags),
+            RunNotice::Fresh => self.window.notice(p, row, flags, i == 0),
+            RunNotice::Find => self.window.notice(p, row, flags, false),
+        });
         true
     }
+}
+
+/// Where a run's notice is (spec/SURFACE.md 5.15): its first set's goes
+/// where the pass's save noted, when the pass saved the row (`Fresh`), or
+/// is found (`Find`); once a set made it, at its place (`At`), where each
+/// later set folds.
+#[derive(Clone, Copy)]
+enum RunNotice {
+    Fresh,
+    Find,
+    At(u32),
 }
 
 /// A field set one text step deep: its name and its value.
@@ -1227,7 +1242,7 @@ mod tests {
     /// records that moved a version, and each take's notices, its flags,
     /// row, version and bytes, in order. A take after each record shows
     /// what that record does to its row's notice alone (spec/SURFACE.md
-    /// 5.15, pick 1).
+    /// 5.15).
     fn each_alone(
         g: &mut Group,
         c: &mut Chunks,
@@ -1250,7 +1265,7 @@ mod tests {
     /// Each record that moves a version, alone in its take, makes its
     /// row's notice: its flags, row and version. In one entry the same
     /// records fold into the row's one notice, and a row made and removed
-    /// in one take gets none (spec/SURFACE.md 5.15, pick 1).
+    /// in one take gets none (spec/SURFACE.md 5.15).
     #[test]
     fn each_record_that_moves_a_version_makes_its_rows_notice() {
         #[cfg(feature = "switch")]
@@ -1305,8 +1320,8 @@ mod tests {
     /// A field remove shares a whole remove's change type, but only a whole
     /// remove takes the row out, so only its notice says the row is gone.
     /// Alone in its take each record shows it; in one entry the row's one
-    /// notice says what the last record left (spec/SURFACE.md 5.15, pick
-    /// 1).
+    /// notice says what the last record left (spec/SURFACE.md
+    /// 5.15).
     #[test]
     fn a_notice_says_the_row_is_gone_only_after_a_whole_remove() {
         #[cfg(feature = "switch")]
