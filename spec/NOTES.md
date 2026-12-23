@@ -146,7 +146,7 @@ These come from V5-42, which put a server's rows and its built-in checks in Rust
     - The next model that judges answers takes the four properties the stream model lacked ([models/call-stream](../models/call-stream/README.md), "What it found that still binds").
 51. **A server's rows of groups it is not a copy of** (`whole-hold.1`, `hold.1`). One backing means the row store holds them too, applied from a subscription's frames, not from a log the server keeps. In slice 1 every server is a copy of both groups. **Closes by** slice 2, when a fourth machine joins.
 53. **The split key index's slice** (`data-store.1`). It serves only a store that holds its rows, a client's, past 16,777,216 rows. **Closes by** slice 3, where it is placed today.
-55. **A kernel that runs ahead of the main thread** (`row-store.8`, ROWSTORE part 5). Until its read-again item in slice 2, the kernel waits past a set size of untaken notices: the ask inbox pauses with the group's applies held. That is the one allowed stand-in (V5-61), a page line and not a ledger record. The mark model for cuts moved to slice 2 with it (V5-58; [models/rowstore-mark](../models/rowstore-mark/README.md)).
+55. **A kernel that runs ahead of the main thread** (`row-store.8`, ROWSTORE part 5). Until its read-again item in slice 2, nothing bounds the notices the main thread has not taken. A wait was allowed as a stand-in (V5-61) and was not built (SHELL 2.8).
 
 ## Answered
 
