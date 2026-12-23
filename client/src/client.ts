@@ -25,9 +25,11 @@ import { Refused } from './codec/num.ts'
 import { ANSWER, DELTA, END, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
-import { type Parts, versionText } from './codec/version.ts'
+import { versionText } from './codec/version.ts'
 import { type Drained, type Link, LinkFault, Links } from './link.ts'
-import { Routes, notNow } from './route.ts'
+import { NOT_NOW_MS, Routes, notNow } from './route.ts'
+import { Behind } from './behind.ts'
+import { Queue } from './queue.ts'
 import { type Attempt, Stream, Streams, gapAgain, isLatest, leftOut, neverLogged } from './session.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, keyAtIssue } from './key.ts'
@@ -41,7 +43,6 @@ import { isLens } from './lens.ts'
 import { AGAIN_MS, type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
-import { atOrPast } from './positions.ts'
 import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
@@ -55,20 +56,6 @@ export const WRITE_MS = 10_000
  * turn the answer came, so a server that answers `gap` at once meets one copy a tick.
  */
 export const GAP_MS = 1
-/**
- * Off the line, a copy refused `retry` or `no-leader` whose retry after is 0, the kernel's, or
- * a write's told `unknown` goes again this long after, or at once when the client learns a new
- * leader of its group: the line's wait (client DESIGN 2.4, "The wait after not now" and "The
- * wait after `unknown`"; spec/SHELL.md 2.8).
- */
-export const NOT_NOW_MS = 50
-/**
- * The most app writes a client holds unanswered, and their most bytes, 2^26 (64 MiB): past
- * either a write is refused `backpressure` where it is issued (`write-surface.12`; spec/SURFACE.md
- * 5.10 pick 8). Its `retryAfter` is `NOT_NOW_MS`, the client's own wait after a not-now refusal.
- */
-export const QUEUE_MOST = 512
-export const QUEUE_BYTES = 2 ** 26
 /** The system resource whose hint rides beside a client's first open (2.2 step 4). */
 export const SESSIONS = '#sessions'
 
@@ -133,20 +120,6 @@ interface Hint {
    * pick 6): it goes on that link alone, its answer refuses no open, and it ends with the link.
    */
   fixed: Link | null
-}
-
-/** A write's `done` that waits for a selection here to reach its version (`subscribe.25`). */
-interface Parked { readonly a: Attempt, readonly at: Parts, readonly ack: Ack | Ack[] }
-
-/** A `set(fn)`'s next read, waiting for a selection here to pass a conflict's `current` (`write-surface.9`). */
-interface Later {
-  readonly res: string
-  readonly holder: Holder | null
-  readonly slot: number
-  readonly key: string
-  readonly at: Parts
-  readonly go: () => void
-  readonly stop: (e: unknown) => void
 }
 
 /** No step: the path of an attempt that is no call. */
@@ -233,18 +206,12 @@ export class Client {
   readonly #resources = new Map<string, Resource>()
   #hints: Hint[] = []
   #open: Attempt[] = []
-  /** The writes' answers that wait for a selection (`subscribe.25`). */
-  #parked: Parked[] = []
-  /** `set(fn)`s whose next read waits for a selection here (`write-surface.9`). */
-  #later: Later[] = []
+  /** The writes' answers and `set(fn)`s that wait for a selection here. */
+  readonly #behind = new Behind(this.reads)
   /** `set(fn)`s not ended: each holds the process, as a write does. */
   #setFns = 0
-  /**
-   * The app's writes not yet answered, and their encoded bytes (`write-surface.12`): each such
-   * attempt holds its bytes in `queued` until its end.
-   */
-  #queued = 0
-  #queueBytes = 0
+  /** The app's writes not yet answered: each such attempt holds its bytes in `queued` until its end. */
+  readonly #queue = new Queue()
   /** What the selections are given (select.ts). */
   readonly #net: Net
   /** On the line, a copy refused `retry` or `no-leader` waits this long. */
@@ -280,7 +247,7 @@ export class Client {
       poke: () => { this.#poke() },
       fault: (link, e) => { this.#fault(link, e) },
       print: opts.print ?? print,
-      moved: (res) => { this.#settle(res) },
+      moved: (res) => { this.#behind.moved(res) },
     }
     this.#lineWait = opts.lineWait ?? 0
     if (!(this.#lineWait >= 0)) throw new RangeError('fero: a line wait of no length')
@@ -467,7 +434,7 @@ export class Client {
     if (hook !== null) return hook({ ...item, resource: name, body })
     // An app's write counts in the queue; a marked one, the lease's and the line's do not.
     const counted = !marked && this.#counts(res)
-    const full = counted ? this.#full(name, key.text, body.bytes.length) : null
+    const full = counted ? this.#queue.full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     return this.#issue({ res, holder, kind: 'write', stream, slot, given: given?.number, marked, body, encode, key: key.text, told, counted })
@@ -511,7 +478,7 @@ export class Client {
     const body = encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
-    const full = counted ? this.#full(name, key.text, body.bytes.length) : null
+    const full = counted ? this.#queue.full(name, key.text, body.bytes.length) : null
     if (full !== null) return full
     const slot = slotOfStep(key.rows[0] as Step)
     return this.#issue({ res, holder, kind: 'write', stream: this.session, slot, marked: false, body, encode, key: key.text, counted })
@@ -519,18 +486,6 @@ export class Client {
 
   /** Whether a write to `res` counts in the queue (`write-surface.12`): an app's, on a client, not fero's own. */
   #counts(res: Resource): boolean { return this.#links.line === null && res.name !== SESSIONS }
-
-  /**
-   * `backpressure` for a write of `bytes` while 512 writes wait, or when it would take their
-   * bytes past 64 MiB (`write-surface.12`; spec/SURFACE.md 5.10 pick 8); else null. Nothing is
-   * sent and no number taken.
-   */
-  #full(name: string, key: readonly string[] | undefined, bytes: number): FeroError | null {
-    // Off, there is no limit.
-    if (!rule('write-surface.12', () => this.#queued >= QUEUE_MOST || this.#queueBytes + bytes > QUEUE_BYTES, false)) return null
-    const detail = this.#queued >= QUEUE_MOST ? `${QUEUE_MOST} writes wait for their answers` : 'the writes that wait for their answers would pass 64 MiB'
-    return refused('backpressure', name, { ...(key === undefined ? {} : { key }), retryAfter: NOT_NOW_MS, detail })
-  }
 
   /**
    * `methods-only` for a client's plain write (`write-surface.14`), or bare mark (`mark`,
@@ -568,7 +523,7 @@ export class Client {
     // A full queue refuses it here, before its first read, with nothing sent and `fn` not called
     // (`write-surface.12`; spec/SURFACE.md 5.10 pick 8): its first write's bytes are not known
     // yet, so they count as none. Each of its writes is checked again as it is issued.
-    const full = this.#counts(res) ? this.#full(name, key.text, 0) : null
+    const full = this.#counts(res) ? this.#queue.full(name, key.text, 0) : null
     if (full !== null) return full
     const rows = key.rows as string[]
     const path = key.path as string[]
@@ -582,12 +537,7 @@ export class Client {
         if (res.destroyed || holder?.closed === true) return Promise.reject(refused('destroyed', name, { key: key.text, detail: 'set(fn) on a destroyed handle' }))
         return this.reads.get(this.#net, res, rows, path, true)
       },
-      wait: (current, go, stop) => {
-        const held = this.reads.heldAt(name, slot, row)
-        if (held === null || (held.at !== null && atOrPast(held.at, current))) return false
-        this.#later.push({ res: name, holder, slot, key: row, at: current, go, stop })
-        return true
-      },
+      wait: (current, go, stop) => this.#behind.add({ res: name, slot, row, at: current, go, fn: { holder, stop } }),
       write: (value, cond, told) => {
         const w = this.write(at, [...rows, ...path], 'update', value, { if: cond }, undefined, told)
         return w instanceof FeroError ? w : null
@@ -650,7 +600,7 @@ export class Client {
     const body = b.body ?? encode()
     if (body instanceof FeroError) return body
     const counted = this.#counts(res)
-    const full = counted ? this.#full(name, undefined, body.bytes.length) : null
+    const full = counted ? this.#queue.full(name, undefined, body.bytes.length) : null
     if (full !== null) return full
     return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body, encode, key: first.key.text, items: b.items.map((i) => i.key.text), counted }) as Handle<Ack[]>
   }
@@ -763,10 +713,7 @@ export class Client {
     }
     this.#open.push(a)
     // An app's write waits in the queue until its answer (`write-surface.12`).
-    if (counted) {
-      this.#queued++
-      this.#queueBytes += body.bytes.length
-    }
+    if (counted) this.#queue.add(body.bytes.length)
     this.#poke()
     return handle
   }
@@ -913,10 +860,7 @@ export class Client {
       if (a.state === 'done' || !(a.holder === h || (last && a.resource === h.res.name))) continue
       this.#drop(a, 'destroyed', 'destroy() while it was in flight', true)
     }
-    // A set(fn) waiting to read again: none of its writes is out, so it ends refused.
-    const stopped = this.#later.filter((w) => w.holder === h || (last && w.res === h.res.name))
-    this.#later = this.#later.filter((w) => !stopped.includes(w))
-    for (const w of stopped) w.stop(refused('destroyed', w.res, { key: [w.key], detail: 'destroy() while set(fn) waited to read again' }))
+    this.#behind.stop(h, last)
   }
 
   /**
@@ -1007,7 +951,7 @@ export class Client {
   waits(): boolean {
     for (const res of this.#resources.values()) if (res.name !== SESSIONS && !res.told && !res.destroyed) return true
     for (const a of this.#open) if (a.state !== 'done' && a.resource !== SESSIONS) return true
-    return this.#parked.length > 0 || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
+    return this.#behind.any || this.#setFns > 0 || this.reads.waiting() || this.reads.watching()
   }
 
   /**
@@ -1267,12 +1211,10 @@ export class Client {
           const at = ans.version
           // Under a selection here, it waits until the selection has its version (`subscribe.25`).
           // Off, it resolves at its answer.
-          if (at !== null && rule('subscribe.25', () => this.#waits(a, at), false)) {
-            this.#end(a, true, ack, false, true)
-            this.#parked.push({ a, at, ack })
-          } else {
-            this.#end(a, true, ack, false)
-          }
+          // A write's key rides in its body; its text names the row.
+          const wait = at === null || a.slot === null ? null : { res: a.resource, slot: a.slot, row: a.key[0] ?? null, at, go: () => { a.end(true, ack) } }
+          const waits = wait !== null && rule('subscribe.25', () => this.#behind.add(wait), false)
+          this.#end(a, true, ack, false, waits)
         }
         return
       case GAP: {
@@ -1403,63 +1345,23 @@ export class Client {
 
   /**
    * Ends `a`: its handle, and its number in its stream, a hole when it will never be in the log.
-   * `parked`: its handle is told later, by `#settle` (`subscribe.25`).
+   * `waits`: its handle is told later (`subscribe.25`).
    */
-  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, parked = false): void {
+  #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
     if (a.state === 'done') return
     a.state = 'done'
     if (a.queued >= 0) {
-      this.#queued--
-      this.#queueBytes -= a.queued
+      this.#queue.drop(a.queued)
       a.queued = -1
     }
     // An old life's number is forgotten with its life: it settles nothing in the new one.
     if (a.slot !== null && a.life === a.stream.life) a.stream.settle(a.resource, a.slot, a.number, hole)
-    if (!parked) a.end(ok, value)
+    if (!waits) a.end(ok, value)
   }
 
   /** Ends `a` with no answer: outcome `unknown` once a copy of it left, `refused` before. */
   #drop(a: Attempt, code: 'unknown' | 'destroyed', detail: string, hole: boolean): void {
     this.#end(a, false, new FeroError({ code, outcome: a.left ? 'unknown' : 'refused', resource: a.resource, key: keyOf(a), attempt: a.name, detail }), hole)
-  }
-
-  /**
-   * Whether a write's `done` at `v` waits: a selection here holds its row and has not reached
-   * `v` (2.14 pick 16), or holds it with its picture still to come, which may be behind `v`.
-   */
-  #waits(a: Attempt, v: Parts): boolean {
-    if (a.slot === null) return false
-    // A write's key rides in its body; its text names the row.
-    const held = this.reads.heldAt(a.resource, a.slot, a.key[0] ?? null)
-    return held !== null && (held.at === null || !atOrPast(held.at, v))
-  }
-
-  /**
-   * A selection of `res` moved or ended: each write's answer that waited on it and need not now
-   * resolves, and each `set(fn)` that waited on it to read again reads (`write-surface.9`).
-   */
-  #settle(res: string): void {
-    if (this.#parked.length > 0) {
-      const go: Parked[] = []
-      this.#parked = this.#parked.filter((p) => {
-        if (p.a.resource !== res || this.#waits(p.a, p.at)) return true
-        go.push(p)
-        return false
-      })
-      for (const p of go) p.a.end(true, p.ack)
-    }
-    // Each set(fn) whose selection has passed its conflict's current, or holds the row no more, reads again.
-    if (this.#later.length > 0) {
-      const go: Later[] = []
-      this.#later = this.#later.filter((w) => {
-        if (w.res !== res) return true
-        const held = this.reads.heldAt(res, w.slot, w.key)
-        if (held !== null && (held.at === null || !atOrPast(held.at, w.at))) return true
-        go.push(w)
-        return false
-      })
-      for (const w of go) w.go()
-    }
   }
 
   /**
