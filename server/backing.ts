@@ -46,8 +46,6 @@ export type Telling = 'none' | 'told' | { readonly threw: unknown }
 export interface Backed {
   /** The handle app code reads: a fresh source once user code disposed the last one. */
   readonly data: Data
-  /** Whether `data` listens to the resource, as its last call to `listen` said. */
-  listening(): boolean
   /**
    * Tells one take's items of the resource. Each body is a view of `bytes`. Throws when the take
    * cannot be told: an item that does not read, a refusal of `data`'s, or a source that broke; each
@@ -303,8 +301,6 @@ export class Backing implements RowBacking {
     })
   }
 
-  listening(): boolean { return this.#on && !this.#closed }
-
   /**
    * Reads every item whole into `#ops` (pick 10): true for a listened take, false for a lean one.
    * Items not all listened or all lean are Node's fault (pick 9).
@@ -444,7 +440,6 @@ export const lifeData = (): MakeData => {
         if (b.gone()) make()
         return b.data as Data
       },
-      listening: () => b.listening(),
       tell: (bytes, items) => b.tell(bytes, items),
       close: () => { b.close() },
     }

@@ -25,6 +25,7 @@
 // fault or the line's, never the app's, so the caller lets it go up.
 import { Reader } from '../client/src/codec/num.ts'
 import { readId16 } from '../client/src/codec/cursor.ts'
+import { SLOTS } from '../client/src/codec/slot.ts'
 import { type End, readEnd } from '../client/src/codec/flow.ts'
 import { type Answer, readAnswer } from '../client/src/codec/answer.ts'
 import { type Ask, readAsk } from '../client/src/codec/ask.ts'
@@ -125,11 +126,11 @@ const body = (kind: number, b: Uint8Array, at: number): Item => {
         const len = r.varint()
         const group = r.u16()
         const zero = r.u32()
-        if (first !== next || len === 0 || first + len > 4096 || group > 1 || zero !== 0) fail(at, kind, `a slot run from ${first} of ${len}`)
+        if (first !== next || len === 0 || first + len > SLOTS || group > 1 || zero !== 0) fail(at, kind, `a slot run from ${first} of ${len}`)
         layout.push({ first, len, group })
         next = first + len
       }
-      if (next !== 4096) fail(at, kind, `a layout that ends at slot ${next}`)
+      if (next !== SLOTS) fail(at, kind, `a layout that ends at slot ${next}`)
       const rows = r.varint()
       if (!r.done()) fail(at, kind, 'bytes after the row count')
       return { kind, number, id, runs, layout, rows }

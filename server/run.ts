@@ -514,7 +514,4 @@ export class Run {
    * and no answer a batch ended `unknown` could still get in this step.
    */
   get done(): boolean { return this.#over && this.#sent.size === 0 && this.#absorb.size === 0 }
-
-  /** Whether the run's last entry has gone, or a loss ended it. */
-  get over(): boolean { return this.#over }
 }

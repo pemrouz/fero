@@ -334,7 +334,6 @@ test('listen is call 7 at once: fields as one-step paths, [] and null the whole 
   k.listen(true, null)
   k.listen(false, null)
   assert.deepEqual(calls.map((c) => { const x = c as { on: boolean, fields: FieldList | null }; return [x.on, fieldText(x.fields)] }), [[true, ['a', 'b']], [true, null], [true, null], [false, null]])
-  assert.equal(k.listening(), false)
 })
 
 for (const how of ['listened', 'records'] as const) {

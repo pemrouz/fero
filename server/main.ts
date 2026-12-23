@@ -241,7 +241,7 @@ export class Main {
     for (const t of this.#tickers) if (t.tick(now)) this.#reacting = true
   }
 
-  /** How many tickers tick at each step's start. */
+  /** How many tickers tick at each step's start (for the tests). */
   get ticking(): number { return this.#tickers.size }
 
   /**
@@ -581,7 +581,7 @@ export class Main {
     }
   }
 
-  /** Whether this life's copy of a group leads, and in which term, as kind 3 last said. */
+  /** Whether this life's copy of a group leads, and in which term, as kind 3 last said (for the tests). */
   leads(group: Group): { leads: boolean, term: number } | undefined { return this.#leads.get(groupKey(group)) }
 
   /**
