@@ -348,7 +348,7 @@ Boot flushes each segment it read, by `fdatasync` on its read-only handle, befor
 
 #### Its tests
 
-`crates/io/tests/boot.rs` and `journal.rs` hold the tables, over `FaultDisk` (5.3). A power cut there loses what no flush covered, and may keep a torn part of it or leave a hole in it, since Linux promises nothing about unflushed bytes. `crash.rs` kills a real process with `SIGKILL`. The page cache survives that, so it shows a process's death and never a missing flush.
+`crates/io/tests/common/jrows.rs` holds the tables, over `FaultDisk` (5.3). A power cut there loses what no flush covered, and may keep a torn part of it or leave a hole in it, since Linux promises nothing about unflushed bytes. `crash.rs` kills a real process with `SIGKILL`. The page cache survives that, so it shows a process's death and never a missing flush.
 
 ### 2.6 Raft inside Node
 
@@ -994,7 +994,7 @@ Under `one` there is no front, hub, hand-off, frame in part or join, and each st
 - `bare` runs `shared` unless `FERO_BARE_THREADS` says `one` or `group`.
 - The test world runs `group` unless `--threads` says `one`, `shared2`, `shared3` or `shared4`. Its kept seed lines are `group`'s (`world/sweep/`) and `one`'s (`world/sweep/one/`). Each Node is an actor of its own there, and hand-offs are deliveries in order with drawn delays (`crates/sim/src/full_threads.rs`).
 
-`crates/io/tests/groups.rs` and `shared.rs` run the same rows on real threads and sockets, under `group` and on 2 and 4 shared threads (5.3).
+`crates/io/tests/plants.rs` and `shared.rs` run the same rows on real threads and sockets, under `group` and on 2 and 4 shared threads (5.3).
 
 #### Not built yet
 

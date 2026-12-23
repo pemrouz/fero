@@ -42,7 +42,10 @@
 //!
 //! `tools/rule-scan.mjs` checks that no two ledger ids share a hash.
 
-#![cfg_attr(not(feature = "switch-env"), no_std)]
+#![cfg_attr(not(any(feature = "switch-env", feature = "plants")), no_std)]
+
+#[cfg(feature = "plants")]
+pub mod plants;
 
 /// FNV-1a over the id's bytes, 64 bits. Runs while compiling.
 #[must_use]

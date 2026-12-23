@@ -245,12 +245,13 @@ fn a_long_step_on_the_kernel_thread_keeps_the_lease() -> Result<(), String> {
     let starter = FaultDisk::new(who_ns2(42), &world);
     let r = open_with(&starter, &dir);
     let still = stats.steps.load(Ordering::Acquire) == last;
-    let caught = turn_until(&s, &mut room, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
-    drop(s);
     if let Ok((o, _)) = r {
+        drop(s);
         let _ = o.life.release();
         return Err("the starter took the dir from a live holder, whose kernel thread was in a long step".into());
     }
+    let caught = turn_until(&s, &mut room, 30_000, |s| s.stats().applied[0].load(Ordering::Acquire) >= applied);
+    drop(s);
     check!(held_off(&r), "the starter was refused, not dir-held: {}", shown(&r));
     check!(still, "the starter's judgement outlasted the step: no bite here");
     check!(caught, "the second life restored what the first applied");

@@ -10,9 +10,7 @@
 //! restores what the first life applied, through the reader's thread.
 //! The counted block (5.5) is read in both lives: it must be 0. Each life's
 //! clean stop leaves its tape whole, its last event a digest of every
-//! input, and `node-<E>`, what its Node was made with (2.9). The rows on
-//! one server's threads (`tests/common/srows.rs`) run here with every rule
-//! on.
+//! input, and `node-<E>`, what its Node was made with (2.9).
 
 mod common;
 
@@ -1321,22 +1319,9 @@ fn a_read_back_past_a_mebibyte_steps_from_the_readers_first() {
     }
 }
 
-#[test]
-fn the_rows_on_one_servers_threads() {
-    let mut red = Vec::new();
-    for (name, row) in common::srows::SERVER_ROWS {
-        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(row)) {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => red.push(format!("{name}: {why}")),
-            Err(_) => red.push(format!("{name}: panicked")),
-        }
-    }
-    assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
-}
-
 /// 2.14's rows at the process: a dir boot refuses stops the start with the
 /// refusal's name, never a server on a dir it cannot read. Boot's own
-/// table (`tests/boot.rs`) holds each stop at the reader; this holds that
+/// table (`tests/common/jrows.rs`) holds each stop at the reader; this holds that
 /// `Server::start` passes it on by its SHAPES 11.7 name (V5-59), for a
 /// condemned dir and a file of another dir (`dir-condemned`, 129) and a
 /// file whose version boot cannot read (`dir-version`, 131). A tainted

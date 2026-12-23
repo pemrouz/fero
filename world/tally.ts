@@ -3,7 +3,7 @@
 // TypeScript half (a site in client/ or server/), as rule-scan finds them; an id is caught when
 // every half is, and a half is caught by a named test or by a seed.
 //   A named test: a TypeScript half's line of tools/bite.mjs reads red; a Rust half's
-//   `*_off_bites` test in crates/kernel/tests passes, flow's `each_marker_bites` passes with the id in its list, or
+//   `*_off_bites` test in crates/kernel/tests passes, flow's `tests/plants.rs` passes with the id in its list, or
 //   `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
 //   `ok plant` on one of the id's configurations, tried in order; the kernel's 33 by

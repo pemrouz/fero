@@ -17,6 +17,9 @@ switch = []
 # A test build that also reads the rule id from the environment (RULE_OFF) at the first
 # marker it meets, so no test binary needs a line of code. Uses std; never in a release.
 switch-env = ["switch"]
+# The runner that switches each of a crate's markers off in turn (src/plants.rs). Uses std;
+# for tests alone. It turns no switch on: without `switch` it runs the rows only.
+plants = []
 
 [dependencies]
 

@@ -189,7 +189,7 @@ above.
 
 ## Tests
 
-`tests/flow.rs` runs the F-flow event table (`tests/common/rows.rs`, the
+`tests/plants.rs` runs the F-flow event table (`tests/common/rows.rs`, the
 log read's rows in `tests/common/log.rs`, and question 27's in
 `tests/common/cut.rs`, which join each picture's cut rows as a client
 does, strictly, and run 300 seeded pictures of rows of many sizes, values
@@ -204,9 +204,9 @@ and in order, and that no link passes its cap. Another runs 150 seeded
 rounds of log readers on a small ring, Node feeding them from a model log
 that is cut now and then, and checks that each reader gets every batch it
 is owed once and in order, and ends `expired` only when the log no longer
-holds one. `tests/plants.rs` switches each of the
+holds one. Then it switches each of the
 twelve markers off in turn and checks that a row it names goes red, and
-that every marker has a plant. `tests/rules.rs` reads the source for what
+that every marker has a plant ([rule](../rule/src/plants.rs)). `tests/rules.rs` reads the source for what
 the crate must not use. Two unit tests in the source hold a part's run to
 its part alone, and the ring's charges to what a 64-bit build lays out.
 

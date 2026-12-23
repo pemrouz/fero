@@ -1,21 +1,10 @@
-//! Each of `io`'s rule markers bites (spec/SHELL.md 5.4, gate 2): with the
-//! rule switched off, the rows of the lease, journal, boot and links tables
-//! that name it go red, and with every rule on they are green.
-//!
-//! The switch is one number for the whole process, so this binary has one
-//! test, which switches each rule off in turn. With `IO_PLANTS_SHOW` set it
-//! prints the rows each id turns red. The heavy rows,
-//! the power-cut sweep, run once with every rule on, then only for the ids
-//! that name them (SHELL 2.5); so do the links table's rows on sockets
-//! (SHELL 2.7) and the rows on one server's threads (2.2), each table
-//! alone for an id that names a row of it. The kernel's `link-pings.1`
-//! bites here too, on three servers' threads.
+//! The lease, journal, boot and links tables and the rows on servers'
+//! threads (spec/SHELL.md 5.3): every row green, then each of `io`'s rule
+//! markers switched off in turn (`rule::plants`; 5.4, gate 2).
 
 mod common;
 
-use std::collections::BTreeSet;
-use std::io::Write;
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use rule::plants::Plants;
 
 /// Each id with a switch in `io`, and a row its off form must turn red; an
 /// id listed twice must turn both red.
@@ -103,93 +92,26 @@ const PLANTS: &[(&str, &str)] = &[
 
 /// Ids whose marker is the kernel's, and whose bite needs `io`'s threads:
 /// the switch is one number for the process, so it reaches the kernel's
-/// markers here too (SHELL 2.2). Kept apart, since
-/// `every_marker_has_a_plant` lists `io`'s own markers.
+/// markers here too (SHELL 2.2).
 const KERNEL_PLANTS: &[(&str, &str)] = &[("link-pings.1", "a_quiet_cluster_loses_no_member_link")];
 
-/// A table of rows.
-type Rows = &'static [(&'static str, common::Row)];
-
-/// The heavy tables: the power-cut sweep, the links table's rows on
-/// sockets, and the rows on servers' threads.
-const HEAVY: [Rows; 5] = [
-    common::jrows::HEAVY_ROWS,
-    common::lrows::SOCKET_ROWS,
-    common::srows::SERVER_ROWS,
-    common::grows::GROUP_ROWS,
-    common::calls::CALL_ROWS,
-];
-
-/// The rows that are red now, a panic counted as red: the light tables'
-/// and those of the `heavy` ones given.
-fn red(heavy: &[Rows]) -> Vec<&'static str> {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let red = common::rows::ROWS
-        .iter()
-        .chain(common::jrows::JOURNAL_ROWS)
-        .chain(common::jrows::BOOT_ROWS)
-        .chain(common::lrows::LINK_ROWS)
-        .chain(heavy.iter().copied().flatten())
-        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
-        .map(|(name, _)| *name)
-        .collect();
-    std::panic::set_hook(hook);
-    red
-}
-
 #[test]
-fn each_marker_bites() {
-    rule::switch_all_on();
-    assert_eq!(red(&HEAVY), Vec::<&str>::new(), "red with every rule on");
-    let show = std::env::var_os("IO_PLANTS_SHOW").is_some();
-    let mut missed = Vec::new();
-    for &(id, row) in PLANTS.iter().chain(KERNEL_PLANTS) {
-        rule::switch_off(id);
-        // A heavy table runs only for the id that names a row of it, or
-        // each, to show what goes red.
-        let heavy: Vec<Rows> = HEAVY
-            .into_iter()
-            .filter(|t| t.iter().any(|(name, _)| *name == row) || (show && row_is_heavy(row)))
-            .collect();
-        let red = red(&heavy);
-        rule::switch_all_on();
-        if show {
-            // Shown on request: which rows each id's off form turns red.
-            let _ = writeln!(std::io::stderr(), "{id} off: {red:?}");
-        }
-        if !red.contains(&row) {
-            missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
-        }
-    }
-    assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
-}
-
-/// Whether a heavy table holds `row`.
-fn row_is_heavy(row: &str) -> bool {
-    HEAVY.iter().any(|t| t.iter().any(|(name, _)| *name == row))
-}
-
-/// Every id the source marks is in the lists above, and each listed id is
-/// marked: a marker added without a plant fails here.
-#[test]
-fn every_marker_has_a_plant() {
-    fn walk(dir: &std::path::Path, ids: &mut BTreeSet<String>) {
-        for f in std::fs::read_dir(dir).unwrap() {
-            let path = f.unwrap().path();
-            if path.is_dir() {
-                walk(&path, ids);
-                continue;
-            }
-            let text = std::fs::read_to_string(path).unwrap();
-            for part in text.split("rule!(").skip(1) {
-                let part = part.trim_start().strip_prefix('"').unwrap();
-                ids.insert(part.split('"').next().unwrap().to_string());
-            }
-        }
-    }
-    let mut ids = BTreeSet::new();
-    walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src")), &mut ids);
-    let listed: BTreeSet<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
-    assert_eq!(ids, listed);
+fn every_row_is_green_and_each_marker_bites() {
+    let plants = Plants {
+        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
+        plants: PLANTS,
+        elsewhere: KERNEL_PLANTS,
+        tables: &[
+            common::rows::ROWS,
+            common::jrows::JOURNAL_ROWS,
+            common::jrows::BOOT_ROWS,
+            common::lrows::LINK_ROWS,
+            common::lrows::SOCKET_ROWS,
+            common::srows::SERVER_ROWS,
+            common::grows::GROUP_ROWS,
+            common::calls::CALL_ROWS,
+        ],
+        ..Plants::NONE
+    };
+    plants.check();
 }
