@@ -13,7 +13,7 @@ A mistake is caught when
 Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), HEAVY (an optional wrapper command), WORKERS (default 2),
 LIMIT (seconds one run may take, default 3600).
-Usage: mutate.py [id ...]   writes results/mutants.json and results/mutants.md
+Usage: mutate.py [id ...]   writes results/mutants.json and, with no id, results/mutants.md
        mutate.py --report   writes mutants.md again from mutants.json
 """
 import json, os, re, shutil, subprocess, sys, time
@@ -207,6 +207,9 @@ def main():
         old_rows = {r["id"]: r for r in json.load(open(path))} if os.path.exists(path) else {}
         old_rows.update({r["id"]: r for r in rows})
         json.dump([old_rows[k] for k in sorted(old_rows)], open(path, "w"), indent=1)
+    if want:
+        print("results/mutants.md is left as it is: a run of every mistake writes it, or --report once mutants.json holds them all")
+        return
     report(json.load(open(path)), out)
 
 GROUPS = [
