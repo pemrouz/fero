@@ -82,15 +82,15 @@ export const partitionOf = (target: string, h: bigint): string => `${target}/${h
 /** A joined-slot row's key in its partition. */
 export const joinRow = (s: number, o: number): string => `j:${s}:${o}`
 
-/** Each client's streams, by name part (`Streams.of`). */
-const held = new WeakMap<Client, Map<bigint, Streams>>()
+/** Each client's streams, by name part (`OutStreams.of`). */
+const held = new WeakMap<Client, Map<bigint, OutStreams>>()
 
 /**
  * The streams of one reader in one process, one per source slot, made at their first use and
  * kept across its lives. Each new issuer starts each kept stream again under its own id, so its
  * first ask to each slot names 0 before it (`stream-numbers.3`).
  */
-export class Streams {
+export class OutStreams {
   readonly h: bigint
   readonly #client: Client
   readonly #kept = new Map<number, Stream>()
@@ -108,12 +108,12 @@ export class Streams {
    * A name part's streams on `client` (pick 4): one set a client and name part, so a runner
    * started after another stopped takes the streams it made, whose ids the client holds for them.
    */
-  static of(client: Client, h: bigint): Streams {
+  static of(client: Client, h: bigint): OutStreams {
     let mine = held.get(client)
     if (mine === undefined) held.set(client, mine = new Map())
     const part = h & NAME_MASK
     let s = mine.get(part)
-    if (s === undefined) mine.set(part, s = new Streams(client, part))
+    if (s === undefined) mine.set(part, s = new OutStreams(client, part))
     return s
   }
 
@@ -154,7 +154,7 @@ export interface IssuerOpts {
   groups: Resource
   /** The reader name, for the printed line. */
   name: string
-  streams: Streams
+  streams: OutStreams
   /** The joined set `J` the life read (2.3): pairs of a source slot and an output slot. */
   joined: Iterable<readonly [number, number]>
   /** The home slot, joined for every source slot (`joined-slots.2`); null only with that rule switched off. */
@@ -203,7 +203,7 @@ export class Issuer {
   readonly #target: Resource
   readonly #groups: Resource
   readonly #name: string
-  readonly #streams: Streams
+  readonly #streams: OutStreams
   readonly #home: number | null
   readonly #end: (e: unknown) => void
   readonly #say: (line: string) => void

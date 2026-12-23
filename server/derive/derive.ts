@@ -28,7 +28,7 @@ import { mono } from '../../client/src/world.ts'
 import { type Change, type Step } from '../../client/src/codec/change.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { type End } from '../../client/src/codec/flow.ts'
-import { Issuer, Streams, namePart } from './issue.ts'
+import { Issuer, OutStreams, namePart } from './issue.ts'
 import { type Local, type Restart, restart } from './marks.ts'
 import { type Feed, type Rec, SourceReader, type Source } from './reader.ts'
 
@@ -110,7 +110,7 @@ export class Loop implements Runner {
   readonly #o: StartOpts
   readonly #say: (line: string) => void
   readonly #h: bigint
-  readonly #streams: Streams
+  readonly #streams: OutStreams
   #reader: SourceReader | null = null
   #stopping = false
   /** Ends the running life. */
@@ -129,7 +129,7 @@ export class Loop implements Runner {
     this.#o = o
     this.#say = o.say ?? ((line) => { console.error(line) })
     this.#h = namePart(o.name)
-    this.#streams = Streams.of(o.client, this.#h)
+    this.#streams = OutStreams.of(o.client, this.#h)
     this.done = this.#run()
   }
 

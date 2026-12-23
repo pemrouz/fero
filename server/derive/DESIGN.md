@@ -138,7 +138,7 @@ Numbers are `bigint`: past sequence 2^45 they pass 2^53, where a JavaScript numb
 
 #### Across lives
 
-The streams are kept per client and name part (`Streams.of`), since the client lets one stream object hold an id. A new life starts each kept stream again under its own id, so its first ask to each slot names 0 as the number before it (`stream-numbers.3`), which the judge takes at any mark.
+The streams are kept per client and name part (`OutStreams.of`), since the client lets one stream object hold an id. A new life starts each kept stream again under its own id, so its first ask to each slot names 0 as the number before it (`stream-numbers.3`), which the judge takes at any mark.
 
 ### 2.3 Joined slots, the home slot and the claim
 

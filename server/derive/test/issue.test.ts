@@ -13,7 +13,7 @@ import { FROM } from '../../../client/src/write.ts'
 import { FeroError } from '../../../client/src/error.ts'
 import { MARK_STREAM } from '../../../client/src/codec/record.ts'
 import { slotOfText } from '../../../client/src/codec/slot.ts'
-import { BARE_EVERY, DONE_PART, Issuer, Streams, WRITES_MAX, hid, joinRow, namePart, partitionOf, sid } from '../issue.ts'
+import { BARE_EVERY, DONE_PART, Issuer, OutStreams, WRITES_MAX, hid, joinRow, namePart, partitionOf, sid } from '../issue.ts'
 
 /** The home slot the tests' lives use. */
 const HOME = 4095
@@ -38,7 +38,7 @@ interface Life {
   t: Opened
   target: Resource
   groups: Resource
-  streams: Streams
+  streams: OutStreams
   iss: Issuer
   ends: unknown[]
   said: string[]
@@ -60,7 +60,7 @@ const life = async (o: { joined?: readonly (readonly [number, number])[], manual
   const groups = s.client.resource(GROUPS, ['a'])
   await go(s)
   const name = o.name ?? 'totals'
-  const base = { name, s, t, target, groups, streams: new Streams(s.client, namePart(name)), ends: [], said: [] }
+  const base = { name, s, t, target, groups, streams: new OutStreams(s.client, namePart(name)), ends: [], said: [] }
   return { ...base, iss: issuer(base, o.joined) }
 }
 
