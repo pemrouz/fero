@@ -1,9 +1,10 @@
 # A clean stop behind a partition
 
-The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 4 owes: a clean stop, with a leaver cut off from part of its groups, and the drain, the calls and the whole-project stop that HEAL 2.7 added. No product code. Two TLA+ specs, one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
+The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 4 owes: a clean stop, with a leaver cut off from part of its groups, and the drain, the calls and the whole-project stop that HEAL 2.7 added. No product code. Three TLA+ specs, one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
 - [Leave.tla](Leave.tla): the leave (HEAL 2.7, LAYERS 8.9 B): `clean-stop.1` to `.6`, `meta-members.1` and `.2`, the healing steps a leave rides on (HEAL 2.5), the leaver's ask and the leader's answer as messages.
 - [Drain.tla](Drain.tla): the drain (`clean-stop.7`, `planner-hints.6`), the calls through a stopping server (HEAL 2.7, "Calls are not cut off"; `route-forward.3`) and a whole project stopped at once ("A whole project stops at once", with the pings' drained flag).
+- [Steady.tla](Steady.tla): the third reading ("The third reading", at the end): Leave.tla's leave under writes that never stop (HEAL 7.2 item 15), the page's lean, and what a group is left with (`clean-stop.1`, `.3`, `.4` and `.5`'s timing).
 
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.
 
@@ -308,3 +309,121 @@ Four findings against the design as HEAL 2.7 writes it. Each has a trace in `res
 - **What a group is left with.** The properties read loss, one change at a time, the exit's conditions and that the leave ends; `leave.ms` is a fair step, so a leave that cannot exit ends by a stop as a crash, and nothing here tells the two apart. So `clean-stop.1`, `.3`, `.4` and `.5`'s timing, which keep a group at three voters and working, are in the model but not scored ("The mutants", Leave) *(checked)*.
 - **A call's own resend.** Drain counts a call that no server took as done at rest; no property asks that a call be taken, so the refusals are not scored ("The mutants", Drain) *(checked)*.
 - **Writes by number, holes and the client's resend** (`stream-numbers.14`): the client's side, models/call-stream's.
+
+## The third reading
+
+Written and committed before its mutants run (V5-62). It may get stricter after a run, never looser. It adds a third spec, [Steady.tla](Steady.tla), and its bounds (`s-*.cfg`). Leave.tla, Drain.tla, their bounds, their results and their scores stay as the first two readings left them.
+
+### The question
+
+1. **A leave under steady writes** (HEAL 7.2 item 15, with 2.7). The leader's yes names the least index the voters left hold (`goindex`), and the leaver goes only while its own copy holds no more. A leaver that stays a voter (no spare) or a learner keeps taking the leader's appends while it waits. If writes never stop, its copy may be past each yes's index by the time the yes comes, so it drops every yes and the leave never ends. Leave.tla gives each run a budget of writes (`MaxW`), so it never meets this. Does a leave end when writes never stop? The page leans to a fix, *the lean*: once a leaver has dropped a yes, its copy takes no append past its log's end until a yes comes or `again.ms` passes. Does the lean keep every safety property, does it make the leave end, and what does it cost the group?
+2. **What a group is left with.** Most of the second reading's survivors were `clean-stop.1`, `.3`, `.4` and `.5`'s timing: they keep a group at three voters and working, and no property read that ("The mutants", above). Which properties read it, so the mutants on those lines count?
+
+### The world: what changes from Leave.tla
+
+Steady.tla is Leave.tla rule for rule: the same lines in the region, with the same ids. These things change.
+
+- **Writes never stop.** A write may come at any step while its leader takes writes, with no budget (`Writes`). `Write` is weakly fair, so writes keep coming. `MaxW` is gone, and so is `Settles`: with writes that never stop, no run comes to rest.
+- **The window that keeps it finite** (`Norm`, outside the region). Every read of an index in the spec is an order between two indexes (a copy's hold, the commit index, the log's end, the index a yes names), or the config or placement entry last at or before one. So a write entry that no index sits on can be merged away, and every index above it moved down by one, and every guard and every property reads the same. `Norm` merges every such entry in one step, and sets the leader's own hold, which nothing reads while it leads (`Hold` reads the log's end), to the log's end. Every other step runs only from a state with nothing to merge (`Canon`). *Why it is sound* *(reasoned)*: no index sits on a merged entry, so no two indexes change order, and a write is never a config or a placement, so "the last config at or before" names the same entry. So a merged state enables the same steps as the state it stands for, each to the merge of the same next state, and breaks the same properties: the merge is a bisimulation. Fairness reads only which steps are enabled and taken, so it carries over too. The log then holds at most one write entry for each index, besides its configs and placements, so it stays finite while writes never stop. This is the smallest sound form: it keeps exactly the entries some index names. Keeping only the last k entries, or counting the index mod k, would cut an entry that an index still names (a copy far behind) and change what a guard reads. The action properties that compare the log across a step leave the merge step out.
+- **The clients' window** (`Window`, the world's, `\* env`). In three worlds (`pair`, `spare`, `lrn3`) a write comes only while no entry waits uncommitted, as from clients that wait for each answer. Writes still never stop; they just come in fewer orders. It keeps those worlds under the hour. The worlds that read item 15 itself (`three`, `learner`, `solo`, `absent`, `dead`, `lead`, `crash`) have no window.
+- **The lean** (`"lean"` and `"again"` in `Fix`). Once the leaver drops a yes (`GoAgain`), its copy of that group holds (`held`): it takes no append (`Takes`, read by Raft's `Replicate`). The hold ends when `again.ms` passes (`AgainMs`), and when the leaver goes. A yes does not end it: a group whose yes the leaver holds keeps holding while the leaver waits on its other groups, since the next append would drop that yes again. The page's "until a yes comes" runs as a variant, `liftyes`. A restart of the leaver after a stop as a crash clears its holds.
+- **Time** (`Timed`). Each timer is read as "longer than what it waits for, when nothing is wrong":
+  - `again.ms` outlasts a yes's round trip. So it passes only while the hold keeps the group from committing (`Stalled`: an entry waits, and the voters of the leader's newest config that hold it, or that answer and would take it with the leaver held, are not a majority). While the group commits on the others, the next yes comes first.
+  - `leave.ms` outlasts a leave when nothing is wrong. So it passes only while the leave is held up: none of the leave's own steps can run, no ping is on its way, no learner that answers its leader is catching up (a promotion waits on it), and no config or placement entry waits on copies that answer and take appends (it would commit within a round trip). Raft's other steps are not waited on: under steady writes they never end.
+  - Untimed (`Timed = FALSE`, the `s-u-*` bounds): each timer may pass at any step after its start, as in Leave.tla. These bounds check safety and `NoStuck` in every order of the timers.
+- **Fairness** (`FairSpec`). Leave.tla's, with `Write` and a cut's heal weakly fair, and four steps strongly fair: the leader's healing changes (`Heal`), the yes (`GoAnswer`, one formula a group), `again.ms` and `leave.ms`. Under steady writes each of these may be possible only at moments: a learner holds the commit index between two commits, and so do the voters left. Weak fairness would let a run miss every such moment. Strong fairness says that a leader that checks at each answer finds one. Each group's ask and answer are fair on their own (a group has one in flight at most), so one group's messages cannot starve another's. Crashes, cuts and the leave's start are never fair. A machine in `Back` (only `s-crash` has any) starts again in the end; a crash for good is the worlds with `Back` empty. Two other forms, each for variants: `FairWeak`, with the yes only weakly fair (a check that may miss every moment), and `FairStay`, where a machine down may stay down.
+- **Shapes.** Leave's `one` and `solo`, and two new: `pair` (two groups, both on machines 1 to 3, led by 2 and 3: the leaver waits on two groups, with no spare in either) and `lrn3` (one group on machines 2 to 4, machine 1 a learner and the leaver: a leave with three voters left).
+- `fault` notes whether a link was cut or a machine crashed in the run; the new properties read it.
+
+### The rules
+
+The region is Leave.tla's, with these lines added:
+
+| Line | Where | What it does |
+|---|---|---|
+| `line:lean-takes-no-append` | `Takes`, read by `Replicate` | a copy the leaver holds takes no append |
+| `line:lean-holds` | `GoAgain`'s update of `held` | the leaver's copy holds once it dropped a yes (with `"lean"` in `Fix`) |
+| `line:lean-again` | `AgainMs`, two lines | at `again.ms` a hold ends |
+| `\* env` | `Write`'s `Window` | the clients' window |
+| `\* env` | `AgainMs`'s `"again" \in Fix` and `Timed => Stalled(g)` | the variant's switch, and the timer, which is the world's |
+
+`Write`'s budget line (`nw < MaxW`) is gone; `Writes` takes its place, `\* env`. `GoAnswer`'s hold line reads `"nohold" \notin Fix => ...`: with no `nohold` in `Fix` it is Leave's line.
+
+| Variant | Where | What it does |
+|---|---|---|
+| no lean (`Fix` as the second reading's) | | item 15 as the page has it |
+| `lean` without `again` | | the hold never ends |
+| `liftyes` | `LiftAtYes`, outside the region | a yes taken also ends the hold (the page's "until a yes comes") |
+| `nohold` | `GoAnswer`'s hold line | the yes does not ask that the voters left hold every committed entry |
+
+### The properties
+
+All of Leave.tla's but `Settles`, read the same way, on every bound. `NoStuck` is Leave's: at a moment when no calm step can run (writes are the world's, so such moments come between writes), with every machine up and every link whole, the leave has ended and every group is whole. New:
+
+| Name | What it says | Rules it guards |
+|---|---|---|
+| `LeaveEnds` (temporal) | on every fair run, writes never stopping, a leave that has begun ends: by an exit, or by a stop as a crash | `clean-stop.2` (the ask, the yes, the exit, `goindex`), the lean's lines, `.3` to `.5`, healing |
+| `CalmThree` (action) | in a run with no cut and no crash, the leaver exits as a voter of a group only while no machine outside that group's voters is running, so no spare could have taken its seat | `clean-stop.1` (`GoAnswer`'s "healed, or no spare"), healing's steps, `clean-stop.4` (an only voter promotes its learner first) |
+| `CalmExit` | in a run with no cut and no crash, the leaver never stops as a crash | `clean-stop.3` (`CrashStop`, `Carry`), `clean-stop.4` (`PromoteOnly`) |
+| `CalmLead` | in a run with no cut and no crash, every group has a leader at every step | `clean-stop.4`'s order (hand over, then be removed), `line:hands-every-group-away` |
+| `StopLate` | the leaver is down only after `leave.ms` | `clean-stop.3`'s "at `leave.ms`" |
+| `RemovedLate` (action) | a voter other than the leaver leaves a config of three voters or fewer only after `leave.ms` | `clean-stop.5`'s "at `leave.ms`", healing's "from four to three" (`healing-self.10`) |
+
+With `NoShrink` (a retiring voter is never removed from three) these read what a group is left with: a leave takes no group below three voters while a spare is up (`NoShrink`, `CalmThree`); a group that had a live majority and a leader keeps both through a calm leave (`CalmExit`, `CalmLead`; `NoLoss` for its entries); `.5`'s removal and `.3`'s stop come only at `leave.ms` (`RemovedLate`, `StopLate`). The calm properties read runs with no fault: after a cut or a crash, a stop as a crash and a removal are the design's own answers, not mistakes.
+
+**Reach checks** (`Spec`, timed, no fairness; TLC must find each violated):
+
+| Check | Goal | cfg |
+|---|---|---|
+| `NotLeft` | a leave ends by an exit under steady writes | `s-reach-left` |
+| `NotHeldLeft` | a leaver that dropped a yes and held exits | `s-reach-heldleft` |
+| `NotStalled` | the lean's cost: the leaver holds and the group cannot commit | `s-reach-stall` |
+| `NotHeldDone` | a group with its yes taken, holding, while the leaver still waits on the other | `s-reach-helddone` |
+| `NotSwapped` | the leaver gone and swapped out for the spare under steady writes | `s-reach-swap` |
+
+### The bounds
+
+Every property bound runs the lean: `Fix = {"goindex", "deadask", "majhold", "lean", "again"}`. The timed bounds (`FairSpec`) check every invariant and property above; the untimed ones (`Spec`) check safety, `StopLate`, `RemovedLate` and `NoStuck` (not `LeaveEnds` nor the calm properties, which read time). One TLC worker, `-Xmx3g`.
+
+| cfg | The world | Why |
+|---|---|---|
+| `s-three` | 3 machines, one group led by 2, machine 1 leaves; no fault | item 15 itself: a voter with no spare |
+| `s-learner` | `solo`: 1 the only voter and the leader, 2 a learner and the leaver; one cut | item 15 for a learner, as the kernel's row |
+| `s-solo` | `solo`, 1 the only voter and the leaver; one cut | `.4` under writes: promoting a learner that keeps falling behind |
+| `s-solo0` | as `s-solo`, writes off | `.4` small, where the learner never holds more than the commit index (a mutant bound) |
+| `s-spare0` | 4 machines, one group on 1 to 3 led by 2, machine 4 a spare; writes off | `.1` small (a mutant bound) |
+| `s-m-dead` | as `s-dead`, window one | `.5`, the stall and `again.ms`, small (a mutant bound) |
+| `s-m-absent` | as `s-absent`, window one | `.1` to `.3` behind a cut, small |
+| `s-dead` | as `s-three`; machine 3 may crash for good | `.5`, the stall and `again.ms` |
+| `s-absent` | as `s-three`, with one cut | `.1` to `.3` behind a cut |
+| `s-lead` | as `s-absent`, the leaver leads | the hand-over under writes |
+| `s-pair` | `pair`, window one | two groups: a group done and holding while the other is not |
+| `s-lrn3` | `lrn3`, window one | a leave with three voters left |
+| `s-spare` | as `s-spare0` with writes, window one | `.1` and healing under writes |
+| `s-crash` | 3 machines; one crash, any machine down starts again in the end (the leaver too); one cut | a stop as a crash and its restart under writes |
+| `s-u-absent`, `s-u-dead`, `s-u-crash`, `s-u-spare` | as `s-absent`, `s-dead`, `s-crash`, `s-spare`, untimed | safety and `NoStuck` in every order of the timers |
+
+**The variants**, each with the answer it must give:
+
+| cfg | What | Must |
+|---|---|---|
+| `s-asis` | `s-three` without the lean (the second reading's fixes only) | fail `LeaveEnds`: item 15 |
+| `s-asis-learner` | `s-learner` without the lean | fail `LeaveEnds` |
+| `s-noagain` | `s-dead` with the hold and no `again.ms` | fail `NoStuck`: the hold never ends |
+| `s-liftyes` | `s-pair`, a yes taken ends the hold | fail `LeaveEnds` |
+| `s-lrn3-weak` | `s-lrn3` under `FairWeak` | fail `LeaveEnds`: the hold check holds only at moments |
+| `s-lrn3-nohold` | `s-lrn3` under `FairWeak`, with `nohold` | every property holds |
+| `s-crash-stay` | `s-crash` under `FairStay` | fail `LeaveEnds`, on the frame (below) |
+
+**A frame matter, found while measuring the bounds, before any mutant ran.** `s-crash` under `FairStay` fails `LeaveEnds` (the variant `s-crash-stay`, its trace kept in `results/traces/`): a cut hides machine 3 from the leader past `leave.ms`, so `.5` removes it, and the entry is not yet committed; the cut heals and 3 takes the entry; then the leader crashes and stays down. No copy can win an election in the model's Raft: 3 counts the votes of its newest config, which no longer holds it, and machine 1, the leaver, needs 3's vote, which 3's longer log refuses. So the group has no leader for good, the leaver's own copy (behind the removal) still shows a group it can be carried without, `.3` never fires, and the leave waits for ever. In the port a config takes effect once applied, so 3 would win in the old config, commit the removal and step down, and the leaver, holding the new config, would stop as a crash at `leave.ms` *(reasoned)*. So the model's Raft hangs here, not the design's leave, and `FairSpec` has the crashed machine start again in the end in `s-crash`. Leave.tla has the same Raft; its properties do not read a leave that never ends with a machine down. This is not scored and not a finding against HEAL.md; "What it leaves out" names it.
+
+### The mutants' settings
+
+- **The scored model**: Steady.tla with the lean (`Fix` as the bounds'). Its sites are scored on its own bounds; Leave's score stays Leave's.
+- **The bounds**, in the order they run: `s-learner`, `s-solo`, `s-solo0`, `s-spare0`, `s-m-dead`. Each takes seconds (2 to 16 *(measured)*); the bigger bounds are for the properties. `s-learner` holds item 15 and the lean; `s-solo` and `s-solo0` hold `.3` and `.4`; `s-spare0` holds `.1` and healing; `s-m-dead` holds `.5`, the stall and `again.ms`.
+- **The cap**: the tool's factor 10, per bound. **The per-run limit**: `--limit 600`. One worker (`--workers 1`), `JAVA_MEM=-Xmx2g`. **The bar**: 85 % on the whole score, strict as the tool counts it (V5-62, DEV-03, DEV-10 (c) and (d)). The results go to `results/mutants-steady/`.
+- **The tool's twelve choices**: as [models/tools/README.md](../tools/README.md) "Choices where V5-62 says nothing" gives them, repeated in "The reading" above, with no change.
+- **Lines tagged `env`**: Leave's (`Write`'s leader and entry, `GoAsk`'s and `GoAnswer`'s links, `GoAnswer`'s retiring ping, `GoAgain`'s switch), with `Write`'s budget replaced by `Writes`, and three more: `Write`'s `Window`, `AgainMs`'s switch `"again" \in Fix`, and its `Timed => Stalled(g)`, the timer. No line is tagged `later`.
+- **The tool's notes** (from `sites`, before any run): two, the calls of `GoDown` in `Exit` (line 339) and `CrashStop` (line 350), as in Leave. Decision: unchanged, for the second reading's reason.
+- **Sites**: 116, of which 106 are to ablate (91 guards, 15 updates) and 10 are `env`. Numbers below are the tool's for Steady.tla.
+- **Said before the run.** Caught, and by what: `Takes` (s003) and `GoAgain`'s hold (s103), by `LeaveEnds` on `s-learner`, as `s-asis-learner`; `AgainMs`'s end of the hold (s107), by `NoStuck` on `s-m-dead`, as `s-noagain`; `CrashStop`'s "at `leave.ms`" (s113), by `StopLate` on `s-solo`; `GoAnswer`'s `clean-stop.1` (s092), by `CalmThree` on `s-spare0`; `PromoteOnly`'s update (s054) and the flip of its hold (s053), by `CalmExit` on `s-solo0`; `RemoveTwo`'s "after the hand-over" (s059), by `CalmLead` on `s-solo`; `RemoveDead`'s "at `leave.ms`" (s038), by `RemovedLate` on `s-m-dead`. Not rules, and why: `AgainMs`'s `held[g]` (s105) is equivalent (on a copy that does not hold, `AgainMs` changes nothing); the second reading's equivalents stay equivalent, for its reasons; and these stay survivors: `Carry`'s "one could stand in" (s002; cuts heal, so a leaver that waits behind one breaks nothing), `Place`'s and `RemoveTwo`'s "the leader" (s004, s055; one log), `Remove`'s hold (s034; for speed), `GoAnswer`'s hold (s091; with `goindex` the index does its work, and `s-lrn3-weak` shows what it costs), `CrashStop`'s "a voter there" and "nothing can carry it" (s115, s116; a learner's stop as a crash costs no group anything, and a voter's that the group could carry costs it a voter until a restart, which no property reads), and the lines about order and naming that keep every entry, one change at a time, three voters and a leader: `RemoveDead`'s "a leave" (s039), `PromoteOnly`'s "retires" (s048), `RemoveTwo`'s "said retiring" (s060), `HandOver`'s "a stopping leader" and "to another voter" (s064, s066), `Write`'s "a stopping leader takes no write" (s073; Drain's), `GoAsk`'s "not itself" (s081).
