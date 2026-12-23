@@ -115,6 +115,8 @@ The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each
 
 `common::group` makes a test's group with every rule on, so a stray `RULE_OFF` in the shell turns no test red, and `rules.rs` fails a test file that makes one itself. A test that reaches a marker with no group must call `common::arm` first: nothing checks that. `common/inside.rs` plays a Node's Raft peers.
 
+A test of one group builds its asks with `common/ask.rs` and gives them on the bench of `common/bench.rs`, which keeps the log beside the group and reads each answer into named fields. `common/notices.rs` is the plain model of a take, and `common/timing.rs` the loops of the timed readings.
+
 From outside, `sim` runs the kernel beside a plain model and in the full-stack world, native and as WASM (DESIGN 5.2, 5.3), and [codec-guard](../codec-guard/src/main.rs) holds the apply's rows to the client's fold.
 
 ## The walls
