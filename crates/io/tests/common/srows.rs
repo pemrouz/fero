@@ -246,14 +246,17 @@ fn a_long_step_on_a_group_thread_keeps_the_lease() -> Result<(), String> {
     let starter = FaultDisk::new(who_ns2(42), &world);
     let r = open_with(&starter, &dir);
     let still = views[long].stats.steps.load(Ordering::Acquire) == last[long].0;
+    // Before any turn: a holder that lost its dir halts, and a turn on a
+    // halted server panics.
+    if let Ok((o, _)) = r {
+        drop(s);
+        let _ = o.life.release();
+        return Err("the starter took the dir from a live holder, whose group's thread was in a long step".into());
+    }
     let caught = turn_until(&s, 30_000, |s| {
         s.stats().applied.iter().zip(&applied).all(|(a, &b)| a.load(Ordering::Acquire) >= b)
     });
     drop(s);
-    if let Ok((o, _)) = r {
-        let _ = o.life.release();
-        return Err("the starter took the dir from a live holder, whose group's thread was in a long step".into());
-    }
     check!(held_off(&r), "the starter was refused, not dir-held: {}", shown(&r));
     check!(still, "the starter's judgement outlasted the step: no bite here");
     check!(caught, "the second life restored what the first applied");
