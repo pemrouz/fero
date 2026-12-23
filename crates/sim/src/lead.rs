@@ -2615,14 +2615,6 @@ impl<P: Path + Plantable> LeadWorld<P> {
         self.copies[ix(at(server, group))].disk.entries_from(1)
     }
 
-    /// Scripts: a copy's log-end view, as its path gives it.
-    #[must_use]
-    pub fn log_end_of(&self, server: u32, group: u32) -> Vec<EndItem> {
-        let mut v = Vec::new();
-        self.copies[ix(at(server, group))].path.log_end(&mut |i| v.push(i));
-        v
-    }
-
     /// Scripts: a copy's commit index, if it is up.
     #[must_use]
     pub fn commit_of(&self, server: u32, group: u32) -> Option<u64> {

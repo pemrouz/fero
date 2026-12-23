@@ -110,11 +110,6 @@ pub struct TestData {
 }
 
 impl TestData {
-    /// HasArg checks whether the CmdArgs array contains an entry for the given key.
-    pub fn has_arg(&self, key: &str) -> bool {
-        self.arg(key).is_some()
-    }
-
     /// Arg retrieves the first CmdArg matching the given key.
     pub fn arg(&self, key: &str) -> Option<&CmdArg> {
         self.cmd_args.iter().find(|a| a.key == key)
@@ -155,11 +150,6 @@ impl TestData {
     /// `d.ScanArgs(t, key, &b)` for one `bool`.
     pub fn scan_args_bool(&self, key: &str) -> Result<bool, Fatal> {
         self.scan_one(key, CmdArg::scan_bool)
-    }
-
-    /// `d.ScanArgs(t, key, &s)` for one `string`.
-    pub fn scan_args_string(&self, key: &str) -> Result<String, Fatal> {
-        self.scan_one(key, CmdArg::scan_string)
     }
 }
 

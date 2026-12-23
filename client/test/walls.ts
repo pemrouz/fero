@@ -120,15 +120,6 @@ const unplain = (s: string): string | null =>
     : /[^A-Za-z0-9._/@:-]/.test(s) ? 'a character other than letters, digits and . _ / @ : -'
       : !s.startsWith('node:') && /^(?:\/|[A-Za-z][\w+.-]*:)/.test(s) ? 'a root or a scheme' : null
 
-/** A string's text with its escapes read, as JavaScript reads them: `answer\u0046orTests` is the setter's name. */
-export const unescape = (raw: string): string =>
-  raw.replace(/\\(?:u\{([0-9a-fA-F]+)\}|u([0-9a-fA-F]{4})|x([0-9a-fA-F]{2})|(\r\n|[\s\S]))/g, (_m, cp: string | undefined, u: string | undefined, x: string | undefined, c: string | undefined) => {
-    if (cp !== undefined) return String.fromCodePoint(parseInt(cp, 16))
-    if (u !== undefined || x !== undefined) return String.fromCharCode(parseInt((u ?? x) as string, 16))
-    const plain: Record<string, string> = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0', '\n': '', '\r\n': '' }
-    return plain[c as string] ?? (c as string)
-  })
-
 /** The walls of client/src, checked over `dir`. */
 export const srcWalls = (dir: string): Break[] => {
   const breaks: Break[] = []
