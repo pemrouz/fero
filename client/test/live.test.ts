@@ -411,10 +411,11 @@ const freePort = async (): Promise<number> => {
 
 /**
  * A child Node process that starts the live client, opens `orders` on `address`, prints `opened`
- * once the open resolves, and, with `close`, then closes its link. Gives its output, its exit code
- * and how long it ran, or `null` for the code if it had not exited within `ms`.
+ * once the open resolves, and, with `close`, then closes its link. `opened` settles at that line, or
+ * once the child ends without it. `exited` gives its output, its exit code and how long it ran, or
+ * `null` for the code if it had not exited within `ms`.
  */
-const client = (address: string, close: boolean, ms: number): { exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
+const client = (address: string, close: boolean, ms: number): { opened: Promise<void>, exited: Promise<{ code: number | null, out: string, ms: number }>, kill: () => void } => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-client-'))
   const file = path.join(dir, 'client.mjs')
   const src = (f: string): string => JSON.stringify(pathToFileURL(path.join(import.meta.dirname, '..', 'src', f)).href)
@@ -429,13 +430,19 @@ const client = (address: string, close: boolean, ms: number): { exited: Promise<
   const t0 = performance.now()
   const c = spawn(process.execPath, [file], { stdio: ['ignore', 'pipe', 'pipe'] })
   let out = ''
-  c.stdout.on('data', (b: Buffer) => { out += b.toString() })
+  const opened = new Promise<void>((ok) => {
+    c.stdout.on('data', (b: Buffer) => {
+      out += b.toString()
+      if (out.includes('opened')) ok()
+    })
+    c.on('close', () => { ok() })
+  })
   c.stderr.on('data', (b: Buffer) => { out += b.toString() })
   const exited = new Promise<{ code: number | null, out: string, ms: number }>((ok) => {
     const timer = setTimeout(() => { ok({ code: null, out, ms: performance.now() - t0 }) }, ms)
     c.on('close', (code) => { clearTimeout(timer); ok({ code, out, ms: performance.now() - t0 }) })
   }).finally(() => { fs.rmSync(dir, { recursive: true, force: true }) })
-  return { exited, kill: () => { c.kill('SIGKILL') } }
+  return { opened, exited, kill: () => { c.kill('SIGKILL') } }
 }
 
 test('a client started with no server up waits, dialing, and its open settles once a server starts 1 s later; then it exits by itself (2.12, "A client started before its servers")', { timeout: 30_000 }, async () => {
@@ -460,12 +467,14 @@ test('an idle client holds no process: its open resolved and nothing waiting, it
   const srv = await doneServer(port)
   const c = client(`127.0.0.1:${port}`, false, 10_000)
   try {
-    await new Promise((ok) => { setTimeout(ok, 1000) })
+    await c.opened
+    const closed = performance.now()
     srv.close()
     const r = await c.exited
     assert.equal(r.code, 0, `the child exits 0 by itself once its link is gone: code ${r.code} after ${Math.round(r.ms)} ms, its output: ${r.out}`)
     assert.match(r.out, /^opened$/m, 'the open resolved')
-    assert.ok(r.ms < 6000, `within 5 s of the server's close: ${Math.round(r.ms)} ms`)
+    const took = Math.round(performance.now() - closed)
+    assert.ok(took < 5000, `within 5 s of the server's close: ${took} ms`)
   } finally {
     c.kill()
     srv.close()
