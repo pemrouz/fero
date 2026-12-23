@@ -14,6 +14,7 @@
 //!   `again-` files; a frame past the cap, of another version, or with a
 //!   byte flipped closes the link.
 
+use super::inside::hello_to;
 use super::*;
 
 #[test]
@@ -34,11 +35,11 @@ fn n_link_a_hello_brings_a_link_up() {
 #[test]
 fn n_link_another_project_is_refused() {
     let mut t = T::new();
-    let h = hello("other", 1, Role::Client, [0; 16]);
+    let h = hello_to("other", 1, Role::Client, [0; 16]);
     assert_eq!(t.step(NodeIn::LinkUp { link: 1, hello: &h }), [(1, WRONG_PROJECT)]);
-    let h = hello("shops", 1, Role::Member, PEER);
+    let h = hello_to("shops", 1, Role::Member, PEER);
     assert_eq!(t.step(NodeIn::LinkUp { link: 2, hello: &h }), [(2, WRONG_PROJECT)]);
-    let h = hello("", 1, Role::Member, PEER);
+    let h = hello_to("", 1, Role::Member, PEER);
     assert_eq!(t.step(NodeIn::LinkUp { link: 3, hello: &h }), [(3, WRONG_PROJECT)]);
     for link in 1..=3 {
         assert!(!t.was_up(link), "link {link}");
@@ -60,8 +61,8 @@ fn n_link_a_hello_that_does_not_read_or_of_another_version_closes_its_link() {
     // Version 2, from SHAPES's member file; version 0; a body cut short;
     // no body.
     bodies.push(("msg-hello-member".into(), golden("msg-hello-member")[6..].to_vec()));
-    bodies.push(("version 0".into(), hello("shop", 0, Role::Client, [0; 16])));
-    let cut = hello("shop", 1, Role::Client, [0; 16]);
+    bodies.push(("version 0".into(), hello_to("shop", 0, Role::Client, [0; 16])));
+    let cut = hello(Role::Client, [0; 16]);
     bodies.push(("cut".into(), cut[..cut.len() - 1].to_vec()));
     bodies.push(("empty".into(), Vec::new()));
     assert_eq!(bodies.len(), 7);
@@ -111,7 +112,7 @@ fn n_link_a_link_down_takes_no_more_frames() {
 fn n_link_a_link_up_twice_panics_after_its_record() {
     let mut t = T::new();
     assert_eq!(t.up(1, Role::Client, [0; 16]), []);
-    let h = hello("shop", 1, Role::Client, [0; 16]);
+    let h = hello(Role::Client, [0; 16]);
     let again =
         catch_unwind(AssertUnwindSafe(|| t.node.step(NodeIn::LinkUp { link: 1, hello: &h }, &mut t.tape, &mut t.out)));
     assert!(again.is_err());

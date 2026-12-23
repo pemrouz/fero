@@ -224,7 +224,7 @@ fn n_own_call_1_s_faults_panic_after_their_record() {
         assert_eq!(grew, want, "row {n}: the step's one event is the hand-in, whole");
     }
     let mut t = T::cluster();
-    let h = hello("shop", 1, Role::Client, [0; 16]);
+    let h = hello(Role::Client, [0; 16]);
     let (said, grew) = fault(&mut t, NodeIn::LinkUp { link: 1 << 31, hello: &h });
     assert!(said.contains("past 2^31"), "{said}");
     let mut want = Vec::new();

@@ -24,7 +24,7 @@ use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, NO_PATH};
 use wire::change::{Step, Type};
 use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
@@ -32,6 +32,7 @@ use wire::{Keys, Refused};
 
 mod common;
 use common::golden::{golden_names, golden_said};
+use common::inside::{framed, hello};
 
 /// This server, number 0, and its two peers, numbers 1 and 2.
 const ME: [u8; 16] = [1; 16];
@@ -82,22 +83,6 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
         consensus: raft,
         threads: kernel::Threads::One,
     }
-}
-
-/// A `HELLO` body.
-fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
-
-/// One whole frame holding `messages`.
-fn framed(messages: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-    frame::begin(&mut f);
-    f.extend_from_slice(messages);
-    frame::seal(&mut f, 1, &[]).unwrap();
-    f
 }
 
 /// A Raft verb Node sent, or another verb, owned for the tables.

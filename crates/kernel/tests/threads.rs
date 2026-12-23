@@ -44,7 +44,7 @@ extern crate alloc;
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 
-use common::inside::{self, Key, Peers, Raft};
+use common::inside::{self, framed, group_of, hello, key_of, lease, part, session, Key, Peers, Raft};
 use kernel::hub::{self, merge, tag, Calls, Gathered, List};
 use kernel::{resource_id, HandTo, LineCall, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 #[cfg(feature = "switch")]
@@ -54,7 +54,7 @@ use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKi
 use wire::change::{Step, Type};
 use wire::code::NO_LEADER;
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
 use wire::value::{put_value, Value};
@@ -98,31 +98,6 @@ const MORE: u8 = 13;
 
 fn id(name: &str) -> [u8; 16] {
     resource_id("shop", name)
-}
-
-/// A group of `name` by its resource id and number.
-fn key_of(name: &str, g: u16) -> Key {
-    (id(name), g)
-}
-
-/// The group of a resource a key's first step falls in.
-fn group_of(k: &str) -> u16 {
-    u16::from(wire::slot::slot_of(k.as_bytes(), 4095) >= 2048)
-}
-
-/// A partition of group `g`.
-fn part(g: u16) -> String {
-    (b'a'..=b'z').map(|c| String::from(char::from(c))).find(|p| group_of(p) == g).unwrap()
-}
-
-/// A lease row's key: a session's id in 16 lower-case hex digits.
-fn lease(session: u64) -> String {
-    format!("{session:016x}")
-}
-
-/// The first session from `from` whose lease row falls in group `g`.
-fn session(g: u16, from: u64) -> u64 {
-    (from..).find(|&s| group_of(&lease(s)) == g).unwrap()
 }
 
 /// A write to `name`'s row `rows`, ask `ask`, number `number` in `stream`:
@@ -211,22 +186,6 @@ fn call(ask: u64, g: u16) -> Vec<u8> {
     m
 }
 
-/// One whole frame of version 1 holding `messages`.
-fn framed(messages: &[u8]) -> Vec<u8> {
-    let mut f = Vec::new();
-    frame::begin(&mut f);
-    f.extend_from_slice(messages);
-    frame::seal(&mut f, 1, &[]).unwrap();
-    f
-}
-
-/// A `HELLO` body.
-fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
-
 /// A list's items, each its kind and body.
 fn items(mut b: &[u8]) -> Vec<(u8, Vec<u8>)> {
     let mut out = Vec::new();
@@ -275,9 +234,6 @@ struct T {
     holds: Vec<(u64, u16)>,
     /// The answers on client links, each its link, ask number and code.
     said: Vec<(u32, u64, u8)>,
-    /// The batches appended and not yet committed, each its group, index
-    /// and bytes.
-    pending: Vec<(Key, u64, Vec<u8>)>,
 }
 
 impl Raft for T {
@@ -326,7 +282,6 @@ impl T {
             hands: Vec::new(),
             holds: Vec::new(),
             said: Vec::new(),
-            pending: Vec::new(),
         };
         t.tick(1);
         t
@@ -336,20 +291,8 @@ impl T {
     /// answers on client links.
     fn step(&mut self, i: NodeIn<'_>) {
         self.node.step(i, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        self.peers.saw(&self.node, &self.out);
         self.hands.extend(self.out.hands.iter().cloned());
-        for r in &self.out.rows {
-            let key = (r.group.resource, r.group.group);
-            match &r.body {
-                RowBody::Entry { index, batch, .. } if !batch.is_empty() => {
-                    self.pending.push((key, *index, batch.clone()));
-                }
-                RowBody::Cut { from } => self.pending.retain(|p| p.0 != key || p.1 < *from),
-                _ => {}
-            }
-        }
-        let commits: Vec<(Key, u64)> = self.node.copies().map(|(k, v)| (k, v.commit)).collect();
-        self.pending.retain(|p| !commits.iter().any(|c| c.0 == p.0 && c.1 >= p.1));
         let mut keys = Keys::new();
         for (link, f) in &self.out.frames {
             if *link >= inside::LINK {
@@ -361,11 +304,6 @@ impl T {
                 self.said.push((*link, a.ask, a.code));
             }
         }
-    }
-
-    /// A tick at `ms` on the steady clock.
-    fn tick(&mut self, ms: u64) {
-        self.step(NodeIn::Tick { steady_ns: ms * 1_000_000, wall_ms: 1_700_000_000_000 + ms });
     }
 
     /// One hand-off, from its kind 23 body.
@@ -406,28 +344,10 @@ impl T {
         self.step(NodeIn::Boot { first, last, end: true, rows: &rows });
     }
 
-    /// This copy leads group `g` of `name` in the term after its own.
-    fn gain(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        let term = self.view(key).term + 1;
-        self.elect(key, term);
-    }
-
     /// Server `leader` leads group `g` of `name` in term 1, by its
     /// heartbeat.
     fn follows(&mut self, name: &str, g: u16, leader: u32) {
         self.heartbeat(key_of(name, g), 1, leader);
-    }
-
-    /// Every batch appended for group `g` of `name` committed and applied,
-    /// as its leader.
-    fn commit(&mut self, name: &str, g: u16) {
-        let key = key_of(name, g);
-        while self.pending.iter().any(|p| p.0 == key) {
-            let before = self.pending.len();
-            self.ack(key);
-            assert!(self.pending.len() < before, "a commit of {name}'s group {g} commits nothing");
-        }
     }
 
     /// The helper's `APPENDED` up to entry `index` of group `g` of `name`,
@@ -445,13 +365,13 @@ impl T {
     /// not yet committed.
     fn first_pending(&self, name: &str, g: u16) -> u64 {
         let key = key_of(name, g);
-        self.pending.iter().find(|p| p.0 == key).expect("a batch appended and not committed").1
+        self.peers.pending(key).next().expect("a batch appended and not committed").1
     }
 
     /// The batches appended for group `g` of `name` and not yet committed.
     fn proposed(&self, name: &str, g: u16) -> usize {
         let key = key_of(name, g);
-        self.pending.iter().filter(|p| p.0 == key).count()
+        self.peers.pending(key).count()
     }
 
     /// A client's link `link` comes up.
@@ -1049,7 +969,7 @@ fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     leads.gain(ORDERS, 1);
     leads.client(LINK);
     leads.send(LINK, &write(1, ORDERS, &[&part(1), "r"], 5, 1));
-    let batch = leads.pending.last().expect("the write's batch").2.clone();
+    let batch = leads.peers.pending.last().expect("the write's batch").2.clone();
     let (_, mut b) = two();
     b.follows(ORDERS, 1, 1);
     b.gather();
@@ -1420,7 +1340,7 @@ fn forms_2_3_4_and_7_a_lapse_in_two_phases() {
     w.ts[4].send(LINK, &write(3, ITEMS, &[&p, "r"], s, 1));
     for i in [3, 4] {
         assert_eq!(w.ts[i].said(), [], "held: no answer");
-        assert_eq!(w.ts[i].pending.len(), 0, "held: no end before the apply");
+        assert_eq!(w.ts[i].peers.pending.len(), 0, "held: no end before the apply");
     }
     // Another session goes by.
     let other = session(0, s + 1);
@@ -1523,7 +1443,7 @@ fn a_lost_lead_lets_its_held_attempts_go_as_now() {
     // Form 7 finds nothing held.
     t.form(&Hand::Applied { resource: SESSIONS_NO, sessions: &list, applied: false });
     assert_eq!(t.said(), []);
-    assert_eq!(t.pending.len(), 0);
+    assert_eq!(t.peers.pending.len(), 0);
     t.done();
 }
 
@@ -2172,7 +2092,7 @@ fn kind_25_s_pointer_form_names_its_own_rows_alone() {
     lb.client(LINK);
     la.send(LINK, &write(1, ORDERS, &[&part(0), "r"], 5, 1));
     lb.send(LINK, &write(2, ORDERS, &[&part(1), "r"], 6, 1));
-    let batch = |t: &T, g: u16| t.pending.iter().find(|p| p.0 == key_of(ORDERS, g)).unwrap().2.clone();
+    let batch = |t: &T, g: u16| t.peers.pending(key_of(ORDERS, g)).next().unwrap().2.clone();
     let batches = [batch(&la, 0), batch(&lb, 1)];
 
     let (mut fa, mut fb) = two();

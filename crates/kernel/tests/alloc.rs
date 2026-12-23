@@ -762,10 +762,11 @@ mod room {
         use wire::answer::{Member, DONE};
         use wire::ask::{begin_ask, AskHead, AskKind, NO_PATH};
         use wire::frame::{self, end_message, ANSWER};
-        use wire::link::{put_hello, Hello, Role};
+        use wire::link::Role;
         use wire::raft::{self as rv, Kind, Raft};
         use wire::Keys;
 
+        use super::super::common::inside::hello;
         use super::{put_write, steady, Seeded, KEYS, PER, STREAMS};
 
         const IDS: [[u8; 16]; 3] = [[1; 16], [2; 16], [3; 16]];
@@ -779,12 +780,6 @@ mod room {
         /// The steps of the warm-up, and all the steps.
         const WARM: u64 = 500;
         const STEPS: u64 = WARM + 2_000;
-
-        fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
-            let mut m = Vec::new();
-            put_hello(&mut m, &Hello { project: "shop", version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-            m[6..].to_vec()
-        }
 
         /// Three Nodes, their frames on the way, and the leader each group's
         /// `APPEND`s named last.

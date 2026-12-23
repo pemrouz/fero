@@ -29,7 +29,7 @@
 mod common;
 
 use common::golden::{golden, hex};
-use common::inside::{self, Peers, Raft};
+use common::inside::{self, framed, hello, hello_to, Peers, Raft};
 
 use core::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
@@ -38,7 +38,7 @@ use kernel::{resource_id, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Ro
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_saying};
 use wire::answer::Member;
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::tape::{self, Event, Header};
 
 /// The header of `tape-header.txt`.
@@ -340,17 +340,10 @@ impl T {
     /// hash of the steps so far.
     fn step(&mut self, input: NodeIn<'_>) {
         self.node.step(input, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        self.peers.saw(&self.node, &self.out);
         self.hash.step(&self.out, &[]);
         assert_eq!(self.tape.digest(), self.hash.0, "step {}: another digest", self.tape.inputs());
     }
-}
-
-/// A `HELLO` body.
-fn hello(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project, version: 1, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
 }
 
 /// Seven inputs with effects of every kind Node has at S3a: a link up, a
@@ -359,13 +352,13 @@ fn hello(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
 fn seven() -> Vec<(u32, Vec<u8>, u32)> {
     // (what, bytes, link): 0 a link up, 1 a frame, 2 a drain, 3 a tick.
     vec![
-        (0, hello("shop", Role::Client, [0; 16]), 1),
-        (0, hello("other", Role::Client, [0; 16]), 2),
-        (0, hello("shop", Role::Member, [9; 16]), 3),
+        (0, hello(Role::Client, [0; 16]), 1),
+        (0, hello_to("other", 1, Role::Client, [0; 16]), 2),
+        (0, hello(Role::Member, [9; 16]), 3),
         (1, hex("f501000006000000aabbccdd030000000000"), 1),
         (2, Vec::new(), 0),
         (3, Vec::new(), 0),
-        (0, hello("shop", Role::Member, [9; 16]), 4),
+        (0, hello(Role::Member, [9; 16]), 4),
     ]
 }
 
@@ -432,10 +425,7 @@ fn a_tape_off_records_nothing_and_changes_no_effect() {
     let (mut on, mut off) = (Tape::new(&HEADER, 1), Tape::off());
     let (mut x, mut y) = (NodeOut::default(), NodeOut::default());
     let ask = golden("msg-ask-write");
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&ask);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    let f = framed(&ask);
     let mut list = seven();
     list.push((1, f, 4));
     for (what, bytes, link) in &list {
@@ -487,7 +477,7 @@ fn event(e: &Event<'_>) -> Vec<u8> {
 
 #[test]
 fn the_fault_table_ends_with_the_input_that_panicked() {
-    let up = hello("shop", Role::Client, [0; 16]);
+    let up = hello(Role::Client, [0; 16]);
     let hand = [1u8, 2, 3];
     // The planted row: a batch whose checksum's last byte is flipped, group
     // 0's first entry, committed, in the journal a life began on: the
@@ -544,7 +534,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
     let mut t = T::new(1 << 20);
     t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
     t.elect((*id, 0), 1);
-    let h = hello("shop", Role::Client, [0; 16]);
+    let h = hello(Role::Client, [0; 16]);
     t.step(NodeIn::LinkUp { link: 1, hello: &h });
     let mut ask = Vec::new();
     let head = wire::ask::AskHead {
@@ -578,10 +568,7 @@ fn sealed(id: &[u8; 16]) -> Vec<u8> {
         wire::ask::Guard::None,
     );
     wire::frame::end_message(&mut ask, at, 0).unwrap();
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&ask);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
+    let f = framed(&ask);
     t.step(NodeIn::Frame { link: 1, bytes: &f });
     let batches: Vec<&Vec<u8>> = t
         .out
@@ -713,11 +700,8 @@ fn the_digest_folds_frames_rows_and_filled_bytes() {
         }
         wire::frame::end_message(&mut msgs, at, 0).unwrap();
     }
-    let mut f = Vec::new();
-    wire::frame::begin(&mut f);
-    f.extend_from_slice(&msgs);
-    wire::frame::seal(&mut f, 1, &[]).unwrap();
-    let client = hello("shop", Role::Client, [0; 16]);
+    let f = framed(&msgs);
+    let client = hello(Role::Client, [0; 16]);
     t.step(NodeIn::Line(LineCall::Open { name: "orders", options: &[8, 0] }));
     // The gain: a peer's `TIMEOUT-NOW`, the durable mark, its `VOTED`, the
     // own entry's mark and its `APPENDED`, each step checked.

@@ -18,7 +18,7 @@ extern crate alloc;
 use crate::common::{
     self,
     golden::{golden, golden_names, golden_said, hex},
-    inside::{self, Peers, Raft},
+    inside::{self, hello, Peers, Raft},
 };
 
 use core::panic::AssertUnwindSafe;
@@ -40,7 +40,7 @@ use wire::change::{Step, Type};
 use wire::code::{self, ABSENT_ROW, CONFLICT, DONE, GAP, MOVED, NO_LEADER, THREW, UNKNOWN, WRONG_CLUSTER};
 use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::hand::{put_hand_in, put_number, Head, Outcome};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::Role;
 use wire::op::Op;
 use wire::raft::Kind;
 use wire::tape::{self, Header};
@@ -90,13 +90,6 @@ const DIALS: Dials = Dials {
     frame_budget: flow::FRAME_BUDGET,
     past_cap: flow::PAST_CAP,
 };
-
-/// A `HELLO` body.
-fn hello(project: &str, version: u8, role: Role, member: [u8; 16]) -> Vec<u8> {
-    let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project, version, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
-    m[6..].to_vec()
-}
 
 /// One whole frame of `version` holding `messages`.
 fn framed(messages: &[u8], version: u8) -> Vec<u8> {
@@ -151,7 +144,7 @@ impl T {
             self.peers.down(link);
         }
         self.node.step(i, &mut self.tape, &mut self.out);
-        self.peers.saw(&self.out);
+        self.peers.saw(&self.node, &self.out);
         if let Some((link, kept)) = &mut self.watched {
             kept.extend(self.out.frames.iter().filter(|(l, _)| l == link).map(|(_, f)| f.clone()));
         }
@@ -162,7 +155,7 @@ impl T {
     /// the place of the harness's own for that member, whose close the
     /// row does not see.
     fn up(&mut self, link: u32, role: Role, member: [u8; 16]) -> Vec<(u32, u8)> {
-        let h = hello("shop", 1, role, member);
+        let h = hello(role, member);
         let old = if role == Role::Member { self.peers.harness_link(member) } else { None };
         let mut closed = self.step(NodeIn::LinkUp { link, hello: &h });
         closed.retain(|c| Some(c.0) != old);
