@@ -37,7 +37,7 @@ pub fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 pub fn led(o: Opts) -> Server {
     let s = Server::start(o).unwrap();
     let _ = s.call(Call::Open { name: "orders".into(), options: vec![8, 0] });
-    assert!(turn_until(&s, 20_000, leads), "this server leads both groups");
+    assert!(turn_until(&s, 10_000, leads), "this server leads both groups");
     s
 }
 
