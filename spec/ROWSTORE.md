@@ -109,7 +109,7 @@ Only a leader judges, and a leader never cuts its own log (`raft-log.1`). A copy
 - every key given out is the text key: a diff entry, a commit's `recs()`, a handler's lens, a picture, a snapshot, an answer. A row number never leaves the process, but in the recorder's tape (SHAPES 10.1), and never reaches user code;
 - an output with no order stays marked as depending on arrival (`data-merge-contract.7`).
 
-**The check.** Two servers of one seed, whose groups' records reach them in different orders, give byte-equal output from every surface; outputs with no order are compared as sets of text key and bytes (world/outputs.ts). `data` 5's own suite runs each operator over a backing that numbers the same rows in two orders. And `data`'s row-number type appears in no public type of `data` or fero.
+**The check.** Two servers of one seed, whose groups' records reach them in different orders, give byte-equal output from every view the test world builds, those with no order too, since `data` gives every output over a backing one order (world/outputs.ts). `data` 5's own suite runs each operator over a backing that numbers the same rows in two orders. `data`'s row-number type stands only in the types a backing is written with (`RowRead`, `RowBacking`, `Teller`), so app code meets none.
 
 ## What stays open
 

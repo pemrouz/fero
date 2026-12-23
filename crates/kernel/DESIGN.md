@@ -15,7 +15,7 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 | SHELL | [spec/SHELL.md](../../spec/SHELL.md) | Raft inside Node, the journal, the threads |
 | HEAL | [spec/HEAL.md](../../spec/HEAL.md) | groups that heal |
 | SURFACE | [spec/SURFACE.md](../../spec/SURFACE.md) | ops, guards, batches, merges, ttls: the frames and the speed readings |
-| ROWSTORE | [spec/ROWSTORE.md](../../spec/ROWSTORE.md) | the row store's first study |
+| ROWSTORE | [spec/ROWSTORE.md](../../spec/ROWSTORE.md) | how the row store keeps its rows, and why |
 | NOTES | [spec/NOTES.md](../../spec/NOTES.md) | the open questions |
 
 Three names used throughout:

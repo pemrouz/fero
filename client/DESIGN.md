@@ -34,7 +34,7 @@ client/src/   index.ts (the open)  client.ts (the step object)  live.ts (drives 
               data.ts (the one seam onto data 5)
               lens key size write op batch room setfn handle session route lease call
               link select fold connect get positions error
-              codec/ num text crc version slot value change record batch frame cursor link ask answer flow
+              codec/ num text crc version slot value change record batch frame cursor link ask answer code flow
 client/test/  node --test; golden.test.ts reads crates/wire/golden
 crates/flow/  lib.rs (the door)  effect.rs  ring.rs  delta.rs  part.rs  log.rs  snap.rs  queue.rs
 ```

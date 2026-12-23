@@ -6,7 +6,7 @@
 //   `*_off_bites` test in crates/kernel/tests passes, flow's or io's `tests/plants.rs` passes with
 //   the id in its list, or `sim-run kernel-events --off <id>` bites.
 //   A seed: `RULE_OFF=<id>:<half> node world/run.ts --plant <config>`, seeds 1 to 20, ends
-//   `ok plant` on one of the id's configurations, tried in order; the kernel's 33 by
+//   `ok plant` on one of the id's configurations, tried in order; the kernel's by
 //   `sim-run lead-plants --option kag-c0`, in its own leader-path world.
 // Each run's output is kept in `<out>/`; with `--resume` a file already there is read again in
 // place of its run, so a restart loses little. The bars are the page's, fixed before the first run.
@@ -161,7 +161,7 @@ const main = async (argv: readonly string[]): Promise<number> => {
     if (new RegExp(`^ok kernel-events --off ${id.replace('.', '\\.')}: it bites`, 'm').test(text)) rsRed.set(id, 'kernel-events')
   }
 
-  // Seeds: the kernel's 33 in its leader-path world; every other half by the runner's --plant.
+  // Seeds: the kernel's in its leader-path world; every other half by the runner's --plant.
   const lead = await cached(out, 'lead-plants', () => exec(simRun, ['lead-plants', '--option', 'kag-c0']))
   const leadCaught = new Set([...lead.matchAll(/^caught ([a-z-]+\.\d+)/gm)].map((m) => m[1] as string))
   const t4Line = /^T4: .*$/m.exec(lead)?.[0] ?? 'T4: no line'

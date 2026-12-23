@@ -23,10 +23,11 @@
 //!   as the name it is;
 //! - the manifest holds `[package]`, `[lib]` with only `doctest = false`,
 //!   `[features]`, the dependencies `raft`, `kernel` (with its `switch` and
-//!   `tally` features), `wire` and `rule` (with its `switch`), and the
-//!   workspace's lints, and nothing else: no dev-dependency, no build or
-//!   target dependency, no crate renamed, no build script, and no other
-//!   crate root than `src/lib.rs`, so the scans read what the crate builds.
+//!   `tally` features), `wire` and `rule` (with its `switch`), the tests'
+//!   own `rule` (with its `plants`) and `scan`, and the workspace's lints,
+//!   and nothing else: no build or target dependency, no crate renamed, no
+//!   build script, and no other crate root than `src/lib.rs`, so the scans
+//!   read what the crate builds.
 //!
 //! The WASM build is 32-bit and the native build is 64-bit. A machine-sized
 //! number in state or in the trace would make the two disagree.

@@ -63,7 +63,7 @@ pub enum Outside { Start { server: u32 }, Turn { server: u32 }, Deliver { client
 
 #### A tick
 
-Eight phases, always in this order: maybe crash a server; maybe cut a server's links; restart servers whose downtime is over; hand over the messages that are due; maybe a client write (only in worlds with no client of their own; none here); tick each live server; tick each client; give a turn to each live server whose main thread is owed one, by a wake or because the time `Main.due()` named has come.
+Eight phases, always in this order: maybe crash a server; maybe cut a server's links; restart servers whose downtime is over; hand over the messages that are due; one draw that nothing reads (every kept trace hangs on it); tick each live server; tick each client; give a turn to each live server whose main thread is owed one, by a wake or because the time `Main.due()` named has come.
 
 - **Start** is given once a server life: after the seed begins, and right after that server's restart, before the next restart or any message. A crash between steps takes back only a start not yet given.
 - **End** is looked for only between ticks. It comes again if `step` is called again, so the heal moves the end by `set_chaos`.
@@ -757,7 +757,7 @@ N17's and N18's ids have sites in `flow` too, and a switch turns off both, so ea
 
 | Page | Ids | Switched | Caught |
 |---|---|---|---|
-| [the kernel's](../crates/kernel/DESIGN.md) | 41 | 34 | 34 |
+| [the kernel's](../crates/kernel/DESIGN.md) | 42 | 34 | 34 |
 | this one | 30 | 26 | 25 |
 | [the client's](../client/DESIGN.md) | 67 | 56 | 56 |
 | [the deriver's](derive/DESIGN.md) | 17 | 17 | 17 |
