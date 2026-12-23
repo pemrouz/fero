@@ -183,17 +183,22 @@ impl Group {
         }
     }
 
-    /// The place of a key's row, counted from 0 in the order places were
-    /// given, or none for a key with no place: a picture held across steps
-    /// reads it (client/DESIGN.md 2.10, "A picture across steps"). It
-    /// finds the key in the index, as the apply does.
-    pub(crate) fn place_of(&self, c: &Chunks, key: &[u8]) -> Option<u32> {
+    /// Where the row of `key`'s bytes is, or none for a key the index does
+    /// not hold. It finds the key as the apply does.
+    fn find(&self, c: &Chunks, key: &[u8]) -> Option<Id> {
         let kw = KeyWords::pack(key);
-        let found = self.index.find(self.index.hash(key), |id| match id {
+        let is = |id| match id {
             Id::Row(r) => c.place(r).key_is(&self.big, &kw),
             Id::Overlay(o) => self.overlay.key_is(o, key),
-        });
-        let Ok(Id::Row(r)) = found else { return None };
+        };
+        self.index.find(self.index.hash(key), is).ok()
+    }
+
+    /// The place of a key's row, counted from 0 in the order places were
+    /// given, or none for a key with no place: a picture held across steps
+    /// reads it (client/DESIGN.md 2.10, "A picture across steps").
+    pub(crate) fn place_of(&self, c: &Chunks, key: &[u8]) -> Option<u32> {
+        let Some(Id::Row(r)) = self.find(c, key) else { return None };
         self.share.number(r)
     }
 
@@ -325,12 +330,7 @@ impl Group {
     /// form 1).
     #[must_use]
     pub fn read_row<'a>(&'a self, c: &'a Chunks, key: &[u8], out: &'a mut Vec<u8>) -> Option<(u32, Version, &'a [u8])> {
-        let kw = KeyWords::pack(key);
-        let found = self.index.find(self.index.hash(key), |id| match id {
-            Id::Row(r) => c.place(r).key_is(&self.big, &kw),
-            Id::Overlay(o) => self.overlay.key_is(o, key),
-        });
-        let Ok(Id::Row(r)) = found else { return None };
+        let Some(Id::Row(r)) = self.find(c, key) else { return None };
         let p = c.place(r);
         match self.window.then_by_key(p) {
             Then::Now => p.here_applied().then(|| (r, p.applied(), p.value(&self.big, out))),
@@ -401,15 +401,9 @@ impl Group {
     /// no applied end). None for a key the index does not hold.
     #[must_use]
     pub fn ends(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
-        let kw = KeyWords::pack(key);
-        let found = self.index.find(self.index.hash(key), |id| match id {
-            Id::Row(r) => c.place(r).key_is(&self.big, &kw),
-            Id::Overlay(o) => self.overlay.key_is(o, key),
-        });
-        match found {
-            Ok(Id::Row(r)) => Some(self.expiry.of(c, r)),
-            Ok(Id::Overlay(o)) => Some((0, self.expiry.ending(o))),
-            Err(_) => None,
+        match self.find(c, key)? {
+            Id::Row(r) => Some(self.expiry.of(c, r)),
+            Id::Overlay(o) => Some((0, self.expiry.ending(o))),
         }
     }
 
