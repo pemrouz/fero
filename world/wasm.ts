@@ -275,10 +275,9 @@ export class Sim {
   /** The output buffer's bytes, as a view valid until the next call. */
   output(): Uint8Array { return new Uint8Array(this.x.memory.buffer, this.x.full_out_ptr(), this.x.full_out_len()) }
 
-  /** The text of the panic that trapped the module, or '' when none did. */
+  /** The text of the panic that trapped the module, without its first line, which says where it was raised; '' when none did. */
   panicText(): string {
-    const len = this.x.panic_len()
-    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), len))
+    return new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), this.x.panic_len())).replace(/^panicked at [^\n]*:\n/, '')
   }
 
   begin(config: ConfigName, seed: bigint): void {

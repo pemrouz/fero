@@ -31,7 +31,7 @@ import { codeName } from '../client/src/codec/code.ts'
 import { type Path, follow } from './follow.ts'
 import { type Arrival, type At, type Write, LOCAL, Trace, ZERO, idOf, joins, pos, readReal, realLives, whereOf, worldSource } from './trace.ts'
 import { sealLost } from './view.ts'
-import { type SeedTrace, events, faultText, layout, panicText, readTrace } from './tape.ts'
+import { type SeedTrace, events, layout, readTrace, replayed } from './tape.ts'
 import { ROOT, Sim, loadModule, modulePath } from './wasm.ts'
 import { type CallOne, type Draws, replayEachCall, worldTables } from './calls.ts'
 
@@ -454,20 +454,9 @@ export const replayRun = (o: Opened): { lines: string[], lives: number, same: nu
     for (const [s, t] of trace.entries()) {
       for (const [i, tapes] of t.tapes.entries()) {
         lives++
-        const cell = sim.replayCell()
-        let differs: string | null
-        try {
-          const r = sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal }))
-          differs = typeof r === 'string' ? r : null
-        } catch (e) {
-          const text = panicText(sim)
-          if (text === '') throw e
-          differs = faultText(sim.replayAt(cell), text)
-          sim.fresh()
-          sim.ruleOff(run.ruleOff)
-        }
-        if (differs === null) same++
-        lines.push(`server ${s} life ${i + 1}: ${differs ?? `same (${inputsOf(tapes)})`}`)
+        const r = replayed(sim, run, () => sim.replayViews(run, s, i + 1, tapes.length, layout({ tapes: [tapes], journal: t.journal })))
+        if ('same' in r) same++
+        lines.push(`server ${s} life ${i + 1}: ${'same' in r ? `same (${inputsOf(tapes)})` : r.differs}`)
       }
     }
     return { lines, lives, same }

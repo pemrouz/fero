@@ -27,7 +27,7 @@ import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
 import { frameEvent, messagesOf } from './frames.ts'
-import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
+import { type SeedTrace, events, layout, readTrace, replayed } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 
 /** The tape's kinds the viewer reads (SHAPES 11.10). */
@@ -1015,17 +1015,8 @@ export const worldSource = (sim: Sim, folder: string, trace: SeedTrace): Source 
   const run = trace.run
   if (run === undefined) throw new Error(`view ${folder}: the trace has no run.txt`)
   const replay = <T>(f: () => T | string): T | string => {
-    let v: T | string
-    try {
-      v = f()
-    } catch (e) {
-      const text = panicText(sim)
-      if (text === '') throw e
-      sim.fresh()
-      sim.ruleOff(run.ruleOff)
-      return `the replay faults: ${text}`
-    }
-    return typeof v === 'string' ? `the replay ${v}` : v
+    const r = replayed(sim, run, f)
+    return 'same' in r ? r.same : r.panic === null ? `the replay ${r.differs}` : `the replay faults: ${r.panic}`
   }
   const servers = [...trace.entries()].map(([s, st]) => st.tapes.map((tapes, i): LifeIn => ({
     l: i + 1,

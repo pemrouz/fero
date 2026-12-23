@@ -139,29 +139,33 @@ export const segments = (journal: Uint8Array): { life: bigint, first: bigint, by
 export const faultText = (at: ReplayAt, text: string): string =>
   `fault at life ${at.life}${at.thread === 0 ? '' : ` thread ${at.thread}`} input ${at.input} (event ${at.event}, kind ${at.kind}): ${text}`
 
-/** A panic's text without the place it was raised, as the runner prints a trap's. */
-export const panicText = (sim: Sim): string => sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
+/** What a replay gave; or how it differs, in words, with a fault's panic apart, null when it did not fault. */
+export type Replay<T> = { readonly same: T } | { readonly differs: string, readonly panic: string | null }
 
 /**
- * Replays one server's tapes, life 1 first: `same (<n> inputs, <l> lives)`, the first difference
- * (`life <l>: differs at ...`), or a fault. A fault traps the instance, which is then made fresh,
- * with the rule `run` names switched off again, so the caller may go on.
+ * Runs one of the module's replays (`Sim.replay`, `replayViews`, `replaySent`). A fault traps the
+ * instance, which is then made fresh, with the rule `run` names switched off again, so the caller
+ * may go on.
  */
-export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTrace): { same: boolean, text: string, inputs: number } => {
+export const replayed = <T>(sim: Sim, run: RunInfo, f: () => T | string): Replay<T> => {
   const cell = sim.replayCell()
-  let r: number | string
   try {
-    r = sim.replay(run, server, 1, t.tapes.length, layout(t))
+    const r = f()
+    return typeof r === 'string' ? { differs: r, panic: null } : { same: r }
   } catch (e) {
-    const text = panicText(sim)
-    if (text === '') throw e
-    const at = sim.replayAt(cell)
+    const panic = sim.panicText()
+    if (panic === '') throw e
+    const differs = faultText(sim.replayAt(cell), panic)
     sim.fresh()
     sim.ruleOff(run.ruleOff)
-    return { same: false, text: faultText(at, text), inputs: 0 }
+    return { differs, panic }
   }
-  if (typeof r === 'string') return { same: false, text: r, inputs: 0 }
-  return { same: true, text: `same (${r} inputs, ${t.tapes.length} lives)`, inputs: r }
+}
+
+/** Replays one server's tapes, life 1 first: `same (<n> inputs, <l> lives)`, the first difference (`life <l>: differs at ...`), or a fault. */
+export const replayServer = (sim: Sim, run: RunInfo, server: number, t: ServerTrace): { same: boolean, text: string, inputs: number } => {
+  const r = replayed(sim, run, () => sim.replay(run, server, 1, t.tapes.length, layout(t)))
+  return 'same' in r ? { same: true, text: `same (${r.same} inputs, ${t.tapes.length} lives)`, inputs: r.same } : { same: false, text: r.differs, inputs: 0 }
 }
 
 /** `run.txt`'s one line: `config <c> seed <n> every <n|off> ring-cap <n|none> rule-off <id|none> rot <server|none> threads <one|group>`. */

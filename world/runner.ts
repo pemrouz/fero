@@ -381,8 +381,7 @@ export class Runner {
       if (this.#o.keep !== null) this.#withHistory(this.tapes.trace)
       return line
     } catch (e) {
-      // A panic's text, but the place it was raised: the first line, `panicked at <file>:<line>:<col>:`.
-      const trap = this.sim.panicText().replace(/^panicked at [^\n]*:\n/, '')
+      const trap = this.sim.panicText()
       let text = trap !== '' ? trap : e instanceof Red ? e.message : textOf(e)
       if (this.#healing) {
         for (const p of this.#endpoints) {

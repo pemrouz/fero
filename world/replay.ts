@@ -27,7 +27,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { type SeedTrace, type ServerTrace, events, layout, panicText, readTrace, replayServer, writeTrace, HEADER, faultText } from './tape.ts'
+import { type SeedTrace, type ServerTrace, events, layout, readTrace, replayServer, replayed, writeTrace, HEADER, faultText } from './tape.ts'
 import { type ConfigName, PROJECT, ROOT, Sim, type WasmModule, loadModule, modulePath } from './wasm.ts'
 import { type Draws, replayCalls, worldTables } from './calls.ts'
 import { install, worldOn } from '../client/src/world.ts'
@@ -196,20 +196,11 @@ export const rp9 = async (module: WasmModule): Promise<{ tapes: number, differ: 
           if (tapes === 100 || n < 2) continue
           tapes++
           const one: ServerTrace = { tapes: [life.map((x, j) => (j === k ? swapped(tape, place(tapes, n)) : x))], journal: t.journal }
-          const cell = sim.replayCell()
-          try {
-            const said = sim.replay(run, s, l + 1, 1, layout(one))
-            if (typeof said === 'string') {
-              differ++
-              if (said.endsWith(': its effects')) effects++
-            }
-          } catch (e) {
-            if (panicText(sim) === '') throw e
-            void sim.replayAt(cell)
-            sim.fresh()
-            differ++
-            faults++
-          }
+          const r = replayed(sim, run, () => sim.replay(run, s, l + 1, 1, layout(one)))
+          if ('same' in r) continue
+          differ++
+          if (r.panic !== null) faults++
+          else if (r.differs.endsWith(': its effects')) effects++
         }
       }
     }
