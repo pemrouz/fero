@@ -602,6 +602,13 @@ const askHead = (w: Writer, a: AskHead, items: number): { at: number, wide: bool
   return { at, wide }
 }
 
+/** Refuses a write a batch may not hold (wire's `batch`): one with a mark (`srchi-marks.15`), a room write, a touch. */
+const checkInBatch = (x: AskWrite): void => {
+  if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
+  if (x.room === true) throw new Refused('BadRoom', 'a room write in a batch')
+  if (x.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
+}
+
 /** Encodes a write's one item once, as putAskItem puts it, for heads to come before (`write-surface.2`). */
 export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
@@ -618,9 +625,7 @@ export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
   if (writes.length < 2) throw new Refused('BadCount', 'a batch of fewer than two writes')
   const w = new Writer(64 * writes.length)
   for (const x of writes) {
-    if (x.marked === true) throw new Refused('BadMark', 'a marked write in a batch')
-    if (x.room === true) throw new Refused('BadRoom', 'a room write in a batch')
-    if (x.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
+    checkInBatch(x)
     putAskWrite(w, x)
   }
   return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
@@ -699,15 +704,11 @@ export const putAsk = (w: Writer, a: Ask): void => {
         // A batch's writes, as wire's `batch` reads them: no bare mark, no mark (srchi-marks.15).
         if (more.length > 0) {
           if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
-          if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
-          if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
-          if (item.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
+          checkInBatch(item.write)
           for (const x of more) {
             if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
             putAskWrite(w, x.write)
-            if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
-            if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
-            if (x.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
+            checkInBatch(x.write)
           }
         }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
@@ -776,17 +777,13 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
         // A batch, as wire's `batch` reads it: its first item a write with no mark, then each
         // later one a write with no mark, a bare mark BadCount, and too few BadCount.
         if (item.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
-        if (isMarked(item)) throw new Refused('BadMark', 'a marked write in a batch')
-        if (item.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
-        if (item.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
+        checkInBatch(item.write)
         for (let k = 1; k < count; k++) {
           if (r.done()) throw new Refused('BadCount', 'a batch\'s count past its writes')
           if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
-          const x: AskItem = { kind: 'write', write: readAskWrite(r) }
-          if (isMarked(x)) throw new Refused('BadMark', 'a marked write in a batch')
-          if (x.write.room === true) throw new Refused('BadRoom', 'a room write in a batch')
-          if (x.write.op?.kind === 'touch') throw new Refused('BadOp', 'a touch in a batch')
-          more.push(x)
+          const write = readAskWrite(r)
+          checkInBatch(write)
+          more.push({ kind: 'write', write })
         }
       }
       break
