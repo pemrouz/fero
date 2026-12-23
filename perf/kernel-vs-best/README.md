@@ -24,7 +24,7 @@ node perf/kernel-vs-best/plants.mjs selftest                   # only how a run 
 
 A run takes a few minutes after the build and needs Linux on x86-64, Node, `objdump` and `nm`. A run worth keeping is made alone, at a commit with nothing uncommitted, at a load under 1 with no build running (`builds at start: 0`). On the laptop, `sh perf/laptop/run.sh pk` makes the series.
 
-**Counts**, for a change too small to time. `count <side> <writers> <steps>` runs one side untimed: its store made, one round, then the steps given (at most 2,000).
+**Counts**, for a change too small to time. `count <side> <writers> <steps> [rows]` runs one side untimed: its store made, one round, then the steps given (at most 2,000). Rows are PK1's million unless given; `10000` counts PK2's shape.
 
 ```
 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --manifest-path perf/kernel-vs-best/Cargo.toml

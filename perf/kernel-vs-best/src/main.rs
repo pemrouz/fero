@@ -49,8 +49,9 @@
 //! green reading (V5-47); each line is a verdict against its bar, as PK8's
 //! is.
 //!
-//! `kernel-vs-best count <side> <writers> <steps>` runs one side of PK1's
-//! frame alone, untimed, for cachegrind's counts, or with `kernel-client`
+//! `kernel-vs-best count <side> <writers> <steps> [rows]` runs one side of
+//! PK1's frame alone, untimed, for cachegrind's counts (PK2's with rows
+//! 10000), or with `kernel-client`
 //! or `best-client` that side's client alone (the README). `follower` and
 //! `follower-leader` run PK4's frame the same way, a follower's apply from
 //! bytes and take with its leader, or the leader alone after the round
@@ -741,24 +742,26 @@ fn long_burst() {
     );
 }
 
-/// `count <side> <writers> <steps>`: one side of PK1's frame alone, or its
-/// client alone, for cachegrind. None when the bench runs as a whole.
+/// `count <side> <writers> <steps> [rows]`: one side of PK1's frame alone,
+/// or its client alone, for cachegrind; at `rows` rows, PK2's 10,000 among
+/// them, when given. None when the bench runs as a whole.
 fn count_mode() -> Option<ExitCode> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().map(String::as_str) != Some("count") {
         return None;
     }
-    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client|follower|follower-leader> <writers> <steps>";
+    let usage = "usage: kernel-vs-best count <kernel|kernel-client|best|best-client|follower|follower-leader> <writers> <steps> [rows]";
     let (Some(side), Some(w), Some(s)) = (args.get(1), args.get(2), args.get(3)) else {
         println!("{usage}");
         return Some(ExitCode::FAILURE);
     };
-    let (Ok(writers), Ok(steps)) = (w.parse::<u64>(), s.parse::<usize>()) else {
+    let rows = args.get(4).map_or(Ok(ROWS), |r| r.parse::<u32>());
+    let (Ok(writers), Ok(steps), Ok(rows)) = (w.parse::<u64>(), s.parse::<usize>(), rows) else {
         println!("{usage}");
         return Some(ExitCode::FAILURE);
     };
-    let (asks, _) = build_asks();
-    step::count(&asks, side, writers, steps);
+    let (asks, _) = build_asks_over(rows);
+    step::count(&asks, side, writers, steps, rows);
     Some(ExitCode::SUCCESS)
 }
 
