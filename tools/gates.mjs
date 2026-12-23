@@ -41,9 +41,10 @@ const GATES = [
   { id: 'typecheck', set: 'quick', run: 'node tools/typecheck.mjs client server world examples perf/addon', ends: 'ok typecheck' },
   // Rust.
   { id: 'fmt', set: 'quick', run: 'cargo fmt --check' },
+  { id: 'source-rules', set: 'quick', cargo: true, run: 'cargo test -q --release --test rules' },
   { id: 'clippy', set: 'quick', cargo: true, run: 'cargo clippy -q --workspace --all-targets -- -D warnings' },
   { id: 'clippy-kernel', set: 'full', cargo: true, run: 'cargo clippy -q -p kernel -- -D warnings && cargo clippy -q -p kernel --features switch -- -D warnings && cargo clippy -q -p kernel --all-targets -- -D warnings' },
-  { id: 'test', set: 'full', cargo: true, run: 'cargo test -q --release' },
+  { id: 'test', set: 'full', cargo: true, run: 'cargo test -q --release --no-fail-fast' },
   { id: 'test-kernel', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel' },
   { id: 'alloc', set: 'full', cargo: true, run: 'cargo test -q --release -p kernel --features switch,tally --test alloc' },
   { id: 'raft', set: 'full', cargo: true, run: 'cargo run -q --release -p raft-harness --bin raft-datadriven', ends: 'ok raft: 41 of 41 etcd files' },
