@@ -151,10 +151,11 @@ fn a_record_runs_through_no_word_that_makes_a_heap_block() {
         let kept: Vec<_> = NOT_MAKES.iter().filter(|n| n.0 == *file).map(|n| (n.1, n.3)).collect();
         Source::of(root, file).may_grow().none_but(&left_out, &kept);
     }
-    for &(file, _, _) in LEFT_OUT {
+    // Each item left out is one item, and each text is there as often as
+    // its reason was read for.
+    let items = LEFT_OUT.iter().map(|&(file, head, _)| (file, head, 1));
+    for (file, text, count) in items.chain(NOT_MAKES.iter().map(|&(file, text, count, _)| (file, text, count))) {
         assert!(FILES.contains(&file), "{file} is not read");
-    }
-    for &(file, text, count, _) in NOT_MAKES {
         let there = fs::read_to_string(Path::new(root).join("src").join(file)).unwrap().matches(text).count();
         assert_eq!(there, count, "{file}: `{text}` is passed over {count} times, and there {there}");
     }

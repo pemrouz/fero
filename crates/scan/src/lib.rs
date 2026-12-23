@@ -142,10 +142,9 @@ pub fn lex(text: &str) -> Result<Vec<Line>, usize> {
     }
     match state {
         In::Code | In::Comment => {
-            let line = |(i, (code, bare)): (usize, (String, String))| Line {
-                n: i + 1,
-                code: raw_names(&code),
-                bare: raw_names(&bare),
+            let line = |(i, (code, bare)): (usize, (String, String))| {
+                let (code, bare) = raw_names(&code, &bare);
+                Line { n: i + 1, code, bare }
             };
             Ok(out.into_iter().enumerate().map(line).collect())
         }
@@ -153,11 +152,12 @@ pub fn lex(text: &str) -> Result<Vec<Line>, usize> {
     }
 }
 
-/// `line` with each raw name's `r#` taken off. A raw string's `r#"` is no
-/// name, and stays.
-fn raw_names(line: &str) -> String {
-    let cs: Vec<char> = line.chars().collect();
-    let mut out = String::with_capacity(line.len());
+/// A line's code and its bare code with each raw name's `r#` taken off
+/// both, so that they still agree place for place. A raw string's `r#"` is
+/// no name, nor is an `r#` inside a string, and each stays.
+fn raw_names(code: &str, bare: &str) -> (String, String) {
+    let cs: Vec<char> = bare.chars().collect();
+    let mut keep = vec![true; cs.len()];
     let mut i = 0;
     while i < cs.len() {
         let raw = cs[i] == 'r'
@@ -165,13 +165,12 @@ fn raw_names(line: &str) -> String {
             && cs.get(i + 2).is_some_and(|&c| c.is_ascii_alphabetic() || c == '_')
             && (i == 0 || !is_ident(cs[i - 1]));
         if raw {
-            i += 2;
-        } else {
-            out.push(cs[i]);
-            i += 1;
+            keep[i..i + 2].fill(false);
         }
+        i += if raw { 2 } else { 1 };
     }
-    out
+    let kept = |line: &str| line.chars().zip(&keep).filter(|(_, k)| **k).map(|(c, _)| c).collect();
+    (kept(code), kept(bare))
 }
 
 /// A file's code as one text, line for line: its comments blanked, and its
@@ -554,7 +553,7 @@ mod tests {
         let Line { bare, .. } = read("fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"a\\\"b\" }");
         assert_eq!(bare, "fn f<'a>(x: &'a u8, s: &str) -> bool { s == \"    \" }");
         let Line { code, .. } = read("mod r#helpers; let s = r#\"r#a\"#;");
-        assert_eq!(code, "mod helpers; let s = r#\"a\"#;");
+        assert_eq!(code, "mod helpers; let s = r#\"r#a\"#;");
         assert_eq!(lex("a\n/* b").unwrap_err(), 2);
     }
 

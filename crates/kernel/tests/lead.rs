@@ -728,7 +728,9 @@ fn an_entry_after_a_new_leaders_empty_one_applies_from_its_bytes() {
     assert_eq!(table(&old), table(&new));
 }
 
-/// Off, the apply lets the tail stand at an empty entry (DESIGN 7.2).
+/// Off, the loss keeps the old leader's rows and the apply matches them by
+/// index alone. It bites because the apply lets the tail go at an empty
+/// entry as at any other (DESIGN 7.2).
 #[cfg(feature = "switch")]
 #[test]
 fn row_store_9_switched_off_bites() {

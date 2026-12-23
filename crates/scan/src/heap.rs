@@ -77,8 +77,9 @@ pub const GIVES_BACK: &[&str] = &["shrink_to_fit", "shrink_to", "split_off", "dr
 /// Words that may grow a buffer, and a conversion to a type the line need
 /// not name. Code whose buffers keep their room may use them, and a check
 /// of that room sees the growth; code that runs once a frame or a tick has
-/// no reason to.
-pub const GROWS: &[&str] = &["push", "insert(", "entry(", "extend", "resize", "from("];
+/// no reason to. Nor has it one to name a vector's own function or a
+/// `collect` in any form (`.map(Vec::clone)`).
+pub const GROWS: &[&str] = &["push", "insert(", "entry(", "extend", "resize", "from(", "Vec::", "collect"];
 
 /// A number made of a number is no heap block, though it says `from(`.
 const NUMBERS: &[&str] = &[
@@ -162,9 +163,10 @@ impl Source {
                 at = end;
                 continue;
             }
-            // An import makes nothing, and each use of it is read.
+            // An import makes nothing, and each use of it is read, but for a
+            // name read only with its `mem::`.
             let mut code = line.bare.clone();
-            if code.starts_with("use ") && !code.contains(" as ") {
+            if code.starts_with("use ") && !code.contains(" as ") && !code.contains("mem::") {
                 code.clear();
             }
             for (k, (text, _)) in kept.iter().enumerate() {
@@ -217,6 +219,8 @@ mod tests {
             "let q = Queue::from([1, 2]);",
             "fx.answers.extend(self.voters.iter().map(|v| v.peer));",
             "self.runs[0].keys = Vec::with_capacity(32);",
+            "let v = Vec::clone(&self.seats);",
+            "let v = parts.map(Iterator::collect);",
         ] {
             assert!(!step(line).faults(NEW, &[]).is_empty(), "missed `{line}`");
         }
@@ -235,7 +239,9 @@ mod tests {
         for line in ["fx.sends.push(m.clone());", "self.sends.push(1);", "let n = 1;"] {
             assert!(!step(line).faults(NEW, kept).is_empty(), "passed `{line}`");
         }
-        let twice = step("self.keys = Vec::new();\n    self.keys = Vec::new();");
+        let import = Source::read("a.rs", "use core::mem::take;\n");
+        assert_eq!(import.faults(&[], &[]).len(), 1, "a bare `take(` would pass, so its import is read");
+        let twice = step("self.keys = Vec::new();\n    self.keys = Vec::new();").may_grow();
         assert_eq!(
             twice.faults(NEW, &[("self.keys = Vec::new();", "once")]).len(),
             1,

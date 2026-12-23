@@ -1782,6 +1782,7 @@ fn the_kernel_scan_can_fail() {
         "let page = format!(\"{:\\u{70}}\", self);",
         "let page = format!(\"{\\x3a\\x70}\", self);",
         "let page = format!(r#\"{:p}\"#, self);",
+        "s.push_str(\"r#in\"); write!(s, \"{:p}\", self);",
         "let page = format!(\"{{{:p}\", self);",
         // A format built while compiling, a raw pointer with none named, and
         // `Pointer` brought in by a glob: each printed an address.
