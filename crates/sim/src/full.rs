@@ -2107,12 +2107,10 @@ impl FullWorld {
                 continue;
             }
             // A read of the rows (call 6) answers as of the group's last
-            // gather, so each change up to `w` must have been in one.
+            // gather, so it must give the rows of an index from `w` on.
             let from = s.hub.gathered.get(&(number, g)).copied().unwrap_or(0);
-            let id = s.numbers[&number];
-            for i in from + 1..=w {
-                assert!(
-                    !self.changes(server, id, g, i),
+            if let Some(i) = self.missed(server, number, g, from, w) {
+                panic!(
                     "monitor: fresh: server {server} reached point {point} with group {g} gathered to {from}: a read \
                      misses the change of entry {i}, committed at the call"
                 );
@@ -2137,15 +2135,36 @@ impl FullWorld {
         }
     }
 
-    /// Whether entry `index` of a group's log on `server` changes a row.
-    fn changes(&self, server: u32, id: [u8; 16], group: u16, index: u64) -> bool {
-        let Some((_, batch, _)) = self.held(server, id, group, index) else { return false };
-        let mut keys = wire::value::Keys::default();
-        !batch.is_empty()
-            && wire::batch::read(batch, &mut keys)
-                .expect("full: a batch of a server's log reads")
-                .records()
-                .any(|r| matches!(r.body, wire::record::Body::Change { .. }))
+    /// The first entry of a group's log on `server` after `from`, up to
+    /// `w`, that changes a row, unless a read as of the last take, at
+    /// `from`, gives the rows of some index from `w` to the last applied:
+    /// every row the entries up to it changed was not there at that take,
+    /// and their last change of it removed the whole row (SURFACE 5.15).
+    fn missed(&self, server: u32, number: u64, group: u16, from: u64, w: u64) -> Option<u64> {
+        let s = &self.servers[ix(server)];
+        let (g, chunks) = s.holder(number, group).and_then(|n| n.group(number, group))?;
+        let (id, mut keys, mut out) = (s.numbers[&number], wire::value::Keys::default(), Vec::new());
+        let (mut first, mut made) = (None, BTreeSet::new());
+        for i in from + 1..=g.applied() {
+            let batch = self.held(server, id, group, i).map_or(&[][..], |h| h.1);
+            let read = (!batch.is_empty()).then(|| wire::batch::read(batch, &mut keys));
+            for r in read.map(|b| b.expect("full: a batch of a server's log reads")).iter().flat_map(|b| b.records()) {
+                let wire::record::Body::Change { change, .. } = r.body else { continue };
+                let key = change.rows().bytes();
+                if *first.get_or_insert(i) > w || g.read(chunks, key, &mut out).is_some() {
+                    return first.filter(|&f| f <= w);
+                }
+                if change.ty() == wire::change::Type::Remove && change.path().left() == 0 {
+                    made.remove(key);
+                } else {
+                    made.insert(key.to_vec());
+                }
+            }
+            if i >= w && made.is_empty() {
+                return None;
+            }
+        }
+        first
     }
 
     /// Call 3's message: a `SUB` in log mode starts a watch, an `END` ends

@@ -1048,8 +1048,8 @@ fn seal_alone(verb: u8, flags: u8, body: &[u8]) -> Vec<u8> {
 /// calm world driven by hand: row 4, an ask for a resource not open; 5, a
 /// call number used again; 6, two threads' forwards on one link; 8, the
 /// other group's leader and a stale form 1; 9, a lapse between its phases, a
-/// thread made then and a close; 11, a fresh point's two halves; 12, a take
-/// across threads; 17, the wake.
+/// thread made then and a close; 11, a fresh point's two halves, and one
+/// after a row made and removed; 12, a take across threads; 17, the wake.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1293,9 +1293,8 @@ mod tests {
         /// taken out.
         fn verbs(&mut self, link: u32) -> Vec<u8> {
             let of_sub = |v: &u8| [frame::SNAP, frame::DELTA, frame::END].contains(v);
-            let (mine, rest) = core::mem::take(&mut self.frames).into_iter().partition(|f| f.0 == link);
+            let (mine, rest): (Vec<_>, _) = core::mem::take(&mut self.frames).into_iter().partition(|f| f.0 == link);
             self.frames = rest;
-            let mine: Vec<(u32, Vec<u8>)> = mine;
             let read = |f: &(u32, Vec<u8>)| -> Vec<u8> {
                 let f = frame::read(&f.1, frame::CAP).expect("a server's frame reads");
                 f.messages().map(|m| m.verb).filter(of_sub).collect()
@@ -1325,8 +1324,7 @@ mod tests {
 
     /// A partition of group `g`.
     fn part(g: u16) -> String {
-        let of = |p: &String| u16::from(wire::slot::slot_of(p.as_bytes(), MASK) >= SPLIT);
-        (0u32..).map(|n| format!("p{n}")).find(|p| of(p) == g).expect("a partition of each group")
+        (0u32..).map(|n| format!("p{n}")).find(|p| of_group(p) == g).expect("a partition of each group")
     }
 
     fn sealed(messages: &[Vec<u8>]) -> Vec<u8> {
@@ -1737,14 +1735,8 @@ mod tests {
     /// The kind 12 items a server's takes gave: each point, and whether it
     /// ended first.
     fn points(s: &Small, server: u32) -> Vec<(u64, u8)> {
-        let items = s.took.iter().filter(|t| t.server == server).flat_map(|t| &t.items);
-        items
-            .filter(|i| i.0 == 12)
-            .map(|i| {
-                let mut r = wire::num::Reader::new(&i.1);
-                (r.varint().unwrap(), r.u8().unwrap())
-            })
-            .collect()
+        let items = s.took.iter().filter(|t| t.server == server).flat_map(|t| &t.items).filter(|i| i.0 == 12);
+        items.map(|i| wire::num::Reader::new(&i.1)).map(|mut r| (r.varint().unwrap(), r.u8().unwrap())).collect()
     }
 
     /// Row 11: a fresh point is reached only when both groups' halves are:
@@ -1778,6 +1770,27 @@ mod tests {
             s.run(20);
             assert_eq!(points(&s, at), [(1, 0), (2, 1), (3, 0)]);
         }
+    }
+
+    /// Row 11: a row made and removed in one entry of group 1 owes no take,
+    /// and a fresh point asked after it is reached with that thread never
+    /// gathered (SURFACE 5.15). Red with the monitor taking it for a miss.
+    #[test]
+    fn row_11_a_fresh_point_after_a_row_made_and_removed_waits_for_no_take() {
+        let mut s = Small::new(FullConfig::SOLO, 1);
+        assert!(s.until(200, |s| s.led("orders")));
+        let (link, number, thread) = (s.dial(0), s.number(0, "orders").unwrap(), s.places(0, "orders")[1]);
+        let mut gone = Vec::new();
+        let at = begin_ask(&mut gone, &head(2, AskKind::Write, "orders", 6, 1, NO_PATH));
+        put_ask_write(&mut gone, Type::Remove, &[Step::Text(&part(1))], &[], None, None, Guard::None);
+        frame::end_message(&mut gone, at, 0).expect("an ASK ends");
+        s.took.clear();
+        s.send(link, &[write(1, "orders", &[&part(1)], 5, 1), gone]);
+        s.run(30);
+        assert_eq!(s.line(0, &Event::Fresh { resource: number }).0, 1);
+        s.run(20);
+        assert_eq!((s.codes(link), points(&s, 0)), (vec![(1, DONE), (2, DONE)], vec![(1, 0)]), "reached");
+        assert!(s.took.iter().all(|t| !t.threads.contains(&u64::from(thread))), "group 1's thread not gathered");
     }
 
     /// `solo` with `orders` led and listened to, its main thread woken and
