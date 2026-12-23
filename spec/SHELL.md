@@ -164,7 +164,7 @@ The loop looks at the line after each step, so a call waits for one step. A step
 
 A durable mark is stepped as `Durable` with the thread's own number of its last row the flush covers. **This is the shell's one duty**: an answer goes out only after the flush that covers its rows, so `Durable` is never stepped before it.
 
-Boot starts no copy. Node is made with `restore_at_open`, so every open, a life's first among them, asks a restore, which the reader answers with the journal's rows in pieces (tape kind 6). So there is one path, and no copy votes while its resource is not open. The cost is that opens read the journal from its start.
+Boot starts no copy, so no copy votes while its resource is not open. In a life whose journal held rows at boot (`Dials::held`), every open asks a restore, which the reader answers with the journal's rows in pieces (tape kind 6). The cost is that opens read the journal from its start.
 
 A restore goes to the reader only once every row the thread has handed out is durable. While one is not, the thread sends the journal an empty buffer that asks a flush, since the rows themselves may have asked none.
 
@@ -372,7 +372,7 @@ The dials are `kernel::Dials`:
 | `ping_ms`, `ping_most_ms` | 100, 1,000 | "Pings", below |
 | `transfer` | none | a test's transfer, below |
 
-The shell sets the rest at each start: `restore_at_open` and `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
+The shell sets the rest at each start: `held` as boot found the journal, `ping_idle` on (2.2), a session's span (`session_ms`) 10,000 ms, and a fresh point given up (`fresh_ms`) after two election timeouts.
 
 A `Tick` gives each copy one Raft tick for each whole `tick_ms` of steady time, and at most 10 at once, so a long pause counts as one election timeout. A life's first `Tick` gives none. With several kernel threads the copies take their ticks in turns (2.15).
 
@@ -1090,7 +1090,7 @@ The full-stack world (`crates/sim/src/full*.rs`; [server/DESIGN](../server/DESIG
 - A flush takes one tick, which already gives a crash a window. The configuration `disk` draws each from E-01's 1,000 one-writer times and crashes three times as often.
 - **A crash loses** the flush under way and every row past the last one that landed. The next life's chain numbers start there. The lost rows' bytes stay in the dead life's segment, ended by the next segment's first chain number (`journal.4`), so a dead life's tape still finds the rows it names.
 - A restore is answered once the mark covers its last row, as by `io`'s reader; a read-back at once, from the rows written. One difference: the world checks no batch's checksum as it reads, so a batch gone bad reaches the kernel's apply.
-- **A life that began on a journal holding rows restores its copies at each open** (`Dials::restore_at_open`, on in the shell too; 2.5). A copy that started on an empty log could vote twice in one term.
+- **A life restores its copies at each open** (2.5). One that started on an empty log could vote twice in one term.
 
 #### Links
 

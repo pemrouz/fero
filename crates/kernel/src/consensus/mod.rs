@@ -61,9 +61,9 @@ pub struct Dials {
     /// under `Threads::Group` 1, the journal thread giving each row its
     /// chain number.
     pub first_chain: u64,
-    /// Whether the journal held rows at boot: under
-    /// [`Dials::restore_at_open`], a life that began on such a journal
-    /// restores each resource at its open. Every maker under
+    /// Whether the journal held rows at boot: a life that began on such a
+    /// journal restores each resource's copies from it at its open, as a
+    /// reopen in one life does (spec/SHELL.md 5.1). Every maker under
     /// `Threads::One` sets it to `first_chain > 1`.
     pub held: bool,
     /// A test's transfer: a group and a server, by its number; a copy that
@@ -71,10 +71,6 @@ pub struct Dials {
     /// group [`Dials::EVERY_GROUP`] names every group (spec/SHELL.md 5.5,
     /// "The server pins": both groups' leaders on one server).
     pub transfer: Option<(u16, u32)>,
-    /// Whether a life that began on a journal holding rows
-    /// ([`Dials::held`]) restores each resource's copies from the journal at its
-    /// open, as a reopen in one life does (spec/SHELL.md 5.1).
-    pub restore_at_open: bool,
     /// Whether Node pings every member link that is up, whether or not it
     /// holds a group (`link-pings.1`; spec/SHELL.md 2.2): on in the shell,
     /// so a member link does not fall silent before the first open; off
@@ -101,7 +97,6 @@ impl Default for Dials {
             first_chain: 1,
             held: false,
             transfer: None,
-            restore_at_open: false,
             ping_idle: false,
         }
     }
@@ -722,14 +717,12 @@ impl Drive {
     /// (term 0, none) and the commit index (0).
     /// A resource whose copies handed out a row in this life starts from
     /// the journal instead: a restore is asked, and its copies start at
-    /// its last piece (spec/SHELL.md 2.6); so does every resource, with
-    /// [`Dials::restore_at_open`], in a life that began on a journal
-    /// holding rows (5.1). Only `group` starts, under `Threads::Group`;
+    /// its last piece (spec/SHELL.md 2.6); so does every resource in a life
+    /// that began on a journal holding rows (5.1). Only `group` starts, under `Threads::Group`;
     /// both, under `Threads::One`, which names none.
     pub(crate) fn open(&mut self, resource: [u8; 16], group: Option<u16>) {
         let held = group.map_or([true, true], |g| [g == 0, g == 1]);
-        let journal = self.dials.restore_at_open && self.dials.held;
-        if journal || self.wrote.contains_key(&resource) {
+        if self.dials.held || self.wrote.contains_key(&resource) {
             let wrote = self.wrote.get(&resource).copied().unwrap_or(0);
             let last = if group.is_some() { wrote } else { self.next - 1 };
             let groups = [Replay::default(), Replay::default()];

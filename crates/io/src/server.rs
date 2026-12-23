@@ -6,8 +6,8 @@
 //! (the lock, the old folder retired, the lease thread); boot's read of
 //! the retired folders; the journal from boot's next chain number; the
 //! reader on boot's read; the links; then Node, made with `first_chain`
-//! at boot's next chain number and `restore_at_open` on, so each open
-//! restores its copies from the journal, and `ping_idle` on; and the
+//! at boot's next chain number and told whether the journal held rows, so
+//! each open restores its copies from it, and `ping_idle` on; and the
 //! kernel thread over all of them. Boot's rows are let go: each open's
 //! restore reads them again (risk 5). A clean stop ends the kernel
 //! thread, then the links, the reader and the journal, and releases the
@@ -78,8 +78,8 @@ pub struct Opts {
     pub journal: journal::Dials,
     /// The links' dials.
     pub links: links::Dials,
-    /// Node's Raft dials; the start sets `first_chain`, `restore_at_open`
-    /// and `ping_idle`.
+    /// Node's Raft dials; the start sets `first_chain`, `held` and
+    /// `ping_idle`.
     pub raft: kernel::Dials,
     /// `flow`'s dials.
     pub flow: kernel::flow::Dials,
@@ -319,13 +319,7 @@ impl Server {
         // Under `group` each thread's own rows are numbered from 1 each
         // life, the front's too.
         let own_first = if grouped { 1 } else { first_chain };
-        let raft = kernel::Dials {
-            first_chain: own_first,
-            held: first_chain > 1,
-            restore_at_open: true,
-            ping_idle: true,
-            ..o.raft
-        };
+        let raft = kernel::Dials { first_chain: own_first, held: first_chain > 1, ping_idle: true, ..o.raft };
         let election_ms = raft.tick_ms * 10;
         let made = Made {
             every: DIGEST_EVERY,

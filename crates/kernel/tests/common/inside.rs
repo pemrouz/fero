@@ -45,7 +45,6 @@ pub const DIALS: Dials = Dials {
     first_chain: 1,
     held: false,
     transfer: None,
-    restore_at_open: false,
     ping_idle: false,
 };
 

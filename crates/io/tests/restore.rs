@@ -108,7 +108,9 @@ struct Run {
 }
 
 impl Run {
-    fn new(journal: Journal, first_chain: u64) -> Run {
+    /// Node with `NAME` open and both peers' links up. The journal holds a
+    /// life before, so the open asks a restore, which `reader` answers.
+    fn new(journal: Journal, reader: &JournalReader, first_chain: u64) -> Run {
         let opts = NodeOpts {
             project: "shop",
             member: ME,
@@ -132,6 +134,9 @@ impl Run {
             restores: Vec::new(),
         };
         r.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+        for asked in std::mem::take(&mut r.restores) {
+            r.boot(&reader.restore(&asked, r.mark).unwrap());
+        }
         for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
             let h = hello(member);
             r.step(NodeIn::LinkUp { link, hello: &h });
@@ -156,6 +161,13 @@ impl Run {
             }
             self.mark = *mark(&self.journal, last).unwrap().last().unwrap();
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
+        }
+    }
+
+    /// A restore's pieces, each a `Boot`.
+    fn boot(&mut self, pieces: &[Piece]) {
+        for p in pieces {
+            self.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
         }
     }
 
@@ -197,7 +209,7 @@ fn this_life(m: &mut Machine) -> (Life, JournalReader, Run, Vec<Row>) {
     let Opened { life, retired } = o;
     let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
     let reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
-    let run = Run::new(j, b.start.next);
+    let run = Run::new(j, &reader, b.start.next);
     (life, reader, run, rows_of(&b))
 }
 
@@ -261,9 +273,7 @@ fn a_reopen_s_restore_is_answered_from_the_journal() {
     assert_eq!(old, &before[..], "the life before's rows, as boot read them");
     assert_eq!(new, &run.handed[..], "this life's rows, as Node handed them out");
 
-    for p in &pieces {
-        run.step(NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
-    }
+    run.boot(&pieces);
     assert_eq!(run.node.kept(2, 0), Some((17, 24)), "applied 16, entries 17 to 24 above it");
     assert_eq!(run.node.group(2, 0).unwrap().0.applied(), 16);
 
@@ -756,8 +766,9 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
 }
 
 impl GRun {
-    /// Thread `thread`, holding group `g` of `NAME` as resource 1.
-    fn new(s: &mut Shared, thread: u64, g: u16) -> GRun {
+    /// Thread `thread`, holding group `g` of `NAME` as resource 1, its open's
+    /// restore answered by `reader` from the journal's rows up to `mark`.
+    fn new(s: &mut Shared, reader: &mut JournalReader, mark: u64, thread: u64, g: u16) -> GRun {
         let mut r = GRun {
             thread,
             node: Node::new(&group_opts(thread)),
@@ -768,6 +779,10 @@ impl GRun {
             restores: Vec::new(),
         };
         r.step(s, NodeIn::Hand(Hand::Open { resource: 1, group: g, name: NAME, options: &[8, 0] }));
+        let asks: Vec<_> = std::mem::take(&mut r.restores).into_iter().map(|a| (a, mark)).collect();
+        for pieces in reader.restores(&asks) {
+            r.boot(s, g, &pieces.unwrap());
+        }
         for (link, member) in [(TO_PEER, PEER), (TO_OTHER, OTHER)] {
             let h = hello(member);
             r.step(s, NodeIn::LinkUp { link, hello: &h });
@@ -792,6 +807,14 @@ impl GRun {
             s.wait(self.thread, last);
             self.mark = s.marks[&self.thread].own;
             self.node.step(NodeIn::Durable { chain: self.mark }, &mut self.tape, &mut self.out);
+        }
+    }
+
+    /// A restore's pieces, each a `Boot` of group `g`'s rows alone.
+    fn boot(&mut self, s: &mut Shared, g: u16, pieces: &[Piece]) {
+        for p in pieces {
+            assert!(p.rows.iter().all(|row| row.group == Group { resource: id(), group: g }), "its group's rows alone");
+            self.step(s, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
         }
     }
 
@@ -850,7 +873,7 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     let j = Journal::start(life.files(), life.look().unwrap(), b.start.clone(), TINY).unwrap();
     let mut reader = JournalReader::new(retired, &b, life.files(), TINY.piece);
     let mut s = Shared { journal: j, marks: std::collections::BTreeMap::new() };
-    let mut ts = [GRun::new(&mut s, 1, 0), GRun::new(&mut s, 2, 1)];
+    let mut ts = [(1, 0), (2, 1)].map(|(t, g)| GRun::new(&mut s, &mut reader, next - 1, t, g));
 
     // PEER's vote in term 1, a group each.
     for (t, g) in ts.iter_mut().zip([0u16, 1]) {
@@ -927,10 +950,7 @@ fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     }
     let answers = reader.restores(&asks);
     for ((t, g), pieces) in ts.iter_mut().zip([0u16, 1]).zip(answers) {
-        for p in pieces.unwrap() {
-            assert!(p.rows.iter().all(|row| row.group == Group { resource: id(), group: g }), "its group's rows alone");
-            t.step(&mut s, NodeIn::Boot { first: p.first, last: p.last, end: p.end, rows: &p.rows });
-        }
+        t.boot(&mut s, g, &pieces.unwrap());
     }
     let again: Vec<_> = ts.iter().zip([0u16, 1]).map(|(t, g)| copy(t, 2, g)).collect();
     assert_eq!(again, kept, "each copy comes back as it was");

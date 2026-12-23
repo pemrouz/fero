@@ -89,7 +89,7 @@ fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: 
     assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
     assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
     assert_eq!((made.project.as_str(), made.every), (PROJECT, ::io::server::DIGEST_EVERY));
-    assert!(made.raft.restore_at_open && made.raft.ping_idle);
+    assert!(made.raft.ping_idle);
     made
 }
 
@@ -846,10 +846,7 @@ fn node_e_holds_each_option_it_was_made_from() {
     let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.every, ::io::server::DIGEST_EVERY);
     assert_eq!((made.me, made.hosts.as_slice(), made.project.as_str()), (0, hosts.as_slice(), PROJECT));
-    assert_eq!(
-        made.raft,
-        kernel::Dials { first_chain: first, held: first > 1, restore_at_open: true, ping_idle: true, ..raft }
-    );
+    assert_eq!(made.raft, kernel::Dials { first_chain: first, held: first > 1, ping_idle: true, ..raft });
     assert_eq!(made.flow, flow);
     assert_eq!((made.election_ms, made.fresh_ms, made.session_ms), (200, 400, 10_000));
     assert_ne!(made.seed, [0; 16]);

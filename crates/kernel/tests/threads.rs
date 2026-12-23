@@ -2021,11 +2021,11 @@ fn row_13_marks_and_restores_by_own_numbers() {
 
 /// Row 13, the boot under `group`: a thread whose life
 /// begins on a journal that holds rows. Its first chain number is 1 (its
-/// own numbers start over), `held` tells the journal holds rows, and
-/// `restore_at_open` is on, so the first open of a resource asks a restore
-/// by its own last row, 0, and its group; the rows come in pieces of the
+/// own numbers start over), and `held` tells the journal holds rows, so
+/// the first open of a resource asks a restore by its own last row, 0, and
+/// its group; the rows come in pieces of the
 /// group's rows alone, and the copy comes back as the first life left it.
-/// Red on a build that reads the dial as `first_chain > 1`, which under
+/// Red on a build that reads `held` as `first_chain > 1`, which under
 /// `group` is never so, and starts the copy empty.
 #[test]
 fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
@@ -2051,7 +2051,7 @@ fn row_13_a_group_thread_s_first_open_after_a_boot_restores() {
     a.durable();
     b.durable();
     let before = [a.view(key_of(ORDERS, 0)), b.view(key_of(ORDERS, 1))];
-    let dials = kernel::Dials { held: true, restore_at_open: true, ..inside::DIALS };
+    let dials = kernel::Dials { held: true, ..inside::DIALS };
     for (old, thread, g) in [(&a, 1u64, 0u16), (&b, 2, 1)] {
         let mut t = T::with(thread, dials);
         t.open(ORDERS_NO, g, ORDERS);

@@ -1947,12 +1947,12 @@ fn a_life_before() -> Vec<Row> {
     t.journal.values().cloned().collect()
 }
 
-/// This server in a life whose first chain number follows `rows`, with
-/// `restore_at_open` as given, `NAME` opened; the restores the open asked.
-fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
+/// This server in a life whose first chain number follows `rows`, `NAME`
+/// opened; the restores the open asked.
+fn a_life_after(rows: &[Row]) -> (T, Vec<Restore>) {
     common::arm();
     let first_chain = rows.last().unwrap().chain + 1;
-    let d = Dials { first_chain, held: first_chain > 1, restore_at_open: restore, ..dials() };
+    let d = Dials { first_chain, held: first_chain > 1, ..dials() };
     let mut t = T {
         node: Node::new(&opts(ME, &MEMBERS, d)),
         tape: Tape::new(&Header { epoch: 2, member: ME }, 1),
@@ -1966,8 +1966,7 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
     (t, asked)
 }
 
-/// D30 (spec/SHELL.md 5.1): with `restore_at_open`, a life that began on
-/// a journal holding rows restores its copies at the open, as a reopen
+/// D30 (spec/SHELL.md 5.1): a life that began on a journal holding rows restores its copies at the open, as a reopen
 /// does: no copy before the restore's last piece, then the copy keeps its
 /// vote, its term, its entries and its commit, and `Node::copy` shows it
 /// so.
@@ -1975,7 +1974,7 @@ fn a_life_after(rows: &[Row], restore: bool) -> (T, Vec<Restore>) {
 fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     let rows = a_life_before();
     let last = rows.last().unwrap().chain;
-    let (mut t, asked) = a_life_after(&rows, true);
+    let (mut t, asked) = a_life_after(&rows);
     assert_eq!(asked, [Restore { resource: id(), last, group: None }]);
     assert_eq!((t.node.kept(1, 0), t.node.copy(1, 0)), (None, None), "no copy before the restore's last piece");
     t.step(NodeIn::Boot { first: 1, last, end: true, rows: &rows });
@@ -1991,19 +1990,12 @@ fn d30_a_life_on_a_journal_restores_its_copies_at_the_open() {
     assert_eq!(t.rows().0.first(), Some(&entry(last + 1, 3, 1)));
 }
 
-/// D30: without the dial, the shell's first value, the same life starts
-/// its copies empty at the open and asks no restore; so
-/// does a life on a new journal with the dial on.
+/// D30: a life on a new journal starts its copies empty at the open and
+/// asks no restore.
 #[test]
-fn d30_without_the_dial_or_on_a_new_journal_the_copies_start_empty() {
-    let rows = a_life_before();
-    let (t, asked) = a_life_after(&rows, false);
-    assert_eq!(asked, []);
-    assert_eq!(t.node.kept(1, 0), Some((1, 0)));
-    let want = kernel::CopyView { term: 0, leader: None, leads: false, commit: 0, applied: 0, told: (0, None) };
-    assert_eq!(t.node.copy(1, 0), Some(want));
+fn d30_on_a_new_journal_the_copies_start_empty() {
     common::arm();
-    let mut t = T::new(Dials { restore_at_open: true, ..dials() });
+    let mut t = T::new(dials());
     assert_eq!(t.node.kept(1, 0), Some((1, 0)), "first chain 1: nothing to restore");
     t.step(NodeIn::Line(LineCall::Open { name: "totals", options: &[8, 0] }));
     assert_eq!(t.out.restores, []);

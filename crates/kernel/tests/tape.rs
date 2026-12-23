@@ -492,7 +492,7 @@ fn the_fault_table_ends_with_the_input_that_panicked() {
         Row { chain: 2, group, body: RowBody::Hard { term: 1, vote: 1, commit: 1 } },
     ];
     let restored = NodeOpts {
-        consensus: kernel::Dials { restore_at_open: true, first_chain: 3, held: true, ..inside::DIALS },
+        consensus: kernel::Dials { first_chain: 3, held: true, ..inside::DIALS },
         threads: kernel::Threads::One,
         ..OPTS
     };

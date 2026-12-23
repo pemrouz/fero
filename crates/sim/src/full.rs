@@ -2851,7 +2851,7 @@ pub(crate) fn room_for(len: u64) -> u64 {
 pub fn raft_dials(first_chain: u64, setting: Setting) -> kernel::Dials {
     let own = if setting == Setting::One { first_chain } else { 1 };
     let held = first_chain > 1;
-    kernel::Dials { tick_ms: 1, first_chain: own, held, restore_at_open: true, ..kernel::Dials::default() }
+    kernel::Dials { tick_ms: 1, first_chain: own, held, ..kernel::Dials::default() }
 }
 
 /// An input's tape kind (SHAPES 10.4), for the trace.
