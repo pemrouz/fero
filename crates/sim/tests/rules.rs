@@ -180,10 +180,8 @@ const DEPENDENCIES: [&str; 4] = [
     "wire = { path = \"../wire\" }",
     "rule = { path = \"../rule\", features = [\"switch\"] }",
 ];
-const DEV_DEPENDENCIES: [&str; 2] = [
-    "rule = { path = \"../rule\", features = [\"plants\"] }",
-    "scan = { path = \"../scan\" }",
-];
+const DEV_DEPENDENCIES: [&str; 2] =
+    ["rule = { path = \"../rule\", features = [\"plants\"] }", "scan = { path = \"../scan\" }"];
 
 /// What the manifest breaks. Its tables are `[package]`, `[lib]`,
 /// `[features]`, `[dependencies]`, `[dev-dependencies]`, which holds only
