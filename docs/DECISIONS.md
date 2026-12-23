@@ -820,3 +820,17 @@ Consequences:
 - Replaces V5-67 item 1's shape; step HT's remaining sub-steps (the live server and the addon, the recorder's tools, the end) run on shared threads by default. PERF-09 is read again on the laptop after them, as V5-67 asked.
 - HEAL 7.3 item 17 (many groups in one process) closes with this. Shared threads' open points are written in SHARED.md 8 (a light resource beside a heavy restore; one held thread stopping a whole server, which slice 2's watchdog closes) and in RESULTS.md: slots that move, snapshot and repair pieces taking turns, whether a group may ever move between threads, and many projects in one process.
 - No rule, budget, bar or byte shape moves. `bare` runs shared threads when nothing is said; the test world keeps `group` until its kept lines are made again in a step of its own.
+
+## V5-74 — Two checks of old study code go (2026-12-23; the owner's answer on a decision card)
+
+Context: two of the gates run on every change tested code that no part of fero uses. Gate 5 was probe P2's world, a toy of slice 0 that showed one binary can run the same native and as WASM. Gate 6 held the trace hashes of the leader-path study's own write path, a model made before the kernel was coded, which the kernel has since replaced in the same world. Every change to the simulator had to keep both working.
+
+Decision:
+1. **Both stand-ins leave the tree**, with their gates: probe P2's world and scripts, and the simulator's ModelPath with the three stream options only it built. Git keeps them (`git show 06104b4d:crates/sim/src/lead_path.rs`, `git show c7b5efa2:probes/p2/run.sh`). Their pages keep the verdicts.
+2. **What they checked stays checked on the kernel**: `compare.sh` and `full-compare.sh` hold the native and the WASM builds of the kernel's worlds to the same lines, and gate 6 now asks that the leader-path world's lines, with the kernel in it, do not move on a commit that touches the simulator alone.
+
+REJECTED: keeping either.
+
+Consequences:
+- Five of the leader-path page's planted mistakes can no longer run, since the kernel has no switch for them (crates/kernel/DESIGN.md 4.4). The free list's script and its two minima come back with slice 3's `row-store.7`.
+- No rule, budget, bar or byte shape moves.
