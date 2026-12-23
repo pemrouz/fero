@@ -33,7 +33,7 @@ import { depthOf, keyAtIssue } from './key.ts'
 import { stepBytes } from './size.ts'
 import { type Tally, bodyOf, carriesOp, encodeMark, encodeWrite, guardOf, hookOf, type Issued, optsOf } from './write.ts'
 import { acksOf, batchAtIssue } from './batch.ts'
-import { mergeAtIssue, opAtIssue, ttlOnMerge } from './op.ts'
+import { changeAtIssue } from './op.ts'
 import { roomAtIssue } from './room.ts'
 import { CALL_MS, callOpts, callTarget, encodeCall, pastDeadline, unknownIsFinal } from './call.ts'
 import { isLens } from './lens.ts'
@@ -493,21 +493,10 @@ export class Client {
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
-    // An op as the set's whole value: its kind and bounds, its operand the change's value (op.ts).
-    const made = type === 'update' ? opAtIssue(name, value) : null
-    if (made instanceof FeroError) return made
-    const set = made === null ? value : made.operand
-    const key = keyAtIssue(name, steps, { type, value: set })
-    if (key instanceof FeroError) return key
-    // A merge on a row's lens only (spec/SURFACE.md 5.9, what changed, item 1).
-    const merged = mergeAtIssue(name, made, key.path.length > 0, false)
-    if (merged !== null) return merged
-    // A merge makes field records, so its ttl is a field's (spec/SURFACE.md 5.13 picks 9 and 12).
-    const tied = ttlOnMerge(name, made, ttl, key.text)
-    if (tied !== null) return tied
+    const w = changeAtIssue(name, steps, type, value, ttl)
+    if (w instanceof FeroError) return w
+    const { key, change, op } = w
     const stream = given?.stream ?? this.session
-    const change: Change = { type, rows: key.rows, path: key.path, at: null, value: type === 'remove' ? undefined : set }
-    const op = made?.op
     // Only a deriver's e carries a hook, so the write it takes is marked, encoded once here (2.15 pick 3).
     const marked = hook !== null || stream.mark
     const encode = (): AskBody | FeroError => encodeWrite(name, key, change, guard, marked, this.tally, op, ttl)
