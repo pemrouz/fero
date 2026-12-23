@@ -11,10 +11,10 @@ laptop"): the readings `perf/pins/run.sh` takes when PINS_METER=1.
       time a write, and with two snaps, its time on a processor less the
       spin a write (the look's rule 3)
 
-  python3 -I perf/pins/look.py split <one dir>... -- <group dir>...
-      (a) to (c) of the look at a thread a group (spec/SHELL.md 2.15
-      item 8), from the folders PINS_KEEP kept for the metered runs of
-      `one` and of `group`
+  python3 -I perf/pins/look.py split|split-shared <one dir>... -- <dir>...
+      (a) to (c) of spec/SHELL.md 2.15's work split, from the folders
+      PINS_KEEP kept for the metered runs of `one` and of `group`, or of
+      `shared` with `split-shared`
 
 A thread's share of a core is its user and system time over the window;
 on a processor and waiting are its `schedstat` times over the window. A
@@ -250,6 +250,15 @@ def run_work(folder, server):
     if not threads:
         return 'no meter lines'
     got = {}
+    seats = None
+    try:
+        for ln in open(os.path.join(folder, 'out%s' % server)):
+            w = ln.split()
+            if len(w) == 4 and w[0] == 'seats' and all(x.isdigit() for x in w[1:]):
+                seats = (int(w[2]), int(w[3]))
+                break
+    except OSError:
+        pass
     for k, (group, ls) in threads.items():
         if len(ls) != 2:
             return 'thread %d: %d meter lines, not 2' % (k, len(ls))
@@ -258,7 +267,18 @@ def run_work(folder, server):
         if d['at'] <= 0 or on is None:
             return 'thread %d: not read' % k
         got[k] = (group, on[0] - d.get('spin_ns', 0) * on[1] / d['at'], d.get('records'))
-    return writes, got
+    return writes, got, seats
+
+
+def pair_of(got, seats):
+    """The pin's resource's two group threads' records, by a name each: the two threads `bare`'s
+    first `seats` line names when it said one (every shared thread holding a group is `opened`),
+    else the two threads named by a group, the front's `none` and one's `all` left out."""
+    if seats is not None:
+        if seats[0] == seats[1] or any(k not in got for k in seats):
+            return None
+        return {'thread %d' % k: got[k][2] for k in seats}
+    return {'group %s' % g: rec for g, _, rec in got.values() if g not in ('none', 'all')}
 
 
 def shares(folder, server):
@@ -290,9 +310,9 @@ def middle(xs):
     return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2
 
 
-def split(ones, groups):
-    """(a) to (c) of spec/SHELL.md 2.15, for each server."""
-    out = ['split: %d runs of one, %d of group' % (len(ones), len(groups))]
+def split(ones, groups, other='group'):
+    """(a) to (c) of spec/SHELL.md 2.15's work split, for each server."""
+    out = ['split: %d runs of one, %d of %s' % (len(ones), len(groups), other)]
     for server in ('0', '1', '2'):
         label = 'split server %s' % server
         one_w = []
@@ -302,7 +322,7 @@ def split(ones, groups):
             if isinstance(r, str):
                 bad.append('%s: %s' % (os.path.basename(f.rstrip('/')), r))
                 continue
-            writes, got = r
+            writes, got, _ = r
             if len(got) != 1:
                 bad.append('%s: %d kernel threads in a run of one' % (os.path.basename(f.rstrip('/')), len(got)))
                 continue
@@ -315,9 +335,9 @@ def split(ones, groups):
             if isinstance(r, str):
                 bad.append('%s: %s' % (os.path.basename(f.rstrip('/')), r))
                 continue
-            writes, got = r
-            pair = {g: rec for g, _, rec in got.values() if g not in ('none', 'all')}
-            if len(pair) != 2 or any(v is None for v in pair.values()):
+            writes, got, seats = r
+            pair = pair_of(got, seats)
+            if pair is None or len(pair) != 2 or any(v is None for v in pair.values()):
                 bad.append('%s: not two group threads with records' % os.path.basename(f.rstrip('/')))
                 continue
             whole = sum(pair.values())
@@ -329,7 +349,7 @@ def split(ones, groups):
         for why in bad:
             out.append('%s: left out, %s' % (label, why))
         if len(one_w) != 3 or len(b_w) != 3:
-            out.append('%s: not judged: %d of 3 runs of one and %d of 3 of group read' % (label, len(one_w), len(b_w)))
+            out.append('%s: not judged: %d of 3 runs of one and %d of 3 of %s read' % (label, len(one_w), len(b_w), other))
             continue
         one = middle(one_w)
         out.append('%s: one\'s kernel thread %.2f us a write (middle of %s)' % (
@@ -337,7 +357,7 @@ def split(ones, groups):
         a_mid = {g: middle(v) for g, v in a_by.items()}
         ok_a = len(a_mid) == 2 and all(35.0 <= v <= 65.0 for v in a_mid.values()) and all(len(v) == 3 for v in a_by.values())
         out.append('%s: (a) %s: %s' % (label, 'holds' if ok_a else 'misses', '; '.join(
-            'group %s answers %.1f %% (middle of %s)' % (g, a_mid[g], ', '.join('%.1f' % x for x in a_by[g])) for g in sorted(a_by))
+            '%s answers %.1f %% (middle of %s)' % (g, a_mid[g], ', '.join('%.1f' % x for x in a_by[g])) for g in sorted(a_by))
             + ', within 35 to 65 %'))
         b = middle(b_w)
         out.append('%s: (b) %s: the busiest kernel thread %.2f us a write, %.1f %% of one\'s, at most 60 %% (middle of %s)' % (
@@ -345,7 +365,7 @@ def split(ones, groups):
         c = middle(c_w)
         out.append('%s: (c) %s: the kernel threads summed %.2f us a write, %.2f times one\'s, at most 1.3 (middle of %s)' % (
             label, 'holds' if c <= 1.3 * one else 'misses', c / 1000, c / one, ', '.join('%.2f' % (x / 1000) for x in c_w)))
-    for name, folders in (('one', ones), ('group', groups)):
+    for name, folders in (('one', ones), (other, groups)):
         per = {}
         boxes = []
         for f in folders:
@@ -376,9 +396,9 @@ def main(argv):
     if len(argv) == 3 and argv[0] == 'threads':
         print('\n'.join(threads(argv[1], argv[2])))
         return 0
-    if len(argv) >= 2 and argv[0] == 'split' and '--' in argv:
+    if len(argv) >= 2 and argv[0] in ('split', 'split-shared') and '--' in argv:
         i = argv.index('--')
-        print('\n'.join(split(argv[1:i], argv[i + 1:])))
+        print('\n'.join(split(argv[1:i], argv[i + 1:], 'shared' if argv[0] == 'split-shared' else 'group')))
         return 0
     if len(argv) in (3, 4, 6) and argv[0] == 'meter':
         writes = int(argv[3]) if len(argv) >= 4 and argv[3].isdigit() else 0
