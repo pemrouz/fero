@@ -73,7 +73,7 @@ fn a_short_group_s_refusals_take_no_room() {
         let (_, now) = j.batch(&[It::Remove("a"), It::Set("b", 5)]);
         j.next = number;
         assert_eq!(fulls::codes(&now), [DISK_FULL], "round {round}: the batch is refused whole");
-        assert_eq!(j.records(), 0, "round {round}: nothing refused leaves a record");
+        assert_eq!(j.count(), 0, "round {round}: nothing refused leaves a record");
         if round == 0 {
             held = Some(room(&j));
         } else {

@@ -240,7 +240,7 @@ impl Run {
             self.next
         };
         let a = self.short.ask_as(&it, number);
-        let refused = a.iter().any(|s| s.3 == DISK_FULL);
+        let refused = a.iter().any(|s| s.code == DISK_FULL);
         self.trail.push(format!("ask {number} {it:?}: {a:?}"));
         if refused {
             refused_only("the refusal", &a, number)?;
@@ -249,7 +249,7 @@ impl Run {
         if !refused {
             let b = self.twin.ask_as(&it, number);
             same(&format!("{it:?}: the twins' answers at once"), a, b)?;
-            same("the twins' open batches", self.short.records(), self.twin.records())?;
+            same("the twins' open batches", self.short.count(), self.twin.count())?;
         }
         Ok(())
     }
@@ -261,7 +261,7 @@ impl Run {
         let number = self.next;
         self.short.next = number;
         let (_, a) = self.short.batch(&its);
-        let refused = a.iter().any(|s| s.3 == DISK_FULL);
+        let refused = a.iter().any(|s| s.code == DISK_FULL);
         self.trail.push(format!("batch {number} {its:?}: {a:?}"));
         if refused {
             refused_only("the batch's refusal", &a, number)?;
@@ -287,7 +287,7 @@ impl Run {
         let (a, numbers) = self.short.hand(self.call, &changes, whole);
         self.trail.push(format!("hand-in whole {whole} {changes:?}: {a:?} {numbers:?}"));
         let refusals: Vec<u64> =
-            a.iter().zip(&numbers).filter(|(s, _)| s.3 == DISK_FULL).map(|(_, &number)| number).collect();
+            a.iter().zip(&numbers).filter(|(s, _)| s.code == DISK_FULL).map(|(_, &number)| number).collect();
         if whole {
             let data = changes.iter().any(|(_, it)| it.data());
             let refused = !refusals.is_empty();
@@ -311,7 +311,7 @@ impl Run {
                 kept.push((*number, it.clone()));
             }
         }
-        let others: Vec<(Said, u64)> = a.into_iter().zip(numbers).filter(|(s, _)| s.3 != DISK_FULL).collect();
+        let others: Vec<(Said, u64)> = a.into_iter().zip(numbers).filter(|(s, _)| s.code != DISK_FULL).collect();
         let (b, numbers_b) =
             if kept.is_empty() { (Vec::new(), Vec::new()) } else { self.twin.hand(self.call, &kept, false) };
         same("the twins' hand-in answers", others, b.into_iter().zip(numbers_b).collect())
@@ -339,7 +339,10 @@ impl Run {
 
 /// `answers` are `disk-full` to `number` alone, once.
 fn refused_only(what: &str, answers: &[Said], number: u64) -> Result<(), String> {
-    hold(answers.len() == 1 && answers[0].1 == number && answers[0].3 == DISK_FULL, &format!("{what}: {answers:?}"))
+    hold(
+        answers.len() == 1 && answers[0].ask == number && answers[0].code == DISK_FULL,
+        &format!("{what}: {answers:?}"),
+    )
 }
 
 /// Runs of `inputs` inputs on `runs` worlds from seed `seed`.

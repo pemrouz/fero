@@ -45,7 +45,7 @@ fn ready() -> J {
         let (_, now) = j.ask(&it);
         assert!(now.is_empty(), "the ready rows are taken: {it:?} {now:?}");
         let (_, sent) = j.through();
-        assert!(sent.iter().all(|s| s.3 == 0), "the ready rows are taken: {it:?} {sent:?}");
+        assert!(sent.iter().all(|s| s.code == 0), "the ready rows are taken: {it:?} {sent:?}");
     }
     let (_, now) = j.ask(&It::MarkedSet("d2", 1));
     assert!(now.is_empty(), "the ready rows are taken: {now:?}");
@@ -56,9 +56,9 @@ fn ready() -> J {
 /// One ask of `it` on `j`: its answers at once, the open batch's records
 /// it added, and the answers its batch's commit sent.
 fn one(j: &mut J, it: &It) -> (Vec<Said>, u32, Vec<Said>) {
-    let before = j.records();
+    let before = j.count();
     let (_, now) = j.ask(it);
-    let added = j.records() - before;
+    let added = j.count() - before;
     let (_, sent) = j.through();
     (now, added, sent)
 }
@@ -225,7 +225,7 @@ fn each_data_write_is_refused_while_short() -> Result<(), String> {
         j.short(true);
         let (number, now) = j.ask(it);
         refused(&format!("{it:?}"), &now, 1, number)?;
-        same(&format!("{it:?}: records"), j.records(), 0)?;
+        same(&format!("{it:?}: records"), j.count(), 0)?;
         same(&format!("{it:?}: waiting"), j.waiting(), Vec::new())?;
     }
     Ok(())
@@ -263,7 +263,7 @@ fn a_refused_write_changes_nothing() -> Result<(), String> {
     j.short(false);
     let again = j.ask_as(&It::Set("s", 1), number);
     same("sent again", again, Vec::new())?;
-    same("records", j.records(), 1)?;
+    same("records", j.count(), 1)?;
     let (_, sent) = j.through();
     same("its answer at the commit", codes(&sent), vec![0])
 }
@@ -281,7 +281,7 @@ fn a_write_is_taken_again_once_freed() -> Result<(), String> {
     }
     let (_, now) = j.ask(&It::Set("s", 1));
     same("freed", now, Vec::new())?;
-    same("records", j.records(), 1)
+    same("records", j.count(), 1)
 }
 
 /// Free space exactly at the threshold takes a write; one byte under
@@ -348,9 +348,9 @@ fn short_and_freed_within_one_batch() -> Result<(), String> {
     j.short(false);
     let (c, now) = j.ask(&It::Set("c", 3));
     same("c", now, Vec::new())?;
-    same("records", j.records(), 3)?;
+    same("records", j.count(), 3)?;
     let (_, sent) = j.through();
-    let numbers: Vec<u64> = sent.iter().map(|s| s.1).collect();
+    let numbers: Vec<u64> = sent.iter().map(|s| s.ask).collect();
     same("answered at the commit", numbers, vec![a, ra, c])?;
     same("codes", codes(&sent), vec![0, 0, 0])
 }
@@ -366,7 +366,7 @@ fn short_and_freed_across_batches() -> Result<(), String> {
     let (b, now) = j.ask(&It::Set("b", 2));
     refused("b while short", &now, 1, b)?;
     j.ask(&It::Remove("a"));
-    same("records while short", j.records(), 1)?;
+    same("records while short", j.count(), 1)?;
     let (_, sent) = j.through();
     same("the short batch's answers", codes(&sent), vec![0])?;
     let (_, now) = j.ask(&It::Set("b", 2));
@@ -387,8 +387,8 @@ fn a_batch_of_removes_is_taken_while_short() -> Result<(), String> {
     let a = short.batch(&its).1;
     let b = plain.batch(&its).1;
     same("at once", a, b)?;
-    same("records", short.records(), plain.records())?;
-    hold(short.records() > 0, "the batch took records")?;
+    same("records", short.count(), plain.count())?;
+    hold(short.count() > 0, "the batch took records")?;
     same("at the commit", short.through().1, plain.through().1)?;
     same("rows", short.rows(), plain.rows())
 }
@@ -401,7 +401,7 @@ fn a_batch_with_one_set_is_refused_whole() -> Result<(), String> {
     j.short(true);
     let (n, now) = j.batch(&[It::Remove("r1"), It::Set("s", 1), It::Remove("r2")]);
     refused("the batch", &now, 1, n)?;
-    same("records", j.records(), 0)?;
+    same("records", j.count(), 0)?;
     j.through();
     same("rows", j.rows(), rows)
 }
@@ -413,7 +413,7 @@ fn a_batch_whose_last_write_is_a_set_is_refused() -> Result<(), String> {
     j.short(true);
     let (n, now) = j.batch(&[It::Remove("r1"), It::Unset("o", "f"), It::Field("o", "q", 1)]);
     refused("the batch", &now, 1, n)?;
-    same("records", j.records(), 0)
+    same("records", j.count(), 0)
 }
 
 /// A room's set is data and refused; its remove is taken.
@@ -422,10 +422,10 @@ fn a_room_set_is_refused_and_its_remove_taken() -> Result<(), String> {
     j.short(true);
     let (n, now) = j.ask(&It::RoomSet("room1", &[("w", 1)]));
     refused("the room's set", &now, 1, n)?;
-    same("records after the set", j.records(), 0)?;
+    same("records after the set", j.count(), 0)?;
     let (_, now) = j.ask(&It::RoomRemove("room1"));
     same("the room's remove", now, Vec::new())?;
-    hold(j.records() > 0, "the room's remove took its records")
+    hold(j.count() > 0, "the room's remove took its records")
 }
 
 /// A deriver's marked set is refused; its marked remove and its bare mark
@@ -439,7 +439,7 @@ fn a_deriver_s_set_is_refused_its_remove_and_bare_mark_taken() -> Result<(), Str
     not_refused("the marked remove", &now)?;
     let (_, now) = j.ask(&It::Bare(1));
     not_refused("the bare mark", &now)?;
-    same("records", j.records(), 2)
+    same("records", j.count(), 2)
 }
 
 /// A call is taken while short: its take record holds no change.
@@ -448,7 +448,7 @@ fn a_call_is_taken_while_short() -> Result<(), String> {
     j.short(true);
     let (_, now) = j.call("c");
     same("at once", now, Vec::new())?;
-    same("records", j.records(), 1)
+    same("records", j.count(), 1)
 }
 
 /// While short, a hand-in's data changes are refused `disk-full` to the
@@ -459,9 +459,9 @@ fn a_hand_in_s_sets_are_refused_and_its_removes_taken() -> Result<(), String> {
     j.short(true);
     let (now, numbers) =
         j.hand(call, &[(1, It::Set("h", 1)), (2, It::Remove("r1")), (3, It::Field("o", "q", 1))], false);
-    same("the refusals", now, vec![(call.0, call.1, 0, DISK_FULL, None, None); 2])?;
+    same("the refusals", now, vec![full(call), full(call)])?;
     same("their numbers", numbers, vec![1, 3])?;
-    same("records", j.records(), 1)
+    same("records", j.count(), 1)
 }
 
 /// A hand-in taken whole that holds one data change is refused whole, at
@@ -472,9 +472,9 @@ fn a_whole_hand_in_with_a_set_is_refused_whole() -> Result<(), String> {
     let rows = j.rows();
     j.short(true);
     let (now, numbers) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Set("h", 1))], true);
-    same("the refusal", now, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    same("the refusal", now, vec![full(call)])?;
     same("answered at its first change", numbers, vec![1])?;
-    same("records", j.records(), 0)?;
+    same("records", j.count(), 0)?;
     j.through();
     same("rows", j.rows(), rows)
 }
@@ -489,11 +489,11 @@ fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(),
     same("an earlier set taken", now, Vec::new())?;
     j.short(true);
     let (split, _) = j.hand(call, &[(1, It::Set("h", 1))], false);
-    same("a split one's, at once", split, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    same("a split one's, at once", split, vec![full(call)])?;
     let (whole, numbers) = j.hand(call, &[(2, It::Set("h", 2))], true);
-    same("a whole one's, at once", whole, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
+    same("a whole one's, at once", whole, vec![full(call)])?;
     same("by its number", numbers, vec![2])?;
-    hold(j.waiting().iter().all(|a| a.3 != DISK_FULL), &format!("a refusal waits: {:?}", j.waiting()))
+    hold(j.waiting().iter().all(|a| a.code != DISK_FULL), &format!("a refusal waits: {:?}", j.waiting()))
 }
 
 /// A hand-in taken whole across two partitions is refused
@@ -508,7 +508,7 @@ fn a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short() ->
     answered.extend(j.waiting());
     same("the refusal", codes(&answered), vec![CROSS_PARTITION])?;
     same("at its first change", numbers, vec![1])?;
-    same("records", j.records(), 0)
+    same("records", j.count(), 0)
 }
 
 /// A later copy of an ask (SHAPES 7.5 field 9 above 0) sent while short is
@@ -519,9 +519,9 @@ fn a_later_copy_refused_while_short_names_its_copy() -> Result<(), String> {
     j.short(true);
     let number = j.next;
     let now = j.ask_copy(&It::Set("s", 1), number, 2);
-    same("the refusal", now, vec![(1, number, 2, DISK_FULL, None, None)])?;
+    same("the refusal", now, vec![Said { copy: 2, ..full((1, number)) }])?;
     let now = j.ask_copy(&It::Set("s", 1), number, 0);
-    same("a first send's", now, vec![(1, number, 0, DISK_FULL, None, None)])
+    same("a first send's", now, vec![full((1, number))])
 }
 
 /// A hand-in taken whole of removes alone is taken while short.
@@ -531,7 +531,7 @@ fn a_whole_hand_in_of_removes_is_taken_while_short() -> Result<(), String> {
     j.short(true);
     let (now, _) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Unset("o", "f"))], true);
     not_refused("at once", &now)?;
-    same("records", j.records(), 2)
+    same("records", j.count(), 2)
 }
 
 /// A call's end is taken while short: the call is answered with its
@@ -545,7 +545,7 @@ fn a_call_s_end_is_taken_while_short() -> Result<(), String> {
     let (_, sent) = j.through();
     let mut all = now;
     all.extend(sent);
-    let ends: Vec<&Said> = all.iter().filter(|a| (a.0, a.1) == call).collect();
+    let ends: Vec<&Said> = all.iter().filter(|a| (a.link, a.ask) == call).collect();
     hold(!ends.is_empty(), "the call is answered")?;
     not_refused("the call's answers", &all)
 }
@@ -559,8 +559,8 @@ fn an_expiry_is_taken_while_short() -> Result<(), String> {
     j.short(true);
     let data = j.seal_at(at + 5_000);
     hold(!data.is_empty(), "the expiry sealed while short")?;
-    j.land(data);
-    hold(j.rows().iter().all(|(k, _)| !k.ends_with(b"t")), "the row is gone")
+    j.land();
+    hold(j.rows().iter().all(|(k, _, _)| !k.ends_with(b"t")), "the row is gone")
 }
 
 /// The refusal comes before the stream check, as `retry` at the cap does:
@@ -571,7 +571,7 @@ fn a_resend_while_short_is_refused_then_answered_as_a_repeat() -> Result<(), Str
     let mut j = ready();
     let (n, _) = j.ask(&It::Set("s", 1));
     let (_, sent) = j.through();
-    let version = sent.first().and_then(|a| a.4);
+    let version = sent.first().and_then(|a| a.version);
     hold(version.is_some(), "taken with a version")?;
     j.short(true);
     let now = j.ask_as(&It::Set("s", 1), n);
@@ -580,7 +580,7 @@ fn a_resend_while_short_is_refused_then_answered_as_a_repeat() -> Result<(), Str
     let now = j.ask_as(&It::Set("s", 1), n);
     let mut answered = now;
     answered.extend(j.waiting());
-    same("the repeat", answered.iter().map(|a| (a.3, a.4)).collect::<Vec<_>>(), vec![(0, version)])
+    same("the repeat", answered.iter().map(|a| (a.code, a.version)).collect::<Vec<_>>(), vec![(0, version)])
 }
 
 pub const ROWS: Table = &[
