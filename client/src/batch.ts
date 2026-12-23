@@ -28,7 +28,7 @@ import { type Key, keyAtIssue } from './key.ts'
 import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
 import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
 import { holdsOp, mergeAtIssue, opAtIssue } from './op.ts'
-import { isLens } from './lens.ts'
+import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
 export interface Batched { items: Item[], body: AskBody | null }
@@ -76,7 +76,7 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
   }
   const type = hasRemove ? 'remove' : 'update'
   const value = o['value']
-  if (type === 'update' && typeof value === 'function' && !isLens(value)) {
+  if (type === 'update' && isFn(value)) {
     return refused('bad-arg', resource, { detail: 'a batch item\'s value that is a function', hint: 'Give each item a value: a function goes to set(fn), outside a batch.' })
   }
   const made = type === 'update' ? opAtIssue(resource, value) : null

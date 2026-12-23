@@ -16,6 +16,7 @@ import { readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './session.ts'
+import { isFn } from './lens.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
 import { TTL_MORE, changeBytes, mergeMore, pastCap, pastRoom } from './size.ts'
 
@@ -242,6 +243,7 @@ export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
 /**
  * A write's checks at issue once its options are read (2.3, "What is checked at issue"): its ttl,
  * its guard, its op and its key. A client's write and a handler's (server/run.ts) both make them.
+ * A function comes here only where `set(fn)` is not built: a client runs its own (2.27).
  */
 export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts): Item | FeroError => {
   if (o.ttl !== undefined && type === 'remove') {
@@ -249,6 +251,7 @@ export const itemAtIssue = (resource: string, steps: readonly unknown[], type: '
   }
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
+  if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
   const w = changeAtIssue(resource, steps, type, value, o.ttl)
   return w instanceof FeroError ? w : { ...w, guard, ttl: o.ttl }
 }

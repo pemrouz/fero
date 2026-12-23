@@ -17,7 +17,7 @@ import { FeroError, refused } from './error.ts'
 import { type Handle } from './handle.ts'
 import { depthOf, textKey } from './key.ts'
 import { optsOf } from './write.ts'
-import { isLens } from './lens.ts'
+import { isFn } from './lens.ts'
 
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */
 export const TRIES = 8
@@ -130,7 +130,7 @@ export const runSetFn = (resource: string, key: readonly string[], field: boolea
       end(true, undefined)
       return
     }
-    if (typeof value === 'function' && !isLens(value)) {
+    if (isFn(value)) {
       end(false, refused('bad-arg', resource, { key, detail: 'set(fn) whose fn gave a function', hint: 'Give back the new value from fn, or undefined to write nothing.' }))
       return
     }

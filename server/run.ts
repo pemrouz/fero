@@ -26,15 +26,14 @@
 //
 // Not built yet, each refused `bad-arg` where it is called: `get` and `connect` in a handler
 // (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
-import { isLens, lens, type LensHost } from '../client/src/lens.ts'
+import { lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
 import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { Ack, Handle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
-import { type Tally, carriesOp, encodeWrite, guardOf, optsOf } from '../client/src/write.ts'
+import { type Tally, carriesOp, encodeWrite, itemAtIssue, optsOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
-import { changeAtIssue } from '../client/src/op.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
 import type { Answer } from '../client/src/codec/answer.ts'
@@ -303,31 +302,22 @@ export class Run {
     return h
   }
 
-  /** One write, checked and encoded at issue as a client's (client/src/write.ts). */
+  /** One write, checked and encoded at issue as a client's, in the same order (client DESIGN 2.3). */
   #write(steps: readonly unknown[], type: 'update' | 'remove', value: unknown, opts: unknown): Handle<Ack> | Error {
     const name = this.place.name
     if (this.#over || this.#end !== null) {
       return refused('unknown', name, { detail: 'a write after its run ended', hint: 'Make each write before the handler returns: this one never left.' })
     }
-    // A field write's ttl or while is field-ttl, as on a client (`field-records.2`; spec/SURFACE.md 5.8 pick 10).
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    // A set's ttl, as a client's (spec/SURFACE.md 5.13 pick 12): a hand-in's change carries it.
-    const ttl = o.ttl
-    if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
-    const guard = guardOf(name, o.cond)
-    if (guard instanceof FeroError) return guard
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-    }
-    const w = changeAtIssue(name, steps, type, value, ttl)
+    const w = itemAtIssue(name, steps, type, value, o)
     if (w instanceof FeroError) return w
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
     // refusal is the same on either row and makes no stream.
     if (this.#outside(w.key.rows[0])) return this.#ownWrite(steps, type, value, opts)
-    const body = encodeWrite(name, { ...w, guard, ttl }, false, this.#tally)
+    const body = encodeWrite(name, w, false, this.#tally)
     if (body instanceof FeroError) return body
     const handle = new Handle<Ack>(name)
     this.#waiting.push({ number: this.#next++, body, handle, key: w.key.text, whole: null })

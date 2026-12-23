@@ -34,7 +34,7 @@ import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, itemAtIssue, 
 import { batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
-import { isLens } from './lens.ts'
+import { isFn } from './lens.ts'
 import { type Net, Selections } from './select.ts'
 import { type Rt, runtime } from './data.ts'
 import { type FoldTally } from './fold.ts'
@@ -260,12 +260,9 @@ export class Client {
     const to = this.#to(at, 'a write', 'write')
     if (to instanceof FeroError) return to
     const name = to.res.name
-    if (type === 'update' && typeof value === 'function' && !isLens(value)) {
-      // An app's set(fn) (2.27). A caller's stream, the lease's write and the line take none.
-      if (given !== undefined || told !== undefined || this.#links.line !== null) {
-        return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
-      }
-      return this.#setFn(to, steps, value as (now: unknown) => unknown, opts, assign)
+    // An app's set(fn). A caller's stream, the lease's write and the line take none: itemAtIssue refuses it.
+    if (type === 'update' && isFn(value) && given === undefined && told === undefined && this.#links.line === null) {
+      return this.#setFn(to, steps, value, opts, assign)
     }
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
