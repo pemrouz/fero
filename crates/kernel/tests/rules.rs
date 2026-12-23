@@ -10,18 +10,18 @@
 //!   comes from `wire`'s `num.rs`, the one bridge, so `usize` and `isize`
 //!   are never named in the kernel. (A second bridge would be a change to
 //!   the kernel's design, named here when made.)
-//! - it depends on `wire`, `rule`, since step S3f `flow` (which keeps
-//!   like rules, read by its own `tests/rules.rs`), and since slice 1b's
-//!   step H4b `raft`, the port (spec/SHELL.md 1.2), and nothing else, with
+//! - it depends on `wire`, `rule`, `flow` (which keeps like rules, read by
+//!   its own `tests/rules.rs`) and `raft`, the port (spec/SHELL.md 1.2),
+//!   and nothing else, with
 //!   no build script and the workspace's lints; its features are `switch`
-//!   (which turns on `rule`'s switch), `tally` and, since A2, `overlay`
+//!   (which turns on `rule`'s switch), `tally` and `overlay`
 //!   (for timing only), and none is on by default. The manifest
 //!   has those tables and `[lib]`, which holds only `doctest = false`, so
 //!   the crate's root is `src/lib.rs`, where this scan reads;
 //! - no file names the simulator, Raft (but the files of `src/consensus/`,
-//!   Node's Raft drive, the one place that may name `raft`, since step
-//!   H4b; the word is read outside strings, so since G4's review a rule
-//!   marker's id may name it, `raft-config.15`), a clock, a random source, a
+//!   Node's Raft drive, the one place that may name `raft`;
+//!   the word is read outside strings, so a rule marker's id may name
+//!   it, `raft-config.15`), a clock, a random source, a
 //!   build-time setting or a file read while building (`include!`,
 //!   `include_bytes!`, `include_str!`, which also bring in code or bytes
 //!   this scan never reads). The kernel reads only its inputs: a clock reading
@@ -629,7 +629,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 67] = [
          puts each held key it removes, its length and its bytes, into a list of its own before any is judged: \
          a key, not an ask's change. And since slice 4's ttl, a touch's value, read at the log end, into the \
          judge's room, which the record writer copies once into the batch: a touch holds no value, so this is \
-         no copy of an ask's change, but the row's value is copied twice (spec/SURFACE.md 5.13 As built)",
+         no copy of an ask's change, but the row's value is copied twice (spec/SURFACE.md 5.13)",
     ),
     (
         "judge.rs",
@@ -1584,7 +1584,7 @@ fn every_test_file_makes_its_groups_through_common() {
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
 /// depends on `wire`, `rule`, `flow` and `raft` only, with no feature of theirs
-/// turned on; its features are `switch`, `tally` and, since A2, `overlay`
+/// turned on; its features are `switch`, `tally` and `overlay`
 /// (for timing only, spec/SURFACE.md 5.6), none on by default and none
 /// turning on another crate's feature but `switch`; its tests add only
 /// `rule`'s runner of plants, which turns no switch on, and the reader of
@@ -1754,8 +1754,7 @@ fn the_kernel_scan_can_fail() {
         "let r = 1.5;",
         "let e = 2e3;",
         "let h = scale(1.);",
-        // CP7: no state outside the group, no lock, no address. The
-        // review of step B1 planted the first three, and each passed.
+        // CP7: no state outside the group, no lock, no address.
         "pub static PLANTED_NEXT: AtomicU64 = AtomicU64::new(0);",
         "while self.held.compare_exchange(false, true, Acquire, Relaxed).is_err() {}",
         "let at = core::ptr::from_ref(g).addr() as u64;",
@@ -1771,7 +1770,7 @@ fn the_kernel_scan_can_fail() {
         "let page = format!(\"{self:#p}\");",
         "let same = ptr::eq(a, b);",
         // A pointer format whatever its width, its precision or its
-        // escapes. The check of step B1's fixes planted the first two.
+        // escapes.
         "let page = format!(\"{:w$p}\", self, w = 1);",
         "let page = format!(\"{:1$p}\", self, 1);",
         "let page = format!(\"{self:>w$p}\", w = 20);",
@@ -1965,10 +1964,10 @@ fn a_marker_may_name_the_ports_word_and_the_port_stays_walled() {
     }
 }
 
-/// Words that read a frame, an ask or a Raft verb: since slice 1b's H6
+/// Words that read a frame, an ask or a Raft verb:
 /// the links' file walks the parts a link thread read, or reads parts by
 /// `wire`'s one function, and runs no read of its own (`links.8`;
-/// spec/SHELL.md 2.2). Since H6's review the scan reads every kernel file,
+/// spec/SHELL.md 2.2). The scan reads every kernel file,
 /// the imports that name a read, and a read through a module imported under
 /// another name (2.2).
 const LINK_READS: [&str; 4] = ["frame::read", "ask::ask", "raft::read", "wire::again"];

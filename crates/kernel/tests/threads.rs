@@ -1024,9 +1024,8 @@ fn forms_6_and_11_a_fresh_point_s_halves_and_one_kind_12() {
     }
 }
 
-/// HT1's review fixes, pick 6: the home thread keeps a fresh point's
-/// halves with its resource's number, and a close drops them with its
-/// points. Red on HT1's code, whose halves outlived the close.
+/// The home thread keeps a fresh point's halves with its resource's
+/// number, and a close drops them with its points.
 #[test]
 fn a_close_drops_a_fresh_point_s_halves() {
     let (mut a, _) = two();
@@ -1043,9 +1042,8 @@ fn a_close_drops_a_fresh_point_s_halves() {
 /// point, and is opened again over its rows. Neither half goes home before
 /// the gather that takes the change, since the main thread reads these
 /// rows as of it; with nothing waiting to be gathered a half goes at once.
-/// Red on HT1's code, which handed both at once, so that a take that
-/// gathered the home thread alone said "reached" or "open" while a read of
-/// group 1's rows missed them.
+/// Handed both at once, a take that gathered the home thread alone would
+/// say "reached" or "open" while a read of group 1's rows missed them.
 #[test]
 fn a_half_waits_for_the_gather_of_the_rows_it_speaks_of() {
     let (_, mut leads) = two();
@@ -1181,7 +1179,7 @@ fn kind_25_each_thread_takes_only_its_listed_messages() {
     }
 }
 
-/// HT4's review fixes, pick 5: a frame taken in part with the link
+/// A frame taken in part with the link
 /// thread's parts (`Node::step_part`) is walked by them, and Node reads no
 /// frame itself. Lent the good frame's parts beside a frame whose checksum
 /// is broken, each thread takes its own listed write and proposes its
@@ -1566,16 +1564,14 @@ fn a_close_drops_its_held_attempts_and_its_kept_entries() {
     w.ts[1].done();
 }
 
-/// HT1's review fixes, pick 4: forms 2, 3 and 7 carry the `#sessions`
+/// Forms 2, 3 and 7 carry the `#sessions`
 /// open's number. `#sessions` closes with its lapse's entry kept, its
 /// form 3 and form 7 (0) still on their way, and opens again: its restored
 /// entry is kept behind a form 2 of the reopen's number, which `ORDERS`'
 /// thread keeps with the session it holds. The old open's form 3 applies
 /// nothing on the reopen, a form 3 of the reopen naming other sessions
 /// applies nothing, and the old open's form 7 lets no hold of the reopen
-/// go; the reopen's own form 3 applies, and its form 7 releases. Red on
-/// HT1's code, whose stale form 3 applied the reopen's kept entry and
-/// whose stale form 7 let its hold go.
+/// go; the reopen's own form 3 applies, and its form 7 releases.
 #[test]
 fn a_stale_form_3_or_7_of_a_closed_sessions_open_does_nothing_on_its_reopen() {
     let mut w = lapse_world();
@@ -1660,7 +1656,7 @@ fn root_end(link: u32, ask: u64) -> Vec<u8> {
     [&0u32.to_le_bytes()[..], &[0, 0], &len, &b].concat()
 }
 
-/// HT1's review fixes, pick 2, Node's half: under `group` a root call of a
+/// Under `group` a root call of a
 /// link that went down goes at the down, and its end, which the hub sends
 /// to the front once it has let the link's calls go, is dropped with
 /// nothing done, on the front and on the home thread alike. An end on a
@@ -1688,13 +1684,12 @@ fn a_root_call_s_end_after_its_link_went_down_is_dropped() {
     f.done();
 }
 
-/// HT1's review fixes, pick 1: a `#sessions` copy that keeps its lapse's
+/// A `#sessions` copy that keeps its lapse's
 /// entry K, with K + 1 appended after it, then loses its lead and gains
 /// it again before form 3, folds the kept entry ahead of Raft's tail,
 /// whose applied index counts K as given: its log end is built through
 /// every entry its log holds. At form 3 the kept entries apply in order,
-/// form 7 goes out, and the copy goes on leading. Red on HT1's code,
-/// whose gain's tail started at K + 1 and failed its log end's check.
+/// form 7 goes out, and the copy goes on leading.
 #[test]
 fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
     let mut w = lapse_world();
@@ -1734,7 +1729,7 @@ fn a_lead_lost_and_gained_while_a_lapse_entry_is_kept_folds_it_ahead() {
 /// the next batch (its bytes past the dial's uncommitted cap). The drop's
 /// tail starts past K, as the gain's does; the kept entry is folded ahead
 /// of it, the batch dropped is answered `no-leader`, and at form 3 K
-/// applies, then K + 1 commits and applies. Red on HT1's code.
+/// applies, then K + 1 commits and applies.
 #[test]
 fn a_batch_dropped_while_a_lapse_entry_is_kept_folds_it_ahead() {
     let mut w = lapse_world_with(kernel::Dials { uncommitted: 1, ..inside::DIALS });
@@ -2105,7 +2100,7 @@ fn row_13_marks_and_restores_by_own_numbers() {
     assert!(past.is_err(), "a mark by the stream's last chain number is past the thread's own rows");
 }
 
-/// Row 13, the boot under `group` (HT2 review fix 1): a thread whose life
+/// Row 13, the boot under `group`: a thread whose life
 /// begins on a journal that holds rows. Its first chain number is 1 (its
 /// own numbers start over), `held` tells the journal holds rows, and
 /// `restore_at_open` is on, so the first open of a resource asks a restore

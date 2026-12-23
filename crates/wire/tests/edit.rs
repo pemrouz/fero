@@ -1187,8 +1187,8 @@ fn a_change_read_from_bytes_edits_as_its_steps_do() {
     assert!(walked > 5_000, "{walked}");
 }
 
-/// The float's leaf, as `data` 5's `Object.is` reads it (SHAPES 4, 10.6;
-/// the kernel's design 7.2, closed at step B11): a NaN written over a NaN
+/// The float's leaf, as `data` 5's `Object.is` reads it (SHAPES 4,
+/// 10.6): a NaN written over a NaN
 /// leaves the row as it was, and so does -0 over -0; -0 over 0 and 0 over
 /// -0 are changes. The strict read takes a NaN in one form of bits only,
 /// so a compare of bytes gives each of these, and no other NaN can be

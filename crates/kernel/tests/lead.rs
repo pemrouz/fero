@@ -658,7 +658,7 @@ fn an_entry_a_new_leader_wrote_at_an_index_judged_here_applies_from_its_bytes() 
 /// that kept the rows of the batches appended turns no event table red,
 /// since the apply's own check of the term still applies such an entry
 /// from its bytes, and this count is the one test that sees the apply pop
-/// them. The marker bites in the runner's test of step B7's markers, where
+/// them. The marker bites in the runner's test, where
 /// E9's and E10's tables go red only through it (DESIGN 4.1, gate 10).
 #[cfg(feature = "tally")]
 #[test]

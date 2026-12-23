@@ -390,7 +390,7 @@ export const calledOf = (body: Uint8Array): Call | null => recordOf(body)?.call 
 /**
  * `tape-calls` on one server: each life's call events, in order, are the calls made in it, the
  * same count and each the same kind and body, byte for byte. Under `group` they are the front's
- * records (kind 24), on its tape alone: thread 0's (HT3's pick 11, row 20 of spec/SHELL.md 2.15);
+ * records (kind 24), on its tape alone: thread 0's (spec/SHELL.md 2.15);
  * and the takes that name a thread are as many as the gathers (kind 23, form 12) on its tape.
  * Gives the red text, or null; counts the events, the call events and the calls into `c`.
  */

@@ -11,8 +11,8 @@
 //! replay also gives its record of the calls, with the links it saw end
 //! before each ([`Front`]), which the hub forgets as the world's did.
 //!
-//! Since HT6 (spec/SHELL.md 2.15) a real life's line view is made the same
-//! way ([`line_view`]). A hard kill loses the last buffer of each thread's
+//! A real life's line view is made the same way (spec/SHELL.md 2.15;
+//! [`line_view`]). A hard kill loses the last buffer of each thread's
 //! tape, so a part a thread's own cut tape held is missing: the life's line
 //! view then ends at that call, and says so. A part missing from a tape
 //! that lost nothing is a fault, and so is a part that is not what the hub

@@ -8,7 +8,7 @@
 //
 // What it holds, from `cargo metadata --locked` (it needs cargo; it builds nothing):
 //   1. every outside crate (one with a source, not a path in the workspace) that `io` or `node`
-//      reaches on the list's target (Linux x64, the one target slice 1b ships, SHELL 2.13), by
+//      reaches on the list's target (Linux x64, the one target that ships, SHELL 2.13), by
 //      normal and build edges, is on spec/crates.json at its exact version, with the licence its
 //      own manifest states, and that licence is allowed: an SPDX expression whose `OR` has one
 //      allowed side and whose `AND` has every side allowed, a `WITH` naming an allowed exception;

@@ -2,8 +2,8 @@
 //! refused read leaves the reader where it was, and an accepted read took
 //! exactly the bytes the writer would give for what it read. So a value has
 //! one legal form, and a strict decode shows bytes canonical (SHAPES 1).
-//! The full fuzz loop over records and batches comes with them (the
-//! kernel's design, 3.5 and step B11).
+//! Records and batches have a fuzz loop of their own (the kernel's
+//! design, 3.5).
 
 mod draw;
 

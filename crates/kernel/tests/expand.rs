@@ -617,7 +617,7 @@ fn r2_a_room_write_that_made_no_record_is_answered_alike_when_resent() {
 /// refused `unencodable` whole: no record, the slot's sequence and the
 /// log end as before. A row nested 60 deep, past a room's row's 59, never
 /// reaches the judge: the read refuses the room's value `TooDeep`
-/// (spec/SURFACE.md 5.9, as built).
+/// (spec/SURFACE.md 5.9).
 #[test]
 fn r3_a_room_write_is_all_or_none() {
     let (mut j, _) = ready();
@@ -645,8 +645,7 @@ fn nested(n: usize) -> Value {
 /// R3's limit, stated exactly: a room write's value is one value, the
 /// object of its rows, and a value nests at most 60 deep with that object
 /// counting one. So a room's row nests at most 59 deep, where the same row
-/// written alone nests 60 (spec/SURFACE.md 5.9, as built, stated at the
-/// step's review).
+/// written alone nests 60 (spec/SURFACE.md 5.9).
 #[test]
 fn r3_a_room_s_row_nests_at_most_59_deep() {
     let read = |a: A| Reader::new(&a.bytes()).ask_write(&mut Keys::new()).map(|_| ());

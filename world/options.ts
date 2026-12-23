@@ -16,7 +16,7 @@ export interface Options {
   shard: { i: number, n: number } | null
   clients: 'typescript' | 'rust'
   readers: boolean
-  /** HT3's: how a server's groups sit on its kernel threads. */
+  /** How a server's groups sit on its kernel threads. */
   threads: Threads
   plant: ConfigName | null
   /** Where each seed's history goes, or null. */

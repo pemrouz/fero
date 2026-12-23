@@ -929,7 +929,7 @@ mod counted {
     /// size is a reading, not a bar (7.2).
     ///
     /// Its second frame, with a take after each step, as the world and the
-    /// bench run slice 1a: each record whose row is first folded in its
+    /// bench run it: each record whose row is first folded in its
     /// window saves a copy of the row as the last take left it, so a record
     /// touches at most seven tables, the six and the saved copies, and
     /// writes outside the batch its value once and its row's old value

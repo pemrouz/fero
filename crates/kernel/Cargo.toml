@@ -25,10 +25,10 @@ tally = []
 overlay = []
 
 [dependencies]
-# The server's half of the live link, which Node owns from step S3f
+# The server's half of the live link, which Node owns
 # (server/DESIGN.md 2.11).
 flow = { path = "../flow" }
-# The Raft port, which Node drives itself from slice 1b's step H4b
+# The Raft port, which Node drives itself
 # (spec/SHELL.md 1.2, 2.6). Only src/consensus/ names it.
 raft = { path = "../raft" }
 rule = { path = "../rule" }

@@ -66,7 +66,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
-  // H4c (spec/SHELL.md 5.1): `base`'s world under `Inside`, the Rust half's own, whose flushes take
+  // `base`'s world (spec/SHELL.md 5.1), the Rust half's own, whose flushes take
   // E-01's times, drawn, and whose crashes are three times as likely.
   disk: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   // The server's S5b (server/DESIGN.md 2.12): `base`'s world, the Rust half's own, in which client
@@ -344,8 +344,7 @@ export class Sim {
   // R4's (spec/RECORDER.md 5.1).
   /** The trap table's address: `TRAP_THREADS` rows a server, each four u64, read after a trap with no call. */
   tapes(): number { return this.x.full_tapes() >>> 0 }
-  // HT3's (spec/SHELL.md 2.15).
-  /** How a server's groups sit on its kernel threads, in the seeds begun after. */
+  /** How a server's groups sit on its kernel threads (spec/SHELL.md 2.15), in the seeds begun after. */
   threads(t: Threads): void {
     this.x.full_threads(THREADS.indexOf(t))
     this.#run.threads = t
@@ -421,7 +420,7 @@ export class Sim {
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /**
-   * HT6's (spec/SHELL.md 2.15): one life replayed, each of its `count` kernel threads once, `bytes`
+   * One life replayed (spec/SHELL.md 2.15), each of its `count` kernel threads once, `bytes`
    * their tapes then the server's journal in `full_trace`'s layout: each thread's sent view, in
    * thread order, and the life's line view, copied; or the text of the first difference. A fault in
    * Node traps: read `replayAt` then.

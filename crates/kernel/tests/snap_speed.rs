@@ -1,5 +1,5 @@
 //! A group snapshot's timed reading (spec/HEAL.md 2.10, "As built in the
-//! kernel"; step G2: the cut and the load are bulk paths, and a piece
+//! kernel": the cut and the load are bulk paths, and a piece
 //! bounds the kernel's step while either runs, HEAL 7.1 item 2). A
 //! reading, never a bar: every number it prints is provisional until the
 //! quiet machine reads it.

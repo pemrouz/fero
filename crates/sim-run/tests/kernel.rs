@@ -1103,10 +1103,8 @@ fn a_kernel_plants_part_runs_in_a_process_that_proves_it_reached_the_marker() {
 #[test]
 fn a_kernel_plant_caught_by_a_widened_monitor_is_caught() {
     // `stream-numbers.6` off, the judge takes a write past a gap, and the
-    // `judge` monitor fires first. Its row named `streams` and `order`
-    // before step B9's run, so that run missed it; the owner's answer on T4
-    // widened the row by `judge` after the run (the kernel's design, 4.1),
-    // so it is caught.
+    // `judge` monitor fires first. Its row names `judge` beside
+    // `streams` and `order` (the kernel's design, 4.1), so it is caught.
     let (code, out) = run(&["lead-plants", "--option", "kag-c0", "--writes-only", "--only", "stream-numbers.6"]);
     assert_eq!(code, Some(0), "{out}");
     assert_eq!(

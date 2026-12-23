@@ -117,7 +117,7 @@ test('kind 12 reads whole: a point from 1, then 0 reached or 1 not, and no byte 
   }
 })
 
-test('kind 13 reads only last, with no body, after another item (H4c)', () => {
+test('kind 13 reads only last, with no body, after another item', () => {
   const t = take([FRESH, Uint8Array.of(1, 0)], [MORE, new Uint8Array(0)])
   assert.deepEqual(readItems(t, t.length).map((i) => i.kind), [FRESH, MORE])
   for (const [x, why] of [

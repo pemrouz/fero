@@ -1,5 +1,5 @@
 //! The full-stack world with a kernel thread a group in each server
-//! (spec/SHELL.md 2.15, slice 1b's step HT3): `base` and `solo` seeds
+//! (spec/SHELL.md 2.15): `base` and `solo` seeds
 //! green under the Rust driver, a seed the same run twice and in a world
 //! that ran the other setting before, the hand-offs the stand-in clients
 //! can reach reached, and seed 1's lines pinned.

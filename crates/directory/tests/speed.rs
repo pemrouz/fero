@@ -1,4 +1,4 @@
-//! The directory's timed reading (spec/HEAL.md 2.13; step G7: a lookup
+//! The directory's timed reading (spec/HEAL.md 2.13: a lookup
 //! and an announcement are hot paths): inputs a second on tables of 1,000
 //! and 100,000 resource entries. A reading, never a bar: every number it
 //! prints is provisional until the quiet machine reads it.

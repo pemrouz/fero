@@ -231,7 +231,7 @@ for (const threads of THREADS) test(`the check's rows: each fault planted in wha
     ['a DELTA on another thread than its apply', { ...p, carried: p.applies.slice(0, 1).map((x) => ({ ...x, k: x.k + 1, n: 1e9, link: 9, sub: 0, slot: placed.slot, epoch: placed.epoch, seq: placed.seq, resource: placed.resource })) }, /: out of time order: a DELTA on server \d life \d+ thread \d+ before that (?:life|thread) applied it$/],
     ['a callback before its DELTA', calledBack, /: out of time order: client \d's DELTA before its callback \(\d+ ms after -?\d+ ms\)$/],
     ['no appended fact', { ...p, appended: null }, /: on the leader's disk: no appended fact for its index on the sealing server$/],
-    // An ask makes as many records as it has writes, one after another in one batch (spec/SHELL.md 2.15, HT6's picks, 18).
+    // An ask makes as many records as it has writes, one after another in one batch.
     ['a record more than its ask makes', made([placed.seq - 1, placed.seq], 1), /: its record: 2 in one batch, the last at \d+:\d+, and its ask makes 1$/],
     ['a record fewer', made([placed.seq], 2), /: its record: 1 in one batch, the last at \d+:\d+, and its ask makes 2$/],
     ['a record of another between them', made([placed.seq - 2, placed.seq], 2), /: its records: at \d+:-?\d+, \d+:\d+, not one after another$/],

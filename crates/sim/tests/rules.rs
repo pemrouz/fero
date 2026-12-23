@@ -195,8 +195,7 @@ const DEV_DEPENDENCIES: [&str; 2] =
 /// place the scan of `src/` never reads. No build script, which no scan
 /// reads either. The dependencies are exactly `raft`, `kernel` with its
 /// `switch` and `tally` features, `wire`, and `rule` with its `switch`,
-/// since the kernel's path came into the leader-path world (step B1 of the
-/// kernel's build); no crate is renamed (`package = ...`). The workspace's
+/// for the kernel's path in the leader-path world; no crate is renamed (`package = ...`). The workspace's
 /// lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
@@ -798,7 +797,7 @@ fn only_the_slot_and_two_readers_tests_take_from_wire_and_none_from_kernel() {
     }
     assert!(wire_in("plain_shapes.rs", "use crate::lead::Wired;\nlet s = \"use wire;\";").is_empty());
     // The kernel's crate is seen in any test file, the slot test too; the
-    // world's path to it is not (the review of step B1 planted the first).
+    // world's path to it is not.
     for text in ["let c = kernel::Chunks::new();", "use kernel::{Group, Input};", "use {kernel as k};"] {
         assert_eq!(named_in("slot.rs", text, "kernel"), ["slot.rs:1"], "not seen: {text}");
     }

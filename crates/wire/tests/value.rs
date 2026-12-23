@@ -622,8 +622,8 @@ fn equals_costs_about_what_a_strict_read_does_on_a_wide_row() {
             read = read.min(at.elapsed());
         }
         // Measured: 4 to 12 times sorted at 10,000 keys, in a release and a
-        // debug build; about 500 times looked up one by one. At step B3, 2
-        // to 6 times from 17 keys to 10,000 in the bench's release build.
+        // debug build; about 500 times looked up one by one. In the bench's
+        // release build, 2 to 6 times from 17 keys to 10,000.
         assert!(compare < read * 50, "{n} keys: equals {compare:?}, the strict read {read:?}");
     }
 }
