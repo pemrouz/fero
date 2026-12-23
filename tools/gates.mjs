@@ -72,7 +72,7 @@ const args = process.argv.slice(2)
 const has = (f) => args.includes(f)
 const value = (f) => (has(f) ? args[args.indexOf(f) + 1] : undefined)
 if (has('--list')) {
-  for (const g of GATES) console.log(`${g.id.padEnd(20)}${g.set.padEnd(7)}${g.run}${g.ends ? `   (ends "${g.ends}")` : ''}`)
+  for (const g of GATES) console.log(`${g.id.padEnd(22)}${g.set.padEnd(7)}${g.run}${g.ends ? `   (ends "${g.ends}")` : ''}`)
   process.exit(0)
 }
 const only = value('--only')?.split(',')
@@ -94,7 +94,7 @@ const runGate = (g) => new Promise((done) => {
     if (!ok) red.push(g.id)
     const last = text.trimEnd().split('\n').at(-1) ?? ''
     const secs = `${((Date.now() - start) / 1000).toFixed(0)} s`
-    console.log(`${ok ? 'ok  ' : 'FAIL'} ${g.id.padEnd(20)}${secs.padStart(6)}  ${ok ? '' : `${log}  `}${last.slice(0, 100)}`)
+    console.log(`${ok ? 'ok  ' : 'FAIL'} ${g.id.padEnd(22)}${secs.padStart(6)}  ${ok ? '' : `${log}  `}${last.slice(0, 100)}`)
     done()
   })
 })
