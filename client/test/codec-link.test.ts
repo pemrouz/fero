@@ -6,7 +6,8 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { endMessage, readMessage } from '../src/codec/frame.ts'
 import { type Hello, type Ping, putHello, putPing, readHello, readPing } from '../src/codec/link.ts'
 import { type Ask, type AskBody, type AskHead, type AskNumbers, beginAsk, encodeAskCall, encodeAskItem, putAsk, putAskBody, readAsk } from '../src/codec/ask.ts'
-import { type Answer, type CheckAnswer, type Group, hasCurrent, hasReason, hasRetry, hasWhere, isNamed, putAnswer, readAnswer } from '../src/codec/answer.ts'
+import { isNamed } from '../src/codec/code.ts'
+import { type Answer, type CheckAnswer, type Group, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer, readAnswer } from '../src/codec/answer.ts'
 import { hex, bytes, refuses, write } from './bytes.ts'
 
 /** Writes a message with `put`, then reads it back whole with `read`. */

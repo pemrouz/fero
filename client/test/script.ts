@@ -19,17 +19,18 @@
 import { Client, type Drained } from '../src/client.ts'
 import { type OpenOptions, type Opened, open } from '../src/index.ts'
 import { Writer } from '../src/codec/num.ts'
-import { ASK, END as END_VERB, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
+import { ASK, END, HEAD, HELLO, MAGIC, SUB, VERSION, beginFrame, readFrame, sealFrame } from '../src/codec/frame.ts'
 import { crc32, crcUpdate } from '../src/codec/crc.ts'
 import { type Hello, putHello, readHello } from '../src/codec/link.ts'
 import { type Ask, readAsk } from '../src/codec/ask.ts'
+import { BACKPRESSURE, END_CODE } from '../src/codec/code.ts'
 import { type Answer, type CheckAnswer, hasCurrent, hasReason, hasRetry, hasWhere, putAnswer } from '../src/codec/answer.ts'
 import { slotOfStep, slotOfText } from '../src/codec/slot.ts'
 import { type Change, type Step } from '../src/codec/change.ts'
 import { type LogRecord } from '../src/codec/record.ts'
 import { type Parts, putPosition } from '../src/codec/version.ts'
 import { type SlotAt } from '../src/codec/cursor.ts'
-import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, BACKPRESSURE, ENDED, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
+import { type Delta, type End as EndMsg, type SnapOut, type Sub as SubMsg, ONE_READ, PARTITION, putDelta, putEnd, putSnap, readEnd, readSub } from '../src/codec/flow.ts'
 
 export const PROJECT = 'shop'
 export const MEMBERS = ['a', 'b', 'c'] as const
@@ -275,7 +276,7 @@ export class Script {
         if (this.auto.hello) this.hello(link)
         continue
       }
-      if (m.verb === SUB || m.verb === END_VERB) {
+      if (m.verb === SUB || m.verb === END) {
         if (end.hello === null) throw new Error('the client sent a live link\'s message before its HELLO')
         if (m.verb === SUB) this.#sub(link, end, readSub(m.body))
         else this.#unsub(link, end, readEnd(m.body))
@@ -427,7 +428,7 @@ export class Script {
   answer(ss: ServerSub): void {
     if (ss.sub.selector === ONE_READ) {
       this.pictureOf(ss)
-      this.end(ss.link, { sub: ss.sub.sub, code: ENDED, where: null, earliest: null })
+      this.end(ss.link, { sub: ss.sub.sub, code: END_CODE, where: null, earliest: null })
       ss.ended = true
       return
     }

@@ -8,7 +8,7 @@ import { Writer } from '../../client/src/codec/num.ts'
 import { putValue } from '../../client/src/codec/value.ts'
 import { type AskWrite, type Guard, type Op, encodeAskItem } from '../../client/src/codec/ask.ts'
 import type { Change, Step } from '../../client/src/codec/change.ts'
-import { codeName } from '../../client/src/error.ts'
+import { codeName } from '../../client/src/codec/code.ts'
 import { type HandOutcome, putChange, putHandIn } from '../hand.ts'
 import { readHand } from './stub.ts'
 

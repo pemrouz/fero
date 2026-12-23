@@ -14,7 +14,8 @@
 // reader, and the life ends with it.
 import { rule } from '../../client/src/rule.ts'
 import { Writer } from '../../client/src/codec/num.ts'
-import { type End, EXPIRED, LOG, WHOLE, putSub } from '../../client/src/codec/flow.ts'
+import { EXPIRED } from '../../client/src/codec/code.ts'
+import { type End, LOG, WHOLE, putSub } from '../../client/src/codec/flow.ts'
 import { readBatch } from '../../client/src/codec/batch.ts'
 import { type Change } from '../../client/src/codec/change.ts'
 import { type SlotAt } from '../../client/src/codec/cursor.ts'

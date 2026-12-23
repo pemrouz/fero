@@ -28,7 +28,8 @@
 // (the backing's), and `touch` (spec/SURFACE.md 7.2 item 28).
 import { isLens, lens, type LensHost } from '../client/src/lens.ts'
 import { rule } from '../client/src/rule.ts'
-import { DONE, FeroError, UNKNOWN, codeNumber, fromWire, refused } from '../client/src/error.ts'
+import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '../client/src/codec/code.ts'
+import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { Ack, Handle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
 import { type Tally, carriesOp, encodeWrite, guardOf, optsOf } from '../client/src/write.ts'
@@ -44,11 +45,6 @@ import { versionText } from '../client/src/codec/version.ts'
 import { type HandOutcome, putChange, putHandIn } from './hand.ts'
 import type { Client, Resource } from '../client/src/client.ts'
 import type { Stream } from '../client/src/session.ts'
-
-/** SHAPES 11.7's codes a run's end names itself. */
-const UNENCODABLE = 2
-const NO_SUCH_METHOD = 22
-const THREW = 56
 
 /**
  * The hint of a handler's room write on a room of its own group, refused until A9's step orders a

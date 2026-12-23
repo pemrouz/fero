@@ -18,10 +18,11 @@ import { rule } from './rule.ts'
 import { randomBytes } from './world.ts'
 import { type Printer, printer } from './fault.ts'
 import { type AskBody, type AskHead, type AskNumbers, type Op } from './codec/ask.ts'
+import { DONE, EMPTY, END_CODE, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, codeName } from './codec/code.ts'
 import { type Answer, type CheckAnswer, readAnswer } from './codec/answer.ts'
 import { type Change, type Step } from './codec/change.ts'
 import { Refused } from './codec/num.ts'
-import { ANSWER, DELTA, END as END_VERB, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
+import { ANSWER, DELTA, END, HELLO, PING, SNAP, VERSION, type Message } from './codec/frame.ts'
 import { readHello, readPing } from './codec/link.ts'
 import { SLOTS, slotOfStep } from './codec/slot.ts'
 import { type Parts, versionText } from './codec/version.ts'
@@ -45,7 +46,7 @@ import { callbackOf } from './connect.ts'
 import { Lease, type LeaseWrite, SESSION_MS, leaseKey } from './lease.ts'
 import { getArgs } from './get.ts'
 import { runSetFn, setFnOpts } from './setfn.ts'
-import { DONE, END, EMPTY, GAP, MOVED, NO_LEADER, RETRY, STALE_ATTEMPT, UNKNOWN, WRONG_CLUSTER, FeroError, NEVER_LEFT, codeName, fromWire, refused, streamHex } from './error.ts'
+import { FeroError, NEVER_LEFT, fromWire, refused, streamHex } from './error.ts'
 
 /** A write never sent within this long fails `timeout`, outcome `refused` (2.4). */
 export const WRITE_MS = 10_000
@@ -1312,7 +1313,7 @@ export class Client {
         if (link.peer === null && link !== this.#line) throw new LinkFault('an ANSWER before the server\'s HELLO')
         this.#answer(link, readAnswer(m.flags, m.body))
         return
-      case SNAP: case DELTA: case END_VERB:
+      case SNAP: case DELTA: case END:
         if (link.peer === null) throw new LinkFault('a message of the live link before the server\'s HELLO')
         this.reads.message(this.#net, link, m)
         return
@@ -1330,7 +1331,7 @@ export class Client {
     const sent = link.asks.get(ans.ask)
     if (sent === undefined) throw new LinkFault(`an answer to ask ${ans.ask}, not out on this link`)
     // An answer an ask cannot get closes the link (pick 9).
-    if (ans.code === END || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
+    if (ans.code === END_CODE || ans.code === STALE_ATTEMPT || ans.code === EMPTY) throw new LinkFault(`an answer of code ${ans.code} to an ask`)
     // A group with no member could take no ask: a layout that names one is a fault, never learned.
     const empty = ans.check?.groups.find((g) => g.members.length === 0)
     if (empty !== undefined) throw new LinkFault(`a check's answer whose group ${empty.number} has no member`)

@@ -10,10 +10,10 @@
 // `monitor: <name>: [client <e>: ]<text>`, with the tick of the line it read where it has one.
 import { SLOTS, slotOfStep } from '../client/src/codec/slot.ts'
 import { type Parts, readVersionText } from '../client/src/codec/version.ts'
-import { BACKPRESSURE, MOVED, ONE_READ, PARTITION, RETRY, WHOLE } from '../client/src/codec/flow.ts'
+import { ONE_READ, PARTITION, WHOLE } from '../client/src/codec/flow.ts'
 import { type LogRecord, putRecord } from '../client/src/codec/record.ts'
 import { Writer } from '../client/src/codec/num.ts'
-import { codeName, codeNumber } from '../client/src/error.ts'
+import { BACKPRESSURE, MOVED, RETRY, codeName, codeNumber } from '../client/src/codec/code.ts'
 import { type Fold, type GroupLog, type Rec, type Version, past } from './log.ts'
 import { type CallbackOp, type CallOp, type History, type Place, type WriteOp } from './history.ts'
 import { type CallTrips, type Subscription, type Watch, type WriteTrip, callKey, cl3Of, isStill } from './watch.ts'

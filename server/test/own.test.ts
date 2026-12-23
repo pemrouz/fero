@@ -13,7 +13,7 @@ import { ANSWERS, LEADERSHIP, OPENED } from '../items.ts'
 import { type Own, type Script, answer, answerItem, leadership, opened, scripted, settle, take } from './stub.ts'
 import { FeroError } from '../../client/src/error.ts'
 import { ASK, ANSWER } from '../../client/src/codec/frame.ts'
-import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/error.ts'
+import { DONE, NO_LEADER, UNKNOWN } from '../../client/src/codec/code.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 import { layout, spanned } from '../../client/test/script.ts'
 

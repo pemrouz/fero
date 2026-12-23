@@ -12,7 +12,8 @@ import { type SlotAt } from '../../client/src/codec/cursor.ts'
 import { SLOTS, slotOfStep } from '../../client/src/codec/slot.ts'
 import { type Parts, versionText } from '../../client/src/codec/version.ts'
 import { beginFrame, sealFrame } from '../../client/src/codec/frame.ts'
-import { BACKPRESSURE, ENDED, RETRY as END_RETRY, type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
+import { BACKPRESSURE, END_CODE, RETRY, THREW } from '../../client/src/codec/code.ts'
+import { type Row, type Run, PARTITION, STATE, WHOLE, putDelta, putEnd, putSnap, putSub } from '../../client/src/codec/flow.ts'
 import { putAsk } from '../../client/src/codec/ask.ts'
 import { putAnswer } from '../../client/src/codec/answer.ts'
 import { putCursor } from '../../client/src/codec/cursor.ts'
@@ -546,8 +547,6 @@ const callAsk = (n: number, number: number, callId: number, row: string | null) 
   ask: n, kind: 'call', resource: OTHER, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy: 0, callId, timeLeft: 5000, stage: 0,
   rows: row === null ? [] : [row], path: [], item: null, call: { method: 'stamp', arg: 1 },
 })
-const RETRY = 142
-const THREW = 56
 const answer = (n: number, code: number) => (w: Writer) => putAnswer(w, {
   ask: n, stage: 0, code, version: null, skipped: false, retryAfter: code === RETRY ? 10 : null, where: null, current: null,
   reason: code === THREW ? 'boom' : null, result: code === 0 ? { value: 'totals.p3' } : null, methods: 0, check: null,
@@ -727,7 +726,7 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
   const turn = after((w, h) => {
     h.at = 30
     w.sent(2, frame(part(5, 'p3', [at(P3, 2)])))
-    w.sent(1, frame(end(1, ENDED)))
+    w.sent(1, frame(end(1, END_CODE)))
     h.at = 31
     w.handed(2, frame(snap(5, [row('p3', 2, 7)], [at(P3, 2)])))
   })
@@ -803,8 +802,8 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     put(w, h)
     // The new SUB ends, so nothing is left open after the heal.
     h.at = 40
-    w.sent(2, frame(end(3, ENDED)))
-    w.sent(1, frame(end(3, ENDED)))
+    w.sent(2, frame(end(3, END_CODE)))
+    w.sent(1, frame(end(3, END_CODE)))
   }
   const lost = (cursor: SlotAt[]) => after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.sent(2, frame(sub(3, 0, cursor))) })
   red(seed({ frames: lost([]) }), 'M-move', /sub 3 on link 2 went with no cursor after sub 1, which had a picture, was sent away \(link 0\)/)
@@ -839,7 +838,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     w.members = members
     w.addresses.set(3, address)
     h.at = 30; w.down(1); h.at = 31; w.sent(3, frame(sub(3, 0, [at(P3, 2)])))
-    h.at = 40; w.sent(3, frame(end(3, ENDED)))
+    h.at = 40; w.sent(3, frame(end(3, END_CODE)))
   })
   red(seed({ frames: lostBack('a', 3) }), 'M-move', /sub 3 went back to a, whose link it lost under sub 1, while 2 member\(s\) were not left/)
   notRed(seed({ frames: lostBack('b', 3) }), 'M-move', 'a lost link, then another server')
@@ -853,14 +852,14 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     w.addresses.set(3, 'c')
     h.at = 30
     w.appEnded(null)
-    w.sent(1, frame(end(1, ENDED), sub(5, 0)))
+    w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.handed(1, frame(end(5, 142)))
     h.at = 33; w.sent(2, frame(sub(6, 0, [at(P3, 2)])))
     h.at = 35; w.handed(2, frame(end(6, 142)))
     h.at = 36; w.sent(3, frame(sub(7, 0, [at(P3, 2)])))
     h.at = 38; w.handed(3, frame(end(7, 142)))
     h.at = 39; w.sent(3, frame(sub(8, 0, [at(P3, 2)])))
-    h.at = 40; w.sent(3, frame(end(8, ENDED)))
+    h.at = 40; w.sent(3, frame(end(8, END_CODE)))
   })
   notRed(seed({ frames: cycled }), 'M-move', 'an app end in the tick of the next SUB')
   // (2) After that first SUB its link is lost, and the next SUB goes back to the same server.
@@ -868,10 +867,10 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     w.addresses.set(4, 'a')
     h.at = 30
     w.appEnded(null)
-    w.sent(1, frame(end(1, ENDED), sub(5, 0)))
+    w.sent(1, frame(end(1, END_CODE), sub(5, 0)))
     h.at = 32; w.down(1)
     h.at = 33; w.sent(4, frame(sub(6, 0)))
-    h.at = 40; w.sent(4, frame(end(6, ENDED)))
+    h.at = 40; w.sent(4, frame(end(6, END_CODE)))
   })
   red(seed({ frames: cycledBack }), 'M-move', /sub 6 went back to a, whose link it lost under sub 5, while 2 member\(s\) were not left/)
   // (`.20`, C9c's review) A subscription that carried a cursor and had nothing yet, sent away: the next SUB keeps a cursor.
@@ -880,7 +879,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
     h.at = 31; w.sent(2, frame(sub(3, 0, [at(P3, 2)])))
     h.at = 32; w.down(2)
     h.at = 33; w.sent(1, frame(sub(4, 0)))
-    h.at = 40; w.sent(1, frame(end(4, ENDED)))
+    h.at = 40; w.sent(1, frame(end(4, END_CODE)))
   })
   red(seed({ frames: carried }), 'M-move', /sub 4 on link 1 went with no cursor after sub 3, which carried a cursor, was sent away \(link 0\)/)
   const pressed = after((w, h) => { h.at = 30; w.handed(1, frame(end(1, 72))); h.at = 31; w.sent(1, frame(sub(3, 0, [at(P3, 2)]))) })
@@ -898,7 +897,7 @@ test('awayOf: the last SUB covering a row, sent away by a lost link or by END re
   assert.equal(awayOf(w, 'p3'), false, 'the whole of group 0 sent again')
   // The other group's whole, and another row's own link, do not cover `p3`.
   w.sent(2, frame(sub(2, 1)))
-  w.handed(2, frame(end(2, END_RETRY)))
+  w.handed(2, frame(end(2, RETRY)))
   assert.equal(awayOf(w, 'p3'), false, 'group 1 sent away')
   w.sent(3, frame(part(1, 'p4')))
   w.down(3)
@@ -906,15 +905,15 @@ test('awayOf: the last SUB covering a row, sent away by a lost link or by END re
   // The row's own link: sent away by END retry or backpressure, not by another END or the client's own.
   w.sent(2, frame(part(3, 'p3')))
   assert.equal(awayOf(w, 'p3'), false, 'the row link live')
-  w.handed(2, frame(end(3, END_RETRY)))
+  w.handed(2, frame(end(3, RETRY)))
   assert.equal(awayOf(w, 'p3'), true, 'END retry')
   w.sent(2, frame(part(4, 'p3')))
   w.handed(2, frame(end(4, BACKPRESSURE)))
   assert.equal(awayOf(w, 'p3'), true, 'END backpressure')
   w.sent(2, frame(part(5, 'p3')))
-  w.handed(2, frame(end(5, ENDED)))
+  w.handed(2, frame(end(5, END_CODE)))
   assert.equal(awayOf(w, 'p3'), false, 'END ended stops it for good')
   w.sent(2, frame(part(6, 'p3')))
-  w.sent(2, frame(end(6, ENDED)))
+  w.sent(2, frame(end(6, END_CODE)))
   assert.equal(awayOf(w, 'p3'), false, 'the client ended it')
 })

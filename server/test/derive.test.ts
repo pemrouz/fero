@@ -18,11 +18,11 @@ import { putPosition } from '../../client/src/codec/version.ts'
 import { putSteps, readSteps, type Step } from '../../client/src/codec/change.ts'
 import { Reader } from '../../client/src/codec/num.ts'
 import { END, MESSAGE_HEAD } from '../../client/src/codec/frame.ts'
-import { ENDED as END_ENDED, LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
+import { LOG, WHOLE, putSub, readEnd, readSub } from '../../client/src/codec/flow.ts'
 import { putBatch } from '../../client/src/codec/batch.ts'
 import { slotOfText } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
-import { DONE } from '../../client/src/error.ts'
+import { DONE, END_CODE } from '../../client/src/codec/code.ts'
 import { layout } from '../../client/test/script.ts'
 import { type Entry } from '../derive/derive.ts'
 import { GROUPS } from '../../client/src/key.ts'
@@ -185,7 +185,7 @@ test('the main thread keeps each id, gives fresh sub numbers above app code\'s, 
     const last = line.calls[line.calls.length - 1] as { call: 'sub', body: Uint8Array }
     assert.equal(last.call, 'sub')
     assert.equal(last.body[0], END)
-    assert.deepEqual(readEnd(last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_ENDED, where: null, earliest: null })
+    assert.deepEqual(readEnd(last.body.subarray(MESSAGE_HEAD)), { sub: 4, code: END_CODE, where: null, earliest: null })
     line.takes.push(take([BATCH, batch(4, 0, 1)], [ENDED, ended(4, 142)]))
     m.turn()
     assert.deepEqual([batches, ends], [0, 0], 'dropped')

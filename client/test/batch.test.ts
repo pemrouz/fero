@@ -2,7 +2,8 @@
 // server. Each test names the planted wrong form that turns it red.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FeroError, codeNumber } from '../src/error.ts'
+import { codeNumber } from '../src/codec/code.ts'
+import { FeroError } from '../src/error.ts'
 import { op } from '../src/index.ts'
 import { versionText } from '../src/codec/version.ts'
 import { type AskItem, encodeAskItems, putAsk, readAsk } from '../src/codec/ask.ts'

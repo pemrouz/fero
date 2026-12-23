@@ -24,7 +24,8 @@ import { randomBytes } from './world.ts'
 import { type AskBody } from './codec/ask.ts'
 import { type Step } from './codec/change.ts'
 import { MARK_STREAM } from './codec/record.ts'
-import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE, type AttemptName, type FeroError } from './error.ts'
+import { ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, SPARSE_HOLE } from './codec/code.ts'
+import { type AttemptName, type FeroError } from './error.ts'
 
 /** Per resource and slot: what a stream keeps. Each list rises. */
 interface Slot { last: bigint, open: bigint[], made: bigint[] }

@@ -39,7 +39,7 @@
 // Exit 0 green, 1 red, 2 a command it cannot run.
 
 import path from 'node:path'
-import { codeName } from '../client/src/error.ts'
+import { codeName } from '../client/src/codec/code.ts'
 import { offHits } from '../client/src/rule.ts'
 import { type First, Again, Second, againOrder, partedText, third } from './again.ts'
 import { callsLine } from './calls.ts'

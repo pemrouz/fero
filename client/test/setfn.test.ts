@@ -3,7 +3,8 @@
 // names the rule whose plant turns it red (tools/bite.mjs).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CONFLICT, FeroError } from '../src/error.ts'
+import { CONFLICT } from '../src/codec/code.ts'
+import { FeroError } from '../src/error.ts'
 import { type Ack } from '../src/handle.ts'
 import { TRIES } from '../src/setfn.ts'
 import { op } from '../src/index.ts'

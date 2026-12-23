@@ -3,7 +3,8 @@
 // answer.test.ts, that goes red with it switched off (gate 20).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CONFLICT, FeroError, TIMEOUT, codeName, refused } from '../src/error.ts'
+import { CONFLICT, TIMEOUT, codeName } from '../src/codec/code.ts'
+import { FeroError, refused } from '../src/error.ts'
 import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TTL_MORE, changeBytes } from '../src/size.ts'
 import { FROM, type Issued } from '../src/write.ts'
 import { op, open } from '../src/index.ts'

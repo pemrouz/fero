@@ -43,7 +43,8 @@ import { mono, randomBytes } from '../client/src/world.ts'
 import { CLIENT_ROOT, type Printer, printer } from '../client/src/fault.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putValue } from '../client/src/codec/value.ts'
-import { ENDED as END_ENDED, type End, putEnd, readSub } from '../client/src/codec/flow.ts'
+import { END_CODE } from '../client/src/codec/code.ts'
+import { type End, putEnd, readSub } from '../client/src/codec/flow.ts'
 import { ASK, MESSAGE_HEAD, SUB, beginFrame, putMessage, readFrame, sealFrame } from '../client/src/codec/frame.ts'
 import type { Client, ClientOptions } from '../client/src/client.ts'
 import type { Ask } from '../client/src/codec/ask.ts'
@@ -679,7 +680,7 @@ export class Main {
     if (!this.#readers.delete(sub)) return
     this.#closed.set(sub, this.#loops + 1)
     const w = new Writer(16)
-    putEnd(w, { sub, code: END_ENDED, where: null, earliest: null })
+    putEnd(w, { sub, code: END_CODE, where: null, earliest: null })
     line().sub(w.copy())
   }
 

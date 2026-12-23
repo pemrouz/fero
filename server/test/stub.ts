@@ -14,7 +14,7 @@ import { type Answer, putAnswer } from '../../client/src/codec/answer.ts'
 import { endMessage } from '../../client/src/codec/frame.ts'
 import { readValue } from '../../client/src/codec/value.ts'
 import type { Step } from '../../client/src/codec/change.ts'
-import { codeName } from '../../client/src/error.ts'
+import { THREW, codeName } from '../../client/src/codec/code.ts'
 import { MORE } from '../items.ts'
 
 /** One call the line took: its name and what it was given. */
@@ -40,9 +40,6 @@ export interface Hand {
   whole: boolean
   changes: { number: number, write: AskWrite }[]
 }
-
-/** SHAPES 11.7's `threw`: the only refusal that comes with changes. */
-const THREW = 56
 
 /**
  * One hand-in's bytes, read strictly, as Node's reader does (SHAPES 10.2): every byte, each
@@ -70,6 +67,7 @@ export const readHand = (b: Uint8Array): Hand => {
   if (whole && r.varint() !== 0) throw new Error('a whole hand-in with a check')
   const count = r.varint()
   if (count !== 0 && none) throw new Error('group "none" with a change')
+  // `threw` is the only refusal that comes with changes.
   if (count !== 0 && outcome.kind === 'refused' && outcome.code !== THREW) throw new Error(`a change after a refusal of code ${outcome.code}`)
   const changes: Hand['changes'] = []
   for (let k = 0; k < count; k++) {
