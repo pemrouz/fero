@@ -137,7 +137,7 @@ export interface WasmModule { readonly compiled: unique symbol }
  */
 interface Wasm {
   Module: new (bytes: Uint8Array) => WasmModule
-  Instance: new (module: WasmModule, imports: object) => { exports: unknown }
+  Instance: new (module: WasmModule) => { exports: unknown }
 }
 const WA = (globalThis as unknown as { WebAssembly: Wasm }).WebAssembly
 
