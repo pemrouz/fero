@@ -21,6 +21,8 @@ pub mod boot;
 #[cfg(target_os = "linux")]
 pub mod clock;
 #[cfg(target_os = "linux")]
+pub mod dials;
+#[cfg(target_os = "linux")]
 pub mod dir;
 #[cfg(target_os = "linux")]
 pub mod disk;

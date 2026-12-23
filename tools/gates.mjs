@@ -73,6 +73,7 @@ const GATES = [
   { id: 'pins-selftest', set: 'full', run: 'sh perf/pins/selftest.sh', ends: 'ok pins selftest' },
   { id: 'bench-selftest', set: 'full', run: 'node perf/kernel-vs-best/plants.mjs selftest', ends: 'ok plants selftest' },
   { id: 'node-pins', set: 'full', cargo: true, run: 'cargo build -q --release -p node --features pins --target-dir target/pins' },
+  { id: 'io-pins', set: 'full', cargo: true, run: 'cargo test -q --release -p io --features pins --test line --target-dir target/pins' },
   // The rest of the world's configurations, and each check shown to catch the mistake it is for.
   { id: 'world-rest-group', set: 'nightly', cargo: true, run: kept('group', REST, 'rest'), ends: 'ok sweep' },
   { id: 'world-rest-one', set: 'nightly', cargo: true, run: kept('one', REST, 'rest'), ends: 'ok sweep' },

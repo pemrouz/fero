@@ -1,7 +1,7 @@
 // One of the three servers of the rows on the addon (spec/SHELL.md 5.5, "The rows on the addon"):
 // a real server through the package's entry, on the addon, for the runner beside it.
 //
-//   node --experimental-strip-types perf/addon/server.ts <n> <dir> <hosts> [--sum] [--pass] [--reads <rows>]
+//   node --experimental-strip-types perf/addon/server.ts <n> <dir> <hosts> [--sum] [--pass] [--takes] [--reads <rows>]
 //
 // n is this server's place in hosts (a comma list). It serves `orders`, with method `m`, whose
 // handler sets its row to the value it is given. The runner gives it the addon's test build
@@ -25,6 +25,9 @@
 //   wake-buckets <i>:<c> ...                           event loop's busy time since the step before
 //                                                      ended, less the collection pauses in it
 //   line takes <n> after-empty <k> notices <n> lean-bad <k> again <n> window-ns <t>
+//   takes <n> ns <t> p50 <ns> p99 <ns> bytes <b>   with --takes: the time inside the line's take,
+//                                      summed, a take's p50 and p99, and the bytes taken; a
+//                                      bound on what a gather made ahead of the take saves
 //                                      (with --sum the notices carry rows and are not read here)
 //   pass <passes> <rows>               with --pass: the passes made and the rows they visited
 //   reads <k> find <ns> number <ns> data <ns> plain <ns> missing <m>   (each a read's mean)
@@ -51,11 +54,13 @@ const after = (f: string): number | null => {
   return i < 0 ? null : Number(args[i + 1])
 }
 if (!Number.isInteger(n) || n < 0 || n >= hosts.length || dir === undefined) {
-  console.error('usage: server.ts <n> <dir> <hosts> [--sum] [--pass] [--reads <rows>]')
+  console.error('usage: server.ts <n> <dir> <hosts> [--sum] [--pass] [--takes] [--reads <rows>]')
   process.exit(2)
 }
 const sumOn = flag('--sum')
 const passOn = flag('--pass')
+// Only the line row times its takes, so no judged window holds these clock reads.
+const takesOn = flag('--takes')
 const readsRows = after('--reads')
 
 const say = (s: string): void => { process.stdout.write(`${s}\n`) }
@@ -112,6 +117,9 @@ let eluAtEnd = performance.eventLoopUtilization()
 let busyBefore = 0
 // The line, counted.
 let takes = 0, afterEmpty = 0, notices = 0, leanBad = 0, again = 0, leftNothing = false
+// With --takes: each take's time, and the bytes taken.
+const takeTimes = new Uint32Array(BUCKETS)
+let takeNs = 0, takeBytes = 0
 
 new PerformanceObserver((list) => {
   if (!timing) return
@@ -155,8 +163,15 @@ const take = l.take.bind(l)
 const lean = !sumOn
 l.take = (buf: Uint8Array): number => {
   if (timing && leftNothing) afterEmpty++
+  const t0 = takesOn && timing ? performance.now() : 0
   const got = take(buf)
   if (!timing) return got
+  if (takesOn) {
+    const ns = (performance.now() - t0) * 1e6
+    takeNs += ns
+    takeBytes += got
+    add(takeTimes, ns)
+  }
   takes++
   let last = -1
   const all = new Reader(buf, 0, got)
@@ -259,6 +274,7 @@ const report = (): void => {
   say(`wake ${turned} ${quantile(wake, 500_000)} ${quantile(wake, 990_000)} ${quantile(wake, 1_000_000)}`)
   say(bucketsLine('wake-buckets', wake))
   say(`line takes ${takes} after-empty ${afterEmpty} notices ${lean ? notices : 'unread'} lean-bad ${lean ? leanBad : 'unread'} again ${again} window-ns ${Math.round(windowNs)}`)
+  if (takesOn) say(`takes ${takes} ns ${Math.round(takeNs)} p50 ${quantile(takeTimes, 500_000)} p99 ${quantile(takeTimes, 990_000)} bytes ${takeBytes}`)
   if (passOn) say(`pass ${passes} ${passed}`)
 }
 
@@ -321,6 +337,7 @@ createInterface({ input: process.stdin }).on('line', (s) => {
   if (c === 'time') {
     steps = 0; turned = 0; gcs.length = 0
     takes = 0; afterEmpty = 0; notices = 0; leanBad = 0; again = 0
+    takeTimes.fill(0); takeNs = 0; takeBytes = 0
     passes = 0; passed = 0
     timing = true
     say('timing')

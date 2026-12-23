@@ -36,6 +36,7 @@ Its design is [spec/SHELL.md](../../spec/SHELL.md); a number in brackets below i
 | **Tests' tools** | |
 | `load.rs`, `load/watch.rs` | a client of one session; subscribers that count deliveries |
 | `meter.rs`, `steps.rs`, `timing.rs` | where the time goes: a server's, a kernel step's, an ask's |
+| `dials.rs` | the dials' test switch, read by `bare` and the addon's test build |
 | `bin/bare.rs`, `bin/load.rs` | the two programs below |
 
 Three cargo features, none in a build that ships: `switch` (rule markers can go off), `pins` (the addon reads `line.rs`'s `FERO_PINS_` switches) and `tls-timing` (`rustls` under the links, 2.11).
