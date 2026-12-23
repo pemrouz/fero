@@ -61,9 +61,10 @@ pub enum Refused {
     /// value tag past the base set, 11 and up, whose body fits (SHAPES
     /// 11.2, 11.11).
     MustUnderstand,
-    /// An outcome that is not 1 to 4, a refusal code of 0, or an outcome's
-    /// key with a field-path step. In an expiry, a field-path step too, or
-    /// a reason that is not 1 to 4.
+    /// An outcome that is not 1 to 4, a refusal code of 0, an outcome's
+    /// key with a field-path step, or an outcome 4 whose key is more than
+    /// its room's one step. In an expiry, a field-path step too, or a
+    /// reason that is not 1 to 4.
     BadOutcome,
     /// A last more-flags byte of 0.
     EmptyFlags,
@@ -700,7 +701,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The outcome of a record with no change (SHAPES 5.2 field 11): its
-    /// key, with no field-path step, then the outcome.
+    /// key, with no field-path step, then the outcome. Outcome 4's key is a
+    /// room, one step.
     pub fn outcome(&mut self) -> Result<(Vec<Step>, Outcome), Refused> {
         let rows = self.row_key()?;
         if self.varint()? != 0 {
@@ -716,6 +718,9 @@ impl<'a> Reader<'a> {
             4 => Outcome::RoomNothing,
             _ => return Err(Refused::BadOutcome),
         };
+        if o == Outcome::RoomNothing && rows.len() > 1 {
+            return Err(Refused::BadOutcome);
+        }
         Ok((rows, o))
     }
 

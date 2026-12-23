@@ -6,7 +6,7 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, putRecord, readRecord, readOutputSlot, expiryOf } from '../src/codec/record.ts'
+import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf } from '../src/codec/record.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
@@ -97,6 +97,16 @@ test('records: a room write that made no record is outcome 4, read as a remove o
   const bad = a.slice()
   bad[bad.length - 1] = 5
   readRefuses(bad, readRecord, 'BadOutcome')
+  // A key of more steps names a row: outcome 4 is refused, both ways, and every other is read.
+  for (const rows of [['eu', 'u1'], ['eu', 'u1', 3]]) {
+    const of = (outcome: Outcome): LogRecord => ({ ...plain, body: { kind: 'outcome', numbers, rows, outcome } })
+    const others: Outcome[] = [{ kind: 'refusal', code: 50 }, { kind: 'call-taken' }, { kind: 'nothing' }]
+    for (const o of others) assert.deepEqual(readRecord(new Reader(write((w) => putRecord(w, of(o))))), of(o))
+    refuses(() => putRecord(new Writer(), of({ kind: 'nothing', room: true })), 'BadOutcome')
+    const row = write((w) => putRecord(w, of({ kind: 'nothing' })))
+    row[row.length - 1] = 4
+    readRefuses(row, readRecord, 'BadOutcome')
+  }
 })
 
 test('records: the writer refuses what the read would refuse', () => {
@@ -109,6 +119,7 @@ test('records: the writer refuses what the read would refuse', () => {
     [{ ...rec(), body: { kind: 'skipped', code: 7, bits: 0 } }, 'MustUnderstand'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['u1'], outcome: { kind: 'refusal', code: 0 } } }, 'BadOutcome'],
     [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: [], outcome: { kind: 'nothing' } } }, 'EmptyKey'],
+    [{ ...rec(), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'nothing', room: true } } }, 'BadOutcome'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 2n ** 64n, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 5 as unknown as bigint, number: 1, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'Unencodable'],
     [{ ...rec(), body: { kind: 'change', numbers: { stream: 1n, number: 2 ** 53, floor: 1 }, change: { type: 'update', rows: ['u'], path: [], at: null, value: 1 } } }, 'UnsafeNumber'],

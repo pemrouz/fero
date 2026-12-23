@@ -1,0 +1,4 @@
+= {"form":"outcome","refused":"BadOutcome"}
+03 01 02 67 31 01 02 75 31 02 03  # SHAPES 5.2 field 11 outcome: its key's row key, 3 steps, "g1", "u1" then 3, a row and not a room
+00                                # SHAPES 5.2 field 11 outcome: its key's field path, 0 steps
+04                                # SHAPES 5.2 field 11 outcome 4: a room write that made no record, whose key is the room's one step; refused

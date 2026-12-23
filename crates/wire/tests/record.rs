@@ -141,7 +141,10 @@ fn an_outcome_record_round_trips_for_each_outcome() {
     for outcome in
         [Outcome::Refusal(50), Outcome::Refusal(255), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing]
     {
-        let rows = steps_bytes(&[Step::Text("eu"), Step::Text("u1")]);
+        // A room write's outcome names its room alone; the others a row.
+        let steps = [Step::Text("eu"), Step::Text("u1")];
+        let steps = if outcome == Outcome::RoomNothing { &steps[..1] } else { &steps[..] };
+        let rows = steps_bytes(steps);
         let row = Reader::new(&rows).steps().unwrap();
         let mut out = Vec::new();
         put_outcome_record(&mut out, 4, &N, &row, outcome);
@@ -150,14 +153,42 @@ fn an_outcome_record_round_trips_for_each_outcome() {
         assert!(r.is_done());
         let Body::Outcome { numbers, row: read, outcome: got } = rec.body else { panic!("{:?}", rec.body) };
         assert_eq!((numbers, got), (N, outcome));
-        assert_eq!(read.collect::<Vec<_>>(), [Step::Text("eu"), Step::Text("u1")]);
+        assert_eq!(read.collect::<Vec<_>>(), steps);
         assert_eq!(again(&rec), out);
         // A change's row key is what an outcome's writer takes.
-        let bytes = change_bytes(&[Step::Text("eu"), Step::Text("u1")], &[Step::Text("x")], None, None);
+        let bytes = change_bytes(steps, &[Step::Text("x")], None, None);
         let change = Reader::new(&bytes).change(Type::Remove, false, &mut Keys::new()).unwrap();
         let mut again_out = Vec::new();
         put_outcome_record(&mut again_out, 4, &N, &change.rows(), outcome);
         assert_eq!(again_out, out);
+    }
+}
+
+/// A room write that made no record has its room's one step as its key
+/// (SHAPES 5.2 field 11, outcome 4): a key of more is refused by name, on a
+/// plain stream and a marked one, and the reader does not move. Every other
+/// outcome names a row, of any steps.
+#[test]
+fn a_room_write_s_outcome_names_one_step() {
+    let steps = [Step::Text("eu"), Step::Text("u1"), Step::Number(3)];
+    for outcome in [Outcome::Refusal(50), Outcome::Nothing, Outcome::CallTaken, Outcome::RoomNothing] {
+        for n in 1..=steps.len() {
+            let rows = steps_bytes(&steps[..n]);
+            let row = Reader::new(&rows).steps().unwrap();
+            let taken = outcome != Outcome::RoomNothing || n == 1;
+            let mut field = Vec::new();
+            put_outcome(&mut field, &row, outcome);
+            let mut r = Reader::new(&field);
+            let got = r.outcome().map(|(row, o)| (row.collect::<Vec<_>>(), o));
+            assert_eq!(got, if taken { Ok((steps[..n].to_vec(), outcome)) } else { Err(Refused::BadOutcome) });
+            assert_eq!(r.left(), if taken { 0 } else { len64(&field) }, "{outcome:?} of {n} steps");
+            for numbers in [N, M] {
+                let mut out = Vec::new();
+                put_outcome_record(&mut out, 4, &numbers, &row, outcome);
+                let got = Reader::new(&out).record(&mut Keys::new()).map(|rec| again(&rec));
+                assert_eq!(got, if taken { Ok(out) } else { Err(Refused::BadOutcome) }, "{outcome:?} of {n} steps");
+            }
+        }
     }
 }
 
@@ -452,7 +483,11 @@ impl Rng {
                     Outcome::CallTaken,
                     Outcome::RoomNothing,
                 ]);
-                let rows = steps_bytes(&self.steps(1));
+                let mut steps = self.steps(1);
+                if outcome == Outcome::RoomNothing {
+                    steps.truncate(1);
+                }
+                let rows = steps_bytes(&steps);
                 let row = Reader::new(&rows).steps().unwrap();
                 if plain {
                     let mut out = Vec::new();
