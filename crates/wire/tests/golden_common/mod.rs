@@ -57,7 +57,7 @@ pub fn golden_dir() -> std::path::PathBuf {
 pub mod json {
     use wire::ask::Guard;
     use wire::change::Step;
-    use wire::record::Outcome;
+    use wire::record::{Outcome, Reason};
     use wire::value::Value;
     use wire::{Reader, Version};
 
@@ -141,5 +141,15 @@ pub mod json {
             Outcome::CallTaken => "[\"call-taken\"]".into(),
             Outcome::RoomNothing => "[\"room-nothing\"]".into(),
         }
+    }
+
+    /// An expiry's reason, by its word.
+    pub fn reason(r: Reason) -> String {
+        text(match r {
+            Reason::Ttl => "ttl",
+            Reason::Max => "max",
+            Reason::Where => "where",
+            Reason::Session => "session",
+        })
     }
 }

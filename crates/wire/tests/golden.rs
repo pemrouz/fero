@@ -24,8 +24,8 @@ use wire::crc::crc32;
 use wire::hand::{self, put_hand_in, put_number, put_whole_hand_in, HandWrite};
 use wire::num::{len64, put_int, put_u16, put_u32, put_u64, put_varint};
 use wire::record::{
-    put_change_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers, Outcome, Record,
-    HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, MARK_STREAM,
+    put_change_record, put_expiry_record, put_mark_record, put_outcome, put_outcome_record, record_kind, Body, Numbers,
+    Outcome, Reason, Record, HAS_AT, HAS_MARK, HAS_MORE, KIND_CHANGE, MARK_STREAM,
 };
 use wire::slot::{slot_of, SLOT_MASK};
 use wire::text::{put_bytes, put_text};
@@ -131,6 +131,8 @@ enum RB<'a> {
     Outcome(&'a [Step<'a>], Outcome),
     /// A bare mark's output slot.
     Mark(u16),
+    /// An expiry (kind 3): the row it removes, and its reason.
+    Expiry(&'a [Step<'a>], Reason),
     Skipped(u8),
 }
 
@@ -153,6 +155,8 @@ enum RBBack<'a> {
     Change(CBack<'a>),
     Outcome(Vec<Step<'a>>, Outcome),
     Mark(u16),
+    /// An expiry: the remove it reads as, and its reason.
+    Expiry(CBack<'a>, Reason),
     Skipped(u8),
 }
 
@@ -188,6 +192,11 @@ impl<'a> R<'a> {
                 put_outcome_record(out, self.seq, &n, &steps, *outcome);
             }
             (RB::Mark(slot), Some(n), true) => put_mark_record(out, self.seq, &n, *slot),
+            (RB::Expiry(rows, reason), Some(n), true) => {
+                let mut b = Vec::new();
+                put_steps(&mut b, rows);
+                put_expiry_record(out, self.seq, &n, &b, *reason);
+            }
             _ => self.lay_out(out),
         }
     }
@@ -198,6 +207,7 @@ impl<'a> R<'a> {
             RB::Change(c) => c.kind() | flags,
             RB::Outcome(..) => (1 << 2) | flags,
             RB::Mark(_) => (2 << 2) | flags,
+            RB::Expiry(..) => unreachable!("an expiry has no more flags and no tail here"),
             RB::Skipped(kind) => (kind << 2) | flags,
         }];
         inner.extend_from_slice(self.more);
@@ -215,7 +225,7 @@ impl<'a> R<'a> {
                 put_outcome(&mut inner, &Reader::new(&b).steps().unwrap(), *outcome);
             }
             RB::Mark(slot) => put_u16(&mut inner, *slot),
-            RB::Skipped(_) => {}
+            RB::Expiry(..) | RB::Skipped(_) => {}
         }
         inner.extend_from_slice(self.tail);
         put_varint(out, len64(&inner));
@@ -232,6 +242,10 @@ impl<'a> R<'a> {
                 RB::Change(c) => RBBack::Change(c.back()),
                 RB::Outcome(rows, outcome) => RBBack::Outcome(rows.to_vec(), *outcome),
                 RB::Mark(slot) => RBBack::Mark(*slot),
+                RB::Expiry(rows, reason) => {
+                    let gone = C { ty: Type::Remove, rows, path: &[], at: None, value: None };
+                    RBBack::Expiry(gone.back(), *reason)
+                }
                 RB::Skipped(kind) => RBBack::Skipped(*kind),
             },
             tail: self.tail,
@@ -242,7 +256,10 @@ impl<'a> R<'a> {
 impl<'a> RBack<'a> {
     fn of(rec: &Record<'a>) -> Self {
         let (numbers, body) = match rec.body {
-            Body::Change { numbers, change } => (Some(numbers), RBBack::Change(CBack::of(&change))),
+            Body::Change { numbers, change } => {
+                let c = CBack::of(&change);
+                (Some(numbers), rec.reason().map_or(RBBack::Change(c.clone()), |why| RBBack::Expiry(c, why)))
+            }
             Body::Outcome { numbers, row, outcome } => (Some(numbers), RBBack::Outcome(row.collect(), outcome)),
             Body::Mark { numbers, slot } => (Some(numbers), RBBack::Mark(slot)),
             Body::Skipped { kind } => (None, RBBack::Skipped(kind)),
@@ -497,6 +514,18 @@ const THREE: &[R<'static>] = &[
         tail: &[],
     },
 ];
+/// An expiry of the row `eu`, `u1`, at sequence 300 of the slot leader's own
+/// stream.
+const fn expiry(why: Reason) -> R<'static> {
+    R {
+        seq: 300,
+        more: &[],
+        numbers: Some(Numbers { stream: 0, number: 300, floor: 300 }),
+        mark: false,
+        body: RB::Expiry(&[Step::Text("eu"), U1], why),
+        tail: &[],
+    }
+}
 /// A version, made in a constant.
 const fn version(epoch: u32, seq: u64) -> Version {
     match Version::new(epoch, seq) {
@@ -687,6 +716,7 @@ const CASES: &[(&str, Case)] = &[
     ("outcome-refused", Good(Meaning::Outcome(&[U1], Outcome::Refusal(50)))),
     ("outcome-nothing", Good(Meaning::Outcome(&[Step::Text("eu"), U1], Outcome::Nothing))),
     ("outcome-call-taken", Good(Meaning::Outcome(&[Step::Number(7)], Outcome::CallTaken))),
+    ("outcome-room-nothing", Good(Meaning::Outcome(&[Step::Text("g1")], Outcome::RoomNothing))),
     ("bad-outcome-path", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-5", Bad(Form::Outcome, Refused::BadOutcome)),
     ("bad-outcome-code-0", Bad(Form::Outcome, Refused::BadOutcome)),
@@ -857,6 +887,19 @@ const CASES: &[(&str, Case)] = &[
             tail: &[],
         })),
     ),
+    // An expiry (spec/SURFACE.md 5.13 pick 3): the slot leader's own stream,
+    // its number and floor the slot sequence, and its one legal form.
+    ("record-expiry-ttl", Good(Meaning::Record(expiry(Reason::Ttl)))),
+    ("record-expiry", Good(Meaning::Record(expiry(Reason::Max)))),
+    ("record-expiry-where", Good(Meaning::Record(expiry(Reason::Where)))),
+    ("record-expiry-session", Good(Meaning::Record(expiry(Reason::Session)))),
+    ("bad-record-expiry-update", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-at", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-mark", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-more", Bad(Form::Record, Refused::BadKind)),
+    ("bad-record-expiry-path", Bad(Form::Record, Refused::BadOutcome)),
+    ("bad-record-expiry-reason-0", Bad(Form::Record, Refused::BadOutcome)),
+    ("bad-record-expiry-reason-5", Bad(Form::Record, Refused::BadOutcome)),
     ("bad-record-no-stream", Bad(Form::Record, Refused::PastEnd)),
     ("bad-record-kind-7", Bad(Form::Record, Refused::MustUnderstand)),
     ("bad-record-type-3", Bad(Form::Record, Refused::MustUnderstand)),
@@ -1303,10 +1346,19 @@ mod json {
             RB::Change(c) => format!("[\"change\",{}]", change(c)),
             RB::Outcome(rows, o) => format!("[\"outcome\",{},{}]", steps(rows), outcome(*o)),
             RB::Mark(slot) => format!("[\"mark\",{}]", num(slot)),
+            RB::Expiry(rows, _) => {
+                let gone = C { ty: Type::Remove, rows, path: &[], at: None, value: None };
+                format!("[\"change\",{}]", change(&gone))
+            }
             RB::Skipped(kind) => format!("[\"skipped\",{}]", num(kind)),
         };
+        // An expiry says its reason after its tail; no other record does.
+        let why = match &r.body {
+            RB::Expiry(_, why) => format!(",\"reason\":{}", reason(*why)),
+            _ => String::new(),
+        };
         format!(
-            "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}}}",
+            "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{},\"body\":{body},\"tail\":{}{why}}}",
             num(r.seq),
             hex(r.more),
             r.mark,

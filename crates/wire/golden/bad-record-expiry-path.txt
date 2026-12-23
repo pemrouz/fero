@@ -1,0 +1,10 @@
+= {"form":"record","refused":"BadOutcome"}
+1d                          # SHAPES 5.2 field 1 length: 29 bytes follow
+0e                          # SHAPES 5.2 field 2 kind: type 2 remove, record kind 3 an expiry, no at, no mark, no more flags
+ac 02                       # SHAPES 5.2 field 4 slot sequence: 300
+00 00 00 00 00 00 00 00     # SHAPES 5.2 field 5 stream: u64, 0, the slot leader's own
+ac 02                       # SHAPES 5.2 field 6 number: 300, the slot sequence
+ac 02                       # SHAPES 5.2 field 7 floor: 300, the slot sequence
+02 01 02 65 75 01 02 75 31  # SHAPES 5.2 field 11 the remove, as SHAPES 5.1: row key, 2 steps, "eu" then "u1"
+01 01 01 78                 # SHAPES 5.2 field 11 the remove, as SHAPES 5.1: field path, 1 step, "x"; an expiry removes a whole row, so it is refused
+02                          # SHAPES 5.2 field 11 the reason: 2, max

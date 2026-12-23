@@ -23,8 +23,8 @@ use std::path::{Path, PathBuf};
 use sim::lead_plain_shapes::{
     code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change, put_hand_in,
     put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint, read_batch,
-    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Record,
-    Refused, Step, Turn, Type, Value, CODES,
+    read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Outcome, Position, Reader, Reason,
+    Record, Refused, Step, Turn, Type, Value, CODES,
 };
 
 /// JSON, as the golden files use it: strings, arrays, objects (their keys
@@ -270,7 +270,19 @@ fn outcome(j: &J) -> Outcome {
         ("refusal", [code]) => Outcome::Refusal(u8::try_from(num(code)).unwrap()),
         ("nothing", []) => Outcome::Nothing,
         ("call-taken", []) => Outcome::CallTaken,
+        ("room-nothing", []) => Outcome::RoomNothing,
         other => panic!("an outcome: {other:?}"),
+    }
+}
+
+/// Why a row was removed by fero, by the page's word (SHAPES 5.2 field 11).
+fn reason(word: &str) -> Reason {
+    match word {
+        "ttl" => Reason::Ttl,
+        "max" => Reason::Max,
+        "where" => Reason::Where,
+        "session" => Reason::Session,
+        other => panic!("an expiry's reason: {other}"),
     }
 }
 
@@ -287,17 +299,27 @@ fn mark(j: &J) -> bool {
     }
 }
 
+/// A record from its JSON. An expiry (record kind 3) has a `reason` field
+/// after `tail`, and no other record has one; its body is the change it
+/// reads as, a remove of the whole row.
 fn record(j: &J) -> Record {
-    let f = fields(j, &["seq", "more", "numbers", "mark", "body", "tail"]);
+    let names = ["seq", "more", "numbers", "mark", "body", "tail", "reason"];
+    let expiry = matches!(j, J::Obj(top) if top.iter().any(|(k, _)| k == "reason"));
+    let f = fields(j, if expiry { &names } else { &names[..6] });
     let numbers = opt(f[2], |n| {
         let n = fields(n, &["stream", "number", "floor"]);
         Numbers { stream: num(n[0]), number: num(n[1]), floor: num(n[2]) }
     });
     let body = match tagged(f[4]) {
+        ("change", [c]) if expiry => {
+            let c = change(c);
+            assert_eq!(c, Change { ty: Type::Remove, rows: c.rows.clone(), path: vec![], at: None, value: None });
+            Body::Expiry(c.rows, reason(s(f[6])))
+        }
         ("change", [c]) => Body::Change(change(c)),
-        ("outcome", [rows, o]) => Body::Outcome(steps(rows), outcome(o)),
-        ("mark", [slot]) => Body::Mark(u16::try_from(num(slot)).unwrap()),
-        ("skipped", [k]) => Body::Skipped(u8::try_from(num(k)).unwrap()),
+        ("outcome", [rows, o]) if !expiry => Body::Outcome(steps(rows), outcome(o)),
+        ("mark", [slot]) if !expiry => Body::Mark(u16::try_from(num(slot)).unwrap()),
+        ("skipped", [k]) if !expiry => Body::Skipped(u8::try_from(num(k)).unwrap()),
         other => panic!("a record's body: {other:?}"),
     };
     Record { seq: num(f[0]), more: hex(f[1]), numbers, mark: mark(f[3]), body, tail: hex(f[5]) }
@@ -639,10 +661,10 @@ fn the_plain_codec_writes_and_reads_every_golden_case() {
     }
     assert_eq!(seen.len(), FORMS.len(), "a form has no golden file");
     assert!(good > 0 && bad > 0, "{good} good and {bad} bad cases");
-    // A floor, at what the codec read when a hand-in's last file was added:
-    // 95 good cases and 91 bad. A file that leaves, or a form the codec
+    // A floor, at what the codec read when an expiry's files were added:
+    // 102 good cases and 106 bad. A file that leaves, or a form the codec
     // stops reading, falls under it.
-    assert!(good + bad >= 186, "only {} of the files are the plain codec's", good + bad);
+    assert!(good + bad >= 208, "only {} of the files are the plain codec's", good + bad);
     assert!(elsewhere < files.len(), "{elsewhere} files left to other readers");
 }
 
@@ -672,6 +694,26 @@ fn the_check_can_fail() {
     let text = fs::read_to_string(golden_dir().join("bad-value-deep-61.txt")).unwrap();
     let bytes = bytes_of("bad-value-deep-61.txt", &text);
     assert_eq!(read("value", &bytes[2..]), Ok(Meaning::Value(deep(60))));
+}
+
+/// An expiry has one kind byte (SHAPES 5.2): a remove, record kind 3, no
+/// other bit. The file's expiry is read under each of the 256 kind bytes:
+/// none but its own gives an expiry, and a record kind or a change type that
+/// must be understood and is not (SHAPES 11.11) is refused by that name.
+#[test]
+fn an_expiry_has_one_kind_byte() {
+    let text = fs::read_to_string(golden_dir().join("record-expiry.txt")).unwrap();
+    let mut bytes = bytes_of("record-expiry.txt", &text);
+    let own = bytes[1];
+    for kind in 0..=u8::MAX {
+        bytes[1] = kind;
+        let got = Reader::new(&bytes).record();
+        let expiry = matches!(&got, Ok(Record { body: Body::Expiry(..), .. }));
+        assert_eq!(expiry, kind == own, "kind byte {kind:#04x}: {got:?}");
+        if kind & 3 == 3 || matches!((kind >> 2) & 7, 4 | 7) {
+            assert_eq!(got, Err(Refused::MustUnderstand), "kind byte {kind:#04x}");
+        }
+    }
 }
 
 /// SHAPES 10.2's laws bite on the plain codec's own bytes too. Each good

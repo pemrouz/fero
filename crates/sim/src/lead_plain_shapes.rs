@@ -61,8 +61,9 @@ pub enum Refused {
     /// value tag past the base set, 11 and up, whose body fits (SHAPES
     /// 11.2, 11.11).
     MustUnderstand,
-    /// An outcome that is not 1 to 3, a refusal code of 0, or an outcome's
-    /// key with a field-path step.
+    /// An outcome that is not 1 to 4, a refusal code of 0, or an outcome's
+    /// key with a field-path step. In an expiry, a field-path step too, or
+    /// a reason that is not 1 to 4.
     BadOutcome,
     /// A last more-flags byte of 0.
     EmptyFlags,
@@ -145,7 +146,21 @@ pub enum Outcome {
     Nothing,
     /// 3: a call taken.
     CallTaken,
+    /// 4: a room write that made no record (since slice 4's room writes).
+    RoomNothing,
 }
+
+/// Why fero removed a row (SHAPES 5.2 field 11 of record kind 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Ttl,
+    Max,
+    Where,
+    Session,
+}
+
+/// The reasons in the page's order: the first is 1, the last 4.
+const REASONS: [Reason; 4] = [Reason::Ttl, Reason::Max, Reason::Where, Reason::Session];
 
 /// A record's stream, number and floor (SHAPES 5.2 fields 5 to 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -164,6 +179,9 @@ pub enum Body {
     Outcome(Vec<Step>, Outcome),
     /// Record kind 2: a bare mark, and its output slot.
     Mark(u16),
+    /// Record kind 3 (since slice 4's A3): an expiry, the row it removes
+    /// whole, and why.
+    Expiry(Vec<Step>, Reason),
     /// Record kind 5 or 6, which a reader may skip: its bytes after the
     /// slot sequence are the tail.
     Skipped(u8),
@@ -646,9 +664,23 @@ impl<'a> Reader<'a> {
             },
             2 => Outcome::Nothing,
             3 => Outcome::CallTaken,
+            4 => Outcome::RoomNothing,
             _ => return Err(Refused::BadOutcome),
         };
         Ok((rows, o))
+    }
+
+    /// An expiry's field 11 (SHAPES 5.2, record kind 3): the key of the row
+    /// it removes, with no field-path step, then its reason.
+    fn expiry(&mut self) -> Result<(Vec<Step>, Reason), Refused> {
+        let rows = self.row_key()?;
+        let path = self.steps()?;
+        let nth = u64::from(self.byte()?);
+        let reason = REASONS.iter().zip(1u64..).find(|(_, code)| *code == nth).map(|(why, _)| *why);
+        match reason {
+            Some(why) if path.is_empty() => Ok((rows, why)),
+            _ => Err(Refused::BadOutcome),
+        }
     }
 
     /// A bare mark's output slot (SHAPES 5.2 field 11, 7.5 field 14).
@@ -669,6 +701,10 @@ impl<'a> Reader<'a> {
         // Change type 3 must be understood in a record of any kind, a kind
         // a reader may skip included (SHAPES 11.11 rule 3).
         type_of(k.ty)?;
+        // An expiry has one kind byte: a remove, with no other bit set.
+        if k.record == 3 && (k.ty != 2 || k.at || k.mark || k.more) {
+            return Err(Refused::BadKind);
+        }
         let mut more = Vec::new();
         if k.more {
             loop {
@@ -687,7 +723,7 @@ impl<'a> Reader<'a> {
             let tail = r.take(r.left())?.to_vec();
             return Ok(Record { seq, more, numbers: None, mark: k.mark, body: Body::Skipped(k.record), tail });
         }
-        if k.record > 2 {
+        if k.record > 3 {
             return Err(Refused::MustUnderstand);
         }
         let plain = k.ty == 0 && !k.at;
@@ -705,7 +741,11 @@ impl<'a> Reader<'a> {
                 let (rows, o) = r.outcome()?;
                 Body::Outcome(rows, o)
             }
-            _ => Body::Mark(r.output_slot()?),
+            2 => Body::Mark(r.output_slot()?),
+            _ => {
+                let (rows, why) = r.expiry()?;
+                Body::Expiry(rows, why)
+            }
         };
         let tail = r.take(r.left())?.to_vec();
         Ok(Record { seq, more, numbers: Some(numbers), mark: k.mark, body, tail })
@@ -1071,7 +1111,17 @@ pub fn put_outcome(out: &mut Vec<u8>, rows: &[Step], o: Outcome) {
         Outcome::Refusal(code) => out.extend_from_slice(&[1, code]),
         Outcome::Nothing => out.push(2),
         Outcome::CallTaken => out.push(3),
+        Outcome::RoomNothing => out.push(4),
     }
+}
+
+/// An expiry's field 11: the row it removes, a field path of no step, then
+/// its reason.
+fn put_expiry(out: &mut Vec<u8>, rows: &[Step], why: Reason) {
+    put_steps(out, rows);
+    put_varint(out, 0);
+    let code = REASONS.iter().zip(1u8..).find(|(r, _)| **r == why).map(|(_, code)| code);
+    out.push(code.expect("every reason is in the table"));
 }
 
 /// One record: its body in a buffer of its own, then its length and the
@@ -1081,6 +1131,7 @@ pub fn put_record(out: &mut Vec<u8>, r: &Record) {
         Body::Change(c) => (change_kind(c), 0),
         Body::Outcome(..) => (0, 1),
         Body::Mark(_) => (0, 2),
+        Body::Expiry(..) => (type_code(Type::Remove), 3),
         Body::Skipped(k) => (0, *k),
     };
     let mut kind = bits | (record << 2);
@@ -1103,6 +1154,7 @@ pub fn put_record(out: &mut Vec<u8>, r: &Record) {
         Body::Change(c) => put_change_after(&mut body, c),
         Body::Outcome(rows, o) => put_outcome(&mut body, rows, *o),
         Body::Mark(slot) => put_u16(&mut body, *slot),
+        Body::Expiry(rows, why) => put_expiry(&mut body, rows, *why),
         Body::Skipped(_) => {}
     }
     body.extend_from_slice(&r.tail);
