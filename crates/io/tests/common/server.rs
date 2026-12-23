@@ -52,6 +52,24 @@ pub fn open(s: &Server, name: &str) -> u64 {
     s.call(Call::Open { name: name.into(), options: vec![8, 0] }).line
 }
 
+/// A take's items (SHAPES 10.3): each one's kind and body.
+pub fn items(buf: &[u8]) -> Vec<(u8, &[u8])> {
+    let (mut at, mut out) = (0, Vec::new());
+    while at < buf.len() {
+        let len = usize::try_from(u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap())).unwrap();
+        out.push((buf[at], &buf[at + 5..at + 5 + len]));
+        at += 5 + len;
+    }
+    out
+}
+
+/// One take into `room`: its items.
+pub fn take(s: &Server, room: &mut Room) -> Vec<(u8, Vec<u8>)> {
+    let a = s.call(Call::Take(std::mem::take(room)));
+    *room = a.room.expect("a take gives its room back");
+    items(room.filled(a.line)).into_iter().map(|(kind, body)| (kind, body.to_vec())).collect()
+}
+
 /// `n` ports free on loopback now.
 pub fn ports(n: usize) -> Vec<String> {
     let held: Vec<TcpListener> = (0..n).map(|_| TcpListener::bind("127.0.0.1:0").unwrap()).collect();

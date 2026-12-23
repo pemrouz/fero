@@ -142,11 +142,8 @@ fn one_room_goes_through_takes_and_a_read() {
         room = a.room.expect("a take gives its room back");
         assert!(same(&room), "a take keeps the room");
         let b = room.filled(a.line);
-        let mut i = 0;
-        while i < b.len() {
-            i += 5 + usize::try_from(u32::from_le_bytes([b[i + 1], b[i + 2], b[i + 3], b[i + 4]])).unwrap();
-        }
-        assert_eq!(i, b.len(), "a take's items run whole from the room's first byte");
+        // Panics on an item cut short, so the items run whole from the room's first byte.
+        server::items(b);
     }
     let a = s.call(Call::Read { resource, form: 4, operands: Vec::new(), room });
     room = a.room.expect("a read gives its room back");

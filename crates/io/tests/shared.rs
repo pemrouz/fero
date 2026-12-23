@@ -37,7 +37,7 @@ use common::bare::{boot_dir, cluster_up, logs, tokens, until, Draw, Proc, LEASE,
 use common::client::{head, part, sealed, Client};
 use common::grows::{opts, red_rows};
 use common::replay::{replay_dir, Replayed};
-use common::server::{halted, open, ports, turn_all, Halts};
+use common::server::{halted, open, ports, take, turn_all, Halts};
 use common::Scratch;
 
 /// The kinds of a take's items (SHAPES 10.3): a group's notices, a resource
@@ -113,16 +113,9 @@ fn taken(s: &Server, room: &mut Room, why: &str, what: impl Fn(&[(u8, Vec<u8>)])
         assert!(Instant::now() < end, "{why}: not in 20 seconds; {} items", all.len());
         let _ = s.wait_wake(Duration::from_millis(5));
         loop {
-            let a = s.call(Call::Take(std::mem::take(room)));
-            *room = a.room.unwrap();
-            let mut items = room.filled(a.line);
-            let mut more = false;
-            while let [kind, l0, l1, l2, l3, rest @ ..] = items {
-                let (item, next) = rest.split_at(usize::try_from(u32::from_le_bytes([*l0, *l1, *l2, *l3])).unwrap());
-                more = *kind == MORE;
-                all.push((*kind, item.to_vec()));
-                items = next;
-            }
+            let mut items = take(s, room);
+            let more = items.last().is_some_and(|i| i.0 == MORE);
+            all.append(&mut items);
             if !more {
                 break;
             }
@@ -283,15 +276,8 @@ fn a_root_call_ends_after_another_resource_of_its_thread_closed() {
     let end = Instant::now() + Duration::from_secs(10);
     while hands.is_empty() && Instant::now() < end {
         let _ = s.wait_wake(Duration::from_millis(5));
-        let a = s.call(Call::Take(std::mem::take(&mut room)));
-        room = a.room.unwrap();
-        let mut items = room.filled(a.line);
-        while let [kind, l0, l1, l2, l3, rest @ ..] = items {
-            let (item, next) = rest.split_at(usize::try_from(u32::from_le_bytes([*l0, *l1, *l2, *l3])).unwrap());
-            if *kind == 2 {
-                hand_call(item, &mut hands);
-            }
-            items = next;
+        for (_, call) in take(&s, &mut room).iter().filter(|i| i.0 == 2) {
+            hand_call(call, &mut hands);
         }
     }
     assert!(!hands.is_empty(), "the call is taken");

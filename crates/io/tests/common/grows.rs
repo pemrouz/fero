@@ -151,7 +151,7 @@ use wire::tape::{kind, Event};
 use wire::value::{put_value, Value};
 
 use super::client::{call, head, part, root_call, sealed, write, write_row, Client, Flowed};
-use super::server::{self, halted, leads, open, ports, turn_all, Halts};
+use super::server::{self, halted, leads, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch, DIALS};
 use crate::check;
 
@@ -321,17 +321,8 @@ pub fn root_end(link: u32, ask: u64) -> Vec<u8> {
 fn taken_call(s: &Server, room: &mut Room) -> Result<u32, String> {
     let end = Instant::now() + Duration::from_secs(10);
     while Instant::now() < end {
-        let a = s.call(Call::Take(std::mem::take(room)));
-        *room = a.room.ok_or("a take's answer gives its room back")?;
-        let buf = room.filled(a.line);
-        let mut at = 0;
-        while at < buf.len() {
-            let len =
-                usize::try_from(u32::from_le_bytes([buf[at + 1], buf[at + 2], buf[at + 3], buf[at + 4]])).unwrap();
-            if buf[at] == 2 {
-                return Ok(u32::from_le_bytes([buf[at + 5], buf[at + 6], buf[at + 7], buf[at + 8]]));
-            }
-            at += 5 + len;
+        if let Some((_, call)) = take(s, room).iter().find(|i| i.0 == 2) {
+            return Ok(u32::from_le_bytes(call[..4].try_into().unwrap()));
         }
         thread::sleep(Duration::from_millis(5));
     }

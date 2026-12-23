@@ -24,7 +24,7 @@ use ::io::room::Room;
 use ::io::server::{Opts, Server};
 use ::io::tape::{Threads, Trace};
 use common::replay::{line, setting, viewed};
-use common::server::{open, ports, Halts};
+use common::server::{items, open, ports, Halts};
 use common::srows::member_opts;
 use common::Scratch;
 use wire::ask::{begin_ask, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
@@ -41,17 +41,6 @@ const LEADS: u8 = 3;
 const NOTICES: u8 = 7;
 const ANSWER: u8 = 9;
 const MORE: u8 = 13;
-
-/// A take's items: each one's kind and body.
-fn items(buf: &[u8]) -> Vec<(u8, &[u8])> {
-    let (mut at, mut out) = (0, Vec::new());
-    while at < buf.len() {
-        let len = usize::try_from(u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap())).unwrap();
-        out.push((buf[at], &buf[at + 5..at + 5 + len]));
-        at += 5 + len;
-    }
-    out
-}
 
 /// One hand-in entry that ends the call in a kind 2 item with an undefined
 /// value and no write.

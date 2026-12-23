@@ -80,7 +80,7 @@ use wire::Reader;
 
 use super::client::{call, head, part, root_call, sealed, write, write_row, Client};
 use super::grows::{beside, holders, one_server, opts, root_end, tape_bytes, threads_events, told, Seen};
-use super::server::{halted, leads, open, ports, turn_all, Halts};
+use super::server::{halted, leads, open, ports, take, turn_all, Halts};
 use super::{Row, Scratch};
 use crate::check;
 
@@ -159,25 +159,6 @@ fn let_go(stats: &Stats) -> Result<(), String> {
     let was = stats.gap.swap(0, Ordering::AcqRel);
     check!(was == 2, "the hold ran out before the row let it go");
     Ok(())
-}
-
-/// SHAPES 10.3's items: each kind and body.
-fn items(buf: &[u8]) -> Vec<(u8, Vec<u8>)> {
-    let mut out = Vec::new();
-    let mut at = 0;
-    while at < buf.len() {
-        let len = u32::from_le_bytes(buf[at + 1..at + 5].try_into().unwrap()) as usize;
-        out.push((buf[at], buf[at + 5..at + 5 + len].to_vec()));
-        at += 5 + len;
-    }
-    out
-}
-
-/// One take, its items.
-fn take(s: &Server, room: &mut Room) -> Vec<(u8, Vec<u8>)> {
-    let a = s.call(Call::Take(std::mem::take(room)));
-    *room = a.room.expect("a take's room");
-    items(room.filled(a.line))
 }
 
 /// Takes for `ms`, or until `what` holds of the items so far.
