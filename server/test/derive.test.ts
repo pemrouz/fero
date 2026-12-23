@@ -70,13 +70,6 @@ const passEnd = (w: Writer, cursor: number): void => {
   w.varint(cursor)
 }
 
-/** A row key's bytes. */
-const keyOf = (...steps: string[]): Uint8Array => {
-  const w = new Writer(32)
-  putSteps(w, steps)
-  return w.copy()
-}
-
 /** A SUB message of a local reader, `sub` on group 0 of `id`. */
 const subOf = (sub: number, id: Uint8Array): Uint8Array => {
   const w = new Writer(64)

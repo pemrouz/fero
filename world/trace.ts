@@ -26,7 +26,6 @@ import type { LogRecord } from '../client/src/codec/record.ts'
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { readText } from '../client/src/codec/text.ts'
 import type { Parts } from '../client/src/codec/version.ts'
-import { second, text } from './follow.ts'
 import { type SeedTrace, events, layout, panicText, readTrace } from './tape.ts'
 import { type RunInfo, type Sim, START_MS } from './wasm.ts'
 

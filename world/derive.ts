@@ -19,7 +19,7 @@
 // the lowest mark's and the done mark's, and D-done holds each slot's done mark at its last change
 // record.
 import { type Entry, Loop, type Runner } from '../server/derive/derive.ts'
-import { DONE_PART, hid, namePart, partitionOf, sid } from '../server/derive/issue.ts'
+import { DONE_PART, namePart, partitionOf, sid } from '../server/derive/issue.ts'
 import { homeSlot } from '../server/derive/marks.ts'
 import { type Main } from '../server/main.ts'
 import { type ServerOpened } from '../server/open.ts'

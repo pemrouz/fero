@@ -5,9 +5,9 @@
 // as Node's fault; and the take's reader reads kind 12 strictly.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { Main, useMain } from '../main.ts'
+import { Main } from '../main.ts'
 import { FRESH, OPENED, readItems } from '../items.ts'
-import { aroundMain, freshEnded, opened, outcome, scripted, take, type Script } from './stub.ts'
+import { aroundMain, freshEnded, opened, outcome, take, type Script } from './stub.ts'
 
 /** A main thread with `orders` open, around `fn`. */
 const withOpen = (fn: (line: Script, m: Main) => Promise<void>): Promise<void> => aroundMain({}, async (line, m) => {
