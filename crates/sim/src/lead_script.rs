@@ -1182,12 +1182,9 @@ mod tests {
         extern crate std;
         const ALONE: &str = "LEAD_ORDER_ALONE";
         if std::env::var_os(ALONE).is_none() {
-            let me = std::env::current_exe().expect("this test's binary");
             let name = "lead_script::tests::the_order_monitor_sees_a_break_that_applies_after_its_answer";
-            let out = std::process::Command::new(me).args(["--exact", name]).env(ALONE, "1").output();
-            let out = out.expect("the test runs again");
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success() && text.contains("1 passed"), "{text}");
+            let (passed, text) = rule::copy::again(&[name], &[(ALONE, "1")]);
+            assert!(passed, "{text}");
             return;
         }
         // Under the control a write made behind a call to its partition is

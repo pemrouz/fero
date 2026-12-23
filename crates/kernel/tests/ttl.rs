@@ -30,6 +30,8 @@ use alloc::collections::{BTreeMap, BTreeSet};
 
 use kernel::judge::{ABSENT_ROW, CONFLICT, FIELD_TTL, LEFT_OUT, TOO_LARGE};
 use kernel::{Answer, CallAsk, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
+#[cfg(feature = "switch")]
+use rule::copy::bites;
 use wire::ask::{put_ask_more_write, put_ask_touch, AskParts, Guard, Item, Write};
 use wire::change::{put_steps, Step, Type};
 use wire::edit::{set_at, Edit};
@@ -54,10 +56,6 @@ const ROOM_MOST: u64 = CAP - wire::batch::EMPTY as u64;
 const RECORD_MOST: u64 = HEAD_MOST + 3;
 /// `retry` (SHAPES 11.7).
 const RETRY: u8 = 142;
-
-/// Set in a copy of this binary: the id it names is switched off.
-#[cfg(feature = "switch")]
-const OFF: &str = "KERNEL_TTL_OFF";
 
 fn v(seq: u64) -> Version {
     Version::new(0, seq).unwrap()
@@ -242,11 +240,6 @@ impl T {
             index: 0,
             next: 1,
         };
-        // In the copy of this binary that a bite runs, with one id off.
-        #[cfg(feature = "switch")]
-        if let Some(id) = std::env::var_os(OFF) {
-            rule::switch_off(id.to_str().unwrap());
-        }
         t.g[0].step(&mut t.c[0], Input::Gained { term: 1, tail: &[] }, &mut t.fx);
         t
     }
@@ -1252,58 +1245,38 @@ fn l14_rows_with_no_end_hold_no_table_byte() {
     }
 }
 
-/// Runs `tests` in a copy of this binary with `id` switched off: each must
-/// fail.
-#[cfg(feature = "switch")]
-fn bites(id: &str, tests: &[&str]) {
-    if std::env::var_os(OFF).is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "--test-threads", "1"])
-        .args(tests)
-        .env(OFF, id)
-        .env_remove("RULE_OFF")
-        .env_remove("RULE_HIT_FILE")
-        .output()
-        .unwrap();
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let failed = format!(" {} failed;", tests.len());
-    assert!(!out.status.success() && text.contains(&failed), "the copy with {id} off:\n{text}");
-}
-
 #[cfg(feature = "switch")]
 #[test]
 fn writer_time_4_switched_off_bites() {
-    bites("writer-time.4", &["l2_a_row_goes_at_the_first_seal_past_its_end"]);
+    bites("writer-time.4", "l2_a_row_goes_at_the_first_seal_past_its_end");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn writer_time_5_switched_off_bites() {
-    bites("writer-time.5", &["l2_a_row_goes_at_the_first_seal_past_its_end"]);
+    bites("writer-time.5", "l2_a_row_goes_at_the_first_seal_past_its_end");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn judged_writes_5_switched_off_bites() {
-    bites("judged-writes.5", &["l8_touch"]);
+    bites("judged-writes.5", "l8_touch");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn field_records_2_switched_off_bites() {
-    bites("field-records.2", &["l10_a_ttl_on_a_field_is_refused"]);
+    bites("field-records.2", "l10_a_ttl_on_a_field_is_refused");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn judged_writes_1_switched_off_bites_the_expired_guard() {
-    bites("judged-writes.1", &["l9_the_expired_guard"]);
+    bites("judged-writes.1", "l9_the_expired_guard");
 }
 
 #[cfg(feature = "switch")]
 #[test]
 fn writer_judging_8_switched_off_bites() {
-    bites("writer-judging.8", &["l8_touch"]);
+    bites("writer-judging.8", "l8_touch");
 }
