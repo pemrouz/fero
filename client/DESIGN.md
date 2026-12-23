@@ -134,9 +134,9 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large`.
 
-**The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks. A room write (2.26) is not counted yet.
+**The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
 
-**Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client; and the check on a room write.
+**Methods only** (`write-surface.14`, `write-surface.15`). When the client knows that a resource has methods, a plain write or a bare mark on it is `methods-only`, and the hint lists the methods. A server's own asks pass. Not built yet: the open's answer that brings the method table (`methods.6`), so the table is empty in every live client.
 
 #### The handle and the answer
 

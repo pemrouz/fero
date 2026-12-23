@@ -433,6 +433,8 @@ export class Client {
     const { res, holder } = whose(at)
     const name = res.name
     if (res.destroyed || holder?.closed === true) return refused('destroyed', name, { detail: 'a write on a destroyed handle' })
+    const plain = this.#methodsOnly(res, false)
+    if (plain !== null) return plain
     const stream = given?.stream ?? this.session
     // A room write takes no mark (`srchi-marks.15`), and a deriver's stream marks every write it carries.
     if (stream.mark) throw new RangeError('fero: a room write goes on a stream with no mark')
@@ -442,8 +444,11 @@ export class Client {
       const again = roomAtIssue(name, steps, type, rows, undefined, this.tally)
       return again instanceof FeroError ? again : again.body
     }
+    const counted = this.#counts(res)
+    const full = counted ? this.#attempts.queue.full(name, r.key.text, r.body.bytes.length) : null
+    if (full !== null) return full
     const slot = slotOfStep(r.key.rows[0] as Step)
-    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body: r.body, encode, key: r.key.text }) as Handle<Ack>
+    return this.#issue({ res, holder, kind: 'write', stream, slot, marked: false, body: r.body, encode, key: r.key.text, counted }) as Handle<Ack>
   }
 
   /** A deriver's bare mark (SHAPES 7.5 field 14) of its output slot `slot`, on its stream. */
