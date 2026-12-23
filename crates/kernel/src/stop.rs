@@ -424,7 +424,8 @@ impl Going {
             self.since = None;
         }
         if last > commit {
-            let since = *self.since.get_or_insert(now);
+            let since = self.since.unwrap_or(now);
+            self.since = Some(since);
             if now >= since.saturating_add(again_ms) {
                 self.holds = false;
                 self.since = None;
