@@ -297,6 +297,49 @@ done
 sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "$fake/dials/ready-1048576-perf09-2.txt"
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
   { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
+# The spin: P4 and PERF-08 lower is better, with the p50 guarded. `none` beats the code on P4 and is
+# no worse elsewhere; `long` beats it too, but its P4 p50 is above the code's highest.
+python3 -I "$ROOT/perf/dials/judge.py" plan spin > "$fake/plan"
+while read -r r v p _; do
+  case $v in code) sw="50 wake 500" q=0.4$r h=0.15 ;; none) sw="0 wake 0" q=0.3$r h=0.15 ;; *) sw="500 wake 500" q=0.2$r h=0.45 ;; esac
+  {
+    for i in 0 1 2; do
+      echo "server $i: dials threads 2 ready 65536 spin $sw"
+      [ "$p" = p4-real ] || echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
+    done
+    case $p in
+    p4-real)
+      echo "p4-real plain run 1: with the wake counted p50 $h p99 $q max 0.9 ms"
+      echo "p4-real plain run 1: stop: yes"
+      echo "p4-real plain: p99 with the wake $q ms, over 0.3 ms, a miss (judged)" ;;
+    perf08) echo "perf08: 30000 writes timed at server 1; p50 300 us, p99 $((2800 + ${#v} * 10 + r)) us, max 9000 us; 0 asks refused, not timed" ;;
+    *)
+      echo "perf11: delivered 9 over seconds 3 to 13, 9 a second; server 2's CPU 1.0 s over them; $((1000000 + r + ${#v})) a core-second against 3000000"
+      echo "perf11 batches: server 2 built 9000 batches for 140000 writes answered, 15.56 writes a batch (recorded)"
+      echo "perf11: under its bar, a miss (judged)" ;;
+    esac
+    echo "ended 2026-12-23T19:00:00Z, load 1.00 1.00 1.00"
+  } > "$fake/dials/spin-$v-$p-$r.txt"
+done < "$fake/plan"
+python3 -I "$ROOT/perf/dials/judge.py" judge spin "$fake/dials" > "$fake/dials/spin.txt"
+for want in 'spin=none passes: each run beats each of the code'"'"'s on p4-real, no worse elsewhere' \
+  'spin=long does not pass: its median p50 is above the code'"'"'s highest on p4-real' \
+  'verdict: spin moves from spin 50 wake 500 to none (spin 0 wake 0)' \
+  '  spin 50 wake 500 (the code'"'"'s): 1000005 1000006 1000007; median 1000006; writes a batch 15.56 15.56 15.56 (recorded)'; do
+  grep -qxF -- "$want" "$fake/dials/spin.txt" || { cat "$fake/dials/spin.txt"; echo "FAIL laptop-check: the spin's judge lacks: $want"; exit 1; }
+done
+# The sitting's section: each series' turns and the dials' judges, as they were written.
+mkdir -p "$fake/shared/perf11" "$fake/shared/dials"
+echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/shared/perf11/turns.txt"
+cp "$fake/dials/spin.txt" "$fake/shared/dials/spin.txt"
+python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
+for want in '## Shared kernel threads against the base (after part 2)' '### PERF-11' \
+  "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" \
+  "### The kernel thread's spin and the wake's window, as a dial" 'verdict: spin moves from spin 50 wake 500 to none (spin 0 wake 0)'; do
+  grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
+done
+grep -qF 'PERF-11, the measured server on half the processors alone' "$fake/sheet.md" &&
+  { echo "FAIL laptop-check: the sheet named a series on half the processors that did not run"; exit 1; }
 # data_pin runs inside steps that keep their folder in `d`; it must not set it.
 sed -n '/^data_pin() {/,/^}/p' "$LAP/run.sh" | grep -qE '^[[:space:]]*d=' &&
   { echo "FAIL laptop-check: data_pin sets d, a step's folder"; exit 1; }
@@ -358,9 +401,9 @@ for want in "## PERF-09's look, on the laptop (after part 2)" \
   grep -qF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sheet's PERF-09 look lacks: $want"; exit 1; }
 done
 rm -rf "$fake"
-# perf/pins's readers of the look at a thread a group, and its turns.
+# perf/pins's readers of the work split, and its turns.
 sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { echo "FAIL laptop-check: perf/pins/selftest.sh"; exit 1; }
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look and perf/pins's readers"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the sitting on shared threads and perf/pins's readers"

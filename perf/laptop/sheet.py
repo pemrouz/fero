@@ -346,7 +346,7 @@ ADDON_KEEP = re.compile(r'^(p4-real [a-z]+:|kernel-step [a-z]+:|line [a-z]+:|lin
 
 
 def dials(d, warn):
-    """The dials' runs (5.5, "The dials: the picks"): each dial's judge, as it wrote it; nothing if the step has not run."""
+    """The dials' runs (5.5, "The dials"): each dial's judge, as it wrote it; nothing if the step has not run."""
     got = [(x, read(os.path.join(d, x + '.txt'))) for x in ('threads', 'ready')]
     if not any(t for _, t in got):
         return []
@@ -402,6 +402,35 @@ def look(d, warn):
         out += ['```'] + [ln for ln in ks.split('\n') if ADDON_KEEP.match(ln)] + ['```', '']
     else:
         out += ['(not run)', '']
+    return out
+
+
+SERIES = (
+    ('perf08', 'PERF-08'), ('perf09', 'PERF-09'), ('perf09-meter', 'PERF-09 metered, and the work split'),
+    ('perf09-writer', 'PERF-09\'s per-writer half'), ('perf11', 'PERF-11'), ('p4-real', 'P4\'s batch line'),
+    ('kernel-step', 'The kernel step'), ('perf11-own', 'PERF-11, the measured server on half the processors alone'),
+    ('p4-real-own', 'P4\'s batch line, server 1 on half the processors alone'), ('line', 'The time inside takes'),
+)
+
+
+def sitting(d, warn):
+    """The sitting on shared kernel threads (5.5, "The laptop's next sitting"): each series as `turns.py` read it, then the
+    dials' judges; nothing if it has not run."""
+    if not os.path.isdir(d):
+        return []
+    out = ['## Shared kernel threads against the base (after part 2)', warn,
+           'Each series by `perf/pins/turns.sh`: three rounds of `base` (the build before the kernel threads), `one` and `shared` in turn, '
+           'each run after the idle check, each form against the base of its kind as `turns.py` reads it. Then the link threads and the '
+           'spin as dials, by the page\'s rule. Where shared read worse than the base on PERF-11 or P4, both again on half the processors '
+           'alone; then the time inside takes. Recorded beside each pin\'s own bar.', '']
+    for name, title in SERIES:
+        t = read(os.path.join(d, name, 'turns.txt'))
+        if t is None and name.endswith('-own'):
+            continue
+        out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
+    for dial, title in (('threads', 'The link threads, as a dial'), ('spin', 'The kernel thread\'s spin and the wake\'s window, as a dial')):
+        t = read(os.path.join(d, 'dials', dial + '.txt'))
+        out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
     return out
 
 
@@ -516,6 +545,7 @@ def main(d):
         out += tls(os.path.join(d, 'pins'))
         out += dials(os.path.join(d, 'dials'), warn)
         out += look(os.path.join(d, 'meter'), warn)
+        out += sitting(os.path.join(d, 'shared'), warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

@@ -16,6 +16,8 @@
 #                                   flush ten times back to back, ten minutes' rest, once more
 #   sh perf/laptop/run.sh dials     the dials' runs, alone, after part 2: the link threads and Raft's
 #                                   most bytes a Ready hands out, each value in turn, three rounds
+#   sh perf/laptop/run.sh shared    the sitting on shared kernel threads, alone, after part 2: the
+#                                   pins against the base, the dials, then two questions
 #   sh perf/laptop/run.sh meter     PERF-09's look, alone, after part 2: PERF-09 plain and metered in
 #                                   turn, its per-writer half metered, then the kernel step again
 #   sh perf/laptop/run.sh status    the steps done so far
@@ -313,6 +315,62 @@ dials() {
   done
 }
 
+# The sitting on shared kernel threads (5.5, "The laptop's next sitting"): the base built once at
+# its commit; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed
+# run makes; the link threads and the spin as dials; then the free processors, only for a row where
+# shared read worse than the base, and the take times. Its runs and marks are its own (shared/,
+# shared.*), so an earlier sitting's do not hold it back.
+BASE_AT=8c257c76
+sitting() {
+  sd=$OUT/shared
+  mkdir -p "$sd"
+  data_pin
+  say "the sitting: io's binaries and the addon's test build first, untimed; the base at $BASE_AT once"
+  cargo build -q --release -p io --bins
+  CARGO_TARGET_DIR="$ROOT/target/pins" cargo build -q --release -p node --features pins
+  if ! marked shared.base; then
+    rm -rf "$SP/base"
+    sh "$ROOT/perf/pins/keep.sh" "$SP/base" "$BASE_AT" >&2 || die "the base at $BASE_AT did not build"
+    mark shared.base
+  fi
+  # PERF-08's own bar, C + 0.5 ms, from the floors' C.
+  c_ms=$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["C_us"] / 1000)' "$OUT/floors/C.json" 2> /dev/null || true)
+  for s in perf08 perf09 perf09-meter perf09-writer perf11 p4-real kernel-step; do series "$s" base one shared; done
+  dials "$sd/dials" shared.dials threads spin
+  for s in perf11 p4-real; do
+    if grep -q '^turns shared.* against base: .*: worse$' "$sd/$s/turns.txt"; then series "$s-own" base shared; fi
+  done
+  series line base one shared
+}
+
+# One series of the sitting: series <name> <setting>..., the name a pin or a row on the addon, with
+# -meter or -own for that kind of form; the turns' reading in <name>/turns.txt.
+series() {
+  name=$1
+  shift
+  marked "shared.$name" && return 0
+  pin=${name%-meter}
+  pin=${pin%-own}
+  kind=
+  case $name in *-meter) kind=+meter ;; *-own) kind=+own ;; esac
+  forms=
+  for f in "$@"; do forms="$forms $f$kind"; done
+  case $pin in p4-real | kernel-step | line) pin=addon:$pin ;; esac
+  so=$sd/$name
+  # A series stopped after its last run, but before its mark, reads its runs again.
+  rm -f "$so/turns.txt"
+  log_start "shared-$name"
+  rc=0
+  # shellcheck disable=SC2086
+  env TURNS_BASE="$SP/base" TURNS_TIMING="sh $LAP/run.sh before shared-$name" PINS_DIR="$SP/pins-work" \
+    ADDON_DIR="$SP/addon-work" ADDON_RUNS=1 PINS_C_MS="$c_ms" sh "$ROOT/perf/pins/turns.sh" "$so" "$pin" $forms >> "$so.log" 2>&1 || rc=$?
+  log_stop "shared-$name"
+  stopped
+  [ $rc = 0 ] || die "the series $name stopped (exit $rc): see $so.log"
+  mark "shared.$name"
+  tail -n 3 "$so/turns.txt" >&2
+}
+
 # PERF-09's look on the laptop (5.5, "PERF-09's look on the laptop"): PERF-09 six times, plain and
 # with the meter on in turn, plain first; PERF-09's per-writer half three times with the meter on;
 # then the rows on the addon's kernel step again, since a picture is built across steps. Each run
@@ -552,6 +610,7 @@ step() {
     disk) disk ;;
     dials) dials "$OUT/dials" dials threads ready ;;
     meter) look ;;
+    shared) sitting ;;
     *) die "no step $1" ;;
   esac
 }
@@ -581,12 +640,19 @@ case "${1:-}" in
     step "$1" ;;
   no-lock)
     step "$1" ;;
-  disk | dials | meter)
+  disk | dials | meter | shared)
     ready
     rm -f "$OUT/stopped"
     step env
     step "$1" ;;
+  before)
+    # Before each run of a series (turns.sh's TURNS_TIMING): the work folders cleared, then the
+    # checks `timed` makes.
+    rm -rf "$SP/pins-work" "$SP/addon-work"
+    alone
+    idle "$2"
+    stopped ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,21p' "$0"; exit 2 ;;
+  *) sed -n '2,23p' "$0"; exit 2 ;;
 esac
