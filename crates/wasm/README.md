@@ -6,7 +6,7 @@ The simulator ([sim](../sim/README.md)) built as a WASM module for Node: the byt
 
 | File | What it holds |
 |---|---|
-| `src/lib.rs` | the leader-path world, one seed a call (`lead_*`), probe P2's world (`p2_*`), and a panic's message (`p2_panic_ptr`, `p2_panic_len`) |
+| `src/lib.rs` | the leader-path world, one seed a call (`lead_*`), and a panic's message (`panic_ptr`, `panic_len`) |
 | `src/full.rs` | the full-stack world (`full_*`, and `rule_off`): begin a seed, step, make a line call, act as a client, heal, finish, read the tapes, the journal and the counts, set the dials |
 | `src/replay.rs` | a server's tapes replayed, and the fault seed's dial |
 | `src/calls.rs`, `src/sent.rs` | a replayed life's line view and its sent view |
@@ -20,7 +20,7 @@ Each file's head lists its exports and their bytes. `world/wasm.ts` is the typed
 - Numbers go in and out. A 64-bit number crosses as two 32-bit halves, low half first. Bytes go through two buffers in the module's memory: JavaScript writes the one `full_in(len)` gives, and reads the one at `full_out_ptr()`, `full_out_len()` long.
 - The module imports nothing, so nothing JavaScript does inside a call can change a run.
 - Make one instance and use it for every seed. A world is kept for each configuration and reset in place. Set a dial before a seed begins: it holds in every world of the instance until it is set again.
-- A red monitor panics and the call traps. Then read the message at `p2_panic_ptr()`. The trap table (`full_tapes`) and `full_replay_at`'s words sit at fixed addresses, asked for before the trap, so the tapes and the place of a fault can be read with no call. The instance is spent: make a new one.
+- A red monitor panics and the call traps. Then read the message at `panic_ptr()`. The trap table (`full_tapes`) and `full_replay_at`'s words sit at fixed addresses, asked for before the trap, so the tapes and the place of a fault can be read with no call. The instance is spent: make a new one.
 
 ## Build and check
 
@@ -30,7 +30,7 @@ Each file's head lists its exports and their bytes. `world/wasm.ts` is the typed
 
 The crate has no unit tests; the compares and the world's runs are its tests.
 
-- `compare.sh` runs a writes-only shard of the leader-path world's eight configurations on the kernel's path, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants the lines to differ; `compare.sh selftest` checks the verdict alone.
+- `compare.sh` runs a writes-only shard of the leader-path world's eight configurations, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants the lines to differ; `compare.sh selftest` checks the verdict alone.
 - `full-compare.sh` runs `base` and `solo` native, whole in the module, step by step from JavaScript, and through `world/run.ts` with the Rust clients, with a kernel thread a group and with one, and wants the same lines from all. It also checks the client calls and the exports only a run by steps reaches.
 
 ## Walls

@@ -1,34 +1,22 @@
-//! The links table (spec/SHELL.md 5.3; 2.7): each row of
-//! `tests/common/lrows.rs`, the rows on one link's bytes and the rows on
-//! real loopback sockets, with every rule on. `tests/plants.rs` runs the
-//! same rows with each rule switched off in turn.
+//! Two parts of the links table (spec/SHELL.md 5.3; 2.7) that cannot run
+//! with the rest, which `tests/plants.rs` runs: the rows under TLS, and the
+//! one that takes every handle its process may open.
 
 mod common;
 
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use rule::plants::{red, Check};
 
-use common::Row;
-
-fn run(rows: &[(&str, Row)]) {
-    let mut red = Vec::new();
-    for (name, row) in rows {
-        match catch_unwind(AssertUnwindSafe(row)) {
-            Ok(Ok(())) => {}
-            Ok(Err(why)) => red.push(format!("{name}: {why}")),
-            Err(_) => red.push(format!("{name}: panicked")),
-        }
-    }
-    assert!(red.is_empty(), "red rows:\n{}", red.join("\n"));
-}
-
-#[test]
-fn the_links_table_on_bytes() {
-    run(common::lrows::LINK_ROWS);
-}
-
-#[test]
-fn the_links_table_on_sockets() {
-    run(common::lrows::SOCKET_ROWS);
+fn run(rows: &'static [(&'static str, Check)]) {
+    let red = red(rows.iter().copied());
+    assert!(
+        red.is_empty(),
+        "red rows:
+{}",
+        red.join(
+            "
+"
+        )
+    );
 }
 
 /// The rows under the test feature `tls-timing` (spec/SHELL.md 2.11):
@@ -39,10 +27,8 @@ fn the_links_table_under_tls() {
     run(common::lrows::tls::TLS_ROWS);
 }
 
-/// The row that runs a process out of handles (SHELL 7.2): in a child
-/// process of this binary, named by `IO_LINKS_HANDLES`, since it takes
-/// every handle the process may open and the other tests here run beside
-/// it.
+/// The row that runs a process out of handles (SHELL 7.2), in a child
+/// process of this binary, named by `IO_LINKS_HANDLES`.
 #[test]
 fn an_accept_out_of_handles_is_tried_again() {
     const ROW: &str = "an_accept_out_of_handles_is_tried_again";

@@ -1,18 +1,12 @@
-//! Each of the directory's rule markers bites (spec/HEAL.md 4 and 5.4; the
-//! kernel's DESIGN 5.4 gate 10 in flow's form): with the rule switched
-//! off, the table's rows that HEAL 4 names for it go red, and with every
-//! rule on they are green.
-//!
-//! The switch is one number for the whole process, so this binary has one
-//! test, which switches each rule off in turn.
+//! The directory's table (spec/HEAL.md 5.1, "the crate's table"): every
+//! row green, then each of its rule markers switched off in turn
+//! (`rule::plants`; HEAL 4 and 5.4). The rows are in `common/rows.rs`.
 
 extern crate alloc;
 
 mod common;
 
-use alloc::collections::BTreeSet;
-use core::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
+use rule::plants::Plants;
 
 /// Each id with a switch in the directory, and a row its off form must
 /// turn red; an id listed twice must turn both red. HEAL 4's tests:
@@ -34,54 +28,13 @@ const PLANTS: &[(&str, &str)] = &[
     ("soft-directory.12", "leave_in_the_beat_of_its_announcement"),
 ];
 
-/// The rows that are red now, a panic counted as red.
-fn red() -> Vec<&'static str> {
-    let hook = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
-    let red = common::rows::ROWS
-        .iter()
-        .filter(|(_, row)| !matches!(catch_unwind(AssertUnwindSafe(row)), Ok(Ok(()))))
-        .map(|(name, _)| *name)
-        .collect();
-    std::panic::set_hook(hook);
-    red
-}
-
-/// Prints, for each id, the rows its off form turns red.
 #[test]
-#[allow(clippy::print_stdout)]
-fn each_marker_bites() {
-    rule::switch_all_on();
-    assert_eq!(red(), Vec::<&str>::new(), "red with every rule on");
-    let mut missed = Vec::new();
-    let ids: BTreeSet<&str> = PLANTS.iter().map(|(id, _)| *id).collect();
-    for id in ids {
-        rule::switch_off(id);
-        let red = red();
-        rule::switch_all_on();
-        println!("{id} off: {} rows red: {}", red.len(), red.join(", "));
-        for &(_, row) in PLANTS.iter().filter(|(i, _)| *i == id) {
-            if !red.contains(&row) {
-                missed.push(format!("{id}: {row} stayed green (red: {red:?})"));
-            }
-        }
-    }
-    assert!(missed.is_empty(), "plants not caught:\n{}", missed.join("\n"));
-}
-
-/// Every id the source marks is in the list above, and each listed id is
-/// marked: a marker added without a plant fails here.
-#[test]
-fn every_marker_has_a_plant() {
-    let src = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-    let mut ids = BTreeSet::new();
-    for f in std::fs::read_dir(src).unwrap() {
-        let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
-        for part in text.split("rule!(").skip(1) {
-            let part = part.trim_start().strip_prefix('"').unwrap();
-            ids.insert(part.split('"').next().unwrap().to_string());
-        }
-    }
-    let planted: BTreeSet<String> = PLANTS.iter().map(|(id, _)| id.to_string()).collect();
-    assert_eq!(ids, planted);
+fn every_row_is_green_and_each_marker_bites() {
+    let plants = Plants {
+        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src"),
+        plants: PLANTS,
+        tables: &[common::rows::ROWS],
+        ..Plants::NONE
+    };
+    plants.check();
 }

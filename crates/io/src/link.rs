@@ -306,7 +306,7 @@ fn nonce(seed: &[u8; 16], link: u32) -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kernel::{Consensus, Node, NodeOpts};
+    use kernel::{Node, NodeOpts};
 
     const HOSTS: [&str; 3] = ["127.0.0.1:7001", "127.0.0.1:7002", "127.0.0.1:7003"];
 
@@ -326,7 +326,7 @@ mod tests {
                 fresh_ms: 20,
                 session_ms: 1_500,
                 election_ms: 10,
-                consensus: Consensus::Inside(kernel::Dials::default()),
+                consensus: kernel::Dials::default(),
                 threads: kernel::Threads::One,
             });
             for link in [1, 2, 77, (1 << 31) - 1] {

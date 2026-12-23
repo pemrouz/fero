@@ -13,7 +13,9 @@ import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, tr
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { type Path, type Trace, check, checkTrace, follow, isDone, readReal, sealLost, text } from '../view.ts'
+import { type Path, follow, text } from '../follow.ts'
+import { type Trace, readReal } from '../trace.ts'
+import { check, checkTrace, isDone, sealLost } from '../view.ts'
 import { ROOT, type Threads } from '../wasm.ts'
 import { type Entry, logOf, replayRun } from '../debug.ts'
 

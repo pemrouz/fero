@@ -34,7 +34,6 @@
     "crates/kernel/tests/rules.rs": 2650,
     "crates/kernel/tests/threads.rs": 3050,
     "crates/raft/src/raft.rs": 2650,
-    "crates/sim-run/src/main.rs": 3350,
     "crates/sim-run/tests/kernel.rs": 1900,
     "crates/sim/src/exec.rs": 1550,
     "crates/sim/src/full.rs": 3650,
@@ -42,7 +41,6 @@
     "crates/sim/src/kernel_events.rs": 3600,
     "crates/sim/src/lead.rs": 5150,
     "crates/sim/src/lead_kernel.rs": 1750,
-    "crates/sim/src/lead_path.rs": 2650,
     "crates/sim/src/lead_plain.rs": 2100,
     "crates/sim/src/lead_plain_shapes.rs": 1550,
     "crates/sim/src/lead_script.rs": 1550,
@@ -53,8 +51,6 @@
     "spec/HEAL.md": 375,
     "spec/SHAPES.md": 215,
     "spec/SHELL.md": 140,
-    "spec/SURFACE.md": 450,
-    "world/run.ts": 1500,
-    "world/view.ts": 1700
+    "spec/SURFACE.md": 450
   }
 }

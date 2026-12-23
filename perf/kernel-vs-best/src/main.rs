@@ -258,7 +258,7 @@ fn main() -> ExitCode {
     let cold = median(times.iter().map(|t| thousandths(t[3], t[0])).collect());
     let pk8_ratio = median(times.iter().map(|t| thousandths(t[0], t[1])).collect());
     println!(
-        "part frame, words over best: median {} times (no bar since B9a: PK1 is read on the whole step, below)",
+        "part frame, words over best: median {} times (no bar: PK1 is read on the whole step, below)",
         times_of(part)
     );
     ok &= verdict(

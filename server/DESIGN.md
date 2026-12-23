@@ -86,7 +86,7 @@ Eight phases, always in this order: maybe crash a server; maybe cut a server's l
 
 #### The runner's loop
 
-`world/run.ts` answers each outside step with product code. A `Start` makes a new `Main` and runs the app's opens. A `Turn` runs `Main.turn()`, and a delivery or a client tick runs that client's step object. If the step set off promises, the runner waits one macrotask, so their reactions run inside the step. Then it drains: a server's one hand-in, or a client's dials, frames and closes, in that order.
+`world/runner.ts` answers each outside step with product code. A `Start` makes a new `Main` and runs the app's opens. A `Turn` runs `Main.turn()`, and a delivery or a client tick runs that client's step object. If the step set off promises, the runner waits one macrotask, so their reactions run inside the step. Then it drains: a server's one hand-in, or a client's dials, frames and closes, in that order.
 
 The current process is set for its own step only, so none can use another's client, line or random bytes. The world's own strict readers also read every line call and every take (`world/bytes.ts`, `world/items.ts`).
 

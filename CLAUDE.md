@@ -45,7 +45,7 @@ Every change leaves the part it touches simpler than it found it. This is part o
 
 `node tools/gates.mjs` runs the quick set, before every commit. `--full` runs all but the timed ones, before a tip is named for merging. `--only <ids>` runs some, `--list` shows the table. It wants Rust as pinned, Node 22.18 or later, `tsc` with Node's types (`FERO_TYPES`), and `data` at its pin beside this repo (`DATA_DIR`, linked by `node tools/data.mjs`).
 - A change to `wire` or `kernel` also runs `--only kernel-vs-best` on a quiet box.
-- A rule whose marker you add or move must bite when it is switched off: `sim-run kernel-events --off <id>`, `lead-plants --path kernel --only <id>`, `RULE_OFF=<id>` for TypeScript.
+- A rule whose marker you add or move must bite when it is switched off: `sim-run kernel-events --off <id>`, `lead-plants --option kag-c0 --only <id>`, `RULE_OFF=<id>` for TypeScript.
 - A change at a `stream-numbers` marker runs `models/call-stream` and `probes/p5` (they need `TLA_JAR`).
 - Trace hashes and the world's kept lines move only in a commit that says which and why.
 

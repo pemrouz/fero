@@ -299,34 +299,24 @@ This section was written before any run and is not changed after.
 
 ## How to run it
 
-Planned:
-
 ```sh
-OPTIONS="<pick> <runner-up> ka-c0" sh models/leader-path/run.sh   # all of it: scripts, the sweep, plants, coverage, the path counts
-cargo run -q --release -p sim-run -- lead tail 1 1000 --option ka-c0       # one configuration
-cargo run -q --release -p sim-run -- lead-plants --option ka-c0           # every plant that applies
-cargo run -q --release -p sim-run -- lead-path --option kag-c0            # the call-behind path alone, for one option
+sh models/leader-path/run.sh                  # the whole record: scripts, sweeps, cover, plants, the cost behind a call
+WRITES_ONLY=1 sh models/leader-path/run.sh    # the writes-only reading
+cargo run -q --release -p sim-run -- lead tail 1 1000 --option kag-c0     # one configuration
 ```
 
-`run.sh` has no default option: it stops if `OPTIONS` is not set. The runner's lines end `ok lead sweep <option>: 8000 seeds, 0 red`, `ok lead plants <option>: N of N planted mistakes seen`, `ok lead cover <option>: N of N minima met`, `ok lead scripts: N of N`, and `ok lead path`. `run.sh` writes `results/` and ends `ok leader-path`.
+[sim-run](../../crates/sim-run/README.md) lists the runner's modes and how a run is read. `run.sh` ends `ok leader-path`. The record with calls goes to `results/kernel/` and the writes-only one to `results/writes-only-kernel/`.
+
+**The study's own path is gone.** Until 2026-12-23 each copy could also run a model of the leader's path, for four stream options (`ka-c0`, `ka-c1`, `kag-c0`, `kbg-c0`). The study picked `kag-c0`, the kernel builds it, and the kernel's group now is the world's one path. Below, "the model's path" and "ModelPath" are that code: `git show 06104b4d:crates/sim/src/lead_path.rs`. The results of its runs stay as they were recorded.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| [crates/sim/src/lead.rs](../../crates/sim/src/lead.rs) | the world, the trait a copy's path plugs into, the configurations, the plants and the counters |
-| [crates/sim/src/lead_path.rs](../../crates/sim/src/lead_path.rs) | the model's path |
-| [crates/sim/src/lead_plain.rs](../../crates/sim/src/lead_plain.rs) | the plain model, which shares no code with the path |
-| [crates/sim/src/lead_monitor.rs](../../crates/sim/src/lead_monitor.rs) | the monitors |
-| [crates/sim/src/lead_client.rs](../../crates/sim/src/lead_client.rs) | clients, relays and each server's own session |
-| [crates/sim/src/lead_script.rs](../../crates/sim/src/lead_script.rs) | the handlers, the stand-in main thread and the 21 scripted scenarios |
-| [crates/sim/src/exec.rs](../../crates/sim/src/exec.rs), [net.rs](../../crates/sim/src/net.rs) | the executive's additions: client endpoints, their own loss chance, `crash_now`, `cut_now`, `restart_now`, a cut of a server's links to other servers only, and the tick |
-| [crates/sim/tests/rules.rs](../../crates/sim/tests/rules.rs) | the test that the plain model shares no code with the path, and its self-test |
-| [crates/sim/tests/writes_only_page.rs](../../crates/sim/tests/writes_only_page.rs) | the test that the simulator's writes-only lists (minima, scripts, stage-B plants) are the ones this page writes out, and its self-test |
-| [crates/sim/tests/kernel_plants_page.rs](../../crates/sim/tests/kernel_plants_page.rs) | the test that the kernel's plant rows, writes-only and with calls, are the ones this page and the kernel's design write out, and its self-test |
-| [crates/sim-run/src/main.rs](../../crates/sim-run/src/main.rs) | the runner's modes: `lead`, `lead-sweep`, `lead-cover`, `lead-plants`, `lead-scripts`, `lead-path`; and for the kernel's record with calls `lead-scripts-read`, which reads a scripts' run as that record reads it |
-| [run.sh](run.sh) | runs it all for the options named: scripts, the sharded sweep, coverage, plants, the path, the pick's deep sweep; `HEAL` writes a run at another heal to `results/heal-<N>/`; `WRITES_ONLY=1` runs the writes-only reading on the model's path into `results/writes-only-model/`, and with `CORE=kernel` on the kernel's path into `results/writes-only-kernel/`; `CORE=kernel` with calls, for `kag-c0` and `ka-c0` alone, runs the kernel's record into `results/kernel/` |
-| [results/](results) | `runs.txt`, `plants.txt`, `cover.txt`, `path.txt`, and `heal-400/` with the same four for the runner-up at a heal of 400; `writes-only-model/`, the model's writes-only baseline (2026-12-03), with `runs.txt`, `plants.txt`, `cover.txt`, `scripts.txt` (every line of its scripts' run) and a README that names its commands and its times; `writes-only-kernel/`, the kernel's writes-only record, with the same files; `kernel/`, the kernel's record with calls (2026-12-07), with `runs.txt`, `cover.txt`, `plants.txt`, `path.txt`, `scripts.txt`, a README that names its commands, its time and what it gave, and `table-dial-1000.txt`, the table dial's check run again on the model's path over seeds 1 to 1,000 of each configuration for each option (the 16,000 seeds of the two options' sweeps, not the deep sweep's 20,000), which judges nothing; `table-dial.txt`, the table dial's check for the stage-D reading (2026-12-07) |
+| [crates/sim](../../crates/sim/README.md), the `lead*.rs` files | the world, the kernel's group as its path, the plain model, the monitors, the clients, the 20 scripted scenarios |
+| [crates/sim/tests/writes_only_page.rs](../../crates/sim/tests/writes_only_page.rs), [kernel_plants_page.rs](../../crates/sim/tests/kernel_plants_page.rs) | the tests that the simulator's lists (minima, scripts, plants) are the ones this page writes out |
+| [run.sh](run.sh) | runs the record |
+| [results/](results) | the model's record at the top level, `heal-400/` and `writes-only-model/`; the kernel's in `kernel/` and `writes-only-kernel/`, each with a README |
 
 ## Results
 

@@ -53,7 +53,7 @@ def reading(line, bar_ns):
 
 # The table's rows that wait on a step of 1b, as run.sh names them.
 WAITING = [
-    ('RT2, the thread hop', 'not in the laptop\'s list: RT2 runs 24 hours, the hop is read on the cloud box at H6'),
+    ('RT2', 'not in the laptop\'s list: it runs 24 hours'),
 ]
 
 
@@ -181,7 +181,7 @@ def pins(d):
         return ['(not run)', '']
     before = any('before the recorder' in t for t in every)
     # A run whose tape lost bytes did not time the recorder as it ships: a
-    # reading within its bar is not a pass (5.5, "Before the recorder", since H7).
+    # reading within its bar is not a pass (5.5, "The server pins").
     lost = sum(1 for t in every if any(x not in ('', '0') for *_, x in STOPPED.findall(t)))
     if before:
         say = 'Not judged: before the recorder (H7).'
@@ -256,7 +256,7 @@ def pins(d):
     tape = ' Tape lost: %d bytes in all%s.' % (
         sum(int(x) for x in tapes if x.isdigit()),
         ', %d unread' % sum(1 for x in tapes if not x.isdigit()) if any(not x.isdigit() for x in tapes) else '') if tapes else ''
-    out += ['### No lock, no wait', '', 'Each server\'s `stopped` line in every run above: %d lines, blocks %d in all%s. Pauses (journal/links/reader, and the tape writer since H7) recorded: %s.%s %s' % (
+    out += ['### No lock, no wait', '', 'Each server\'s `stopped` line in every run above: %d lines, blocks %d in all%s. Pauses (journal/links/reader, and the tape writer) recorded: %s.%s %s' % (
         len(stops), total, ', %d unread' % unread if unread else '',
         ', '.join(sorted(set(p for _, _, _, p, _ in stops))) or '-', tape, say), '']
     return out

@@ -111,15 +111,6 @@ impl Keys {
             Keys::from_pem(&ca, None)
         }
     }
-
-    /// Whether these keys can answer as a server.
-    #[must_use]
-    pub fn serves(&self) -> bool {
-        #[cfg(feature = "tls-timing")]
-        return self.server.is_some();
-        #[cfg(not(feature = "tls-timing"))]
-        false
-    }
 }
 
 /// The one provider: `ring`'s, cut to `TLS13_AES_128_GCM_SHA256` (2.11).

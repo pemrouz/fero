@@ -21,7 +21,7 @@ use wire::slot::fnv1a64;
 use wire::tape::{Event, Group as TapeGroup, Hand};
 
 use crate::chunks::Chunks;
-use crate::consensus::{Back, Consensus, Drive, Restore, Row, Said};
+use crate::consensus::{Back, Dials, Drive, Restore, Row, Said};
 use crate::effect::Effects;
 use crate::fresh::Point;
 use crate::group::Group;
@@ -84,7 +84,7 @@ pub struct NodeOpts<'a> {
     pub session_ms: u64,
     pub election_ms: u64,
     /// Node's own Raft copies and their dials (spec/SHELL.md 2.6).
-    pub consensus: Consensus,
+    pub consensus: Dials,
     /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
 }
@@ -659,7 +659,7 @@ impl Node {
             );
         }
         let mut links = Links::default();
-        let Consensus::Inside(dials) = o.consensus;
+        let dials = o.consensus;
         links.inside(cluster[ix(me)].peer, cluster.iter().map(|s| (s.id, s.peer)).collect());
         let drive = Some(Drive::new(
             dials,

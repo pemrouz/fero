@@ -1,6 +1,6 @@
 //! The full-stack world (server/DESIGN.md 2.1): each server runs the
 //! kernel's Node, with its groups, `flow` and its own Raft copies
-//! (`Consensus::Inside`) over the world's disk ([`crate::full_disk`]); the
+//! over the world's disk ([`crate::full_disk`]); the
 //! network carries Node's frames between servers and to clients; a life's
 //! start, each server's turn and the clients run outside
 //! ([`crate::exec::Outside`]), in JavaScript under WASM, or in the Rust
@@ -61,7 +61,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use kernel::flow::Dials;
-use kernel::{resource_id, Consensus, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
+use kernel::{resource_id, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
 use wire::tape::{Event, Group, Header};
@@ -1042,7 +1042,7 @@ impl FullWorld {
         let (_, seed) = life_seed_of(self.seed, server, s.life);
         let members = members(self.cfg.servers);
         let d = inside_dials(s.first, self.setting);
-        let consensus = Consensus::Inside(kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d });
+        let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member: member_id(server),
@@ -1053,7 +1053,7 @@ impl FullWorld {
             fresh_ms: FRESH_MS,
             session_ms: SESSION_MS,
             election_ms: ELECTION_MS,
-            consensus,
+            consensus: raft,
             threads: self.setting.of(thread),
         });
         // What each step did in its order, for `after-lapse` (spec/SHELL.md

@@ -2021,22 +2021,23 @@ fn every_test_file_makes_its_groups_through_common() {
 }
 
 /// What the manifest breaks. Its tables are `[package]`, `[lib]`,
-/// `[features]`, `[dependencies]` and `[lints]`, in that order, with no key
-/// before the first: so no dev, build or target dependencies, no `[[bin]]`
-/// or other target, and no `lib.path` written above the tables. `[lib]`
+/// `[features]`, `[dependencies]`, `[dev-dependencies]` and `[lints]`, in
+/// that order, with no key before the first: so no build or target
+/// dependencies, no `[[bin]]` or other target, and no `lib.path` written above the tables. `[lib]`
 /// holds only `doctest = false`, since a `path` there takes the crate's
 /// root from any place, where the scan of `src/` never reads it. No build
 /// script, which runs on the building machine with `std`. The kernel
 /// depends on `wire`, `rule`, `flow` and `raft` only, with no feature of theirs
 /// turned on; its features are `switch`, `tally` and, since A2, `overlay`
 /// (for timing only, spec/SURFACE.md 5.6), none on by default and none
-/// turning on another crate's feature but `switch`; it takes the
+/// turning on another crate's feature but `switch`; its tests add only
+/// `rule`'s runner of plants, which turns no switch on; it takes the
 /// workspace's lints.
 fn manifest_broken(manifest: &str) -> Vec<String> {
     let lines: Vec<&str> = manifest.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
     let tables: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with('[')).collect();
     let mut broken = Vec::new();
-    if tables != ["[package]", "[lib]", "[features]", "[dependencies]", "[lints]"] {
+    if tables != ["[package]", "[lib]", "[features]", "[dependencies]", "[dev-dependencies]", "[lints]"] {
         broken.push(format!("the tables are {tables:?}"));
     }
     if !lines.first().is_some_and(|l| l.starts_with('[')) {
@@ -2057,6 +2058,10 @@ fn manifest_broken(manifest: &str) -> Vec<String> {
     ];
     if deps != want {
         broken.push(format!("the dependencies are {deps:?}, not wire, rule, flow and raft with no feature of theirs"));
+    }
+    let dev = table(manifest, "[dev-dependencies]");
+    if dev != ["rule = { path = \"../rule\", features = [\"plants\"] }"] {
+        broken.push(format!("the tests depend on {dev:?}, not on `rule`'s runner of plants alone"));
     }
     let features = sorted(table(manifest, "[features]"));
     if features != ["overlay = []", "switch = [\"rule/switch\"]", "tally = []"] {
@@ -2093,7 +2098,8 @@ fn the_manifest_check_can_fail() {
         planted("[package]\n", "lib.path = \"elsewhere/lib.rs\"\n\n[package]\n"),
         planted("[lints]\n", "[[bin]]\nname = \"judge\"\npath = \"elsewhere/main.rs\"\n\n[lints]\n"),
         planted("[lints]\n", "[target.'cfg(unix)'.dependencies]\nrule = { path = \"../rule\" }\n\n[lints]\n"),
-        planted("[lints]\n", "[dev-dependencies]\nsim = { path = \"../sim\" }\n\n[lints]\n"),
+        planted("[dev-dependencies]\n", "[dev-dependencies]\nsim = { path = \"../sim\" }\n"),
+        planted("[\"plants\"]", "[\"plants\", \"switch\"]"),
         planted("[lib]\n", "build = \"build.rs\"\n\n[lib]\n"),
         planted("wire = { path = \"../wire\" }", "wire = { path = \"../wire\", features = [\"x\"] }"),
         planted("flow = { path = \"../flow\" }", "flow = { path = \"../flow\", features = [\"switch\"] }"),

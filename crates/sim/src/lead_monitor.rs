@@ -32,7 +32,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// `raft` (I5), per group: every copy applies the same entry at each index,
-/// and a term has one leader at most. P2's two monitors.
+/// and a term has one leader at most.
 #[derive(Debug, Default)]
 pub struct RaftMonitor {
     /// The digest of the entry first applied at each index; position 0 is
@@ -403,19 +403,6 @@ impl Watch {
         assert!(
             got == want,
             "monitor: judge: server {server} group {group}, ask {ask:?} (origin, link ask, copy, number): the path judged {got:?}; the plain model {want:?}"
-        );
-    }
-
-    /// `judge`, for K-b: the end record a run's end put in the open batch,
-    /// or none, against the plain judge's.
-    pub fn judge_end(&mut self, server: u32, group: u32, call: CallId, got: Option<Judged>, want: Option<Judged>) {
-        if got.is_none() && want.is_none() {
-            return;
-        }
-        self.seen.judge += 1;
-        assert!(
-            got == want,
-            "monitor: judge: server {server} group {group}, the end of call {call:?}: the path judged {got:?}; the plain model {want:?}"
         );
     }
 
