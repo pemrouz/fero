@@ -61,7 +61,7 @@ use wire::tape::{kind, Event};
 
 use super::fault::{FaultDisk, World};
 use super::server::{self, leads, open, ports, turn_all, turn_until, Halts};
-use super::{held_off, open_with, shown, who, who_ns2, Row, Scratch, DIALS};
+use super::{held_off, open_with, shown, tape_files, who, who_ns2, Row, Scratch, DIALS};
 use crate::check;
 
 /// The rows on one server's threads, or on three servers' in one process.
@@ -328,19 +328,10 @@ pub const FAULT: &str = "a fresh point of a resource not open is the caller's fa
 /// header, the last one's torn end cut. `None` when the life wrote no
 /// tape file.
 pub fn tape_events(folder: &std::path::Path, epoch: u64) -> Option<Vec<u8>> {
-    let mut files: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(folder)
-        .ok()?
-        .filter_map(|e| {
-            let p = e.ok()?.path();
-            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().ok()?;
-            Some((n, p))
-        })
-        .collect();
-    files.sort();
+    let files = tape_files(folder, epoch);
     let mut events = Vec::new();
-    for (_, p) in &files {
-        let bytes = std::fs::read(p).ok()?;
-        events.extend_from_slice(wire::tape::read(&bytes).ok()?.events);
+    for (_, bytes) in &files {
+        events.extend_from_slice(wire::tape::read(bytes).ok()?.events);
     }
     (!files.is_empty()).then_some(events)
 }

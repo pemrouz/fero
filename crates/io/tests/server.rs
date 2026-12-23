@@ -32,7 +32,7 @@ use ::io::{journal, links};
 use common::client::{answer_to, call_in, hello_msg, sealed};
 use common::fault::{FaultDisk, Op, World};
 use common::server::{self, leads, led, led_within, open, ports, turn_until, Halts};
-use common::{who, Scratch};
+use common::{tape_files, who, Scratch};
 use kernel::resource_id;
 use wire::answer::DONE;
 
@@ -52,20 +52,11 @@ fn opts(dir: &Scratch, hosts: &[String], me: usize, halts: &Halts) -> Opts {
 /// What a stopped life left: its tape files' events joined, checked whole
 /// and behind headers that name the life; and its `node-<E>`.
 fn tape_of(folder: &std::path::Path, epoch: u64, member: [u8; 16]) -> (Vec<u8>, Made) {
-    let mut files: Vec<(u64, std::path::PathBuf)> = std::fs::read_dir(folder)
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            let n = p.file_name()?.to_str()?.strip_prefix(&format!("tape-{epoch}-0-"))?.parse().ok()?;
-            Some((n, p))
-        })
-        .collect();
-    files.sort();
+    let files = tape_files(folder, epoch);
     assert!(!files.is_empty(), "no tape file in {}", folder.display());
     let mut events = Vec::new();
-    for (n, p) in &files {
-        let bytes = std::fs::read(p).unwrap();
-        let read = wire::tape::read(&bytes).unwrap();
+    for (n, bytes) in &files {
+        let read = wire::tape::read(bytes).unwrap();
         assert_eq!((read.header.epoch, read.header.member), (epoch, member), "tape-{epoch}-0-{n}'s header");
         assert_eq!(read.torn, 0, "a clean stop leaves no torn event");
         assert_eq!(*n, ::io::tape::events_in(&events), "a file named by its first event");
@@ -248,14 +239,8 @@ fn a_server_with_its_tape_off_answers_and_records_nothing() {
     let (folder, epoch) = (s.folder().to_path_buf(), s.epoch());
     assert_eq!(s.tape_counts().lost.load(Ordering::Acquire), 0, "nothing let go");
     assert!(s.stop(), "a clean stop");
-    let events: usize = std::fs::read_dir(&folder)
-        .unwrap()
-        .filter_map(|e| {
-            let p = e.unwrap().path();
-            p.file_name()?.to_str()?.starts_with(&format!("tape-{epoch}-0-")).then_some(p)
-        })
-        .map(|p| wire::tape::read(&std::fs::read(p).unwrap()).unwrap().events.len())
-        .sum();
+    let files = tape_files(&folder, epoch);
+    let events: usize = files.iter().map(|(_, bytes)| wire::tape::read(bytes).unwrap().events.len()).sum();
     assert_eq!(events, 0, "no tape event with the tape off");
     let made = Made::read(&RealDisk, &folder, epoch, 0).unwrap();
     assert_eq!(made.project, PROJECT, "node-<E> is still written");
