@@ -6,7 +6,7 @@
 // n is this server's place in hosts (a comma list). It serves `orders`, with method `m`, whose
 // handler sets its row to the value it is given. The runner gives it the addon's test build
 // (FERO_ADDON, built with the cargo feature `pins`) and its switches (FERO_PINS_LEAD,
-// FERO_PINS_SPLIT, FERO_PINS_REPORT): the addon's report then comes on the error stream at the
+// FERO_PINS_STEPS, FERO_PINS_REPORT): the addon's report then comes on the error stream at the
 // stop. It reads its input a line at a time, as `bare` does:
 //   time      the timed part starts: the windows, the takes and the notices are counted from now,
 //             and with --pass the main thread passes over every row, again and again;

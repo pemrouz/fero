@@ -1,11 +1,11 @@
 //! A frame (SHAPES 7.1) and its message walk (7.2): a frame written reads
 //! back its messages; one sealed around spliced parts has the checksum of
 //! the frame written whole; the checksum leaves out the batches each
-//! `APPEND` carries, found by a loose walk (spec/SHELL.md 3.2, as built at
-//! H4a), which this test models on its own; each header, checksum and walk
-//! refusal is by name; and seeded changes to frames, their length and
-//! checksum made right again, are read strictly. The walk reads no body, so
-//! the bodies here are any bytes.
+//! `APPEND` carries, found by a loose walk (spec/SHELL.md 3.2), which this
+//! test models on its own; each header, checksum and walk refusal is by
+//! name; and seeded changes to frames, their length and checksum made right
+//! again, are read strictly. The walk reads no body, so the bodies here are
+//! any bytes.
 
 use wire::crc::crc32;
 use wire::frame::{

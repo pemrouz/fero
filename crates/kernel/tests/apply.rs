@@ -1,6 +1,5 @@
 //! The apply from bytes and the fold (DESIGN 2.2, 2.3, 3.6; the
-//! leader-path page's E7 and E11), as step B4 builds them, through the
-//! door:
+//! leader-path page's E7 and E11) through the door:
 //!
 //! - a whole-row set makes a row, and a later one finds its place through
 //!   the key index; a remove takes the row out; a record on a key with no
@@ -266,7 +265,7 @@ fn an_empty_entry_moves_the_applied_index_only() {
 }
 
 /// The records a group applied, outcome records among them, and none for
-/// an empty entry (spec/SHELL.md 2.15, as built at HT4, pick 15).
+/// an empty entry (spec/SHELL.md 2.15).
 #[test]
 fn a_group_counts_the_records_it_applied() {
     let mut run = Run::new();
@@ -689,8 +688,8 @@ fn a_batch_that_is_not_this_groups_next_is_a_named_fault() {
             format!("kernel: entry 2's batch starts at offset {base}, and the next record to apply has offset 2");
         assert_eq!(text, want);
     }
-    // An insert: this group's judge never takes one (step B5), so no
-    // batch it wrote holds one.
+    // An insert: this group's judge never takes one, so no batch it wrote
+    // holds one.
     let text = fault(|run| (2, 1, run.batch(&[Rec::Insert(K1.to_vec(), enc(&n(1)))])));
     assert_eq!(text, "kernel: entry 2 holds an insert, which this group's judge never takes (DESIGN 2.5)");
 }

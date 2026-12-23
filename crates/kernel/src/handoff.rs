@@ -1,5 +1,5 @@
-//! Node's side of a kernel thread a group (spec/SHELL.md 2.15, as built at
-//! HT1): the hand-offs a thread makes and steps, tape kind 23.
+//! Node's side of a kernel thread a group (spec/SHELL.md 2.15): the
+//! hand-offs a thread makes and steps, tape kind 23.
 //!
 //! Under `Threads::Group` a Node holds one group of each resource it holds,
 //! or none (the front thread). Whatever spans a resource's two groups, or
@@ -31,7 +31,7 @@
 //! dropped with nothing else done, so nothing of an earlier open reaches a
 //! reopen (`open.2`). Forms 2, 3 and 7 name the `#sessions` open, which a
 //! thread told of a lapse need not hold: it keeps the open's number with
-//! each session it holds (HT1's review fixes, pick 4).
+//! each session it holds.
 
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
@@ -51,8 +51,8 @@ pub(crate) fn hand(handing: &mut Vec<(HandTo, Vec<u8>)>, to: HandTo, h: &Hand<'_
     handing.push((to, body));
 }
 
-/// The lapse's two phases on one thread (spec/SHELL.md 2.15 item 3, "A
-/// session's lapse"; as built at HT1, pick 8).
+/// The lapse's two phases on one thread (spec/SHELL.md 2.15, "A session's
+/// lapse").
 #[derive(Debug, Default)]
 pub(crate) struct Lapse {
     /// The sessions whose lapse is coming (forms 2 and 4): their attempts
@@ -76,10 +76,10 @@ pub(crate) struct Lapse {
 }
 
 /// A gain's or a drop's tail with the entries `kept` for a lapse ahead of
-/// it (HT1's review fixes, pick 1). Raft counts a kept entry as applied,
-/// so its tail starts past them, while the group never applied them: its
-/// log end is built from its applied state through every entry its log
-/// holds. With none kept, the tail as Raft gave it.
+/// it. Raft counts a kept entry as applied, so its tail starts past them,
+/// while the group never applied them: its log end is built from its
+/// applied state through every entry its log holds. With none kept, the
+/// tail as Raft gave it.
 pub(crate) fn ahead<'a>(kept: &'a [Kept], tail: Vec<Entry<'a>>) -> Vec<Entry<'a>> {
     if kept.is_empty() {
         return tail;
@@ -227,8 +227,7 @@ impl Node {
                 }
                 let applied = h.commit.is_some_and(|c| h.g.applied() >= c);
                 // Group 1's rows applied now, not as the last take left
-                // them: a boot makes form 5 before any take (HT1's review
-                // fixes, pick 5).
+                // them: a boot makes form 5 before any take.
                 if group == 1 && !other && applied {
                     let mut rows = 0u64;
                     h.g.rows(&r.chunks, &mut |_, _, _| rows += 1);
@@ -275,9 +274,8 @@ impl Node {
     }
 
     /// The entries kept for a lapse of group `group` of the resource `id`
-    /// names, taken out while a gain's or a drop's tail is folded (HT1's
-    /// review fixes, pick 1); none on any other group, and none under
-    /// `Threads::One`.
+    /// names, taken out while a gain's or a drop's tail is folded; none on
+    /// any other group, and none under `Threads::One`.
     pub(crate) fn kept_of(&mut self, id: &[u8; 16], group: u16) -> Vec<Kept> {
         if self.lapse.kept.first().is_none_or(|k| k.group != group)
             || !self.ids.get(id).is_some_and(|&n| self.sessions.is(n))
@@ -348,8 +346,7 @@ impl Node {
     /// After a step's settle under `Threads::Group`: the attempts held of
     /// each resource whose copy here stopped leading in it go as any ask
     /// of a copy that does not lead, forwarded or answered as now; those
-    /// of the other resources stay held (spec/SHELL.md 2.15 item 3, "A
-    /// lost lead").
+    /// of the other resources stay held (spec/SHELL.md 2.15).
     pub(crate) fn lost_lead(&mut self, out: &mut NodeOut) {
         if self.lapse.lost.is_empty() {
             return;
@@ -364,7 +361,7 @@ impl Node {
     /// A close under `Threads::Group`: the attempts held of resource
     /// `number` go with no answer, as its close drops its asks; on its
     /// `#sessions` thread the entries kept go too, never applied in this
-    /// life (spec/SHELL.md 2.15 item 3, "A close").
+    /// life (spec/SHELL.md 2.15, "A close").
     pub(crate) fn lapse_closed(&mut self, number: u64) {
         self.lapse.held.retain(|h| h.0 != number);
         self.lapse.lost.retain(|&n| n != number);

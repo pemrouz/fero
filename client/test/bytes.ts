@@ -21,7 +21,7 @@ export const readRefuses = (b: Uint8Array, read: (r: Reader) => unknown, why: Wh
 /**
  * Good golden files that hold a whole number the client keeps as a JavaScript number, at 2^53 or
  * more: the client refuses them `UnsafeNumber`, its own name, both ways, once every check `wire`
- * makes has passed (client DESIGN 3.3 pick 5). A client never reads an `ASK`; its scripted server does.
+ * makes has passed (client DESIGN 3.3). A client never reads an `ASK`; its scripted server does.
  */
 export const PAST_SAFE: ReadonlySet<string> = new Set(['msg-ask-write-call-id-max'])
 

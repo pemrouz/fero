@@ -1,8 +1,7 @@
 //! Growth, healing and the hand-back, the kernel's half (spec/HEAL.md
-//! 2.4, 2.5 and 2.6, "As built in the kernel"; steps G5's later part, G8
-//! and G9): the step a group's leader takes to keep its group on three
-//! live machines and to hand its leadership on, and the preferred member's
-//! ask for it.
+//! 2.4, 2.5 and 2.6, "As built in the kernel"): the step a group's leader
+//! takes to keep its group on three live machines and to hand its
+//! leadership on, and the preferred member's ask for it.
 //!
 //! - [`Heal`]: one for each group this copy leads, made when it gains the
 //!   leadership ([`Heal::lead`]) and dropped when it loses it. Its step
@@ -1634,7 +1633,7 @@ pub struct PullFacts {
     /// Whether this server says it is draining or retiring.
     pub leaving: bool,
     /// Whether this server's main thread is stalled, as the front's
-    /// verdict has reached this thread (G12).
+    /// verdict has reached this thread (`watch.rs`).
     pub stalled: bool,
 }
 
@@ -1992,8 +1991,8 @@ impl Cap {
     /// A closed copy's ask withdrawn: true when an ask of `key` waited,
     /// which goes; false when none did, as it was granted first, which
     /// changes nothing. A group's hand-offs come in order and a key is
-    /// never used again in a life (SHARED pick 4), so the ask that waits
-    /// is the closed copy's.
+    /// never used again in a life (SHELL 2.15), so the ask that waits is
+    /// the closed copy's.
     pub fn withdrawn(&mut self, key: Key) -> bool {
         let before = self.waiting.len();
         let mut gone = false;

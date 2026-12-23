@@ -1,7 +1,6 @@
-//! PK1's frame since step B9a: the kernel's whole leader step against
-//! best's whole step, like for like, at a million rows, at 1, 8 and 64
-//! writers (crates/kernel/DESIGN.md 5.6); and since step B10 the frames of
-//! PK2 to PK6 beside it.
+//! PK1's frame: the kernel's whole leader step against best's whole step,
+//! like for like, at a million rows, at 1, 8 and 64 writers
+//! (crates/kernel/DESIGN.md 5.6); and the frames of PK2 to PK6 beside it.
 //!
 //! The kernel's step goes through its one door, each part timed alone:
 //!
@@ -38,10 +37,9 @@
 //! hears the answers, as best's own feeder does. So both sides judge a
 //! guard, and a second ask of one row in one step is refused on both alike,
 //! a few in 10,000. The keys and the draw are the pins' (`build_asks`); the
-//! rows hold `tags` as a text on both sides. That began because the judge
-//! refused an array until step B11; it takes one since, but the text stays,
-//! so every kept reading of PK1 and PK2, and the owner's round of cuts
-//! that reads them, is on one frame (the kernel's design, B11's row).
+//! rows hold `tags` as a text on both sides. The text stays, though the
+//! judge takes an array, so every kept reading of PK1 and PK2 is on one
+//! frame.
 //!
 //! The asks come from 1, 8 or 64 writers, one stream each, over a group of
 //! 4,096 slots, so the stream table holds a writer's entry in every slot it
@@ -72,10 +70,9 @@
 //! README).
 //!
 //! The same frame, [`whole`], runs PK2 at 10,000 rows and PK3 with field
-//! writes on rows of two fields (since step B10). Beside it,
-//! [`follower_frame`] times PK4, a follower's apply from bytes against
-//! best's, and [`lag_frame`] PK6, the apply four batches late against the
-//! apply at once (DESIGN 5.6).
+//! writes on rows of two fields. Beside it, [`follower_frame`] times PK4, a
+//! follower's apply from bytes against best's, and [`lag_frame`] PK6, the
+//! apply four batches late against the apply at once (DESIGN 5.6).
 //!
 //! `count` runs one side for a set number of steps after a whole untimed
 //! round, for cachegrind's counts a record (the bench's README).
@@ -758,8 +755,8 @@ pub(crate) struct Whole {
 
 /// A whole-step frame: the kernel's whole step at each writer count of
 /// `writers` over best's, in turn, round by round, on `rows` rows of the
-/// shape. PK1's lines are printed as they were since step B9a; another
-/// pin's lines start with its name.
+/// shape. PK1's lines are printed as they were; another pin's lines start
+/// with its name.
 pub(crate) fn whole(pin: &str, a: &Asks, rows: u32, writers: &[u64], shape: Shape, most: u64) -> Whole {
     let pre = if pin == "PK1" { String::new() } else { format!("{pin} ") };
     let made = Instant::now();

@@ -24,18 +24,18 @@
 //      is named only in world.ts and open.ts. No file takes world.ts whole (`import * as`,
 //      `import()`, `export *`, as types too) or takes its `install` or `uninstall`, the three
 //      that ask included. world/ and every test/ folder are the world's own and left out.
-//   5. An example imports only what a user's copy of it can (spec/SHELL.md 2.12, "As built at
-//      H9", pick 2): `node:` built-ins, the package's entry on Node (`server/index.ts`), and files
-//      of its own folder, each by one plain string, and names no loader. So the packed test can
-//      strip an example and point that one path at the package. Every file under examples/ is
-//      .ts, .json or .md, none a link, hidden or in node_modules; an example's own `data/`
-//      folder, where its servers keep their dirs and which git leaves out, is not read.
+//   5. An example imports only what a user's copy of it can (spec/SHELL.md 2.12): `node:`
+//      built-ins, the package's entry on Node (`server/index.ts`), and files of its own folder,
+//      each by one plain string, and names no loader. So the packed test can strip an example and
+//      point that one path at the package. Every file under examples/ is .ts, .json or .md, none
+//      a link, hidden or in node_modules; an example's own `data/` folder, where its servers keep
+//      their dirs and which git leaves out, is not read.
 //   6. A browser loads client/ alone (BUILD 2.1), so the import cone of client/src/index.ts, each
 //      import and import() by a path (an `import type` is taken away by a strip, and left out),
 //      names no `node:` module or Node built-in, and no module of it has an `await` at its top
 //      (outside every brace, and not in an `async` arrow on its own line): a browser's bundler
 //      takes such a module whole, or fails at it. Node's half, `client/src/node.ts`, is reached
-//      from live.ts and server/ only (spec/SHELL.md 2.12, "H9's review fixes", pick 2).
+//      from live.ts and server/ only (spec/SHELL.md 2.12).
 //
 // What it reads ("read" below; in server/ but its tests, the loaders are wall 2's): every file of
 // server/ and client/. Each is .ts, .json or .md; none is a link, hidden, or in node_modules (in

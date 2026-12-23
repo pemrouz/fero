@@ -1,9 +1,6 @@
 //! The native runner of the simulator.
 //!
 //! ```text
-//! sim-run seeds <start> <count>          one line per seed: seed, events, trace hash
-//! sim-run fresh <start> <count>          the same for the fresh-world scenario
-//! sim-run time  <start> <count> <reps>   runs the seeds <reps> times; one line per repeat
 //! sim-run lead <config> <start> <count> --option <O> [--plant <P>] [--heal N] [--writes-only] [--path P]
 //!                                        the leader-path model: one line per seed,
 //!                                        then `ok lead ...` or `FAIL lead ...`
@@ -39,8 +36,7 @@
 //!                                        then `ok kernel-events ...` or `FAIL ...`
 //! ```
 //!
-//! It needs no Node and folds nothing. The lines of `seeds` are what probe
-//! P2's byte check compares with the WASM build's.
+//! It needs no Node and folds nothing.
 //!
 //! `--option` names one stream option of models/call-stream, such as
 //! `ka-c0`. It has no default.
@@ -67,33 +63,28 @@
 //! the two paths' files are never summed as one, and each mode's last line
 //! ends `, kernel path`. On the kernel's path `lead-scripts` runs each
 //! scenario with no plant only: the kernel's plants run their scripts in
-//! `lead-plants`. Since step D4 `lead-path` takes the kernel's path too.
-//! Since step B8 a writes-only seed or
-//! script runs whole on the kernel's path. Since step D2 the kernel has
-//! built every input, a call's and a hand-in's among them, so no run
-//! stops at an input. Since step D3 the kernel refuses an ask behind a
-//! live call `retry`, as the plain model does under `kag-c0`, so a seed
-//! or a script with calls runs whole too. The control `ka-c0` runs on the
-//! kernel's path as well: its copies run with `stream-numbers.16` switched
-//! off for the whole run, and take no kernel plant (the switch holds one
-//! rule id).
+//! `lead-plants`. `lead-path` takes the kernel's path too. The kernel
+//! refuses an ask behind a live call `retry`, as the plain model does under
+//! `kag-c0`, so a seed or a script with calls runs whole. The control
+//! `ka-c0` runs on the kernel's path as well: its copies run with
+//! `stream-numbers.16` switched off for the whole run, and take no kernel
+//! plant (the switch holds one rule id).
 //!
-//! `lead-plants --path kernel` (step B9) runs the kernel's plants, one row
-//! a rule id, on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 30 ids
-//! of the design's 4.1, and since step D4, with calls, `KERNEL_PLANTS_CALLS`,
-//! the 34 rows of the page's record (the design's 4.2). `--only` names rule
-//! ids. Each part of a row, a configuration's seeds or a script, runs in a
-//! process of its own (`kernel-plant`) with the id switched off and
-//! `RULE_HIT_FILE` naming a fresh file, so a part counts as caught only if
-//! its own process reached the id's marker (the hit proof). A part is
-//! caught when its first panic is a monitor of its row or a kernel fault
-//! naming an id its row names, or, for `row-store.2`, when its minimum
-//! falls under its floor with the id off and meets it with every rule on.
-//! A row is caught when every part is; a row counted only if reached
-//! (`shape-rule.3`, and writes-only `stream-numbers.8`) is "unproven" when
-//! no part reached it. The run ends with T4: the ids caught of the rows it
-//! read, against 85 % of them rounded up: 26 of 30 writes-only, 29 of 34
-//! with calls.
+//! `lead-plants --path kernel` runs the kernel's plants, one row a rule id,
+//! on `kag-c0`: with `--writes-only` `KERNEL_PLANTS`, the 30 ids of the
+//! design's 4.1, and, with calls, `KERNEL_PLANTS_CALLS`, the 34 rows of the
+//! page's record (the design's 4.2). `--only` names rule ids. Each part of
+//! a row, a configuration's seeds or a script, runs in a process of its own
+//! (`kernel-plant`) with the id switched off and `RULE_HIT_FILE` naming a
+//! fresh file, so a part counts as caught only if its own process reached
+//! the id's marker (the hit proof). A part is caught when its first panic
+//! is a monitor of its row or a kernel fault naming an id its row names,
+//! or, for `row-store.2`, when its minimum falls under its floor with the
+//! id off and meets it with every rule on. A row is caught when every part
+//! is; a row counted only if reached (`shape-rule.3`, and writes-only
+//! `stream-numbers.8`) is "unproven" when no part reached it. The run ends
+//! with T4: the ids caught of the rows it read, against 85 % of them
+//! rounded up: 26 of 30 writes-only, 29 of 34 with calls.
 //!
 //! With calls it then runs the page's plants that switch nothing in the
 //! kernel, the client's s01 and s02 and the world's s13, on the kernel's
@@ -154,7 +145,7 @@
 //! set the switch before each call into the kernel, so it is never read,
 //! and `lead-plants` takes it out of each part's environment.
 
-use sim::exec::{Chaos, Exec, Outcome};
+use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
 use sim::kernel_events::{Table, TABLES};
@@ -167,7 +158,6 @@ use sim::lead_kernel::{door_steps, KernelPath, BUILT as KERNEL_BUILT};
 use sim::lead_monitor::Seen;
 use sim::lead_path::ModelPath;
 use sim::lead_script::{call_behind, scenario, SCENARIOS, SCRIPTS_WRITES_ONLY};
-use sim::p2::{fresh, NoSink, P2World};
 use sim::rng::mix;
 use std::collections::BTreeMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -283,7 +273,7 @@ fn on_path(core: Core) -> &'static str {
 /// `door_steps`). `lead-path` and the client's and the world's plants
 /// print the same lines on both paths, so without this only the label
 /// would say "kernel": the model's path run under the kernel's name
-/// passed every test (found at a review of step D4).
+/// passed every test.
 fn held_to_the_kernel<T>(core: Core, steps: impl Fn() -> u64, run: impl FnOnce() -> T) -> (T, bool) {
     let before = steps();
     let r = run();
@@ -348,7 +338,7 @@ fn lead_on<P: Path + Plantable>(args: &[String], core: Core) -> ExitCode {
     for seed in start..start + count {
         match catch_unwind(AssertUnwindSafe(|| run_lead_seed(&mut exec, seed))) {
             Ok(o) => {
-                line(seed, o);
+                println!("{seed} {} {:016x}", o.events, o.hash);
                 count_seed(exec.world(), seed, &mut repeats, &mut taken);
                 sum.add(&exec.world().counters);
                 tally.add(&exec.world().tally());
@@ -1193,8 +1183,8 @@ fn run_scenario(core: Core, name: &str, plant: Plant, opt: StreamOption) -> Resu
 /// with no plant, then with each built plant that names it. With
 /// `--writes-only`: the 10 scenarios with no call and no free list, and the
 /// stage-B plants. With `--path kernel`: each scenario on the kernel's
-/// path, with no plant; since step B9 the kernel's plants run their
-/// scripts in `lead-plants`, one process a part.
+/// path, with no plant; the kernel's plants run their scripts in
+/// `lead-plants`, one process a part.
 fn lead_scripts(args: &[String]) -> ExitCode {
     let Some(core) = path_dial(args, "lead-scripts") else { return ExitCode::from(2) };
     let Some((oname, opt)) = option(args, "lead-scripts") else { return ExitCode::from(2) };
@@ -1901,9 +1891,7 @@ fn t4_line(caught: usize, by_monitor: usize, all: usize) -> String {
 }
 
 /// T4's bar: 85 % of the switchable ids, rounded up (the kernel's design,
-/// 4.2): 24 of 28 at stage B's merge, 25 of 29 since `shape-rule.3` joined
-/// at B11c's fixes, 26 of 30 since `shape-rule.2` joined at SR2b, and 29
-/// of the 34 rows with calls.
+/// 4.2): 26 of the 30 writes-only rows, and 29 of the 34 rows with calls.
 const fn t4_bar(all: usize) -> usize {
     (all * 85).div_ceil(100)
 }
@@ -2010,13 +1998,13 @@ fn page_plants_caught(rows: &[&KernelPlantRow], caught: &[&str]) -> (usize, usiz
 /// `lead-plants --path kernel --option kag-c0 [--writes-only] [--max N]
 /// [--only id,...] [--heal N]`: each row of the kernel's plants, stage
 /// B's `KERNEL_PLANTS` with `--writes-only` and else the rows with calls,
-/// `KERNEL_PLANTS_CALLS` (the kernel's design, 4.1, 4.2 and B9), each of
-/// its parts in a process of its own (`run_part`), then T4. With calls,
-/// then the client's and the world's plants that apply
-/// (`KERNEL_WORLD_PLANTS`), each in this process with every rule on
-/// (`world_plant`), and the count of the page's plants caught. Under the
-/// control `ka-c0`: no kernel plant, and those of the three that apply.
-/// `--only` names rule ids, and with calls those plants' ids.
+/// `KERNEL_PLANTS_CALLS` (the kernel's design, 4.1, 4.2), each of its parts
+/// in a process of its own (`run_part`), then T4. With calls, then the
+/// client's and the world's plants that apply (`KERNEL_WORLD_PLANTS`), each
+/// in this process with every rule on (`world_plant`), and the count of the
+/// page's plants caught. Under the control `ka-c0`: no kernel plant, and
+/// those of the three that apply. `--only` names rule ids, and with calls
+/// those plants' ids.
 fn kernel_plants(args: &[String]) -> ExitCode {
     let Some(KernelDials { oname, opt, wo, max, heal }) = kernel_dials(args, "lead-plants") else {
         return ExitCode::from(2);
@@ -2119,8 +2107,8 @@ fn kernel_plants(args: &[String]) -> ExitCode {
 }
 
 /// `lead-path --option O [--path P]`: the `call-behind` path's counts for
-/// one option. On the kernel's path (since step D4) the option is
-/// `kag-c0` or its control, and the last line says so.
+/// one option. On the kernel's path the option is `kag-c0` or its control,
+/// and the last line says so.
 fn lead_path(args: &[String]) -> ExitCode {
     let Some(core) = path_dial(args, "lead-path") else { return ExitCode::from(2) };
     let named = match core {
@@ -2299,25 +2287,19 @@ fn kernel_events(args: &[String]) -> ExitCode {
     }
 }
 
-fn line(seed: u64, o: Outcome) {
-    println!("{seed} {} {:016x}", o.events, o.hash);
-}
-
 /// `full <config> <start> <count> [--plant <id>] [--readers] [--every
 /// <n|off>] [--threads one|group|shared2|shared3|shared4]`: seeds of the full-stack world
-/// (server/DESIGN.md 2.1, as built at S4a) under the Rust driver.
-/// `--threads` is how a server's groups sit on its kernel threads, `group`
-/// unless given (spec/SHELL.md 2.15, as built at HT3); `one` is one Node a
-/// server, whose lines are those before HT3. `--every` is the tapes' digest spacing,
-/// 1 unless given, `off` for tapes that record nothing (spec/RECORDER.md
-/// 5.1, as built at R4); since R5 the seed lines move with it, as they fold
-/// the tapes (2.7).
-/// One seed line each, `<config> <seed> <events> <hash> heal <n>` and the
-/// chaos drawn, then [`full_ok`]'s line; a red seed stops the run
-/// with [`full_red`]'s line, which names the tick it reached. On its error
-/// stream: the sums, and the Rust half's share of the drain (7.1 risk 1),
-/// provisional on any box but the quiet machine: outside steps and Node
-/// steps a seed, and native time a seed.
+/// (server/DESIGN.md 2.1) under the Rust driver. `--threads` is how a
+/// server's groups sit on its kernel threads, `group` unless given
+/// (spec/SHELL.md 2.15); `one` is one Node a server. `--every` is the
+/// tapes' digest spacing, 1 unless given, `off` for tapes that record
+/// nothing (spec/RECORDER.md 5.1); the seed lines move with it, as they
+/// fold the tapes (2.7). One seed line each, `<config> <seed> <events>
+/// <hash> heal <n>` and the chaos drawn, then [`full_ok`]'s line; a red
+/// seed stops the run with [`full_red`]'s line, which names the tick it
+/// reached. On its error stream: the sums, and the Rust half's share of the
+/// drain (7.1 risk 1), provisional on any box but the quiet machine:
+/// outside steps and Node steps a seed, and native time a seed.
 fn full(args: &[String]) -> ExitCode {
     let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
     let (Some(name), Some(start), Some(count)) = (args.get(1), num(2), num(3)) else {
@@ -2398,7 +2380,7 @@ fn full(args: &[String]) -> ExitCode {
         micros / n,
         every.map_or_else(|| String::from("off"), |e| e.to_string())
     );
-    // spec/SHELL.md 2.15, HT3's pick 13, the codes by number here.
+    // spec/SHELL.md 2.15, the codes by number here.
     let codes: Vec<String> = refused.iter().map(|(code, n)| format!("{code} {n}")).collect();
     eprintln!("refused {name}: {}", codes.join(", "));
     let forms: Vec<String> = (1..hands.len()).map(|f| format!("{f} {}", hands[f])).collect();
@@ -2424,54 +2406,19 @@ fn full_red(name: &str, seed: u64, tick: u32, text: &str) -> String {
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("lead") => return lead(&args),
-        Some("lead-plants") => return lead_plants(&args),
-        Some("kernel-plant") => return kernel_plant(&args),
-        Some("lead-scripts") => return lead_scripts(&args),
-        Some("lead-scripts-read") => return lead_scripts_read(&args),
-        Some("lead-path") => return lead_path(&args),
-        Some("lead-sweep") => return lead_sweep(&args),
-        Some("lead-cover") => return lead_cover(&args),
-        Some("lead-dial") => return lead_dial(&args),
-        Some("kernel-events") => return kernel_events(&args),
-        Some("full") => return full(&args),
-        _ => {}
+        Some("lead") => lead(&args),
+        Some("lead-plants") => lead_plants(&args),
+        Some("kernel-plant") => kernel_plant(&args),
+        Some("lead-scripts") => lead_scripts(&args),
+        Some("lead-scripts-read") => lead_scripts_read(&args),
+        Some("lead-path") => lead_path(&args),
+        Some("lead-sweep") => lead_sweep(&args),
+        Some("lead-cover") => lead_cover(&args),
+        Some("lead-dial") => lead_dial(&args),
+        Some("kernel-events") => kernel_events(&args),
+        Some("full") => full(&args),
+        _ => usage(),
     }
-    let num = |i: usize| args.get(i).and_then(|s| s.parse::<u64>().ok());
-    let (Some(mode), Some(start), Some(count)) = (args.first(), num(1), num(2)) else {
-        return usage();
-    };
-    let mut exec = Exec::new(P2World::new(NoSink));
-    match mode.as_str() {
-        "seeds" => {
-            for seed in start..start + count {
-                line(seed, exec.run_seed(seed, Chaos::P2));
-            }
-        }
-        "fresh" => {
-            for seed in start..start + count {
-                line(seed, fresh(&mut exec, seed));
-            }
-        }
-        "time" => {
-            let Some(reps) = num(3) else { return usage() };
-            // One pass first, not timed, to warm the caches and the allocator.
-            for seed in start..start + count {
-                let _ = exec.run_seed(seed, Chaos::P2);
-            }
-            for rep in 0..reps {
-                let mut events = 0;
-                let t0 = Instant::now();
-                for seed in start..start + count {
-                    events += exec.run_seed(seed, Chaos::P2).events;
-                }
-                let ns = t0.elapsed().as_nanos();
-                println!("{{\"measure\":\"native\",\"rep\":{rep},\"seeds\":{count},\"ns\":{ns},\"events\":{events}}}");
-            }
-        }
-        _ => return usage(),
-    }
-    ExitCode::SUCCESS
 }
 
 #[cfg(test)]
@@ -2596,13 +2543,13 @@ mod tests {
     fn a_seeds_two_counts_are_read_from_its_world_each_by_itself() {
         // No seed of the record sends a copy of a call a leader took, so
         // no run of the kernel's path shows the second count above 0, and
-        // a runner that wrote 0 for it passed every test (found by a plant
-        // at the fix round of D4's reviews). The page's plant s17 makes
-        // such copies: a relay that answers `retry`, so the client sends a
-        // call a leader took again. Under the pick the copy is judged a
-        // repeat, and on these seeds no monitor is red. The kernel's path
-        // refuses that plant by name, so the seeds here run on the model's
-        // path; the counts are the world's, the same code on both paths.
+        // a runner that wrote 0 for it passed every test. The page's plant
+        // s17 makes such copies: a relay that answers `retry`, so the
+        // client sends a call a leader took again. Under the pick the copy
+        // is judged a repeat, and on these seeds no monitor is red. The
+        // kernel's path refuses that plant by name, so the seeds here run
+        // on the model's path; the counts are the world's, the same code on
+        // both paths.
         let cfg = config_healed("lag", Config::BASE.heal_ticks, false).unwrap();
         let mut w = LeadWorld::<ModelPath>::new(cfg, KERNEL_BUILT);
         w.set_plant(Plant::S17);
@@ -2838,12 +2785,12 @@ mod tests {
 
     #[test]
     fn lead_path_takes_the_kernels_path_and_every_mode_refuses_a_path_that_is_not_one() {
-        // Since step D4 the cost behind a call is read on the kernel's
-        // path too, for the option the kernel builds and for its control,
-        // and for no other. (tests/kernel.rs reads the lines it prints,
-        // and runs the control there, in a process of its own: under the
-        // control the path switches a rule off, and the switch is one for
-        // every thread of this test run.)
+        // The cost behind a call is read on the kernel's path too, for the
+        // option the kernel builds and for its control, and for no other.
+        // (tests/kernel.rs reads the lines it prints, and runs the control
+        // there, in a process of its own: under the control the path
+        // switches a rule off, and the switch is one for every thread of
+        // this test run.)
         let two = code(ExitCode::from(2));
         let a = args(&["lead-path", "--option", "kag-c0", "--path", "kernel"]);
         assert_eq!(code(lead_path(&a)), code(ExitCode::SUCCESS));
@@ -3162,12 +3109,11 @@ mod tests {
 
     #[test]
     fn a_seed_on_the_kernels_path_runs_whole() {
-        // Since step B8 every input a writes-only seed gives is built, so
-        // such a seed runs whole on the kernel's path. Since step D1 the
-        // kernel takes a call, since step D2 a hand-in, and since step D3
-        // it refuses an ask behind a live call `retry`, as the plain model
-        // does under `kag-c0`: a seed that draws calls runs whole too.
-        // (tests/kernel.rs reads the lines they print.)
+        // Every input a writes-only seed gives is built, so such a seed
+        // runs whole on the kernel's path. The kernel takes a call a
+        // hand-in, and it refuses an ask behind a live call `retry`, as the
+        // plain model does under `kag-c0`: a seed that draws calls runs
+        // whole too. (tests/kernel.rs reads the lines they print.)
         let a = args(&["lead", "base", "1", "1", "--option", "kag-c0", "--writes-only", "--path", "kernel"]);
         assert_eq!(code(lead(&a)), code(ExitCode::SUCCESS));
         let a = args(&["lead", "calls", "1", "1", "--option", "kag-c0", "--path", "kernel"]);

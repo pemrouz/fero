@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// The packed install's core (spec/SHELL.md 2.13, "H10's core, built ahead of H9"): fero's
-// TypeScript as one npm package, with `data` 5 inside it.
-// Run: node tools/pack.mjs [--addon <file>]           build target/pack/fero/ and its tarball
+// The packed install's core (spec/SHELL.md 2.13): fero's TypeScript as one npm package, with `data`
+// 5 inside it. Run: node tools/pack.mjs [--addon <file>]           build target/pack/fero/ and its
+// tarball
 //      node tools/pack.mjs --test [--addon <file>]    the build, then the install test
 //      node tools/pack.mjs --selftest                 each gate seen to bite on a planted mistake
 //
@@ -9,7 +9,7 @@
 // file type-stripped file for file by Node's stripTypeScriptTypes (strip mode: types become
 // spaces, nothing else moves, so a stack trace's line and column are the source's), each `.ts`
 // specifier written as `.js`, as data's own build does. `data` is the checkout tools/data.mjs
-// pins (DATA_DIR, or `data` next to this repo; clean and at the pin), built by its own build.mjs,
+// pins (DATA_DIR, or `data` next to this repo; clean and at the pin), a copy built by its own build.mjs,
 // packed by `npm pack` and unpacked into the package's node_modules/data, a bundled dependency,
 // so an install needs no registry. `--addon` puts a built addon at native/linux-x64/fero.node.
 // Gates after the build: every module passes `node --check`, no `.ts` specifier survives,
@@ -17,10 +17,9 @@
 // package, and no dependency but `data`. The static specifiers are read by V8's own parser
 // (vm.SourceTextModule, so the tool runs itself again with --experimental-vm-modules), never
 // by a pattern a comment or a line break can fool; a dynamic import must be a literal relative
-// path or a literal `node:` built-in (client/src/world.ts loaded Node's half so, only on Node, until H9's
-// review fixes; spec/SHELL.md 2.12, "As built at H9", pick 3), and code that loads by any other road (require,
-// import.meta.resolve, dlopen) stops the build, but `dlopen` in server/line.js, the addon's loader
-// (spec/SHELL.md 2.8, "As built at H8", pick 10), the one place allowed.
+// path or a literal `node:` built-in (spec/SHELL.md 2.12), and code that loads by any other road
+// (require, import.meta.resolve, dlopen) stops the build, but `dlopen` in server/line.js, the
+// addon's loader (spec/SHELL.md 2.8), the one place allowed.
 //
 // The first example (examples/01, spec/SHELL.md 2.12) is stripped beside the package, into
 // target/pack/examples/01/, file for file, as a user's copy of it: its one path into the repo,
@@ -58,9 +57,9 @@ if (vm.SourceTextModule === undefined) {
 }
 
 /**
- * The package's entries (spec/SHELL.md 2.12, "As built at H9", pick 2): on Node, what the first
- * example imports, `server/index.ts` (`fero`, with `fero.spawn`, `fero.server`,
- * `fero.connect` and `fero.derive` on it); in any other place, the client's open.
+ * The package's entries (spec/SHELL.md 2.12): on Node, what the first example imports,
+ * `server/index.ts` (`fero`, with `fero.spawn`, `fero.server`, `fero.connect` and `fero.derive` on
+ * it); in any other place, the client's open.
  */
 const EXPORTS = { '.': { node: './server/index.js', default: './client/src/index.js' } }
 /** What each entry must export, checked by the test. */
@@ -208,11 +207,15 @@ for (const name of EXAMPLE_FILES) {
   fs.writeFileSync(path.join(exampleOut, name.replace(/\.ts$/, '.js')), js)
 }
 
-// data's own build, its own pack, unpacked as the bundled copy.
-run(process.execPath, ['build.mjs'], { cwd: dataDir })
-if (git('status', '--porcelain') !== '') fail('data\'s build left changes in its checkout')
+// data's own build and its own pack, unpacked as the bundled copy. They run on a copy of the pin's
+// files: the checkout's dist/ is what the tests that may run beside this one load.
 const scratch = scratchDir('fero-pack-data-')
-const dataTgz = path.join(scratch, run('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: dataDir }).trim().split('\n').pop())
+const dataCopy = path.join(scratch, 'data')
+fs.mkdirSync(dataCopy)
+git('archive', '--output', path.join(scratch, 'data.tar'), 'HEAD')
+run('tar', ['-xf', path.join(scratch, 'data.tar'), '-C', dataCopy])
+run(process.execPath, ['build.mjs'], { cwd: dataCopy })
+const dataTgz = path.join(scratch, run('npm', ['pack', '--silent', '--pack-destination', scratch], { cwd: dataCopy }).trim().split('\n').pop())
 const dataOut = path.join(pkgDir, 'node_modules', 'data')
 fs.mkdirSync(dataOut, { recursive: true })
 run('tar', ['-xzf', dataTgz, '-C', dataOut, '--strip-components=1'])
@@ -224,8 +227,8 @@ if (addon !== null) {
   // A test build of the addon (spec/SHELL.md 5.5, "The rows on the addon"): only the cargo feature
   // `pins` puts its switches' names in the binary, and no packed install may hold one.
   if (fs.readFileSync(addon).includes('FERO_PINS_')) fail(`--addon names ${addon}, an addon built with the test feature pins`)
-  // Nor TLS (spec/SHELL.md 2.11, "`tls-timing`: the picks"): only `io`'s feature `tls-timing`
-  // brings `rustls`, whose name its code holds.
+  // Nor TLS (spec/SHELL.md 2.11): only `io`'s feature `tls-timing` brings `rustls`, whose name its
+  // code holds.
   if (fs.readFileSync(addon).includes('rustls')) fail(`--addon names ${addon}, an addon built with the test feature tls-timing`)
   fs.mkdirSync(path.join(pkgDir, 'native', 'linux-x64'), { recursive: true })
   fs.copyFileSync(addon, path.join(pkgDir, 'native', 'linux-x64', 'fero.node'))

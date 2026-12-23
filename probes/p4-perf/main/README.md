@@ -1,5 +1,7 @@
 # P4-perf: the main thread
 
+**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4-perf/main).
+
 The owner chose V5-42: on servers, Rust holds the rows as bytes, Rust's kernel runs the built-in checks as writes arrive, and JavaScript judges only the writes that run app code, which Rust tests again at the log end. The measured baseline is [P4-rust-judge](../../p4-rust-judge/README.md)'s form B-R: at a million rows, 896,088 records a second and 0.156 ms a batch at the 99th percentile; with 10 % method calls, 792,229 and 0.245 ms, a thin margin.
 
 This page looks for more speed on the **main thread**: its time per batch, with plain writes and with 10 % method calls. It tries four ways, each alone against the baseline, run in turn on the same box, and then stacked. It keeps BUILD 4.1 as V5-42 amended it: Rust never makes a JavaScript row, never runs a view and never runs app code. It changes no reading and no verdict.
@@ -34,7 +36,7 @@ Some words used here. A **step** is what the stand-in for the kernel does with o
 | The fairness rule (`B-mix+hold`) | 826,910 | 0.255 ms | 0.315 ms: **over the line** | 0.113 to 0.122; 0.125 to 0.135 | 1.97 to 1.99 |
 | **The stack, with calls** (`B-mix+rows+hold+lean+wait`) | 854,175 | **0.089 ms** | **0.197 ms** | 0.026 to 0.029; 0.038 to 0.042 | **1.10 to 1.11** |
 
-All *(measured, provisional)*, read as P4 was read ([the readings](results/verdict.txt)): records a second, the median of five 10 s runs after 2 s of warm-up; the 99th percentile over every batch of three 60 s runs at 50,000 writes a second, pauses inside a batch counted. Every form passes the rate line (500,000) with room, and every form passes the batch line (0.3 ms) as the window is read; with the wake counted, the baseline with calls and the fairness rule alone go over it. `+wait` changes only the flat-out runs, so those two rows have no paced reading of their own: their paced batches are those of `B` and `B+lean`.
+All *(measured, provisional)*, read as P4 was read ([the readings](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/verdict.txt)): records a second, the median of five 10 s runs after 2 s of warm-up; the 99th percentile over every batch of three 60 s runs at 50,000 writes a second, pauses inside a batch counted. Every form passes the rate line (500,000) with room, and every form passes the batch line (0.3 ms) as the window is read; with the wake counted, the baseline with calls and the fairness rule alone go over it. `+wait` changes only the flat-out runs, so those two rows have no paced reading of their own: their paced batches are those of `B` and `B+lean`.
 
 At 10,000 rows the shape is the same *(measured)*:
 
@@ -52,7 +54,7 @@ At 10,000 rows the shape is the same *(measured)*:
 | `B-mix+rows+hold+lean+wait` | 1,844,135 | 0.086 ms | 0.176 ms |
 
 - **The rate is the Rust thread's** *(measured)*. Its thread was busy 99 to 100 % of the time in every polling form, and 91 to 96 % in the forms that wait. No way here is meant to raise the rate, and the medians differ by less than the runs of one form do (for example `B` at a million rows ran 854,595 to 987,518).
-- **This harness's own baseline reads lower on the rate than the baseline's code, run in turn** *(measured)*: 5 % at a million rows (929,205 against 974,489) and 6 % at 10,000; with calls 9 % and 11 % (826,256 against 910,703, and 1,739,088 against 1,946,648). Its Rust thread spends more time a record in the apply when the main thread polls; even the feeder, whose code is unchanged, ran slower in some runs, so part of it is the box *(measured; the cause not found)*. Two earlier sets of these runs were set aside while it was looked into, and two causes were fixed: a take wrote a shared flag on every poll, and the shared state lay on the cache line of the counts of the `Arc` every take clones ([src/lib.rs](src/lib.rs) says how). The gap that remains is not explained. The paced windows agree: 0.158 against 0.169 ms at a million rows, 0.167 against 0.167 at 10,000 *(measured)*. Every way is compared with both baselines.
+- **This harness's own baseline reads lower on the rate than the baseline's code, run in turn** *(measured)*: 5 % at a million rows (929,205 against 974,489) and 6 % at 10,000; with calls 9 % and 11 % (826,256 against 910,703, and 1,739,088 against 1,946,648). Its Rust thread spends more time a record in the apply when the main thread polls; even the feeder, whose code is unchanged, ran slower in some runs, so part of it is the box *(measured; the cause not found)*. Two earlier sets of these runs were set aside while it was looked into, and two causes were fixed: a take wrote a shared flag on every poll, and the shared state lay on the cache line of the counts of the `Arc` every take clones ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/lib.rs) says how). The gap that remains is not explained. The paced windows agree: 0.158 against 0.169 ms at a million rows, 0.167 against 0.167 at 10,000 *(measured)*. Every way is compared with both baselines.
 - **Garbage collection** *(measured)*: flat out at a million rows, 75 to 85 ms in each 10 s for the baseline, 26 to 30 with lean notices, none at all with lean notices and waiting, 13 to 17 for the stack. Paced, no pause fell inside a window in any form but the stack, which had 1 or 2 a run of at most 0.68 ms.
 - **50,000 writes a second held** in every paced run, by the kernel thread's own clock *(counted)*.
 
@@ -60,14 +62,14 @@ At 10,000 rows the shape is the same *(measured)*:
 
 The code is in this folder. Nothing outside it changed. It is P4-rust-judge's form B-R, copied, with switches added. With every switch off it runs the baseline's path, with small changes *(checked by reading)*: the kernel's step judges each ask through one function, so the fairness rule can send an ask through it again, and notes who hears each answer; the state both threads share starts on a cache line of its own; and a paced take also reads the event loop's idle time. Run in turn, this harness's baseline reads 5 to 11 % under the baseline's own code on the rate, and about the same on the paced windows (see the notes under the readings).
 
-**The addon** ([src/lib.rs](src/lib.rs), [src/store.rs](src/store.rs), [src/judge.rs](src/judge.rs)): P4-rust-judge's crate, with:
+**The addon** ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/lib.rs), [src/store.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/store.rs), [src/judge.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/judge.rs)): P4-rust-judge's crate, with:
 
 - **Other wakes.** The kernel thread can wake JavaScript through Node's thread-safe function (the baseline's) or through an async handle of the event loop's own, whose callback calls the function. It can wake after every step or after every second or fourth, and only when JavaScript has taken since the last wake. It can wake in the flat-out runs too, so the main thread can wait instead of poll.
 - **Lean notices.** A notice is then only its flags, the row's key and its new version. The bytes a row had before go to a buffer of their own, kept one take longer, and `fetch` hands JavaScript the new and old bytes of every row of the last take, in one crossing.
 - **The event loop's idle time** with each take, so a batch's time can count the wake.
 - **The fairness rule** (section 5), in the kernel's step.
 
-**The main thread** ([pm.mjs](pm.mjs), [backing.mjs](backing.mjs)): P4-rust-judge's harness for form B-R, with each switch, a second reading of every paced batch (with the wake), the check's model taught the fairness rule, and a sink that reads every changed row.
+**The main thread** ([pm.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/pm.mjs), [backing.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/backing.mjs)): P4-rust-judge's harness for form B-R, with each switch, a second reading of every paced batch (with the wake), the check's model taught the fairness rule, and a sink that reads every changed row.
 
 The switches, named as the readings name them:
 
@@ -124,7 +126,7 @@ In form B-R, Rust applies each record to its rows and leaves a notice; the main 
 | `B-mix+rows` | 10,000 | 0.007 | 0.066 | 0.002 | 0.024 | 0.001 | 0.096 | 0.110 |
 | `B-mix+rows+hold+lean` | 10,000 | 0.005 | 0.004 | 0.002 | 0.028 | 0.001 | 0.035 | 0.049 |
 
-**What telling costs, one rung at a time** ([tellparts.mjs](tellparts.mjs); µs a batch, walked hot, so lower than a paced window, which starts cold) *(measured, provisional)*:
+**What telling costs, one rung at a time** ([tellparts.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/tellparts.mjs); µs a batch, walked hot, so lower than a paced window, which starts cold) *(measured, provisional)*:
 
 | Rung | 10,000 rows | 1,000,000 rows |
 |---|---:|---:|
@@ -168,9 +170,9 @@ In the baseline, each call waits until the fold has reached the step it came in,
 3. When the call's write comes back (or JavaScript's refusal), Rust judges it, as every write, at the log end. Then the row is free, and the asks that waited are judged in order; a call among them holds the row again.
 4. A hold ends after 64 steps in any case (about 0.3 s paced), and its queue is judged then. So a stalled main thread holds no row for long.
 
-This is arrival order per row: each ask is judged as if at the moment it came. The kernel keeps one flag a row and a small map of the rows held ([src/lib.rs](src/lib.rs), `one`, `release_row`).
+This is arrival order per row: each ask is judged as if at the moment it came. The kernel keeps one flag a row and a small map of the rows held ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/lib.rs), `one`, `release_row`).
 
-**The stress** (500 rows, flat out, 4,000 steps, the kernel on its own thread, three runs each; [the runs](results/stress.jsonl)) *(measured)*:
+**The stress** (500 rows, flat out, 4,000 steps, the kernel on its own thread, three runs each; [the runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/stress.jsonl)) *(measured)*:
 
 | Form | Calls whose write Rust took (of 101,865) | Refused in JavaScript | Refused in Rust after the round trip | Refused at once in Rust | Plain writes taken | Plain writes refused | Asks that waited, mean steps |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -226,7 +228,7 @@ All of this section is *(reasoned)*, from the runs above and V5-42. Nothing here
 
 ## How the order was checked
 
-The four ways change what crosses between the threads and, with the fairness rule, the order in which Rust judges writes. Each was checked as P4-rust-judge checked its paths ([the check](results/check.txt), on the final build):
+The four ways change what crosses between the threads and, with the fairness rule, the order in which Rust judges writes. Each was checked as P4-rust-judge checked its paths ([the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/check.txt), on the final build):
 
 - **A plain model of the whole path, in lockstep** *(checked)*. P4-rust-judge's model, taught the fairness rule: a call whose guard is current holds its row; asks on a held row wait in their queue, in order; the call's write, or its refusal, ends the hold and the asks that waited are judged then; a call whose guard is gone is refused at once; a hold ends after a set number of steps in any case. Every row, every version (at Rust's log end and as `data` holds it) and every count equal the model's, at 10,000 and 500 rows for nine forms (each switch alone, and stacked), and at a million rows for two. The counts include calls sent up, calls refused at once, asks held, holds ended by the clock, and the network's and JavaScript's writes taken and refused.
 - **Holds that end by the clock** *(checked)*: with holds ended after one step and after two, at 500 rows, rows, versions and counts still equal the model's (18,493 and 28,493 holds ended by the clock).
@@ -245,7 +247,7 @@ The four ways change what crosses between the threads and, with the fairness rul
 - **No timer runs during a paced run.** The baseline's harness polled `running()` every 50 ms; here the wake itself says when the last step was taken, so no timer's work lands between two windows.
 - **Per batch, for one wake per several steps**: with the wake counted, divided by the steps the window held.
 - **Cores**: the system's count of each thread's time, from `/proc`, over the counted time.
-- **One set of runs, on the final build.** Two forms were dropped after three rounds of rate runs, to give the shared box back sooner: lean notices with calls but without the rest of the stack (`B-mix+lean`), and waiting with calls (`B-mix+wait`). Their runs are kept apart, not read ([partial.jsonl](results/partial.jsonl)). A waiting run counts its 10 s by a timer, which ended 1 ms early in 8 of 30 such runs (9.999 s); its rate is over the time it measured *(counted)*.
+- **One set of runs, on the final build.** Two forms were dropped after three rounds of rate runs, to give the shared box back sooner: lean notices with calls but without the rest of the stack (`B-mix+lean`), and waiting with calls (`B-mix+wait`). Their runs are kept apart, not read ([partial.jsonl](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/partial.jsonl)). A waiting run counts its 10 s by a timer, which ended 1 ms early in 8 of 30 such runs (9.999 s); its rate is over the time it measured *(counted)*.
 - **The side ways** (`+e2`, `+e4`, `+uv`, `+view`, `+fetch`, and the stack with `+e2`) ran at a million rows only, three 60 s paced runs each, after the readings, the first four in turn with each other and the last two after them. They are compared with the readings' `B` and the stack, not run in turn with them.
 - **The parts and the stress** ran under the same lock, between the readings' runs: the parts as paced runs of 20 s with a timer at each part (not the reading); the stress as the threaded check at 500 rows, flat out, 4,000 steps, three runs of each form.
 
@@ -272,7 +274,7 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     DATA_DIR=<data> sh probes/p4-perf/main/run.sh stress     # the fairness reading at 500 rows
     node probes/p4-perf/main/summary.mjs                     # the tables, from the kept runs
 
-`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. The kept files: [the runs of P4's lines](results/timing.jsonl), [the side ways](results/side.jsonl), [the readings](results/verdict.txt), [where the time goes](results/measures.jsonl), [the stress](results/stress.jsonl), [the check](results/check.txt).
+`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and checks, and each timed run. The kept files: [the runs of P4's lines](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/timing.jsonl), [the side ways](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/side.jsonl), [the readings](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/verdict.txt), [where the time goes](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/measures.jsonl), [the stress](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/stress.jsonl), [the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/results/check.txt).
 
 ## The size
 
@@ -280,13 +282,13 @@ Code lines, with blank lines, comments and the tests left out *(counted)*; P4-ru
 
 | Part | Here | P4-rust-judge |
 |---|---:|---:|
-| The boundary with Node, the kernel's step and its thread, the wakes, the fairness rule ([src/lib.rs](src/lib.rs)) | 1,395 | 1,063 |
-| The rows as bytes, the notices, lean notices and `fetch` ([src/store.rs](src/store.rs)) | 687 | 629 |
-| The judge and the stand-in network ([src/judge.rs](src/judge.rs)) | 407 | 400 |
+| The boundary with Node, the kernel's step and its thread, the wakes, the fairness rule ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/lib.rs)) | 1,395 | 1,063 |
+| The rows as bytes, the notices, lean notices and `fetch` ([src/store.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/store.rs)) | 687 | 629 |
+| The judge and the stand-in network ([src/judge.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/src/judge.rs)) | 407 | 400 |
 | The commit's stand-in and values, unchanged | 247 | 247 |
-| The backing seam, with the lean tell ([backing.mjs](backing.mjs)) | 368 | 260 |
-| The bytes, unchanged ([codec.mjs](codec.mjs)) | 267 | 267 |
-| The main thread, the readings, the model and the checks ([pm.mjs](pm.mjs)) | 967 | 933 (with form A-R) |
+| The backing seam, with the lean tell ([backing.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/backing.mjs)) | 368 | 260 |
+| The bytes, unchanged ([codec.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/codec.mjs)) | 267 | 267 |
+| The main thread, the readings, the model and the checks ([pm.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-perf/main/pm.mjs)) | 967 | 933 (with form A-R) |
 | The ladder of telling `data`, the verdict, the summary, the run script | 509 | |
 
 The addon's tests: 18, one new.

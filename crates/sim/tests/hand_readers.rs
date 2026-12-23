@@ -15,9 +15,8 @@
 //! A refusal's code is drawn from the whole byte half the time, so every
 //! code SHAPES 11.7 names and every one it does not is tried, with changes
 //! and without: only a named code reads, and only `threw` reads with
-//! changes. A handler's write may carry a ttl and an op (since slice 4's A2
-//! and A3), and the hand-in may be taken whole (since its batches), so the
-//! fuzz draws all three.
+//! changes. A handler's write may carry a ttl and an op, and the hand-in
+//! may be taken whole (since its batches), so the fuzz draws all three.
 //!
 //! This file and the slot test are the two tests here that name `wire`
 //! (`tests/rules.rs` checks): each holds one thing of wire's against the

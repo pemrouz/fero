@@ -12,12 +12,11 @@
 // A message is its verb (u8), its flags (u8), its body's length (u32) and its body. A flag bit
 // its verb does not name must be zero (`links.3`), so the walk refuses one (BadFlags).
 //
-// **The verbs read here** are the link messages of slice 1a: HELLO and PING (7.3, link.ts), ASK
-// and ANSWER (7.5, ask.ts and answer.ts), and SUB, SNAP, DELTA and END (7.6, flow.ts). A verb
-// SHAPES 11.1 lists that is not read yet (DOOR and DIAG, slice 7; the Raft family, whose links
-// come in slice 1b; CREDIT, slice 4) is refused VerbNotYet, and a verb it does not list ends
-// the link (BadVerb). So no batch rides a frame read here, and the checksum covers every byte
-// after field 5.
+// **The verbs read here** are HELLO and PING (7.3, link.ts), ASK and ANSWER (7.5, ask.ts and
+// answer.ts), and SUB, SNAP, DELTA and END (7.6, flow.ts). A verb SHAPES 11.1 lists that is not
+// read yet (DOOR and DIAG, slice 7; the Raft family, whose links come in slice 1b; CREDIT,
+// slice 4) is refused VerbNotYet, and a verb it does not list ends the link (BadVerb). So no
+// batch rides a frame read here, and the checksum covers every byte after field 5.
 //
 // **Writing.** `beginFrame` clears the writer and keeps room for the header; each message is
 // put after it by its verb's writer (or `putMessage`, for a message's bytes as they came);

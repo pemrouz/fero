@@ -1,9 +1,9 @@
-// fero.spawn (`spawn.1`; spec/SHELL.md 2.12, "As built at H9", pick 4) over real processes: the
-// reader's other terminal, from code. Copied from v4's api/spawn.test.ts with its four rows; the
-// first runs a plain child with its own clean stop, since v5 has no v4 cluster member, and the
-// fifth is v5's: a stop sent while a child's JavaScript thread is held as long as a restart's
-// lease wait. Every child here is a whole script written to a scratch folder: what a reader's
-// `node server.ts` or `node check.ts` is.
+// fero.spawn (`spawn.1`; spec/SHELL.md 2.12) over real processes: the reader's other terminal,
+// from code. Copied from v4's api/spawn.test.ts with its four rows; the first runs a plain child
+// with its own clean stop, since v5 has no v4 cluster member, and the fifth is v5's: a stop sent
+// while a child's JavaScript thread is held as long as a restart's lease wait. Every child here
+// is a whole script written to a scratch folder: what a reader's `node server.ts` or `node
+// check.ts` is.
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

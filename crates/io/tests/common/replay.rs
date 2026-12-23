@@ -1,8 +1,8 @@
-//! A real dir replayed (spec/SHELL.md 2.9, "As built at H7"): each kernel
-//! thread of each life read back as a trace (`io::tape::Trace`), its Node
-//! made from its `node-<E>-<k>`, and its tape fed through the world's
-//! replay loop (`sim::replay::replay_made`), on its view of the dir's
-//! journal. The example `trace` makes a life's views by this file too.
+//! A real dir replayed (spec/SHELL.md 2.9): each kernel thread of each
+//! life read back as a trace (`io::tape::Trace`), its Node made from its
+//! `node-<E>-<k>`, and its tape fed through the world's replay loop
+//! (`sim::replay::replay_made`), on its view of the dir's journal. The
+//! example `trace` makes a life's views by this file too.
 //!
 //! A replay switches every rule on before its first step, for the whole
 //! process, so no test that switches a rule off may run beside one.
@@ -43,7 +43,7 @@ pub fn replay_dir(dir: &Path) -> Result<Vec<(u64, Replayed)>, String> {
 /// # Errors
 /// What does not read: the life's settings or its view of the journal; a
 /// life whose tape begins past event 0, since the window took its first
-/// files (SHELL 2.9, "H7's review fixes", pick 5).
+/// files (SHELL 2.9).
 pub fn replay_life(trace: &Trace, life: &Traced) -> Result<Replayed, String> {
     if life.from > 0 {
         return Err(format!("life {}: {}", life.epoch, begins(life)));
@@ -78,11 +78,11 @@ pub fn text(p: &(dyn std::any::Any + Send)) -> String {
 
 /// Gives `f` what a thread's Node was made with, by its `node-<E>-<k>`,
 /// and its life's number. The groups its own row numbers count are the
-/// ones its tape opens (spec/SHELL.md 2.15, "As built at HT6: the picks",
-/// 1), so a thread that held none, one or several reads the same way; a
-/// record that names what its Node held is held to them. One of threads that
-/// groups share (`opened`) names none, and its tape never opens both groups
-/// of a resource (spec/SHARED.md pick 1).
+/// ones its tape opens (spec/SHELL.md 2.15), so a thread that held none,
+/// one or several reads the same way; a record that names what its Node
+/// held is held to them. One of threads that groups share (`opened`) names
+/// none, and its tape never opens both groups of a resource (spec/SHELL.md
+/// 2.15).
 ///
 /// # Errors
 /// What does not read, and a tape that opens a group its record does not

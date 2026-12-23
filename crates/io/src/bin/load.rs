@@ -1,5 +1,5 @@
-//! `load`: a client of one session over real sockets (spec/SHELL.md 2.2,
-//! "As built at H6"; the client is `io::load`).
+//! `load`: a client of one session over real sockets (spec/SHELL.md 2.2;
+//! the client is `io::load`).
 //!
 //! `load <hosts> <seconds> [<window> [<rows> [<calls> [<rate> [<spread>]]]]]`:
 //! writes to `orders` of project `shop` on the servers `hosts` (addresses
@@ -10,41 +10,40 @@
 //! waits for the asks in flight and prints `answered <n> again <n> links
 //! <n>`.
 //!
-//! The pins' options (spec/SHELL.md 5.5, "The server pins on `bare` and
-//! `load`"), anywhere among the arguments: `--bytes <n>`, each value a
-//! text of `n` bytes; `--draw <seed>`, each timed write's row drawn;
-//! `--fill`, each row written once first, then `filled` printed, the
-//! seconds counted from there (with 0 seconds, the fill alone); `--marks`, after each answer the next write
-//! waits for the next 1 ms mark; `--frame <n>`, at most `n` asks a frame;
-//! `--every`, a line each second of the timed part, `at <s> answered <n>
-//! most <k>`: `n` every write answered so far, the fill's among them, and
-//! `k` the most writes in flight at any send in that second (0 in a second
-//! with no send); `--number`, each value the write's number below
-//! 1,000,000, an int, so a running sum reads the rows (5.5, "The rows on
-//! the addon"); `--one`, each row's key the one text step `p<k>`, its
-//! partition alone, so a server's `data` reads the rows (it spreads them).
+//! The pins' options (spec/SHELL.md 5.5), anywhere among the arguments:
+//! `--bytes <n>`, each value a text of `n` bytes; `--draw <seed>`, each
+//! timed write's row drawn; `--fill`, each row written once first, then
+//! `filled` printed, the seconds counted from there (with 0 seconds, the
+//! fill alone); `--marks`, after each answer the next write waits for the
+//! next 1 ms mark; `--frame <n>`, at most `n` asks a frame; `--every`, a
+//! line each second of the timed part, `at <s> answered <n> most <k>`: `n`
+//! every write answered so far, the fill's among them, and `k` the most
+//! writes in flight at any send in that second (0 in a second with no
+//! send); `--number`, each value the write's number below 1,000,000, an
+//! int, so a running sum reads the rows (5.5, "The rows on the addon");
+//! `--one`, each row's key the one text step `p<k>`, its partition alone,
+//! so a server's `data` reads the rows (it spreads them).
 //!
 //! `--watch <n>` makes it PERF-11's subscribers in place of a writer
-//! (spec/SHELL.md 5.5, "PERF-11 on `bare` and `load`"; `io::load::watch`):
-//! `n` links to the first of `hosts`, each with a state-mode `SUB` of each
-//! group of the whole resource. It prints `pictured` once every link has
-//! had both pictures whole, and, with `--every`, a line each second from
-//! the first delivery, `at <s> delivered <n> ended <k>`, with ` cpu
-//! <ticks>` after it when `--cpu <pid>` names a process: its user and
-//! system time in clock ticks, read just after the count. It ends
-//! `seconds` after the first delivery and prints `delivered <n> ended <k>
-//! rows <n>`; it exits 1 if a link broke. An `END` before every picture
-//! is whole, or before the first delivery, makes it print `cut` and end at
-//! once, status 1, as no picture or delivery may follow it (5.5, "The rows
-//! on the addon", the pictures).
+//! (spec/SHELL.md 5.5; `io::load::watch`): `n` links to the first of
+//! `hosts`, each with a state-mode `SUB` of each group of the whole
+//! resource. It prints `pictured` once every link has had both pictures
+//! whole, and, with `--every`, a line each second from the first delivery,
+//! `at <s> delivered <n> ended <k>`, with ` cpu <ticks>` after it when
+//! `--cpu <pid>` names a process: its user and system time in clock ticks,
+//! read just after the count. It ends `seconds` after the first delivery
+//! and prints `delivered <n> ended <k> rows <n>`; it exits 1 if a link
+//! broke. An `END` before every picture is whole, or before the first
+//! delivery, makes it print `cut` and end at once, status 1, as no picture
+//! or delivery may follow it (5.5, "The rows on the addon", the pictures).
 //!
 //! `--tls <dir>`, only in a build with the test feature `tls-timing`
-//! (spec/SHELL.md 2.11, "`tls-timing`: the picks"): each link, the
-//! writer's and the subscribers', under TLS, the server checked against
-//! the folder's `ca.pem`; a build without the feature stops with status 2.
+//! (spec/SHELL.md 2.11): each link, the writer's and the subscribers',
+//! under TLS, the server checked against the folder's `ca.pem`; a build
+//! without the feature stops with status 2.
 
-// Off Linux the crate is its start check alone (spec/SHELL.md 0, pick 2),
-// so the binary only refuses `no-server-here`.
+// Off Linux the crate is its start check alone (spec/SHELL.md 1.1), so the
+// binary only refuses `no-server-here`.
 #[cfg(not(target_os = "linux"))]
 fn main() {
     if let Err(r) = ::io::start::check() {

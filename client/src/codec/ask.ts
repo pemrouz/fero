@@ -1,6 +1,6 @@
 // An ASK (SHAPES 7.5), and one item of it (fields 14 and 15): a write, the change a client asks
 // the leader to make and what must hold for the leader to take it, or a deriver's bare mark.
-// The twin of wire's ask.rs. The whole ASK is at the end of this file (step C3).
+// The twin of wire's ask.rs. The whole ASK is at the end of this file.
 //
 // | # | Field | Bytes |
 // |---|---|---|
@@ -8,7 +8,7 @@
 // | 15 | the guard | a u8 kind, then its operand; a bare mark has none |
 // | 16 | the op | with more-flags bit 5 only: a u8 kind, then for the bounded add its bounds |
 // | 17 | not used | dropped: a write's mark is bit 6 with the ask's stream and number |
-// | 20 | the ttl | with more-flags bit 0 only (since slice 4's A3): a varint, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
+// | 20 | the ttl | with more-flags bit 0 only: a varint, milliseconds, 1 to 2^53 − 1, after the guard and before the op |
 //
 // The guard's kinds: 0 none; 1 `version`, a position; 2 `equals`, a value; 3 `absent`; 4
 // `present`; 5 `lock`, the lock's name as text, then its token as a position; 6 `expired`. A
@@ -20,21 +20,21 @@
 // change's bytes are a record's field 11 as they stand, so the leader copies them once, and a
 // resend puts a fresh head before the same bytes (write-surface.2).
 //
-// **Ops** (field 16, since slice 4's step A2; wire's op.rs). A write with an op sets bit 7 of its
-// kind byte, and the more-flags byte after it is exactly bit 5 (MORE_OP); any other more-flags
-// byte is BadKind. The change is an update with no `at` (else BadOp), and its value is the
-// operand. After the guard comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds, 5
-// merge (since the merges' step, spec/SURFACE.md 5.9: no bytes past its kind, its operand an
-// object); for 4, a u8 that says which bounds follow, bit 0 a min and bit 1 a max, then each as
-// a value, the min first. Another kind, or a bounds byte of 0 or with another bit, is BadOp. The
-// bytes say nothing of the operand's kind or a bound's: the leader judges them.
+// **Ops** (field 16; wire's op.rs). A write with an op sets bit 7 of its kind byte, and the
+// more-flags byte after it is exactly bit 5 (MORE_OP); any other more-flags byte is BadKind. The
+// change is an update with no `at` (else BadOp), and its value is the operand. After the guard
+// comes the op: a u8 kind, 1 add, 2 max, 3 min, 4 add with bounds, 5 merge (since the merges'
+// step, spec/SURFACE.md 5.9: no bytes past its kind, its operand an object); for 4, a u8 that
+// says which bounds follow, bit 0 a min and bit 1 a max, then each as a value, the min first.
+// Another kind, or a bounds byte of 0 or with another bit, is BadOp. The bytes say nothing of the
+// operand's kind or a bound's: the leader judges them.
 //
-// **A ttl and a touch** (since slice 4's A3; spec/SURFACE.md 5.13 picks 7 and 8; wire's ask.rs).
-// More-flags bit 0 (MORE_TTL) says field 20, the write's ttl in milliseconds, follows the guard,
-// before an op: on an update with no `at` (else BadTtl), from 1 to 2^53 − 1 (else BadTtl). The
-// legal more-flags bytes are 0x01, 0x20, 0x21 and 0x40; any other is BadKind. A field write may
-// carry a ttl: the leader refuses it `field-ttl`. Op kind 6 is `touch`: its change an update of a
-// whole row, no `at`, its value undefined, in an ask of one write (each else BadOp).
+// **A ttl and a touch** (spec/SURFACE.md 5.13 picks 7 and 8; wire's ask.rs). More-flags bit 0
+// (MORE_TTL) says field 20, the write's ttl in milliseconds, follows the guard, before an op: on
+// an update with no `at` (else BadTtl), from 1 to 2^53 − 1 (else BadTtl). The legal more-flags
+// bytes are 0x01, 0x20, 0x21 and 0x40; any other is BadKind. A field write may carry a ttl: the
+// leader refuses it `field-ttl`. Op kind 6 is `touch`: its change an update of a whole row, no
+// `at`, its value undefined, in an ask of one write (each else BadOp).
 //
 // **A room write** (spec/SURFACE.md 5.9, since the merges' and rooms' step; wire's ask.rs). Its
 // kind byte sets bit 7 and the more-flags byte after it is exactly bit 6 (MORE_ROOM), the ask's
@@ -47,10 +47,10 @@
 // **Marks** (SHAPES 7.5 field 14; server/derive/DESIGN.md 3). A deriver's write sets bit 6 of
 // its kind byte (`marked`): the ask's stream is the reader's, bit 63 set, and its number the
 // mark. The stream is not in the item's bytes, so `checkMark` holds the rule that the two
-// agree, for the reader and the writer of the whole ask (C3). A **bare mark** is an item of its
-// own: the kind byte 0x48 (record kind 2, bit 6, change type 0, no `at`, no more flags), then
-// its output slot as a u16, with no key, change or guard. `readAskItem` reads either form, as
-// wire's `ask_item`; `readAskWrite` reads a write alone and refuses a bare mark (BadKind).
+// agree, for the reader and the writer of the whole ask. A **bare mark** is an item of its own:
+// the kind byte 0x48 (record kind 2, bit 6, change type 0, no `at`, no more flags), then its
+// output slot as a u16, with no key, change or guard. `readAskItem` reads either form, as wire's
+// `ask_item`; `readAskWrite` reads a write alone and refuses a bare mark (BadKind).
 import { Reader, Writer, Refused, SAFE_END, checkUint, isWide } from './num.ts'
 import { SLOTS } from './slot.ts'
 import { readText, putText } from './text.ts'
@@ -98,7 +98,7 @@ export const MORE_OP = 0x20
 /** More-flags bit 6 (field 14; spec/SURFACE.md 5.9): a room write. */
 export const MORE_ROOM = 0x40
 
-/** More-flags bit 0 (field 14, since slice 4's A3; spec/SURFACE.md 5.13 pick 8): the ttl, field 20, follows the guard. */
+/** More-flags bit 0 (field 14; spec/SURFACE.md 5.13 pick 8): the ttl, field 20, follows the guard. */
 export const MORE_TTL = 0x01
 
 /** The most a ttl may be: 2^53 − 1 milliseconds (SHAPES 7.5 field 20). */
@@ -410,13 +410,13 @@ const markAgrees = (stream: bigint, marked: boolean): void => {
 // count is not a field here: it is 1 when the ask has an item, else 0, and for a batch 1 and
 // the writes in `more`.
 //
-// **A batch** (field 13 above 1, since slice 4's batches; spec/SURFACE.md 5.8 pick 1; wire's
-// `batch`): a write ask of count 2 or more, its writes one after another, all in one partition
-// (which the leader judges). It takes one number, as one write does. It takes no mark
-// (`srchi-marks.15`): a first write with bit 6 is BadMark, a later one BadMark too, and a bare
-// mark among them BadCount; so is a count past the writes given. `item` is its first write and
-// `more` the others. A batch's writes are encoded once together (`encodeAskItems`), and every
-// copy puts a fresh head before them, with the count the body carries.
+// **A batch** (field 13 above 1, spec/SURFACE.md 5.8 pick 1; wire's `batch`): a write ask of
+// count 2 or more, its writes one after another, all in one partition (which the leader judges).
+// It takes one number, as one write does. It takes no mark (`srchi-marks.15`): a first write with
+// bit 6 is BadMark, a later one BadMark too, and a bare mark among them BadCount; so is a count
+// past the writes given. `item` is its first write and `more` the others. A batch's writes are
+// encoded once together (`encodeAskItems`), and every copy puts a fresh head before them, with
+// the count the body carries.
 //
 // **Resends** (`write-surface.2`; client DESIGN 2.3 step 3). A write's item and a call's method
 // and argument are checked and encoded once where they are issued, and those bytes are kept:

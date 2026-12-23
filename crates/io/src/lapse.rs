@@ -1,7 +1,6 @@
-//! A session's lapse across the kernel threads (spec/SHELL.md 2.15 item 3,
-//! "A session's lapse"; as built at HT5, pick 7): what `io` keeps between
-//! the two phases, in a file of its own, so no kernel-thread file names a
-//! lock.
+//! A session's lapse across the kernel threads (spec/SHELL.md 2.15, "A
+//! session's lapse"): what `io` keeps between the two phases, in a file of
+//! its own, so no kernel-thread file names a lock.
 //!
 //! A `#sessions` thread that comes to an entry that removes leases hands
 //! form 2 to every other thread but its resource's other group's, and
@@ -125,8 +124,7 @@ impl Relay {
     /// A step of thread `sender` handed `body` to every other thread but
     /// `other`, its resource's other group's: form 2, a lapse coming, or
     /// form 7, one applied. `other` is none where groups share threads:
-    /// that thread may hold another resource's group (spec/SHARED.md pick
-    /// 8).
+    /// that thread may hold another resource's group (spec/SHELL.md 2.15).
     ///
     /// # Panics
     /// Another form: no step hands one so.

@@ -1,8 +1,7 @@
 //! A group on one copy, and its door (DESIGN 2.4).
 //!
 //! [`Group::step`] is the one way in that changes a group: it matches the
-//! [`Input`] and calls one function. Every input's function is built since
-//! step D2. The read views are in `view.rs`.
+//! [`Input`] and calls one function. The read views are in `view.rs`.
 
 use crate::apply::Room;
 use crate::batch::Open;
@@ -60,23 +59,22 @@ pub struct Group {
     pub(crate) window: Window,
     /// The buffers the apply reuses.
     pub(crate) room: Room,
-    /// Keys judged with no place yet (step B5).
+    /// Keys judged with no place yet.
     pub(crate) overlay: Overlay,
     /// The slot sequences, the stream table and writer time, applied and
-    /// at the log end (step B5).
+    /// at the log end.
     pub(crate) seq: Seq,
     pub(crate) streams: Streams,
     pub(crate) time: Time,
-    /// The open batch the judge writes its records into (step B5), sealed
-    /// at step B6.
+    /// The open batch the judge writes its records into.
     pub(crate) open: Open,
     /// The tail: the records judged past the applied state, the batches
-    /// sealed, and the answers waiting (step B6).
+    /// sealed, and the answers waiting.
     pub(crate) tail: Tail,
     /// The judge's warming room.
     pub(crate) warm: Warm,
     /// The calls taken in the term this copy leads in whose run has not
-    /// ended (step D1).
+    /// ended.
     pub(crate) calls: Calls,
     /// The judge's index of the tail and its kept folds, for
     /// `shape-rule.2` (`shape.rs`).
@@ -85,12 +83,13 @@ pub struct Group {
     /// The batch being judged whole, if any (`writer-judging.6`; `whole.rs`).
     pub(crate) whole: Whole,
     /// The rows' ends: the side table, the leader's heap and W
-    /// (`writer-time.4`, `.5`; since slice 4's A3; `expiry.rs`).
+    /// (`writer-time.4`, `.5`; `expiry.rs`).
     pub(crate) expiry: Expiry,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// Whether every write the judge takes is entered at once in its row's
-    /// pending value, the overlay A2 timed (feature `overlay`).
+    /// pending value: another way, kept for one timed test (feature
+    /// `overlay`).
     #[cfg(feature = "overlay")]
     pub(crate) entered: bool,
 }

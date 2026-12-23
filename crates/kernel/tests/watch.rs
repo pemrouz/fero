@@ -1,7 +1,7 @@
-//! The watchdog (spec/HEAL.md 2.8, step G12's kernel half), every row with
-//! every rule on. Its rows are in `watches/rows.rs`, so that
-//! `watch_plants.rs` can run them with one rule switched off; the
-//! hand-away's run on healing's worlds (`heals/`).
+//! The watchdog (spec/HEAL.md 2.8), every row with every rule on. Its rows
+//! are in `watches/rows.rs`, so that `watch_plants.rs` can run them with
+//! one rule switched off; the hand-away's run on healing's worlds
+//! (`heals/`).
 
 extern crate alloc;
 

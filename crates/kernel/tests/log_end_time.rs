@@ -10,11 +10,11 @@
 //! cargo test --release -p kernel --test log_end_time -- --ignored --nocapture
 //! ```
 //!
-//! **The step**, as PK1's since B9a: the asks made before the clock, then
-//! on the clock each ask read by `wire`, judged, the batch sealed,
-//! appended, committed, applied and taken. With the commit 4 steps late,
-//! each step commits and applies the batch sealed 4 steps before, so up to
-//! 4 sealed batches are read through the door.
+//! **The step**, as PK1's: the asks made before the clock, then on the
+//! clock each ask read by `wire`, judged, the batch sealed, appended,
+//! committed, applied and taken. With the commit 4 steps late, each step
+//! commits and applies the batch sealed 4 steps before, so up to 4 sealed
+//! batches are read through the door.
 //!
 //! **The frames.** H: K asks a step (1, 8, 64) on one counter row, the op a
 //! whole-row add of 1, the plain form a whole-row set of a number with no

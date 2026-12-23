@@ -1,5 +1,5 @@
-// Porcupine at a seed's end (client DESIGN 5.2; 2.18, C9a's pick 5): the seed's writes, each row
-// a register with versions, checked by the Go program in `world/porcupine/`, built once into
+// Porcupine at a seed's end (client DESIGN 5.2; 2.18): the seed's writes, each row a register
+// with versions, checked by the Go program in `world/porcupine/`, built once into
 // `target/porcupine/`. Reads and calls are left out: slice 1 has no fresh read, and F-04, M-mono
 // and F-02's call half hold them. A write refused at issue made no attempt and is left out too.
 import { spawnSync } from 'node:child_process'

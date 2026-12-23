@@ -1,6 +1,6 @@
-//! The journal across a real crash (spec/SHELL.md 5.2; 2.5, "As built at
-//! H3"): a child process writes the journal on the real disk and is killed
-//! with `SIGKILL` at a moment a seed draws; the next life boots the dir.
+//! The journal across a real crash (spec/SHELL.md 5.2; 2.5): a child
+//! process writes the journal on the real disk and is killed with
+//! `SIGKILL` at a moment a seed draws; the next life boots the dir.
 //!
 //! A child is this test binary run again on its test `child`, which does
 //! nothing unless `IO_CRASH_CHILD` names a dir. It opens the dir, starts

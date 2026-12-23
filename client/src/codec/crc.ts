@@ -2,7 +2,7 @@
 // and ending with all bits flipped. Slice-by-8, as wire's crc.rs, its eight tables made once at
 // load. The check value of "123456789" is 0xcbf43926. wire's `combine`, which joins two CRCs
 // without reading the bytes again, serves a server's fan-out, so the client leaves it out
-// (client DESIGN 3.3, C3's picks).
+// (client DESIGN 3.3).
 
 const T = new Int32Array(256 * 8)
 for (let n = 0; n < 256; n++) {

@@ -1,8 +1,8 @@
-// The client's monitors (world/monitor.ts; client DESIGN 2.16 pick 11), the log they read
-// (world/log.ts), the history (world/history.ts) and the frame watch (world/watch.ts), on one
-// small seed made by hand: two batches in each group of `orders`, one client's writes, reads,
-// callbacks and frames. The seed as made is green. Each test then plants one mistake, the kind
-// its monitor exists for, and the seed must turn red by that monitor's name.
+// The client's monitors (world/monitor.ts; client DESIGN 5.1), the log they read (world/log.ts),
+// the history (world/history.ts) and the frame watch (world/watch.ts), on one small seed made by
+// hand: two batches in each group of `orders`, one client's writes, reads, callbacks and frames.
+// The seed as made is green. Each test then plants one mistake, the kind its monitor exists for,
+// and the seed must turn red by that monitor's name.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Writer } from '../../client/src/codec/num.ts'
@@ -329,7 +329,7 @@ test('the log is read strictly: another group, a gap in the offsets, bytes after
   const inserted: LogRecord = { seq: 1, more: NONE, tail: NONE, body: { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'insert', rows: ['p3'], path: [], at: 0, value: 5 } } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [inserted] }])), (e: unknown) => e instanceof LogFault && /a change of type insert/.test(e.message))
   const deep = { ...change(1, S1, 1, 'p3', 5) }
-  // One field step reads (C9c's pick 7); two do not, nor a number step, nor a field's remove.
+  // One field step reads; two do not, nor a number step, nor a field's remove.
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: ['a', 'b'], at: null, value: 5 } }
   assert.throws(() => readLog('orders', ID, 0, logBytes(0, [{ time: 1, records: [deep] }])), (e: unknown) => e instanceof LogFault && /2 field steps/.test(e.message))
   deep.body = { kind: 'change', numbers: { stream: S1, number: 1, floor: 0 }, change: { type: 'update', rows: ['p3'], path: [0], at: null, value: 5 } }
@@ -352,7 +352,7 @@ test('a field write (C9c\'s pick 7): the fold sets the field as data 5 does; F-0
   assert.deepEqual(f.at(P3, 3)?.path, ['n'])
   assert.equal(f.at(P3, 3)?.value, 9)
   assert.deepEqual(withField(Number.NaN, ['n'], 1), { n: 1 })
-  // As `data` 5's `pathCopy` (C9c's review): an array stays an array, a string spreads its characters.
+  // As `data` 5's `pathCopy`: an array stays an array, a string spreads its characters.
   const list = withField([1], ['n'], 1) as unknown[] & { n?: number }
   assert.ok(Array.isArray(list))
   assert.equal(list[0], 1)
@@ -465,7 +465,8 @@ test('a partition\'s callbacks: its one slot, its row', () => {
   checkSeed(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }))
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1), at(P0, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-cover', /orders \(the link on row p3\) has a place of 2 slots/)
   red(seed({ history: (h) => cb(h, Place.of([at(P3, 1)]), [['p3', 5], ['p0', 2]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }]) }), 'M-rows', /orders \(the link on row p3\) holds row p0/)
-  // A link made again (C9c's pick 8): its first call starts afresh, its row an add at the version the last link held.
+  // A link made again: its first call starts afresh, its row an add at the version the last link
+  // held.
   const again = (first: boolean) => (h: History): void => {
     cb(h, Place.of([at(P3, 1)]), [['p3', 5]], [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }])
     h.callback({ process: PROCESS, resource: 'orders', part: 'p3', first, time: undefined, place: Place.of([at(P3, 1)]), rows: new Map([['p3', 5]]), diff: [{ type: 'add', key: 'p3', row: 5, prev: undefined, version: v(1) }] })
@@ -531,7 +532,7 @@ test('a cursor\'s text is read strictly: its one base64url form, a slot at least
   assert.throws(() => placeOfCursor(text([at(5, 1)], [0])), /bytes after its slots/)
 })
 
-// C8 (client DESIGN 2.17): the calls. They go to a second resource, `totals`, whose group 0 holds
+// C8 (client DESIGN 5.1): the calls. They go to a second resource, `totals`, whose group 0 holds
 // the take records, so `orders`' monitors read the seed as before. Three calls: `stamp` on p3,
 // told done (stream S1, number 1, call id 1); `boom` on p4, told threw (number 1, call id 2); and
 // `fan` on the root, told done (number 0, call id 3). Each sends one ASK on link 2 and is
@@ -666,7 +667,7 @@ test('CL7: a still call with two copies is red; one answered retry first, or who
   assert.deepEqual(checkSeed(callSeed({ frames: (w, h) => { callFrames(w, h); w.down(2) } })), { calls: 3, still: 3, copies: 3 })
 })
 
-// C9a's `churn` (client DESIGN 2.18): a remove of a row not there is logged as a record with no
+// C9a's `churn` (client DESIGN 5.1): a remove of a row not there is logged as a record with no
 // change and told done at the row's version as it stood (`judged-writes.4`), 0 before its first
 // change. Two such removes of p4, then a read of p4 from that floor, absent.
 const S3 = 0x0abc_def0_1234n
@@ -716,7 +717,7 @@ test('a remove of nothing: F-02 finds its record with no change, TEST-13 takes t
   }), 'F-02', /row p4 told refused \(conflict\) has a change record at sequence 1/)
 })
 
-// CL3's count of SUBs (client DESIGN 5.5; C9a), on the client's frames at the seed's end.
+// CL3's count of SUBs (client DESIGN 5.5), on the client's frames at the seed's end.
 test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole ended in the same turn as the row\'s SUB frees it', () => {
   const after = (put: (w: Watch, h: History) => void) => (w: Watch, h: History): void => { seedFrames(w, h); put(w, h) }
   red(seed({ frames: after((w, h) => { h.at = 30; w.sent(1, frame(part(5, 'p3'))) }) }), 'CL3', /a SUB of row p3 on link 1, sub 5, inside the ready whole sub 1 on link 1/)
@@ -733,7 +734,7 @@ test('CL3: a row\'s SUB inside a ready whole, a second SUB of a whole; a whole e
   checkSeed(seed({ frames: turn }))
 })
 
-// C9c's checks (client DESIGN 2.21 picks 4 to 6), each red on its planted fault.
+// C9c's checks (client DESIGN 5.1), each red on its planted fault.
 const writeAsk = (n: number, copy: number, number = 1) => (w: Writer) => putAsk(w, {
   ask: n, kind: 'write', resource: ID, check: null, numbers: { stream: S1, number, floor: 0, before: 0 }, copy, callId: 1, timeLeft: 5000, stage: 0,
   rows: [], path: [], item: { kind: 'write', write: { change: { type: 'update', rows: ['p3'], path: [], at: null, value: 5 }, guard: { kind: 'none' } } }, call: null,
@@ -810,7 +811,7 @@ test('M-move: after a subscription with a picture was sent away, a SUB with no c
   notRed(seed({ frames: lost([at(P3, 2)]) }), 'M-move', 'a cursor')
   const back = (link: number, members: number) => after((w, h) => { w.members = members; h.at = 30; w.handed(1, frame(end(1, 142))); h.at = 31; w.sent(link, frame(sub(3, 0, [at(P3, 2)]))) })
   red(seed({ frames: back(1, 3) }), 'M-move', /sub 3 went back to a, which ended sub 1 with END retry, while 2 member\(s\) were not left/)
-  // The app ended its link and made it again (C9c's pick 8): a new selection, held to nothing before it.
+  // The app ended its link and made it again: a new selection, held to nothing before it.
   const remade = after((w, h) => { h.at = 30; w.down(1); h.at = 31; w.appEnded(null); w.sent(2, frame(sub(3, 0))) })
   notRed(seed({ frames: remade }), 'M-move', 'a selection made again')
   for (const [link, members] of [[2, 3], [1, 1]] as const) {

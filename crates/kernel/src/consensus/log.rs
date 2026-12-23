@@ -1,8 +1,8 @@
-//! Node's storage type for one copy's Raft log (spec/SHELL.md 2.6, as built
-//! at H4b): the port's memory storage, shared by the copy's `RawNode` and
-//! Node as etcd shares it, by a reference-counted cell (no atomic, no
-//! lock). It never gives a snapshot: slice 1 has none, so its answer is
-//! "not yet", and the port waits and sends none.
+//! Node's storage type for one copy's Raft log (spec/SHELL.md 2.6): the
+//! port's memory storage, shared by the copy's `RawNode` and Node as etcd
+//! shares it, by a reference-counted cell (no atomic, no lock). It never
+//! gives a snapshot: slice 1 has none, so its answer is "not yet", and the
+//! port waits and sends none.
 
 use alloc::collections::VecDeque;
 use alloc::rc::Rc;
@@ -16,7 +16,7 @@ use wire::num::{ix64, len64};
 /// One copy's log, in memory, and the bytes of each batch it holds whole,
 /// from its first index on, with their sum: what the memory cap reads; and
 /// a handle to each batch's data, which the judge reads through the door
-/// (DESIGN 2.5, "How the judge reads the log end for `shape-rule.2`").
+/// (DESIGN 2.5).
 #[derive(Clone, Debug)]
 pub(crate) struct Log(Rc<RefCell<MemoryStorage>>, Rc<RefCell<Sizes>>);
 
@@ -87,9 +87,9 @@ impl Log {
         Log(Rc::new(RefCell::new(ms)), Rc::new(RefCell::new(Sizes::default())))
     }
 
-    /// A log restored from the journal (spec/SHELL.md 2.6, "H4b's review
-    /// fixes"): its floor at `floor`, an index and its term, the hard state
-    /// `hard`, and the entries above the floor.
+    /// A log restored from the journal (spec/SHELL.md 2.6): its floor at
+    /// `floor`, an index and its term, the hard state `hard`, and the
+    /// entries above the floor.
     pub(crate) fn restored(voters: &[u64], floor: (u64, u64), hard: pb::HardState, entries: &[pb::Entry]) -> Log {
         let mut ms = MemoryStorage::new();
         let conf_state = pb::ConfState { voters: voters.to_vec(), ..Default::default() };

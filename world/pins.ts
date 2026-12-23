@@ -1,13 +1,13 @@
-// The recorder's counted pins on `still` (spec/RECORDER.md 5.4, as built at R6): RC1, bytes a
-// record; RC2, events a record; and NOTES 52's count, what recording reads costs.
+// The recorder's counted pins on `still` (spec/RECORDER.md 5.4): RC1, bytes a record; RC2, events a
+// record; and NOTES 52's count, what recording reads costs.
 //
 //   node world/pins.ts [--seeds a..b] [--sizes 100,10240] [--sets n] [--rows n] [--threads one|group|shared2|shared3|shared4] [--write]
 //       runs `still` on each seed at each value size with `--listen none`, `early` and `late`, reads
 //       each seed's tapes and journals as the runner holds them after `finish`, and prints the
 //       count and the bars as the page fixed them before the first run (B1 to B4, and NOTES 52's
 //       closing rule). `--threads` is how a server's groups sit on its kernel threads (`group`
-//       unless given; spec/SHELL.md 2.15, HT3): a server's tapes are then its threads' together,
-//       and a frame in part (kind 25) counts as a frame. With `--write` the text goes to
+//       unless given; spec/SHELL.md 2.15): a server's tapes are then its threads' together, and a
+//       frame in part (kind 25) counts as a frame. With `--write` the text goes to
 //       world/pins/r6.txt under `one` and to world/pins/ht3.txt under `group`, with the commit it
 //       ran on. Ends `ok pins: ...`, a line that says how many bars were met; a missed bar is a
 //       reading, not a failure of the tool. A seed that goes red ends `FAIL pins ...` (exit 1).
@@ -38,8 +38,8 @@ export interface ServerCount {
   digests: number
   /**
    * Events by kind; kind 1 is split in three: `1 ask` holds the frames that carry an `ASK`, `1 pointed`
-   * the rest in their pointer form (since H4c), `1 other` the rest; and so is kind 25, a frame a
-   * kernel thread takes in part (since HT3).
+   * the rest in their pointer form, `1 other` the rest; and so is kind 25, a frame a kernel thread
+   * takes in part.
    */
   kinds: Map<string, Tot>
 }
@@ -51,7 +51,7 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1; since H4c). */
+/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1). */
 const POINTED = 2 ** 31
 /** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
 const APPEND = 0x12, APPEND_FIELDS = 66
@@ -133,10 +133,10 @@ export const askBytes = (c: ServerCount): number => tot(c, '1 ask', '25 ask').by
 export const restBytes = (c: ServerCount): number => c.tape - askBytes(c)
 
 /**
- * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1, as built at H4c):
- * member frames in their pointer form (R12), boot pieces (6) and log reads (21), read-backs among
- * them, and since HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's
- * step 4 took `Outside` out.
+ * The kinds of the events that hold batches by reference (spec/SHELL.md 5.1): member frames in
+ * their pointer form (R12), boot pieces (6) and log reads (21), read-backs among them, and since
+ * HT3 a frame in part in its pointer form. Raft facts (18) held them until H4c's step 4 took
+ * `Outside` out.
  */
 export const REF_KINDS = ['1 pointed', '25 pointed', '6', '21'] as const
 

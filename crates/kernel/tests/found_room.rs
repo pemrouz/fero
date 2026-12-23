@@ -1,9 +1,8 @@
 //! Founding's opener and checks take no heap room (spec/HEAL.md 2.3, "As
-//! built in the kernel"; step G5's founding parts). The opener steps once
-//! an answer or a tick, and the born check runs once a frame for a group
-//! the server does not hold, so neither may make a heap call; the seed's
-//! index holds a list a row, and the entries write into the buffer they
-//! are given.
+//! built in the kernel"). The opener steps once an answer or a tick, and
+//! the born check runs once a frame for a group the server does not hold,
+//! so neither may make a heap call; the seed's index holds a list a row,
+//! and the entries write into the buffer they are given.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

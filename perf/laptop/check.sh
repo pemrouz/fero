@@ -1,6 +1,6 @@
 #!/bin/sh
-# The laptop script's own check (spec/SHELL.md 5.5, "Part 1 as built"). Plain sh and Python 3; it runs
-# nothing timed and needs no tools from setup. It ends `ok laptop-check`.
+# The laptop script's own check (spec/SHELL.md 5.5). Plain sh and Python 3; it runs nothing timed
+# and needs no tools from setup. It ends `ok laptop-check`.
 #
 #   sh perf/laptop/check.sh            check, and fail on any difference
 #   sh perf/laptop/check.sh --write    write the design.diff files again (after a deliberate change

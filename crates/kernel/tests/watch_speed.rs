@@ -1,10 +1,10 @@
-//! The watchdog's timed reading (spec/HEAL.md 2.8; step G12's kernel
-//! half). The front records every line call and looks at each tick, and
-//! each kernel thread reads its verdict at every record it guards, so each
-//! must cost a nanosecond or two: a take's record a field write or two, a
-//! healthy tick one compare, a thread's check one field read. A reading,
-//! never a bar: every number it prints is provisional until the quiet
-//! machine reads it.
+//! The watchdog's timed reading (spec/HEAL.md 2.8). The front records
+//! every line call and looks at each tick, and each kernel thread reads
+//! its verdict at every record it guards, so each must cost a nanosecond
+//! or two: a take's record a field write or two, a healthy tick one
+//! compare, a thread's check one field read. A reading, never a bar:
+//! every number it prints is provisional until the quiet machine reads
+//! it.
 //!
 //! The cases, printed in nanoseconds an input:
 //! - `take`: a take's record (`Watch::called` with call 2) on a healthy

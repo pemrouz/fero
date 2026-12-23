@@ -1,9 +1,9 @@
 //! The time an ask takes inside a server, for the server pins
-//! (spec/SHELL.md 5.5, "The server pins on `bare` and `load`"): from the
-//! link thread cutting the frame that holds the ask to the socket taking
-//! the last byte of the frame that holds its answer, matched by the link
-//! and the ask number, in 1 µs buckets up to 1 s. A test's setting, which `bare`
-//! turns on with `FERO_BARE_ASKS=1`: the product never makes one.
+//! (spec/SHELL.md 5.5): from the link thread cutting the frame that
+//! holds the ask to the socket taking the last byte of the frame that
+//! holds its answer, matched by the link and the ask number, in 1 µs
+//! buckets up to 1 s. A test's setting, which `bare` turns on with
+//! `FERO_BARE_ASKS=1`: the product never makes one.
 //!
 //! Nothing is counted until [`AskTimes::start`], so a run's fill and
 //! warm-up stay out; an ask read before it is not timed even if answered
@@ -79,7 +79,7 @@ impl AskTimes {
     }
 
     /// The top of the bucket that holds quantile `per` per million, in
-    /// nanoseconds, as the hop's (`server::Hop`): `990_000` is the p99 and
+    /// nanoseconds, as [`Times`](crate::steps::Times)'s: `990_000` is the p99 and
     /// `1_000_000` the bucket of the longest; 0 when none was timed.
     #[must_use]
     pub fn quantile(&self, per: u64) -> u64 {

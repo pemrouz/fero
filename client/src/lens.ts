@@ -4,16 +4,16 @@
 // writes the field named `set`. The seven probe names read undefined on every lens, so a lens
 // is never a promise and awaiting one gives it back (`lens.3`).
 //
-// The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (since slice 4's A3:
-// a row's new end, its value kept) write; `get()` reads once and `connect()`
-// keeps a value live (client.ts, select.ts); `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and
-// `scan` (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is
-// the handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is
-// a method call (2.6), its first argument the method's and its second the call's options, which
-// the host checks (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
-// refusal at issue throws there and then (pick 21). `String(lens)` and a template give the
-// lens's path, its resource's name first, dot-joined (API 3.4), and send nothing. A hint a user
-// reads names no build step or slice: what is not built yet says so.
+// The verbs: `set(value, opts)`, `remove(opts)` and, on a row, `touch(opts)` (a row's new end, its
+// value kept) write; `get()` reads once and `connect()` keeps a value live (client.ts, select.ts);
+// `at` is slice 4's (`lens.4`), refused `bad-path`; `changes` and `past` (slice 4) and `scan`
+// (slice 8) are refused `no-such-method` with no trip (2.11), and so is `batch`, which is the
+// handle's (`f.batch`, batch.ts), its hint naming it there. Any other called step is a method call
+// (2.6), its first argument the method's and its second the call's options, which the host checks
+// (call.ts: none is built yet). An assignment is `set` with no answer, and `delete` is `remove`: a
+// refusal at issue throws there and then. `String(lens)` and a template give the lens's path, its
+// resource's name first, dot-joined (API 3.4), and send nothing. A hint a user reads names no build
+// step or slice: what is not built yet says so.
 import { rule } from './rule.ts'
 import { refused } from './error.ts'
 

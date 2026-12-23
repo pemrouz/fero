@@ -1,5 +1,7 @@
 # Probe P2: the kernel in the simulator
 
+**Finished; this page is its record.** Its code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p2).
+
 The **simulator** runs servers that are not real: a seeded scheduler, a fake network, crashes, and a clock that only moves in ticks. A **seed** is one run; the seed fixes every random choice, so a run replays exactly.
 
 The plan wants one simulator, written in Rust and built twice ([BUILD.md](https://github.com/pemrouz/fero/blob/design/docs/v5-space/BUILD.md) section 2.1). Built native, it runs with no Node. Built as WASM, the same code runs under Node, and `data` folds the committed records as steps of the same seed. This probe asks two things. Is that fast enough? Do the two builds give the same bytes?
@@ -76,7 +78,7 @@ The same code built with whole-program optimisation (`lto = "fat"`, one codegen 
 
 Its hashes for seeds 1 to 1,000 equal the plain build's, native and WASM *(checked)*. It builds more slowly, which matters to probe P3.
 
-Full tables: [results/tables.md](results/tables.md). Raw lines: [results/timing.jsonl](results/timing.jsonl).
+Full tables: [results/tables.md](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/tables.md). Raw lines: [results/timing.jsonl](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/timing.jsonl).
 
 ## The byte check
 
@@ -86,11 +88,11 @@ For seeds 1 to 1,000, three lists of `seed events hash` lines are made:
 2. the WASM build under Node, with `data` folding;
 3. the WASM build under Node, with the fold off.
 
-**All three lists are equal** *(checked: 1,000 of 1,000 lines, 2,067,731 events; [results/check.txt](results/check.txt), the list is [results/seeds-1-1000.txt](results/seeds-1-1000.txt))*.
+**All three lists are equal** *(checked: 1,000 of 1,000 lines, 2,067,731 events; [results/check.txt](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/check.txt), the list is [results/seeds-1-1000.txt](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/seeds-1-1000.txt))*.
 
 The **trace hash** of a seed is FNV-1a, 64 bits, over every step in order: the event, what the replica did because of it (what it saved, sent and applied), and the fate of each message it sent. At the end comes the state of every replica: its saved term, vote and commit, a hash of its saved log, what it applied, and its state in memory if it is up. Numbers go in as varints, so their bytes do not depend on the machine. The hook into JavaScript returns nothing, so nothing JavaScript does can reach the hash.
 
-**The check can fail** *(checked)*. A cargo feature, `trap-width`, hashes one machine-sized number (a length as `usize`) into the trace. That number is 4 bytes in the WASM build and 8 in the native one. With it, **1,000 of 1,000 seeds differ** between native and WASM ([results/trap.txt](results/trap.txt)). The feature is off in every normal build; only `./run.sh trap` turns it on.
+**The check can fail** *(checked)*. A cargo feature, `trap-width`, hashes one machine-sized number (a length as `usize`) into the trace. That number is 4 bytes in the WASM build and 8 in the native one. With it, **1,000 of 1,000 seeds differ** between native and WASM ([results/trap.txt](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/trap.txt)). The feature is off in every normal build; only `./run.sh trap` turns it on.
 
 ## What was built
 
@@ -100,8 +102,8 @@ The **trace hash** of a seed is FNV-1a, 64 bits, over every step in order: the e
 | The P2 world: three servers, two groups, each replica the ported `RawNode`; the monitors; the probe's payload | [crates/sim](../../crates/sim): `p2.rs`, `payload.rs` | 552 |
 | The WASM boundary: a byte ABI, no outside crates | [crates/wasm](../../crates/wasm) | 97 |
 | The native runner | [crates/sim-run](../../crates/sim-run) | 48 |
-| The Node side: load once, the hook, decode, fold, check | [sim.mjs](sim.mjs) | 121 |
-| The seed lines, the bench, the tables, the run script | [lines.mjs](lines.mjs), [bench.mjs](bench.mjs), [summarize.mjs](summarize.mjs), [run.sh](run.sh) | 211 |
+| The Node side: load once, the hook, decode, fold, check | [sim.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/sim.mjs) | 121 |
+| The seed lines, the bench, the tables, the run script | [lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/lines.mjs), [bench.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/bench.mjs), [summarize.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/summarize.mjs), [run.sh](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/run.sh) | 211 |
 
 Code lines are lines that are neither blank nor comments *(counted)*. The Rust counts leave out each file's unit tests (127 lines) and the source scan (60 lines).
 

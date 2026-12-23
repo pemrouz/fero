@@ -30,8 +30,7 @@ const PLANTS: [(&str, &str, &str); 9] = [
     // check says so in two ways: an ask open in a Node (`node-asks`), or
     // none open and a write not ended (`finish`). It was the first while a
     // copy could wait in a relay whose leader's link had gone, and is the
-    // second since such a copy ends with its link (spec/SHELL.md 5.1,
-    // "`writer-judging.10`'s row under `Inside`").
+    // second since such a copy ends with its link (spec/SHELL.md 5.1).
     ("writer-judging.10", "finish", "not settled after"),
 ];
 

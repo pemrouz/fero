@@ -1,6 +1,5 @@
 //! `retry` behind a live call (DESIGN 2.5 step 4, `stream-numbers.16`; the
-//! leader-path page's E2, E3, E5 and E9), as step D3 builds it, through
-//! the door:
+//! leader-path page's E2, E3, E5 and E9) through the door:
 //!
 //! - an ask behind a live call, a write or a call, is refused `retry` at
 //!   once, with every field of the answer and of the judgement, and

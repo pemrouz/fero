@@ -1,23 +1,23 @@
-// The deriver in the full-stack world (server/derive/DESIGN.md 6.4, R4b's picks): `fn`, the
-// record of what `fn` and its writes did, and the D-monitors over the committed logs.
+// The deriver in the full-stack world (server/derive/DESIGN.md 5.1): `fn`, the record of what `fn`
+// and its writes did, and the D-monitors over the committed logs.
 //
-// `fn` (pick 3) reads `orders` and writes `totals`, under the one name `world`. Per record at row
-// `k`: a row whose key starts with `x` gives nothing; a whole-row set of `v` gives a marked set of
-// `o:k` to `v`, then of `s:k` to the record's sequence, and, when `v` is a multiple of 4, of `u:k`
+// `fn` reads `orders` and writes `totals`, under the one name `world`. Per record at row `k`: a
+// row whose key starts with `x` gives nothing; a whole-row set of `v` gives a marked set of `o:k`
+// to `v`, then of `s:k` to the record's sequence, and, when `v` is a multiple of 4, of `u:k`
 // guarded by the source record's own version; a remove gives a marked remove of `o:k`. Every
 // eighth record, by its sequence, waits for the server's next step first.
 //
-// The monitors (pick 7), at the seed's end: D-once, D-fold, D-answer, D-bare and D-done; the heal
-// waits on D-done's check (pick 6).
+// The monitors, at the seed's end: D-once, D-fold, D-answer, D-bare and D-done; the heal waits on
+// D-done's check.
 //
-// Since R4c (its picks 5 to 8): D-lost after every outside step, over the committed logs as the
-// copy with the highest commit holds them, read as they grow; D-stop at each `expired` stop;
-// D-bare's order, by the world's own count of events; and 5.3's reach counts.
+// D-lost after every outside step, over the committed logs as the copy with the highest commit
+// holds them, read as they grow; D-stop at each `expired` stop; D-bare's order, by the world's own
+// count of events; and 5.3's reach counts.
 //
-// Since R5 (its picks 2 and 7): each source slot's done stream. A done mark is a bare mark at home,
-// sent once each write of every record of its slot up to it was answered; D-lost and D-stop read
-// a cursor as the higher of the lowest mark's and the done mark's, and D-done holds each slot's
-// done mark at its last change record.
+// Each source slot's done stream. A done mark is a bare mark at home, sent once each write of
+// every record of its slot up to it was answered; D-lost and D-stop read a cursor as the higher of
+// the lowest mark's and the done mark's, and D-done holds each slot's done mark at its last change
+// record.
 import { type Entry, Loop, type Runner } from '../server/derive/derive.ts'
 import { DONE_PART, hid, namePart, partitionOf, sid } from '../server/derive/issue.ts'
 import { homeSlot } from '../server/derive/marks.ts'
@@ -47,8 +47,8 @@ interface Out { readonly row: string, readonly o: number, readonly w: number }
 interface Planned { readonly row: string, readonly kind: 'value' | 'remove' | 'seq' | 'guarded' }
 
 /**
- * `fn`'s writes for a record at row `k` (pick 3 of R4b): a function of the record alone, so D-lost
- * reads them from the log for records no life ran too (R4c's pick 5).
+ * `fn`'s writes for a record at row `k`: a function of the record alone, so D-lost reads them from
+ * the log for records no life ran too.
  */
 export const plan = (k: string, remove: boolean, value: unknown): Planned[] => {
   if (k.startsWith('x')) return []
@@ -76,10 +76,10 @@ const cursorOf = (m: bigint): bigint => {
   return r === 0n ? 0n : r - 1n
 }
 
-/** A source slot's restart cursor, the output slot whose mark was lowest, that mark, and the record the done stream names (R5). */
+/** A source slot's restart cursor, the output slot whose mark was lowest, that mark, and the record the done stream names. */
 interface Low { readonly c: bigint, readonly o: number, readonly m: bigint, readonly d: bigint }
 
-/** An `expired` life end, from the step it came in to the stop or the jump after it (R4c's pick 6). */
+/** An `expired` life end, from the step it came in to the stop or the jump after it. */
 interface Window {
   readonly runner: Runner | null
   readonly lives: number
@@ -95,7 +95,7 @@ export const livesOf = (r: Runner): { readonly lives: number, readonly expired: 
   return r.counts
 }
 
-/** 5.3's counts of one seed (R4c's pick 8), (a) and (f) the world's. */
+/** 5.3's counts of one seed, (a) and (f) the world's. */
 export interface Reach { a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number }
 
 /** A seed's committed reads: one group's entries from an index, as the copy with the highest commit holds them. */
@@ -115,7 +115,7 @@ interface Said {
 /** A red D-monitor: `monitor: D-<name>: ...`. */
 export class DeriveRed extends Error {}
 
-/** A source slot's restart point (D-done): by pick 2's rule, the record after the higher of the lowest mark's cursor and the done mark; which output holds the lowest mark, that mark, and the record its done stream names (R5). */
+/** A source slot's restart point (D-done): by pick 2's rule, the record after the higher of the lowest mark's cursor and the done mark; which output holds the lowest mark, that mark, and the record its done stream names. */
 interface Point { readonly s: number, readonly r: bigint, readonly last: number, readonly o: number, readonly m: bigint, readonly d: bigint }
 
 export class Derivation {
@@ -133,11 +133,11 @@ export class Derivation {
    * world's event of its first, and each run's world time.
    */
   readonly runs = new Map<string, { readonly s: number, readonly q: number, readonly outs: readonly Out[], n: number, readonly first: number, readonly times: number[] }>()
-  /** The world's own count of events (R4c's pick 7): each record's first run, each bare mark sent. */
+  /** The world's own count of events: each record's first run, each bare mark sent. */
   #event = 0
   /** Each bare mark a life client sent: the server, the source slot, the output slot, the record it names, its event. */
   readonly bares: { readonly at: number, readonly s: number, readonly o: number, readonly q: bigint, readonly event: number }[] = []
-  /** Each done mark a life client sent (R5): the server, the source slot, the output slot, the record it names, its event and world time. */
+  /** Each done mark a life client sent: the server, the source slot, the output slot, the record it names, its event and world time. */
   readonly dones: { readonly at: number, readonly s: number, readonly o: number, readonly q: bigint, readonly event: number, readonly when: number }[] = []
   readonly answers: Said[] = []
   /** The deriver's one-line prints. */
@@ -154,11 +154,11 @@ export class Derivation {
   readonly counts = { runs: 0, writes: 0, waits: 0 }
   /** The first fault of `fn`: a run that made other outputs than an earlier run of its record. */
   fault: string | null = null
-  /** D-lost's reads (R4c's pick 5): each log's next index, by `<name>/<group>`. */
+  /** D-lost's reads: each log's next index, by `<name>/<group>`. */
   readonly #next = new Map<string, number>()
   /** Each source slot's change records with outputs that no cursor has passed yet, in order. */
   readonly #owed = new Map<number, { readonly q: number, readonly outs: readonly Out[] }[]>()
-  /** Each source slot's change records with outputs, all of them, in order (R5's done marks). */
+  /** Each source slot's change records with outputs, all of them, in order. */
   readonly #recs = new Map<number, { readonly q: number, readonly outs: readonly Out[] }[]>()
   /** How many of `dones` a step's end has checked. */
   #donesSeen = 0
@@ -170,7 +170,7 @@ export class Derivation {
   readonly #marks = new Map<string, bigint>()
   /** Each source slot's joined output slots, as `#groups` holds them. */
   readonly #joined = new Map<number, Set<number>>()
-  /** Each source slot's done record, as the target's committed done marks name it (R5). */
+  /** Each source slot's done record, as the target's committed done marks name it. */
   readonly #done = new Map<number, bigint>()
   readonly #home = homeSlot(NAME)
   readonly #part = partitionOf(TARGET, this.h)
@@ -231,9 +231,9 @@ export class Derivation {
   }
 
   /**
-   * A life client's bare mark, as it goes (R4c's pick 7): its server, stream, output slot and
-   * number, and the life it went in (`life`: the server's life and its stream's, so one deriver
-   * life on one client). A done mark must rise on its stream within a life (R5's pick 7, chained).
+   * A life client's bare mark, as it goes: its server, stream, output slot and number, and the
+   * life it went in (`life`: the server's life and its stream's, so one deriver life on one
+   * client). A done mark must rise on its stream within a life (R5's pick 7, chained).
    */
   sent(at: number, stream: bigint, o: number, number: bigint, life = ''): void {
     if (this.#isDone(stream)) {
@@ -256,7 +256,7 @@ export class Derivation {
     else if (line.includes('no longer keeps records from its place')) this.#heard.push({ at, stop: false })
   }
 
-  /** The world's cut of the source's log (R4c's pick 4): each cut slot's floor. */
+  /** The world's cut of the source's log: each cut slot's floor. */
   cut(cuts: readonly Cut[]): void {
     for (const c of cuts) for (const [slot, seq] of c.at) this.#floors.set(slot, seq)
   }
@@ -266,14 +266,14 @@ export class Derivation {
     return stream !== null && (stream & MARK_STREAM) !== 0n && ((stream & ~MARK_STREAM) >> 12n) === this.h
   }
 
-  /** Whether a stream is one of the name's done streams (R5): bit 63, bit 62, the name's part. */
+  /** Whether a stream is one of the name's done streams: bit 63, bit 62, the name's part. */
   #isDone(stream: bigint | null): stream is bigint {
     return stream !== null && (stream & MARK_STREAM) !== 0n && ((stream & ~MARK_STREAM) >> 12n) === (this.h | DONE_PART)
   }
 
   /**
    * A source slot's cursor, read as committed: the higher of the lowest mark's over its joined
-   * output slots and home, and the record its done stream names (R5, pick 2).
+   * output slots and home, and the record its done stream names.
    */
   #lowOf(s: number): Low {
     const stream = sid(this.h, s)
@@ -287,9 +287,9 @@ export class Derivation {
   }
 
   /**
-   * After each outside step (R4c's picks 5 and 6): what each log committed since, then D-lost over
-   * the change records each source slot's cursor passed, then D-stop over the `expired` ends and
-   * stops the step's prints named. `runnerOf` gives a server's runner now, or null.
+   * After each outside step: what each log committed since, then D-lost over the change records
+   * each source slot's cursor passed, then D-stop over the `expired` ends and stops the step's
+   * prints named. `runnerOf` gives a server's runner now, or null.
    */
   step(read: Committed, runnerOf: (at: number) => Runner | null): void {
     for (const name of [SOURCE, TARGET, GROUPS]) {
@@ -302,9 +302,9 @@ export class Derivation {
         this.#take(name, got.batches)
       }
     }
-    // D-bare's done half (R5's pick 7): by the end of the step that sent a done mark, the target's
-    // log has committed each write of each change record of its slot up to the record it names,
-    // as the issuer sends it only once each is answered, or its life's cursor had passed it.
+    // D-bare's done half: by the end of the step that sent a done mark, the target's log has
+    // committed each write of each change record of its slot up to the record it names, as the
+    // issuer sends it only once each is answered, or its life's cursor had passed it.
     for (; this.#donesSeen < this.dones.length; this.#donesSeen++) {
       const d = this.dones[this.#donesSeen] as { readonly at: number, readonly s: number, readonly q: bigint }
       const stream = sid(this.h, d.s)
@@ -399,7 +399,7 @@ export class Derivation {
         } else if (name === TARGET) {
           const stream = body.numbers.stream
           if (this.#isDone(stream)) {
-            // A done stream holds bare marks at home alone (R5's pick 7).
+            // A done stream holds bare marks at home alone.
             const n = BigInt(body.numbers.number)
             if (body.kind !== 'mark' || body.slot !== this.#home || (n & 255n) !== 255n) {
               throw new DeriveRed(`monitor: D-bare: a ${body.kind} on source slot ${Number(stream & 0xfffn)}'s done stream numbered ${n}${body.kind === 'mark' ? ` at slot ${body.slot}` : ''}, not a bare mark at home`)
@@ -454,7 +454,7 @@ export class Derivation {
     return out
   }
 
-  /** The records of the target on the name's done streams (R5). */
+  /** The records of the target on the name's done streams. */
   #doneRecs(target: Fold): Rec[] {
     const out: Rec[] = []
     for (const log of target.logs) for (const r of log.records) if (this.#isDone(r.stream)) out.push(r)
@@ -513,7 +513,7 @@ export class Derivation {
   behind(source: Fold, target: Fold, groups: readonly Uint8Array[], runners: readonly { runner: Runner, main: Main }[], running = true): string | null {
     for (const { runner, main } of runners) {
       if (runner.lag > 0) return `a deriver holds ${runner.lag} records not run`
-      // A ticker's due, not the life's lease's, which is always due (S5b's pick 11).
+      // A ticker's due, not the life's lease's, which is always due.
       if (main.tickersDue() !== null) return 'a deriver waits for its pause to end'
     }
     // R4c's pick 6: after a stop for good, with no deriver running, nothing is left to wait for.
@@ -526,9 +526,9 @@ export class Derivation {
   }
 
   /**
-   * The D-monitors at the seed's end (pick 7); a DeriveRed names the first that fails. `running`
-   * says whether a deriver of the last lives runs at the end: with none after an `expired` stop,
-   * D-fold and D-done do not hold (R4c's pick 6).
+   * The D-monitors at the seed's end; a DeriveRed names the first that fails. `running` says
+   * whether a deriver of the last lives runs at the end: with none after an `expired` stop, D-fold
+   * and D-done do not hold.
    */
   check(source: Fold, target: Fold, groups: readonly Uint8Array[], running = true): void {
     const red = (text: string): never => { throw new DeriveRed(`monitor: ${text}`) }
@@ -572,8 +572,8 @@ export class Derivation {
       const n = found.get(id)?.length ?? 0
       if (n !== 1 && !(loose && n === 0)) red(`D-once: ${what} is ${n} records of the target's log, not ${loose ? 'one or none' : 'one'}`)
     }
-    // D-bare's order (R4c's pick 7): each bare mark sent after fn first ran each change record of
-    // its slot up to the record it names, in any life of any deriver.
+    // D-bare's order: each bare mark sent after fn first ran each change record of its slot up to
+    // the record it names, in any life of any deriver.
     for (const b of this.bares) {
       for (const c of source.bySlot.get(b.s) ?? []) {
         if (c.kind !== 'change' || BigInt(c.seq) > b.q) continue
@@ -581,8 +581,8 @@ export class Derivation {
         if (run === undefined || run.first > b.event) red(`D-bare: server ${b.at} sent a bare mark of source slot ${b.s} at record ${b.q} to output slot ${b.o} before fn ${run === undefined ? 'ever ran' : 'first ran'} its change record ${c.seq}`)
       }
     }
-    // The done marks (R5's pick 7): each a bare mark at home, of a record of its slot, every change
-    // record up to it run; and each sent once every write of each of those records was answered.
+    // The done marks: each a bare mark at home, of a record of its slot, every change record up to
+    // it run; and each sent once every write of each of those records was answered.
     for (const r of this.#doneRecs(target)) {
       const n = BigInt(r.number as number | bigint)
       const s = Number((r.stream as bigint) & 0xfffn)
@@ -643,14 +643,14 @@ export class Derivation {
     }
     for (const [row, v] of fold) if (got.get(row) !== v) red(`D-fold: ${row} is ${got.get(row) ?? 'absent'}, where the source's fold through fn gives ${v}`)
     for (const [row, v] of got) if (!fold.has(row)) red(`D-fold: ${row} is ${v}, where the source's fold through fn gives none`)
-    // D-done: each slot's restart point at or past its last change record, and its done mark (R5).
+    // D-done: each slot's restart point at or past its last change record, and its done mark.
     for (const p of points) {
       if (p.r < BigInt(p.last)) red(`D-done: source slot ${p.s}'s restart point is record ${p.r}, below its last change record ${p.last}`)
       if (p.d < BigInt(p.last)) red(`D-done: source slot ${p.s}'s done mark names record ${p.d}, below its last change record ${p.last}`)
     }
   }
 
-  /** 5.3's counts this record holds (R4c's pick 8): (b), (c), (e) and (h). */
+  /** 5.3's counts this record holds: (b), (c), (e) and (h). */
   reach(target: Fold): Pick<Reach, 'b' | 'c' | 'e' | 'h'> {
     let b = 0, c = 0, e = 0
     for (const a of this.answers) {

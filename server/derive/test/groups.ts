@@ -1,8 +1,8 @@
-// The hand-made `#groups` the deriver's tests share (R2's picks in the deriver page's 6.2, R3's in
+// The hand-made `#groups` the deriver's tests share (R2's picks in the deriver page's 2.4, R3's in
 // its 6.3): a store behind the client's scripted server that answers each `#groups` write and
 // keeps a local copy that stands as of the last take, as call 6's reads do.
 import { Script, opened, settle, settled } from '../../../client/test/script.ts'
-import { GROUPS } from '../../../client/src/write.ts'
+import { GROUPS } from '../../../client/src/key.ts'
 import { type Opened } from '../../../client/src/index.ts'
 import { type Parts } from '../../../client/src/codec/version.ts'
 import { type GroupRow, type Local, type MarkAt } from '../marks.ts'
@@ -35,7 +35,7 @@ export class Groups {
   get local(): Local {
     return {
       marks: (h) => {
-        // The reader's own marks, or its done streams' (R5): the name part with bit 50 set.
+        // The reader's own marks, or its done streams': the name part with bit 50 set.
         this.log.push((h & (1n << 50n)) === 0n ? 'marks' : 'dones')
         return this.marks.filter((m) => (m.stream >> 12n) === ((1n << 51n) | h))
       },

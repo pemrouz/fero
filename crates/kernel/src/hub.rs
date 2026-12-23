@@ -1,4 +1,4 @@
-//! The line's hub, its pure part (spec/SHELL.md 2.15, as built at HT1).
+//! The line's hub, its pure part (spec/SHELL.md 2.15).
 //!
 //! Under `group` each group of a process has a kernel thread of its own,
 //! and thread 0, the front's, holds none. Whatever spans threads crosses
@@ -14,8 +14,8 @@
 //! - [`take`]: Node's take and its part, moved out whole, over any such
 //!   list: under `one` Node runs it over its own gathered list;
 //! - [`Router::merge`]: the same where a thread may hold groups of several
-//!   resources (spec/SHARED.md): each root call is kept under the resource
-//!   its own `ASK` names;
+//!   resources (spec/SHELL.md 2.15): each root call is kept under the
+//!   resource its own `ASK` names;
 //! - [`Router`]: for each message of a frame, its thread, every thread or
 //!   the front, from the routing table and each link's sub numbers, and
 //!   whether a `SUB` reuses a number live at another thread (form 9 owed
@@ -28,7 +28,7 @@
 //! - [`Line`]: every call of the line over all of these, asking the threads
 //!   by one door ([`Door`]);
 //! - [`Seats`]: which thread each group runs on, with a limit on the
-//!   threads made or none (spec/SHARED.md).
+//!   threads made or none (spec/SHELL.md 2.15).
 
 use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
 use alloc::string::String;
@@ -69,8 +69,7 @@ const MASK: u16 = 4095;
 /// Verb 0 of call 1: a hand-in (SHAPES 10.1).
 const HAND_IN: u8 = 0;
 
-/// Pick 16's order (server/DESIGN.md 2.5, as amended at S7a): an item
-/// kind's place in a take.
+/// Pick 16's order (server/DESIGN.md 2.5): an item kind's place in a take.
 ///
 /// # Panics
 /// A kind a gather never gives: the giver's fault.
@@ -165,8 +164,7 @@ pub struct Gathered<'a> {
 /// Each root call a merge laid out as kind 2 (a call with no row key), by
 /// its link and ask number: the thread that brought it up, where its end,
 /// a hand-in of group "none", goes, and its resource's number. A path
-/// call is not kept: its end names its group (HT1's review fixes, pick
-/// 2).
+/// call is not kept: its end names its group.
 pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 
 /// Lays the parts out into `list`, which it empties first: every kind 3,
@@ -174,8 +172,8 @@ pub type Calls = BTreeMap<(u32, u64), (u64, u64)>;
 /// the giving thread's resource number and group, the front first, each
 /// part's items in its own order. Kinds 7 and 8 go resource by resource,
 /// in the order the parts first name one, and group by group in it: a
-/// thread may hold groups of several resources (spec/SHARED.md), and the
-/// main thread tells a resource's notices to `data` as one commit. It
+/// thread may hold groups of several resources (spec/SHELL.md 2.15), and
+/// the main thread tells a resource's notices to `data` as one commit. It
 /// reads only each item's head, a kind 7 or 8 item's group, and a kind 2
 /// item's `ASK`, whose link and ask number it keeps in `calls` when it is
 /// a root call's.
@@ -271,12 +269,12 @@ fn root_call(body: &[u8], keys: &mut Keys, root: &mut dyn FnMut((u32, u64), &wir
     }
 }
 
-/// Call 2, a take, from `list` into `buf` (SHAPES 10.3, as picked at H4c):
-/// whole items, in order, each while kind 13's five bytes still fit after
-/// it, or while it fits at all when it is the last item there is; then
-/// kind 13 when items remain. So kind 13 never comes alone. A first item
-/// that does not fit so, a resource's notices, is given in parts
-/// ([`take_part`]). The bytes it filled; with the list empty, none.
+/// Call 2, a take, from `list` into `buf` (SHAPES 10.3): whole items, in
+/// order, each while kind 13's five bytes still fit after it, or while it
+/// fits at all when it is the last item there is; then kind 13 when items
+/// remain. So kind 13 never comes alone. A first item that does not fit
+/// so, a resource's notices, is given in parts ([`take_part`]). The bytes
+/// it filled; with the list empty, none.
 pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
     let (start, end) = (list.handed, len64(&list.items));
     let room = len64(buf);
@@ -303,17 +301,15 @@ pub fn take(list: &mut List, buf: &mut [u8]) -> u64 {
 }
 
 /// A take whose first item does not fit with kind 13's 5 bytes after it,
-/// unless it is the last there is (spec/SHELL.md 2.8, "A resource's
-/// notices told in parts"). A kind 7 or kind 8 item gives its first part:
-/// an item of its kind and group with the most of its entries, whole and
-/// in order, that fit with kind 13 after them; then kind 13. The rest
-/// stays the next item: its head and group are written just before its
-/// first entry, over bytes already handed.
+/// unless it is the last there is (spec/SHELL.md 2.8). A kind 7 or kind 8
+/// item gives its first part: an item of its kind and group with the most
+/// of its entries, whole and in order, that fit with kind 13 after them;
+/// then kind 13. The rest stays the next item: its head and group are
+/// written just before its first entry, over bytes already handed.
 ///
 /// # Panics
-/// The caller's fault, as at H4c: a first item of another kind, or one
-/// whose first entry does not fit with its head, its group and kind 13
-/// after it.
+/// The caller's fault: a first item of another kind, or one whose first
+/// entry does not fit with its head, its group and kind 13 after it.
 fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
     let start = list.handed;
     let kind = list.items[ix64(start)];
@@ -349,7 +345,7 @@ fn take_part(list: &mut List, buf: &mut [u8]) -> u64 {
 }
 
 /// The ended sub numbers the routing keeps for a link, the last ones
-/// (spec/SHELL.md 2.15, "An `END`, then a `SUB` of its number: the pick").
+/// (spec/SHELL.md 2.15).
 pub const ENDED_KEPT: u64 = 64;
 
 /// Where a message goes.
@@ -379,9 +375,8 @@ struct Open {
     threads: [u64; 2],
 }
 
-/// The routing table and each link's sub numbers (spec/SHELL.md 2.15 item
-/// 3, "Routing, on the link threads"). The line's hub writes the table at
-/// each open and close.
+/// The routing table and each link's sub numbers (spec/SHELL.md 2.15). The
+/// line's hub writes the table at each open and close.
 #[derive(Debug, Default)]
 pub struct Router {
     open: BTreeMap<u64, Open>,
@@ -446,9 +441,9 @@ impl Router {
     /// [`merge`] with each root call kept under the resource its own `ASK`
     /// names, as the route reads it (its check's name, else field 3's id),
     /// not under its part's: a thread that holds groups of several
-    /// resources (spec/SHARED.md) gives root calls of each, and a close of
-    /// one must leave the others' ends their way. A call of a resource the
-    /// table does not hold is not kept.
+    /// resources (spec/SHELL.md 2.15) gives root calls of each, and a
+    /// close of one must leave the others' ends their way. A call of a
+    /// resource the table does not hold is not kept.
     ///
     /// # Panics
     /// As [`merge`]'s.
@@ -600,12 +595,11 @@ impl Router {
         o.threads[ix(u32::from(slot >= SPLIT))]
     }
 
-    /// Call 1's buffer split by entry (spec/SHELL.md 2.15 item 3, "1, hand
-    /// in"): a hand-in by the group it names, one of group "none" (a root
-    /// call's end) to the thread whose kind 2 brought that call up, an own
-    /// ask by its slot as a link's ask; one that names no open resource to
-    /// the front. Each thread's entries, in the buffer's order and its
-    /// shape.
+    /// Call 1's buffer split by entry (spec/SHELL.md 2.15): a hand-in by
+    /// the group it names, one of group "none" (a root call's end) to the
+    /// thread whose kind 2 brought that call up, an own ask by its slot as
+    /// a link's ask; one that names no open resource to the front. Each
+    /// thread's entries, in the buffer's order and its shape.
     ///
     /// # Panics
     /// A buffer that does not walk by its entries' heads: the caller's
@@ -691,8 +685,8 @@ pub struct SplitRead {
 }
 
 /// Call 6's form 1 keys by each key's slot, and form 2 numbers by each
-/// number's lowest bit, its group (spec/SHELL.md 2.15 item 2). None for
-/// another form.
+/// number's lowest bit, its group (spec/SHELL.md 2.15). None for another
+/// form.
 ///
 /// # Panics
 /// Operands that do not read: the caller's fault.

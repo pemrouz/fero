@@ -1,5 +1,5 @@
-// The config reader (spec/SURFACE.md 2.9; 5.7, A1's frame): the one file that reads flags,
-// `FERO_` variables and `fero.opt.ts` files (`config-cascade.1`).
+// The config reader (spec/SURFACE.md 2.9, 5.7): the one file that reads flags, `FERO_`
+// variables and `fero.opt.ts` files (`config-cascade.1`).
 //
 // A key's value comes from the first of six layers that holds it: a flag (`--fero.<key>`), the
 // call, a variable (`FERO_<KEY>`), the project's `fero.opt.ts`, the home folder's, then the
@@ -143,15 +143,15 @@ type Read = Readonly<Record<Layer, readonly Entry[]>>
  * The variables that are not config (5.7 pick 10), by their exact names: the switches tests,
  * tools and test builds read (the world's, the type check's, the gates', a test build's, and
  * each one the shell's test binaries and the timed runs read). Each is passed over as a key, but
- * at the open of the resource its first word names, where it is that resource's rung (A1's
- * review, fix 11). T5 reads the switches' names out of `crates/` and `perf/`.
+ * at the open of the resource its first word names, where it is that resource's rung. T5 reads
+ * the switches' names out of `crates/` and `perf/`.
  */
 export const NOT_CONFIG: ReadonlySet<string> = new Set([
   'FERO_ADDON', 'FERO_WASM', 'FERO_GUARD', 'FERO_TYPES', 'FERO_SPEC_DIR', 'FERO_SLOTS',
-  'FERO_BARE_ASKS', 'FERO_BARE_CORES', 'FERO_BARE_DIALS', 'FERO_BARE_EARLY', 'FERO_BARE_FAULT', 'FERO_BARE_FAULT_HUB', 'FERO_BARE_FLUSH_MS', 'FERO_BARE_HOP',
+  'FERO_BARE_ASKS', 'FERO_BARE_CORES', 'FERO_BARE_DIALS', 'FERO_BARE_EARLY', 'FERO_BARE_FAULT', 'FERO_BARE_FAULT_HUB', 'FERO_BARE_FLUSH_MS',
   'FERO_BARE_LEAD', 'FERO_BARE_LEASE_MS', 'FERO_BARE_LISTEN', 'FERO_BARE_METER', 'FERO_BARE_MORE', 'FERO_BARE_PANIC',
-  'FERO_BARE_PANIC_KERNEL', 'FERO_BARE_SPLIT', 'FERO_BARE_TAPE', 'FERO_BARE_THREADS', 'FERO_BARE_TLS', 'FERO_BARE_WAKE_US',
-  'FERO_PINS_LEAD', 'FERO_PINS_REPORT', 'FERO_PINS_SPLIT', 'FERO_PINS_THREADS',
+  'FERO_BARE_PANIC_KERNEL', 'FERO_BARE_TAPE', 'FERO_BARE_THREADS', 'FERO_BARE_TLS',
+  'FERO_PINS_LEAD', 'FERO_PINS_REPORT', 'FERO_PINS_STEPS', 'FERO_PINS_THREADS',
 ])
 
 const config = (resource: string, detail: string, hint: string): FeroError => refused('config', resource, { detail, hint })
@@ -434,7 +434,7 @@ const valueOf = (key: string, f: Found): { ok: unknown } | { why: string } => {
   const v = typeof f.value === 'string' && f.from !== 'call' ? f.value.trim() : f.value
   // The text forms (`true`, `1`, digits, a list at commas) are a flag's and a variable's alone,
   // which can carry nothing but text: a file's and the call's values are what they are (the
-  // frame's table; since A1's review, fix 8).
+  // frame's table).
   const text = f.from === 'flag' || f.from === 'env'
   // A flag given more than once gives a list: `hosts` takes it, every other key one value.
   if (f.from === 'flag' && Array.isArray(v) && key !== 'hosts') return { why: `a flag given more than once gives a list, and ${key} takes one value` }
@@ -591,13 +591,13 @@ export const openConfig = (name: unknown, call: Readonly<Record<string, unknown>
   return { server: server as boolean, from: top.said, seeds: () => one('hosts') as readonly string[] | undefined | FeroError }
 }
 
-/** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13 pick 10), for server/line.ts; undefined for none. */
+/** The addon's file a variable names (`FERO_ADDON`, SHELL 2.13), for server/line.ts; undefined for none. */
 export const addonNamed = (sources?: Sources): string | undefined => {
   const v = (sources ?? seam ?? processSources()).env['FERO_ADDON']
   return v === undefined || v === '' ? undefined : v
 }
 
-// ── The process's keys (`config-cascade.3`, pick 9) ─────────────────────────────────────────
+// ── The process's keys (`config-cascade.3`) ─────────────────────────────────────────
 
 /** The keys this process runs with. */
 interface Keys { readonly project?: string, readonly hosts?: readonly string[], readonly me?: number, readonly dir?: string, readonly listen?: boolean }
@@ -661,15 +661,15 @@ export const unlike = (given: Given, resource: string): FeroError | null =>
     return null
   }, null)
 
-// ── A fero.opt.ts file read as data (pick 4) ────────────────────────────────────────────────
+// ── A fero.opt.ts file read as data ────────────────────────────────────────────────
 
 /**
  * Reads a `fero.opt.ts` file's text as data: `export default`, one object literal of plain
  * values (texts in either quote, numbers, true, false, null, arrays and objects, keys as names
  * or quoted, a comma after the last item), then an optional `;`, comments anywhere between.
  * Gives the object, or the line of the first thing that is not data and what it is. What it
- * takes is also a module that exports the same object (pick 4): so a carriage return inside a
- * text, `\0` before a digit and a key `__proto__` are refused (A1's review, fix 12).
+ * takes is also a module that exports the same object: so a carriage return inside a text, `\0`
+ * before a digit and a key `__proto__` are refused.
  */
 export const readOpt = (text: string): { value: Record<string, unknown> } | { line: number, what: string } => {
   let i = 0

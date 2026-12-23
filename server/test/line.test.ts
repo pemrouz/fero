@@ -43,8 +43,8 @@ test('under a world the line goes in once, and comes out between seeds', () => {
 })
 
 test('off Linux x64 a live server is refused no-server-here before any load, at every start', () => {
-  // Through the loader's seam (spec/SHELL.md 2.8, "H8's review fixes", plant K): an addon that
-  // throws if it is ever opened.
+  // Through the loader's seam (spec/SHELL.md 2.8, plant K): an addon that throws if it is ever
+  // opened.
   const opened: string[] = []
   const open = (file: string): never => { opened.push(file); throw new Error('the addon was loaded') }
   const settings = { project: 'p', hosts: ['127.0.0.1:1'], me: 0, dir: '/nowhere' }

@@ -1,8 +1,8 @@
-// The `outputs` monitor of `text-key` (server/DESIGN.md 2.8, as built at S6, picks 18 to 20; 5.2's
-// row): what a server life's app reads through `data` over a server's rows. At each life's open of
-// each resource the app builds the views pick 18 names over the handle's `data`, and a `connect`
-// mirror; the runner captures them inside the server's step, at the open and after each turn whose
-// takes held a kind 7 or kind 8 item of the resource. Each capture reds:
+// The `outputs` monitor of `text-key` (server/DESIGN.md 2.8; 5.2's row): what a server life's app
+// reads through `data` over a server's rows. At each life's open of each resource the app builds
+// the views pick 18 names over the handle's `data`, and a `connect` mirror; the runner captures
+// them inside the server's step, at the open and after each turn whose takes held a kind 7 or kind
+// 8 item of the resource. Each capture reds:
 //
 //   (a) a long-lived output that differs from the same view built fresh over a new `filter` of
 //       `data` (a view made twice on one parent is shared, so the fresh ones need a parent of

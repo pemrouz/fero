@@ -1,58 +1,56 @@
-// The app code a world server runs, one a life (server/DESIGN.md 2.10, as built at S5, "What
-// the runner hands over"): at its start, each resource of its configuration by the product's
-// open, `fero(name, { server: true })`, with `listen: false` on a world of one server (TEST-01's
-// world); once, a name the world does not bind, which must be refused `unbound`; and with the
-// TypeScript clients `#sessions` by the main thread's own open, the stand-in until S5b. With the
-// readers' dial, at their due turn, a local reader of each group of the first resource, from 0
-// on that group's first partition's slot, in log mode; each throws at its first batch, so the
-// turn's fault boundary is met on seeds (J9).
+// The app code a world server runs, one a life (server/DESIGN.md 2.10): at its start, each
+// resource of its configuration by the product's open, `fero(name, { server: true })`, with
+// `listen: false` on a world of one server (TEST-01's world); once, a name the world does not
+// bind, which must be refused `unbound`; and with the TypeScript clients `#sessions` by the main
+// thread's own open, the stand-in until S5b. With the readers' dial, at their due turn, a local
+// reader of each group of the first resource, from 0 on that group's first partition's slot, in
+// log mode; each throws at its first batch, so the turn's fault boundary is met on seeds (J9).
 //
-// Since S5a (2.10, as built at S5a, "The seeded scenario"), on `base` with the TypeScript
-// clients: once its open of `totals` resolves, the life writes its own row `["srv<n>"]` twice,
-// `life × 100 + 1` then `+ 2`, on that handle; then it opens `totals` again, and when that
-// handle comes writes `["srv<n>x"]` on it and destroys it at once, in the same step. The two
-// must end `done`, the third `destroyed`, outcome `refused` (J7); a write that ends otherwise
-// is red at once, and one not ended is red at the end. The `done` ones go to `finish`.
+// Since S5a (2.10, "The seeded scenario"), on `base` with the TypeScript clients: once its open
+// of `totals` resolves, the life writes its own row `["srv<n>"]` twice, `life × 100 + 1` then `+
+// 2`, on that handle; then it opens `totals` again, and when that handle comes writes
+// `["srv<n>x"]` on it and destroys it at once, in the same step. The two must end `done`, the
+// third `destroyed`, outcome `refused` (J7); a write that ends otherwise is red at once, and one
+// not ended is red at the end. The `done` ones go to `finish`.
 //
-// Since S7a (2.9, as built at S7, "The `methods` configuration"), on `methods` each life opens
-// `totals` with three methods, each on the row it is called on: `stamp(v)` sets it to v and
-// returns its path; `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its
-// path; `boom(v)` sets it to v and throws. `run-writes` watches each write a handler makes: it
-// ends `done` or `unknown` while the life lives, unless it was refused at issue, and the heal
-// waits for those of the live lives; the `done` ones go to `finish`.
+// Since S7a (2.9, "The `methods` configuration"), on `methods` each life opens `totals` with
+// three methods, each on the row it is called on: `stamp(v)` sets it to v and returns its path;
+// `twice(v)` sets it to v, awaits that, sets it to v + 1 and returns its path; `boom(v)` sets it
+// to v and throws. `run-writes` watches each write a handler makes: it ends `done` or `unknown`
+// while the life lives, unless it was refused at issue, and the heal waits for those of the live
+// lives; the `done` ones go to `finish`.
 //
-// Since S7b (2.9, as built at S7b, "The `methods` scenario, S7b") `totals` has four more:
-// `spread(v)` writes v to `totals.<q>` with no await and returns `{ at, ended }`, `ended` made
-// true once that write ends; `chain(v)` returns `await ctx.at.relay(v)`, and `relay(v)`
-// `await ctx.at.stamp(v)`; `fan(v)`, a root call, writes v to `totals.<q>` with no await, then
-// returns `await ctx.data[p].stamp(v)`, p the partition v mod 6 names. `q` is the first of the
-// six partitions not in the group of the row the call names, or for `fan` of p. A handler's own
-// write is watched by `run-writes` as a hand-in's is.
+// Since S7b (2.9, "The `methods` scenario, S7b") `totals` has four more: `spread(v)` writes v to
+// `totals.<q>` with no await and returns `{ at, ended }`, `ended` made true once that write ends;
+// `chain(v)` returns `await ctx.at.relay(v)`, and `relay(v)` `await ctx.at.stamp(v)`; `fan(v)`, a
+// root call, writes v to `totals.<q>` with no await, then returns `await ctx.data[p].stamp(v)`, p
+// the partition v mod 6 names. `q` is the first of the six partitions not in the group of the row
+// the call names, or for `fan` of p. A handler's own write is watched by `run-writes` as a
+// hand-in's is.
 //
-// Since the deriver's R4b (server/derive/DESIGN.md 6.4, R4b's picks 2, 4 and 6), in a
-// configuration with a deriver and the TypeScript clients: each life opens `#groups` as it opens
-// `#sessions`, and once its opens of `orders` resolve writes its own rows there, `r<n>.<life>`
-// set to the life, `x<n>.<life>` set to 1, then `r<n>.<life>` removed, each to end `done`; a
-// deriving server's life calls `derive(orders, totals, fn)` once both opens resolve.
+// Since the deriver's R4b (server/derive/DESIGN.md 5.1), in a configuration with a deriver and
+// the TypeScript clients: each life opens `#groups` as it opens `#sessions`, and once its opens
+// of `orders` resolve writes its own rows there, `r<n>.<life>` set to the life, `x<n>.<life>` set
+// to 1, then `r<n>.<life>` removed, each to end `done`; a deriving server's life calls
+// `derive(orders, totals, fn)` once both opens resolve.
 //
 // Since R4c (its pick 3), in `behind`, `cut` and `cut-one`: each life of server 0, once its `fn`
 // has run 4 records, stops its deriver and writes 64 rows of `orders` one at a time, `b<n>.<life>.<k>`
-// set to `k`, each to end `done` (or, since S5b, `lapsed`, at a lapse of the life's session); then
-// in the two cut rows has the world cut `orders`' log, and calls `derive()` again at once.
+// set to `k`, each to end `done` (or, `lapsed`, at a lapse of the life's session); then in the
+// two cut rows has the world cut `orders`' log, and calls `derive()` again at once.
 //
-// Since S5c (server/DESIGN.md 2.13, as built at S5c, pick 6), in `base`, `crash` and `cut` with
-// the TypeScript clients: a life asks a fresh point of each resource once its open resolves, and
-// again a gap after the last one ended, until three are reached or eight asked. Each must end
-// while the life lives.
+// Since S5c (server/DESIGN.md 2.13), in `base`, `crash` and `cut` with the TypeScript clients: a
+// life asks a fresh point of each resource once its open resolves, and again a gap after the last
+// one ended, until three are reached or eight asked. Each must end while the life lives.
 //
-// Since S6 (2.8, as built at S6, picks 18 and 19), the runner may give `opened`: called with each
-// first open's handle once it resolves, so on `text-key` the life builds its views over the
-// handle's `data` (outputs.ts). A throw there is the life's fault.
+// Since S6 (2.8), the runner may give `opened`: called with each first open's handle once it
+// resolves, so on `text-key` the life builds its views over the handle's `data` (outputs.ts). A
+// throw there is the life's fault.
 import { fero, type ServerOpened } from '../server/open.ts'
 import { type Main } from '../server/main.ts'
 import type { Ctx } from '../server/run.ts'
 import { FeroError } from '../client/src/error.ts'
-import { type Ack, type Handle } from '../client/src/write.ts'
+import { type Ack, type Handle } from '../client/src/handle.ts'
 import { Writer } from '../client/src/codec/num.ts'
 import { putSub, LOG, WHOLE } from '../client/src/codec/flow.ts'
 import { slotOfText } from '../client/src/codec/slot.ts'
@@ -116,7 +114,7 @@ export interface At {
 /** A row's group, by the world's layout: split at slot 2,048. */
 const groupOfRow = (row: string): number => (slotOfText(row) >= 2048 ? 1 : 0)
 
-/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write (S7b). */
+/** The first of the six partitions not in `row`'s group: where `spread` and `fan` write. */
 const otherOf = (row: string): string => PARTS.find((p) => groupOfRow(p) !== groupOfRow(row)) as string
 
 /** The row a lens's path names: its text's second step. */
@@ -271,7 +269,7 @@ export class ServerApp {
     })
   }
 
-  /** A fresh point of the life not ended, or null (S5c's pick 6). */
+  /** A fresh point of the life not ended, or null. */
   pointsWaiting(): string | null {
     return this.#pointsOpen > 0 ? `${this.#pointsOpen} fresh point${this.#pointsOpen === 1 ? '' : 's'} never ended` : null
   }
@@ -430,8 +428,8 @@ export class ServerApp {
       const code = e instanceof FeroError ? e.code : String(e)
       const outcome = e instanceof FeroError ? e.outcome : '?'
       w.answer = { done: false, code, outcome }
-      // A life's lapse is a client's (server DESIGN 2.12, S5b pick 11): its writes go on to their
-      // own answers, and a write its group judged after the session's end is told `lapsed`.
+      // A life's lapse is a client's (server DESIGN 2.12): its writes go on to their own answers,
+      // and a write its group judged after the session's end is told `lapsed`.
       if (code === 'lapsed' && outcome === 'refused') return
       if (want !== 'destroyed' || code !== 'destroyed' || outcome !== 'refused') this.fault ??= `${where} ended ${code}, outcome ${outcome}, not ${want === 'done' ? 'done' : 'destroyed, refused'}`
     })
@@ -461,7 +459,7 @@ export class ServerApp {
       putSteps(out, [w.row])
       putPosition(out, v.epoch, v.seq)
     }
-    // A handler's write told `done` goes to `finish` too (S7a); its row is the lens's path.
+    // A handler's write told `done` goes to `finish` too; its row is the lens's path.
     for (const w of this.#runWrites) {
       if (w.answer === null || !w.answer.done) continue
       const [name, ...row] = w.row.split('.')

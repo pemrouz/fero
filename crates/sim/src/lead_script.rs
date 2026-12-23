@@ -2,8 +2,7 @@
 //! "Schedules and chaos", "Scripted scenarios").
 //!
 //! Each is a calm, deterministic run built with the executive's
-//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`, in the
-//! style of P2's `fresh`. Clients make no asks of their own: the script
+//! `crash_now`, `cut_now`, `cut_peers_now`, `restart_now` and `act`. Clients make no asks of their own: the script
 //! makes each one. A script may hold a copy's applies past an index, so the
 //! commit runs ahead of the apply, and may start a leader transfer.
 //!
@@ -14,7 +13,7 @@
 //! Each runs on the path `P` (the kernel's design, 5.3): the model's, or
 //! the kernel's driven through its door. A plant is the path's own: the
 //! page's on the model's path, a rule id switched off on the kernel's
-//! (`Plant::RuleOff`, since step B9).
+//! (`Plant::RuleOff`).
 //!
 //! It also holds the **stand-in main thread** (the page's E13): what
 //! JavaScript does on a server. It takes, reads rows as of the last take,

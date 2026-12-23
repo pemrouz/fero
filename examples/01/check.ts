@@ -1,4 +1,4 @@
-// The first example's check (spec/SHELL.md 2.12, and "As built at H9" for its picks):
+// The first example's check (spec/SHELL.md 2.12 for its picks):
 //
 //   node examples/01/check.ts
 //

@@ -1,5 +1,5 @@
-//! The boot table (spec/SHELL.md 5.3; 2.5, "As built at H3"): each row
-//! of `tests/common/jrows.rs`'s `BOOT_ROWS` with every rule on.
+//! The boot table (spec/SHELL.md 5.3; 2.5): each row of
+//! `tests/common/jrows.rs`'s `BOOT_ROWS` with every rule on.
 //! `tests/plants.rs` runs the same rows with each rule switched off in
 //! turn.
 

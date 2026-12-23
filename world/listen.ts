@@ -1,7 +1,7 @@
-// The listener of `still --listen` (the recorder's page 5.4, as built at R6; NOTES 52's count): a
-// view over a server life's `data` for `orders`, which makes `data` listen to the resource and
-// read its rows through the backing. This file loads `data`, so the runner loads it only with the
-// TypeScript clients, as it loads `outputs.ts`.
+// The listener of `still --listen` (the recorder's page 5.4; NOTES 52's count): a view over a
+// server life's `data` for `orders`, which makes `data` listen to the resource and read its rows
+// through the backing. This file loads `data`, so the runner loads it only with the TypeScript
+// clients, as it loads `outputs.ts`.
 import type { Data } from '../server/backing.ts'
 
 /** A row that is a text counts its length; any other counts 0. */

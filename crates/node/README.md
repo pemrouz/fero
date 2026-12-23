@@ -20,7 +20,7 @@ loader refuses `no-server-here` (126) before any load.
 A refusal throws an `Error` whose `code` is its SHAPES 11.7 name
 (`config`, `dir-held`, and boot's `dir-condemned`, `group-tainted` and
 `dir-version` among them). The disk's or the system's error at the start
-throws one with no `code` (SHELL 7.3 item 17). These are refused with a plain `Error`
+throws one with no `code` (SHELL 1.1). These are refused with a plain `Error`
 before the call is an input: a call from a Node environment other than
 the one that started the server, a buffer that overlaps part of the take
 room, and a `Uint8Array` over a `SharedArrayBuffer` (settings, an input or

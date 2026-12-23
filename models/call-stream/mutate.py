@@ -66,8 +66,10 @@ again, when its planted model and its cfg are the same as now; a live run is
 always made again, since the walk's verdict is not in TLC's output).
 
 Each result is written to results/mutants.json as soon as it is known, so a
-stage that stops keeps what it found.  misses.txt beside this file explains
-each one-line mistake that is not caught; --report puts it in mutants.md.
+stage that stops keeps what it found.  That file is not in git, so only
+--report writes mutants.md, once the file holds every stage's rows.  misses.txt
+beside this file explains each one-line mistake that is not caught; --report
+puts it in mutants.md.
 
 Usage: mutate.py stage3 CAND... [--only ID...]
                                     the plants and need probes on these candidates
@@ -563,7 +565,6 @@ def save(rows):
     old.update({(r["id"], r["cand"]): r for r in rows})
     allrows = [old[k] for k in sorted(old)]
     json.dump(allrows, open(path, "w"), indent=1)
-    report(allrows)
 
 # The groups of mutants.md.
 STAGE3_GROUPS = [("plant", "Named stream plants (stage 3)",

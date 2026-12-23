@@ -1,12 +1,11 @@
-// What a life's kernel threads had between them, on tapes made by hand (spec/SHELL.md 2.15, "As
-// built at HT6: the picks", 6, 7, 15, 16 and 18): two threads that each hold a group of `orders` and
-// one of `stock` (spec/SHARED.md), or a thread a group. A hand-off of one resource passed over
-// before a later one of the other; one to every thread (a lapse) that no thread took, and the
-// thread that takes one it never should; an ask of one resource missing beside the other's; one
-// frame a thread takes in two parts; one sub number on two resources; and an ask that makes several
-// records (pick 18). And the picture that holds a write (spec/RECORDER.md 2.10, "A picture holds a
-// write by its place"). A seed's world makes few of these, and which is its draws', so each is made
-// here and each planted fault is red by its words.
+// What a life's kernel threads had between them, on tapes made by hand (spec/SHELL.md 2.15): two
+// threads that each hold a group of `orders` and one of `stock` (spec/SHELL.md 2.15), or a thread a
+// group. A hand-off of one resource passed over before a later one of the other; one to every
+// thread (a lapse) that no thread took, and the thread that takes one it never should; an ask of
+// one resource missing beside the other's; one frame a thread takes in two parts; one sub number on
+// two resources; and an ask that makes several records. And the picture that holds a write
+// (spec/RECORDER.md 2.10, "A picture holds a write by its place"). A seed's world makes few of
+// these, and which is its draws', so each is made here and each planted fault is red by its words.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { HEADER } from '../tape.ts'

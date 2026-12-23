@@ -12,12 +12,10 @@
 //! A buffer given back twice, or read once given back, is a fault, and
 //! panics: two rows would share one buffer.
 //!
-//! In slice 1b a long row is never edited where a reader may be reading:
-//! its first edit in a window writes a new buffer, and the old one becomes
-//! the window's saved copy (ROWSTORE part 2). That comes with the reader on
-//! another thread (1b). In slice 1a a buffer is edited in place: before a
-//! row's first edit in a window, the window copies its value's bytes into
-//! its own saved copies (`window.rs`, step B8).
+//! A buffer is edited in place, since only the group's own thread reads it:
+//! before a row's first edit in a window, the window copies its value's
+//! bytes into its own saved copies (`window.rs`). ROWSTORE part 2 says what
+//! a reader on another thread would need instead.
 
 use alloc::vec::Vec;
 

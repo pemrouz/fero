@@ -1,6 +1,6 @@
-// world/endpoint.ts, a client endpoint of the full-stack world (server/DESIGN.md 2.1, as built at
-// S4b): a client that closes a link reaches the world through `finish`, and a step the world
-// names for another endpoint throws.
+// world/endpoint.ts, a client endpoint of the full-stack world (server/DESIGN.md 2.1): a client
+// that closes a link reaches the world through `finish`, and a step the world names for another
+// endpoint throws.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { install, uninstall } from '../../client/src/world.ts'

@@ -1,5 +1,5 @@
 //! A journal segment and its rows (SHAPES 6.3 to 6.6, 11.5; `spec/RECORDER.md`
-//! 5.1, as built at R4).
+//! 5.1).
 //!
 //! **Golden files**, in `golden/` as `journal-*.txt` and `bad-journal-*.txt`,
 //! in `tests/golden.rs`'s form: the first line is `= ` and the case's meaning
@@ -13,9 +13,8 @@
 //! has a case here, and every case a file.
 //!
 //! **The rest**: a torn last row is cut at every byte, and a whole wrong row
-//! refused where it is; each kind written and read back; an entry row (since
-//! slice 1b's H3, spec/SHELL.md 3.1) read into its parts and written from
-//! them.
+//! refused where it is; each kind written and read back; an entry row
+//! (spec/SHELL.md 3.1) read into its parts and written from them.
 
 use std::fs;
 use std::path::Path;

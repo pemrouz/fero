@@ -1,6 +1,6 @@
-//! Quiet groups' kernel half (spec/HEAL.md 2.9, step G11's kernel half):
-//! one [`Quiet`] a copy of a group, which says whether Node ticks the
-//! copy's Raft, and when a quiet copy next needs a look.
+//! Quiet groups' kernel half (spec/HEAL.md 2.9): one [`Quiet`] a copy of a
+//! group, which says whether Node ticks the copy's Raft, and when a quiet
+//! copy next needs a look.
 //!
 //! A **quiet** group sends nothing: its leader stops its heartbeats and its
 //! followers stop their election timers. A leader makes its group quiet

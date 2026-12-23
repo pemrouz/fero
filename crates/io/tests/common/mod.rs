@@ -32,7 +32,7 @@ use fault::{FaultDisk, Who, World};
 pub type Row = fn() -> Result<(), String>;
 
 /// The lease table's dials: a lease of 300 ms, a touch each 15 ms, a poll
-/// each 5 ms (SHELL 2.4, "As built at H2").
+/// each 5 ms (SHELL 2.4).
 pub const DIALS: Dials = Dials { lease_ns: 300_000_000, touch_ns: 15_000_000, poll_ns: 5_000_000 };
 
 /// One lease, as nanoseconds.

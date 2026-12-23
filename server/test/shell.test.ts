@@ -1,7 +1,7 @@
-// The live shell's stepping (server/shell.ts, stepper(); spec/SHELL.md 2.8, "As built at H8",
-// pick 12, and "H8's review fixes", plant E), with a macrotask queue of the test's own, so the
-// order is held exactly: one step at a time, a step's finish() one macrotask after its turn,
-// and a wake or a want that comes during a step taken by a step at that step's finish.
+// The live shell's stepping (server/shell.ts, stepper(); spec/SHELL.md 2.8, plant E), with a
+// macrotask queue of the test's own, so the order is held exactly: one step at a time, a
+// step's finish() one macrotask after its turn, and a wake or a want that comes during a step
+// taken by a step at that step's finish.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { stepper, watchSteps, type Steps } from '../shell.ts'

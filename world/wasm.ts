@@ -1,9 +1,9 @@
-// The WASM build of the simulator, as the full-stack world's runner drives it (server/DESIGN.md
-// 2.1, as built at S4a and S4b): the module, built by cargo as crates/wasm/full-compare.sh builds
-// it unless FERO_WASM names one, and its exports as typed calls. The ABI is plain numbers and two
-// buffers in the module's memory, one written here (`full_in`) and one read (`full_out_ptr`,
-// `full_out_len`); a 64-bit number crosses as two 32-bit halves, low half first. The exports and
-// their bytes are listed in crates/wasm/src/full.rs.
+// The WASM build of the simulator, as the full-stack world's runner drives it (server/DESIGN.md 2.1
+// and S4b): the module, built by cargo as crates/wasm/full-compare.sh builds it unless FERO_WASM
+// names one, and its exports as typed calls. The ABI is plain numbers and two buffers in the
+// module's memory, one written here (`full_in`) and one read (`full_out_ptr`, `full_out_len`); a
+// 64-bit number crosses as two 32-bit halves, low half first. The exports and their bytes are
+// listed in crates/wasm/src/full.rs.
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
@@ -14,14 +14,14 @@ export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 
 /**
  * The configurations, by their index in the module (0 `base`, 1 `solo`, 2 `derive`, 3 `crash`, 4
- * `two`, 5 `methods` since S7a, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the
- * client's C9c, 10 `still` since the recorder's R6). `lapse`, since the server's S5b, and `text-key`, since S6, have none of their
- * own: each runs `base`'s world (`rustIndex`).
+ * `two`, 5 `methods`, 6 `behind`, 7 `cut`, 8 `cut-one` since R4c, 9 `churn` since the client's C9c,
+ * 10 `still`). `lapse` and `text-key`, have none of their own: each runs `base`'s world
+ * (`rustIndex`).
  */
 export const CONFIGS = ['base', 'solo', 'derive', 'crash', 'two', 'methods', 'behind', 'cut', 'cut-one', 'churn', 'still', 'disk', 'lapse', 'text-key'] as const
 export type ConfigName = typeof CONFIGS[number]
 
-/** One seed in this many rests (server/DESIGN.md 2.5, "Seeds that rest"). */
+/** One seed in this many rests (server/DESIGN.md 2.5). */
 const REST_EVERY = 4n
 
 /**
@@ -32,23 +32,23 @@ const REST_EVERY = 4n
 export const rests = (config: ConfigName, seed: bigint): boolean => seed % REST_EVERY === 0n && config !== 'solo' && config !== 'still'
 
 /**
- * What a deriver's server life does to fall behind (the deriver's page 6.4, R4c's pick 3): stop
- * its deriver, write rows past `flow`'s ring and start it again, with the world's cut of the
- * source's log between, and in `cut` a wait.
+ * What a deriver's server life does to fall behind (the deriver's page 5.1): stop its deriver,
+ * write rows past `flow`'s ring and start it again, with the world's cut of the source's log
+ * between, and in `cut` a wait.
  */
 export type Pause = 'behind' | 'cut' | 'cut-one'
 
 /**
  * What each configuration is (the world's `FullConfig`; server/DESIGN.md 2.1, 5.1). `methods`
- * (2.9, as built at S7, S7a) is `base`'s world with no scripted frames, where the TypeScript
- * clients call the methods each server life gives `totals`.
+ * (2.9) is `base`'s world with no scripted frames, where the TypeScript clients call the methods
+ * each server life gives `totals`.
  */
 export const CONFIG: Record<ConfigName, { servers: number, clients: number, resources: readonly string[], scripted: boolean, derivers: readonly number[], pause?: Pause, after?: number, world?: ConfigName, points?: boolean }> = {
-  // `points` (server/DESIGN.md 2.13, as built at S5c, pick 6): each life asks fresh points.
+  // `points` (server/DESIGN.md 2.13): each life asks fresh points.
   base: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
   solo: { servers: 1, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
-  // The deriver's page 5.1 and 6.4 (R4b's picks 2 and 8): `base` with a deriver on server 0, that
-  // with crashes three times as likely, and that with a second deriver on server 1.
+  // The deriver's page 5.1 and 6.4: `base` with a deriver on server 0, that with crashes three
+  // times as likely, and that with a second deriver on server 1.
   derive: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0] },
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], points: true },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
@@ -59,21 +59,21 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
   // R4c's amendment 1: `cut-one` pauses after 16 records, not 4; so does `behind` since the relay change.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
-  // The recorder's R6 (its page's 5.4, as built at R6): three servers, one client, `orders` alone, no chaos; its app
-  // makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
+  // The recorder's R6 (its page's 5.4): three servers, one client, `orders` alone, no chaos; its
+  // app makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
   still: { servers: 3, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
   // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
   // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
-  // H4c (spec/SHELL.md 5.1, as built at H4c): `base`'s world under `Inside`, the Rust half's own,
-  // whose flushes take E-01's times, drawn, and whose crashes are three times as likely.
+  // H4c (spec/SHELL.md 5.1): `base`'s world under `Inside`, the Rust half's own, whose flushes take
+  // E-01's times, drawn, and whose crashes are three times as likely.
   disk: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
-  // The server's S5b (server/DESIGN.md 2.12, pick 12): `base`'s world, the Rust half's own, in which
-  // client 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
+  // The server's S5b (server/DESIGN.md 2.12): `base`'s world, the Rust half's own, in which client
+  // 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
-  // The server's S6 (server/DESIGN.md 2.8, as built at S6, picks 18 to 20): `base`'s world, whose
-  // server lives, with the TypeScript clients, build views over each resource's `data` (outputs.ts).
+  // The server's S6 (server/DESIGN.md 2.8): `base`'s world, whose server lives, with the TypeScript
+  // clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
 }
 
@@ -83,13 +83,13 @@ export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still'
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
 export const rustIndex = (config: ConfigName): number => CONFIGS.indexOf(CONFIG[config].world ?? config)
 
-/** One group's cut of a log (R4c's pick 4): its number, its cut index, each slot's last sequence up to it. */
+/** One group's cut of a log: its number, its cut index, each slot's last sequence up to it. */
 export interface Cut { readonly group: number, readonly index: number, readonly at: ReadonlyMap<number, number> }
 
 /**
- * How a server's groups sit on its kernel threads (spec/SHELL.md 2.15, as built at HT3), by the
- * module's number: `one`, every group on one Node; `group`, a Node a group and the front; `shared2`
- * to `shared4`, that many Nodes the groups share and the front (spec/SHARED.md).
+ * How a server's groups sit on its kernel threads (spec/SHELL.md 2.15), by the module's number:
+ * `one`, every group on one Node; `group`, a Node a group and the front; `shared2` to `shared4`,
+ * that many Nodes the groups share and the front (spec/SHELL.md 2.15).
  */
 export const THREADS = ['one', 'group', 'shared2', 'shared3', 'shared4'] as const
 export type Threads = typeof THREADS[number]
@@ -137,7 +137,7 @@ export interface WasmModule { readonly compiled: unique symbol }
  */
 interface Wasm {
   Module: new (bytes: Uint8Array) => WasmModule
-  Instance: new (module: WasmModule, imports: object) => { exports: unknown }
+  Instance: new (module: WasmModule) => { exports: unknown }
 }
 const WA = (globalThis as unknown as { WebAssembly: Wasm }).WebAssembly
 
@@ -194,8 +194,8 @@ interface Exports {
   full_rot(config: number, server: number): void
   full_cut(len: number): number
   full_committed(len: number, group: number, from: number): number
-  p2_panic_ptr(): number
-  p2_panic_len(): number
+  panic_ptr(): number
+  panic_len(): number
 }
 
 /**
@@ -221,12 +221,12 @@ const u64 = (l: number, h: number): bigint => (BigInt(h >>> 0) << 32n) | BigInt(
 
 /**
  * What a seed's Node was made with, as the instance's dials stood at its start (spec/RECORDER.md
- * 2.7, as built at R5): a trace's `run.txt`, so a replay can make each life's Node again. `rot` is
- * the fault seed's dial, and the replay does not need it: the journal holds the bad batch.
+ * 2.7): a trace's `run.txt`, so a replay can make each life's Node again. `rot` is the fault seed's
+ * dial, and the replay does not need it: the journal holds the bad batch.
  */
 export interface RunInfo {
   config: ConfigName, seed: bigint, every: number | null, ringCap: number | null, ruleOff: string | null, rot: number | null
-  /** How the seed's servers' groups sat on their kernel threads (HT3's pick 10). */
+  /** How the seed's servers' groups sat on their kernel threads. */
   threads: Threads
 }
 
@@ -235,7 +235,7 @@ export interface ReplayAt { life: number, thread: number, input: number, event: 
 
 /**
  * One instance of the module, its exports as typed calls. A trap leaves it spent: the caller makes
- * a new one (`fresh`). It remembers each dial it sets, for a trace's `run.txt` (R5).
+ * a new one (`fresh`). It remembers each dial it sets, for a trace's `run.txt`.
  */
 export class Sim {
   readonly module: WasmModule
@@ -252,8 +252,7 @@ export class Sim {
   static #defaults(): RunInfo { return { config: 'base', seed: 0n, every: 1, ringCap: null, ruleOff: null, rot: null, threads: DEFAULT_THREADS } }
 
   static #instance(module: WasmModule): Exports {
-    // The module imports `fero.batch` for probe P2's world; this world never calls it.
-    return new WA.Instance(module, { fero: { batch() {} } }).exports as unknown as Exports
+    return new WA.Instance(module).exports as unknown as Exports
   }
 
   /** A new instance, after a trap: its dials are the module's own again. */
@@ -279,8 +278,8 @@ export class Sim {
 
   /** The text of the panic that trapped the module, or '' when none did. */
   panicText(): string {
-    const len = this.x.p2_panic_len()
-    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.p2_panic_ptr(), len))
+    const len = this.x.panic_len()
+    return len === 0 ? '' : new TextDecoder().decode(new Uint8Array(this.x.memory.buffer, this.x.panic_ptr(), len))
   }
 
   begin(config: ConfigName, seed: bigint): void {
@@ -322,7 +321,7 @@ export class Sim {
   hash(): string { return (this.x.full_hash_hi() >>> 0).toString(16).padStart(8, '0') + (this.x.full_hash_lo() >>> 0).toString(16).padStart(8, '0') }
   /** 0 the heal's calm ticks, 1 crashes, 2 cuts, 3 messages lost, 4 leader gains; the rest as crates/wasm/src/full.rs lists them, 13 the steps the seed's Nodes took. */
   count(which: number): number { return this.x.full_count(which) >>> 0 }
-  /** One of `flow`'s dials as the Rust half's configuration sets it, in bytes: 0 the ring cap, 1 the part cap, 2 the link queue cap, which follows `threads` (the setting of the seeds to come), 3 the frame budget (C9c's pick 9). */
+  /** One of `flow`'s dials as the Rust half's configuration sets it, in bytes: 0 the ring cap, 1 the part cap, 2 the link queue cap, which follows `threads` (the setting of the seeds to come), 3 the frame budget. */
   flowDial(config: ConfigName, which: 0 | 1 | 2 | 3): number { return this.x.full_flow_dial(rustIndex(config), which) >>> 0 }
   ruleOff(id: string | null): void {
     this.x.rule_off(id === null ? 0 : this.input(new TextEncoder().encode(id)))
@@ -337,15 +336,15 @@ export class Sim {
   healTicks(n: number): void { this.x.full_heal_ticks(n) }
   /** A life's readers: the tick they fall due, or null once made. */
   readerDue(server: number, tick: number | null): void { this.x.full_reader_due(server, tick === null ? 0xffffffff : tick) }
-  /** The tick a server's main thread asks to step at, or none (the deriver's page 6.4, R4b's pick 5). */
+  /** The tick a server's main thread asks to step at, or none (the deriver's page 5.1). */
   due(server: number, tick: number | null): void { this.x.full_due(server, tick === null ? 0xffffffff : tick) }
   /** Whether Node woke the server's main thread for the turn just given, or it only fell due. */
   woke(server: number): boolean { return this.x.full_woke(server) === 1 }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
-  // R4's (spec/RECORDER.md 5.1, as built at R4).
+  // R4's (spec/RECORDER.md 5.1).
   /** The trap table's address: `TRAP_THREADS` rows a server, each four u64, read after a trap with no call. */
   tapes(): number { return this.x.full_tapes() >>> 0 }
-  // HT3's (spec/SHELL.md 2.15, as built at HT3).
+  // HT3's (spec/SHELL.md 2.15).
   /** How a server's groups sit on its kernel threads, in the seeds begun after. */
   threads(t: Threads): void {
     this.x.full_threads(THREADS.indexOf(t))
@@ -386,9 +385,9 @@ export class Sim {
   }
   /**
    * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
-   * copy's applied index, one after another (client DESIGN 2.16 pick 3). Read after `finish`.
+   * copy's applied index, one after another (client DESIGN 5.1). Read after `finish`.
    */
-  // R5's (spec/RECORDER.md 2.7, as built at R5).
+  // R5's (spec/RECORDER.md 2.7).
   /**
    * Replays one server's tapes, the first of life `first`, in `full_trace`'s layout: the inputs
    * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
@@ -400,10 +399,10 @@ export class Sim {
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
   }
   /**
-   * R9's (spec/RECORDER.md 2.8, as built at R9): one life replayed, `bytes` that life's tapes then
-   * the server's journal in `full_trace`'s layout, and its line view, copied; or the text of the
-   * first difference. Of a run under `group` it runs the line's hub again over the front's records,
-   * each part the thread's own replay's (HT3's pick 11). A fault in Node traps: read `replayAt` then.
+   * R9's (spec/RECORDER.md 2.8): one life replayed, `bytes` that life's tapes then the server's
+   * journal in `full_trace`'s layout, and its line view, copied; or the text of the first
+   * difference. Of a run under `group` it runs the line's hub again over the front's records, each
+   * part the thread's own replay's. A fault in Node traps: read `replayAt` then.
    */
   replayLines(run: RunInfo, server: number, life: number, bytes: Uint8Array): Uint8Array | string {
     const n = this.x.full_replay_lines(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
@@ -411,10 +410,10 @@ export class Sim {
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /**
-   * R7's (spec/RECORDER.md 2.10, as built at R7): the tape of one kernel thread of a life replayed,
-   * `bytes` that tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for each input the
-   * frames Node handed out and the batches it proposed; or the text of the first difference. A
-   * fault in Node traps: read `replayAt` then.
+   * R7's (spec/RECORDER.md 2.10): the tape of one kernel thread of a life replayed, `bytes` that
+   * tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for
+   * each input the frames Node handed out and the batches it proposed; or the text of the first
+   * difference. A fault in Node traps: read `replayAt` then.
    */
   replaySent(run: RunInfo, server: number, life: number, thread: number, bytes: Uint8Array): Uint8Array | string {
     const n = this.x.full_replay_sent(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, thread, this.input(bytes))
@@ -422,10 +421,10 @@ export class Sim {
     return n !== 0 ? new TextDecoder().decode(out) : out.slice()
   }
   /**
-   * HT6's (spec/SHELL.md 2.15, "As built at HT6: the picks", 3): one life replayed, each of its
-   * `count` kernel threads once, `bytes` their tapes then the server's journal in `full_trace`'s
-   * layout: each thread's sent view, in thread order, and the life's line view, copied; or the
-   * text of the first difference. A fault in Node traps: read `replayAt` then.
+   * HT6's (spec/SHELL.md 2.15): one life replayed, each of its `count` kernel threads once, `bytes`
+   * their tapes then the server's journal in `full_trace`'s layout: each thread's sent view, in
+   * thread order, and the life's line view, copied; or the text of the first difference. A fault in
+   * Node traps: read `replayAt` then.
    */
   replayViews(run: RunInfo, server: number, life: number, count: number, bytes: Uint8Array): { sent: Uint8Array[], lines: Uint8Array } | string {
     const n = this.x.full_replay_views(rustIndex(run.config), lo(run.seed), hi(run.seed), server, run.every ?? 1, run.ringCap ?? 0, THREADS.indexOf(run.threads), life, this.input(bytes))
@@ -461,7 +460,7 @@ export class Sim {
     return out.slice()
   }
 
-  /** The world cuts each group's log of resource `name` as a reader below the ring sees it (R4c's pick 4). */
+  /** The world cuts each group's log of resource `name` as a reader below the ring sees it. */
   cut(name: string): Cut[] {
     const n = this.x.full_cut(this.input(new TextEncoder().encode(name))) >>> 0
     const out = this.output()
@@ -482,7 +481,7 @@ export class Sim {
 
   /**
    * One group's committed batches from index `from`, as the copy with the highest commit index on
-   * its disk holds them (R4c's pick 5), copied, with that commit index.
+   * its disk holds them, copied, with that commit index.
    */
   committed(name: string, group: number, from: number): { commit: number, batches: Uint8Array } {
     const n = this.x.full_committed(this.input(new TextEncoder().encode(name)), group, from) >>> 0

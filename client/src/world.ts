@@ -10,8 +10,8 @@
 //
 // This is one of the three places that ask whether a world is on (the server page's wall 4).
 // A socket and a child process are Node's half, for a live process, and live in node.ts
-// (spec/SHELL.md 2.12, "H9's review fixes", pick 2): this file names no `node:` module and has no
-// `await` at its top, so a browser loads client/ alone (BUILD 2.1), whatever its bundler.
+// (spec/SHELL.md 2.12): this file names no `node:` module and has no `await` at its top, so a
+// browser loads client/ alone (BUILD 2.1), whatever its bundler.
 import { rule } from './rule.ts'
 
 /** What a test world gives the processes it runs. */
@@ -68,7 +68,7 @@ export const randomBytes = (n: number): Uint8Array => {
 
 /**
  * Whether a name may be opened: every name when live, and only the ones it binds under a world
- * (`world.1`'s client half; client DESIGN 2.12 pick 11). The refusal, `unbound`, is the open's.
+ * (`world.1`'s client half; client DESIGN 2.2). The refusal, `unbound`, is the open's.
  */
 export const binds = (name: string): boolean =>
   // Off, every name reads as bound, as live.
@@ -88,8 +88,8 @@ export const every = (ms: number, fn: () => void): (() => void) => {
 
 /**
  * Runs `fn` once, in a macrotask of its own, after the one running and its promise reactions:
- * the live shell's wait before a step's finish() (spec/SHELL.md 2.8, "As built at H8", pick
- * 12), as a world's runner waits one. Under a world it throws: the runner steps each process.
+ * the live shell's wait before a step's finish() (spec/SHELL.md 2.8), as a world's runner waits
+ * one. Under a world it throws: the runner steps each process.
  */
 export const soon = (fn: () => void): void => {
   if (world !== null) throw new Error('fero: no timer is set under a world; its runner steps each process')

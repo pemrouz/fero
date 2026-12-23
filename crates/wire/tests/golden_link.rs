@@ -398,8 +398,8 @@ fn record(rec: &Record<'_>) -> String {
     let numbers = opt(numbers, |n| {
         format!("{{\"stream\":{},\"number\":{},\"floor\":{}}}", num(n.stream), num(n.number), num(n.floor))
     });
-    // An expiry's reason prints only on an expiry (since slice 4's A3), so
-    // a file of before reads as it did.
+    // An expiry's reason prints only on an expiry, so a file of before
+    // reads as it did.
     let why = rec.reason().map_or_else(String::new, |r| format!(",\"reason\":{}", reason(r)));
     format!(
         "{{\"seq\":{},\"more\":{},\"numbers\":{numbers},\"mark\":{mark},\"body\":{body},\"tail\":{}{why}}}",
@@ -482,8 +482,8 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                     change(&w.change),
                     guard(w.guard),
                     w.marked,
-                    // A ttl prints only when given (since slice 4's A3), so
-                    // a file of before reads as it did.
+                    // A ttl prints only when given, so a file of before
+                    // reads as it did.
                     if w.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(w.ttl)) },
                     w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
                     if w.room { ",\"room\":true" } else { "" }

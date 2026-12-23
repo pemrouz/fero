@@ -1,6 +1,6 @@
-// server/hand.ts held to wire's golden hand-in files (server/DESIGN.md 2.9, as built at S7, S7a,
-// item 10): each legal file's meaning, written by putHandIn and putChange, is its bytes, and the
-// stub's strict reader, the one J-run reads hand-ins with, reads the bytes back to that meaning.
+// server/hand.ts held to wire's golden hand-in files (server/DESIGN.md 2.9): each legal file's
+// meaning, written by putHandIn and putChange, is its bytes, and the stub's strict reader, the one
+// J-run reads hand-ins with, reads the bytes back to that meaning.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'

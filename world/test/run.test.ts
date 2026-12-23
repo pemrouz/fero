@@ -1,9 +1,9 @@
-// world/run.ts, the full-stack world's runner (server/DESIGN.md 2.1, as built at S4b). With the
-// Rust stand-in clients its seed lines are the Rust driver's, byte for byte, with and without
-// readers, so its loop, its servers' main threads and the line over WASM make the
-// driver's calls. With the TypeScript clients a seed is green and runs the same twice in one
-// process, with other seeds between (TEST-02's A, B, A). A plant turns red at its monitor, and
-// a command that would run a plant as a green gate is refused.
+// world/run.ts, the full-stack world's runner (server/DESIGN.md 2.1). With the Rust stand-in
+// clients its seed lines are the Rust driver's, byte for byte, with and without readers, so its
+// loop, its servers' main threads and the line over WASM make the driver's calls. With the
+// TypeScript clients a seed is green and runs the same twice in one process, with other seeds
+// between (TEST-02's A, B, A). A plant turns red at its monitor, and a command that would run a
+// plant as a green gate is refused.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -68,8 +68,8 @@ test('base seed 355: the clients\' opens resolve after the heal begins, and the 
 })
 
 test('base seed 296: a write told done while client 0\'s whole link has no picture yet reads no cursor of it', async () => {
-  // The 1,000-seed reading (client DESIGN 2.20, C9b): a get's read held the row before the whole
-  // link's first picture, and M-ryw read that link's cursor, which is not-ready then.
+  // The 1,000-seed reading (client DESIGN 5.1): a get's read held the row before the whole link's
+  // first picture, and M-ryw read that link's cursor, which is not-ready then.
   const r = new Runner(module, readArgs([], {}))
   try {
     await r.load()
@@ -80,7 +80,7 @@ test('base seed 296: a write told done while client 0\'s whole link has no pictu
 })
 
 test('lapse seed 903: the heal waits for client 0\'s stop, held back by a lease ask out past the calm', async () => {
-  // The 1,000-seed reading (C9b): its register had no answer for 2 s, the world settled first, and
+  // The 1,000-seed reading: its register had no answer for 2 s, the world settled first, and
   // client 0 never stopped.
   const r = new Runner(module, readArgs([], {}))
   try {

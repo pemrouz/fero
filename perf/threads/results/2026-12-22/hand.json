@@ -1,3 +1,0 @@
-{"floor": 0.659,
- "14": {"for": "group", "why": "group needs no placer, no turns for Raft ticks and no turns for a restore's pieces (about 510 lines added, 370 net); no open bug either way that the other lacks; both run in the simulated world"},
- "15": {"for": "group", "why": "group: 3 later steps with new work or a decision; shared: 4 (each listed in RESULTS.md)"}}

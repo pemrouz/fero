@@ -50,7 +50,7 @@ export function renderGrid(ledger, slices, budget, later, scanned) {
   out.push(`proven: ${ledger.filter(r => !String(r.proof).startsWith('none-yet')).length} of ${ledger.length}.   kept for after the first build: ${later.length} records (spec/later.json).`)
   if (scanned) {
     out.push(`built: rule-scan finds ${scanned.sites} marker sites (${scanned.rust} in Rust, ${scanned.ts} in TypeScript); ${scanned.ids} of ${scanned.of} ledger ids have a site. A site is a marker in the code, not a proof.`)
-    out.push(`bars: judged by each step's own gates and pins and by the owner's cards (STATUS), not by this map.`)
+    out.push(`bars: judged by each step's own gates and pins and by the owner's cards, not by this map.`)
   } else out.push(`bars: none judged yet; nothing is built.`)
   return out.join('\n')
 }
