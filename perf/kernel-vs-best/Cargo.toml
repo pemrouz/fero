@@ -8,10 +8,10 @@ rust-version = "1.97"
 publish = false
 
 # Not a member of the repo's workspace: a bench is not a kernel crate, and
-# it drives best, which is a probe's. Its one other crate, `bytes/`, is the
-# kernel's place written as bytes, for PK8.
+# it drives best, which was a probe's (`best/`). Its other crate, `bytes/`,
+# is the kernel's place written as bytes, for PK8.
 [workspace]
-members = ["bytes"]
+members = ["best", "bytes"]
 
 [[bin]]
 name = "kernel-vs-best"
@@ -22,8 +22,8 @@ doctest = false
 [dependencies]
 kernel = { path = "../../crates/kernel" }
 wire = { path = "../../crates/wire" }
-# Best's Rust core, with its boundary with Node off (DESIGN 5.6).
-best = { package = "p4-perf-best-addon", path = "../../probes/p4-perf/best", default-features = false }
+# Best's Rust core (DESIGN 5.6).
+best = { path = "best" }
 place-bytes = { path = "bytes" }
 
 # The repo's strict list, for `bytes/`, which stands in for kernel code.

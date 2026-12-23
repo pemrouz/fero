@@ -20,34 +20,27 @@
 //! - the log's entries into the kernel's views over their bytes.
 //!
 //! Before each call it arms the rule switch: every rule on, or the one
-//! rule a plant turns off. Since step B9 that plant is
-//! [`Plant::RuleOff`], one id of the design's 4.1 and 4.2 (`KERNEL_PLANTS`,
-//! and with calls `KERNEL_PLANTS_CALLS`). The page's own plants are the
-//! model's path's, and the adapter refuses them by name, but for three
-//! that are not a path's at all: the client's s01 and s02 and the world's
-//! s13 (`KERNEL_WORLD_PLANTS`). Since step D4 it takes those as no
-//! switch: every rule stays on, and the client or the world carries the
-//! plant.
+//! rule a plant turns off. That plant is [`Plant::RuleOff`], one id of the
+//! design's 4.1 and 4.2 (`KERNEL_PLANTS`, and with calls
+//! `KERNEL_PLANTS_CALLS`). The page's own plants are the model's path's,
+//! and the adapter refuses them by name, but for three that are not a
+//! path's at all: the client's s01 and s02 and the world's s13
+//! (`KERNEL_WORLD_PLANTS`). It takes those as no switch: every rule stays
+//! on, and the client or the world carries the plant.
 //!
-//! What is built: the door, at step B1 of the kernel's build (DESIGN 6),
-//! the apply from the log's bytes, at step B4, the judge, at step B5, at
-//! step B6 the seal, the batch's place in the log, the commit, the
-//! apply from the judge's tail rows and a gain with nothing to fold, at
-//! step B7 a gain that folds the log's tail, a loss, a drop and a cut, and
-//! at step B8 the take, the listen and the reads as of the last take. The
-//! apply from bytes reads and checks each entry's bytes itself, the
+//! The apply from bytes reads and checks each entry's bytes itself, the
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
 //! none. The seal leaves the sealed batch in the effects, and the adapter
 //! takes it out by swap, leaving a buffer of the same room for the next
 //! seal (DESIGN 2.4). [`KernelPath::open`] and [`KernelPath::waiting`] show
 //! a test the open batch and the answers waiting. A take hands on its
 //! notices with their bytes copied out of the arena, and a read hands on
-//! its bytes copied out of the buffer it lends the kernel. At step D1 a
-//! call is judged, by the kernel's own input for it, and a take hands on
-//! the calls the kernel hands up: the adapter keeps the ask of each call
-//! the kernel took, by its reply token, until a loss.
+//! its bytes copied out of the buffer it lends the kernel. A call is judged
+//! by the kernel's own input for it, and a take hands on the calls the
+//! kernel hands up: the adapter keeps the ask of each call the kernel took,
+//! by its reply token, until a loss.
 //!
-//! At step D2 a hand-in goes down (the kernel's design, 2.8):
+//! A hand-in goes down so (the kernel's design, 2.8):
 //! - **A call's token.** The kernel finds a hand-in's call by the link
 //!   and the ask number of the token the call was taken with (SHAPES 10.2
 //!   field 2), and in a server no two asks share both. The world's
@@ -80,16 +73,15 @@
 //! **The options.** The adapter accepts `kag-c0`, the option the kernel
 //! builds, with or without calls, since a copy is made with no
 //! configuration. An ask behind a live call is refused `retry` on
-//! `kag-c0`, and since step D3 the kernel refuses it so
-//! (`stream-numbers.16`): a whole seed runs writes-only when the run asks
-//! for it, and with calls. It also accepts the control `ka-c0`
-//! ([`StreamOption::CONTROL`]), whose judge is `kag-c0`'s without that
-//! refusal: a copy made under it arms `stream-numbers.16` off for the
-//! whole run, and the kernel judges such an ask by the steps below (the
-//! kernel's design, 2.5 and 2.9). The switch holds one id, so a copy
-//! under the control takes no kernel plant: it refuses one by name. The
-//! client's and the world's plants switch nothing, so it takes them, and
-//! the control's rule stays off.
+//! `kag-c0`, and the kernel refuses it so (`stream-numbers.16`): a whole
+//! seed runs writes-only when the run asks for it, and with calls. It also
+//! accepts the control `ka-c0` ([`StreamOption::CONTROL`]), whose judge is
+//! `kag-c0`'s without that refusal: a copy made under it arms
+//! `stream-numbers.16` off for the whole run, and the kernel judges such
+//! an ask by the steps below (the kernel's design, 2.5 and 2.9). The
+//! switch holds one id, so a copy under the control takes no kernel plant:
+//! it refuses one by name. The client's and the world's plants switch
+//! nothing, so it takes them, and the control's rule stays off.
 //!
 //! It shares no code with the plain model (`tests/rules.rs` checks).
 
@@ -412,15 +404,15 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 }
 
 impl Plantable for KernelPath {
-    /// The kernel's plants switch one rule id off (step B9). The page's
-    /// plants are the model's path's own forms, so the kernel refuses them
-    /// by name, and no run passes with a plant it never planted. Three of
-    /// the page's plants are no path's: the client carries s01 and s02 and
-    /// the world s13 (`KERNEL_WORLD_PLANTS`), so the kernel takes them as
-    /// no switch, with every rule on (step D4; the kernel's design, 4.2).
-    /// Under the control `ka-c0` the switch already holds the control's
-    /// rule, so a kernel plant is refused by name there too; the control's
-    /// rule stays off whatever plant the world carries.
+    /// The kernel's plants switch one rule id off. The page's plants are
+    /// the model's path's own forms, so the kernel refuses them by name,
+    /// and no run passes with a plant it never planted. Three of the
+    /// page's plants are no path's: the client carries s01 and s02 and the
+    /// world s13 (`KERNEL_WORLD_PLANTS`), so the kernel takes them as no
+    /// switch, with every rule on (the kernel's design, 4.2). Under the
+    /// control `ka-c0` the switch already holds the control's rule, so a
+    /// kernel plant is refused by name there too; the control's rule stays
+    /// off whatever plant the world carries.
     fn set_plant(&mut self, p: Plant) {
         self.off = match p {
             Plant::None => None,
@@ -785,8 +777,7 @@ fn unread(fx: &Effects, input: &str, reads: u8) {
         (ENDS, "calls' ends", !fx.ends.is_empty()),
         (ENDS, "calls' values", !fx.results.is_empty()),
         // No world writes near 1 MiB, so no path call reads a batch the
-        // door said is full (`links.4`; spec/SHELL.md 2.6, "Before H4c's
-        // switch").
+        // door said is full (`links.4`; spec/SHELL.md 2.6).
         (0, "a batch to seal at 1 MiB", fx.full.is_some()),
     ];
     for (bit, what, filled) in parts {
@@ -1293,8 +1284,8 @@ mod tests {
 
     #[test]
     fn an_apply_hands_on_the_count_of_notices_it_made() {
-        // Built at step B4: the apply is the first input a copy takes
-        // through the door without a panic.
+        // The apply is the first input a copy takes through the door
+        // without a panic.
         use wire::batch::{begin, seal, Head};
         use wire::change::put_change;
         use wire::record::{put_change_record, Numbers};
@@ -1342,14 +1333,14 @@ mod tests {
         assert_eq!((p.open(), waits.len()), ((Vec::new(), 0), 0));
         assert_eq!((p.read(&key("p", None)), p.key_at(0)), (None, None));
         p.set_plant(Plant::None);
-        // A gain with nothing to fold is built (step B6): a new copy takes
-        // the term, and a seal of no record gives no batch.
+        // A gain with nothing to fold is built: a new copy takes the term,
+        // and a seal of no record gives no batch.
         let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];
         p.gained(1, &tail);
         assert_eq!(p.batch(5), None);
-        // A gain with records to fold is built (step B7): a new copy that
-        // gains with the old leader's batch in its tail shows at its log end
-        // what the old leader judged, and has applied nothing.
+        // A gain with records to fold is built: a new copy that gains with
+        // the old leader's batch in its tail shows at its log end what the
+        // old leader judged, and has applied nothing.
         let mut out = Vec::new();
         p.judge(&guarded(Guard::None), &mut out);
         let data = p.batch(6).expect("a batch");
@@ -1410,9 +1401,9 @@ mod tests {
 
     #[test]
     fn a_call_is_judged_by_its_own_input_and_a_take_hands_its_ask_on() {
-        // Step D1: the call's take logs the take record, answers nothing,
-        // and the next take hands up the world's ask, this group and the
-        // term, once.
+        // The call's take logs the take record, answers nothing, and the
+        // next take hands up the world's ask, this group and the term,
+        // once.
         let mut p = KernelPath::new_copy(0, 3, BUILT);
         p.gained(2, &[]);
         let mut out = Vec::new();
@@ -1510,8 +1501,8 @@ mod tests {
 
     #[test]
     fn a_hand_in_goes_down_as_shapes_bytes_and_its_answers_come_back_as_the_worlds() {
-        // Step D2. The copy is of group 0, the world's first: its
-        // resource id is not zero, so the hand-in names a group.
+        // The copy is of group 0, the world's first: its resource id is
+        // not zero, so the hand-in names a group.
         let call = called(1, 9);
         let mut p = running(0, core::slice::from_ref(&call));
         let v = |seq| Version { epoch: 0, seq };
@@ -1688,9 +1679,9 @@ mod tests {
 
     #[test]
     fn a_kernel_plant_names_the_rule_each_call_switches_off() {
-        // Step B9: the world's plant reaches the copy as the rule its calls
-        // arm off; no plant arms every rule on. Nothing is called here, so
-        // no rule is switched in this test run (the design, 4.5).
+        // The world's plant reaches the copy as the rule its calls arm
+        // off; no plant arms every rule on. Nothing is called here, so no
+        // rule is switched in this test run (the design, 4.5).
         let mut p = KernelPath::new_copy(0, 1, BUILT);
         assert_eq!(p.off, None, "a new copy switches nothing off");
         p.set_plant(Plant::RuleOff("writer-time.3"));
@@ -1702,10 +1693,10 @@ mod tests {
 
     #[test]
     fn a_copy_under_the_control_runs_without_the_retry_rule_and_takes_no_kernel_plant() {
-        // Step D3: `ka-c0` is `kag-c0` with `stream-numbers.16` off for
-        // the whole run. No plant leaves it so; a kernel plant would need
-        // a second id off, and is refused by name. Nothing is called here,
-        // so no rule is switched in this test run.
+        // `ka-c0` is `kag-c0` with `stream-numbers.16` off for the whole
+        // run. No plant leaves it so; a kernel plant would need a second
+        // id off, and is refused by name. Nothing is called here, so no
+        // rule is switched in this test run.
         extern crate std;
         let mut p = KernelPath::new_copy(0, 1, StreamOption::CONTROL);
         assert_eq!(p.armed(), Some("stream-numbers.16"), "the control's rule is off from the start");
@@ -1726,7 +1717,7 @@ mod tests {
 
     #[test]
     fn the_clients_and_the_worlds_plants_switch_nothing_and_every_other_page_plant_is_refused() {
-        // Step D4: s01 and s02 are the client's and s13 the world's, so the
+        // s01 and s02 are the client's and s13 the world's, so the
         // kernel's path takes them with every rule on, and under the
         // control with the control's rule still off. Every other plant of
         // the page is a form of the model's path, refused by name under

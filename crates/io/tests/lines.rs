@@ -1,7 +1,6 @@
 //! A real life's line view held to what its main thread was given
-//! (spec/SHELL.md 2.15, "As built at HT6: the picks", 3, 4 and 13): one
-//! server on loopback under `group` and under `one`, `load` writing to and
-//! calling both groups, the test thread its main thread and keeping each
+//! (spec/SHELL.md 2.15): one server on loopback under `group` and under `one`, `load`
+//! writing to and calling both groups, the test thread its main thread and keeping each
 //! take's and each read's bytes. The dir's replay must give the same bytes,
 //! call by call;
 //! with a group thread's tape cut the view must end early and say so, and

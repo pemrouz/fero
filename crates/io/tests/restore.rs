@@ -1,6 +1,6 @@
-//! The restore table (spec/SHELL.md 2.5 and 2.6, "As built at H3"): the
-//! journal reader's side of a reopen's restore, against the kernel's own
-//! input, the kernel unchanged.
+//! The restore table (spec/SHELL.md 2.5 and 2.6): the journal reader's
+//! side of a reopen's restore, against the kernel's own input, the kernel
+//! unchanged.
 //!
 //! Node under `Inside` runs over this crate's journal thread: each step's
 //! rows go to the journal, and each mark comes back as `Durable`. A dir
@@ -330,15 +330,14 @@ fn three_resources(j: &Journal, r: &mut Rows, n: usize) -> (Vec<Row>, u64) {
     (rows, *marks.last().unwrap())
 }
 
-/// The review's P15, P16 and P27 (spec/SHELL.md 2.5, "H3's review
-/// fixes"): Node asks a restore up to the last chain number it handed out
-/// for one resource, which in real use sits below later rows of other
-/// resources. Rows of three resources across segment ends, in the life
-/// before and in this life; restores whose last sits inside a retired
-/// segment with rows after it, at this life's first chain number, inside
-/// one of this life's segments that is not its last, and at the first row
-/// of one of this life's later segments: each gives exactly the rows up to
-/// its last.
+/// The review's P15, P16 and P27 (spec/SHELL.md 2.5): Node asks a restore
+/// up to the last chain number it handed out for one resource, which in
+/// real use sits below later rows of other resources. Rows of three
+/// resources across segment ends, in the life before and in this life;
+/// restores whose last sits inside a retired segment with rows after it,
+/// at this life's first chain number, inside one of this life's segments
+/// that is not its last, and at the first row of one of this life's later
+/// segments: each gives exactly the rows up to its last.
 #[test]
 fn a_restore_reads_only_to_its_last() {
     let mut m = Machine::new();
@@ -374,10 +373,10 @@ fn a_restore_reads_only_to_its_last() {
 }
 
 /// The restore checks each entry's batch under its own checksum, as boot
-/// does (spec/SHELL.md 2.5, "H3's review fixes"): this life's own
-/// segments were never read before, and a row head's checksum does not
-/// cover its batch. A byte of an own row's batch flipped on disk, after
-/// its mark: the restore that reaches it gives `InvalidData`.
+/// does (spec/SHELL.md 2.5): this life's own segments were never read
+/// before, and a row head's checksum does not cover its batch. A byte of
+/// an own row's batch flipped on disk, after its mark: the restore that
+/// reaches it gives `InvalidData`.
 #[test]
 fn a_restore_checks_each_batch() {
     let mut m = Machine::new();
@@ -401,11 +400,11 @@ fn a_restore_checks_each_batch() {
     j.stop();
 }
 
-/// Read-backs (spec/SHELL.md 2.2, "As built at H6"): a group's entries
-/// from a first index to a last, each index's last row, cuts applied,
-/// across the life before and this one, the top part given; a range the
-/// journal does not hold reads as none; and a second read-back opens fewer
-/// segments, since each segment read whole keeps its groups' spans.
+/// Read-backs (spec/SHELL.md 2.2): a group's entries from a first index to
+/// a last, each index's last row, cuts applied, across the life before and
+/// this one, the top part given; a range the journal does not hold reads
+/// as none; and a second read-back opens fewer segments, since each
+/// segment read whole keeps its groups' spans.
 #[test]
 fn a_read_back_gives_the_top_of_its_range_as_the_journal_holds_it() {
     use kernel::{Back, RowBody};
@@ -560,16 +559,16 @@ fn a_read_the_journal_cannot_answer_is_journal_unreadable() {
 const D0: Group = Group { resource: [0xd; 16], group: 0 };
 const D1: Group = Group { resource: [0xd; 16], group: 1 };
 
-/// Row 13's reader half (spec/SHELL.md 2.15, as built at HT2, picks 4 to
-/// 6): a life before holds both groups' rows and another resource's; in
-/// this life three kernel threads, one a group, each number their rows
-/// from 1, the journal giving chain numbers as their buffers come, across
-/// segments. The two restores one open asks, each by its thread's own last
-/// row and its group, and a third by own row 0, read the journal in one
-/// pass, each segment once: each is given the rows of its group alone, the
-/// life before's and this life's to its thread's own last, in pieces that
-/// tile the chain numbers from the journal's first to that row. Red with a
-/// pass a restore, and with own numbers read as chain numbers.
+/// Row 13's reader half (spec/SHELL.md 2.15): a life before holds both
+/// groups' rows and another resource's; in this life three kernel threads,
+/// one a group, each number their rows from 1, the journal giving chain
+/// numbers as their buffers come, across segments. The two restores one
+/// open asks, each by its thread's own last row and its group, and a third
+/// by own row 0, read the journal in one pass, each segment once: each is
+/// given the rows of its group alone, the life before's and this life's to
+/// its thread's own last, in pieces that tile the chain numbers from the
+/// journal's first to that row. Red with a pass a restore, and with own
+/// numbers read as chain numbers.
 #[test]
 fn a_resource_s_two_restores_read_the_journal_once() {
     use ::io::journal::{Buffer, Said};
@@ -661,10 +660,9 @@ fn a_resource_s_two_restores_read_the_journal_once() {
 
 /// A group's restore to its own row 0, given a mark below the life's first
 /// chain number (a thread whose own mark has not moved in this life) reads
-/// the group's rows of the life before all the same (HT2's review fix 2):
-/// it never reads less than to the chain number before this life's first.
-/// Red when the pass reads only to the mark: no row of the group, one empty
-/// piece, and `Ok`.
+/// the group's rows of the life before all the same: it never reads less
+/// than to the chain number before this life's first. Red when the pass
+/// reads only to the mark: no row of the group, one empty piece, and `Ok`.
 #[test]
 fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
     let mut m = Machine::new();
@@ -699,7 +697,7 @@ fn a_group_restore_to_own_row_0_reads_the_boot_rows_whatever_its_mark() {
     }
 }
 
-// Row 13 with Node (spec/SHELL.md 2.15, as built at HT2).
+// Row 13 with Node (spec/SHELL.md 2.15).
 
 /// The journal and the marks it gave, a thread each, shared by the
 /// threads' Nodes.
@@ -829,17 +827,17 @@ fn append_of(g: u16, prev: u64, commit: u64, entries: &[Option<&[u8]>]) -> Vec<u
     m
 }
 
-/// Row 13 with Node, and its replay (spec/SHELL.md 2.15, as built at HT2,
-/// picks 1 to 8): two kernel threads hold a resource's two groups, each
-/// its own Node under `group` over one journal, after a life whose rows are
-/// another resource's. Each follows `PEER` from frames it takes in part,
-/// some of their entries with batches; its rows numbered from 1 by itself,
-/// its marks its own. Closed and opened again, each asks a restore by its
-/// own last row and its group, both read in one pass, and each copy comes
-/// back as it was. Each thread's tape then replays `same` on the next
-/// life's view of the journal through the map, pointer forms and pieces
-/// and all. Red with own numbers read as chain numbers, with the map left
-/// out, and with kind 25's other batches left out.
+/// Row 13 with Node, and its replay (spec/SHELL.md 2.15): two kernel
+/// threads hold a resource's two groups, each its own Node under `group`
+/// over one journal, after a life whose rows are another resource's. Each
+/// follows `PEER` from frames it takes in part, some of their entries with
+/// batches; its rows numbered from 1 by itself, its marks its own. Closed
+/// and opened again, each asks a restore by its own last row and its
+/// group, both read in one pass, and each copy comes back as it was. Each
+/// thread's tape then replays `same` on the next life's view of the
+/// journal through the map, pointer forms and pieces and all. Red with own
+/// numbers read as chain numbers, with the map left out, and with kind
+/// 25's other batches left out.
 #[test]
 fn two_threads_restore_by_own_numbers_and_replay_through_the_map() {
     let mut m = Machine::new();

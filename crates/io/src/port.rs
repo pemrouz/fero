@@ -46,7 +46,7 @@ pub enum Taker {
     /// A thread that parks: a send unparks it.
     Park(Thread),
     /// A link thread, which waits in its readiness loop: a send wakes the
-    /// loop (since H5).
+    /// loop.
     Poll(Arc<mio::Waker>),
 }
 
@@ -86,8 +86,7 @@ impl<T: Weigh> PortOut<T> {
     }
 
     /// Another end of the same queue, with an outbox of its own of the
-    /// same cap: a second kernel thread's (spec/SHELL.md 2.15, as built at
-    /// HT4, pick 3).
+    /// same cap: a second kernel thread's (spec/SHELL.md 2.15).
     #[must_use]
     pub fn another(&self) -> Self {
         PortOut { tx: self.tx.clone(), outbox: VecDeque::new(), held: 0, cap: self.cap, taker: self.taker.clone() }
@@ -179,14 +178,13 @@ impl<T: Weigh> PortOut<T> {
     }
 }
 
-/// How a thread that sends to the kernel thread tells it (SHELL 2.2, "As
-/// built at H6"): each item sent is counted, then the kernel thread is
-/// unparked. The count lets the kernel thread see, before it parks, that
-/// an item is on its way, and count a park that ran out while one came
-/// (the counted block, 5.5). A bell is made before the kernel thread, so
-/// the threads that send to it can start first, and bound to it once it
-/// runs; until then a wake tells no one, and the kernel thread reads its
-/// queues on its first pass.
+/// How a thread that sends to the kernel thread tells it (SHELL 2.2): each
+/// item sent is counted, then the kernel thread is unparked. The count
+/// lets the kernel thread see, before it parks, that an item is on its
+/// way, and count a park that ran out while one came (the counted block,
+/// 5.5). A bell is made before the kernel thread, so the threads that send
+/// to it can start first, and bound to it once it runs; until then a wake
+/// tells no one, and the kernel thread reads its queues on its first pass.
 #[derive(Clone, Debug, Default)]
 pub struct Bell {
     thread: Arc<OnceLock<Thread>>,
@@ -385,9 +383,9 @@ mod tests {
         assert_eq!(taker.join().unwrap(), item(9, 3));
     }
 
-    /// The review's plant M (SHELL 2.2, "H6's review fixes"): a flush
-    /// that moves the outbox's items into the queue wakes the taker, which
-    /// parks on an empty queue 5 s at a time; it has them within 1 s.
+    /// The review's plant M (SHELL 2.2): a flush that moves the outbox's
+    /// items into the queue wakes the taker, which parks on an empty queue
+    /// 5 s at a time; it has them within 1 s.
     #[test]
     fn a_flush_that_moves_items_wakes_the_taker() {
         // The clock is read through `clock.rs`, as everywhere in the crate.
@@ -430,10 +428,10 @@ mod tests {
     }
 }
 
-/// A kernel thread's line queue, from any thread (spec/SHELL.md 2.15, as
-/// built at HT4, pick 3): a queue with no bound, each item counted on the
-/// kernel thread's bell, then the thread unparked. The hub on the calling
-/// thread and the other kernel threads each hold one.
+/// A kernel thread's line queue, from any thread (spec/SHELL.md 2.15): a
+/// queue with no bound, each item counted on the kernel thread's bell,
+/// then the thread unparked. The hub on the calling thread and the other
+/// kernel threads each hold one.
 #[derive(Debug)]
 pub struct Lane<T> {
     tx: Sender<T>,

@@ -11,10 +11,10 @@
 // for kinds 0 to 2 a good file's mark must match its stream's bit 63, and a skipped record
 // keeps it among its kind byte's bits.
 //
-// Since step C3 the link messages' files are checked too (wire's tests/golden_link.rs): a frame,
-// whose read walks its messages but reads no body; a whole cursor; and one whole message, its
-// verb, flags and length, then its body, read by its verb's reader. A message's file must hold
-// that message and nothing more (Trailing), as wire's test reads it.
+// The link messages' files are checked too (wire's tests/golden_link.rs): a frame, whose read
+// walks its messages but reads no body; a whole cursor; and one whole message, its verb, flags
+// and length, then its body, read by its verb's reader. A message's file must hold that message
+// and nothing more (Trailing), as wire's test reads it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -160,7 +160,7 @@ const recordOf = (j: J): LogRecord => {
     : j.body[0] === 'mark' ? { kind: 'mark' as const, numbers: n!, slot: Number(j.body[1]) }
     : { kind: 'skipped' as const, code: Number(j.body[1]), bits: j.mark === true ? HAS_MARK : 0 }
   const rec: LogRecord = { seq: Number(j.seq), more: unhex(j.more), body, tail: unhex(j.tail) }
-  // An expiry's reason (kind 3, since slice 4's A3), there only on one.
+  // An expiry's reason (kind 3), there only on one.
   if (j.reason !== undefined) rec.reason = j.reason
   return rec
 }
@@ -203,10 +203,9 @@ const slotsOf = (j: J): SlotAt[] => (j as J[]).map((e) => ({ slot: Number(e.slot
 const slotsJson = (s: SlotAt[]): J => s.map((e) => ({ slot: String(e.slot), at: partsJson(e.at) }))
 const nullOr = <T, U>(v: T | null, f: (v: T) => U): U | null => (v === null ? null : f(v))
 
-// An op (field 16, since slice 4's A2), as wire's golden_link.rs prints one: a write with no op
-// has no `op` key, so a file of before ops reads as it did; and so a room write's `room`
-// (spec/SURFACE.md 5.9), there only when it is set, and a write's `ttl` (field 20, since slice
-// 4's A3), there only when it has one.
+// An op (field 16), as wire's golden_link.rs prints one: a write with no op has no `op` key, so
+// a file of before ops reads as it did; and so a room write's `room` (spec/SURFACE.md 5.9),
+// there only when it is set, and a write's `ttl` (field 20), there only when it has one.
 const boundOf = (j: J): { value: unknown } | null => (j === null ? null : { value: valueOf(j) })
 const opOf = (j: J): Op => j[0] === 'bounded' ? { kind: 'bounded', min: boundOf(j[1].min), max: boundOf(j[1].max) } : { kind: j[0] }
 const opJson = (o: Op): J => o.kind === 'bounded'
@@ -241,7 +240,7 @@ const askOf = (m: J): Ask => {
     numbers, copy: Number(m.copy), callId: Number(m.call_id), timeLeft: Number(m.time_left), stage: Number(m.stage),
     rows: m.rows.map(stepOf), path: m.path.map(stepOf),
     item: m.items.length === 0 ? null : itemOf(m.items[0]),
-    // A batch's later writes (since slice 4's batches).
+    // A batch's later writes.
     ...(m.items.length > 1 ? { more: m.items.slice(1).map(itemOf) } : {}),
     call: nullOr(m.call, (c: J) => ({ method: c.method, arg: valueOf(c.arg) })),
   }

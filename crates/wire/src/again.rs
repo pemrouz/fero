@@ -90,10 +90,9 @@ pub fn ask(flags: u8, body: &[u8], out: &mut Vec<u8>) -> Result<(), Refused> {
     a.steps()?; // and the field path's
     let count = a.varint()?; // field 13: the count
     match kind {
-        // A batch's writes, each in its legal form (since slice 4's
-        // batches, spec/SURFACE.md 5.8 pick 1). Each takes a byte at
-        // least, so a count past the bytes left stops at their end, for
-        // the strict read to name.
+        // A batch's writes, each in its legal form (spec/SURFACE.md 5.8
+        // pick 1). Each takes a byte at least, so a count past the bytes
+        // left stops at their end, for the strict read to name.
         1 if count > 1 => {
             for _ in 0..count {
                 if a.r.is_done() {
@@ -190,8 +189,7 @@ impl Again<'_, '_> {
 
     /// A write's one item: a bare mark's kind byte and slot as they stand,
     /// or a write's kind byte, its more-flags byte when bit 7 is set, its
-    /// change, its guard, since slice 4's A3 its ttl, and since its step A2
-    /// its op.
+    /// change, its guard, its ttl and its op.
     fn item(&mut self) -> Result<(), Refused> {
         let kind = self.byte()?;
         if record_kind(kind) == KIND_MARK {
@@ -206,9 +204,8 @@ impl Again<'_, '_> {
         // The more flags an ask has: an op, on an update with no `at`, as
         // the strict read takes it; or a room write, written as it was
         // read, its form left for the strict read (spec/SURFACE.md 5.9);
-        // or since slice 4's A3 a ttl, alone or with an op, on an update
-        // with no `at` (5.13 pick 8), its value's bounds left for the
-        // strict read.
+        // or a ttl, alone or with an op, on an update with no `at` (5.13
+        // pick 8), its value's bounds left for the strict read.
         let more = if kind & HAS_MORE != 0 { self.byte()? } else { 0 };
         let op = more & MORE_OP != 0 && more != MORE_ROOM;
         let ttl = more & MORE_TTL != 0;

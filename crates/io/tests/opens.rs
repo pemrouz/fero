@@ -1,7 +1,6 @@
 //! Two timed readings of a server's kernel threads under `group`
-//! (spec/SHELL.md 2.15, "HT4's second fix round: the picks", items 2 and
-//! 3). Readings, never bars of their own: every number they print is
-//! provisional (V5-41).
+//! (spec/SHELL.md 2.15). Readings, never bars of their own: every number
+//! they print is provisional (V5-41).
 //!
 //! `opens_answer_in_time`: one server alone, `IO_OPENS` resources (1,000)
 //! opened one after another under `IO_THREADS` (`group`), then a write on
@@ -9,7 +8,7 @@
 //! time at 50, 100, 200, 250, 500 and 1,000 opens, the time until every
 //! write was answered, and the line items the hub handed the kernel
 //! threads for each open, the first open's and the last's (under `group`).
-//! `IO_THREADS` may be `one` or `shared` too (spec/SHARED.md, T the
+//! `IO_THREADS` may be `one` or `shared` too (spec/SHELL.md 2.15, T the
 //! processors). `IO_SPIN_NS` sets the loop's spin. It gives up after `IO_OPENS_MS`
 //! (120,000) and says how far it came.
 //!
@@ -19,7 +18,7 @@
 //! `IO_IDLE_HOSTS=3` runs three servers in the process, each with every
 //! resource open, so Raft's heartbeats reach every group's thread, and
 //! reads them together; `IO_AGE=off` gives no tape buffer by its age (the
-//! same part, "As built at HT6: the picks", 14).
+//! same part).
 //!
 //! Ignored in the suite: run each alone, under the box's timing lock, with
 //! `cargo test --release -p io --test opens -- --ignored --nocapture`.
@@ -93,7 +92,7 @@ fn start(dir: &Scratch, hosts: &[String], me: usize, threads: Threads, halts: &H
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads,
@@ -203,7 +202,7 @@ impl Client {
 fn turn_until(s: &Server, room: &mut Room, until: Instant, what: impl Fn() -> bool) -> bool {
     while Instant::now() < until {
         if s.woke() {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
         if what() {
             return true;
@@ -236,7 +235,7 @@ fn open_and_answer(s: &Server, hosts: &[String], room: &mut Room, n: u64, until:
         }
         // The main thread takes now and then, as a server's would.
         if s.woke() {
-            let _ = s.turn(room, None);
+            let _ = s.turn(room);
         }
     }
     let opened = t0.elapsed().as_secs_f64();

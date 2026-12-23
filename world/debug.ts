@@ -171,9 +171,9 @@ const startsOf = (tr: Trace): Map<string, number> => {
 
 /**
  * The direct copy a forward forwards (section 3, step 1): the copy of its number on the server at
- * the other end of its link, on the kernel thread its ask number carries (spec/SHELL.md 2.15 item
- * 10: the thread's number times 2^40, and a count; 0 on a server of one thread), in the life of
- * that server that ran at the forward's time; null when none is found.
+ * the other end of its link, on the kernel thread its ask number carries (spec/SHELL.md 2.15: the
+ * thread's number times 2^40, and a count; 0 on a server of one thread), in the life of that server
+ * that ran at the forward's time; null when none is found.
  */
 export const senderOf = (tr: Trace, path: Path, f: Arrival): Arrival | null => {
   const id = tr.members.get(`${f.s}/${f.l}/${f.link}`)
@@ -440,7 +440,7 @@ const inputsOf = (tapes: readonly Uint8Array[]): string => {
 /**
  * Each server life replayed (spec/DEBUGGER.md 6): a line a life, and the counts. A life is the same
  * when each of its threads' tapes is and their line calls join again into the life's (spec/SHELL.md
- * 2.15, "As built at HT6: the picks", 10); else its line names the first thread that differs.
+ * 2.15); else its line names the first thread that differs.
  */
 export const replayRun = (o: Opened): { lines: string[], lives: number, same: number } => {
   const lines: string[] = []
@@ -496,7 +496,7 @@ export const noCalls = (o: Opened): string | null => {
   return config === 'methods' ? null : `calls are replayed on a world's methods traces alone (spec/RECORDER.md 2.8); this one is ${config}`
 }
 
-/** Every call of a world's `methods` trace replayed alone, each with its own result (RECORDER 2.8, as built at R9). */
+/** Every call of a world's `methods` trace replayed alone, each with its own result (RECORDER 2.8). */
 export const replayCallsOf = async (o: Opened): Promise<CallOne[]> => {
   const why = noCalls(o)
   if (why !== null || o.world === null) throw new Error(`debug: ${why}`)

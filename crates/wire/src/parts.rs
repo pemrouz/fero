@@ -1,5 +1,5 @@
 //! A frame read into its parts: what a server's link thread hands the
-//! kernel with the frame (`links.8`; spec/SHELL.md 2.7, "As built at H5").
+//! kernel with the frame (`links.8`; spec/SHELL.md 2.7).
 //!
 //! [`read`] takes one whole frame from a peer and reads it strictly: the
 //! frame (its header under the cap its caller gives, its checksum, the walk

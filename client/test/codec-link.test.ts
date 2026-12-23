@@ -349,7 +349,7 @@ test('ANSWER: each code\'s fields round trip, and only with their code', () => {
     { ...base, code: 50, current: { epoch: 0, seq: 80 }, check },
     { ...base, version: { epoch: 0, seq: 77 }, check },
     { ...base, code: 124 },
-    // An op's done answer: its version and the number it made (since slice 4's A2).
+    // An op's done answer: its version and the number it made.
     { ...base, version: { epoch: 0, seq: 77 }, result: { value: 4 } },
   ]
   for (const a of answers) assert.deepEqual(again(putAnswer, readAnswer, a), a)

@@ -1,6 +1,6 @@
-// The addon across a process's Node environments (spec/SHELL.md 2.8, "H8's review fixes", fix
-// 1). server/test/addon.test.ts runs it in a child process of its own, so a crash fails that row
-// and not the suite. It needs --experimental-strip-types and takes three arguments: a dir that
+// The addon across a process's Node environments (spec/SHELL.md 2.8, fix 1).
+// server/test/addon.test.ts runs it in a child process of its own, so a crash fails that row and
+// not the suite. It needs --experimental-strip-types and takes three arguments: a dir that
 // exists, a free host, and the addon's file. It prints `ok` and ends by itself, with no
 // process.exit: a wake that is not let go keeps it alive, and the row's time limit fails it.
 //

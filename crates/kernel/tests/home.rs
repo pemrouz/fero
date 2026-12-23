@@ -1,6 +1,6 @@
-//! The home records (spec/HEAL.md 2.2, step G5's kernel half), every row
-//! with every rule on. Its rows are in `homes/rows.rs`, so that
-//! `home_plants.rs` can run them with one rule switched off.
+//! The home records (spec/HEAL.md 2.2), every row with every rule on.
+//! Its rows are in `homes/rows.rs`, so that `home_plants.rs` can run
+//! them with one rule switched off.
 
 extern crate alloc;
 

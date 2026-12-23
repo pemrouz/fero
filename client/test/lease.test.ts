@@ -219,7 +219,7 @@ test('a renew ended by a not-now code goes on a span later, the count plus 1, wi
   assert.equal(s.client.session.id, id)
 })
 
-test('a renew answered unknown, gap or retry goes again as the same attempt, and its later done counts (pick 4)', async () => {
+test('a renew answered unknown, gap or retry goes again as the same attempt, and its later done counts', async () => {
   const { s } = await leased(3_000)
   s.auto.writes = false
   s.tick(1_000)
@@ -299,7 +299,7 @@ test('the lease is off on the line and when asked (2.19 picks 8, 13): no write t
   assert.equal(leaseAsks(s).length, 0)
 })
 
-test('waits(): an idle client with a lease renew in flight holds nothing (SHELL 2.12, "A client started before its servers")', async () => {
+test('waits(): an idle client with a lease renew in flight holds nothing (SHELL 2.12)', async () => {
   const s = new Script({ lease: true, sessionMs: 3_000 })
   assert.equal(s.client.waits(), false, 'no resource, no wait')
   const f = await opened(s)

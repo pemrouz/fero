@@ -18,16 +18,15 @@
 //!
 //! **Bulk bytes by pointer.** A batch the journal holds goes on the tape as
 //! a journal pointer, a first chain number and a count of rows, never as its
-//! bytes (`input-recorder.3`). In slice 1a the pointers were a Raft fact's
-//! entries (kind 18, retired at H4c) and a log read's entry (kind 21), into
-//! the stand-in journal the world kept. Since step H4c a member frame whose
-//! batches the step wrote as rows goes on in its pointer form (SHAPES 10.4,
-//! kind 1): the link with bit 31 set ([`POINTED`]), the list of rows as a
-//! read-back's, then the frame with each batch left out ([`leave_out`],
-//! [`put_back`]). Its reader checks the list as a read-back's and that the
-//! frame's header says at least an empty batch's 55 bytes more for each
-//! row named than the bytes left; the rest is the replay's, which puts
-//! each batch back from the journal and reads the frame whole.
+//! bytes (`input-recorder.3`). A log read's entry (kind 21) is one. A
+//! member frame whose batches the step wrote as rows goes on in its
+//! pointer form (SHAPES 10.4, kind 1): the link with bit 31 set
+//! ([`POINTED`]), the list of rows as a read-back's, then the frame with
+//! each batch left out ([`leave_out`], [`put_back`]). Its reader checks
+//! the list as a read-back's and that the frame's header says at least an
+//! empty batch's 55 bytes more for each row named than the bytes left; the
+//! rest is the replay's, which puts each batch back from the journal and
+//! reads the frame whole.
 //!
 //! **The digest.** [`Fnv`] is FNV-1a 64 made running: the kernel folds each
 //! step's effects into it, and puts it on the tape every so many inputs as
@@ -44,27 +43,22 @@
 //! its bytes 4 to 8: a frame with a wrong magic or checksum is still an
 //! input the kernel steps on, and ends its link. A journal pointer as an
 //! event of its own (kind 2), a store call (5) and a read of health (16)
-//! are read, though slice 1a writes none of them.
+//! are read too.
 //!
-//! **A Raft fact** (kind 18, a stand-in of slice 1a) retired at H4c's step
-//! 4 (spec/SHELL.md 5.1): this module neither writes nor reads it, and a
+//! **Kind 18** is retired: this module neither writes nor reads it, and a
 //! tape that holds one is refused as a kind it does not know
 //! ([`kind::RETIRED`]).
 //!
-//! **A log read** (kind 21, since R1b; RECORDER TE9): what Node feeds
-//! `flow` from a group's log for a reader below the ring, an input from
-//! outside the kernel. Form 1 says where the log starts: its first kept
-//! index and each slot's position at the cut below it, the slots strictly
-//! rising and each below 4,096, as a cursor holds them, so a cut has one
-//! form. Form 2 is one entry: its index and its batch by journal pointer,
-//! a count of 0 with a first chain number of 0 for an entry that holds
-//! none, and never more than one batch. A sequence and
-//! an index are read as any `varint`: whether they are a version's or the
-//! log's is `flow`'s to judge, and a replay must take every input Node was
-//! given.
-//!
-//! The bytes follow SHAPES as stage 0 left it for slice 1a (TE1 to TE8 and
-//! 10.1's inputs in bytes).
+//! **A log read** (kind 21; RECORDER TE9): what Node feeds `flow` from a
+//! group's log for a reader below the ring, an input from outside the
+//! kernel. Form 1 says where the log starts: its first kept index and each
+//! slot's position at the cut below it, the slots strictly rising and each
+//! below 4,096, as a cursor holds them, so a cut has one form. Form 2 is
+//! one entry: its index and its batch by journal pointer, a count of 0
+//! with a first chain number of 0 for an entry that holds none, and never
+//! more than one batch. A sequence and an index are read as any `varint`:
+//! whether they are a version's or the log's is `flow`'s to judge, and a
+//! replay must take every input Node was given.
 //!
 //! The reasons a tape is refused are [`Bad`], here and not in
 //! [`crate::Refused`], since only a tape has them; a field's own refusal
@@ -145,32 +139,30 @@ pub mod kind {
     pub const HEALTH: u8 = 16;
     /// The effects digest, not an input (TE4).
     pub const DIGEST: u8 = 17;
-    /// Once a Raft fact, while Raft sat outside the kernel (TE3; 1a only),
-    /// retired at H4c's step 4: the number is not used again, and the
+    /// Retired, once a Raft fact: the number is not used again, and the
     /// reader refuses it as a kind it does not know ([`super::Bad::Kind`]).
     pub const RETIRED: u8 = 18;
     /// A local subscription: call 3 (TE2).
     pub const SUB: u8 = 19;
     /// Bytes a link sent (TE2).
     pub const SENT: u8 = 20;
-    /// A log read below the ring (TE9, since R1b).
+    /// A log read below the ring (TE9).
     pub const LOG: u8 = 21;
-    /// A fresh point: call 9 (server/DESIGN.md 2.13, since S5c).
+    /// A fresh point: call 9 (server/DESIGN.md 2.13).
     pub const FRESH: u8 = 22;
-    /// A hand-off between kernel threads, under `group` (since the shell's
-    /// step HT1; spec/SHELL.md 2.15 item 3).
+    /// A hand-off between kernel threads, under `group` (spec/SHELL.md
+    /// 2.15).
     pub const HAND: u8 = 23;
     /// A line call recorded whole on the front thread, under `group`
-    /// (since HT1; `input-recorder.6`).
+    /// (`input-recorder.6`).
     pub const CALL: u8 = 24;
-    /// A frame received in part, under `group` (since HT1;
-    /// `input-recorder.2`).
+    /// A frame received in part, under `group` (`input-recorder.2`).
     pub const PART: u8 = 25;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
     pub const LAST: u8 = 25;
 }
 
-/// A hand-off's forms (SHAPES 10.4, kind 23; spec/SHELL.md 2.15 item 3).
+/// A hand-off's forms (SHAPES 10.4, kind 23; spec/SHELL.md 2.15).
 pub mod hand {
     /// A group's leader known, to its resource's other thread.
     pub const LEADER: u8 = 1;
@@ -331,7 +323,7 @@ impl Hand<'_> {
 
     /// The resource number the form names, if it names an open: a
     /// receiver drops a form whose number is not its group's current open
-    /// (spec/SHELL.md 2.15 item 3).
+    /// (spec/SHELL.md 2.15).
     #[must_use]
     pub const fn resource(&self) -> Option<u64> {
         match self {
@@ -616,7 +608,7 @@ pub mod log {
     pub const FROM: u8 = 1;
     /// One entry: `Past`.
     pub const PAST: u8 = 2;
-    /// Raft's read-back (since step H4b): a group's entries by their rows.
+    /// Raft's read-back: a group's entries by their rows.
     pub const BACK: u8 = 4;
 }
 
@@ -631,9 +623,9 @@ pub enum Event<'a> {
         /// The frame: its 12-byte header, then exactly the body its length says.
         frame: &'a [u8],
     },
-    /// Kind 1 in its pointer form (since step H4c; SHAPES 10.4, kind 1):
-    /// a member frame whose batches the step wrote as journal rows, each
-    /// left out and named by its row. On the tape the link has bit 31 set
+    /// Kind 1 in its pointer form (SHAPES 10.4, kind 1): a member frame
+    /// whose batches the step wrote as journal rows, each left out and
+    /// named by its row. On the tape the link has bit 31 set
     /// ([`POINTED`]); here it is the link's number, bit 31 clear.
     Pointed {
         /// The link's number, bit 31 clear.
@@ -656,7 +648,7 @@ pub enum Event<'a> {
         /// The wall clock, in milliseconds since 1970.
         wall_ms: u64,
     },
-    /// Kind 4: an fsync done (since step H4b, slice 1b's body).
+    /// Kind 4: an fsync done.
     Fsync {
         /// The durable mark: the chain number of the last row the flush
         /// covers.
@@ -669,8 +661,8 @@ pub enum Event<'a> {
         /// Its result code.
         code: u8,
     },
-    /// Kind 6: one piece of the rows a boot read (since step H4b, slice
-    /// 1b's body). The rows are in the journal.
+    /// Kind 6: one piece of the rows a boot read. The rows are in the
+    /// journal.
     Boot {
         /// The piece's first chain number.
         first: u64,
@@ -799,8 +791,8 @@ pub enum Event<'a> {
         entry: Pointer,
     },
     /// Kind 21, form 4: Raft's read-back of a group's entries below the
-    /// memory floor (since step H4b; spec/SHELL.md 2.6). Its link and sub
-    /// number are 0 on the tape and not kept here.
+    /// memory floor (spec/SHELL.md 2.6). Its link and sub number are 0 on
+    /// the tape and not kept here.
     Back {
         /// The group.
         group: Group,
@@ -818,10 +810,10 @@ pub enum Event<'a> {
         /// The resource's number.
         resource: u64,
     },
-    /// Kind 23: a hand-off, under `group` (since the shell's step HT1).
+    /// Kind 23: a hand-off, under `group`.
     Hand(Hand<'a>),
     /// Kind 24: a line call recorded whole on the front thread, under
-    /// `group` (since HT1; `input-recorder.6`).
+    /// `group` (`input-recorder.6`).
     Called {
         /// The call's number, 1 to 9 (SHAPES 10.1).
         call: u8,
@@ -833,7 +825,7 @@ pub enum Event<'a> {
         threads: &'a [u8],
     },
     /// Kind 25: a frame of which the thread takes some messages, not all,
-    /// under `group` (since HT1; `input-recorder.2`).
+    /// under `group` (`input-recorder.2`).
     Part {
         /// The link's number.
         link: u32,
@@ -909,19 +901,18 @@ pub enum Bad {
     /// more than one batch; or a read-back with a link or sub number other
     /// than 0, no entry, or chain numbers that do not rise strictly.
     LogRead,
-    /// A boot piece whose first chain number is past its last (since step
-    /// H4b).
+    /// A boot piece whose first chain number is past its last.
     Boot,
     /// A hand-off (kind 23) of a form past 12 or of 0, a form 10 whose
     /// first byte is not 1 or 2, a group number past 1, or a list of
-    /// sessions that does not read (since HT1).
+    /// sessions that does not read.
     HandOff,
     /// A line call recorded (kind 24) whose number is not 1 to 9, or a
-    /// take's threads that do not rise strictly (since HT1).
+    /// take's threads that do not rise strictly.
     Call,
     /// A frame received in part (kind 25) whose list is empty, does not
     /// rise strictly, names a place past the frame's messages, or names
-    /// every one of them (since HT1).
+    /// every one of them.
     Part,
 }
 
@@ -976,8 +967,7 @@ fn put_pointer(out: &mut Vec<u8>, p: &Pointer) {
 }
 
 /// The most a fresh point's number can be in a life (server/DESIGN.md
-/// 2.13): 2^32, the bound of a Raft fact's target, which carried it, while
-/// kind 18 lived (SHAPES 10.4), kept since its retirement at H4c.
+/// 2.13): 2^32, as SHAPES 10.4 bounds it.
 pub const MOST_TARGET: u64 = 1 << 32;
 
 /// Appends a cut's positions, for a `LogFrom`'s `cut`: their count, then
@@ -1633,8 +1623,8 @@ pub fn leave_out(frame: &[u8], out: &mut Vec<u8>) -> u64 {
 /// Puts `frame` with each batch left out that the `APPEND`s among the
 /// messages on `list` carry, a rising list of places from 0
 /// ([`put_rising`]), into `out`: the bytes [`Event::PartPointed`] holds
-/// (spec/SHELL.md 2.15, as built at HT2, pick 7). The batches of the
-/// messages not on the list stay in. How many batches it left out.
+/// (spec/SHELL.md 2.15). The batches of the messages not on the list stay
+/// in. How many batches it left out.
 pub fn leave_out_listed(frame: &[u8], list: &[u8], out: &mut Vec<u8>) -> u64 {
     leave_out_named(frame, Named::Listed(rising(list).peekable()), out)
 }
@@ -1673,8 +1663,7 @@ pub fn put_back<'b>(
 /// Puts the frame of an [`Event::PartPointed`] back together into `out`,
 /// as [`put_back`] does, but for the `APPEND`s among the messages on
 /// `list` alone (its places, [`put_rising`]): every other message is
-/// there whole, its batches in it (spec/SHELL.md 2.15, as built at HT2,
-/// pick 7).
+/// there whole, its batches in it (spec/SHELL.md 2.15).
 ///
 /// # Errors
 /// As [`put_back`]'s.

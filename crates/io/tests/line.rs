@@ -1,6 +1,6 @@
-//! The addon's safe half (spec/SHELL.md 2.8, "As built at H8"): the
-//! settings read strictly, and one real server driven through `step` as
-//! the addon drives it, each call's input in SHAPES 10.1's bytes.
+//! The addon's safe half (spec/SHELL.md 2.8): the settings read strictly,
+//! and one real server driven through `step` as the addon drives it, each
+//! call's input in SHAPES 10.1's bytes.
 #![cfg(target_os = "linux")]
 
 use std::fs;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use io::hub::View;
 use io::kthread::Stats;
 use io::line::{Buf, Pins, Refusal, Settings, Shell, TAKE_ROOM};
-use io::split::{self, StepTimes};
+use io::steps::{self, StepTimes};
 use io::tape::Threads;
 use wire::num::put_varint;
 use wire::value::{put_value, Value};
@@ -127,10 +127,9 @@ fn the_settings_are_one_object_of_four_keys_each_of_its_type() {
 /// One server, driven as the addon drives it: an open, takes in place
 /// and into a buffer of the caller's own, call 4 until both groups lead, a
 /// read, the refusals before an input, and a stop that frees the dir. As
-/// the product starts it, on shared threads (spec/SHELL.md 2.15, "HT5 on
-/// shared threads: the picks", 1), then on two shared ones, on a thread a
-/// group and on one kernel thread, one server after the other, since a
-/// process has one take room.
+/// the product starts it, on shared threads (spec/SHELL.md 2.15), then on
+/// two shared ones, on a thread a group and on one kernel thread, one
+/// server after the other, since a process has one take room.
 #[test]
 fn a_shell_opens_takes_reads_health_and_stops() {
     for threads in [None, Some(Threads::Shared(2)), Some(Threads::Group), Some(Threads::One)] {
@@ -189,8 +188,8 @@ fn drive(threads: Option<Threads>) {
         thread::sleep(Duration::from_millis(20));
     }
     // A call into a smaller buffer after one into a larger asks only that
-    // buffer's size, so Node fills only what the caller can hold (H8's
-    // review, plant B: the ask dropped).
+    // buffer's size, so Node fills only what the caller can hold (plant B:
+    // the ask dropped).
     let mut big = vec![0u8; 64 * 1024];
     let n = usize::try_from(shell.step(16, &varint(64 * 1024), Buf::Own(&mut big)).unwrap()).unwrap();
     let all = rows(&big[..n]);
@@ -198,7 +197,9 @@ fn drive(threads: Option<Threads>) {
     let mut small = [0xeeu8; 8];
     let m = usize::try_from(shell.step(16, &varint(8), Buf::Own(&mut small)).unwrap()).unwrap();
     assert!(m <= 8, "{m} bytes filled in a buffer of 8");
-    assert_eq!(rows(&small[..m]), all[..1], "only the journal row fits in 8 bytes");
+    // The journal's own mark may have moved between the two calls.
+    let few = rows(&small[..m]);
+    assert!(few.len() == 1 && few[0].0 == all[0].0, "only the journal row fits in 8 bytes: {few:?}");
     // A take into a buffer of the caller's own, copied out.
     let mut own = vec![0u8; 512];
     let n = shell.step(11, &varint(512), Buf::Own(&mut own)).unwrap();
@@ -245,8 +246,8 @@ fn drive(threads: Option<Threads>) {
     let kernels = if threads == Some(Threads::One) { 1 } else { 3 };
     assert!(ran.len() == kernels && ran.iter().all(|r| r.contains(&word)), "{kernels} files with{word}: {ran:?}");
     // The dir is free again: a second life starts on it, and takes into the
-    // process's one take room, where the first life's was (pick 4; H8's
-    // review, fix 2): a restart makes no second room.
+    // process's one take room, where the first life's was: a restart makes
+    // no second room.
     let mut again = start(s, Box::new(|| {})).unwrap();
     assert!(again.first_chain() > 1, "boot read the first life's rows");
     assert_eq!(again.take_room(), (ptr, len), "the second life's take room is the first's");
@@ -277,8 +278,8 @@ fn the_pins_switches_are_off_without_their_feature_and_the_report_reads() {
         s.flow[1].store(n[3], Ordering::Release);
     };
     let (t, u) = (StepTimes::default(), StepTimes::default());
-    let (tick, line) = (split::ALL[5], split::ALL[6]);
-    assert_eq!((split::NAMES[5], split::NAMES[6]), ("tick", "line"));
+    let (tick, line) = (steps::ALL[5], steps::ALL[6]);
+    assert_eq!((steps::NAMES[5], steps::NAMES[6]), ("tick", "line"));
     t.add(tick, 1_200);
     u.add(line, 30_000);
     let views = [view(0, Some(t)), view(1, Some(u))];

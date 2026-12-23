@@ -192,8 +192,7 @@ pub enum Body {
     Outcome(Vec<Step>, Outcome),
     /// Record kind 2: a bare mark, and its output slot.
     Mark(u16),
-    /// Record kind 3 (since slice 4's A3): an expiry, the row it removes
-    /// whole, and why.
+    /// Record kind 3: an expiry, the row it removes whole, and why.
     Expiry(Vec<Step>, Reason),
     /// Record kind 5 or 6, which a reader may skip: its bytes after the
     /// slot sequence are the tail.
@@ -244,8 +243,8 @@ pub enum Guard {
     Expired,
 }
 
-/// A write's op (SHAPES 7.5 field 16, since slice 4's step A2): what the
-/// leader does with the change's value and the value there.
+/// A write's op (SHAPES 7.5 field 16): what the leader does with the
+/// change's value and the value there.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Add,

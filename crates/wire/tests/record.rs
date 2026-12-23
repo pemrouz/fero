@@ -309,8 +309,8 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     let slot = 9u16.to_le_bytes();
     let cases: Vec<(Vec<u8>, Refused)> = vec![
         // Record kinds a reader must understand and this one does not yet.
-        // Since slice 4's A3, kind 3 is an expiry, a remove alone: an
-        // update of kind 3 is not its form (`tests/ttl.rs` holds the rest).
+        // Kind 3 is an expiry, a remove alone: an update of kind 3 is not
+        // its form (`tests/ttl.rs` holds the rest).
         (lay(3 << 2, &[], 1, n, &change, &[]), Refused::BadKind),
         (lay(4 << 2, &[], 1, n, &[0x01], &[]), Refused::MustUnderstand),
         (lay(7 << 2, &[], 1, n, &change, &[]), Refused::MustUnderstand),

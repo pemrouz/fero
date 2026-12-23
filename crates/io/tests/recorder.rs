@@ -1,15 +1,14 @@
-//! The recorder in the shell, replayed (spec/SHELL.md 2.9, "As built at
-//! H7"; RECORDER R11 and R14): a real dir is a trace as it stands, and
-//! each life of it replays `same` through the world's loop.
+//! The recorder in the shell, replayed (spec/SHELL.md 2.9; RECORDER R11
+//! and R14): a real dir is a trace as it stands, and each life of it
+//! replays `same` through the world's loop.
 //!
 //! - `a_server_of_ones_lives_replay_the_same`: two lives of one server in
 //!   this process, the second restoring the first's writes.
 //! - `a_quiet_servers_tapes_are_on_disk`: a dir copied while its server
-//!   runs quiet, as a hard kill leaves it, under both settings (2.15, "As
-//!   built at HT6: the picks", 14).
+//!   runs quiet, as a hard kill leaves it, under both settings (2.15).
 //! - `a_clean_stop_s_rows_all_reach_the_journal`: a stop while the disk
 //!   holds the journal's write and more buffers wait than its queue takes,
-//!   under each setting (2.15, "The clean stop: the picks", 4).
+//!   under each setting (2.15).
 //! - `a_clean_stop_steps_the_asks_a_pause_holds`: a stop while the disk
 //!   holds both groups' threads paused; each takes its part of every frame
 //!   handed out (the same picks, 8 (a)).
@@ -31,14 +30,14 @@
 //!   text (RECORDER 2.5's test, its 1b half).
 //! - `a_panic_on_another_thread_aborts_the_process` and
 //!   `a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts`
-//!   (SHELL 2.9, "H7's review fixes", pick 2): one real `bare` each, the
-//!   panic made by `FERO_BARE_PANIC` and `FERO_BARE_PANIC_KERNEL`.
+//!   (SHELL 2.9): one real `bare` each, the panic made by
+//!   `FERO_BARE_PANIC` and `FERO_BARE_PANIC_KERNEL`.
 //! - `bare_s_listen_leaves_a_tape_that_replays`: `bare` with its listen
 //!   on, its tape read and replayed.
 //!
-//! Since HT4 (spec/SHELL.md 2.15, as built at HT4, pick 17) every server
-//! here runs a kernel thread a group (`group`, `bare`'s default), so each
-//! life is a tape a kernel thread, and each thread's replays `same`.
+//! Every server here runs a kernel thread a group (`group`, `bare`'s
+//! default), so each life is a tape a kernel thread, and each thread's
+//! replays `same`.
 
 mod common;
 
@@ -104,7 +103,7 @@ fn opts(dir: &Scratch, hosts: &[String], disk: Arc<dyn Disk>, halts: &Halts) -> 
         early: false,
         asks: None,
         tape_off: false,
-        split: false,
+        time_steps: false,
         tls: None,
         meter: None,
         threads: ::io::tape::Threads::Group,
@@ -116,10 +115,9 @@ fn turn_until(s: &Server, ms: u64, what: impl Fn(&Server) -> bool) -> bool {
     let end = Instant::now() + Duration::from_millis(ms);
     let mut room = Room::new(1 << 20);
     while Instant::now() < end {
-        // A turn only after a wake, as the page's main thread (SHELL 2.2,
-        // "H6's review fixes").
+        // A turn only after a wake, as the page's main thread (SHELL 2.2).
         if s.wait_wake(Duration::from_millis(5)) {
-            let _ = s.turn(&mut room, None);
+            let _ = s.turn(&mut room);
         }
         if what(s) {
             return true;
@@ -202,12 +200,12 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A quiet thread's tape is on disk within 200 ms (spec/SHELL.md 2.15, "As
-/// built at HT6: the picks", 14): a few writes, half a second with nothing
-/// asked, and the dir copied while its server still runs. Each thread's
-/// tape in the copy is the start of the one the stop leaves, and all that
-/// is missing from it is ticks and the stop's own digest, so every input of
-/// every write answered is there; each replays `same`.
+/// A quiet thread's tape is on disk within 200 ms (spec/SHELL.md 2.15): a
+/// few writes, half a second with nothing asked, and the dir copied while
+/// its server still runs. Each thread's tape in the copy is the start of
+/// the one the stop leaves, and all that is missing from it is ticks and
+/// the stop's own digest, so every input of every write answered is there;
+/// each replays `same`.
 #[test]
 fn a_quiet_servers_tapes_are_on_disk() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -242,13 +240,13 @@ fn a_quiet_servers_tapes_are_on_disk() {
     }
 }
 
-/// A clean stop's rows all reach the journal (spec/SHELL.md 2.15, "The
-/// clean stop: the picks", 4): 3,000 frames of a write each stepped while
-/// the disk holds the journal's write, so that most of their rows wait on
-/// the kernel thread's own outbox (the journal's queue takes 1,024), then a
-/// stop, the disk let go 300 ms after it. Each write on the tape is an
-/// entry in the journal. Red on HT5's stop: the thread ended with its
-/// outbox full, and its rows went with it.
+/// A clean stop's rows all reach the journal (spec/SHELL.md 2.15): 3,000
+/// frames of a write each stepped while the disk holds the journal's
+/// write, so that most of their rows wait on the kernel thread's own
+/// outbox (the journal's queue takes 1,024), then a stop, the disk let go
+/// 300 ms after it. Each write on the tape is an entry in the journal. Red
+/// on a stop where the thread ends with its outbox full: its rows go with
+/// it.
 #[test]
 fn a_clean_stop_s_rows_all_reach_the_journal() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -288,9 +286,8 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
 /// Both groups' threads paused, their journal outboxes past a cap of 4 KiB
 /// while the disk holds the journal's write; then a stop, the disk let go
 /// 300 ms after it. Each thread took its part of every one of 1,400 frames
-/// (spec/SHELL.md 2.15, "The clean stop: the picks", 8 (a)). Red before:
-/// the last pass's first step set the pause again, and the asks after it
-/// stayed on the thread's queue.
+/// (spec/SHELL.md 2.15). Red before: the last pass's first step set the
+/// pause again, and the asks after it stayed on the thread's queue.
 #[test]
 fn a_clean_stop_steps_the_asks_a_pause_holds() {
     const FRAMES: u64 = 1_400;
@@ -587,7 +584,7 @@ fn events_of(tape: &[u8]) -> Vec<(u8, u32, Vec<u8>)> {
     out
 }
 
-/// Pick 16's wait (spec/SHELL.md 7.5; server/DESIGN.md 7.2): a root call
+/// Pick 16's wait (spec/SHELL.md 2.9; server/DESIGN.md 7.2): a root call
 /// sent right after an open whose restore is slow is taken at once, waits
 /// in Node for its resource's kind 10, and is answered `done` once the
 /// turn hands in its end. Its frame is on the tape before the open's last
@@ -724,11 +721,10 @@ fn split_socket() -> Result<(), String> {
 }
 
 /// The planted call's text, as the front's Node panics with it under
-/// `group`: the hub hands the call whole to the front (spec/SHELL.md 2.15,
-/// as built at HT4, pick 6).
+/// `group`: the hub hands the call whole to the front (spec/SHELL.md
+/// 2.15).
 const FAULT: &str = "kernel: a take, an open, a close or a fresh point on a thread of `Threads::Group` is the \
-                     caller's fault: the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15, as built at \
-                     HT1, pick 1)";
+                     caller's fault: the hub hands form 12, 10 or 11 in its place (spec/SHELL.md 2.15)";
 
 #[test]
 fn a_kernel_fault_in_three_processes_loses_no_write() {
@@ -849,8 +845,7 @@ fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::Ex
     let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str())]);
     assert!(until(|| p.up()), "the server is up");
     // A moment of life, so the tape holds inputs, and then of quiet, so no
-    // buffer handed by its age (SHELL 2.15, HT6's pick 14) ends near the
-    // panic.
+    // buffer handed by its age (SHELL 2.15) ends near the panic.
     assert!(until(|| p.leads0().is_some()), "the server leads");
     thread::sleep(QUIET);
     std::fs::write(&file, b"").unwrap();
@@ -883,12 +878,12 @@ fn a_panic_on_another_thread_aborts_the_process() {
     );
 }
 
-/// A panic on the kernel thread outside a step (SHELL 2.9, "H7's review
-/// fixes", pick 2) is a kernel fault: the process ends by `SIGABRT` with
-/// `kernel fault:` on its error stream, after the tape was written, and the
-/// tape replays `same`. A quiet thread hands its buffer once more within
-/// 210 ms of its last input that is no tick, so a tape whose ticks go on
-/// 400 ms and more after that input is the fault's.
+/// A panic on the kernel thread outside a step (SHELL 2.9) is a kernel
+/// fault: the process ends by `SIGABRT` with `kernel fault:` on its error
+/// stream, after the tape was written, and the tape replays `same`. A
+/// quiet thread hands its buffer once more within 210 ms of its last input
+/// that is no tick, so a tape whose ticks go on 400 ms and more after that
+/// input is the fault's.
 #[test]
 fn a_panic_on_the_kernel_thread_outside_a_step_writes_the_tape_and_aborts() {
     use std::os::unix::process::ExitStatusExt;
@@ -924,12 +919,11 @@ fn quiet_end_ns(tape: &[u8]) -> u64 {
 }
 
 /// A panic of the line's hub, on the main thread of a real process
-/// (spec/SHELL.md 2.15, as built at HT5, pick 6): a kernel fault, the
-/// process ended by `SIGABRT` after every kernel thread wrote its tape, the
-/// front's to the record of the call that faulted, and each replays `same`.
-/// With the panic hook stopping the process at the panic, as at any other
-/// of the main thread's, no tape is on disk and nothing says `kernel
-/// fault:`.
+/// (spec/SHELL.md 2.15): a kernel fault, the process ended by `SIGABRT`
+/// after every kernel thread wrote its tape, the front's to the record of
+/// the call that faulted, and each replays `same`. With the panic hook
+/// stopping the process at the panic, as at any other of the main
+/// thread's, no tape is on disk and nothing says `kernel fault:`.
 #[test]
 fn a_panic_in_the_line_s_hub_writes_every_tape_and_aborts() {
     use std::os::unix::process::ExitStatusExt;
@@ -946,7 +940,7 @@ fn a_panic_in_the_line_s_hub_writes_every_tape_and_aborts() {
     assert!(replayed.iter().all(|r| matches!(r.1, Replayed::Same(n) if n > 0)), "{replayed:?}");
 }
 
-/// `bare`'s listen (`FERO_BARE_LISTEN`), the hop's reading's switch, names
+/// `bare`'s listen (`FERO_BARE_LISTEN`), names
 /// whole rows by a count of 0 fields: its call is on the tape, and the
 /// tape reads and replays `same`. An empty list of fields is not a count
 /// and leaves the tape unread.

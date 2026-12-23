@@ -145,14 +145,12 @@ impl<S: Storage> RawNode<S> {
     }
 
     /// Not Go's: [`ready`](Self::ready) into a `Ready` the host keeps
-    /// (spec/SHELL.md 2.6, "Before H4c's switch", CP1's cuts). It fills
-    /// `rd` as `ready` makes one, field for field, and each of its lists
-    /// keeps its room from call to call: its messages are moved out of
-    /// Raft's own list, which keeps its room too; its entries and read
-    /// states are copied into it (an entry's data is a shared handle, so
-    /// no byte is copied). Its committed entries are the log's slice, as
-    /// `ready` gives them. What the host left in `rd` is dropped, as a
-    /// `Ready` let go of is.
+    /// (spec/SHELL.md 2.6, CP1's cuts). It fills `rd` as `ready` makes one, field for
+    /// field, and each of its lists keeps its room from call to call: its messages
+    /// are moved out of Raft's own list, which keeps its room too; its entries and
+    /// read states are copied into it (an entry's data is a shared handle, so no byte
+    /// is copied). Its committed entries are the log's slice, as `ready` gives them.
+    /// What the host left in `rd` is dropped, as a `Ready` let go of is.
     pub fn ready_into(&mut self, rd: &mut Ready) {
         rd.messages.clear();
         rd.messages.append(&mut self.raft.msgs);
@@ -714,11 +712,10 @@ mod tests {
         }
     }
 
-    /// Not Go's test: `ready_into` (spec/SHELL.md 2.6, "Before H4c's
-    /// switch", CP1's cuts) gives every `Ready` that `ready` gives. Two
-    /// clusters of three run side by side from the same seeds, one through
-    /// `ready` and one through `ready_into` with a `Ready` kept for each
-    /// copy, each handed on in the same way: through an election,
+    /// Not Go's test: `ready_into` (spec/SHELL.md 2.6, CP1's cuts) gives every
+    /// `Ready` that `ready` gives. Two clusters of three run side by side from the
+    /// same seeds, one through `ready` and one through `ready_into` with a `Ready`
+    /// kept for each copy, each handed on in the same way: through an election,
     /// proposals, read indexes, ticks, lost messages and a leader whose
     /// Readies wait until another is elected, every `Ready` of the two is
     /// equal; and the kept lists keep their room.

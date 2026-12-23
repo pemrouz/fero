@@ -1,6 +1,6 @@
-// fero.spawn (`spawn.1`; spec/SHELL.md 2.12, "As built at H9", pick 4): `node <file> ...` as a
-// child process, the reader's other terminal from code. Copied from v4's (`api/spawn.ts`, with
-// its signal file folded in), changed only where v5's walls and timings ask:
+// fero.spawn (`spawn.1`; spec/SHELL.md 2.12): `node <file> ...` as a child process, the
+// reader's other terminal from code. Copied from v4's (`api/spawn.ts`, with its signal file
+// folded in), changed only where v5's walls and timings ask:
 //   - the child process comes from client/src/node.ts, the one file that names it, and the timer
 //     from client/src/world.ts (the clock lint); both are refused under a world;
 //   - one SIGINT and one SIGTERM listener, kept here: put in place by the first live child and

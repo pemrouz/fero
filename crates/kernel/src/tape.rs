@@ -1,17 +1,17 @@
-//! The tape at Node's door (spec/RECORDER.md 2.1, as built at R3).
+//! The tape at Node's door (spec/RECORDER.md 2.1).
 //!
 //! Every input Node steps on goes on the tape whole, in SHAPES 10.4's
-//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). Under
-//! `Inside`, a member frame whose batches the step wrote as journal rows is
-//! then put again in its pointer form, in its place ([`Tape::point`];
-//! `input-recorder.3`'s third site, since H4c). After
-//! the step the effects are folded into a running FNV-1a 64 digest, and
-//! every `every` steps the digest goes on the tape too (event 17), so a
-//! replay can name the first input whose effects differ (RECORDER 2.4).
+//! form, before Node's code runs (`input-recorder.1`, in `node.rs`). A
+//! member frame whose batches the step wrote as journal rows is then put
+//! again in its pointer form, in its place ([`Tape::point`];
+//! `input-recorder.3`'s third site). After the step the effects are folded
+//! into a running FNV-1a 64 digest, and every `every` steps the digest goes
+//! on the tape too (event 17), so a replay can name the first input whose
+//! effects differ (RECORDER 2.4).
 //!
 //! The tape is the caller's, not Node's: a panic in Node's code leaves the
-//! input on a buffer outside Node (RECORDER 2.5). In 1a it is a buffer with
-//! no file: the caller copies `buf` from where it last drained.
+//! input on a buffer outside Node (RECORDER 2.5). It is a buffer with no
+//! file: the caller copies `buf` from where it last drained.
 //!
 //! Every event is written with `wire::tape::put_event` and the header with
 //! `put_header`, so the kernel has no second writer of the tape's bytes.
@@ -120,9 +120,8 @@ impl Tape {
         }
     }
 
-    /// Puts a frame received in part on `link` on the tape (kind 25, since
-    /// the shell's step HT1): the places of the messages this thread takes,
-    /// then the frame whole.
+    /// Puts a frame received in part on `link` on the tape (kind 25): the
+    /// places of the messages this thread takes, then the frame whole.
     pub(crate) fn part(&mut self, link: u32, list: &[u8], bytes: &[u8]) {
         if !self.on {
             return;
@@ -139,13 +138,13 @@ impl Tape {
         }
     }
 
-    /// R12's pointer form (SHAPES 10.4, kind 1; spec/SHELL.md 5.1, "As
-    /// built at H4c"): the frame `bytes` on member link `link`, put on whole
-    /// at this step's start, goes in its pointer form in its place when the
-    /// step handed out an entry row for each type 1 entry of its `APPEND`s,
-    /// of that group, index, term and batch, in the frame's order, so with
-    /// rising chain numbers. A frame with a batch the step did not write
-    /// stays whole, so the list names only rows written.
+    /// R12's pointer form (SHAPES 10.4, kind 1; spec/SHELL.md 5.1): the
+    /// frame `bytes` on member link `link`, put on whole at this step's
+    /// start, goes in its pointer form in its place when the step handed
+    /// out an entry row for each type 1 entry of its `APPEND`s, of that
+    /// group, index, term and batch, in the frame's order, so with rising
+    /// chain numbers. A frame with a batch the step did not write stays
+    /// whole, so the list names only rows written.
     pub(crate) fn point(&mut self, link: u32, bytes: &[u8], rows: &[Row]) {
         let Some(at) = self.whole.take() else { return };
         if !self.on {
@@ -165,14 +164,14 @@ impl Tape {
         self.list = list;
     }
 
-    /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15, as built
-    /// at HT2, pick 7): the frame `bytes` on member link `link`, taken in
-    /// part by the places `places` and put on as kind 25 at this step's
-    /// start, goes in its pointer form in its place when the step handed
-    /// out a row for each type 1 entry of the `APPEND`s among the messages
-    /// on its list, as [`Tape::point`] does for a whole frame. The rows
-    /// are named by this thread's own numbers; the batches of the messages
-    /// not on the list stay in the frame, unnamed.
+    /// Kind 25's pointer form (SHAPES 10.4; spec/SHELL.md 2.15): the frame
+    /// `bytes` on member link `link`, taken in part by the places `places`
+    /// and put on as kind 25 at this step's start, goes in its pointer form
+    /// in its place when the step handed out a row for each type 1 entry of
+    /// the `APPEND`s among the messages on its list, as [`Tape::point`]
+    /// does for a whole frame. The rows are named by this thread's own
+    /// numbers; the batches of the messages not on the list stay in the
+    /// frame, unnamed.
     pub(crate) fn point_part(&mut self, link: u32, places: &[u8], bytes: &[u8], rows: &[Row]) {
         let Some(at) = self.whole.take() else { return };
         if !self.on {
@@ -268,9 +267,8 @@ impl Tape {
         d.fold_u64(out.line);
         d.fold(&[u8::from(out.wake)]);
         d.fold(filled);
-        // Since S5c, the read indexes asked, only when there are any, so a
-        // step with none folds what it folded before (server/DESIGN.md
-        // 2.13, as built at S5c, pick 3).
+        // The read indexes asked, only when there are any, so a step with
+        // none folds what it folded before (server/DESIGN.md 2.13).
         if !out.reads.is_empty() {
             d.fold_u64(len64(&out.reads));
             for (resource, group, point) in &out.reads {
@@ -279,8 +277,8 @@ impl Tape {
                 d.fold_u64(*point);
             }
         }
-        // Since H4b, under `Inside`, the rows handed out and whether one
-        // needs a flush, only when there are any, as the read indexes.
+        // Under `Inside`, the rows handed out and whether one needs a
+        // flush, only when there are any, as the read indexes.
         if !out.rows.is_empty() {
             d.fold_u64(len64(&out.rows));
             for r in &out.rows {
@@ -319,14 +317,14 @@ impl Tape {
                 d.fold_u64(b.last);
             }
         }
-        // Since H4b's review, the restores asked, only when there are any.
+        // The restores asked, only when there are any.
         if !out.restores.is_empty() {
             d.fold_u64(len64(&out.restores));
             for r in &out.restores {
                 d.fold(&r.resource);
                 d.fold_u64(r.last);
-                // Since HT2, under `Threads::Group` alone, the group it
-                // names (spec/SHELL.md 2.15, as built at HT2, pick 4).
+                // Under `Threads::Group` alone, the group it names
+                // (spec/SHELL.md 2.15).
                 if let Some(g) = r.group {
                     d.fold(&g.to_le_bytes());
                 }

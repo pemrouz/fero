@@ -1,9 +1,8 @@
 //! A group's local snapshot's rows (spec/HEAL.md 2.10, "As built in the
-//! kernel"; step G2's kernel half): each row a few copies of one group, a
-//! cut, a load, an install or a trim, and what it must give. A row returns
-//! `Err` naming what it found when the kernel gives something else, so a
-//! planted mistake can be told by the rows it turns red
-//! (`tests/snap_plants.rs`).
+//! kernel"): each row a few copies of one group, a cut, a load, an install
+//! or a trim, and what it must give. A row returns `Err` naming what it
+//! found when the kernel gives something else, so a planted mistake can be
+//! told by the rows it turns red (`tests/snap_plants.rs`).
 //!
 //! A log is made by a leader that judges writes through the door, seals,
 //! appends, commits and applies them; other copies apply its entries from

@@ -1,7 +1,7 @@
-// A client process's live links on Node (spec/SHELL.md 2.12, "As built at H9", pick 3). The
-// client is a step object (client DESIGN 2.1): it says which links to dial and which frames to
-// send, and takes what comes back. Under a world the runner drives it; here, Node's sockets do,
-// through node.ts, the one file that names a socket.
+// A client process's live links on Node (spec/SHELL.md 2.12). The client is a step object
+// (client DESIGN 2.1): it says which links to dial and which frames to send, and takes what
+// comes back. Under a world the runner drives it; here, Node's sockets do, through node.ts, the
+// one file that names a socket.
 //
 // `startClient(project)` makes the process's one `Client` and names it with `useClient`, so an
 // open with no client of its own runs on it. After each wake it is drained once, in a microtask;
@@ -9,8 +9,8 @@
 // their header, and it is ticked every 10 ms on the steady clock (its lease's renews and its
 // deadlines). The tick holds nothing; while app code waits on the client (an open, a write, a
 // call, a held `done`, a `get()`) or a `connect()` link is open, the client holds the process with `hold()`, read after each
-// drain and each tick, and lets go once nothing waits (spec/SHELL.md 2.12, "A client started
-// before its servers"). `stopClient()` closes every link, stops the tick and lets go.
+// drain and each tick, and lets go once nothing waits (spec/SHELL.md 2.12). `stopClient()`
+// closes every link, stops the tick and lets go.
 import { Client } from './client.ts'
 import { CAP, HEAD } from './codec/frame.ts'
 import { useClient } from './index.ts'
@@ -193,7 +193,7 @@ export const stopClient = (): void => {
   useClient(null)
 }
 
-/** What `fero.connect` resolves to (spec/SHELL.md 2.12, "As built at N1"): the link's end. */
+/** What `fero.connect` resolves to (spec/SHELL.md 2.12): the link's end. */
 export interface LinkHandle {
   /** Closes the live client's links and stops its tick. Twice, or after another link began, does nothing. */
   close(): void

@@ -1,5 +1,5 @@
-//! A row's end and its expiry (`writer-time.4`, `.5`; since slice 4's A3;
-//! spec/SURFACE.md 5.13 picks 1, 2 and 4 to 6).
+//! A row's end and its expiry (`writer-time.4`, `.5`; spec/SURFACE.md 5.13
+//! picks 1, 2 and 4 to 6).
 //!
 //! **Where an end sits.** A row's end is a time in writer time, past
 //! which the leader removes the row. Each copy keeps it with the row: a

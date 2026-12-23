@@ -1,5 +1,5 @@
-//! Three `bare` processes on loopback (spec/SHELL.md 5.2; 2.2, "As built
-//! at H6"), each with its own dir, and `load` in this process.
+//! Three `bare` processes on loopback (spec/SHELL.md 5.2; 2.2), each with
+//! its own dir, and `load` in this process.
 //!
 //! `three_servers_keep_counting_through_twenty_kills`: in each of 20
 //! rounds the leader of group 0 is killed with `SIGKILL` at a seeded
@@ -19,8 +19,8 @@
 //! for the next round is on no server.
 //!
 //! `bare_s_threads_switch_picks_where_the_groups_run_and_meters_each`:
-//! `FERO_BARE_THREADS` (spec/SHELL.md 2.15, as built at HT4), its node
-//! records and its meter lines under `group` and under `one`.
+//! `FERO_BARE_THREADS` (spec/SHELL.md 2.15), its node records and its
+//! meter lines under `group` and under `one`.
 
 mod common;
 
@@ -187,8 +187,8 @@ fn both_leaders_go_to_the_server_the_switch_names() {
         };
         let before = said(&procs);
         procs[k].tell("time");
-        // The count has started only once bare says so (SHELL 5.5, "The
-        // timing's start, said"): a write sent before that may go untimed.
+        // The count has started only once bare says so (SHELL 5.5): a
+        // write sent before that may go untimed.
         assert!(until(|| procs[k].lines().iter().any(|l| l == "timing")), "the timing's start, said");
         let mut o = load::Opts::new(PROJECT, &hosts, NAME, 0x7173 + k as u64);
         o.first = k;
@@ -251,9 +251,9 @@ fn bare_reads_input_with_no_line_end_in_little_room() {
     assert!(p.stop(), "a clean stop");
 }
 
-/// RT1's switch on `bare` (spec/SHELL.md 5.5, "RT1"): `FERO_BARE_TAPE=off`
-/// runs a server that answers writes and leaves no tape event in its dir;
-/// any other value is refused before the server starts.
+/// RT1's switch on `bare` (spec/SHELL.md 5.5): `FERO_BARE_TAPE=off` runs
+/// a server that answers writes and leaves no tape event in its dir; any
+/// other value is refused before the server starts.
 #[test]
 fn bare_runs_with_its_tape_off_and_refuses_another_value() {
     let hosts = ports(1);
@@ -286,11 +286,11 @@ fn bare_runs_with_its_tape_off_and_refuses_another_value() {
     assert_eq!(events, 0, "no tape event in {files} tape files");
 }
 
-/// HT2's review fix 5: a cluster whose first server is given a port that is
-/// taken (a socket of another test, between the ports being freed and the
-/// server binding) says `Address already in use` and is started again on
-/// fresh ports, and the three come up. Red with one try only, where the
-/// start is left to fail: the harness's own bound.
+/// A cluster whose first server is given a port that is taken (a socket
+/// of another test, between the ports being freed and the server binding)
+/// says `Address already in use` and is started again on fresh ports, and
+/// the three come up. Red with one try only, where the start is left to
+/// fail: the harness's own bound.
 #[test]
 fn a_start_on_a_taken_port_is_tried_again_on_fresh_ports() {
     let held = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -340,15 +340,14 @@ fn field(line: &str, name: &str) -> Option<u64> {
     line.split(' ').find_map(|f| f.strip_prefix(name).and_then(|v| v.strip_prefix('='))).and_then(|v| v.parse().ok())
 }
 
-/// HT4's switch on `bare` (spec/SHELL.md 2.15, as built at HT4, pick 1):
-/// `FERO_BARE_THREADS` picks where the groups run, `shared` when unset
-/// (spec/SHARED.md pick 32), and any other value is refused before the
-/// server starts. Under `shared` and `group` a `node-1-<k>` record a
-/// kernel thread says which, and the meter prints a line a kernel thread,
-/// each naming its thread and group, with its `records=`; the journal's
-/// counts and the applied indexes are on the front's (thread 0's) alone,
-/// and the groups' records are on their own threads. Under `one` there is
-/// one record and one line, with no `thread=`.
+/// `bare`'s switch (spec/SHELL.md 2.15): `FERO_BARE_THREADS` picks where
+/// the groups run, `shared` when unset, and any other value is refused
+/// before the server starts. Under `shared` and `group` a `node-1-<k>`
+/// record a kernel thread says which, and the meter prints a line a
+/// kernel thread, each naming its thread and group, with its `records=`;
+/// the journal's counts and the applied indexes are on the front's
+/// (thread 0's) alone, and the groups' records are on their own threads.
+/// Under `one` there is one record and one line, with no `thread=`.
 #[test]
 fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
     let hosts = ports(1);

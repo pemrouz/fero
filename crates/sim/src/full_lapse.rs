@@ -1,8 +1,8 @@
-//! The `after-lapse` monitor's Node half (server/DESIGN.md 2.12, as built
-//! at S5b2, item 10): what a server proposes once its life has applied a
-//! session's lapse in `#sessions`. The world's TypeScript half
-//! (`world/lapse.ts`) reads each group's committed log at a seed's end;
-//! this half reads each batch a server proposes, as Node seals it.
+//! The `after-lapse` monitor's Node half (server/DESIGN.md 2.12): what a
+//! server proposes once its life has applied a session's lapse in
+//! `#sessions`. The world's TypeScript half (`world/lapse.ts`) reads each
+//! group's committed log at a seed's end; this half reads each batch a
+//! server proposes, as Node seals it.
 //!
 //! - **Ended at the next attempt** (`client-sessions.5`). Node feeds a lapse
 //!   to every other group once it applies its remove. A group judges a
@@ -10,7 +10,7 @@
 //!   whose judging began after the apply holds no record of the session but
 //!   its end, a refusal `lapsed`. Each apply, gain and proposal is a moment
 //!   of its own, in the order Node took them within its step
-//!   (`kernel::Done`; spec/SHELL.md 5.1, "Finishing H4c").
+//!   (`kernel::Done`; spec/SHELL.md 5.1).
 //! - **Ended only once applied** (`client-sessions.9`). Each end in a batch
 //!   a server proposes names a session whose remove this life applied.
 //!
@@ -37,7 +37,7 @@ pub struct Lapses {
     /// Each group's last proposal in this life, or its gain, by the moment.
     since: BTreeMap<([u8; 16], u16), u64>,
     /// The entries of `#sessions` Raft gave to apply and its copy keeps
-    /// unapplied, for a lapse's two phases (spec/SHELL.md 2.15 item 3).
+    /// unapplied, for a lapse's two phases (spec/SHELL.md 2.15).
     kept: Vec<(([u8; 16], u16), u64)>,
 }
 
@@ -269,8 +269,8 @@ mod tests {
     }
 
     /// the batch judged from a seal after the apply, in the
-    /// apply's own step, is judged (spec/SHELL.md 5.1, "Finishing H4c"):
-    /// the step-by-step form left it out.
+    /// apply's own step, is judged (spec/SHELL.md 5.1): the step-by-step
+    /// form left it out.
     #[test]
     #[should_panic(expected = "monitor: after-lapse: server 0 group 0: proposed a record of session 0x1234")]
     fn inside_a_write_judged_after_the_apply_in_its_step_is_red() {

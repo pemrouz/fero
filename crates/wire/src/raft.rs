@@ -27,17 +27,17 @@
 //!   index; bit 4: a context follows, as on `APPEND`.
 //! - `TIMEOUT-NOW`: nothing more, and no flag.
 //!
-//! **One legal form** (spec/SHELL.md 3.2, as built at H4a). A heartbeat and
-//! a read index are never both, and either carries no entry
-//! ([`Refused::BadCount`]); a context goes only with one of them, or with
-//! an answer to one, and holds at least one byte, since no context is bit 4
-//! clear; refused goes only on a plain `APPENDED` ([`Refused::BadFlags`]
-//! for each). An entry's type is 0 or 1 ([`Refused::BadCode`]), and a type
-//! 1 entry's batch is at least an empty batch's 55 bytes by its length
-//! ([`Refused::BadLength`]). The batch is not read here: its checksum and
-//! its records are the receiver's one read (`batch-checksum.1`). Fields a
-//! form does not use, such as a heartbeat's previous term and index, are
-//! carried as they come, so what a read gives writes the same bytes again.
+//! **One legal form** (spec/SHELL.md 3.2). A heartbeat and a read index
+//! are never both, and either carries no entry ([`Refused::BadCount`]); a
+//! context goes only with one of them, or with an answer to one, and holds
+//! at least one byte, since no context is bit 4 clear; refused goes only
+//! on a plain `APPENDED` ([`Refused::BadFlags`] for each). An entry's type
+//! is 0 or 1 ([`Refused::BadCode`]), and a type 1 entry's batch is at
+//! least an empty batch's 55 bytes by its length ([`Refused::BadLength`]).
+//! The batch is not read here: its checksum and its records are the
+//! receiver's one read (`batch-checksum.1`). Fields a form does not use,
+//! such as a heartbeat's previous term and index, are carried as they
+//! come, so what a read gives writes the same bytes again.
 //!
 //! **The bound** (`links.7`). Every term and index a message carries must be
 //! at most the bound its reader is given: a message's term, `VOTE`'s last
@@ -537,8 +537,7 @@ fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<
 /// into the body, in order: the bytes a frame's checksum leaves out, found
 /// by a loose walk of the fields. Where the walk cannot go on (the bytes
 /// end, or a batch's length is below 4 or runs past the body), it stops,
-/// and the frame's checksum covers the rest (spec/SHELL.md 3.2, as built
-/// at H4a).
+/// and the frame's checksum covers the rest (spec/SHELL.md 3.2).
 pub(crate) fn batches(body: &[u8], mut on: impl FnMut(u64, u64)) {
     let _ = loose(body, &mut on);
 }

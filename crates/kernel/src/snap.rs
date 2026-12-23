@@ -1,6 +1,6 @@
 //! A group's local snapshot, the kernel's half (spec/HEAL.md 2.10, "As
-//! built in the kernel"; step G2): the cut, the load, the install row's
-//! apply and the trim floor.
+//! built in the kernel"): the cut, the load, the install row's apply and
+//! the trim floor.
 //!
 //! - [`Cut`]: a cut of the row store at the applied index, opened between
 //!   two steps and read one piece a step. Its rows come out in SHAPES 9's
@@ -44,14 +44,13 @@
 //! so it is never saved again. Node hands it every entry: a piece checks
 //! the group applied none the cut was not handed.
 //!
-//! **Absent rows** (SHAPES 9 field 7, since G2's review). A remove that
-//! takes a row out leaves its key's place, with the remove's version, and
-//! a later remove of the key answers that version (`judged-writes.4`).
-//! So the cut hands out each place whose row is not there as an absent
-//! row, its key and version with no value, and the load makes it a place
-//! with no row; a copy loaded from a cut then answers and cuts as one
-//! that replayed the log. Found at G2's review: the cut passed such places
-//! over.
+//! **Absent rows** (SHAPES 9 field 7). A remove that takes a row out
+//! leaves its key's place, with the remove's version, and a later remove
+//! of the key answers that version (`judged-writes.4`). So the cut hands
+//! out each place whose row is not there as an absent row, its key and
+//! version with no value, and the load makes it a place with no row; a
+//! copy loaded from a cut then answers and cuts as one that replayed the
+//! log.
 //!
 //! Every read and every save is on the kernel thread, between two steps
 //! (HEAL pick 8), so the cut needs no atomics and no lock: it relies on no

@@ -1,7 +1,7 @@
-//! Quiet groups take no heap room as they go (spec/HEAL.md 2.9, PERF-12;
-//! step G11's speed). A quiet copy must cost nothing a tick, and an awake
-//! one, its look and its wake no heap call: each runs once a tick, a
-//! frame or a look of every group a thread holds.
+//! Quiet groups take no heap room as they go (spec/HEAL.md 2.9, PERF-12).
+//! A quiet copy must cost nothing a tick, and an awake one, its look and
+//! its wake no heap call: each runs once a tick, a frame or a look of
+//! every group a thread holds.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

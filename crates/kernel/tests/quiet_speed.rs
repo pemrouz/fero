@@ -1,6 +1,6 @@
-//! Quiet groups' timed reading (spec/HEAL.md 2.9, PERF-12; step G11's
-//! kernel half). A reading, never a bar: every number it prints is
-//! provisional until the quiet machine reads it.
+//! Quiet groups' timed reading (spec/HEAL.md 2.9, PERF-12). A reading,
+//! never a bar: every number it prints is provisional until the quiet
+//! machine reads it.
 //!
 //! 1, 100 and 2,000 groups, each a copy that leads a group of three voters
 //! (the costlier side: a leader's go-quiet says "quiet at" to each voter,

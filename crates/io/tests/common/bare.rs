@@ -1,7 +1,6 @@
 //! Real `bare` processes on loopback, for `three.rs` and `recorder.rs`
-//! (spec/SHELL.md 2.2, "As built at H6"; 2.9, "As built at H7"): a
-//! process and its lines, `load` on a thread, and a dir booted and read
-//! back as each group's log.
+//! (spec/SHELL.md 2.2; 2.9): a process and its lines, `load` on a thread,
+//! and a dir booted and read back as each group's log.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Write};
@@ -173,7 +172,7 @@ pub fn ports(n: usize) -> Vec<String> {
 }
 
 /// How many times a cluster's start is tried when a port it was given is
-/// taken before the servers bind it (HT2's review fix 5).
+/// taken before the servers bind it.
 const TRIES: usize = 5;
 
 /// `dirs.len()` servers of one cluster, started on ports free now, each

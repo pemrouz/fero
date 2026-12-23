@@ -1,5 +1,4 @@
-//! Node: a server's kernel state above its groups (server/DESIGN.md 2.5,
-//! as built at S3a and S3b).
+//! Node: a server's kernel state above its groups (server/DESIGN.md 2.5).
 //!
 //! [`Node::step`] is the one way in. It puts the input on the tape whole
 //! first (`input-recorder.1`), then runs Node's code, then folds the
@@ -7,11 +6,9 @@
 //!
 //! Node's code: the links and the frames (`link.rs`); the routing of asks
 //! and the answers out (`route.rs`); the relays (`relay.rs`); the line's
-//! calls (`line.rs`); `flow`, the live link's server half, which Node owns
-//! and feeds since S3f (`live.rs`); and here, the Raft facts into groups,
-//! the seal at each step's end and the wake. An input whose code is not
-//! built yet panics after its record, naming the step that builds it, as
-//! the door does.
+//! calls (`line.rs`); `flow`, the live link's server half (`live.rs`); the
+//! groups' Raft (`consensus/`); and here, the Raft facts into groups, the
+//! seal at each step's end and the wake.
 
 use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::string::String;
@@ -38,11 +35,10 @@ use crate::sessions::Sessions;
 use crate::tape::Tape;
 use crate::time::Readings;
 
-/// How a process lays its groups on kernel threads (spec/SHELL.md 2.15,
-/// as built at HT1).
+/// How a process lays its groups on kernel threads (spec/SHELL.md 2.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Threads {
-    /// Every group on this one Node, as before HT1: every byte as it was.
+    /// Every group on this one Node.
     One,
     /// This Node is one kernel thread of a process that runs a thread a
     /// group: `thread`, its number in the life, 0 the front's, which holds
@@ -64,36 +60,32 @@ pub struct NodeOpts<'a> {
     /// 16 bytes for this life's `HELLO` nonces: under a world the life's
     /// seed, in 1b bytes the shell reads from a random source once a life.
     pub seed: [u8; 16],
-    /// The life's key for its key indexes (DESIGN 7.2, "Keys picked to
-    /// collide"): each group's index hashes by its [`Key::group`]. A server
-    /// reads it from its random source once a life, apart from `seed`,
-    /// which a peer may learn; the world and the tests give
-    /// [`Key::FIXED`].
+    /// The life's key for its key indexes (DESIGN 7.2): each group's index
+    /// hashes by its [`Key::group`]. A server reads it from its random
+    /// source once a life, apart from `seed`, which a peer may learn; the
+    /// world and the tests give [`Key::FIXED`].
     pub index_key: Key,
     /// The cluster's servers, in the order of their server numbers: a
     /// server's number is its place here, the number a `moved` and a
     /// `Dropped` target name. This server's member id is among them. In 1a
     /// every server holds every group (server/DESIGN.md 2.4).
     pub members: &'a [Member<'a>],
-    /// `flow`'s dials (server/DESIGN.md 2.11, as built at S3f): the world
-    /// gives `flow::Dials::default()`; a test gives smaller caps.
+    /// `flow`'s dials (server/DESIGN.md 2.11): the world gives
+    /// `flow::Dials::default()`; a test gives smaller caps.
     pub dials: flow::Dials,
     /// How long a fresh point may wait for its read indexes, in
-    /// milliseconds of the steady clock (server/DESIGN.md 2.13, as built at
-    /// S5c): the world gives 20, two election timeouts.
+    /// milliseconds of the steady clock (server/DESIGN.md 2.13): the world
+    /// gives 20, two election timeouts.
     pub fresh_ms: u64,
     /// How long a lease in `#sessions` lasts past its writer time, and how
     /// long a new leader of a `#sessions` group waits before its first
-    /// lapse, in milliseconds (server/DESIGN.md 2.12, S5b's pick 4): the
-    /// world gives 1,500, its clients' span, and 10, its Raft's election
-    /// timeout.
+    /// lapse, in milliseconds (server/DESIGN.md 2.12): the world gives
+    /// 1,500, its clients' span, and 10, its Raft's election timeout.
     pub session_ms: u64,
     pub election_ms: u64,
-    /// Node's own Raft copies and their dials (spec/SHELL.md 2.6, as built
-    /// at H4b). 1a's door, the world's Raft stepping its facts in
-    /// (`Outside`), went at H4c's step 4.
+    /// Node's own Raft copies and their dials (spec/SHELL.md 2.6).
     pub consensus: Consensus,
-    /// Whether this Node holds every group or is one thread's (since HT1).
+    /// Whether this Node holds every group or is one thread's.
     pub threads: Threads,
 }
 
@@ -134,15 +126,14 @@ pub enum NodeIn<'a> {
         /// The wall clock, in milliseconds since 1970.
         wall_ms: u64,
     },
-    /// Tape 4: the durable mark, under `Inside` (spec/SHELL.md 2.6, as
-    /// built at H4b): the last chain number of the rows Node handed out
-    /// that a flush covers.
+    /// Tape 4: the durable mark, under `Inside` (spec/SHELL.md 2.6): the
+    /// last chain number of the rows Node handed out that a flush covers.
     Durable {
         /// The chain number.
         chain: u64,
     },
-    /// Tape 21, form 4: a read-back's answer, under `Inside` (spec/SHELL.md
-    /// 2.6, as built at H4b): a group's entries from `first` on, each with
+    /// Tape 21, form 4: a read-back's answer, under `Inside`
+    /// (spec/SHELL.md 2.6): a group's entries from `first` on, each with
     /// its bytes and its row's chain number; of the first, only its term is
     /// kept.
     Back {
@@ -156,9 +147,9 @@ pub enum NodeIn<'a> {
         chains: &'a [u64],
     },
     /// Tape 6: one piece of a reopen's restore, under `Inside`
-    /// (spec/SHELL.md 2.6, "H4b's review fixes"): every row of the journal
-    /// from chain number `first` to `last`, as the journal holds them;
-    /// `end` on the restore's last piece. Boot's input at H6.
+    /// (spec/SHELL.md 2.6): every row of the journal from chain number
+    /// `first` to `last`, as the journal holds them; `end` on the
+    /// restore's last piece.
     Boot {
         /// The piece's first chain number.
         first: u64,
@@ -172,7 +163,7 @@ pub enum NodeIn<'a> {
     /// Tape 8, 11 to 15, 19 and 22: a call over the line.
     Line(LineCall<'a>),
     /// Tape 23: a hand-off, under `Threads::Group` alone (spec/SHELL.md
-    /// 2.15 item 3).
+    /// 2.15).
     Hand(Hand<'a>),
     /// Tape 24: the front thread's record of a line call, which it steps
     /// as its record and nothing more: the call, its input in the tape's
@@ -196,7 +187,7 @@ pub enum NodeIn<'a> {
         bytes: &'a [u8],
     },
     /// Tape 21: a read of a group's log for a local reader below the ring,
-    /// from outside the kernel (server/DESIGN.md 2.11, as built at S3f).
+    /// from outside the kernel (server/DESIGN.md 2.11).
     Log {
         /// The reader's local link.
         link: u32,
@@ -234,10 +225,8 @@ pub enum LogRead<'a> {
 }
 
 /// What a copy said, as Node's door takes it: the drive's word of a
-/// group (spec/SHELL.md 5.1, "Step 4's kernel half, the picks"). Until
-/// H4c's step 4 it was also 1a's input, kind 18 on the tape, which the
-/// world handed in. An entry whose bytes are not empty holds a batch; an
-/// empty one is Raft's own entry at a new term.
+/// group (spec/SHELL.md 5.1). An entry whose bytes are not empty holds a
+/// batch; an empty one is Raft's own entry at a new term.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Fact<'a> {
     /// Entries appended to this copy's log, up to this index and term.
@@ -314,7 +303,7 @@ pub struct NodeOut {
     /// Whether the main thread is given a turn.
     pub wake: bool,
     /// Under `Inside`, the rows for the journal, in chain number order
-    /// (spec/SHELL.md 2.6, as built at H4b).
+    /// (spec/SHELL.md 2.6).
     pub rows: Vec<Row>,
     /// Under `Inside`, whether a row of this step needs a flush.
     pub flush: bool,
@@ -322,11 +311,11 @@ pub struct NodeOut {
     pub backs: Vec<Back>,
     /// Under `Inside`, the restores asked of the journal, one a reopen of
     /// a resource whose copies handed out a row in this life
-    /// (spec/SHELL.md 2.6, "H4b's review fixes").
+    /// (spec/SHELL.md 2.6).
     pub restores: Vec<Restore>,
     /// Under `Threads::Group`, each hand-off this step made: where it goes
-    /// and its kind 23 body, its form first (spec/SHELL.md 2.15, as built
-    /// at HT1, pick 2). Under `Threads::One` none.
+    /// and its kind 23 body, its form first (spec/SHELL.md 2.15). Under
+    /// `Threads::One` none.
     pub hands: Vec<(HandTo, Vec<u8>)>,
     /// Under `Threads::Group`, at form 12, every item gathered, in this
     /// thread's own pick 16 order, and each kind 7 and 8 entry's start in
@@ -335,7 +324,7 @@ pub struct NodeOut {
     pub cuts: Vec<u64>,
 }
 
-/// Where a hand-off goes (spec/SHELL.md 2.15, as built at HT1, pick 2).
+/// Where a hand-off goes (spec/SHELL.md 2.15).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandTo {
     /// Group `group` of resource `resource`'s thread (forms 1, 5, 6, 8).
@@ -348,7 +337,7 @@ pub enum HandTo {
     /// Every thread but the other group of resource `resource`'s, `group`
     /// being the sender's (forms 2 and 7). Where threads are shared, that
     /// group's thread too, since it may hold another resource's group: every
-    /// thread but the sender (spec/SHARED.md).
+    /// thread but the sender (spec/SHELL.md 2.15).
     Others {
         /// The resource's number.
         resource: u64,
@@ -388,8 +377,8 @@ pub(crate) const SLOTS: u32 = 4096;
 pub(crate) const SPLIT: u32 = 2048;
 
 /// Bit 31 of a link's number inside Node: a local link, the line's, whose
-/// answers go up as kind 9 items, not on a socket (server/DESIGN.md 2.10,
-/// as built at S5a). A socket's link is numbered below it.
+/// answers go up as kind 9 items, not on a socket (server/DESIGN.md 2.10).
+/// A socket's link is numbered below it.
 pub(crate) const LOCAL: u32 = 1 << 31;
 
 /// What a reader of Node's drive says if it found none: Node always has
@@ -457,7 +446,7 @@ pub(crate) struct Resource {
 }
 
 /// The other group of a resource, as its thread's hand-offs tell it
-/// (spec/SHELL.md 2.15, as built at HT1, picks 9 and 10's forms).
+/// (spec/SHELL.md 2.15's forms).
 #[derive(Debug, Default)]
 pub(crate) struct Other {
     /// Form 1: its term and the leader it knows.
@@ -545,8 +534,7 @@ pub struct Node {
     /// The items gathered at a take, how many of their bytes went, and
     /// where each entry of a gathered kind 7 or kind 8 item starts, so a
     /// take whose first item is one of them and does not fit can give it
-    /// in parts (spec/SHELL.md 2.8, "A resource's notices told in parts").
-    /// Kept with its room.
+    /// in parts (spec/SHELL.md 2.8). Kept with its room.
     pub(crate) list: crate::hub::List,
     /// The numbers of the open resources the step touched: only these can
     /// owe a seal or a hand-off at its end. And of those touched since the
@@ -591,25 +579,23 @@ pub struct Node {
     /// The items of kinds 1 and 11 waiting for a take, in the order made.
     pub(crate) local: Vec<u8>,
     /// The kind 9 items waiting for a take, the answers to own asks, in the
-    /// order made (since S5a).
+    /// order made.
     pub(crate) answered: Vec<u8>,
     /// The kind 9 items in `answered` that answer a run's handed-in
     /// write: its resource, and where it starts and ends there, in order.
     pub(crate) hand_marks: Vec<(u64, u64, u64)>,
     /// Each call judged at a group this copy leads and not yet handed up
     /// nor answered: its resource and its whole `ASK` message, by its link
-    /// and ask number (since S7a).
+    /// and ask number.
     pub(crate) ups: BTreeMap<(u32, u64), (u64, Vec<u8>)>,
     /// The calls a take handed out of their groups that wait to go up as
     /// kind 2, each its resource, its link, its ask number and its
     /// message, in the order taken: they go once their resource's kind 10
-    /// has gone, and an answer that leaves first takes one out (since
-    /// S7a).
+    /// has gone, and an answer that leaves first takes one out.
     pub(crate) going: Vec<(u64, u32, u64, Vec<u8>)>,
     /// Each root call taken and not yet answered: its resource, and
     /// whether its answer owes field 12, by its link and ask number. No
-    /// group holds it; its end comes as a hand-in of group "none" (since
-    /// S7b).
+    /// group holds it; its end comes as a hand-in of group "none".
     pub(crate) roots: BTreeMap<(u32, u64), (u64, bool)>,
     /// N18's off form alone: batches to copy at the take, by their place.
     pub(crate) later: Vec<(u64, flow::RingAt)>,
@@ -618,19 +604,19 @@ pub struct Node {
     /// The open fresh points, by number; the next number, from 1; the
     /// points ended and not yet gathered by a take, in the order they
     /// ended, each its resource's number, its own and whether it was
-    /// reached; and how long a point may wait (since S5c).
+    /// reached; and how long a point may wait.
     pub(crate) points: BTreeMap<u64, Point>,
     pub(crate) point_next: u64,
     pub(crate) ended: Vec<(u64, u64, bool)>,
     pub(crate) fresh_ms: u64,
-    /// Node's own Raft: a copy a group (since H4b). It is out of Node only
-    /// while a step's end steps what the copies said ([`Node::settle`],
+    /// Node's own Raft: a copy a group. It is out of Node only while a
+    /// step's end steps what the copies said ([`Node::settle`],
     /// [`Node::seal_full`]), so every other reader finds it ([`IN`]).
     pub(crate) drive: Option<Drive>,
-    /// Each member's last clock reading (since H4b).
+    /// Each member's last clock reading.
     pub(crate) readings: Readings,
     /// `#sessions`' leader half: the lease tables, the lapse writer and
-    /// the sessions lapsed (since S5b).
+    /// the sessions lapsed.
     pub(crate) sessions: Sessions,
     /// Under `Threads::Group`, this thread's number; none under `One`.
     pub(crate) thread: Option<u64>,
@@ -745,13 +731,13 @@ impl Node {
     }
 
     /// Steps on a frame from `link` with the parts the link thread read it
-    /// into (`links.8`; spec/SHELL.md 2.2, "As built at H6"): as
-    /// [`Node::step`] on `NodeIn::Frame`, but Node walks the parts lent for
-    /// the step and reads no frame itself. The tape holds the frame, as for
-    /// any frame; a replay reads its parts again with the same function.
-    /// Parts that hold no message, which a link thread gives for a frame it
-    /// did not read, leave the frame to Node's own read. `parts` comes back
-    /// as it went in.
+    /// into (`links.8`; spec/SHELL.md 2.2): as [`Node::step`] on
+    /// `NodeIn::Frame`, but Node walks the parts lent for the step and
+    /// reads no frame itself. The tape holds the frame, as for any frame;
+    /// a replay reads its parts again with the same function. Parts that
+    /// hold no message, which a link thread gives for a frame it did not
+    /// read, leave the frame to Node's own read. `parts` comes back as it
+    /// went in.
     ///
     /// # Panics
     /// As [`Node::step`] on `NodeIn::Frame`.
@@ -773,10 +759,10 @@ impl Node {
     /// 2.15), with the parts the link thread read it into: as
     /// [`Node::step`] on `NodeIn::Part`, but Node walks the parts lent for
     /// the step and reads no frame itself, as [`Node::step_frame`] does for
-    /// a whole frame (HT4's review fixes, pick 5). The tape holds the frame
-    /// and the list, as for any kind 25; a replay reads its parts again
-    /// with the same function. Parts that hold no message leave the frame
-    /// to Node's own read. `parts` comes back as it went in.
+    /// a whole frame. The tape holds the frame and the list, as for any
+    /// kind 25; a replay reads its parts again with the same function.
+    /// Parts that hold no message leave the frame to Node's own read.
+    /// `parts` comes back as it went in.
     ///
     /// # Panics
     /// As [`Node::step`] on `NodeIn::Part`.
@@ -798,11 +784,11 @@ impl Node {
     ///
     /// # Panics
     /// On a `Frame` whose bytes are not one frame by their length field, or
-    /// whose link has bit 31 set (since H4c: that bit marks kind 1's pointer
-    /// form on the tape), a call 3 whose message is not one `SUB` or `END` by its length, or a
-    /// log's cut whose slots do not rise below 4,096, before its record:
-    /// the tape could not read it. After its record, on
-    /// a caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
+    /// whose link has bit 31 set (that bit marks kind 1's pointer form on
+    /// the tape), a call 3 whose message is not one `SUB` or `END` by its
+    /// length, or a log's cut whose slots do not rise below 4,096, before
+    /// its record: the tape could not read it. After its record, on a
+    /// caller's fault (server/DESIGN.md 2.5): a `LinkUp` for a link that
     /// is up; a read, a listen or a close of a resource not open; a take
     /// too small for the next item; a call 3 that names a
     /// link other than local link 0, or whose message does not read; a
@@ -844,7 +830,7 @@ impl Node {
         if let NodeIn::Boot { first, last, rows, .. } = &input {
             // Under `Threads::Group` a restore's piece holds only the
             // thread's group's rows in its range of chain numbers (spec/
-            // SHELL.md 2.15, as built at HT2, pick 5): rising, inside it.
+            // SHELL.md 2.15): rising, inside it.
             let whole = if self.thread.is_none() {
                 len64(rows) == last - first + 1 && (*first..).zip(rows.iter()).all(|(c, r)| r.chain == c)
             } else {
@@ -880,9 +866,9 @@ impl Node {
         if let NodeIn::Frame { link, .. } | NodeIn::Part { link, .. } = &input {
             if self.links.role(*link) == Some(wire::link::Role::Member) {
                 // `input-recorder.3`, its third site: a member frame's
-                // batches by the rows the step wrote (R12), and since HT2
-                // those of a frame taken in part, kind 25's, by the own
-                // numbers of the rows written. Off, the frame stays whole.
+                // batches by the rows the step wrote, and those of a frame
+                // taken in part, kind 25's, by the own numbers of the rows
+                // written. Off, the frame stays whole.
                 if rule!("input-recorder.3", true, off = false) {
                     match &input {
                         NodeIn::Part { list, bytes, .. } => tape.point_part(*link, list, bytes, &out.rows),
@@ -915,7 +901,7 @@ impl Node {
                 self.gone(*link);
                 // Under `Threads::Group` a root call of a link gone goes:
                 // the hub no longer routes its end here (spec/SHELL.md
-                // 2.15, HT1's review fixes, pick 2).
+                // 2.15).
                 if self.thread.is_some() {
                     self.roots.retain(|&(l, _), _| l != *link);
                 }
@@ -1199,7 +1185,7 @@ impl Node {
         }
         self.answers(number, out);
         // A lapse applied in `#sessions` is fed to every other group once
-        // the apply's answers have gone (S5b's pick 8).
+        // the apply's answers have gone.
         for session in lapsed {
             self.feed(session);
         }
@@ -1233,7 +1219,7 @@ impl Node {
                     // next seal swaps this one in as a group's open batch,
                     // made once with the room of the batch just sealed, so
                     // a batch's buffer is one heap call and does not grow
-                    // from nothing (spec/SHELL.md 2.6, CP1's cuts as built).
+                    // from nothing (spec/SHELL.md 2.6).
                     let next = Vec::with_capacity(self.fx.batch.len());
                     let batch = core::mem::replace(&mut self.fx.batch, next);
                     out.proposals.push((o.resource, o.group, batch));
@@ -1244,13 +1230,13 @@ impl Node {
     }
 
     /// Since the leader's seal at 1 MiB (`links.4`'s batch half;
-    /// spec/SHELL.md 2.6, "Before H4c's switch"): the door said an item
-    /// does not fit what is left of group `group`'s open batch, which holds
-    /// records ([`crate::Effects::full`]). The group seals it now, and the
-    /// batch goes to Raft and takes its place in the same step: the copy
-    /// takes the proposal, and what the copy says of it, its `Appended` or
-    /// its `Dropped`, is stepped at once, as the step's end steps it, so
-    /// the group may seal again.
+    /// spec/SHELL.md 2.6): the door said an item does not fit what is left
+    /// of group `group`'s open batch, which holds records
+    /// ([`crate::Effects::full`]). The group seals it now, and the batch
+    /// goes to Raft and takes its place in the same step: the copy takes
+    /// the proposal, and what the copy says of it, its `Appended` or its
+    /// `Dropped`, is stepped at once, as the step's end steps it, so the
+    /// group may seal again.
     ///
     /// # Panics
     /// When the group leads in no term, its batch before waits, or its
@@ -1293,10 +1279,10 @@ impl Node {
     /// read indexes asked go into their copies, and what the copies say
     /// comes back as the door's facts, until none is left;
     /// then their messages go to their members' links, and their rows out
-    /// (spec/SHELL.md 2.6, as built at H4b). The seals in its loop are
-    /// stamped with `clock`, the step's writer time, read while the drive
-    /// was in Node: with the drive out, Node would read its own wall clock
-    /// and not the median (`writer-time.2`).
+    /// (spec/SHELL.md 2.6). The seals in its loop are stamped with
+    /// `clock`, the step's writer time, read while the drive was in Node:
+    /// with the drive out, Node would read its own wall clock and not the
+    /// median (`writer-time.2`).
     fn settle(&mut self, clock: u64, out: &mut NodeOut) {
         let mut d = self.drive.take().expect(IN);
         #[cfg(feature = "tally")]
@@ -1401,7 +1387,7 @@ impl Node {
     /// wall clock: while a group is here, or always with
     /// [`crate::Dials::ping_idle`]. Under `Threads::Group` the front alone,
     /// every `ping_ms` whatever else it sent, since no thread sees the
-    /// others' frames (spec/SHELL.md 2.15 item 3, "Pings").
+    /// others' frames (spec/SHELL.md 2.15).
     fn pings(&mut self, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
         let (ping_ms, most_ms) = match self.thread {
@@ -1428,7 +1414,7 @@ impl Node {
 
     /// A member's link that came up gets a `PING` at once,
     /// its first frame after `HELLO`, carrying this server's wall clock
-    /// (`link-pings.1`; spec/SHELL.md 2.6, "H4b's review fixes").
+    /// (`link-pings.1`; spec/SHELL.md 2.6).
     fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
         let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
@@ -1443,7 +1429,7 @@ impl Node {
     /// The Raft verbs the last frame brought from a member,
     /// each into its copy. One for a resource not open here, or a group
     /// past 1, is dropped: a peer may open a resource first (spec/SHELL.md
-    /// 2.6, as built at H4b).
+    /// 2.6).
     fn verbs_in(&mut self) {
         let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
@@ -1458,9 +1444,8 @@ impl Node {
 
     /// Whether Node holds an item for the main thread: one gathered and
     /// not taken, a leadership event, a notice since the last take, an
-    /// answer to an own ask, a resource held and applied, or, since S7a, a
-    /// call to go up whose resource's kind 10 has gone or goes at the next
-    /// take.
+    /// answer to an own ask, a resource held and applied, or a call to go
+    /// up whose resource's kind 10 has gone or goes at the next take.
     fn holds(&self) -> bool {
         let known = |n: &u64| self.resources.get(n).is_some_and(|r| r.opened || r.ready());
         !self.list.is_empty()
@@ -1522,8 +1507,7 @@ impl Node {
     /// Each feed of the log Node keeps for a local reader below the ring,
     /// by its link and sub number: what the world gives next is a
     /// `LogFrom` when one is owed, and else each `Past` from the feed's
-    /// next index up to its `to` (server/DESIGN.md 2.11, as built at S3f).
-    /// A view.
+    /// next index up to its `to` (server/DESIGN.md 2.11). A view.
     pub fn feeds(&self) -> impl Iterator<Item = &Feed> {
         self.feeds.values()
     }
@@ -1538,8 +1522,7 @@ impl Node {
     }
 
     /// Under `Threads::Group`, on a resource's home thread: how many fresh
-    /// points wait for a half (spec/SHELL.md 2.15, HT1's review fixes,
-    /// pick 6). A view, for tests.
+    /// points wait for a half (spec/SHELL.md 2.15). A view, for tests.
     #[must_use]
     pub fn halves(&self) -> u64 {
         u64::try_from(self.halves.len()).unwrap_or(u64::MAX)
@@ -1547,7 +1530,7 @@ impl Node {
 
     /// The places the last step's walks of pictures visited and the bytes
     /// of rows they wrote, against the bound (client/DESIGN.md 2.10, "A
-    /// picture across steps", pick 6). A view, for tests.
+    /// picture across steps"). A view, for tests.
     #[must_use]
     pub fn walked(&self) -> (u32, u64) {
         self.walked
@@ -1555,10 +1538,10 @@ impl Node {
 
     /// Whether a held picture's walk stopped at the last step's bound and
     /// goes on at the next step: the shell then steps at once, in place of
-    /// waiting for its next input (client/DESIGN.md 2.10, "A picture across
-    /// steps", pick 7 as amended at the review fixes). A walk that waits
-    /// for room asks for no step: the bytes on its link's way bring a
-    /// `Sent`. A view of Node's state, so no tape byte moves.
+    /// waiting for its next input (client/DESIGN.md 2.10, "A picture
+    /// across steps"). A walk that waits for room asks for no step: the
+    /// bytes on its link's way bring a `Sent`. A view of Node's state, so
+    /// no tape byte moves.
     #[must_use]
     pub fn walk_owed(&self) -> bool {
         !self.holds.is_empty() && (self.walked.0 >= WALK_PLACES || self.walked.1 >= WALK_BYTES)
@@ -1586,7 +1569,7 @@ impl Node {
 
     /// A group's copy as its Raft and Node know it, by the resource's
     /// number. A view, for tests and the world's monitors (spec/SHELL.md
-    /// 5.1, "As built at H4c").
+    /// 5.1).
     #[must_use]
     pub fn copy(&self, resource: u64, group: u16) -> Option<crate::consensus::CopyView> {
         let id = self.resources.get(&resource)?.id;
@@ -1602,14 +1585,13 @@ impl Node {
 
     /// Every copy up, by its group's resource id and number, in that
     /// order, each as [`Node::copy`] gives it. A view, for tests and
-    /// replays (spec/SHELL.md 5.1, as built at H4c).
+    /// replays (spec/SHELL.md 5.1).
     pub fn copies(&self) -> impl Iterator<Item = (([u8; 16], u16), crate::consensus::CopyView)> + '_ {
         self.drive.as_ref().expect(IN).views()
     }
 
     /// How many log entries this Node applied, of every group it holds. A
-    /// view, for a server's meter (spec/SHELL.md 2.15, "HT4's second fix
-    /// round: the picks", item 5 (c)).
+    /// view, for a server's meter (spec/SHELL.md 2.15).
     #[must_use]
     pub fn entries(&self) -> u64 {
         self.drive.as_ref().expect(IN).given()
@@ -1625,13 +1607,13 @@ impl Node {
 
     /// The room of Node's buffers that go round, when the
     /// tally is built, for CP1's check with whole batches through Raft
-    /// (`tests/alloc.rs`; spec/SHELL.md 2.6, "Before H4c's switch"), in
-    /// three sums: the groups' (each but its open batch's, whose buffer
-    /// goes to Raft at each seal while Node makes the next one, the
-    /// batch's one heap call, and but its long rows' buffers); the groups'
-    /// long rows' buffers, apart, since their warm-up holds for one draw
-    /// (kernel DESIGN 7.2); and Node's own: the effects' lists but the
-    /// batch, and the drive's lists.
+    /// (`tests/alloc.rs`; spec/SHELL.md 2.6), in three sums: the groups'
+    /// (each but its open batch's, whose buffer goes to Raft at each seal
+    /// while Node makes the next one, the batch's one heap call, and but
+    /// its long rows' buffers); the groups' long rows' buffers, apart,
+    /// since their warm-up holds for one draw (kernel DESIGN 7.2); and
+    /// Node's own: the effects' lists but the batch, and the drive's
+    /// lists.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn room(&self) -> (u64, u64, u64) {

@@ -1,5 +1,4 @@
-//! The judge (DESIGN 2.5; the leader-path page's E4), as step B5 builds
-//! it, through the door:
+//! The judge (DESIGN 2.5; the leader-path page's E4) through the door:
 //!
 //! - the stream: a write at the mark and below it is a repeat, answered
 //!   from its kept answer once that has committed, or `skipped` once the
@@ -18,7 +17,7 @@
 //!   but a whole row's `absent` and `present`, an insert, an order step, a
 //!   name every JavaScript value inherits, and a write that would nest
 //!   past 60;
-//! - floats, arrays and bytes taken at any depth (step B11);
+//! - floats, arrays and bytes taken at any depth;
 //! - a new key's facts in the overlay until its first record applies, when
 //!   it moves to a place of its own;
 //! - with the `tally` feature, the judgements and two counted pins: CP2,
@@ -29,10 +28,10 @@
 //! Each test's group leads in term 1, given by a gain with nothing to fold.
 //! An answer that rests on a record not yet committed waits in the group
 //! (`Group::waiting`). A test that applies seals the judge's records with
-//! the kernel's own seal, appends, commits and applies them (step B6);
-//! `apply_part` alone seals part of the open batch by hand, as another
-//! copy's batch, to apply it from its bytes. The seal, the commit and the
-//! apply from tail rows have their own tests (`tests/tail.rs`).
+//! the kernel's own seal, appends, commits and applies them; `apply_part`
+//! alone seals part of the open batch by hand, as another copy's batch, to
+//! apply it from its bytes. The seal, the commit and the apply from tail
+//! rows have their own tests (`tests/tail.rs`).
 
 extern crate alloc;
 
@@ -431,7 +430,7 @@ fn a_write_at_the_mark_is_a_repeat_that_waits_on_its_kept_answer() {
 /// the commit reaches its record's entry; a repeat after that gets its kept
 /// answer at once. The kept answer names its batch on the log end until
 /// the batch is appended, and its entry from then on, as the applied layer
-/// does (DESIGN 2.6; step B6).
+/// does (DESIGN 2.6).
 #[test]
 fn a_repeat_waits_until_its_kept_answer_commits() {
     let mut j = J::new();
@@ -1055,15 +1054,15 @@ fn a_left_out_ask_stays_left_out_whatever_its_path() {
             set("x", path, nested(DEPTH_MAX), 2),
         ];
         // The guard still left out, `lock`: `absent`, `present` and
-        // `equals` are judged on a field too since A2, and `expired` since
-        // A3's first part, so `bad-key` wins over them.
+        // `equals` are judged on a field too, and `expired` since A3's
+        // first part, so `bad-key` wins over them.
         asks.push(set("x", path, Value::Int(2), 2).odd(Odd::Guard(5)));
         left_out(&asks);
     }
 }
 
-/// Since step B11 the judge takes floats, arrays and bytes at any depth,
-/// and the apply stores them as written.
+/// The judge takes floats, arrays and bytes at any depth, and the apply
+/// stores them as written.
 #[test]
 fn floats_arrays_and_bytes_are_taken_at_any_depth() {
     let arr = Value::Array(vec![Value::Int(1), Value::Float(wire::value::NAN)]);
@@ -1196,7 +1195,7 @@ fn a_write_below_bytes_is_refused_bad_shape_and_logged_on_a_resend() {
 /// DESIGN 2.5, steps 6 and 7): a field write below bytes by a name with a
 /// stale guard is refused `bad-shape`, with no current version, not
 /// `conflict`. Moving `shape-rule.3`'s check after the guard passed every
-/// other test (B11c's review, plant P9).
+/// other test (plant P9).
 #[test]
 fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
     let mut j = J::new();
@@ -1215,7 +1214,7 @@ fn a_write_below_bytes_with_a_stale_guard_is_refused_bad_shape_not_conflict() {
 /// The owner's answer V5-48: a legal field write beside bytes judged and
 /// not yet applied goes through, where step B11's judge left it out, and
 /// so does one below where bytes were, once a record judged past them
-/// replaced them (DESIGN 2.5, 7.3 item 14).
+/// replaced them (DESIGN 2.5).
 #[test]
 fn a_write_beside_bytes_not_yet_applied_is_taken() {
     let mut j = J::new();
@@ -1795,14 +1794,13 @@ mod counted {
         rests(&j, (1, 0, BAD_SHAPE, None, None, false));
     }
 
-    /// The walk's work under apply lag (DESIGN 2.5, "The walk's work under
-    /// apply lag"; SR2b's review): with the apply `lag` batches of 100
-    /// field writes behind the judge, each write walking its key past its
-    /// applied version, the index puts each tail row in once and lets it
-    /// go once, its cursor passes each batch once, and each record is
-    /// folded once, whatever the lag. Counted, not timed. Made again at
-    /// each apply, as SR2b built it, the index and the folds cost a row
-    /// about half the lag in batches.
+    /// The walk's work under apply lag (DESIGN 2.5; SR2b's review): with
+    /// the apply `lag` batches of 100 field writes behind the judge, each
+    /// write walking its key past its applied version, the index puts each
+    /// tail row in once and lets it go once, its cursor passes each batch
+    /// once, and each record is folded once, whatever the lag. Counted,
+    /// not timed. Made again at each apply, as SR2b built it, the index
+    /// and the folds cost a row about half the lag in batches.
     #[test]
     fn the_walk_costs_each_tail_row_the_same_whatever_the_apply_lag() {
         const KEYS: u64 = 100;
@@ -1899,17 +1897,16 @@ fn drawn(pick: u64) -> Value {
 }
 
 /// The below-bytes refusal is exact, over seeded runs (DESIGN 2.3's `ba`
-/// and `bp`, 2.5; added at B11's review): the judge never takes a write
-/// that the log end would refuse. Each run writes to three rows, with paths
-/// of up to three names among `a`, `b`, `c`, `0`, `1` and `length`, values
-/// with floats, arrays and bytes, and seals, commits and applies at random
-/// points, so a key's records are judged while others that may hold bytes
-/// wait unapplied. Beside it, the test keeps the log end the plain way:
-/// each taken write folded into its row with `wire`'s edits. A write the
-/// judge takes must be one those edits take there (since V5-59 with no
-/// exception: the judge refuses a remove of an array's item or `length`,
-/// which the fold refused on both sides alike, as STATUS's builder's line
-/// of 2026-12-04 said), and once every batch has applied, the rows the
+/// and `bp`, 2.5): the judge never takes a write that the log end would
+/// refuse. Each run writes to three rows, with paths of up to three names
+/// among `a`, `b`, `c`, `0`, `1` and `length`, values with floats, arrays
+/// and bytes, and seals, commits and applies at random points, so a key's
+/// records are judged while others that may hold bytes wait unapplied.
+/// Beside it, the test keeps the log end the plain way: each taken write
+/// folded into its row with `wire`'s edits. A write the judge takes must
+/// be one those edits take there (since V5-59 with no exception: the judge
+/// refuses a remove of an array's item or `length`, which the fold refused
+/// on both sides alike), and once every batch has applied, the rows the
 /// kernel holds are the rows of the fold. Since the owner's answer V5-48
 /// it holds the judge the other way too: a write refused must be one the
 /// log end refuses, a field write below bytes by a name there, refused
@@ -2044,12 +2041,12 @@ fn seeded_judge_refuses_exactly_what_the_log_end_refuses() {
 }
 
 /// Where bytes sit at the log end is read on the log end's own value
-/// (DESIGN 2.5, "A correction found while building", SR2b): an array
-/// applied, made an object by a record with no bytes, then given bytes at
-/// an index and a field past where the array ended. The bytes log folded
-/// from the applied value, kept the array, made it a clean object at the
-/// index past its end and lost the bytes, so the write below them was
-/// taken; the walk folds every record and refuses it.
+/// (DESIGN 2.5, SR2b): an array applied, made an object by a record with
+/// no bytes, then given bytes at an index and a field past where the array
+/// ended. The bytes log folded from the applied value, kept the array,
+/// made it a clean object at the index past its end and lost the bytes, so
+/// the write below them was taken; the walk folds every record and refuses
+/// it.
 #[test]
 fn bytes_put_where_an_array_was_are_read_at_the_log_end() {
     let mut j = J::new();
@@ -2067,9 +2064,9 @@ fn bytes_put_where_an_array_was_are_read_at_the_log_end() {
 }
 
 /// Where a parent's record sits when a field write below it is judged
-/// (DESIGN 2.5, "The test that reads it"): in the open batch, in a batch
-/// sealed and waiting for its place (index 0 at the door), in an entry
-/// appended and not applied, or applied.
+/// (DESIGN 2.5): in the open batch, in a batch sealed and waiting for its
+/// place (index 0 at the door), in an entry appended and not applied, or
+/// applied.
 #[derive(Clone, Copy, Debug)]
 enum Sits {
     Open,
@@ -2137,9 +2134,9 @@ fn settle(j: &mut J, sits: Sits) -> Vec<u8> {
 
 /// Whether a walk of `ask`'s path, with the parent's record where `sits`
 /// says, needs a batch the door holds: a field write or remove on the row
-/// `x`, past its applied version, with a held batch's row (DESIGN 2.5,
-/// "When the judge walks"). `__proto__` and another inherited name are
-/// read from the path alone, before any walk.
+/// `x`, past its applied version, with a held batch's row (DESIGN 2.5).
+/// `__proto__` and another inherited name are read from the path alone,
+/// before any walk.
 fn needs_door(sits: Sits, ask: &A) -> bool {
     use wire::edit::names_inherited;
     let steps: Vec<Step<'_>> = ask.path.iter().map(|p| Step::Text(p)).collect();
@@ -2221,7 +2218,7 @@ fn an_index_inside_an_array_and_an_append_keep_it() {
 /// An append at an array's length after an append sealed and not yet
 /// applied reads the length the sealed append left, through the door:
 /// taken, and the array kept, where the applied length would refuse it
-/// (DESIGN 2.5, "The test that reads it").
+/// (DESIGN 2.5).
 #[test]
 fn an_append_after_a_sealed_append_reads_its_length() {
     for sits in [Sits::Waits, Sits::Appended] {
@@ -2289,15 +2286,15 @@ fn a_walk_that_needs_a_batch_the_door_does_not_give_panics() {
 }
 
 /// A key in the overlay keeps its rows in the walk's index when the apply
-/// moves it to a place while later rows of it are still in the tail (DESIGN
-/// 2.5, "The walk's work under apply lag"): the index keys it by the place
-/// from then on, so a walk at the place reads the rows judged when it had
-/// none. Row `y` is made in batch 1; in batch 2 its field `a` is set to a
-/// number and its field `c` written, a walk that indexes both rows by the
-/// overlay id. Once batch 1 applies, `y` has its place, and a write below
-/// the number is refused; once batch 2 applies too, still. (The review of
-/// SR2b found no kernel row for such a move: keyed by the overlay id alone,
-/// the walk read the applied value and took the write.)
+/// moves it to a place while later rows of it are still in the tail
+/// (DESIGN 2.5): the index keys it by the place from then on, so a walk at
+/// the place reads the rows judged when it had none. Row `y` is made in
+/// batch 1; in batch 2 its field `a` is set to a number and its field `c`
+/// written, a walk that indexes both rows by the overlay id. Once batch 1
+/// applies, `y` has its place, and a write below the number is refused;
+/// once batch 2 applies too, still. (The review of SR2b found no kernel
+/// row for such a move: keyed by the overlay id alone, the walk read the
+/// applied value and took the write.)
 #[test]
 fn an_overlay_key_moved_to_its_place_keeps_its_later_rows() {
     let mut j = J::new();
@@ -2421,25 +2418,25 @@ fn kind_value(rnd: &mut impl FnMut(u64) -> u64, deep: u32) -> Value {
     }
 }
 
-/// `shape-rule.2` is exact at the log end, over seeded runs (DESIGN 2.5,
-/// "The test that reads it"; SR2b). Each run writes to three rows, with
-/// texts, numbers, null, booleans, arrays, objects and bytes as values at
-/// any depth, and field writes and field removes of up to three steps
-/// among `a`, `b`, `0`, `1`, `2`, `length`, `__proto__` and `toString`;
-/// it seals, places, appends, commits and applies at random points, so a
-/// key's records sit in the open batch, in a batch sealed and waiting for
-/// its place, and in batches appended and not applied, all read through
-/// the door. Since SR2b's review it also draws a drop of the batch that
-/// waits and a loss with a gain in the next term, which folds the entries
-/// appended (the review's extension, folded in here), so the index is made
-/// again at cuts as well as let go one row at a time at applies. Beside it
-/// the test keeps each batch's records and the rows applied, and folds the
-/// full log-end value of each row from them, every record taken folded by
-/// `wire::edit` in order; it answers each ask by its own walk of that
-/// value as a tree (`model_answer`): every answer the judge gives must be
-/// the model's, a take or the refusal's code. Once every batch has
-/// applied, the rows the kernel holds are the model's. `JUDGE_SEEDS` sets
-/// the runs, 300 in the gates.
+/// `shape-rule.2` is exact at the log end, over seeded runs (DESIGN 2.5;
+/// SR2b). Each run writes to three rows, with texts, numbers, null,
+/// booleans, arrays, objects and bytes as values at any depth, and field
+/// writes and field removes of up to three steps among `a`, `b`, `0`, `1`,
+/// `2`, `length`, `__proto__` and `toString`; it seals, places, appends,
+/// commits and applies at random points, so a key's records sit in the
+/// open batch, in a batch sealed and waiting for its place, and in batches
+/// appended and not applied, all read through the door. Since SR2b's
+/// review it also draws a drop of the batch that waits and a loss with a
+/// gain in the next term, which folds the entries appended (the review's
+/// extension, folded in here), so the index is made again at cuts as well
+/// as let go one row at a time at applies. Beside it the test keeps each
+/// batch's records and the rows applied, and folds the full log-end value
+/// of each row from them, every record taken folded by `wire::edit` in
+/// order; it answers each ask by its own walk of that value as a tree
+/// (`model_answer`): every answer the judge gives must be the model's, a
+/// take or the refusal's code. Once every batch has applied, the rows the
+/// kernel holds are the model's. `JUDGE_SEEDS` sets the runs, 300 in the
+/// gates.
 #[test]
 fn seeded_judge_reads_kinds_at_the_log_end_through_the_door() {
     use wire::edit::{remove_at, set_at, Edit};

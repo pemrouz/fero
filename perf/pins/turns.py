@@ -1,4 +1,4 @@
-"""Reads the runs perf/pins/turns.sh made (spec/SHELL.md 2.15 item 8, and 5.5, "The look at a thread
+"""Reads the runs perf/pins/turns.sh made (spec/SHELL.md 2.15, and 5.5, "The look at a thread
 a group: what `perf/` reads, the picks").
 
   python3 -I perf/pins/turns.py <out> <pin> <rounds> <form>...

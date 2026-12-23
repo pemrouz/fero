@@ -263,8 +263,8 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
     };
     let read = |w: &[u8]| Reader::new(w).ask_write(&mut Keys::new()).map(|_| ());
     // The more-flags byte: 0, or another bit beside or in place of bit 5,
-    // bit 6 beside it among them (spec/SURFACE.md 5.9). Bit 0 is a ttl
-    // since slice 4's A3, alone or beside bit 5 (`tests/ttl.rs`).
+    // bit 6 beside it among them (spec/SURFACE.md 5.9). Bit 0 is a ttl,
+    // alone or beside bit 5 (`tests/ttl.rs`).
     for more in [0u8, 2, 4, 8, 16, 128, MORE_OP | 2, MORE_OP | MORE_ROOM, MORE_OP | MORE_ROOM | 1, 3] {
         let mut w = good(Op::Add);
         w[1] = more;
@@ -275,8 +275,7 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
     w[1] = MORE_ROOM;
     assert_eq!(read(&w), Err(Refused::BadRoom));
     // An op kind of 0 or 7 and up (5, merge, reads since the merges'
-    // step), and 6, a touch, on a value that is not `undefined` (since
-    // slice 4's A3).
+    // step), and 6, a touch, on a value that is not `undefined`.
     for kind in [0u8, 6, 7, 255] {
         let mut w = good(Op::Add);
         *w.last_mut().unwrap() = kind;

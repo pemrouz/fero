@@ -27,7 +27,8 @@
 #                            runner-up (PICK); or: ./run.sh mutants s03 s08
 #
 # Stage 3 and stage 4 run mutate.py, which reads mutants.txt and writes
-# results/mutants.json and results/mutants.md (and results/base.json: what
+# results/mutants.json, from which `mutate.py --report` writes results/mutants.md once
+# it holds every stage's rows (and results/base.json: what
 # holds on the unplanted model where a stage 2 run stopped at its first
 # failing property).  A named plant not caught prints a WRONG line.
 #   ./run.sh resume NAME     go on with a big bound from its last checkpoint
@@ -35,7 +36,8 @@
 #                            failure's trace is a shortest one, and save it as
 #                            results/traces/NAME.txt (not added to runs.txt)
 #
-# runs.list (made by configs.py) names each run, its module and what it must
+# configs.py, run first each time, writes each run's .cfg and runs.list (neither is
+# in git). runs.list names each run, its module and what it must
 # end as:
 #   pass      the safety properties.  A property that fails is a result for
 #             the candidate, not a failure of the runner: the line says which.
@@ -170,11 +172,11 @@ if [ "${1:-}" = "_one" ]; then
   exit 0
 fi
 
+python3 "$HERE/configs.py" >/dev/null || { echo "configs.py failed"; exit 1; }
 if [ "${1:-}" = "mutants" ]; then
   shift; exec python3 "$HERE/mutate.py" stage4 "$@"
 fi
 
-[ -f "$HERE/runs.list" ] || { echo "no runs.list: run python3 configs.py"; exit 1; }
 CANDS="ka-c0 ka-c1 kag-c0 kah-c0 kbg-c0 kbh-c0 kbg-c1 kbh-c1"
 
 # pick STAGE CANDS: the runs.list lines of those stages and candidates

@@ -7,7 +7,7 @@
 //                                             plant must turn the lint red, the clean copy must pass
 //
 // Why: a seed must run the same twice (TEST-02). The world gives time and ids through one file,
-// client/src/world.ts, which the client and the server both import (STATUS, 2026-12-07). Any
+// client/src/world.ts, which the client and the server both import. Any
 // other read of a clock or a random source makes two runs of one seed differ.
 //
 // What it reads: every file under client/src/ and server/, but those under server/test/. A
@@ -40,13 +40,13 @@
 //     require(), getBuiltinModule() or any other;
 //     (`net` and `child_process` are no clock, but a test world must meet neither: the one more
 //     file, client/src/node.ts, Node's half of a live process, may name those two and no other
-//     of these, and is read for every other name; spec/SHELL.md 2.12, "H9's review fixes", pick 2);
+//     of these, and is read for every other name; spec/SHELL.md 2.12);
 //   - a `\u` escape in code outside a string: `D\u0061te` is the name Date;
 //   - a relative path into server/test/, whose files it does not read, or to a file of an ending
 //     it does not read as code (`./clock.md`); but in server/line.ts, the one file that loads
 //     native code (the server page's wall 2), the addon's own paths (`.node`, `.so`): a live
-//     server's Rust, which reads its clock in its one clock file (spec/SHELL.md 2.8, "As built
-//     at H8", pick 10), and which a world never loads.
+//     server's Rust, which reads its clock in its one clock file (spec/SHELL.md 2.8), and which
+//     a world never loads.
 //
 // Its limits: a name built at run time (globalThis['Da' + 'te']), a function's constructor
 // handed on and called later, a child process, and code it does not read. TEST-02's check, two

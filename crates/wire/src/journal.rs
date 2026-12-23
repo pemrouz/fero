@@ -1,7 +1,6 @@
 //! A journal segment and its rows (SHAPES 6.3, 6.6, 11.5): what a server's
-//! journal holds on disk, and, in slice 1a, the stand-in journal the world
-//! keeps for the recorder's pointers (`spec/RECORDER.md` 2.3, as built at
-//! R4).
+//! journal holds on disk, and the stand-in journal the world keeps for the
+//! recorder's pointers (`spec/RECORDER.md` 2.3).
 //!
 //! **A segment.** SHAPES 6.2's header, file kind 2, then the first row's
 //! chain number (`u64`), the "from the reserve" byte (0 or 1), then rows.
@@ -12,12 +11,12 @@
 //! CRC. The CRC covers the head's first 36 bytes, and more by kind: for
 //! kinds 2 and 3 the body, whose length is fixed: 24 bytes (term, vote,
 //! commit, each a `u64`) and 16 (the last offset and index kept); for kind
-//! 1, an entry (since slice 1b's step H3, spec/SHELL.md 3.1), the entry's
-//! index and term (`u64` each) and its type (`u8`: 0 Raft's own empty
-//! entry, 1 a batch), the body's first 17 bytes. A type 1 entry's body goes
-//! on with the batch whole, which has its own checksum: this module does
-//! not read it, since finding a damaged batch is the batch checksum's job
-//! (`batch-checksum`), not the row's.
+//! 1, an entry (spec/SHELL.md 3.1), the entry's index and term (`u64` each)
+//! and its type (`u8`: 0 Raft's own empty entry, 1 a batch), the body's
+//! first 17 bytes. A type 1 entry's body goes on with the batch whole,
+//! which has its own checksum: this module does not read it, since finding
+//! a damaged batch is the batch checksum's job (`batch-checksum`), not the
+//! row's.
 //!
 //! **The reader.** Strict: each row's chain number is one more than the row
 //! before it, from the segment's first. Bytes that end inside a row's head

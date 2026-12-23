@@ -1,5 +1,5 @@
 //! A gain, a loss, a dropped proposal and a cut of leadership (DESIGN 2.6,
-//! 2.7; the leader-path page's E5, E8, E9 and E10), step B7.
+//! 2.7; the leader-path page's E5, E8, E9 and E10).
 //!
 //! **What the log end is.** A leader judges at the log end: the applied
 //! rows with the records it judged or found past them. Each place, each
@@ -96,7 +96,7 @@ impl Group {
     /// On a copy that leads already ([`crate::Input::Lost`] comes first),
     /// while an answer waits on a record judged before the gain, and at
     /// each fault the fold of an entry names (`batch-checksum.1`, a head
-    /// that does not match, an insert; a take record is none since D1).
+    /// that does not match, an insert; a take record is none).
     pub(crate) fn gained(&mut self, c: &mut Chunks, term: u64, tail: &[Entry<'_>]) {
         assert!(
             self.term.is_none(),
@@ -230,8 +230,7 @@ impl Group {
                 seq.reset_ends();
             }
             // The sessions ended past the applied state: a fold of what is
-            // left of the tail puts back those still in it (DESIGN 6, L1's
-            // pick 3).
+            // left of the tail puts back those still in it (DESIGN 6).
             lapses.reset_end();
             for r in tail.every_row() {
                 rows += 1;
@@ -365,7 +364,7 @@ impl Group {
             };
             let sid = streams.find(slot, numbers.stream);
             // A session's end raises no mark and keeps no answer: the
-            // session is ended at the log end (DESIGN 6, L1's pick 5).
+            // session is ended at the log end (DESIGN 6).
             if let Some(session) = ends(&rec.body) {
                 lapses.ended_at_end(session);
             } else {

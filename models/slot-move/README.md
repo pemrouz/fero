@@ -1016,4 +1016,4 @@ The big bounds of the other two models (`msg-big-*`, `mem-*-two`) write checkpoi
 | [mutants.txt](mutants.txt), [mutate.py](mutate.py) | the planted mistakes and their runner |
 | [extra-mutants.txt](extra-mutants.txt), [extra.py](extra.py) | the second reading's planted mistakes and their runner |
 | [decided-mutants.txt](decided-mutants.txt), [decided.py](decided.py) | the planted mistakes of the decided form and their runner |
-| [results/](results) | `runs.txt` (every bound's result line), `mutants.md` and `mutants.json`, `extra-mutants.*`, `decided-mutants.*`, the stall checks' output, and the traces of the findings |
+| [results/](results) | `runs.txt` (every bound's result line), `mutants.md`, `extra-mutants.md`, `decided-mutants.md`, the stall checks' output, and the traces of the findings |

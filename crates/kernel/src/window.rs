@@ -19,14 +19,13 @@
 //! take, so every notice of one window is of one kind. A take says whether
 //! its notices carry bytes.
 //!
-//! **The row before** (SHAPES 10.6 field 5, bit 2; DESIGN 6, "The
-//! server's S6, its kernel half", pick 3). While something listens, a
-//! row's first notice in the window also carries the row as the last take
-//! left it: its saved copy's bytes, or no row, a span of length 0, for a
-//! place made in the window or saved while not there. A place made in the
-//! window has its first notice at the record that makes it; a found
-//! place's saved copy notes its first notice, since a place can be saved
-//! and get no notice (a field edit the fold refuses).
+//! **The row before** (SHAPES 10.6 field 5, bit 2; DESIGN 6). While
+//! something listens, a row's first notice in the window also carries the
+//! row as the last take left it: its saved copy's bytes, or no row, a span
+//! of length 0, for a place made in the window or saved while not there. A
+//! place made in the window has its first notice at the record that makes
+//! it; a found place's saved copy notes its first notice, since a place
+//! can be saved and get no notice (a field edit the fold refuses).
 //!
 //! **Read again** (SHAPES 10.3 kind 8; the same section, picks 1 and 2).
 //! A take something listens to, whose window had nothing listening at
@@ -48,17 +47,15 @@
 //! [`Place::copy_value`], never the place's words; then it marks the place
 //! with the window's number and the copy's (DESIGN 2.3, words 2 and 3). A
 //! place made in the open window gets the mark and no copy: as of the last
-//! take it was not there. The key is not saved: in slice 1 a place keeps
-//! its key. Later edits in the same window save nothing, so a row saves
-//! one copy a window: with a take each batch and each record's row new to
-//! its window, one a record (CP9's second frame, DESIGN 5.5). A read finds
-//! the copy when the mark names the open window, and reads the place as it
-//! is otherwise. The
-//! judge's writes of the log-end facts, and a loss's or a drop's, are not
-//! edits: no read as of a take reads them. In slice 1a the take is a step,
-//! so no window waits closed: a take frees the open window's copies, and
-//! only those are kept. Slice 1b keeps a closed window's too, for its
-//! reader on another thread (ROWSTORE part 2).
+//! take it was not there. The key is not saved: a place keeps its key.
+//! Later edits in the same window save nothing, so a row saves one copy a
+//! window: with a take each batch and each record's row new to its window,
+//! one a record (CP9's second frame, DESIGN 5.5). A read finds the copy
+//! when the mark names the open window, and reads the place as it is
+//! otherwise. The judge's writes of the log-end facts, and a loss's or a
+//! drop's, are not edits: no read as of a take reads them. The take is a
+//! step, so no window waits closed: a take frees the open window's copies,
+//! and only those are kept.
 
 use alloc::vec::Vec;
 
@@ -158,7 +155,7 @@ impl Window {
     /// edit of it, and marks it. A place the open window already edited, or
     /// made, is marked already and saves nothing. Always inline: built in
     /// several codegen units the compiler took it out of line, at a cost to
-    /// every apply (spec/SURFACE.md 5.13, "Fixed at ttl's review"; 5.14).
+    /// every apply (spec/SURFACE.md 5.13, 5.14).
     #[inline(always)]
     pub(crate) fn save(&mut self, p: &mut Place, big: &Big) {
         if p.mark() == self.number {
@@ -274,7 +271,7 @@ impl Window {
     /// there and opens the next window.
     pub(crate) fn take(&mut self, c: &Chunks, fx: &mut Effects) {
         let on = self.next.unwrap_or(self.listening);
-        // Off, the take gives the window's notices, as before S6.
+        // Off, the take gives the window's notices.
         if rule!("row-store.4", on && (self.off || !self.listening), off = false) {
             self.again(c, fx);
         } else {

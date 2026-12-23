@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Puts `data` 5 where fero's TypeScript finds it before data 5 is on npm (client DESIGN 2.14 pick 2).
+// Puts `data` 5 where fero's TypeScript finds it before data 5 is on npm (client DESIGN 2.9).
 // Run: node tools/data.mjs            check the checkout, build it, link it, check the link
 //      node tools/data.mjs --check    check only: the link, the checkout at the pin, its build
 //
@@ -9,7 +9,8 @@
 // --check`), the built dist/contract/build.js must hold that same id, and `data` imported
 // through the link, in a fresh Node process, must load and export that id (so a module missing
 // from dist/, or an entry that does not load, fails). A hand edit inside dist/ that still loads
-// is not caught: that needs `data`'s build to write a list of its files' hashes (STATUS).
+// is not caught: that needs `data`'s build to write a list of its files' hashes
+// (spec/SURFACE.md 7.2).
 //
 // The checkout is DATA_DIR, or `data` next to this repo. It must be a clean git checkout of
 // pemrouz/data at PIN, below. The tool runs data's own build (`node build.mjs`, which writes the

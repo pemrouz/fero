@@ -1,8 +1,8 @@
-// J-fresh (server/DESIGN.md 2.13, as built at S5c, pick 7): the main thread's half of a fresh
-// point, on a scripted line. `Main.point` makes call 9 on the resource's number and gives a
-// promise a take's kind 12 settles, true for reached and false for not; a close of the resource
-// settles its points false and one later kind 12 for each is passed over; a kind 12 for a point
-// never asked or ended before throws, as Node's fault; and the take's reader reads kind 12 strictly.
+// J-fresh (server/DESIGN.md 2.13): the main thread's half of a fresh point, on a scripted line.
+// `Main.point` makes call 9 on the resource's number and gives a promise a take's kind 12 settles,
+// true for reached and false for not; a close of the resource settles its points false and one
+// later kind 12 for each is passed over; a kind 12 for a point never asked or ended before throws,
+// as Node's fault; and the take's reader reads kind 12 strictly.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Main, useMain } from '../main.ts'

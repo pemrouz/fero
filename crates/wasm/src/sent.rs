@@ -1,15 +1,13 @@
-//! R7's exports (spec/RECORDER.md 2.10, as built at R7): the sent view of
-//! one replayed life, for the viewer. Beside `calls.rs`'s line view, on
-//! `full.rs`'s buffers.
+//! The sent view's exports (spec/RECORDER.md 2.10): the sent view of one replayed
+//! life, for the viewer. Beside `calls.rs`'s line view, on `full.rs`'s buffers.
 //!
 //! - `full_replay_views(config, seed_lo, seed_hi, server, every, ring_cap,
-//!   threads, life, len) -> len` (since HT6, spec/SHELL.md 2.15, "As built
-//!   at HT6: the picks", 3) replays the input buffer's first `len` bytes, in
-//!   `full_trace`'s layout with one life, life `life`'s threads' tapes, then
-//!   the server's journal, each thread once. 0 when every thread replays the
-//!   same, with the life's views in the output buffer: each thread's sent
-//!   view, a `u32` length and its bytes, in thread order, then its line view
-//!   (`sim::replay_hub::replay_views`); else the length of the text that
+//!   threads, life, len) -> len` (spec/SHELL.md 2.15) replays the input buffer's
+//!   first `len` bytes, in `full_trace`'s layout with one life, life `life`'s
+//!   threads' tapes, then the server's journal, each thread once. 0 when every
+//!   thread replays the same, with the life's views in the output buffer: each
+//!   thread's sent view, a `u32` length and its bytes, in thread order, then its
+//!   line view (`sim::replay_hub::replay_views`); else the length of the text that
 //!   names the first difference there.
 //! - `full_replay_sent(config, seed_lo, seed_hi, server, every, ring_cap,
 //!   threads, life, thread, len) -> len` replays the input buffer's first

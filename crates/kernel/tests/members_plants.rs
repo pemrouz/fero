@@ -28,8 +28,8 @@ use std::panic::catch_unwind;
 /// links that meet (HEAL 7.2 item 7), both ways round, the higher number
 /// of one side's two, and two tables fed one side's two in two orders;
 /// `raft-config.15`'s plant at G4, a wiped dir read as its old peer by its
-/// member name, by a `HELLO` alone and against the members record (since
-/// G4's review: the kernel's wall reads the port's word outside strings).
+/// member name, by a `HELLO` alone and against the members record (the
+/// kernel's wall reads the port's word outside strings).
 const PLANTS: &[(&str, &str)] = &[
     ("link-pings.2", "any_frame_is_a_sign_of_life"),
     ("link-pings.2", "a_hello_is_a_sign_of_life"),

@@ -1,6 +1,6 @@
-//! `load --watch`, PERF-11's subscribers (spec/SHELL.md 5.5, "PERF-11 on
-//! `bare` and `load`"), against three `bare` processes on loopback with
-//! both leaders on server 1, the follower, server 2, serving them.
+//! `load --watch`, PERF-11's subscribers (spec/SHELL.md 5.5), against
+//! three `bare` processes on loopback with both leaders on server 1, the
+//! follower, server 2, serving them.
 //!
 //! `a_follower_serves_every_write_to_every_subscriber_once`: rows written
 //! before the links are made come in each link's pictures, each row once;

@@ -14,7 +14,7 @@ Environment: TLA_JAR (the tla2tools jar), WORK (a scratch folder, default
 ./target/work), LIMIT (seconds a run may take, default 3600), WORKERS
 (default 2), JAVA_MEM (the JVM's memory flags, default -Xmx3g), BOUNDS (the
 safety bounds, in order, default "small deep mid main").
-Usage: mutate.py [--lapse] [id ...]   writes results/mutants.json and results/mutants.md
+Usage: mutate.py [--lapse] [id ...]   writes results/mutants.json and, with no id, results/mutants.md
 """
 import json, os, shutil, signal, subprocess, sys, time
 
@@ -129,6 +129,9 @@ def main():
         old.update({r["id"]: r for r in rows})
         rows = [old[k] for k in sorted(old)]
     json.dump(rows, open(path, "w"), indent=1)
+    if want:
+        print("results/mutants.md is left as it is: a run of every mistake writes it")
+        return
     report(rows, out)
 
 

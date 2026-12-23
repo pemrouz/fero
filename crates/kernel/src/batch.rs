@@ -16,23 +16,22 @@
 //! (`slot-sequence.1`) and carries the writer's stream, number and floor
 //! (`stream-numbers.5`).
 //!
-//! **The seal** (step B6) fills the head: the resource and group, the term
-//! this copy leads in, the base offset at the log end, the writer time,
-//! never back (`writer-time.3`), and the count. Then it appends the
-//! checksum over it all, one pass (`batch-checksum.1`), and swaps the
-//! sealed bytes into [`Effects::batch`]. The open batch takes the buffer
-//! the caller left there, which keeps its room: the caller hands the
-//! sealed batch on by swap, and its free list is the buffer it gives back.
+//! **The seal** fills the head: the resource and group, the term this copy
+//! leads in, the base offset at the log end, the writer time, never back
+//! (`writer-time.3`), and the count. Then it appends the checksum over it
+//! all, one pass (`batch-checksum.1`), and swaps the sealed bytes into
+//! [`Effects::batch`]. The open batch takes the buffer the caller left
+//! there, which keeps its room: the caller hands the sealed batch on by
+//! swap, and its free list is the buffer it gives back.
 //!
-//! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6, "Before H4c's
-//! switch"). A sealed batch is at most 2^20 bytes, its head and its
-//! checksum counted. Before the door judges an item, it reckons the most
-//! bytes the item can add ([`RECORD_MOST`] and the bytes it copies) and
-//! asks [`Group::fit`]: it fits what is left; or the open batch holds
-//! records, and the caller seals it and steps the item again
-//! ([`Effects::full`]), or, while the batch before waits for its place,
-//! the item is refused `retry`; or it could never fit, and is refused
-//! `too-large`.
+//! **The cap** (`links.4`'s batch half; spec/SHELL.md 2.6). A sealed batch
+//! is at most 2^20 bytes, its head and its checksum counted. Before the
+//! door judges an item, it reckons the most bytes the item can add
+//! ([`RECORD_MOST`] and the bytes it copies) and asks [`Group::fit`]: it
+//! fits what is left; or the open batch holds records, and the caller
+//! seals it and steps the item again ([`Effects::full`]), or, while the
+//! batch before waits for its place, the item is refused `retry`; or it
+//! could never fit, and is refused `too-large`.
 use alloc::vec::Vec;
 use rule::rule;
 use wire::batch::{begin, fill_head, Head, CRC_LEN, EMPTY};
@@ -100,8 +99,7 @@ pub(crate) enum Put<'a> {
     /// (record kind 2; the deriver's design, 2.9).
     Mark(u16),
     /// A whole-row set copied whole from the ask, with the row's end, field
-    /// 12, after it (`writer-time.4`; since slice 4's A3): a set with a
-    /// ttl.
+    /// 12, after it (`writer-time.4`): a set with a ttl.
     Ending(&'a Change<'a>, u64),
     /// [`Put::Set`] with the row's end after it: a whole-row op with a
     /// ttl, or a touch, which sets the row's value at the log end.
@@ -279,11 +277,11 @@ fn len32_of(b: &[u8]) -> u32 {
 
 impl Group {
     /// What the door does with an item that can add `most` bytes to the
-    /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6, "Before
-    /// H4c's switch"): it fits what is left of the cap, or the open batch
-    /// holds records and must be sealed first ([`Fit::Full`], or
-    /// [`Fit::Wait`] while the batch before waits for its place), or the
-    /// item could never fit ([`Fit::Never`]).
+    /// open batch (`links.4`'s batch half; spec/SHELL.md 2.6): it fits
+    /// what is left of the cap, or the open batch holds records and must
+    /// be sealed first ([`Fit::Full`], or [`Fit::Wait`] while the batch
+    /// before waits for its place), or the item could never fit
+    /// ([`Fit::Never`]).
     pub(crate) fn fit(&self, most: u64) -> Fit {
         let used = if self.open.count == 0 { u64::from(EMPTY) } else { len64(&self.open.bytes) + u64::from(CRC_LEN) };
         // The bound against what is left. Off, every item fits, so a batch
@@ -303,10 +301,10 @@ impl Group {
     /// writer time from `clock`. On a copy that leads, whose batch before
     /// has its place, first the time is stamped as now, W (`expiry.rs`),
     /// and each row whose end is below it goes, while its expiry fits
-    /// (`writer-time.4`, `.5`; since slice 4's A3), the seal of an empty
-    /// batch included. W never goes back in a term: an empty seal stamps
-    /// no batch, so the log's last time may stay below the W it set, and a
-    /// clock that went back since stamps the next batch below that W.
+    /// (`writer-time.4`, `.5`), the seal of an empty batch included. W
+    /// never goes back in a term: an empty seal stamps no batch, so the
+    /// log's last time may stay below the W it set, and a clock that went
+    /// back since stamps the next batch below that W.
     ///
     /// # Panics
     /// On a copy that leads in no term, since the batch's head names one:

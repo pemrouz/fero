@@ -1,22 +1,21 @@
-// The replay of one method call (spec/RECORDER.md 2.8, as built at R9): each call a server life
-// ran, its handler run again alone, fed by the replayed kernel, and held to what the run handed
-// down, hand-in by hand-in and own ask by own ask.
+// The replay of one method call (spec/RECORDER.md 2.8): each call a server life ran, its handler
+// run again alone, fed by the replayed kernel, and held to what the run handed down, hand-in by
+// hand-in and own ask by own ask.
 //
 // For each server life it replays its tapes, one a kernel thread, through the WASM build's
 // `full_replay_lines`, which gives what each line call gave the main thread (a take's bytes, an
 // open's number), the line's hub run again over the front's records of the calls where the life
-// has more than one (spec/SHELL.md 2.15, HT3's pick 11), and walks the life's steps as the main
-// thread took them: a turn's takes until one leaves nothing behind, then app code's calls, then
-// at most one hand-in. Each kind 2 item starts a
-// call of its own: a fresh handler table, a fresh `Run` (server/run.ts) with the place the main
-// thread gives it, and, at its first own ask, a `Client` of its own on the line, made as the
-// life's client stood then. Only the call's own items reach it: its writes' answers, its
-// group's leadership, its resource's close, and the answers to its own stream's asks, each
-// with the ask number its own client gave that copy. At each step's end, after a macrotask, the
-// run's entries must be the recorded hand-in entries of its call, byte for byte, and its
-// client's asks the recorded asks of the run's stream, byte for byte once the ask number, the
-// stream id and the resource check are set to the recorded ones. The first difference ends that
-// call's replay and is named; the other calls go on.
+// has more than one (spec/SHELL.md 2.15), and walks the life's steps as the main thread took
+// them: a turn's takes until one leaves nothing behind, then app code's calls, then at most one
+// hand-in. Each kind 2 item starts a call of its own: a fresh handler table, a fresh `Run`
+// (server/run.ts) with the place the main thread gives it, and, at its first own ask, a `Client`
+// of its own on the line, made as the life's client stood then. Only the call's own items reach
+// it: its writes' answers, its group's leadership, its resource's close, and the answers to its
+// own stream's asks, each with the ask number its own client gave that copy. At each step's end,
+// after a macrotask, the run's entries must be the recorded hand-in entries of its call, byte for
+// byte, and its client's asks the recorded asks of the run's stream, byte for byte once the ask
+// number, the stream id and the resource check are set to the recorded ones. The first difference
+// ends that call's replay and is named; the other calls go on.
 //
 // It runs only where every step of the main thread that matters to a call is on the tape. A step
 // that takes nothing shows by its hand-in: one made at a later tick than the step before's calls
@@ -570,8 +569,8 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
     if (turns) await begin('turn')
     at = last = { input, event: e }
     if (ev.kind === TAKE) {
-      // A take that ends without kind 13 left nothing behind (SHAPES 10.3; since H4c): the turn's
-      // takes are over, as at a take that gave nothing.
+      // A take that ends without kind 13 left nothing behind (SHAPES 10.3): the turn's takes are
+      // over, as at a take that gave nothing.
       let more = false
       if (rec.line > 0) {
         for (const it of readItems(rec.bytes as Uint8Array, rec.line)) {

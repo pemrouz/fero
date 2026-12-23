@@ -520,6 +520,6 @@ The small bounds each take seconds to two minutes, so they are simply run again.
 | `mutants.txt`, `mutate.py` | the planted mistakes and their runner |
 | `run.sh` | reruns everything |
 | `results/runs.txt` | every counted run: bound, result, states, depth, seconds |
-| `results/mutants.md`, `results/mutants.json` | every planted mistake and what caught it |
+| `results/mutants.md` | every planted mistake and what caught it |
 | `results/traces.txt` | the runs behind the findings, step by step |
 | `results/resume.txt` | the stop and resume that was tried |

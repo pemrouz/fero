@@ -1,7 +1,7 @@
-//! What the journal and boot tables share (spec/SHELL.md 2.5, "As built at
-//! H3"): a machine whose lives are processes of one `World`, each opening
-//! the dir, booting and running a journal over its `FaultDisk`; Node's
-//! rows made by hand; and waits for the journal's marks.
+//! What the journal and boot tables share (spec/SHELL.md 2.5): a machine
+//! whose lives are processes of one `World`, each opening the dir, booting
+//! and running a journal over its `FaultDisk`; Node's rows made by hand;
+//! and waits for the journal's marks.
 
 use std::fs;
 use std::path::PathBuf;
@@ -116,9 +116,9 @@ pub fn rows_of(b: &Booted) -> Vec<Row> {
 }
 
 /// The stream's mark a journal mark gives, after the check every table
-/// makes of it (HT2's review fix 3): for thread 0, which the kernel thread
-/// steps `Durable` with the own number of, the own number is the chain
-/// number, so a reader of the chain number only reads the thread's own too.
+/// makes of it: for thread 0, which the kernel thread steps `Durable` with
+/// the own number of, the own number is the chain number, so a reader of
+/// the chain number only reads the thread's own too.
 pub fn chain_of(m: &Mark) -> u64 {
     assert!(m.thread != 0 || m.own == m.chain, "thread 0's own number is its chain number: {m:?}");
     m.chain

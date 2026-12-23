@@ -13,13 +13,10 @@
 // version from the version column, never from the row (`data-store.2`). A commit's changed rows
 // and their versions come from `data`'s own diff, through one function sink on the source
 // (`data-sink.4`), so the fold keeps no copy of a version beside `data`'s.
-import { $, HOT, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
+import { $, Runtime, lane, rowOf, versionOf, type Commit, type HotRecord } from 'data'
 
 /** A record as `lane()` takes it: the type's code (0 update, 1 insert, 2 remove), `[row, ...path]`, the value. */
 export type Rec = HotRecord
-
-/** The type codes `lane()` reads (`data`'s HOT, fero's change types 0 to 2). */
-export const TYPES: readonly number[] = [HOT.update, HOT.insert, HOT.remove]
 
 /** A process's own `data` Runtime: a store on it commits on it, never on `data`'s default. */
 export type Rt = Runtime
@@ -65,7 +62,7 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
   // A row is read with `rowOf(d, key)`, `data`'s read by key: the row `d.get(key)`'s value gives,
   // by reference, with no handle kept, no node made and nothing subscribed. `d.get(key)` keeps a
   // child handle for the source's life, one for each key ever read, so a store read by 100,000
-  // keys kept 100,000 handles (C5's review; 7.2 item 17).
+  // keys kept 100,000 handles (2.9).
   return {
     apply: (records, versions, safe) => {
       // A commit kept from a call whose fold threw before `changed()` is not this call's: a call
@@ -95,7 +92,7 @@ export const store = (rt: Rt, refused: (why: unknown) => void): Store => {
  * cannot be frozen: JavaScript refuses to freeze a typed array that holds bytes, and Node 22 has
  * no immutable buffer. A copy for each read would break `data-store.5` (two reads, one object),
  * and a table of copies kept by row would break `fold-all.6`, so it stays as it is: the row
- * around it is frozen, its bytes are not (2.14 pick 3's amendment; 7.2 item 15).
+ * around it is frozen, its bytes are not (7.2 item 15).
  */
 export const freeze = <T>(v: T): T => {
   if (v === null || typeof v !== 'object' || Object.isFrozen(v) || ArrayBuffer.isView(v)) return v

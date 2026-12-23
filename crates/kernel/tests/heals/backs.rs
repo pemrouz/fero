@@ -1,6 +1,6 @@
 //! The hand-back's and the lead hints' rows (HEAL 2.6, "As built in the
-//! kernel"; step G9), each named for what it holds: the leader's half on
-//! the worlds of [`super`], the preferred member's ask (`Pull`) and the
+//! kernel"), each named for what it holds: the leader's half on the
+//! worlds of [`super`], the preferred member's ask (`Pull`) and the
 //! front's count (`Cap`) alone, and the drawn runs of [`super::pulls`] and
 //! [`super::props`]. The ids that turn a row red when switched off are
 //! named in `tests/heal_plants.rs`.

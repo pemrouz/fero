@@ -135,9 +135,9 @@ pub mod json {
         }
     }
 
-    /// An op (SHAPES 7.5 field 16, since slice 4's step A2): its kind, and
-    /// for the bounded add its bounds. A write with no op prints no `op`
-    /// key, so a file of before ops reads as it did.
+    /// An op (SHAPES 7.5 field 16): its kind, and for the bounded add its
+    /// bounds. A write with no op prints no `op` key, so a file of before
+    /// ops reads as it did.
     pub fn op(o: Op<'_>) -> String {
         let bound = |b: Option<&[u8]>| b.map_or("null".into(), |v| value(&Reader::new(v).value_tree().unwrap()));
         match o {

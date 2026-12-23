@@ -1,17 +1,15 @@
 #!/bin/sh
-# The laptop's script (spec/SHELL.md 5.5, "Part 1 as built", "Part 2's first pins" and "The server pins"). The owner runs it inside WSL2
-# (Ubuntu 24.04) on the laptop, from a clone of fero on WSL2's own disk; README.md beside it says
-# how, in plain words.
+# The laptop's script (spec/SHELL.md 5.5). The owner runs it inside WSL2 (Ubuntu 24.04) on the
+# laptop, from a clone of fero on WSL2's own disk; README.md beside it says how, in plain words.
 #
 #   sh perf/laptop/run.sh setup     the tools, once: one sudo apt-get line, the rest into $SP
-#   sh perf/laptop/run.sh part1     the floors, P4 again, the rivals, then the sheet; a second
-#                                   start goes on from the step that stopped
-#   sh perf/laptop/run.sh <step>    one step of part 1: env floors p4 redis nats kafka etcd sheet
-#   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the time to
-#                                   change, the server pins, RT1, PERF-11, the rows on the addon,
-#                                   TLS both ways, then the sheet; a second start goes on as
-#                                   part1's does
-#   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk change perf08 perf08-load perf09
+#   sh perf/laptop/run.sh part1     the floors, the rivals, then the sheet; a second start goes on
+#                                   from the step that stopped
+#   sh perf/laptop/run.sh <step>    one step of part 1: env floors redis nats kafka etcd sheet
+#   sh perf/laptop/run.sh part2     once part 1 has ended: TEST-01, E-62, PK1 to PK6, the server
+#                                   pins, RT1, PERF-11, the rows on the addon, TLS both ways, then
+#                                   the sheet; a second start goes on as part1's does
+#   sh perf/laptop/run.sh <step>    one step of part 2: test01 e62 pk perf08 perf08-load perf09
 #                                   perf09-writer rt1 perf11 p4-real kernel-step line reads tls
 #                                   (no-lock is read from the server pins' runs)
 #   sh perf/laptop/run.sh disk      a recorded look, alone, after part 2: the floors' three-writer
@@ -38,7 +36,6 @@ NODE_SHA=d97f6cf3dcda8aac8401ffc168b0e6b6debb387a10816752e40e4bc88de33fa2
 RUSTUP_V=1.29.4
 RUSTUP_SHA=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
 GO_V=go1.24.7
-DATA_P4=63fea66
 # data at the pin fero's TypeScript is tested against, for the world (part 2): read from tools/data.mjs.
 DATA_PIN=$(sed -n "s/^export const PIN = '\([0-9a-f]\{40\}\)'.*/\1/p" "$ROOT/tools/data.mjs")
 MEMTIER_SHA=d8d87a6d0d7ba70b81aa2adc549d2af63f315be46ac71853dcb72818c7e94262
@@ -126,24 +123,20 @@ setup() {
   "$SP/opt/memtier/bin/memtier_benchmark" --version > /dev/null 2>&1 ||
     die "memtier does not start: $(ldd "$SP/opt/memtier/bin/memtier_benchmark" | grep 'not found' | tr '\n' ' ')"
 
-  say "data at $DATA_P4, for P4 and the time to change"
-  [ -d "$SP/data-p4/.git" ] || git clone -q https://github.com/pemrouz/data "$SP/data-p4"
-  git -C "$SP/data-p4" checkout -q "$DATA_P4"
+  say "data at tools/data.mjs's pin, for the world and the addon rows"
   data_pin
   date -Is > "$SP/opt/setup-done"
   echo "ok setup: the tools are in $SP/opt; next, sh perf/laptop/run.sh part1"
 }
 
-# data at tools/data.mjs's pin, a second checkout from P4's clone, linked for the world (part 2).
+# data at tools/data.mjs's pin, linked for the world and the addon rows (part 2).
 data_pin() {
   [ -n "$DATA_PIN" ] || die "no pin in tools/data.mjs"
-  if [ ! -d "$SP/data-pin" ]; then
-    git -C "$SP/data-p4" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$SP/data-p4" fetch -q origin
-    git -C "$SP/data-p4" worktree add -q --detach "$SP/data-pin" "$DATA_PIN"
-  fi
-  if [ "$(git -C "$SP/data-pin" rev-parse HEAD)" != "$DATA_PIN" ]; then
-    git -C "$SP/data-p4" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$SP/data-p4" fetch -q origin
-    git -C "$SP/data-pin" checkout -q --detach "$DATA_PIN"
+  d=$SP/data-pin
+  [ -d "$d" ] || git clone -q https://github.com/pemrouz/data "$d"
+  if [ "$(git -C "$d" rev-parse HEAD)" != "$DATA_PIN" ]; then
+    git -C "$d" cat-file -e "$DATA_PIN^{commit}" 2> /dev/null || git -C "$d" fetch -q origin
+    git -C "$d" checkout -q --detach "$DATA_PIN"
   fi
   DATA_DIR=$SP/data-pin node "$ROOT/tools/data.mjs" >&2
 }
@@ -183,7 +176,6 @@ env_txt() {
     dirty=clean
     [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ] || dirty="with changes not committed"
     echo "fero: $(git -C "$ROOT" rev-parse --short HEAD), $dirty"
-    echo "data for P4: $(git -C "$SP/data-p4" rev-parse --short HEAD 2> /dev/null || echo none)"
     echo "data for the world: $(git -C "$SP/data-pin" rev-parse --short HEAD 2> /dev/null || echo none)"
     echo "linux: $(uname -sr); $(. /etc/os-release && echo "$PRETTY_NAME")"
     lscpu | grep -E '^(Model name|CPU\(s\)|Thread\(s\) per core|Core\(s\) per socket)' || true
@@ -256,7 +248,7 @@ for _ in range(100):
 
 # A disk under steady flushing (5.5, "Part 1 as built"): recorded, never a bar; C stays the floors'.
 # The floors' fsync-3w-4k ten times back to back with no check between, ten minutes with nothing run,
-# then once more after the full check. Each run's line goes to disk/fio.jsonl, numbered in order.
+# then once more after the idle check. Each run's line goes to disk/fio.jsonl, numbered in order.
 disk() {
   marked disk && return 0
   d=$OUT/disk
@@ -285,7 +277,7 @@ disk() {
 }
 
 # The dials' runs (5.5, "The dials: the picks"): perf/dials/judge.py's plan, each run a server pin
-# with its dial's value after the full idle check, then the judge's readings and verdict a dial.
+# with its dial's value after the idle check, then the judge's readings and verdict a dial.
 dials() {
   d=$OUT/dials
   mkdir -p "$d"
@@ -315,7 +307,7 @@ dials() {
 # PERF-09's look on the laptop (5.5, "PERF-09's look on the laptop"): PERF-09 six times, plain and
 # with the meter on in turn, plain first; PERF-09's per-writer half three times with the meter on;
 # then the rows on the addon's kernel step again, since a picture is built across steps. Each run
-# after the full idle check; a metered run's servers' output and thread readings kept in its folder.
+# after the idle check; a metered run's servers' output and thread readings kept in its folder.
 look() {
   d=$OUT/meter
   mkdir -p "$d"
@@ -343,46 +335,6 @@ look() {
   tail -n 1 "$d/kernel-step.txt.part" | grep -q '^ended ' || die "the kernel step again did not end (exit $rc): see $d/kernel-step.txt.part"
   mv "$d/kernel-step.txt.part" "$d/kernel-step.txt"
   mark meter.kernel-step
-}
-
-# P4 again (5.5 part 1 item 2): the probe's own run.sh, unchanged, a step at a time. Each step's
-# own file is copied out of the clone's results folder, which then goes back to the commit's, so a
-# stop leaves the clone clean; judge reads the laptop's files, put back in first.
-p4() {
-  probe=$ROOT/probes/p4-perf/best
-  mkdir -p "$OUT/p4/results"
-  git -C "$ROOT" checkout -q -- probes/p4-perf/best/results    # as committed, whatever a stop left
-  DATA_DIR=$SP/data-p4 WORK=$SP/p4-work HEAVY= TIMING="sh $LAP/idle.sh --quick"
-  export DATA_DIR WORK HEAVY TIMING
-  for s in build check lines reads memory judge; do
-    marked "p4.$s" && continue
-    case $s in
-      lines | reads | memory) idle "p4-$s" ;;
-      judge) for f in check.txt timing.jsonl reads.jsonl memory.jsonl; do
-          [ -f "$OUT/p4/results/$f" ] || die "P4's judge needs this laptop's $f, which an earlier step writes"
-          cp "$OUT/p4/results/$f" "$probe/results/$f"
-        done ;;
-    esac
-    stopped
-    log_start "p4-$s"
-    say "P4: $s"
-    rc=0
-    LAP_STEP=p4-$s sh "$probe/run.sh" "$s" > "$OUT/p4/$s.out" 2>&1 || rc=$?
-    log_stop "p4-$s"
-    case $s in
-      check) own=check.txt ;; lines) own=timing.jsonl ;; reads) own=reads.jsonl ;;
-      memory) own=memory.jsonl ;; judge) own=verdict.txt ;; *) own= ;;
-    esac
-    if [ $rc = 0 ] && [ -n "$own" ]; then cp "$probe/results/$own" "$OUT/p4/results/$own"; fi
-    # A verdict with a miss ends judge with exit 1 before its copy into results: take it from WORK.
-    if [ $s = judge ] && [ -f "$WORK/verdict.txt" ]; then cp "$WORK/verdict.txt" "$OUT/p4/results/verdict.txt"; fi
-    git -C "$ROOT" checkout -q -- probes/p4-perf/best/results
-    stopped
-    tail -n 5 "$OUT/p4/$s.out" >&2
-    # A P4 miss stops nothing here: judge's verdict is read on the sheet, as the probe sheet wrote it.
-    if [ $rc != 0 ] && [ $s != judge ]; then die "P4's $s failed (exit $rc): see $OUT/p4/$s.out"; fi
-    mark "p4.$s"
-  done
 }
 
 # Each rival runs alone: no other server of the rivals, and no fero server.
@@ -418,12 +370,12 @@ rival() {
 
 # Part 2 (5.5, "Part 2's first pins"): only once part 1 has ended, since part 1 comes first.
 part1_ended() {
-  for s in floors p4.judge redis.table nats.table kafka.table etcd.table; do
+  for s in floors redis.table nats.table kafka.table etcd.table; do
     marked "$s" || die "part 1 has not ended ($s is not done): run sh perf/laptop/run.sh part1 first"
   done
 }
 
-# One timed run: the full idle check, alone, the logger, the command; its output kept only whole.
+# One timed run: the idle check, alone, the logger, the command; its output kept only whole.
 # timed <name> <out file> <command...>; leaves rc set.
 timed() {
   name=$1 file=$2
@@ -517,37 +469,6 @@ pk() {
   done
 }
 
-# The time to change: probe P3 unchanged, data at P2's commit, its series behind the full check.
-change() {
-  marked change && return 0
-  probe=$ROOT/probes/p3
-  d=$OUT/change
-  mkdir -p "$d"
-  # The probe's kept results as committed before the run (a stop by Ctrl-C may have left a laptop
-  # file there), and a stamp, so only files this run writes are taken as the laptop's.
-  git -C "$ROOT" checkout -q -- probes/p3/results
-  rm -f "$d/release.jsonl" "$d/verdict.md"
-  touch "$d/.start"
-  git -C "$SP/data-p4" checkout -q "$DATA_P4"
-  alone
-  stopped
-  log_start change
-  say "the time to change (P3): prepare, then the series behind the full idle check"
-  rc=0
-  DATA_DIR=$SP/data-p4 WORK=$SP/p3-work HEAVY= TIMING="sh $LAP/idle.sh" LAP_STEP=change \
-    sh "$probe/run.sh" > "$d/run.txt" 2>&1 || rc=$?
-  log_stop change
-  for f in release.jsonl verdict.md; do
-    if [ "$probe/results/$f" -nt "$d/.start" ]; then cp "$probe/results/$f" "$d/$f"; fi
-  done
-  git -C "$ROOT" checkout -q -- probes/p3/results
-  stopped
-  tail -n 5 "$d/run.txt" >&2
-  # A verdict with a miss ends judge with exit 1: the verdict is read on the sheet.
-  [ $rc = 0 ] || [ -f "$d/verdict.md" ] || die "the time to change failed (exit $rc): see $d/run.txt"
-  mark change
-}
-
 # The server pins (5.5, "The server pins"): perf/pins/run.sh, three runs a pin, each after the full
 # idle check; io's binaries built first, untimed, so each run's own build is a no-op.
 pins() {
@@ -571,7 +492,7 @@ pins() {
 }
 
 # The rows on the addon (5.5, "The rows on the addon"): perf/addon/run.sh, one run a row (p4-real
-# makes its three runs a case itself), after the full idle check; io's binaries and the addon's
+# makes its three runs a case itself), after the idle check; io's binaries and the addon's
 # test build (target/pins) first, untimed, so the run's own builds are no-ops.
 addon() {
   row=$1
@@ -605,7 +526,6 @@ step() {
   case $1 in
     env) env_txt ;;
     floors) floors ;;
-    p4) p4 ;;
     redis) rival redis default aof r3 ;;
     nats) rival nats core always default ;;
     kafka) rival kafka build default flush1 ;;
@@ -614,7 +534,6 @@ step() {
     test01) test01 ;;
     e62) e62 ;;
     pk) pk ;;
-    change) change ;;
     perf08 | perf08-load | perf09 | perf09-writer) pins "$1" ;;
     perf11) pins perf11 ;;
     p4-real | kernel-step | line | reads) addon "$1" ;;
@@ -633,8 +552,8 @@ case "${1:-}" in
   part1)
     ready
     rm -f "$OUT/stopped"
-    for s in env floors p4 redis nats kafka etcd sheet; do step $s; done ;;
-  env | floors | p4 | redis | nats | kafka | etcd | sheet)
+    for s in env floors redis nats kafka etcd sheet; do step $s; done ;;
+  env | floors | redis | nats | kafka | etcd | sheet)
     ready
     rm -f "$OUT/stopped"
     # A timed step started alone records where it ran too, its commit among it.
@@ -644,8 +563,8 @@ case "${1:-}" in
     ready
     part1_ended
     rm -f "$OUT/stopped"
-    for s in env test01 e62 pk change perf08 perf08-load perf09 perf09-writer rt1 perf11 p4-real kernel-step line reads tls sheet; do step $s; done ;;
-  test01 | e62 | pk | change | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | p4-real | kernel-step | line | reads | tls)
+    for s in env test01 e62 pk perf08 perf08-load perf09 perf09-writer rt1 perf11 p4-real kernel-step line reads tls sheet; do step $s; done ;;
+  test01 | e62 | pk | perf08 | perf08-load | perf09 | perf09-writer | rt1 | perf11 | p4-real | kernel-step | line | reads | tls)
     ready
     part1_ended
     rm -f "$OUT/stopped"
@@ -660,5 +579,5 @@ case "${1:-}" in
     step "$1" ;;
   status)
     ls "$OUT/done" 2> /dev/null || echo "nothing done yet" ;;
-  *) sed -n '2,26p' "$0"; exit 2 ;;
+  *) sed -n '2,21p' "$0"; exit 2 ;;
 esac

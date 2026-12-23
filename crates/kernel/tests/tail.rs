@@ -1,6 +1,5 @@
 //! The seal, the tail and the apply from tail rows (DESIGN 2.4, 2.5, 2.6;
-//! the leader-path page's E5, E6 and E7), as step B6 builds them, through
-//! the door:
+//! the leader-path page's E5, E6 and E7) through the door:
 //!
 //! - the seal: no batch from no record; a batch that reads strictly, with
 //!   this group's head, the term this copy leads in, the base offset at the

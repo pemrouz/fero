@@ -1,14 +1,13 @@
-// The addon (spec/SHELL.md 2.8, "As built at H8"): one real server in this process, outside any
-// world, its line the addon's (server/line.ts) and its main thread the live shell's
-// (server/shell.ts). A server's open by `fero`, an own write, a read through `data`, health
-// rows (call 4), a close made between turns, a stop and a start again on the same dir, and the
-// take room an external buffer (7.1, risk 9). And, in a child process, the addon across a
-// process's Node environments ("H8's review fixes", fix 1).
+// The addon (spec/SHELL.md 2.8): one real server in this process, outside any world, its line the
+// addon's (server/line.ts) and its main thread the live shell's (server/shell.ts). A server's open
+// by `fero`, an own write, a read through `data`, health rows (call 4), a close made between
+// turns, a stop and a start again on the same dir, and the take room an external buffer (7.1, risk
+// 9). And, in a child process, the addon across a process's Node environments.
 //
 // The addon is the repo's release build, built here by cargo unless FERO_ADDON names one. Node
 // gives a process one addon server, so the tests run in order, in this one file. Each test has a
 // time limit and an `after` hook stops a shell left running, so a hang fails its test and the file
-// still ends (H8's review, plants D and G); the server suite adds a limit on the whole file.
+// still ends (plants D and G); the server suite adds a limit on the whole file.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -114,7 +113,7 @@ test('outside a world the addon starts one server; its take room is one external
     assert.equal(room.length, TAKE_ROOM)
     assert.ok(room.buffer instanceof ArrayBuffer)
     assert.equal(room.buffer.byteLength, TAKE_ROOM)
-    // A view over part of the take room is refused, through the addon (H8's review, plant A).
+    // A view over part of the take room is refused, through the addon (plant A).
     assert.throws(() => line().take(room.subarray(1)), /a buffer over part of the take room/)
     assert.throws(() => line().take(room.subarray(0, 64)), /a buffer over part of the take room/)
   }
@@ -123,8 +122,7 @@ test('outside a world the addon starts one server; its take room is one external
   const h = health()
   assert.ok(h.durable !== null, 'the journal row comes first')
   assert.deepEqual(h.links, [], 'one host: no member link')
-  // A buffer over a SharedArrayBuffer, which another thread may write during the call, is refused
-  // (H8's review, fix 3).
+  // A buffer over a SharedArrayBuffer, which another thread may write during the call, is refused.
   assert.throws(() => line().health(new Uint8Array(new SharedArrayBuffer(64))), /a Uint8Array over a SharedArrayBuffer/)
 })
 

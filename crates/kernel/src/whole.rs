@@ -53,8 +53,8 @@ pub(crate) enum Fact {
     Overlay { id: u32, end: Version, here: bool, bytes: bool },
     /// A key the item put in the overlay and the key index, by its hash.
     Put { id: u32, hash: u32 },
-    /// A row's end at the log end, 0 for none (`writer-time.4`; since
-    /// slice 4's A3): a place's or a key in the overlay's.
+    /// A row's end at the log end, 0 for none (`writer-time.4`): a place's
+    /// or a key in the overlay's.
     Ending { spot: Spot, end: u64 },
 }
 

@@ -1,5 +1,5 @@
 //! `node`'s wall: the rules the addon keeps, checked by reading its source
-//! (spec/SHELL.md 2.8, "As built at H8", pick 8; 5.4, gate 5).
+//! (spec/SHELL.md 2.8; 5.4, gate 5).
 //!
 //! - `unsafe` lives in `src/napi.rs` alone (card 0017, answer A): no other
 //!   file names `unsafe`, allows `unsafe_code`, or has an `extern` block or

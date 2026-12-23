@@ -1,7 +1,7 @@
 //! A group snapshot's cut and load take no heap room a row (spec/HEAL.md
-//! 2.10, "As built in the kernel"; step G2's speed). Beyond the piece the
-//! caller hands in, the cut's room is made a run at a time in its first
-//! pass, and its second pass and the load's rows make none.
+//! 2.10, "As built in the kernel"). Beyond the piece the caller hands in,
+//! the cut's room is made a run at a time in its first pass, and its
+//! second pass and the load's rows make none.
 //!
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can watch the heap calls (the kernel's DESIGN 7.3 item 12, as

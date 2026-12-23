@@ -1,7 +1,6 @@
-//! The timed reading of spec/SHELL.md 2.3 ("H3 records"; 2.5, "As built at
-//! H3"): a small flush's time beside a segment being made. A reading,
-//! never a bar: every number it prints is provisional (V5-41) until the
-//! laptop's PERF-08 reads it (5.5).
+//! The timed reading of spec/SHELL.md 2.3 and 2.5: a small flush's time
+//! beside a segment being made. A reading, never a bar: every number it
+//! prints is provisional (V5-41) until the laptop's PERF-08 reads it (5.5).
 //!
 //! Its frame, fixed on the page before any run: one journal thread on
 //! `RealDisk` with the shell's dials (segments of 64 MiB), in a folder
@@ -16,14 +15,14 @@
 //! Ignored in the suite: run it alone, under the box's timing lock, with
 //! `cargo test --release -p io --test flush_time -- --ignored --nocapture`.
 //!
-//! The second reading, H6's (2.5, the look at the lock; 7.2, a paused
-//! holder): the look the journal thread makes after each flush and before
-//! its mark, one `stat` of `lock`, timed beside the lease thread. 100,000
-//! looks a run, one after another, each timed in nanoseconds; A beside the
-//! shell's lease thread (a touch each second), B beside one that touches
-//! each millisecond (a lease of 10 ms), so a touch of the same file often
-//! runs as the look does; three runs of each, A B A B A B; the p50, the p99
-//! and the largest of each run, and the median of the three.
+//! The second reading (2.5, the look at the lock; 7.2, a paused holder):
+//! the look the journal thread makes after each flush and before its mark,
+//! one `stat` of `lock`, timed beside the lease thread. 100,000 looks a
+//! run, one after another, each timed in nanoseconds; A beside the shell's
+//! lease thread (a touch each second), B beside one that touches each
+//! millisecond (a lease of 10 ms), so a touch of the same file often runs
+//! as the look does; three runs of each, A B A B A B; the p50, the p99 and
+//! the largest of each run, and the median of the three.
 
 mod common;
 

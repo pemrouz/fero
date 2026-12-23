@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "best"
+version = "0.0.0"
+
+[[package]]
 name = "flow"
 version = "0.0.0"
 dependencies = [
@@ -24,15 +28,11 @@ dependencies = [
 name = "kernel-vs-best"
 version = "0.0.0"
 dependencies = [
+ "best",
  "kernel",
- "p4-perf-best-addon",
  "place-bytes",
  "wire",
 ]
-
-[[package]]
-name = "p4-perf-best-addon"
-version = "0.0.0"
 
 [[package]]
 name = "place-bytes"
