@@ -78,7 +78,7 @@ use wire::Version;
 use crate::big::Big;
 use crate::chunks::Chunks;
 use crate::effect::{Again, Effects, Notice, Span};
-use crate::place::Place;
+use crate::place::{Place, COPIES};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
 
@@ -188,8 +188,10 @@ impl Window {
         let at = len32(&self.bytes).expect("row-store.3: a window's saved bytes are under 4 GiB");
         p.copy_value(big, &mut self.bytes);
         let value = Span { at, len: p.value_len() };
-        let k = len32(&self.saved).expect("row-store.3: a window saves fewer copies than a region has places");
-        let notice = len32(&self.notices).unwrap_or(u32::MAX);
+        // One test bounds the copy's number, for the place's mark too
+        // (`Place::set_mark`).
+        let k = len32(&self.saved).filter(|&k| k < COPIES).expect("row-store.3: a window saves fewer than 2^31 copies");
+        let notice = self.next_notice();
         self.saved.push(Saved { version: p.applied(), here: p.here_applied(), notice, value });
         p.set_mark(self.number, k);
         touch!(self, saved, size::<Saved>() + u64::from(value.len));
@@ -200,8 +202,17 @@ impl Window {
     /// there. It is there now. Its notice would go next, which the notice
     /// of the record that made it takes.
     pub(crate) fn made(&mut self, p: &mut Place) {
-        p.set_made(self.number, len32(&self.notices).unwrap_or(u32::MAX));
+        p.set_made(self.number, self.next_notice());
         self.rows += 1;
+    }
+
+    /// The place in the notices the next notice takes: the low 32 bits of
+    /// their count, with no test, since a window of 2^31 notices would
+    /// hold 80 GiB of them. A place read back from a saved copy or a made
+    /// place is used only once the notice there names its row (`fold`).
+    #[inline(always)]
+    fn next_notice(&self) -> u32 {
+        u32::try_from(self.notices.len() & 0xFFFF_FFFF).unwrap_or(u32::MAX)
     }
 
     /// A found place's record took its row out (`here` false) or made it
@@ -284,7 +295,7 @@ impl Window {
                 }
             }
             _ => {
-                let at = len32(&self.notices).unwrap_or(u32::MAX);
+                let at = self.next_notice();
                 // A row a snapshot's load made in the window has no notice
                 // yet (`snap.rs`): a record that takes it out lets it go.
                 let flags = if flags & Notice::GONE != 0 && !was {

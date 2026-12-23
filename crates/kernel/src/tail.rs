@@ -620,7 +620,9 @@ impl Tail {
         self.batches.front().copied()
     }
 
-    /// The tail rows of the oldest batch row.
+    /// The tail rows of the oldest batch row. Inline, as the apply's walk
+    /// of them is (spec/SURFACE.md 5.15, "As built").
+    #[inline(always)]
     pub(crate) fn front_rows(&self) -> impl Iterator<Item = &Row> + Clone {
         let n = self.batches.front().map_or(0, |b| ix(b.rows));
         self.rows.iter().take(n)

@@ -62,6 +62,11 @@ pub const INLINE: u32 = 88;
 /// The longest key a place takes: its length has 24 bits in word 4.
 pub const KEY_MAX: u32 = (1 << 24) - 1;
 
+/// A window saves fewer copies than this (`row-store.3`): word 3's high
+/// half holds a saved copy's number plus 1 below its top bit, which marks
+/// a place made in the window (spec/SURFACE.md 5.15, pick 3).
+pub const COPIES: u32 = (1 << 31) - 1;
+
 /// The words a place holds.
 const WORDS: u32 = 16;
 
@@ -270,7 +275,7 @@ impl Place {
     /// If the copy's number is 2^31 less 1 or more: a window saves at most
     /// one copy a place, and a region has fewer places.
     pub fn set_mark(&mut self, window: u64, saved: u32) {
-        assert!(u64::from(saved) < MADE - 1, "row-store.3: a window saves fewer than 2^31 copies");
+        assert!(saved < COPIES, "row-store.3: a window saves fewer than 2^31 copies");
         self.w[ix(MARK)] = window;
         self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | ((u64::from(saved) + 1) << SAVED_SHIFT);
     }
@@ -284,7 +289,10 @@ impl Place {
 
     /// Moves the place of a made place's notice in its window's notices.
     pub fn set_made_notice(&mut self, notice: u32) {
-        let n = u64::from(notice).min(MADE - 1) | MADE;
+        // Below the top bit, with no test: a window of 2^31 notices would
+        // hold 80 GiB of them, and the notice a place names is read only
+        // with a check of its row (`window.rs`, `fold`).
+        let n = (u64::from(notice) & (MADE - 1)) | MADE;
         self.w[ix(BIG)] = (self.w[ix(BIG)] & LOW) | (n << SAVED_SHIFT);
     }
 
