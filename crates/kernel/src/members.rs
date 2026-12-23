@@ -113,6 +113,10 @@ pub struct Machine {
     pub says: u8,
     /// Whether it is gone to this server: silent past `evict.after`.
     pub gone: bool,
+    /// When its pings first said [`FULL`], while they still say it; none
+    /// once a ping does not (HEAL 2.11, F-20). Healing counts a machine
+    /// full past `evict.after` as gone (`full::gone`).
+    pub full: Option<u64>,
     /// When this side last asked to dial it, while no link has come.
     pub dialled: Option<u64>,
     /// The copies it holds, as a directory last listed it.
@@ -297,6 +301,7 @@ impl Machines {
             reached: None,
             says: 0,
             gone: false,
+            full: None,
             dialled: None,
             copies: 0,
             room: 0,
@@ -618,6 +623,7 @@ impl Machines {
             reached: None,
             says: 0,
             gone: false,
+            full: None,
             dialled: None,
             copies: 0,
             room: 0,

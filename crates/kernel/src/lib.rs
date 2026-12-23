@@ -145,6 +145,7 @@ mod expiry;
 mod fold;
 pub mod found;
 mod fresh;
+pub mod full;
 pub mod group;
 mod hand;
 mod handoff;
