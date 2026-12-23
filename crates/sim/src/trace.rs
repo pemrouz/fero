@@ -53,7 +53,7 @@ impl Trace {
     /// A byte string: its length as a varint, then its bytes.
     pub fn bytes(&mut self, s: &[u8]) {
         self.varint(crate::num::len64(s));
-        // `compare.sh`'s planted trap. A machine-sized length is 4 bytes in the
+        // Probe P2's planted trap. A machine-sized length is 4 bytes in the
         // WASM build and 8 in the native one, so the two hashes must differ.
         #[cfg(feature = "trap-width")]
         for b in s.len().to_le_bytes() {

@@ -17,7 +17,7 @@
 // type-stripped package into its dist/), then links `node_modules/data` at this repo's root to
 // the checkout, so `import ... from 'data'` resolves through data's package.json `exports` into
 // dist/ and its shipped types, as it will from npm. node_modules is gitignored, and the walls
-// forbid links only inside server/ and client/.
+// forbid links only inside server/ and client/. Probe P2 keeps its own pin (probes/p2/README.md).
 //
 // It ends `ok data: <pin> linked at node_modules/data` or `FAIL data: <why>`.
 import fs from 'node:fs'

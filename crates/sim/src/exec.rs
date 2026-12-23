@@ -72,10 +72,10 @@ pub struct Chaos {
 }
 
 impl Chaos {
-    /// Every fault at once, for this file's tests: 130 ticks; 2 % to
+    /// The shape probe P2 runs, after experiment E-04's: 130 ticks; 2 % to
     /// crash a server for 3 to 12 ticks; 2 % to cut a server's links for 5 to
     /// 14 ticks; 5 % loss; 1 to 3 ticks of delay; a write in 60 % of ticks.
-    pub const STORM: Chaos = Chaos {
+    pub const P2: Chaos = Chaos {
         ticks: 130,
         crash_per_1000: 20,
         crash_min: 3,
@@ -1104,7 +1104,7 @@ mod tests {
 
     #[test]
     fn a_start_is_in_the_trace_and_a_seed_runs_the_same_twice() {
-        let chaos = Chaos { client_loss_per_1000: 50, ..Chaos::STORM };
+        let chaos = Chaos { client_loss_per_1000: 50, ..Chaos::P2 };
         let mut e = Exec::new(Tiny::outside());
         let mut restarts = 0;
         for seed in 1..=20 {
@@ -1132,9 +1132,9 @@ mod tests {
     fn a_world_with_no_outside_step_ticks_as_it_steps() {
         let mut e = Exec::new(Tiny::default());
         for seed in 1..=20 {
-            let stepped = e.run_seed(seed, Chaos::STORM);
-            e.begin(seed, Chaos::STORM);
-            for _ in 0..Chaos::STORM.ticks {
+            let stepped = e.run_seed(seed, Chaos::P2);
+            e.begin(seed, Chaos::P2);
+            for _ in 0..Chaos::P2.ticks {
                 e.tick();
             }
             assert_eq!(e.end(), stepped, "seed {seed}");
@@ -1402,10 +1402,10 @@ mod tests {
         let mut out = Exec::new(Tiny::clients_out());
         let mut inside = Exec::new(Tiny::default());
         for seed in 1..=20 {
-            out.begin(seed, Chaos::STORM);
+            out.begin(seed, Chaos::P2);
             let stops = steps(&mut out);
             assert!(!stops.is_empty());
-            assert_eq!(out.end(), inside.run_seed(seed, Chaos::STORM), "seed {seed}");
+            assert_eq!(out.end(), inside.run_seed(seed, Chaos::P2), "seed {seed}");
         }
     }
 
@@ -1461,7 +1461,7 @@ mod tests {
 
     #[test]
     fn every_message_is_delivered_dropped_or_still_on_its_way() {
-        let chaos = Chaos { client_loss_per_1000: 100, ..Chaos::STORM };
+        let chaos = Chaos { client_loss_per_1000: 100, ..Chaos::P2 };
         let mut e = Exec::new(Tiny::default());
         let mut dropped = 0;
         for seed in 1..=40 {
@@ -1487,7 +1487,7 @@ mod tests {
         // The chaos's own cuts too.
         let mut told = 0;
         for seed in 1..=20 {
-            e.begin(seed, Chaos::STORM);
+            e.begin(seed, Chaos::P2);
             e.run();
             told += e.world().cuts.len();
         }

@@ -32,7 +32,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 /// `raft` (I5), per group: every copy applies the same entry at each index,
-/// and a term has one leader at most.
+/// and a term has one leader at most. P2's two monitors.
 #[derive(Debug, Default)]
 pub struct RaftMonitor {
     /// The digest of the entry first applied at each index; position 0 is

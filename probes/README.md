@@ -196,7 +196,7 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     sh probes/p2/run.sh summary                            # the tables
     cargo test --release -p sim                            # the simulator's own tests
 
-`WORK=<scratch dir>` puts the builds elsewhere. More: [the probe's page](p2/README.md), [the tables](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/tables.md), [the seed list](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/seeds-1-1000.txt).
+`WORK=<scratch dir>` puts the builds elsewhere. More: [the probe's page](p2/README.md), [the tables](p2/results/tables.md), [the seed list](p2/results/seeds-1-1000.txt).
 
 ### The size
 
@@ -390,7 +390,7 @@ Five counted runs after one warm-up. The median is per step; the range is across
 ### How it was checked
 
 - **The edit was in every timed build** *(checked)*. The seeds run the WASM build: the 200 seed lines of each counted run are the same list, and it differs from P2's kept list. The series does not run the native build, so its proof is its time: about 3 s, where both builds take 0.13 s together when there is nothing to compile again *(measured)*. A second reader also ran the native runner built with the edit: its 200 lines equal the edited WASM lines *(checked)*.
-- **The undo is real** *(checked)*. After the series the edited file is byte for byte what it was. The clean code's 200 seed lines equal the first 200 of [P2's kept list](https://github.com/pemrouz/fero/blob/06104b4d/probes/p2/results/seeds-1-1000.txt), before the series and after it.
+- **The undo is real** *(checked)*. After the series the edited file is byte for byte what it was. The clean code's 200 seed lines equal the first 200 of [P2's kept list](p2/results/seeds-1-1000.txt), before the series and after it.
 - **The undo holds when a run breaks** *(checked)*. A seeds step made to fail (no `data` checkout) and a Ctrl-C in the middle of a build each left the file as it was. The harness stopped with an error, and with 130 for the Ctrl-C.
 - **This tree is never edited** *(checked)*. The harness makes the edit in a copy of the workspace, under `WORK`. Nothing under `crates/` changed.
 - **The line counts are the sheet's** *(checked)*. The new `crates` mode gives P1's 5,225 for `raft` and P2's 975, 48 and 97. The old mode prints byte for byte what it printed before.

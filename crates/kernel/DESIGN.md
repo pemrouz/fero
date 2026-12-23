@@ -704,7 +704,7 @@ The gates are rows of [tools/gates.mjs](../../tools/gates.mjs): the quick set be
 | 2 | `test`, `test-kernel` |
 | 3 | `raft` |
 | 4 | `wasm`, `wasm-full` |
-| 5 | none: it was probe P2's world, which is gone |
+| 5 | `p2`: probe P2's bytes unchanged. Its world does not use the kernel |
 | 6, 10, 11 | none: run by hand, below |
 | 7 | `rule-scan`, `ledger` |
 | 8 | `lead-sweep`: a shard of 104 writes-only seeds on the kernel's path (7.2, "The 30-second loop") |
