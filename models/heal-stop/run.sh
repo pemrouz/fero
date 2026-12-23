@@ -40,7 +40,7 @@ steady_mutants() {
   python3 "$HERE/../tools/mutants.py" run "$HERE/Steady.tla" \
     --cfg "$HERE/s-learner.cfg" --cfg "$HERE/s-solo.cfg" --cfg "$HERE/s-solo0.cfg" \
     --cfg "$HERE/s-spare0.cfg" --cfg "$HERE/s-m-dead.cfg" \
-    --out "$HERE/results/mutants-steady" --work "$WORK/mutants-steady" --limit 600 --workers 1
+    --out "$HERE/results/mutants-steady" --work "$WORK/mutants-steady" --limit 3600 --workers 1
 }
 if [ "${1:-}" = "mutants-steady" ]; then
   export TLA_JAR JAVA_MEM

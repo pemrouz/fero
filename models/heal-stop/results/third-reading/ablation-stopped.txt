@@ -1,0 +1,47 @@
+model s-learner: holds, 2575 states (6.9 s)
+model s-solo: holds, 4161 states (9.7 s)
+model s-solo0: holds, 220 states (1.5 s)
+model s-spare0: holds, 1639 states (5.7 s)
+model s-m-dead: holds, 7630 states (14.9 s)
+s001 guard line 141: not a rule: equivalent -- Maj(Hear(g) \cup {Lv}, LOwn(g))
+s002 guard line 142: not a rule: survived -- \E v \in Hear(g) : ~Ret(Lv, v)
+s003 guard line 154: rule (s-learner: LeaveEnds) -- f # Lv \/ ~held[g]
+s004 guard line 160: not a rule: survived -- l = ldr[g]
+s005 guard line 161: rule (s-spare0: OneChange) -- ~Pending(g)
+s006 guard line 162: not a rule: equivalent -- r \in Plc(g)
+s007 guard line 163: not a rule: unbounded -- Ret(l, r) \/ ph[r] = "out"
+s008 guard line 164: rule (s-spare0: NoStuck) -- s \notin Plc(g)
+s009 guard line 165: not a rule: equivalent -- ~Ret(l, s)
+s010 guard line 166: not a rule: equivalent -- Ans(l, s)
+s011 update line 167: rule (s-spare0: LeaveEnds) -- log' = Add(g, P((Plc(g) \ {r}) \cup {s}))
+s012 guard line 172: rule (s-m-dead: NoPickRetiring) -- l = ldr[g]
+s013 guard line 173: rule (s-spare0: OneChange) -- ~Pending(g)
+s014 guard line 174: rule (s-spare0: HealSteps) -- s \in Plc(g)
+s015 guard line 175: not a rule: unbounded -- s \notin Vot(g) \cup Lrn(g)
+s016 guard line 176: rule (s-solo: NoPickRetiring) -- ~Ret(l, s)
+s017 guard line 177: rule (s-m-dead: HealSteps) -- Ans(l, s)
+s018 update line 178: rule (s-spare0: LeaveEnds) -- log' = Add(g, C(Vot(g), Lrn(g) \cup {s}))
+s019 guard line 184: not a rule: equivalent -- l = ldr[g]
+s020 guard line 185: rule (s-spare0: OneChange) -- ~Pending(g)
+s021 guard line 186: not a rule: unbounded -- s \in Lrn(g)
+s022 guard line 187: not a rule: survived -- Cardinality(Vot(g)) = 3
+s023 guard line 188: not a rule: equivalent -- s \in Plc(g)
+s024 guard line 189: not a rule: equivalent -- ~Ret(l, s)
+s025 guard line 190: not a rule: equivalent -- Ans(l, s)
+s026 guard line 191: rule (s-spare0: HealSteps) -- Hold(g, s) >= cmt[g]
+s027 update line 192: rule (s-spare0: LeaveEnds) -- log' = Add(g, C(Vot(g) \cup {s}, Lrn(g) \ {s}))
+s028 guard line 198: not a rule: equivalent -- l = ldr[g]
+s029 guard line 199: rule (s-spare0: OneChange) -- ~Pending(g)
+s030 guard line 200: rule (s-spare0: NoShrink) -- Cardinality(Vot(g)) = 4
+s031 guard line 201: not a rule: equivalent -- r \in Vot(g)
+s032 guard line 202: rule (s-spare0: CalmLead) -- r \notin Plc(g)
+s033 guard line 203: not a rule: equivalent -- \A v \in Vot(g) \ {r} : Ans(l, v)
+s034 guard line 204: not a rule: survived -- \A v \in Vot(g) \ {r} : Hold(g, v) >= cmt[g]
+s035 update line 205: not a rule: survived -- log' = Add(g, C(Vot(g) \ {r}, Lrn(g)))
+s036 guard line 211: not a rule: equivalent -- l = ldr[g]
+s037 guard line 212: rule (s-m-dead: OneChange) -- ~Pending(g)
+s038 guard line 213: rule (s-m-dead: RemovedLate) -- lms
+s039 guard line 214: not a rule: equivalent -- Ret(l, Lv)
+s040 guard line 215: rule (s-m-dead: ExitSafe) -- "deadask" \in Fix => \E x \in msgs : x.t = "ask" /\ x.g = g /\ x.d = l
+s041 guard line 216: not a rule: equivalent -- Lv \in Vot(g)
+s042 guard line 217: UNFINISHED: timeout -- d \in Vot(g) \ {Lv, l}
