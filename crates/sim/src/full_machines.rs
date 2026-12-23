@@ -25,13 +25,13 @@
 //! 1. each voter of a copy's config is a name a machine has started under.
 //!    Nothing changes a life's members, and a name once started stays so,
 //!    so this is read at each Node's first step: the same as after every
-//!    step ([`Machines::step`]);
+//!    step ([`Machines::voters_started`]);
 //! 2. at a seed's end, after every other monitor: three voters, or every
 //!    live machine while fewer than three live, none the name of a machine
 //!    killed for good ([`Machines::end`]).
 
 use crate::exec::Change;
-use crate::full::{FullConfig, FullWorld, ADDRESSES};
+use crate::full::{FullConfig, FullWorld, Link, ADDRESSES};
 use crate::num::ix;
 use crate::rng::{mix, Rng};
 use alloc::format;
@@ -181,7 +181,7 @@ impl Machines {
     ///
     /// # Panics
     /// `monitor: voters: ...` at a voter no machine has started under.
-    pub(crate) fn step(&mut self) {
+    pub(crate) fn voters_started(&mut self) {
         if self.made.is_empty() {
             return;
         }
@@ -257,6 +257,13 @@ impl Machines {
             ));
         }
         None
+    }
+}
+
+impl Link {
+    /// The endpoint at its other end from `endpoint`.
+    fn far(&self, endpoint: u32) -> u32 {
+        self.ends.iter().map(|e| e.endpoint()).find(|&p| p != endpoint).unwrap_or(endpoint)
     }
 }
 
@@ -340,7 +347,7 @@ mod tests {
     fn a_voter_not_started_is_red() {
         let mut g = seeded(&FullConfig::GROW, 1);
         g.made(0, 3);
-        g.step();
+        g.voters_started();
     }
 
     #[test]
@@ -348,14 +355,14 @@ mod tests {
         let mut g = seeded(&FullConfig::GROW, 1);
         for (machine, members) in [(0, 1), (1, 2), (0, 2), (2, 3), (1, 3)] {
             g.made(machine, members);
-            g.step();
+            g.voters_started();
         }
         // Nodes made together are read together: machine 0's first step
         // comes once machine 1 has started too.
         let mut h = seeded(&FullConfig::GROW, 1);
         h.made(1, 2);
         h.made(0, 2);
-        h.step();
+        h.voters_started();
     }
 
     #[test]

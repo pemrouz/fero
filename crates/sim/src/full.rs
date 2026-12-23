@@ -404,7 +404,7 @@ pub enum ClientEvent {
 
 /// One end of a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EndAt {
+pub(crate) enum EndAt {
     /// A server's end, by Node's link number; none until the dial comes.
     Server { server: u32, link: Option<u32> },
     /// A client's end, by the client's own link number.
@@ -412,18 +412,11 @@ enum EndAt {
 }
 
 impl EndAt {
-    fn endpoint(self) -> u32 {
+    pub(crate) fn endpoint(self) -> u32 {
         match self {
             EndAt::Server { server, .. } => server,
             EndAt::Client { client, .. } => client,
         }
-    }
-}
-
-impl Link {
-    /// The endpoint at its other end from `endpoint`.
-    pub(crate) fn far(&self, endpoint: u32) -> u32 {
-        self.ends.iter().map(|e| e.endpoint()).find(|&p| p != endpoint).unwrap_or(endpoint)
     }
 }
 
@@ -439,7 +432,7 @@ enum Item {
 /// A link of the world. End 0 dialed end 1.
 #[derive(Debug)]
 pub(crate) struct Link {
-    ends: [EndAt; 2],
+    pub(crate) ends: [EndAt; 2],
     pub(crate) member: bool,
     /// The next place to send from each end.
     sent: [u32; 2],
@@ -1111,7 +1104,7 @@ impl FullWorld {
     /// its monitors, then what it handed out.
     pub(crate) fn node_step(&mut self, server: u32, thread: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
         self.arm();
-        self.machines.step();
+        self.machines.voters_started();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
         let seen = seen(&input);
