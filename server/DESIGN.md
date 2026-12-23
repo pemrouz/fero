@@ -517,7 +517,7 @@ A `threw` carries a reason: the thrown `FeroError`'s own reason if it has one, e
 - `turn`: a kind 2 comes only for a resource with methods, each kind 9 matches a write handed in, and no own ask is answered `retry` (`stream-numbers.15`, `.16`).
 - `call-replay` (`world/calls.ts`): each call, run again alone, hands down the same bytes ([RECORDER 2.8](../spec/RECORDER.md)).
 
-`server/test/run.test.ts`, `server/test/hand.test.ts` and `crates/kernel/tests/node.rs` hold this section.
+`server/test/run.test.ts`, `server/test/hand.test.ts` and `crates/kernel/tests/nodes/call.rs` hold this section.
 
 ### 2.10 Open, destroy, spawn
 
@@ -817,7 +817,7 @@ Not held: a server life's own write told `lapsed` is looked for in no log (7.2).
 
 One input a row, with no world.
 
-- `crates/kernel/tests/node.rs`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, and `threads.rs` and `hub.rs` several threads.
+- `crates/kernel/tests/node.rs`, a table a file of `nodes/`: N-route, N-relay, N-refuse, N-wake, N-link, N-frame, N-flow, N-held, N-own, N-call, N-fresh. Beside it, `sessions.rs` holds N-sessions, `lapse.rs` the group's half, and `threads.rs` and `hub.rs` several threads.
 - `server/test/`, on a scripted line (`stub.ts`, which reads a hand-in as Node does): J-turn, J-open, J-run, J-backing and J-fresh, each in the file of its name, with `own.test.ts` and `hand.test.ts`.
 
 ### 5.4 Pins

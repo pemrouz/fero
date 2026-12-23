@@ -139,12 +139,18 @@ const main = async (argv: readonly string[]): Promise<number> => {
   // The Rust bites: each `*_off_bites` test of the kernel's and the ids it names; then flow's list and io's.
   const rsRed = new Map<string, string>()
   const testDir = path.join(ROOT, 'crates', 'kernel', 'tests')
-  const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && readFileSync(path.join(testDir, f), 'utf8').includes('_off_bites()')).map((f) => f.slice(0, -3))
+  // A test's source: its file, then the folder of each module it names.
+  const testSource = (file: string): string => {
+    const src = readFileSync(path.join(testDir, file), 'utf8')
+    const folders = [...src.matchAll(/^mod (\w+);/gm)].map((m) => path.join(testDir, m[1] as string)).filter((d) => existsSync(d))
+    return [src, ...folders.flatMap((d) => readdirSync(d).map((f) => readFileSync(path.join(d, f), 'utf8')))].join('\n')
+  }
+  const kernelTests = readdirSync(testDir).filter((f) => f.endsWith('.rs') && testSource(f).includes('_off_bites()')).map((f) => f.slice(0, -3))
   const offBites = await cached(out, 'cargo-off-bites', () => exec('cargo', ['test', '--release', '-j', '2', '-p', 'kernel', '--features', 'switch', ...kernelTests.flatMap((t) => ['--test', t]), '--', '_off_bites']))
   for (const t of kernelTests) {
-    const src = readFileSync(path.join(testDir, `${t}.rs`), 'utf8')
+    const src = testSource(`${t}.rs`)
     for (const m of src.matchAll(/fn (\w+_off_bites)\(\)([\s\S]*?)(?=\nfn |\n#\[test\]|$)/g)) {
-      if (!new RegExp(`^test ${m[1]} \\.\\.\\. ok$`, 'm').test(offBites)) continue
+      if (!new RegExp(`^test (?:\\w+::)*${m[1]} \\.\\.\\. ok$`, 'm').test(offBites)) continue
       for (const b of (m[2] as string).matchAll(/bites(?:_saying|_each)?\(\s*"([a-z-]+\.\d+)"/g)) rsRed.set(b[1] as string, `${t}.rs ${m[1]}`)
     }
   }
