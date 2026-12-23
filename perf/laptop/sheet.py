@@ -4,8 +4,8 @@ pins"): one page
 from the results folder.
 
   sheet.py <results folder>      prints sheet.md: where it ran, the idle checks, the floors and C,
-                                 P4's verdict, each rival's own tables; part 2's pins once it has
-                                 run; and Windows's load a step
+                                 each rival's own tables; part 2's pins once it has run; and
+                                 Windows's load a step
 
 It gathers what the steps wrote. Part 1 is recorded, not judged. Part 2's judged rows are read
 against the bars the table fixed before any run; the bench's own verdict where it prints one.
@@ -352,7 +352,7 @@ def dials(d, warn):
     if not any(t for _, t in got):
         return []
     out = ['## The dials, in turn (after part 2)', warn,
-           '`perf/dials/judge.py`\'s plan: each value of a dial in turn, three rounds, each run a server pin on fresh servers after the full idle check; a value replaces the code\'s only by the page\'s rule, judged here.', '']
+           '`perf/dials/judge.py`\'s plan: each value of a dial in turn, three rounds, each run a server pin on fresh servers after the idle check; a value replaces the code\'s only by the page\'s rule, judged here.', '']
     for x, t in got:
         out += ['### ' + ('The link threads' if x == 'threads' else 'The most bytes a Ready hands out'), '',
                 '```', (t or '(not run)').strip(), '```', '']
@@ -371,7 +371,7 @@ def look(d, warn):
     if not any(t for _, t in got) and not ks:
         return []
     out = ['## PERF-09\'s look, on the laptop (after part 2)', warn,
-           'PERF-09 six times, plain and with the meter on in turn, plain first; then PERF-09\'s per-writer half three times with the meter on; each run after the full idle check. Read as the look reads (rule 1: a thread of server 1 with work for at least 90 % of the window; rule 2 if none). Recorded beside the cloud box\'s reading, never judged. Each run\'s file holds every server\'s two `meter` lines; its folder beside it holds each server\'s output and the thread readings.', '',
+           'PERF-09 six times, plain and with the meter on in turn, plain first; then PERF-09\'s per-writer half three times with the meter on; each run after the idle check. Read as the look reads (rule 1: a thread of server 1 with work for at least 90 % of the window; rule 2 if none). Recorded beside the cloud box\'s reading, never judged. Each run\'s file holds every server\'s two `meter` lines; its folder beside it holds each server\'s output and the thread readings.', '',
            '| Run | Meter | Answered a second | Sessions | Held | Blocks | Tape lost |', '|---|---|---|---|---|---|---|']
     plain, metered = [], []
     for r, t in got:
@@ -448,17 +448,16 @@ def main(d):
 
     idle = jsonl(os.path.join(d, 'idle.jsonl'))
     full = [r for r in idle if r.get('check') == 'full']
-    quick = [r for r in idle if r.get('check') == 'quick']
     notidle = [r for r in idle if not r.get('idle')]
     waits = sorted(r.get('waited_s', 0) for r in full)
     out += ['## The idle checks', warn,
-            '%d full checks and %d quick ones; %d not idle. A full check waited %s s at the median and %s s at most.' % (
-                len(full), len(quick), len(notidle),
+            '%d checks; %d not idle. A check waited %s s at the median and %s s at most.' % (
+                len(full), len(notidle),
                 waits[len(waits) // 2] if waits else '-', waits[-1] if waits else '-'), '']
     for r in notidle:
         out.append('- not idle at `%s` (%s): %s' % (r.get('step'), r.get('at'), r.get('why')))
     out.append('')
-    # The clock (5.5, "Part 1 as built", the clock): each full check and each step's span.
+    # The clock (5.5, "Part 1 as built", the clock): each check and each step's span.
     clk = [r['clock'] for r in idle if isinstance(r.get('clock'), dict) and r['clock'].get('span_s', 0) > 0]
     if clk:
         worst = lambda k: max(abs(c[k]) / c['span_s'] * 100 for c in clk)
@@ -483,11 +482,6 @@ def main(d):
             out.append('| %s | %s µs | %s µs | %s µs | %s |' % (r.get('run'), sl.get('p50_us', '-'), sl.get('p99_us', '-'), sl.get('p999_us', '-'), r.get('iops', '-')))
         out.append('')
 
-    # The probes print a fixed line naming the cloud box (V5-41); the sheet says where it really ran.
-    fixed = '' if cloud else ' Its last line, "provisional timing, cloud box", is the probe\'s fixed wording: this table was timed on the laptop.'
-    out += ['## P4 again', warn, 'The probe\'s own verdict (`probes/p4-perf/best/judge.mjs`), as its sheet wrote it before its runs.' + fixed, '',
-            '```', (read(os.path.join(d, 'p4', 'results', 'verdict.txt')) or '(not run)').strip(), '```', '']
-
     for name, title in (('redis', 'Redis 7.0.15, memtier 2.5.2 (E-09a2)'), ('nats', 'NATS 2.10.22 (E-09b)'),
                         ('kafka', 'Kafka 4.4.0 (E-09c)'), ('etcd', 'etcd 3.5.17 (E-09e)')):
         res = os.path.join(d, 'rivals', name)
@@ -497,11 +491,11 @@ def main(d):
         if tails:
             out += ['### Where the tails sit', '', tails.strip(), '']
 
-    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'change', 'pins', 'addon')):
+    if not any(os.path.isdir(os.path.join(d, x)) for x in ('test01', 'e62', 'pk', 'pins', 'addon')):
         out += ['## Part 2', warn, 'Part 2 has not run.', '']
     else:
         out += ['## TEST-01, a fresh world (part 2)', warn,
-                '`node world/run.ts --config <c> --seeds 1..200`, three runs each, each after the full idle check. The middle run is the one whose 200 seeds\' time is the median of its three.', '']
+                '`node world/run.ts --config <c> --seeds 1..200`, three runs each, each after the idle check. The middle run is the one whose 200 seeds\' time is the median of its three.', '']
         out += test01(os.path.join(d, 'test01'))
         e62 = read(os.path.join(d, 'e62', 'out.txt'))
         out += ['## E-62, a version\'s text (part 2)', warn, 'The bench\'s own lines, each the middle round of nine; judged by its last line.', '',
@@ -509,18 +503,15 @@ def main(d):
         out += ['## PK1 to PK6, the kernel against best (part 2)', warn,
                 'Six runs of `perf/kernel-vs-best/run.sh`, as built and with link-time optimisation in turn. Each number is the line\'s median, in the unit of its bar (ns, or the kernel over best); "(over)" marks a run where it went over its bar, and each middle says whether it holds its bar. PK1 and PK2 are read before the kernel\'s cuts, so recorded (owed by 1b\'s end); PK3 to PK6 judged on the middle of three.', '']
         out += pk(os.path.join(d, 'pk'))
-        out += ['## The time to change (part 2)', warn, 'Probe P3\'s own verdict. Recorded (DEV-03 a reading).' + ('' if cloud else ' Its "Provisional" line, naming a cloud box, is the probe\'s fixed wording: this was timed on the laptop.'), '',
-                re.sub(r'^(#+) ', lambda m: '#' * (len(m.group(1)) + 2) + ' ',
-                       (read(os.path.join(d, 'change', 'verdict.md')) or '(not run)').strip(), flags=re.M), '']
         out += ['## The server pins (part 2)', warn,
-                '`perf/pins/run.sh <pin>`: three `bare` servers on loopback, both leaders on server 1, `load` clients; three runs a pin, each after the full idle check. The middle run is the median of three by the pin\'s reading.', '']
+                '`perf/pins/run.sh <pin>`: three `bare` servers on loopback, both leaders on server 1, `load` clients; three runs a pin, each after the idle check. The middle run is the median of three by the pin\'s reading.', '']
         out += pins(os.path.join(d, 'pins'))
         out += ['## PERF-11, deliveries a core-second at a follower (part 2)', warn]
         out += perf11(os.path.join(d, 'pins'))
         out += ['## RT1, the recorder on against off (part 2)', warn]
         out += rt1(os.path.join(d, 'pins'))
         out += ['## The rows on the addon (part 2)', warn,
-                '`perf/addon/run.sh <row>`, each after the full idle check: three real servers through the package\'s entry, on the addon built with the test feature `pins`.', '']
+                '`perf/addon/run.sh <row>`, each after the idle check: three real servers through the package\'s entry, on the addon built with the test feature `pins`.', '']
         out += addon(os.path.join(d, 'addon'))
         out += ['## TLS both ways (part 2)', warn]
         out += tls(os.path.join(d, 'pins'))

@@ -20,10 +20,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 if commit=$(git rev-parse --short HEAD 2>/dev/null); then
   # Anything the bench builds from, changed or new since the commit: this
-  # folder but its results, the crates, best, the root manifest (the kernel
+  # folder but its results, the crates, the root manifest (the kernel
   # takes its edition and lints from it) and the toolchain file.
   if dirty=$(git status --porcelain --untracked-files=all -- . ':(exclude)results' \
-    ../../crates ../../probes/p4-perf/best ../../Cargo.toml ../../rust-toolchain.toml) &&
+    ../../crates ../../Cargo.toml ../../rust-toolchain.toml) &&
     [ -z "$dirty" ]; then
     echo "commit $commit"
   else

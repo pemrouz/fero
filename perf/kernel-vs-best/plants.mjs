@@ -3,8 +3,8 @@
 // PK6 and PK8 (crates/kernel/DESIGN.md 5.6).
 //
 // It copies what the bench builds from (the root manifest and toolchain
-// file, crates/kernel, wire and rule, probes/p4-perf/best and this folder,
-// as the working tree holds them) into a new folder of the system's
+// file, crates/kernel, wire and rule, and this folder, as the working tree
+// holds them) into a new folder of the system's
 // temporary space, which it removes at the end. There it builds the bench
 // with no plant, where `calls.mjs` must end `ok calls` and the bench is
 // judged on its checks alone (`judgeNoPlant` below): every frame's check
@@ -63,7 +63,6 @@ const FROM = [
   'crates/kernel',
   'crates/wire',
   'crates/rule',
-  'probes/p4-perf/best',
   'perf/kernel-vs-best',
 ];
 const BYTES = 'perf/kernel-vs-best/bytes/src/lib.rs';

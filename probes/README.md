@@ -98,7 +98,7 @@ etcd raft is Copyright The etcd Authors, under the Apache License 2.0. The port 
 
 ### The size
 
-Code lines are lines that are neither blank nor comments *(counted by [count-lines.mjs](count-lines.mjs))*.
+Code lines are lines that are neither blank nor comments *(counted by [count-lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/count-lines.mjs))*.
 
 | Part | Go (etcd) | Rust port | TypeScript port |
 |---|---:|---:|---:|
@@ -381,7 +381,7 @@ Five counted runs after one warm-up. The median is per step; the range is across
 
 - **No fix was needed** *(measured)*. The builds use the repo's own release profile, unchanged. The plan's first fix, a light build profile for the simulator, was not made. Its second fix holds already: no crate generates code *(checked: no build script, no procedural macro, no outside crate)*.
 - **The edit** is one character in rule `raft-term-vote.2`: a follower or candidate stands for election one tick later. Raft stays safe *(reasoned)*, so every seed runs to its end. The seeds change: 413,043 events in 200 seeds, against 412,276 without the edit *(counted)*.
-- **What is rebuilt** *(counted by [count-lines.mjs](count-lines.mjs), in its new `crates` mode)*. The native build compiles `raft` (5,225 lines), `sim` (975) and the runner `sim-run` (48). The WASM build compiles `raft`, `sim` and the boundary `wasm` (97). These are P1's and P2's own counts.
+- **What is rebuilt** *(counted by [count-lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/count-lines.mjs), in its new `crates` mode)*. The native build compiles `raft` (5,225 lines), `sim` (975) and the runner `sim-run` (48). The WASM build compiles `raft`, `sim` and the boundary `wasm` (97). These are P1's and P2's own counts.
 - **"Incremental" here** means cargo compiles again only the crates the edit reaches. The release profile compiles each of those crates whole. The edit is in `raft`, which the other crates use, so each build compiles all of its crates again. Rust's own incremental mode is off in the release profile, and was not tried.
 - **The seeds run in a new Node process.** It loads `data`, compiles the module and runs 200 seeds: 0.58 s. P2's 287 ms is the same 200 seeds in a warm process.
 - **The builds use more than one core.** In a one-run try, CPU time was 2.3 times the wall time *(measured once)*.
@@ -394,7 +394,7 @@ Five counted runs after one warm-up. The median is per step; the range is across
 - **The undo holds when a run breaks** *(checked)*. A seeds step made to fail (no `data` checkout) and a Ctrl-C in the middle of a build each left the file as it was. The harness stopped with an error, and with 130 for the Ctrl-C.
 - **This tree is never edited** *(checked)*. The harness makes the edit in a copy of the workspace, under `WORK`. Nothing under `crates/` changed.
 - **The line counts are the sheet's** *(checked)*. The new `crates` mode gives P1's 5,225 for `raft` and P2's 975, 48 and 97. The old mode prints byte for byte what it printed before.
-- **A script judges the run** *(checked)*. [judge.mjs](p3/judge.mjs) reads the series and prints the verdict by the reading below; it refuses a series that is short, unfinished, or due five more runs. Its output is [p3/results/verdict.md](p3/results/verdict.md).
+- **A script judges the run** *(checked)*. [judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/judge.mjs) reads the series and prints the verdict by the reading below; it refuses a series that is short, unfinished, or due five more runs. Its output is [p3/results/verdict.md](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/results/verdict.md).
 - **A second series gave the same answer** *(measured, provisional; not kept)*: 9.85 s projected. In that one the seeds spread by 32.5 % in the first five runs, so five more ran and all ten were read. The rule for ten runs works.
 - **A second reader timed it again** *(measured, provisional)*. From a fresh copy, under the same lock, one try (a warm-up and one counted run) gave the native build 3.13 s, the WASM build 2.89 s and the seeds 0.59 s: 6.60 s today, 10.2 s projected. A second script read the kept series and got the same medians and the same 9.95 s. The undo held again when the seeds step failed and on Ctrl-C *(checked)*.
 
@@ -418,11 +418,13 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     sh probes/p3/run.sh judge                         # the verdict again, from the kept series
     node probes/count-lines.mjs crates raft sim sim-run wasm
 
-`WORK=<scratch dir>` puts the copy and the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the preparing builds and the timed series. More: [the probe's page](p3/README.md), [the verdict](p3/results/verdict.md), [the runs](p3/results/release.jsonl).
+`WORK=<scratch dir>` puts the copy and the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the preparing builds and the timed series. More: [the probe's page](p3/README.md), [the verdict](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/results/verdict.md), [the runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p3/results/release.jsonl).
 
 ## P4: judge, cross and fold on one thread
 
-On a leader, judging writes and folding committed records share the JavaScript main thread (V5-20 item 14). **Judging** is the check a leader makes before it takes a write; here it is the `version` guard of slice 1 (`judged-writes.1`): the write names the row version it last saw, and the leader refuses it if the row has moved on. A **crossing** is one call from JavaScript into Rust. The **fold** is `data` applying committed records to its rows, through its hot lane (`lane()`). The probe asks whether one thread can do all three fast enough. It was run and judged by the reading fixed before the run (V5-41), below. The code is in [probes/p4](p4).
+**Finished; this section is its record.** The code and raw runs left the tree: they are in git [at 06104b4d](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4).
+
+On a leader, judging writes and folding committed records share the JavaScript main thread (V5-20 item 14). **Judging** is the check a leader makes before it takes a write; here it is the `version` guard of slice 1 (`judged-writes.1`): the write names the row version it last saw, and the leader refuses it if the row has moved on. A **crossing** is one call from JavaScript into Rust. The **fold** is `data` applying committed records to its rows, through its hot lane (`lane()`). The probe asks whether one thread can do all three fast enough. It was run and judged by the reading fixed before the run (V5-41), below. The code is in [probes/p4](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4).
 
 **Every time in this section is provisional.** It was taken on a shared cloud box with 4 cores, not on the quiet machine (V5-41).
 
@@ -437,7 +439,7 @@ On a leader, judging writes and folding committed records share the JavaScript m
 | Records a second, flat out: the median of five 10 s runs | **310,602** (305,600 to 313,380) | under 500,000 kills |
 | Main-thread time per batch at 50,000 writes a second: the 99th percentile over every batch of three 60 s runs | **1.46 ms** (35,157 batches) | over 0.3 ms kills |
 
-The 10,000-row numbers do not decide, and are here to show the shape: **812,773** records a second (739,047 to 840,695), and **0.82 ms** a batch at the 99th percentile *(measured, provisional)*. The p99 line is crossed at 10,000 rows too. [The verdict](p4/results/verdict.txt) is printed by [judge.mjs](p4/judge.mjs).
+The 10,000-row numbers do not decide, and are here to show the shape: **812,773** records a second (739,047 to 840,695), and **0.82 ms** a batch at the 99th percentile *(measured, provisional)*. The p99 line is crossed at 10,000 rows too. [The verdict](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/results/verdict.txt) is printed by [judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/judge.mjs).
 
 - **It is not near the line** *(arithmetic on the table)*. The rate is 38 % under its line. The time per batch is 4.9 times its line, and the typical batch (the median, 0.71 to 0.82 ms by run) is already 2.4 to 2.7 times it. At a million rows not one of the 35,157 batches was under 0.3 ms; the fastest took 0.53 ms *(counted from the kept runs)*. So no second check for a grey zone is due (V5-40 item 3).
 - **The crossing is cheap; the work around it is not** *(measured, in a separate run that times each part; not part of the reading)*. Nanoseconds per record:
@@ -461,9 +463,9 @@ The 10,000-row numbers do not decide, and are here to show the shape: **812,773*
 
 What was built:
 
-- **A real addon in Rust** ([src/lib.rs](p4/src/lib.rs)): a small crate of its own, not in the workspace and not a kernel crate. It talks to Node through Node's C interface, declared by hand, with no outside crates. It stands in for the kernel: `handIn` takes judged records and commits them at once, `take` fills a buffer the caller owns with the committed batches. No disk, no network, no Raft. Both calls run on the main thread, so a batch is two crossings.
+- **A real addon in Rust** ([src/lib.rs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/src/lib.rs)): a small crate of its own, not in the workspace and not a kernel crate. It talks to Node through Node's C interface, declared by hand, with no outside crates. It stands in for the kernel: `handIn` takes judged records and commits them at once, `take` fills a buffer the caller owns with the committed batches. No disk, no network, no Raft. Both calls run on the main thread, so a batch is two crossings.
 - **The bytes follow the draft in [SHAPES](../spec/SHAPES.md)**: a record as 5.2 (with the slot sequence, the session id, the call id and the write number), a batch as 5.3, an item coming up as 10.3, a value as section 4. The checksum is left at zero: the real kernel makes it on its own threads.
-- **The judge** ([p4.mjs](p4/p4.mjs)) tests the guard on the log-end state: a small map of the rows judged in this batch, over each row's committed version. A write that passes takes its slot's next sequence as its version (SHAPES 10.2) and is encoded into the hand-in buffer.
+- **The judge** ([p4.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/p4.mjs)) tests the guard on the log-end state: a small map of the rows judged in this batch, over each row's committed version. A write that passes takes its slot's next sequence as its version (SHAPES 10.2) and is encoded into the hand-in buffer.
 - **The fold** decodes each committed batch with a lean decoder (one object per record and per value; the fields it does not need are skipped, not decoded), and folds it in one call of `data`'s lane. `data` is 4, the main branch at `63fea66`. It has no version column yet, so the probe keeps each row's version in a map of its own, beside `data`.
 - **The writers** make writes on keys spread evenly (a uniform random row each time): half set one number field, half set a whole row of three fields, as in E-03. Each write carries the version its row last answered with. A second write to one row in one batch is refused, as a real writer's would be: 1.3 % of writes at 10,000 rows, 0.014 % at a million. A batch is 256 judged writes; it carries 255.96 records on average at a million rows and 252.7 at 10,000 *(counted)*.
 
@@ -497,7 +499,7 @@ From the repo root. It needs Rust with the pinned toolchain, Node 22.18 or later
     sh probes/p4/run.sh judge                             # the verdict, from results/timing.jsonl
     DATA_DIR=<data checkout> sh probes/p4/run.sh parts    # where the time goes; not part of the reading
 
-`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and each timed run. The kept files: [the runs](p4/results/timing.jsonl), [the verdict](p4/results/verdict.txt), [the parts](p4/results/parts.jsonl), [the check](p4/results/check.txt).
+`WORK=<scratch dir>` puts the builds elsewhere. On a shared machine `HEAVY=<a lock wrapper>` and `TIMING=<a lock wrapper>` wrap the builds and each timed run. The kept files: [the runs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/results/timing.jsonl), [the verdict](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/results/verdict.txt), [the parts](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/results/parts.jsonl), [the check](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/results/check.txt).
 
 ### The size
 
@@ -522,7 +524,7 @@ V5-41 times P3 and P4 on the cloud box (4 cores, 15 GB of memory), not on the ow
 **P3, the time to change.**
 - One run: a canned one-line edit to one rule in [crates/raft](../crates/raft), the same edit each time; rebuild the simulator's native build; rebuild its WASM build; run 200 full-stack seeds, as P2 ran them; then undo the edit. The builds are incremental, after one warm-up run that is not counted.
 - Five counted runs. The reading is the median of the five. If the five spread by more than 20 % of the median (largest less smallest), five more run and the median of all ten is the reading.
-- The projection: each build's time is divided by the lines of the crates it rebuilt (counted by [count-lines.mjs](count-lines.mjs)), reported as seconds per thousand lines, and scaled to a kernel of 10,000 lines. The seeds' time is added as measured. The projected total is the native build, plus the WASM build, plus the seeds.
+- The projection: each build's time is divided by the lines of the crates it rebuilt (counted by [count-lines.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/count-lines.mjs)), reported as seconds per thousand lines, and scaled to a kernel of 10,000 lines. The seeds' time is added as measured. The projected total is the native build, plus the WASM build, plus the seeds.
 - The usual fixes may be made first, and are reported: a light build profile for the simulator, and no code-generating crates.
 - **Kill:** a projected total over 30 s after the usual fixes. **If killed:** split the kernel by mechanism into several crates before slice 1, and measure again; still over, a card.
 

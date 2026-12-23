@@ -36,7 +36,7 @@ All *(measured, provisional)*, read as P4 was read: the median of five 10 s runs
 
 ## 1. The forms
 
-All the forms run P4's own code ([probes/p4](../p4/p4.mjs)): its writers, its judge's guard, its two crossings into its addon, its decoder and `data` 4's lane, with batches of 256 writes. Only how a row is named on the fold path changes ([ids.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ids/ids.mjs)).
+All the forms run P4's own code ([probes/p4](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/p4.mjs)): its writers, its judge's guard, its two crossings into its addon, its decoder and `data` 4's lane, with batches of 256 writes. Only how a row is named on the fold path changes ([ids.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ids/ids.mjs)).
 
 - **P4's path**, imported unchanged. The judge looks up each write's version in a `Map` by key. A record carries the key's text. The decoder makes a new string from those bytes, keeps the version in a `Map` by key, and `data` finds the row by that new string in the object it adopted as its row table.
 - **Form a, the same key strings.** Each row has an id from its first write. The judge first finds each write's id from its key (one lookup in the id table a write), then keeps the versions in a typed array by id and the batch's own versions in a `Map` by id. A record carries the id where P4's carried the key: a tag byte and the id as a varint. The decoder takes the key's string from the id table by id, so `data` gets **the same string object** each time, and keeps the version in the typed array. `data`'s rows are keyed by their strings, through `data` 4's lane unchanged.
@@ -189,7 +189,7 @@ Neither form meets P4's lines here, so taking one does not by itself let slice 1
 
 ## How it was measured
 
-- **The same box, Node and `data` as P4** *(checked by reading the run files)*: the cloud box with 4 cores, Node 22.23.5, `data` 4 at `63fea66`. The addon was built again from [probes/p4](../p4) and is the same bytes as P4's own build *(checked)*.
+- **The same box, Node and `data` as P4** *(checked by reading the run files)*: the cloud box with 4 cores, Node 22.23.5, `data` 4 at `63fea66`. The addon was built again from [probes/p4](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4) and is the same bytes as P4's own build *(checked)*.
 - **P4's reading, the same for every form.** Each run is its own Node process, under a lock that keeps other timed or heavy work off the box. The forms took turns: round 1 of all four forms at both sizes, then round 2, and so on. Records a second: 2 s of warm-up, 10 s counted, records over the wall time of the 10 s; the median of five runs. Main-thread time per batch: one batch of 256 writes every 5.12 ms for 60 s; a batch's window holds its judging, the two crossings and the fold; a pause inside a window is part of that batch; the 99th percentile over every batch of three runs, read from buckets of 0.5 µs as P4's verdict script reads it. Both measures are the copy of P4's in [P4's other ways out](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ways/measure.mjs), at 256 writes a batch.
 - **The load average** at the start of each timed run was 0.01 to 1.71 *(counted from the run files)*.
 - **The parts** ([ids.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ids/ids.mjs), `parts`): P4's own measure, 2 s of warm-up and 5 s counted, with marks at the end of each part of every counted batch; each pause is filed by its start time.

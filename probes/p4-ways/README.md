@@ -40,7 +40,7 @@ All *(measured, provisional)*, read as P4 was read. The lane alone is a part of 
 
 ## 1. Batch size
 
-P4's reading fixed batches of 256 writes. Here P4's whole path ran again at 256, 128, 64 and 32 writes a batch: its own judge, crossings, decoder and fold, imported from [probes/p4](../p4/p4.mjs) unchanged, with P4's reading at each size. The addon commits each hand-in as one batch.
+P4's reading fixed batches of 256 writes. Here P4's whole path ran again at 256, 128, 64 and 32 writes a batch: its own judge, crossings, decoder and fold, imported from [probes/p4](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4/p4.mjs) unchanged, with P4's reading at each size. The addon commits each hand-in as one batch.
 
 | Rows | Writes a batch | Records a second (median of 5, and the range) | p99 a batch | p99 a record | Median a batch | Median a record |
 |---|---:|---:|---:|---:|---:|---:|
@@ -186,7 +186,7 @@ Said plainly: the two lines were set from different sources (one from PERF-09, o
 
 ## How it was measured
 
-- **The same box, Node and `data` as P4** *(checked by reading the run files)*: the cloud box with 4 cores, Node 22.23.5, `data` 4 at `63fea66`. The addon was built again from [probes/p4](../p4) and is P4's kept addon, byte for byte. `data` 5 is the `data-5` branch at `065c441`.
+- **The same box, Node and `data` as P4** *(checked by reading the run files)*: the cloud box with 4 cores, Node 22.23.5, `data` 4 at `63fea66`. The addon was built again from [probes/p4](https://github.com/pemrouz/fero/tree/06104b4d/probes/p4) and is P4's kept addon, byte for byte. `data` 5 is the `data-5` branch at `065c441`.
 - **P4's reading, the same at every way.** Each run is its own Node process, under a lock that keeps other timed or heavy work off the box. The kinds take turns: sizes, batch sizes, stores, hand-offs. Records a second: 2 s of warm-up, 10 s counted, records over the wall time of the 10 s; the reading is the median of five runs. Main-thread time per batch: P4's pacer, one batch every batch ÷ 50,000 s for 60 s; a batch's window holds what the main thread does for it; a garbage collection pause inside a window is part of that batch; the reading is the 99th percentile over every batch of three runs, read from buckets of 0.5 µs as P4's verdict script reads it. [measure.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ways/measure.mjs) holds both measures, copied from P4's with the batch size and the work as parameters. [judge.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ways/judge.mjs) prints [the readings](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ways/results/readings.txt).
 - **One change in the flat-out loop**: it yields to the event loop every 16,384 records, which is P4's every 64 batches of 256 at any batch size.
 - **The lane alone** ([lane.mjs](https://github.com/pemrouz/fero/blob/06104b4d/probes/p4-ways/lane.mjs)): only `lane(records)` is in the window. Its "own" rate counts only the time inside the windows; the rate with making the records counts the wall time, as P4's reading does.

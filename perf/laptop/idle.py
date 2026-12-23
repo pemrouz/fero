@@ -4,8 +4,6 @@
   idle.py full                 wait until the laptop is idle: twelve samples 5 s apart, each with
                                WSL2's 1-minute load under 0.5 and Windows's processor time over
                                those 5 s under 10 %, on mains power; at most ten minutes
-  idle.py quick                wait until the logger's last two Windows samples are under 10 %;
-                               at most ten minutes
   idle.py log-start <step>     start the logger: Windows's processor time each 5 s, to
                                $LAP_OUT/wincpu/<step>.csv
   idle.py log-stop <step>      stop it
@@ -19,7 +17,7 @@ a run takes wrong (spec/SHELL.md 5.5, "Part 1 as built", the clock).
 
 Exit 0 when idle. When the wait runs out it writes $LAP_OUT/stopped (why, and the samples) and
 exits 75, so the step stops and part 1 can be started again. Every check adds one line to
-$LAP_OUT/idle.jsonl. Nothing goes to stdout: P4's runs write their readings there.
+$LAP_OUT/idle.jsonl. Nothing goes to stdout: a rival's runs write their readings there.
 
 CLOUD=1 names a dry run on a Linux box with no Windows: the Windows half and the power check
 are skipped, and the line says so. WIN_COUNTER names the counter on a Windows whose counters are
@@ -237,38 +235,11 @@ def log_path(step):
 
 
 def logged(step):
-    """The logger's samples so far, and how old its file is."""
+    """The logger's samples so far."""
     p = log_path(step)
     if not os.path.exists(p):
-        return [], None
-    vals = [v for v in (win_value(l) for l in open(p, errors='replace')) if v is not None]
-    return vals, time.time() - os.path.getmtime(p)
-
-
-def quick_ok(vals, age):
-    return age is not None and age < 3 * EVERY and len(vals) >= 2 and all(v < WIN_MAX for v in vals[-2:])
-
-
-def quick():
-    t0 = time.time()
-    line = {'check': 'quick', 'step': STEP, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'cloud': CLOUD}
-    if CLOUD:
-        line['idle'] = True
-        record(line)
-        return
-    while True:
-        vals, age = logged(STEP)
-        if quick_ok(vals, age):
-            break
-        if time.time() - t0 >= WAIT:
-            line['waited_s'] = round(time.time() - t0)
-            line['last'] = vals[-2:]
-            stop(line, 'ten minutes without two Windows samples under %d %% (logger age %s s)' % (WIN_MAX, age and round(age)))
-        time.sleep(1)
-    line['waited_s'] = round(time.time() - t0)
-    line['last'] = vals[-2:]
-    line['idle'] = True
-    record(line)
+        return []
+    return [v for v in (win_value(l) for l in open(p, errors='replace')) if v is not None]
 
 
 def clock_path(step):
@@ -286,9 +257,9 @@ def log_start(step):
     p = subprocess.Popen(['typeperf.exe', COUNTER, '-si', str(EVERY), '-sc', '4320'],
                          stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
     open(log_path(step)[:-4] + '.pid', 'w').write(str(p.pid))
-    # Its first two samples must reach the file as they are taken, or the quick check could never pass.
+    # Its first two samples must reach the file as they are taken, or the step's load is not known.
     t0 = time.time()
-    while len(logged(step)[0]) < 2:
+    while len(logged(step)) < 2:
         if time.time() - t0 > 6 * EVERY:
             log_stop(step)
             stop({'check': 'logger', 'step': step, 'at': time.strftime('%Y-%m-%dT%H:%M:%S'), 'waited_s': round(time.time() - t0)},
@@ -332,9 +303,6 @@ def selftest():
     assert judge_full([(0.1, 2.0)] * 6 + [(0.1, 10.0)] + [(0.1, 2.0)] * 12) == 12, 'a Windows sample at 10 % starts again'
     assert judge_full([(0.49, 9.99)] * 12) == 12
     assert judge_full([(0.5, None)] * 12) == 0, 'the cloud reads the load alone, and 0.5 is not under 0.5'
-    assert quick_ok([1.0, 2.0], 4) and not quick_ok([1.0, 12.0], 4) and not quick_ok([2.0], 4)
-    assert not quick_ok([1.0, 2.0], 30), 'a logger that stopped writing is not read as idle'
-    assert not quick_ok([], None)
     assert power_ok('Online', 1) and power_ok('Online', 0) and power_ok('Unknown', 0)
     assert not power_ok('Offline', 1) and not power_ok('Unknown', 1) and not power_ok('Offline', 0) and not power_ok('', -1)
     assert not bursty([5.0, 10.1, 15.0, 20.2]) and not bursty([5.0])
@@ -358,10 +326,10 @@ if __name__ == '__main__':
     a = sys.argv[1:]
     if not a:
         print(__doc__); sys.exit(2)
-    {'full': full, 'quick': quick, 'selftest': selftest}.get(a[0], lambda: None)()
+    {'full': full, 'selftest': selftest}.get(a[0], lambda: None)()
     if a[0] == 'log-start':
         log_start(a[1])
     elif a[0] == 'log-stop':
         log_stop(a[1])
-    elif a[0] not in ('full', 'quick', 'selftest'):
+    elif a[0] not in ('full', 'selftest'):
         print(__doc__); sys.exit(2)
