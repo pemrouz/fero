@@ -4,51 +4,26 @@
 // turns, a stop and a start again on the same dir, and the take room an external buffer (7.1, risk
 // 9). And, in a child process, the addon across a process's Node environments.
 //
-// The addon is the repo's release build, built here by cargo unless FERO_ADDON names one. Node
-// gives a process one addon server, so the tests run in order, in this one file. Each test has a
-// time limit and an `after` hook stops a shell left running, so a hang fails its test and the file
-// still ends (plants D and G); the server suite adds a limit on the whole file.
+// The addon is the repo's release build (real.ts), or the one FERO_ADDON names. Node gives a
+// process one addon server, so the tests run in order, in this one file. Each test has a time limit
+// and an `after` hook stops a shell left running, so a hang fails its test and the file still ends
+// (plants D and G); the server suite adds a limit on the whole file.
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import net from 'node:net'
 import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
 import { line, lineRoom, startLine, stopLine, type Settings } from '../line.ts'
 import { startShell, stopShell } from '../shell.ts'
 import { TAKE_ROOM, type Main } from '../main.ts'
 import { fero, type ServerOpened } from '../open.ts'
 import { Reader } from '../../client/src/codec/num.ts'
-
-const repo = fileURLToPath(new URL('../../', import.meta.url))
-if (process.env['FERO_ADDON'] === undefined) {
-  const built = spawnSync('cargo', ['build', '-q', '--release', '-p', 'node'], { cwd: repo, stdio: 'inherit' })
-  if (built.status !== 0) throw new Error('addon test: cargo build -p node failed')
-}
-
-/** A port free on loopback now. */
-const port = (): Promise<number> => new Promise((ok, no) => {
-  const s = net.createServer()
-  s.once('error', no)
-  s.listen(0, '127.0.0.1', () => {
-    const a = s.address()
-    s.close(() => { ok(typeof a === 'object' && a !== null ? a.port : 0) })
-  })
-})
+import { hex } from '../../client/test/bytes.ts'
+import { port, repo, until } from './real.ts'
 
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fero-addon-'))
 process.on('exit', () => { fs.rmSync(scratch, { recursive: true, force: true }) })
-
-/** Waits until `f()` holds, or fails after `ms`. */
-const until = async (what: string, f: () => boolean, ms = 20_000): Promise<void> => {
-  const end = Date.now() + ms
-  while (!f()) {
-    if (Date.now() > end) throw new Error(`addon test: ${what}: not within ${ms} ms`)
-    await new Promise((ok) => { setTimeout(ok, 5) })
-  }
-}
 
 /** A group row of call 4 (SHAPES 10.5, slice 1's least). */
 interface GroupRow { id: string, group: number, role: number, term: number, leader: number, commit: number, applied: number }
@@ -64,7 +39,7 @@ const health = (): { durable: number | null, groups: GroupRow[], links: number[]
     const body = new Reader(r.take(r.varint()))
     if (kind === 3) out.durable = body.varint()
     else if (kind === 1) {
-      const id = [...body.take(16)].map((b) => b.toString(16).padStart(2, '0')).join('')
+      const id = hex(body.take(16))
       out.groups.push({ id, group: body.u16(), role: body.u8(), term: body.varint(), leader: body.varint(), commit: body.varint(), applied: body.varint() })
     } else if (kind === 2) out.links.push(body.u32())
     else throw new Error(`addon test: a health row of kind ${kind}`)
