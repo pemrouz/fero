@@ -16,8 +16,8 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { ASK, HEAD, MESSAGE_HEAD } from '../client/src/codec/frame.ts'
-import { Reader } from '../client/src/codec/num.ts'
+import { ASK } from '../client/src/codec/frame.ts'
+import { frameEvent, messagesOf } from './frames.ts'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
 import { CALLED, CALL_KINDS, type SeedTrace, type ServerTrace, calledOf, events, segments } from './tape.ts'
@@ -52,53 +52,12 @@ const add = (m: Map<string, Tot>, k: string, bytes: number): void => {
   m.set(k, t)
 }
 
-/** Bit 31 of a frame event's link: the event is in its pointer form (SHAPES 10.4, kind 1). */
-const POINTED = 2 ** 31
-/** `APPEND` (SHAPES 7.4) and its bytes before its entries' count. */
-const APPEND = 0x12, APPEND_FIELDS = 66
-
-/** Whether a frame event's body (a link `u32`, then a frame) is in its pointer form. */
-export const isPointed = (body: Uint8Array): boolean => new DataView(body.buffer, body.byteOffset, body.length).getUint32(0, true) >= POINTED
-
-/**
- * Whether a frame event's body (a link `u32`, then a frame) holds an `ASK` message. In the pointer
- * form the frame comes after the list of rows, and an `APPEND` is walked by its entries, its batches
- * left out.
- */
-export const holdsAsk = (body: Uint8Array): boolean => {
-  const v = new DataView(body.buffer, body.byteOffset, body.length)
-  const pointed = isPointed(body)
-  let at = 4 + HEAD
-  if (pointed) {
-    const r = new Reader(body, 4)
-    const count = r.varint()
-    r.take(8)
-    for (let k = 1; k < count; k++) r.varint()
-    at = r.at + HEAD
-  }
-  while (at + MESSAGE_HEAD <= body.length) {
-    if (body[at] === ASK) return true
-    if (pointed && body[at] === APPEND) {
-      const r = new Reader(body, at + MESSAGE_HEAD + APPEND_FIELDS)
-      for (let k = r.varint(); k > 0; k--) r.take(9)
-      at = r.at
-      continue
-    }
-    at += MESSAGE_HEAD + v.getUint32(at + 2, true)
-  }
-  return false
-}
-
-/** A frame taken in part (SHAPES 10.4, kind 25). */
-const PART = 25
-/** Such an event's body as a frame event's: its link and its frame, with the list of the messages taken left out. */
-const unlisted = (body: Uint8Array): Uint8Array => {
-  const r = new Reader(body, 4)
-  for (let k = r.varint(); k > 0; k--) r.varint()
-  const out = new Uint8Array(4 + body.length - r.at)
-  out.set(body.subarray(0, 4))
-  out.set(body.subarray(r.at), 4)
-  return out
+/** The frame events' kinds (SHAPES 10.4): a frame taken whole, and one taken in part. */
+const FRAME = 1, PART = 25
+/** Which of its kind's three a frame event counts as: it holds an `ASK`, else it is in its pointer form, else the rest. */
+const frameSort = (body: Uint8Array, part: boolean): 'ask' | 'pointed' | 'other' => {
+  const { frame, pointed, list } = frameEvent(body, part)
+  return messagesOf(frame, pointed, list).some((m) => m.verb === ASK) ? 'ask' : pointed ? 'pointed' : 'other'
 }
 
 /** The journal's rows: each row's head is 40 bytes and the body's length is the `u32` at its byte 4 (SHAPES 6.3). */
@@ -120,8 +79,7 @@ export const countServer = (t: ServerTrace): ServerCount => {
     for (const e of events(tp)) {
       if (e.kind === 17) digests++
       else inputs++
-      const frame = e.kind === 1 ? e.body : e.kind === PART ? unlisted(e.body) : null
-      add(kinds, frame === null ? String(e.kind) : `${e.kind} ${holdsAsk(frame) ? 'ask' : isPointed(frame) ? 'pointed' : 'other'}`, e.bytes.length)
+      add(kinds, e.kind === FRAME || e.kind === PART ? `${e.kind} ${frameSort(e.body, e.kind === PART)}` : String(e.kind), e.bytes.length)
     }
   }
   return { tape, journal: t.journal.length, rows: rowsOf(t.journal), inputs, digests, kinds }
