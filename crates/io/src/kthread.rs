@@ -204,11 +204,29 @@ impl Call {
         (kind_call(e.kind()).expect("io: a line call's event is of a line kind"), input)
     }
 
-    /// What the call lent: its room, or its bytes.
+    /// The call as Node takes it, filling the room it lent.
+    fn line(&mut self) -> LineCall<'_> {
+        match self {
+            Call::HandIn(bytes) => LineCall::HandIn(bytes),
+            Call::Take(room) => LineCall::Take(room.bytes_mut()),
+            Call::Health(room) => LineCall::Health(room.bytes_mut()),
+            Call::Sub { link, message } => LineCall::Sub { link: *link, message },
+            Call::Read { resource, form, operands, room } => {
+                LineCall::Read { resource: *resource, form: *form, operands, buf: room.bytes_mut() }
+            }
+            Call::Listen { resource, on, fields } => LineCall::Listen { resource: *resource, on: *on, fields },
+            Call::Open { name, options } => LineCall::Open { name, options },
+            Call::Close { resource } => LineCall::Close { resource: *resource },
+            Call::Fresh { resource } => LineCall::Fresh { resource: *resource },
+        }
+    }
+
+    /// What the call lent: its room, its bytes, or for a read both.
     #[must_use]
     pub fn back(self) -> (Option<Room>, Vec<u8>) {
         match self {
-            Call::Take(room) | Call::Health(room) | Call::Read { room, .. } => (Some(room), Vec::new()),
+            Call::Take(room) | Call::Health(room) => (Some(room), Vec::new()),
+            Call::Read { operands, room, .. } => (Some(room), operands),
             Call::HandIn(b)
             | Call::Sub { message: b, .. }
             | Call::Listen { fields: b, .. }
@@ -230,15 +248,15 @@ pub fn unpark(t: Thread) -> Wake {
 }
 
 /// A line call's answer: what Node gave for it (`NodeOut.line`) and what
-/// the call lent: the room, filled from its first byte, for a take or a
-/// read, and any other call's own bytes.
+/// the call lent ([`Call::back`]).
 #[derive(Debug, Default)]
 pub struct Answer {
     /// Node's word for the call: for a take or a read, the bytes filled.
     pub line: u64,
-    /// A take's, a read's or a read of health's room, back.
+    /// A take's, a read's or a read of health's room, back, filled from its
+    /// first byte.
     pub room: Option<Room>,
-    /// Any other call's bytes, back.
+    /// Any other call's bytes, back, and a read's operands.
     pub buf: Vec<u8>,
     /// Under `group`, a gather's answer: where each kind 7 and 8 entry
     /// starts in `buf`, which holds the items.
@@ -976,51 +994,12 @@ impl Run {
 
     /// One line call: one step, its answer back.
     fn call(&mut self, p: Posted) {
-        let Posted { call, from } = p;
+        let Posted { mut call, from } = p;
         let opens = matches!(call, Call::Open { .. });
         let waited = self.k.stats.steps.load(Ordering::Relaxed).saturating_sub(self.looked);
         self.k.stats.call_wait.fetch_max(waited, Ordering::Relaxed);
-        let (buf, room) = match call {
-            Call::HandIn(bytes) => {
-                self.step(Input::Line, NodeIn::Line(LineCall::HandIn(&bytes)));
-                (bytes, None)
-            }
-            Call::Take(mut room) => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Take(room.bytes_mut())));
-                (Vec::new(), Some(room))
-            }
-            Call::Health(mut room) => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Health(room.bytes_mut())));
-                (Vec::new(), Some(room))
-            }
-            Call::Sub { link, message } => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Sub { link, message: &message }));
-                (message, None)
-            }
-            Call::Read { resource, form, operands, mut room } => {
-                self.step(
-                    Input::Line,
-                    NodeIn::Line(LineCall::Read { resource, form, operands: &operands, buf: room.bytes_mut() }),
-                );
-                (operands, Some(room))
-            }
-            Call::Listen { resource, on, fields } => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Listen { resource, on, fields: &fields }));
-                (fields, None)
-            }
-            Call::Open { name, options } => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Open { name: &name, options: &options }));
-                (options, None)
-            }
-            Call::Close { resource } => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Close { resource }));
-                (Vec::new(), None)
-            }
-            Call::Fresh { resource } => {
-                self.step(Input::Line, NodeIn::Line(LineCall::Fresh { resource }));
-                (Vec::new(), None)
-            }
-        };
+        self.step(Input::Line, NodeIn::Line(call.line()));
+        let (room, buf) = call.back();
         let line = self.out.line;
         if opens && line > 0 && !self.opened.contains(&line) {
             // An open's answer under `one` is its resource's number, kept
