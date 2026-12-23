@@ -281,23 +281,6 @@ pub(crate) fn hand(body: &[u8]) -> Hand<'_> {
     read_hand(body, &mut Keys::new()).expect("full: a hand-off reads")
 }
 
-/// The number SHAPES 10.1 gives the call a tape event records, none for an
-/// event that is no line call.
-pub(crate) fn call_of(e: &Event<'_>) -> Option<u8> {
-    Some(match e {
-        Event::HandIn(_) => 1,
-        Event::Take { .. } => 2,
-        Event::Sub { .. } => 3,
-        Event::Health { .. } => 4,
-        Event::Drain { .. } => 5,
-        Event::Read { .. } => 6,
-        Event::Listen { .. } => 7,
-        Event::Open { .. } | Event::Close { .. } => 8,
-        Event::Fresh { .. } => 9,
-        _ => return None,
-    })
-}
-
 /// A tape event's body: past its kind and its length.
 ///
 /// # Panics

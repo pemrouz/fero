@@ -64,7 +64,7 @@ use kernel::flow::Dials;
 use kernel::{resource_id, Entry, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, Tape};
 use wire::answer::Member;
 use wire::frame;
-use wire::tape::{Event, Group, Header};
+use wire::tape::{kind_call, Event, Group, Header};
 
 pub use crate::full_threads::Setting;
 
@@ -1990,25 +1990,13 @@ impl FullWorld {
         // writes each byte it fills, and only those are copied out.
         let mut fill = core::mem::take(&mut self.room);
         let result = if self.setting == Setting::One {
-            let call = match e {
-                Event::HandIn(b) => LineCall::HandIn(b),
-                Event::Take { room } => LineCall::Take(grown(&mut fill, room)),
-                Event::Sub { link, message } => LineCall::Sub { link, message },
-                Event::Health { room } => LineCall::Health(grown(&mut fill, room)),
-                Event::Drain { room } => LineCall::Drain { room },
-                Event::Read { resource, room, form, operands } => {
-                    LineCall::Read { resource, form, operands, buf: grown(&mut fill, room) }
-                }
-                Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
-                Event::Open { name, options } => LineCall::Open { name, options },
-                Event::Close { resource } => LineCall::Close { resource },
-                Event::Fresh { resource } => LineCall::Fresh { resource },
-                _ => return Err(Refusal::Bytes(String::from("not a line call"))),
+            let Some(call) = line_call(&e, &mut fill) else {
+                return Err(Refusal::Bytes(String::from("not a line call")));
             };
             self.node_step(server, 0, NodeIn::Line(call), room_for(len64(event)), out);
             self.servers[ix(server)].threads[0].out.line
         } else {
-            let Some(call) = threads::call_of(&e) else {
+            let Some(call) = kind_call(e.kind()) else {
                 return Err(Refusal::Bytes(String::from("not a line call")));
             };
             let size = match e {
@@ -2834,8 +2822,28 @@ pub fn members(servers: u32) -> Vec<Member<'static>> {
     (0..servers).map(|k| Member { peer: u64::from(k) + 1, id: member_id(k), address: ADDRESSES[ix(k)] }).collect()
 }
 
+/// The line call a tape event records, a buffer it fills lent from `room`;
+/// none for an event that is no line call.
+pub(crate) fn line_call<'a>(e: &Event<'a>, room: &'a mut Vec<u8>) -> Option<LineCall<'a>> {
+    Some(match *e {
+        Event::HandIn(b) => LineCall::HandIn(b),
+        Event::Take { room: size } => LineCall::Take(grown(room, size)),
+        Event::Sub { link, message } => LineCall::Sub { link, message },
+        Event::Health { room: size } => LineCall::Health(grown(room, size)),
+        Event::Drain { room: size } => LineCall::Drain { room: size },
+        Event::Read { resource, room: size, form, operands } => {
+            LineCall::Read { resource, form, operands, buf: grown(room, size) }
+        }
+        Event::Listen { resource, on, fields } => LineCall::Listen { resource, on, fields },
+        Event::Open { name, options } => LineCall::Open { name, options },
+        Event::Close { resource } => LineCall::Close { resource },
+        Event::Fresh { resource } => LineCall::Fresh { resource },
+        _ => return None,
+    })
+}
+
 /// The first `n` bytes of a buffer that only grows: its old bytes stay, for
-/// the caller writes each byte it fills.
+/// Node writes each byte it fills.
 fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
     if len64(buf) < n {
         buf.resize(ix64(n), 0);

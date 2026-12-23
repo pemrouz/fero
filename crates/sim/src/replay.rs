@@ -58,13 +58,13 @@ use alloc::vec::Vec;
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use kernel::flow::Dials;
-use kernel::{Entry, HandTo, LineCall, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
+use kernel::{Entry, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, RowBody, Tape, Threads};
 use wire::file::MAGIC;
 use wire::tape::{self, kind, Event, Pointer};
 use wire::Reader;
 
 use crate::full::{
-    inside_dials, life_seed_of, member_id, members, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS,
+    inside_dials, life_seed_of, line_call, member_id, members, Setting, ELECTION_MS, FRESH_MS, PROJECT, SESSION_MS,
 };
 use crate::full_journal::node_row;
 use crate::full_threads::groups_of;
@@ -609,18 +609,6 @@ fn replay_with(
             Event::LinkUp { link, hello } => NodeIn::LinkUp { link, hello },
             Event::LinkDown { link } => NodeIn::LinkDown { link },
             Event::Sent { link, count } => NodeIn::Sent { link, count },
-            Event::HandIn(b) => NodeIn::Line(LineCall::HandIn(b)),
-            Event::Take { room: size } => NodeIn::Line(LineCall::Take(grown(&mut room, size))),
-            Event::Listen { resource, on, fields } => NodeIn::Line(LineCall::Listen { resource, on, fields }),
-            Event::Read { resource, room: size, form, operands } => {
-                NodeIn::Line(LineCall::Read { resource, form, operands, buf: grown(&mut room, size) })
-            }
-            Event::Open { name, options } => NodeIn::Line(LineCall::Open { name, options }),
-            Event::Close { resource } => NodeIn::Line(LineCall::Close { resource }),
-            Event::Drain { room: size } => NodeIn::Line(LineCall::Drain { room: size }),
-            Event::Health { room: size } => NodeIn::Line(LineCall::Health(grown(&mut room, size))),
-            Event::Sub { link, message } => NodeIn::Line(LineCall::Sub { link, message }),
-            Event::Fresh { resource } => NodeIn::Line(LineCall::Fresh { resource }),
             // Kinds 23 to 25, a thread a group's (spec/SHELL.md 2.15).
             Event::Hand(h) => NodeIn::Hand(h),
             Event::Called { call, input, threads } => NodeIn::Called { call, input, threads },
@@ -656,7 +644,10 @@ fn replay_with(
                 back = chains.iter().map(|&c| entry_at(rows, c, n)).collect::<Result<_, _>>()?;
                 NodeIn::Back { group, first, entries: &back, chains: &chains }
             }
-            _ => return Err(format!("input {n} (event {e}) is of kind {k}, which no tape of slice 1 holds")),
+            line => NodeIn::Line(
+                line_call(&line, &mut room)
+                    .ok_or_else(|| format!("input {n} (event {e}) is of kind {k}, which no tape of slice 1 holds"))?,
+            ),
         };
         *at = [who, n, e, u64::from(k)];
         node.step(input, &mut mine, &mut out);
@@ -893,15 +884,6 @@ impl Copies {
             }
         }
     }
-}
-
-/// The first `n` bytes of a buffer that only grows: its old bytes stay, as
-/// in the world's, for Node writes each byte it fills.
-fn grown(buf: &mut Vec<u8>, n: u64) -> &mut [u8] {
-    if len64(buf) < n {
-        buf.resize(ix64(n), 0);
-    }
-    &mut buf[..ix64(n)]
 }
 
 #[cfg(test)]
