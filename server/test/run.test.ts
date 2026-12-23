@@ -263,6 +263,20 @@ test('a write after its run ended, or with a from, is refused at issue; get and 
   })
 })
 
+test('a handler\'s write wrong in two ways is refused with one code, on a row of the run\'s group and on another\'s: its guard is checked before set(fn)', async () => {
+  await withMain(async (line, m) => {
+    await open(line, m, {
+      twice(_v: unknown, ctx: Ctx) {
+        const root = ctx.data as Record<string, { set(v: unknown, o?: unknown): PromiseLike<Ack> }>
+        const both = [P0, P1].map((p) => root[p]!.set(() => 1, { if: { version: 'junk' } }))
+        return Promise.all(both.map((r) => outcome(r).then(code)))
+      },
+    })
+    await call(line, m, 7, 'twice', null)
+    assert.deepEqual(finish(line, m).map(brief), [[['ended', ['bad-position refused', 'bad-position refused']], []]])
+  })
+})
+
 test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { present: true } on a row and on a field, as guard kinds 3 and 4 in its hand-in; a false condition stays bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12)', async () => {
   await withMain(async (line, m) => {
     const got: string[] = []

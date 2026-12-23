@@ -312,9 +312,6 @@ export class Run {
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
-    // write is an own ask in the run's stream (`stream-numbers.12`), which the client checks.
-    if (this.#outside(steps[0])) return this.#ownWrite(steps, type, value, opts)
     // A set's ttl, as a client's (spec/SURFACE.md 5.13 pick 12): a hand-in's change carries it.
     const ttl = o.ttl
     if (ttl !== undefined && type === 'remove') return refused('bad-arg', name, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
@@ -323,6 +320,9 @@ export class Run {
     if (type === 'update' && typeof value === 'function' && !isLens(value)) {
       return refused('bad-arg', name, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
     }
+    // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
+    // write is an own ask in the run's stream (`stream-numbers.12`), whose key and value the client checks.
+    if (this.#outside(steps[0])) return this.#ownWrite(steps, type, value, opts)
     const w = changeAtIssue(name, steps, type, value, ttl)
     if (w instanceof FeroError) return w
     const body = encodeWrite(name, w.key, w.change, guard, false, this.#tally, w.op, ttl)
