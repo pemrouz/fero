@@ -18,20 +18,17 @@
 //!   world's;
 //! - the log's entries into the kernel's views over their bytes.
 //!
-//! Before each call it arms the rule switch: every rule on, or the one
-//! rule the copy runs without (the design, 4.4).
-//!
 //! The apply from bytes reads and checks each entry's bytes itself, the
 //! batch's checksum among them (`batch-checksum.1`), so the adapter checks
-//! none. The seal leaves the sealed batch in the effects, and the adapter
-//! takes it out by swap, leaving a buffer of the same room for the next
-//! seal (DESIGN 2.4). [`KernelCopy::open`] and [`KernelCopy::waiting`] show
-//! a test the open batch and the answers waiting. A take hands on its
-//! notices with their bytes copied out of the arena, and a read hands on
-//! its bytes copied out of the buffer it lends the kernel. A call is judged
-//! by the kernel's own input for it, and a take hands on the calls the
-//! kernel hands up: the adapter keeps the ask of each call the kernel took,
-//! by its reply token, until a loss.
+//! none. A take hands on its notices with their bytes copied out of the
+//! arena, and a read hands on its bytes copied out of the buffer it lends
+//! the kernel. A call is judged by the kernel's own input for it, and a take
+//! hands on the calls the kernel hands up: the adapter keeps the ask of each
+//! call the kernel took, by its reply token, until a loss.
+//!
+//! A mistake in the adapter shows as the kernel and the plain model parting,
+//! so its own tests hold only what no run would show: which parts of the
+//! effects each input may fill, and a guard past SHAPES's bits.
 //!
 //! A hand-in goes down so:
 //! - **A call's token.** The kernel finds a hand-in's call by the link
@@ -104,8 +101,6 @@ pub struct KernelCopy {
     value: Vec<u8>,
     /// The room a strict read keeps a wide object's keys in.
     keys: Keys,
-    /// The rule this copy's calls run without, if any.
-    off: Option<&'static str>,
     /// The world's number of this group, which a call handed up names.
     group: u32,
     /// The ask of each call the kernel took in the term this copy leads
@@ -120,7 +115,8 @@ pub struct KernelCopy {
     /// the count its token's link holds ([`CALL`]).
     tos: Vec<u32>,
     /// The token of the call the kernel took last under each of the
-    /// model's names for a call. A loss empties it.
+    /// model's names for a call. One of a term that ended names no call: the
+    /// kernel drops its hand-in.
     runs: BTreeMap<CallId, Reply>,
     /// The stand-in's session on this copy's server, which the answer to
     /// a handed-in write names: each hand-in carries it.
@@ -142,16 +138,6 @@ pub struct KernelCopy {
 }
 
 impl KernelCopy {
-    /// Arms the rule switch for this copy's call: its rule off, or every rule
-    /// on. Copies with a rule off and copies with none may run in turn on one
-    /// thread, so each call sets the switch it needs.
-    fn arm(&self) {
-        match self.off {
-            Some(id) => rule::switch_off(id),
-            None => rule::switch_all_on(),
-        }
-    }
-
     /// One step through the door, checked as [`door`] checks it.
     fn step(&mut self, i: Input<'_>) {
         door(&mut self.g, &mut self.chunks, &mut self.fx, i, &NoneHeld);
@@ -234,7 +220,6 @@ impl KernelCopy {
     /// on as a batch.
     #[must_use]
     pub fn open(&self) -> (Vec<u8>, u32) {
-        self.arm();
         let (bytes, count) = self.g.open();
         (bytes.to_vec(), count)
     }
@@ -243,17 +228,7 @@ impl KernelCopy {
     /// 4).
     #[must_use]
     pub fn count(&self) -> u64 {
-        self.arm();
         self.g.count()
-    }
-
-    /// Each answer waiting for a commit, in the order judged, as the world
-    /// will send it once what it waits on commits.
-    pub fn waiting(&self, out: &mut Vec<AnswerOut>) {
-        self.arm();
-        self.g.waiting_hands(&mut |a, number| {
-            out.push(if number == 0 { answer_out(&a, &self.tos) } else { self.hand_out(&a, number) });
-        });
     }
 }
 
@@ -266,7 +241,6 @@ impl KernelCopy {
     /// run of writes between two calls is one step, and each call a step of
     /// its own.
     pub fn judge(&mut self, asks: &[Ask], out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        self.arm();
         let mut js = Vec::with_capacity(asks.len());
         for run in asks.chunk_by(|a, b| !a.body.is_call() && !b.body.is_call()) {
             if run[0].body.is_call() {
@@ -375,10 +349,9 @@ fn kernel_ask<'a>(ask: &Ask, write: &'a [u8], keys: &mut Keys) -> kernel::Ask<'a
 }
 
 impl KernelCopy {
-    /// A new copy with nothing applied: a first start or a restart. Its
-    /// calls run without the rule `off`, if one is named.
+    /// A new copy with nothing applied: a first start or a restart.
     #[must_use]
-    pub fn new(server: u32, group: u32, off: Option<&'static str>) -> KernelCopy {
+    pub fn new(server: u32, group: u32) -> KernelCopy {
         let group = u16::try_from(group).expect("a group number fits 16 bits");
         KernelCopy {
             chunks: Chunks::new(),
@@ -393,7 +366,6 @@ impl KernelCopy {
             scratch: Vec::new(),
             value: Vec::new(),
             keys: Keys::new(),
-            off,
             group: u32::from(group),
             calls: BTreeMap::new(),
             server,
@@ -409,25 +381,17 @@ impl KernelCopy {
     /// E5: the open batch, stamped with writer time, or nothing if it is
     /// empty. `clock` is this copy's clock.
     pub fn batch(&mut self, clock: u64) -> Option<Vec<u8>> {
-        self.arm();
-        // The seal swaps the sealed batch into the effects and opens the
-        // next with the buffer it found there (DESIGN 2.4).
         self.step(Input::Seal { clock });
         if self.fx.batch.is_empty() {
             return None;
         }
-        // The world's log keeps the entry, as Raft does, so the buffer the
-        // next seal takes is a new one, with the room this batch needed:
-        // one heap call a batch (2.4).
-        let mut sealed = Vec::with_capacity(self.fx.batch.capacity());
-        core::mem::swap(&mut sealed, &mut self.fx.batch);
+        let sealed = core::mem::take(&mut self.fx.batch);
         self.held.push((0, sealed.clone()));
         Some(sealed)
     }
 
     /// E5: the last batch has this index and term in the log.
     pub fn appended(&mut self, index: u64, term: u64) {
-        self.arm();
         self.step(Input::Appended { index, term });
         if let Some(h) = self.held.iter_mut().find(|h| h.0 == 0) {
             h.0 = index;
@@ -439,7 +403,6 @@ impl KernelCopy {
     /// applied index. Each answer that rests on the batch goes in `out`
     /// (`writer-judging.11`).
     pub fn dropped(&mut self, target: Option<u32>, tail: &[LogEntry], out: &mut Vec<AnswerOut>) {
-        self.arm();
         self.hold(tail);
         let tail = entries(tail);
         door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Dropped { target, tail: &tail }, &NoneHeld);
@@ -448,26 +411,20 @@ impl KernelCopy {
 
     /// E6: the commit index is now `c`.
     pub fn committed(&mut self, c: u64, out: &mut Vec<AnswerOut>) {
-        self.arm();
         self.step(Input::Committed { index: c });
         self.answers(out);
     }
 
-    /// E7, E11: apply the next committed entry. Returns a count the trace
-    /// hashes: the notices it made, which leaves out a record that changed
-    /// nothing.
-    pub fn apply(&mut self, e: &LogEntry) -> u32 {
-        self.arm();
+    /// E7, E11: apply the next committed entry.
+    pub fn apply(&mut self, e: &LogEntry) {
         self.step(Input::Apply(entry(e)));
         self.held.retain(|h| h.0 == 0 || h.0 > e.index);
         self.records += u64::from(self.fx.made);
-        self.fx.made
     }
 
     /// E8: this copy leads in `term`. `tail` is the log past the applied
     /// index.
     pub fn gained(&mut self, term: u64, tail: &[LogEntry]) {
-        self.arm();
         self.hold(tail);
         let tail = entries(tail);
         door(&mut self.g, &mut self.chunks, &mut self.fx, Input::Gained { term, tail: &tail }, &NoneHeld);
@@ -475,58 +432,49 @@ impl KernelCopy {
 
     /// E9: this copy no longer leads.
     pub fn lost(&mut self, out: &mut Vec<AnswerOut>) {
-        self.arm();
         self.held.clear();
         self.step(Input::Lost);
         self.answers(out);
         // No call of the term runs on: the kernel answered each above.
         self.calls.clear();
-        self.runs.clear();
     }
 
     /// E10: the log from index `from` on is cut.
     pub fn cut(&mut self, from: u64) {
-        self.arm();
         self.step(Input::Cut { from });
         self.held.retain(|h| h.0 == 0 || h.0 < from);
     }
 
     /// The applied index.
     pub fn applied(&self) -> u64 {
-        self.arm();
         self.g.applied()
     }
 
     /// Each row there, applied: the key's bytes, its version, its value's
     /// bytes.
     pub fn rows(&self, f: &mut RowVisit<'_>) {
-        self.arm();
         self.g.rows(&self.chunks, &mut |k, v, b| f(k, version_from(v), b));
     }
 
     /// The applied slot sequences, stream table and writer time.
     pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
-        self.arm();
         self.g.table(&mut |t| f(table_item(t)));
     }
 
     /// The log-end view a judge reads: each key's version and presence, the
     /// sequences, the marks and the time.
     pub fn log_end(&self, f: &mut dyn FnMut(EndItem)) {
-        self.arm();
         self.g.log_end(&self.chunks, &mut |e| f(end_item(e)));
     }
 
     /// What this copy counted.
     pub fn tally(&self) -> PathTally {
-        self.arm();
         tally_of(&self.g.tally())
     }
 
     /// E3: a handler's writes and its turn's end, handed in. One judgement
     /// a write, in order. Answers that may go at once go in `out`.
     pub fn hand_in(&mut self, h: &HandIn, out: &mut Vec<AnswerOut>) -> Vec<Judged> {
-        self.arm();
         self.hand_session = h.session;
         // The call the kernel took last under the model's name for it, or
         // a token no call has.
@@ -568,7 +516,6 @@ impl KernelCopy {
     /// Call 2, take: closes the window of notices and gives it, with the
     /// calls handed up since the last take. Reads are then as of this take.
     pub fn take(&mut self) -> Taken {
-        self.arm();
         self.step(Input::Take);
         let (fx, mut before) = (&self.fx, self.fx.before.iter());
         let bytes = |s: Span| fx.arena[ix(s.at)..ix(s.at) + ix(s.len)].to_vec();
@@ -597,14 +544,12 @@ impl KernelCopy {
 
     /// The applied index at the last take.
     pub fn taken(&self) -> u64 {
-        self.arm();
         self.g.taken()
     }
 
     /// Call 6 by key: the row as of the last take, its version and bytes;
     /// none if it was not there.
     pub fn read(&self, key: &Key) -> Option<(Version, Vec<u8>)> {
-        self.arm();
         let (mut k, mut out) = (Vec::new(), Vec::new());
         wire::change::put_steps(&mut k, &key_steps(key));
         self.g.read(&self.chunks, &k, &mut out).map(|(v, b)| (version_from(v), b.to_vec()))
@@ -613,13 +558,11 @@ impl KernelCopy {
     /// Call 6 by row number, a full pass: each row there as of the last
     /// take, with its row number, key, version and bytes.
     pub fn read_pass(&self, f: &mut NumberedVisit<'_>) {
-        self.arm();
         self.g.read_pass(&self.chunks, &mut |row, k, v, b| f(row, k, version_from(v), b));
     }
 
     /// Call 6 by row number: one row's key as of the last take.
     pub fn key_at(&self, row: u32) -> Option<Vec<u8>> {
-        self.arm();
         let mut out = Vec::new();
         self.g.key_at(&self.chunks, row, &mut out).map(<[u8]>::to_vec)
     }
@@ -627,7 +570,6 @@ impl KernelCopy {
     /// Call 7, listen: whether something listens to the rows. The notices
     /// switch at the next take.
     pub fn listen(&mut self, on: bool) {
-        self.arm();
         self.step(Input::Listen(on));
     }
 }
@@ -771,10 +713,10 @@ fn val_from(bytes: &[u8]) -> Val {
             Value::Bool(b) => Val::Bool(b),
             Value::Int(n) => Val::Int(n),
             Value::Text(t) => Val::Text(t.into_bytes()),
+            Value::Bytes(b) => Val::Bytes(b),
+            Value::Array(items) => Val::Array(items.into_iter().map(val).collect()),
             Value::Object(fs) => Val::Obj(fs.into_iter().map(|(k, v)| (k.into_bytes(), val(v))).collect()),
-            v @ (Value::Float(_) | Value::Array(_) | Value::Bytes(_)) => {
-                panic!("the kernel's copy: a call's value the world never hands in: {v:?}")
-            }
+            Value::Float(x) => panic!("the kernel's copy: no run hands in a float: {x:?}"),
         }
     }
     val(Reader::new(bytes).value_tree().expect("the kernel's copy: a call's value reads back as SHAPES 4"))
@@ -928,173 +870,6 @@ fn entries(tail: &[LogEntry]) -> Vec<kernel::Entry<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::vec;
-    use kernel::Span;
-
-    /// One ask, judged in a step of its own.
-    fn judge_one(p: &mut KernelCopy, ask: &Ask, out: &mut Vec<AnswerOut>) -> Judged {
-        p.judge(core::slice::from_ref(ask), out).remove(0)
-    }
-
-    fn key(p: &str, r: Option<&str>) -> Key {
-        Key { group: 0, partition: p.as_bytes().to_vec(), row: r.map(|r| r.as_bytes().to_vec()) }
-    }
-
-    #[test]
-    fn a_reply_token_comes_back_as_the_answer_the_world_sends() {
-        let ask = Ask {
-            group: 1,
-            origin: 4,
-            reply: 2,
-            session: 77,
-            link_ask: 9,
-            copy: 3,
-            stream: 77,
-            number: 5,
-            before: 4,
-            floor: 1,
-            body: AskBody::Write(Change {
-                key: key("p", Some("r")),
-                path: Vec::new(),
-                kind: ChangeKind::Remove,
-                guard: Guard::None,
-            }),
-        };
-        let a = kernel::Answer {
-            reply: reply_of(&ask),
-            copy: u64::from(ask.copy),
-            code: 141,
-            version: None,
-            current: Some(wire::Version::new(0, 6).expect("a version")),
-            skipped: false,
-            server: Some(1),
-        };
-        let out = answer_out(&a, &[]);
-        assert_eq!(out.to, 2, "the answer goes first where the ask came from");
-        let w = out.answer;
-        assert_eq!((w.origin, w.session, w.link_ask, w.copy), (4, 77, 9, 3));
-        assert_eq!((w.code, w.version, w.current, w.leader), (141, None, Some(Version { epoch: 0, seq: 6 }), Some(1)));
-    }
-
-    #[test]
-    fn a_world_key_is_the_row_key_list_shapes_writes() {
-        // SHAPES 5.1: a count, then each step as tag 1 and its text.
-        let mut b = Vec::new();
-        wire::change::put_steps(&mut b, &key_steps(&key("ab", Some("c"))));
-        assert_eq!(b, [2, 1, 2, b'a', b'b', 1, 1, b'c']);
-        b.clear();
-        wire::change::put_steps(&mut b, &key_steps(&key("ab", None)));
-        assert_eq!(b, [1, 1, 2, b'a', b'b']);
-    }
-
-    #[test]
-    fn values_versions_and_view_items_carry_over() {
-        let v = Val::Obj(vec![(b"a".to_vec(), Val::Int(-3)), (b"b".to_vec(), Val::Text(b"x".to_vec()))]);
-        let want = Value::Object(vec![("a".into(), Value::Int(-3)), ("b".into(), Value::Text("x".into()))]);
-        assert_eq!(value_of(&v), want);
-        assert_eq!(value_of(&Val::Undef), Value::Undefined);
-        let w = Version { epoch: 2, seq: 9 };
-        assert_eq!(version_from(guard_to(w)), w);
-        let k = wire::Version::new(0, 4).expect("a version");
-        assert_eq!(verdict(kernel::Verdict::Conflict(k)), Verdict::Conflict(Version { epoch: 0, seq: 4 }));
-        assert_eq!(verdict(kernel::Verdict::Refused(15)), Verdict::Refused(15));
-        let kept = kernel::TableItem::Kept {
-            slot: 1,
-            stream: 2,
-            number: 3,
-            code: 0,
-            version: Some(k),
-            current: None,
-            index: 7,
-        };
-        let want = TableItem::Kept {
-            slot: 1,
-            stream: 2,
-            number: 3,
-            code: 0,
-            version: Some(Version { epoch: 0, seq: 4 }),
-            current: None,
-            index: 7,
-        };
-        assert_eq!(table_item(kept), want);
-        let row = kernel::EndItem::Row { key: b"k", version: k, here: true, overlay: true };
-        let want =
-            EndItem::Row { key: b"k".to_vec(), version: Version { epoch: 0, seq: 4 }, here: true, overlay: true };
-        assert_eq!(end_item(row), want);
-    }
-
-    #[test]
-    fn a_notice_copies_its_bytes_from_the_arena() {
-        let v = wire::Version::new(0, 2).expect("a version");
-        let arena = b"xxhello";
-        let n = kernel::Notice { flags: 0, row: 4, version: v, bytes: Some(Span { at: 2, len: 5 }) };
-        let w = notice(&n, arena);
-        assert_eq!((w.row, w.remove, w.gone, w.same), (4, false, false, false));
-        assert_eq!(w.bytes.as_deref(), Some(&b"hello"[..]));
-        // A field remove that found nothing: the row is still there.
-        let remove = Type::Remove.code();
-        let n = kernel::Notice { flags: remove | kernel::Notice::SAME, row: 1, version: v, bytes: None };
-        let w = notice(&n, arena);
-        assert_eq!((w.remove, w.gone, w.same, w.bytes), (true, false, true, None), "a field remove leaves the row");
-        // A whole remove: the row is gone.
-        let n = kernel::Notice { flags: remove | kernel::Notice::GONE, row: 1, version: v, bytes: None };
-        let w = notice(&n, arena);
-        assert_eq!((w.remove, w.gone, w.same, w.bytes), (true, true, false, None));
-    }
-
-    /// The world's write of a whole row, with `guard`.
-    fn guarded(guard: Guard) -> Ask {
-        Ask {
-            group: 1,
-            origin: 4,
-            reply: 2,
-            session: 77,
-            link_ask: 9,
-            copy: 0,
-            stream: 77,
-            number: 1,
-            before: 0,
-            floor: 0,
-            body: AskBody::Write(Change {
-                key: key("p", None),
-                path: Vec::new(),
-                kind: ChangeKind::Set(Val::Int(3)),
-                guard,
-            }),
-        }
-    }
-
-    #[test]
-    fn a_stale_guard_on_a_key_never_known_reaches_the_judge() {
-        // A guard one below (0, 0) wraps to a sequence of 2^64 - 1, past
-        // SHAPES 3's 47 bits. It must reach the judge, not stop in the
-        // adapter, and be refused `conflict` with the row's version,
-        // (0, 0), as any guard but (0, 0) is.
-        let never = Version::default();
-        let stale = Guard::Version(Version { epoch: never.epoch, seq: never.seq.wrapping_sub(1) });
-        let five = Guard::Version(Version { epoch: 0, seq: 5 });
-        let one = Version { epoch: 0, seq: 1 };
-        let cases = [
-            (stale, Verdict::Conflict(never)),
-            (Guard::Version(never), Verdict::Taken(one)),
-            (five, Verdict::Conflict(never)),
-            (Guard::None, Verdict::Taken(one)),
-        ];
-        for (guard, want) in cases {
-            let mut p = KernelCopy::new(0, 1, None);
-            let mut out = Vec::new();
-            let j = judge_one(&mut p, &guarded(guard), &mut out);
-            assert_eq!(j.verdict, want, "{guard:?}");
-            let mut waits = Vec::new();
-            p.waiting(&mut waits);
-            // A first send's refusal rests on no record, so it goes at
-            // once; a take waits on its record.
-            let (now, later) = if want == Verdict::Taken(one) { (0, 1) } else { (1, 0) };
-            assert_eq!((out.len(), waits.len()), (now, later), "{guard:?}");
-            let (_, records) = p.open();
-            assert_eq!(records, u32::try_from(later).unwrap(), "{guard:?}");
-        }
-    }
 
     #[test]
     fn a_guard_past_shapes_goes_as_the_largest_sequence_and_matches_no_version() {
@@ -1217,394 +992,6 @@ mod tests {
         ];
         for (call, input, bits) in &calls {
             assert_eq!(reads(input), *bits, "{call}");
-        }
-    }
-
-    #[test]
-    fn an_apply_hands_on_the_count_of_notices_it_made() {
-        // The apply is the first input a copy takes through the door
-        // without a panic.
-        use wire::batch::{begin, seal, Head};
-        use wire::change::put_change;
-        use wire::record::{put_change_record, Numbers};
-        let mut p = KernelCopy::new(0, 0, None);
-        assert_eq!(p.apply(&LogEntry { index: 1, term: 1, data: Vec::new() }), 0);
-        let mut data = Vec::new();
-        begin(&mut data);
-        let k = key("p", Some("x"));
-        let mut value = Vec::new();
-        put_value(&mut value, &Value::Int(5));
-        for seq in 1..=2 {
-            let mut bytes = Vec::new();
-            put_change(&mut bytes, &key_steps(&k), &[], None, Some(&value));
-            let mut keys = Keys::new();
-            let change = Reader::new(&bytes).change(Type::Update, false, &mut keys).expect("a change");
-            put_change_record(&mut data, seq, &Numbers { stream: 1, number: seq, floor: 0 }, &change);
-        }
-        seal(&mut data, &Head { resource: RESOURCE, group: 0, term: 1, base: 1, time: 0 }, 2).expect("a batch");
-        assert_eq!(p.apply(&LogEntry { index: 2, term: 1, data }), 2);
-        assert_eq!(p.applied(), 2);
-        let mut rows = Vec::new();
-        p.rows(&mut |_, v, b| rows.push((v, b.to_vec())));
-        assert_eq!(rows, vec![(Version { epoch: 0, seq: 2 }, value)]);
-    }
-
-    #[test]
-    fn a_new_copy_shows_only_zeros_and_a_gain_folds_the_tail() {
-        let mut p = KernelCopy::new(0, 1, None);
-        assert_eq!((p.applied(), p.taken(), p.tally()), (0, 0, PathTally::default()));
-        let mut seen = 0;
-        p.rows(&mut |_, _, _| seen += 1);
-        p.read_pass(&mut |_, _, _, _| seen += 1);
-        assert_eq!(seen, 0);
-        // Its tables and log end show each slot's sequence and the time,
-        // all 0, as the model's new copy does (E12).
-        let mut table = Vec::new();
-        p.table(&mut |t| table.push(t));
-        let zero = [TableItem::Seq { slot: 0, seq: 0 }, TableItem::Seq { slot: 1, seq: 0 }, TableItem::Time(0)];
-        assert_eq!(table, zero);
-        let mut end = Vec::new();
-        p.log_end(&mut |e| end.push(e));
-        assert_eq!(end, [EndItem::Seq { slot: 0, seq: 0 }, EndItem::Seq { slot: 1, seq: 0 }, EndItem::Time(0)]);
-        let mut waits = Vec::new();
-        p.waiting(&mut waits);
-        assert_eq!((p.open(), waits.len()), ((Vec::new(), 0), 0));
-        assert_eq!((p.read(&key("p", None)), p.key_at(0)), (None, None));
-        // A gain with nothing to fold is built: a new copy takes the term,
-        // and a seal of no record gives no batch.
-        let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }];
-        p.gained(1, &tail);
-        assert_eq!(p.batch(5), None);
-        // A gain with records to fold is built: a new copy that gains with
-        // the old leader's batch in its tail shows at its log end what the
-        // old leader judged, and has applied nothing.
-        let mut out = Vec::new();
-        judge_one(&mut p, &guarded(Guard::None), &mut out);
-        let data = p.batch(6).expect("a batch");
-        p.appended(2, 1);
-        let mut q = KernelCopy::new(0, 1, None);
-        let tail = [LogEntry { index: 1, term: 1, data: Vec::new() }, LogEntry { index: 2, term: 1, data }];
-        q.gained(2, &tail);
-        let (mut want, mut got) = (Vec::new(), Vec::new());
-        p.log_end(&mut |e| want.push(e));
-        q.log_end(&mut |e| got.push(e));
-        assert_eq!(got, want);
-        assert!(got.iter().any(|e| matches!(e, EndItem::Row { .. })), "the folded row is at the log end");
-        assert_eq!(q.applied(), 0);
-    }
-
-    #[test]
-    fn a_sealed_batch_leaves_by_swap_and_the_next_seal_finds_room() {
-        // DESIGN 2.4: the caller takes the batch out by swap and leaves a
-        // buffer with room in its place, which the next seal opens the
-        // batch after with.
-        let mut p = KernelCopy::new(0, 1, None);
-        p.gained(1, &[]);
-        let mut out = Vec::new();
-        let mut ask = guarded(Guard::None);
-        for (n, clock) in [(1u64, 7u64), (2, 8)] {
-            (ask.number, ask.before) = (n, n - 1);
-            judge_one(&mut p, &ask, &mut out);
-            let sealed = p.batch(clock).expect("a batch");
-            let read = wire::batch::read(&sealed, &mut Keys::new()).expect("the sealed batch reads strictly");
-            assert_eq!((read.head().term, read.head().base, read.head().time, read.count()), (1, n, clock, 1));
-            assert!(p.fx.batch.is_empty(), "the batch left the effects");
-            assert!(p.fx.batch.capacity() >= sealed.len(), "the buffer left for the next seal has the room");
-            assert_eq!(p.open(), (Vec::new(), 0), "the open batch is empty");
-            p.appended(n, 1);
-        }
-    }
-
-    /// The world's call number `number` of stream 77, on the row `r` of a
-    /// partition of its own in `p`'s slot. A later ask of the stream to a
-    /// live call's partition is refused `retry` (`stream-numbers.16`), and
-    /// the writes here go to `p`; in `p`'s slot the stream's numbers and
-    /// the slot's sequences are what they would be on `p`.
-    fn called(number: u64, link_ask: u64) -> Ask {
-        let mask = u16::try_from(SLOTS - 1).expect("the world's slots fit");
-        let slot = |part: &str| wire::slot::slot_of(part.as_bytes(), mask);
-        let part = (0u32..)
-            .map(|n| alloc::format!("c{number}@{n}"))
-            .find(|part| slot(part) == slot("p"))
-            .expect("some partition falls in each slot");
-        Ask { link_ask, number, before: number - 1, body: AskBody::Call(key(&part, Some("r"))), ..guarded(Guard::None) }
-    }
-
-    #[test]
-    fn a_call_is_judged_by_its_own_input_and_a_take_hands_its_ask_on() {
-        // The call's take logs the take record, answers nothing, and the
-        // next take hands up the world's ask, this group and the term,
-        // once.
-        let mut p = KernelCopy::new(0, 3, None);
-        p.gained(2, &[]);
-        let mut out = Vec::new();
-        let first = called(1, 9);
-        let j = judge_one(&mut p, &first, &mut out);
-        let one = Version { epoch: 0, seq: 1 };
-        assert_eq!(j, Judged { verdict: Verdict::Call, stamped: Some(one), mark: 1 });
-        assert_eq!((out.len(), p.open().1), (0, 1), "no answer; the take record alone");
-        // A copy is a repeat: no second record, and no second call up.
-        let copy = Ask { copy: 1, ..first.clone() };
-        assert_eq!(judge_one(&mut p, &copy, &mut out).verdict, Verdict::Repeat);
-        assert_eq!((out.len(), p.open().1), (0, 1));
-        // Several asks at once: the writes around a call are steps of
-        // their own, and each ask gives its judgement, in order.
-        let write = |number, link_ask| Ask { number, before: number - 1, link_ask, ..guarded(Guard::None) };
-        let asks = [write(2, 10), called(3, 11), write(4, 12), write(5, 13)];
-        let js = p.judge(&asks, &mut out);
-        let verdicts: Vec<Verdict> = js.iter().map(|j| j.verdict).collect();
-        let v = |seq| Version { epoch: 0, seq };
-        assert_eq!(verdicts, [Verdict::Taken(v(2)), Verdict::Call, Verdict::Taken(v(4)), Verdict::Taken(v(5))]);
-        let t = p.take();
-        let up = |ask: &Ask| CallUp { ask: ask.clone(), group: 3, term: 2 };
-        assert_eq!(t.calls, [up(&first), up(&asks[1])]);
-        assert!(p.take().calls.is_empty(), "a call goes up once");
-        // A loss answers `unknown` each answer that waited, in the order
-        // judged, the call's copy among them, then each running call; and
-        // none runs after.
-        p.lost(&mut out);
-        let codes: Vec<(u64, u32, u8)> =
-            out.iter().map(|o| (o.answer.link_ask, o.answer.copy, o.answer.code)).collect();
-        let unknown = crate::words::UNKNOWN;
-        let waited = [(9, 1, unknown), (10, 0, unknown), (12, 0, unknown), (13, 0, unknown)];
-        assert_eq!(codes, [waited.as_slice(), &[(9, 0, unknown), (11, 0, unknown)]].concat());
-        assert!(p.calls.is_empty());
-    }
-
-    /// A copy of group `group` on server 7 that leads in term 1, and has
-    /// taken `calls`, committed and applied their take records, and handed
-    /// each up.
-    fn running(group: u32, calls: &[Ask]) -> KernelCopy {
-        let mut p = KernelCopy::new(7, group, None);
-        p.gained(1, &[]);
-        let mut out = Vec::new();
-        for call in calls {
-            assert_eq!(judge_one(&mut p, call, &mut out).verdict, Verdict::Call);
-        }
-        let data = p.batch(5).expect("the take records");
-        p.appended(1, 1);
-        p.committed(1, &mut out);
-        p.apply(&LogEntry { index: 1, term: 1, data });
-        assert_eq!((p.take().calls.len(), out.len()), (calls.len(), 0));
-        p
-    }
-
-    /// A handler's set of the row `p/row` to `n`, with `guard`.
-    fn handed(row: &str, n: i32, guard: Guard) -> Change {
-        Change { key: key("p", Some(row)), path: Vec::new(), kind: ChangeKind::Set(Val::Int(n)), guard }
-    }
-
-    /// The answer to a handed-in write the model counts as `count`, from a
-    /// copy on server 7 to the stand-in's session 500.
-    fn to_stand_in(count: u64, code: u8, version: Option<Version>, current: Option<Version>) -> AnswerOut {
-        let answer = Answer {
-            origin: 7,
-            session: 500,
-            link_ask: count,
-            copy: 0,
-            code,
-            version,
-            current,
-            skipped: false,
-            leader: None,
-            result: None,
-        };
-        AnswerOut { to: 7, answer }
-    }
-
-    /// A call's own answer, to the ask `called` makes: by `code`, with
-    /// `result`.
-    fn own(ask: &Ask, code: u8, result: Option<Val>) -> AnswerOut {
-        let answer = Answer {
-            origin: ask.origin,
-            session: ask.session,
-            link_ask: ask.link_ask,
-            copy: ask.copy,
-            code,
-            version: None,
-            current: None,
-            skipped: false,
-            leader: None,
-            result,
-        };
-        AnswerOut { to: ask.reply, answer }
-    }
-
-    #[test]
-    fn a_hand_in_goes_down_as_shapes_bytes_and_its_answers_come_back_as_the_worlds() {
-        // The copy is of group 0, the world's first: its resource id is
-        // not zero, so the hand-in names a group.
-        let call = called(1, 9);
-        let mut p = running(0, core::slice::from_ref(&call));
-        let v = |seq| Version { epoch: 0, seq };
-        let mut out = Vec::new();
-        // One turn: two writes, the model's counts 4 and 5, the second
-        // with a stale guard; the handler goes on.
-        let stale = Guard::Version(v(1));
-        let changes = vec![(4, handed("a", 1, Guard::None)), (5, handed("a", 2, stale))];
-        let h = HandIn { group: 0, call: (77, 9), session: 500, changes, outcome: HandOutcome::Goes };
-        let js = p.hand_in(&h, &mut out);
-        let verdicts: Vec<Verdict> = js.iter().map(|j| j.verdict).collect();
-        assert_eq!(verdicts, [Verdict::Taken(v(2)), Verdict::Conflict(v(2))]);
-        assert!(out.is_empty(), "the write waits for its record, and the refusal for the log end it was judged on");
-        // The bytes it went down as: this group of the world's resource,
-        // the call's token's link and ask number, numbers from 1.
-        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
-        assert_eq!(read.head(), Head { resource: RESOURCE, group: 0, link: CALL, ask: 9 });
-        assert_eq!(read.outcome(), Outcome::Goes);
-        assert_eq!(read.writes().map(|w| w.number).collect::<Vec<_>>(), [5, 6]);
-        // Each answer waits for the stand-in on this copy's server, under
-        // the model's count.
-        let writes = [to_stand_in(4, 0, Some(v(2)), None), to_stand_in(5, crate::words::CONFLICT, None, Some(v(2)))];
-        let mut waits = Vec::new();
-        p.waiting(&mut waits);
-        assert_eq!(waits, writes);
-        // The end, with a value: the call's own answer waits for the
-        // commit of its run's record, and takes the value back.
-        let value = Val::Obj(vec![(b"a".to_vec(), Val::Int(-3)), (b"b".to_vec(), Val::Text(b"x".to_vec()))]);
-        let h = HandIn { changes: Vec::new(), outcome: HandOutcome::Ends(value.clone()), ..h };
-        assert!(p.hand_in(&h, &mut out).is_empty());
-        assert!(out.is_empty());
-        assert_eq!(wire::hand::read(&p.hand, &mut Keys::new()).map(|r| r.count()), Ok(0));
-        p.batch(6).expect("a batch");
-        p.appended(2, 1);
-        p.committed(2, &mut out);
-        assert_eq!(out, [writes[0].clone(), writes[1].clone(), own(&call, DONE, Some(value))]);
-        // The call has left: its next hand-in is late, each write
-        // `unknown` at once.
-        out.clear();
-        let h = HandIn { changes: vec![(6, handed("a", 3, Guard::None))], outcome: HandOutcome::Goes, ..h };
-        assert_eq!(p.hand_in(&h, &mut out)[0].verdict, Verdict::Dropped);
-        assert_eq!(out, [to_stand_in(6, crate::words::UNKNOWN, None, None)]);
-        assert_eq!(p.tally().hands_dropped, 1);
-    }
-
-    #[test]
-    fn a_throw_goes_down_with_its_code_and_a_call_never_taken_with_a_token_no_call_has() {
-        let call = called(1, 9);
-        let mut p = running(1, core::slice::from_ref(&call));
-        let mut out = Vec::new();
-        // A throw with the write made before it: outcome 2, `threw`, a
-        // reason of undefined. Its record has not committed, so the
-        // call's answer waits.
-        let changes = vec![(0, handed("a", 1, Guard::None))];
-        let h = HandIn { group: 1, call: (77, 9), session: 500, changes, outcome: HandOutcome::Threw };
-        assert_eq!(p.hand_in(&h, &mut out).len(), 1);
-        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
-        let mut undefined = Vec::new();
-        put_value(&mut undefined, &Value::Undefined);
-        assert_eq!(read.outcome(), Outcome::Refused { code: THREW, reason: &undefined });
-        assert_eq!(read.writes().map(|w| w.number).collect::<Vec<_>>(), [1], "the model's count 0 is number 1");
-        p.batch(6).expect("a batch");
-        p.appended(2, 1);
-        p.committed(2, &mut out);
-        let v2 = Version { epoch: 0, seq: 2 };
-        assert_eq!(out, [to_stand_in(0, 0, Some(v2), None), own(&call, THREW, None)], "a throw has no value");
-        // A name this copy never took a call under: the token no call
-        // has, so the kernel finds none and drops the hand-in.
-        out.clear();
-        let changes = vec![(1, handed("a", 2, Guard::None)), (2, handed("b", 2, Guard::None))];
-        let h = HandIn { group: 1, call: (5, 5), session: 500, changes, outcome: HandOutcome::Ends(Val::Null) };
-        let js = p.hand_in(&h, &mut out);
-        assert!(js.iter().all(|j| *j == Judged { verdict: Verdict::Dropped, stamped: None, mark: 0 }));
-        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
-        assert_eq!(read.head(), Head { resource: RESOURCE, group: 1, link: NO_CALL, ask: 0 });
-        let unknown = crate::words::UNKNOWN;
-        assert_eq!(out, [to_stand_in(1, unknown, None, None), to_stand_in(2, unknown, None, None)]);
-        assert_eq!((p.open().1, p.tally().hands_dropped), (0, 2));
-    }
-
-    #[test]
-    fn two_calls_with_one_endpoint_and_one_count_each_get_their_own_hand_ins() {
-        // Two sessions' calls that came by one relay: the same endpoint to
-        // answer, and each its session's ninth ask. The world's two
-        // numbers do not tell them apart; the adapter's tokens do.
-        let first = called(1, 9);
-        let second = Ask { session: 78, stream: 78, ..called(1, 9) };
-        assert_eq!((first.reply, first.link_ask), (second.reply, second.link_ask));
-        let mut p = running(1, &[first.clone(), second.clone()]);
-        let mut out = Vec::new();
-        let end = |call, n| HandIn {
-            group: 1,
-            call,
-            session: 500,
-            changes: Vec::new(),
-            outcome: HandOutcome::Ends(Val::Int(n)),
-        };
-        // The second ends first: every record of its run has committed,
-        // so its answer goes at once, to its own session.
-        assert!(p.hand_in(&end((78, 9), 2), &mut out).is_empty());
-        assert_eq!(out, [own(&second, DONE, Some(Val::Int(2)))]);
-        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
-        assert_eq!((read.head().link, read.head().ask), (CALL | 1, 9), "the second call's token");
-        out.clear();
-        assert!(p.hand_in(&end((77, 9), 1), &mut out).is_empty());
-        assert_eq!(out, [own(&first, DONE, Some(Val::Int(1)))]);
-        // A loss forgets both names.
-        p.lost(&mut out);
-        assert!(p.calls.is_empty() && p.runs.is_empty());
-    }
-
-    #[test]
-    fn a_call_taken_again_under_one_name_gets_its_hand_ins_under_the_token_taken_last() {
-        // One name taken twice in a term: a drop takes the call's take
-        // record, the kernel answers the call, and its caller sends it
-        // again. The kernel holds the second take under a new token, and
-        // the model's name for the call is the same, so a hand-in under
-        // that name must go down with the token taken last.
-        let call = called(1, 9);
-        let mut p = KernelCopy::new(7, 1, None);
-        p.gained(1, &[]);
-        let mut out = Vec::new();
-        assert_eq!(judge_one(&mut p, &call, &mut out).verdict, Verdict::Call);
-        p.batch(5).expect("the take record");
-        p.dropped(None, &[], &mut out);
-        assert_eq!(out, [own(&call, crate::words::UNKNOWN, None)], "the drop ends the call");
-        out.clear();
-        assert!(p.take().calls.is_empty(), "a call the drop ended is not handed up");
-        // Sent again: the same session and count, so the same name; the
-        // stream's number is free again.
-        let again = Ask { copy: 1, ..call.clone() };
-        assert_eq!(judge_one(&mut p, &again, &mut out).verdict, Verdict::Call);
-        assert_eq!(p.runs.len(), 1, "one name");
-        let data = p.batch(6).expect("the take record");
-        p.appended(1, 1);
-        p.committed(1, &mut out);
-        p.apply(&LogEntry { index: 1, term: 1, data });
-        assert_eq!(p.take().calls, [CallUp { ask: again.clone(), group: 1, term: 1 }]);
-        assert!(out.is_empty());
-        // The handler's write and its end go down under the second token,
-        // so the kernel finds the call that runs: the write is taken and
-        // the call's answer waits for the write's record.
-        let changes = vec![(0, handed("a", 1, Guard::None))];
-        let h = HandIn { group: 1, call: (77, 9), session: 500, changes, outcome: HandOutcome::Ends(Val::Int(4)) };
-        let v2 = Version { epoch: 0, seq: 2 };
-        let js = p.hand_in(&h, &mut out);
-        assert_eq!(js.iter().map(|j| j.verdict).collect::<Vec<_>>(), [Verdict::Taken(v2)]);
-        let read = wire::hand::read(&p.hand, &mut Keys::new()).expect("the hand-in reads strictly");
-        assert_eq!((read.head().link, read.head().ask), (CALL | 1, 9), "the token taken last");
-        assert!(out.is_empty());
-        p.batch(7).expect("a batch");
-        p.appended(2, 1);
-        p.committed(2, &mut out);
-        assert_eq!(out, [to_stand_in(0, 0, Some(v2), None), own(&again, DONE, Some(Val::Int(4)))]);
-        assert_eq!(p.tally().hands_dropped, 0, "no hand-in found no call");
-    }
-
-    #[test]
-    fn a_call_value_reads_back_as_the_worlds() {
-        let values = [
-            Val::Null,
-            Val::Undef,
-            Val::Bool(true),
-            Val::Int(-7),
-            Val::Text(b"t".to_vec()),
-            Val::Obj(vec![(b"k".to_vec(), Val::Obj(vec![(b"n".to_vec(), Val::Null)]))]),
-        ];
-        for v in values {
-            let mut bytes = Vec::new();
-            put_value(&mut bytes, &value_of(&v));
-            assert_eq!(val_from(&bytes), v);
         }
     }
 }

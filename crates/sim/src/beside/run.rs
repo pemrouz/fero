@@ -15,7 +15,7 @@ use crate::num::{ix, ix64, len64};
 use crate::trace::Trace;
 
 use super::copy::Copy;
-use super::draws::{small, Draw, How, Writers};
+use super::draws::{field, Draw, How, Writers};
 use super::Seen;
 
 /// A call that runs on the leader, as the run reckons it.
@@ -52,8 +52,6 @@ fn refusal(code: u8, first: bool) -> &'static str {
 pub struct Run<'a> {
     d: Draw,
     how: How,
-    /// The rule the kernel runs without, if one is named.
-    off: Option<&'static str>,
     seen: &'a mut Seen,
     /// The hash of what the kernel gave.
     t: Trace,
@@ -77,11 +75,11 @@ pub struct Run<'a> {
 
 impl Run<'_> {
     /// Some copies' rows have a listener from the start.
-    pub fn new<'a>(seed: u64, how: How, off: Option<&'static str>, seen: &'a mut Seen) -> Run<'a> {
+    pub fn new<'a>(seed: u64, how: How, seen: &'a mut Seen) -> Run<'a> {
         // Times an odd number that is not the draw's own step, so each
         // seed's stream is its own.
         let mut d = Draw::new(seed.wrapping_mul(0x2545_f491_4f6c_dd1d));
-        let mut c = [Copy::new(0, off, Vec::new()), Copy::new(1, off, Vec::new())];
+        let mut c = [Copy::new(0, Vec::new()), Copy::new(1, Vec::new())];
         for c in &mut c {
             c.listen(d.one_in(2));
         }
@@ -90,7 +88,6 @@ impl Run<'_> {
             crashes: 40 * (1 + d.below(4)),
             d,
             how,
-            off,
             seen,
             t: Trace::new(),
             w: Writers::new(how),
@@ -395,7 +392,7 @@ impl Run<'_> {
         } else {
             self.seen.add("a restart of a copy that follows", 1);
         }
-        self.c[ix(n)] = Copy::new(n, self.off, core::mem::take(&mut self.c[ix(n)].p.log));
+        self.c[ix(n)] = Copy::new(n, core::mem::take(&mut self.c[ix(n)].p.log));
         self.c[ix(n)].listen(self.d.one_in(2));
         let known = if self.d.one_in(2) { self.commit } else { self.d.below(self.commit + 1) };
         self.told(n, known);
@@ -467,7 +464,7 @@ impl Run<'_> {
         c.handed += len64(&changes);
         let outcome = match d.below(10) {
             0..=5 => HandOutcome::Goes,
-            6..=8 => HandOutcome::Ends(small(d)),
+            6..=8 => HandOutcome::Ends(field(d, 1)),
             _ => HandOutcome::Threw,
         };
         let ends = outcome != HandOutcome::Goes;

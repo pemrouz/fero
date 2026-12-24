@@ -211,7 +211,7 @@ impl Writers {
 }
 
 /// A small number.
-pub fn small(d: &mut Draw) -> Val {
+fn small(d: &mut Draw) -> Val {
     Val::Int(i32::try_from(d.below(5)).expect("below 5"))
 }
 
@@ -265,9 +265,9 @@ fn value(d: &mut Draw, deep: u32) -> Val {
     }
 }
 
-/// A value to write in a field: now and then `undefined`, which no whole row
-/// is.
-fn field(d: &mut Draw, deep: u32) -> Val {
+/// A value to write in a field, or that a handler returns: now and then
+/// `undefined`, which no whole row is.
+pub fn field(d: &mut Draw, deep: u32) -> Val {
     if d.one_in(16) {
         return Val::Undef;
     }

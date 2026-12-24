@@ -32,10 +32,9 @@ pub struct Copy {
 }
 
 impl Copy {
-    /// A new copy, whose disk holds `log`. It has applied nothing. The
-    /// kernel runs without the rule `off`, if one is named.
-    pub fn new(n: u32, off: Option<&'static str>, log: Vec<LogEntry>) -> Copy {
-        let k = KernelCopy::new(n, 1, off);
+    /// A new copy, whose disk holds `log`. It has applied nothing.
+    pub fn new(n: u32, log: Vec<LogEntry>) -> Copy {
+        let k = KernelCopy::new(n, 1);
         let restarted = !log.is_empty();
         let p = Plain::new(n, log);
         Copy { n, k, p, up: Vec::new(), handed: 0, led: Vec::new(), restarted, numbers: BTreeMap::new() }

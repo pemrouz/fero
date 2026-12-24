@@ -48,7 +48,7 @@ use alloc::format;
 
 mod copy;
 mod draws;
-pub mod kernel_copy;
+mod kernel_copy;
 mod plain;
 mod record;
 mod run;
@@ -121,7 +121,11 @@ impl Seen {
 /// When the kernel and the plain model part, naming the seed, the step and
 /// what differs.
 pub fn run(kind: &Kind, seed: u64, off: Option<&'static str>, seen: &mut Seen) -> u64 {
-    let mut r = Run::new(seed, kind.how, off, seen);
+    match off {
+        Some(id) => rule::switch_off(id),
+        None => rule::switch_all_on(),
+    }
+    let mut r = Run::new(seed, kind.how, seen);
     for step in 0..kind.steps {
         r.at = format!("seed {seed}, step {step}");
         r.step();
