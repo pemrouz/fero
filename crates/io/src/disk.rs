@@ -339,6 +339,8 @@ impl Disk for RealDisk {
         Ok(FileId::of(&fs::symlink_metadata(path)?))
     }
 
+    // Both counts are 32 bits wide on a 32-bit Linux.
+    #[allow(clippy::useless_conversion)]
     fn free(&self, h: &Handle) -> io::Result<u64> {
         let s = nix::sys::statvfs::fstatvfs(h.file.as_fd()).map_err(io::Error::from)?;
         Ok(u64::from(s.blocks_available()).saturating_mul(u64::from(s.fragment_size())))
@@ -528,6 +530,18 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    /// The free count is the file system's: a file reserved whole takes
+    /// its blocks out of it (spec/HEAL.md 2.11).
+    #[test]
+    fn a_reserved_file_takes_its_blocks_out_of_the_free_count() {
+        let d = RealDisk;
+        let h = d.create_new(&scratch().join("f")).unwrap();
+        let before = d.free(&h).unwrap();
+        d.reserve(&h, 64 << 20).unwrap();
+        let after = d.free(&h).unwrap();
+        assert!(before > 0 && after + (32 << 20) < before, "free {before}, then {after}");
     }
 
     #[test]

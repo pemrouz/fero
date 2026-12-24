@@ -33,6 +33,15 @@
 //! write into the new one it flushes the old one, if a row there is not
 //! flushed yet, and posts the mark. A wait for the maker is counted.
 //!
+//! **Free space** (spec/HEAL.md 2.11). After each flush, before its marks,
+//! the thread reads the disk's free space ([`crate::disk::Disk::free`]),
+//! adds the room unwritten in the segment unless it came from the reserve
+//! and the spares' room (`segment.rs`), and posts it to each kernel thread
+//! whose view moved by [`MOVED`] or more, or that has none, with the bytes
+//! of its rows written since its last post ([`Free`]). With nothing to
+//! write it reads once alone each [`IDLE_NS`], so space freed while no
+//! row comes still shows.
+//!
 //! **The cut row's field 1** (SHAPES 6.5, "last offset kept") is worked
 //! out here from the batches ([`Offsets`]); Node's row gives only the
 //! first index cut.
@@ -114,6 +123,14 @@ impl Dials {
 /// The journal's queue in, in buffers (SHELL 2.2); what does not fit waits
 /// in the kernel thread's outbox.
 pub const QUEUE: usize = 1024;
+
+/// How far a thread's view of the free space may drift from a read before
+/// it is posted again (spec/HEAL.md 2.11): 64 KiB, a snapshot room's floor.
+pub const MOVED: u64 = 64 << 10;
+
+/// How long the thread waits with nothing to write before it reads the
+/// disk alone (spec/HEAL.md 2.11): 100 ms.
+pub const IDLE_NS: u64 = 100_000_000;
 
 /// What a step hands the journal: its kernel thread, Node's rows and its
 /// "flush".
@@ -374,6 +391,7 @@ impl Journal {
         let slot = Arc::new(OnceLock::new());
         let maker = Maker::start(files.clone(), dials.segment, ask_rx, made_tx, Arc::clone(&slot))?;
         let ends = Ends { ask: ask_tx, maker: maker.thread(), made: made_rx };
+        let spares = maker.spare_room();
         let (st, w, b, g) = (Arc::clone(&stop), Arc::clone(&waits), Arc::clone(&bell), Arc::clone(&gauge));
         let (jtx, jrx) = mpsc::channel();
         let spawned = thread::Builder::new().name("fero-journal".into()).spawn(move || {
@@ -382,6 +400,7 @@ impl Journal {
             w.meter = g;
             w.durable = d;
             w.joins = Some(jrx);
+            w.spares = spares;
             w.run();
         });
         let jt = match spawned {
@@ -529,12 +548,13 @@ impl Drop for Journal {
     }
 }
 
-/// The segment being written: its open file and the offset of the next
-/// write.
+/// The segment being written: its open file, the offset of the next
+/// write, and whether it came from the reserve.
 #[derive(Debug)]
 struct Open {
     handle: Handle,
     end: u64,
+    reserve: bool,
 }
 
 /// The journal thread's ends of the maker's queues, and the maker's thread
@@ -557,12 +577,14 @@ struct Queued {
 }
 
 /// A thread's own numbers: the next it must hand, the last written, and
-/// the last a mark gave it.
+/// the last a mark gave it; and the bytes of its rows written since its
+/// last post.
 #[derive(Clone, Copy, Debug)]
 struct Own {
     next: u64,
     written: u64,
     marked: u64,
+    wrote: u64,
 }
 
 /// The journal thread's state.
@@ -602,6 +624,15 @@ struct Writer {
     asked: bool,
     queue: VecDeque<Queued>,
     offsets: Offsets,
+    /// The spares' room (`segment.rs`).
+    spares: Arc<AtomicU64>,
+    /// Each thread's last post: the free space then, and the count of
+    /// threads.
+    posted: BTreeMap<u64, (u64, u32)>,
+    /// The threads a post goes to, kept with its room.
+    targets: Vec<u64>,
+    /// When the disk was last read, in steady nanoseconds.
+    read_at: u64,
 }
 
 impl Writer {
@@ -639,6 +670,10 @@ impl Writer {
             asked: false,
             queue: VecDeque::new(),
             offsets: start.offsets,
+            spares: Arc::default(),
+            posted: BTreeMap::new(),
+            targets: Vec::new(),
+            read_at: 0,
         }
     }
 
@@ -664,7 +699,12 @@ impl Writer {
                 if stopping || !up {
                     return;
                 }
-                thread::park();
+                let idle = clock::steady_ns().saturating_sub(self.read_at);
+                if idle >= IDLE_NS {
+                    self.post();
+                } else {
+                    thread::park_timeout(std::time::Duration::from_nanos(IDLE_NS - idle));
+                }
                 continue;
             }
             if let Err(stop) = self.round() {
@@ -674,34 +714,84 @@ impl Writer {
         }
     }
 
-    /// Gives a mark to its thread, or a stop to every thread, and rings
-    /// each one's bell: a joined thread's on its own queue, any other's on
-    /// the first queue.
+    /// Gives a stop to every thread, and rings each one's bell.
     fn give(&mut self, said: Said) {
-        if let Some(j) = &self.joins {
-            while let Ok((thread, tx, bell)) = j.try_recv() {
-                self.joined.insert(thread, (tx, bell));
+        self.take_joins();
+        for (tx, bell) in self.joined.values() {
+            if tx.send(said.clone()).is_ok() {
+                bell.ring();
             }
         }
-        if let Said::Mark(m) = &said {
-            if let Some((tx, bell)) = self.joined.get(&m.thread) {
-                if tx.send(said).is_ok() {
-                    bell.ring();
-                }
-                return;
+        self.tell(0, said);
+    }
+
+    /// Gives a mark or a post to `thread` and rings its bell: a joined
+    /// thread's on its own queue, any other's on the first queue.
+    fn tell(&mut self, thread: u64, said: Said) {
+        self.take_joins();
+        if let Some((tx, bell)) = self.joined.get(&thread) {
+            if tx.send(said).is_ok() {
+                bell.ring();
             }
-        } else {
-            for (tx, bell) in self.joined.values() {
-                if tx.send(said.clone()).is_ok() {
-                    bell.ring();
-                }
-            }
+            return;
         }
         if self.said.send(said).is_ok() {
             if let Some(b) = self.bell.get() {
                 b.ring();
             }
         }
+    }
+
+    /// The kernel threads joined since.
+    fn take_joins(&mut self) {
+        if let Some(j) = &self.joins {
+            while let Ok((thread, tx, bell)) = j.try_recv() {
+                self.joined.insert(thread, (tx, bell));
+            }
+        }
+    }
+
+    /// Reads the disk's free space and posts it to each thread that has
+    /// none, whose view moved by [`MOVED`] or more, or whose count of
+    /// threads changed: thread 0 on the first queue, every joined thread on
+    /// its own. The threads that hold groups are the joined ones, or thread
+    /// 0 alone under `one`.
+    fn post(&mut self) {
+        self.read_at = clock::steady_ns();
+        let Some(free) = self.free() else { return };
+        self.take_joins();
+        let threads = u32::try_from(self.joined.len()).unwrap_or(u32::MAX).max(1);
+        let mut targets = core::mem::take(&mut self.targets);
+        targets.clear();
+        targets.push(0);
+        targets.extend(self.joined.keys().copied());
+        for &thread in &targets {
+            let wrote = self.owns.get(&thread).map_or(0, |o| o.wrote);
+            let due = self
+                .posted
+                .get(&thread)
+                .is_none_or(|&(was, told)| told != threads || free.abs_diff(was.saturating_sub(wrote)) >= MOVED);
+            if !due {
+                continue;
+            }
+            self.posted.insert(thread, (free, threads));
+            if let Some(o) = self.owns.get_mut(&thread) {
+                o.wrote = 0;
+            }
+            let f = Free { free, written: wrote, reserve: self.dials.segment, threads };
+            self.tell(thread, Said::Free(f));
+        }
+        self.targets = targets;
+    }
+
+    /// The disk's free space for a post: what the system gives a user, the
+    /// room unwritten in the segment unless it came from the reserve, and
+    /// the spares' room. None when the disk does not answer: no post then.
+    fn free(&self) -> Option<u64> {
+        let seg = self.seg.as_ref()?;
+        let free = self.files.disk().free(&seg.handle).ok()?;
+        let room = if seg.reserve { 0 } else { self.room() };
+        Some(free.saturating_add(room).saturating_add(self.spares.load(Ordering::Acquire)))
     }
 
     /// Takes every buffer queued now. False when the sender hung up.
@@ -738,7 +828,8 @@ impl Writer {
             return;
         }
         let first = if b.thread == 0 { self.given } else { 1 };
-        let own = self.owns.entry(b.thread).or_insert(Own { next: first, written: first - 1, marked: first - 1 });
+        let own =
+            self.owns.entry(b.thread).or_insert(Own { next: first, written: first - 1, marked: first - 1, wrote: 0 });
         for row in in_order(b.rows) {
             let expected = if b.thread == 0 { self.given } else { own.next };
             assert_eq!(
@@ -824,6 +915,7 @@ impl Writer {
             // round's writes and its flush hold.
             if let Some(own) = self.owns.get_mut(&q.thread) {
                 own.written = q.own;
+                own.wrote += len;
             }
             put(&mut bytes, &q.row, &mut self.offsets);
             flush |= q.flush;
@@ -910,8 +1002,9 @@ impl Writer {
                 marks.push(Mark { thread, own, chain: mark });
             }
         }
+        self.post();
         for m in marks {
-            self.give(Said::Mark(m));
+            self.tell(m.thread, Said::Mark(m));
         }
         Ok(())
     }
@@ -964,9 +1057,13 @@ impl Writer {
         };
         self.asked = false;
         match made {
-            // The reserve is a segment as any other here (`journal.14`).
-            Made::Named(handle, _) => {
-                self.seg = Some(Open { handle, end: segment::HEAD });
+            Made::Named(handle, reserve) => {
+                // A spare's room counts as the segment's from here.
+                if !reserve {
+                    let less = |r: u64| Some(r.saturating_sub(self.dials.segment - segment::HEAD));
+                    let _ = self.spares.fetch_update(Ordering::AcqRel, Ordering::Acquire, less);
+                }
+                self.seg = Some(Open { handle, end: segment::HEAD, reserve });
                 Ok(())
             }
             Made::Full(e) => {

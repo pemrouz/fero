@@ -418,7 +418,8 @@ fn an_empty_buffer_asking_a_flush_flushes_what_came_before() -> Result<(), Strin
     send(&j, rows, false)?;
     wait_row(&m.path("e1/journal-1-1"), last)?;
     thread::sleep(Duration::from_millis(50));
-    check!(j.said().is_none(), "a mark came for rows that asked no flush");
+    let mut said = std::iter::from_fn(|| j.said());
+    check!(!said.any(|s| matches!(s, ::io::journal::Said::Mark(_))), "a mark came for rows that asked no flush");
     send(&j, Vec::new(), true)?;
     mark(&j, last)?;
     Ok(())
