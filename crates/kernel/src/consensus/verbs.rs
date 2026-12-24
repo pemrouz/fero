@@ -186,8 +186,11 @@ pub(crate) fn check(
                 Data::Empty => true,
                 Data::Member(_) => false,
                 Data::Batch(b) => {
-                    let read =
-                        rule!("batch-checksum.1", wire::batch::read(b, keys).map(|r| Some(r.checked())), off = Ok(None));
+                    let read = rule!(
+                        "batch-checksum.1",
+                        wire::batch::read(b, keys).map(|r| Some(r.checked())),
+                        off = Ok(None)
+                    );
                     read.map(|mark| marks.push(mark)).is_ok()
                 }
             });
