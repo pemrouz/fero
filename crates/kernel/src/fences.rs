@@ -65,6 +65,16 @@ struct Raise {
     before: u64,
 }
 
+/// Where the table's probe for one `(slot, name)` ended ([`Fences::at_end`]):
+/// its fence's number, or the empty index slot where it would go, good
+/// while the table is as it was then. The judge's raise of the write it
+/// tested takes it, so a write hashes its lock's name once.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Probe {
+    at: Result<u32, u32>,
+    era: u32,
+}
+
 /// The group's fences.
 #[derive(Debug)]
 pub(crate) struct Fences {
@@ -80,6 +90,9 @@ pub(crate) struct Fences {
     raises: VecDeque<Raise>,
     /// The key its probes start by: the group's.
     key: Key,
+    /// Counts each fence made or taken out, so a [`Probe`] from before
+    /// one is not used.
+    era: u32,
 }
 
 /// The first size of the index.
@@ -109,6 +122,7 @@ impl Fences {
             names: Vec::new(),
             raises: VecDeque::new(),
             key,
+            era: 0,
         }
     }
 
@@ -154,10 +168,17 @@ impl Fences {
     /// The number of `(slot, name)`'s fence, made if the table has none,
     /// and whether it was made.
     fn find(&mut self, slot: u16, name: &[u8]) -> (u32, bool) {
-        let hole = match self.probe(slot, name) {
+        let at = self.probe(slot, name);
+        self.make(slot, name, at)
+    }
+
+    /// [`Fences::find`] once its probe gave `at`.
+    fn make(&mut self, slot: u16, name: &[u8], at: Result<u32, u32>) -> (u32, bool) {
+        let hole = match at {
             Ok(id) => return (id, false),
             Err(hole) => hole,
         };
+        self.era = self.era.wrapping_add(1);
         let id = len32(&self.list).filter(|&n| n < u32::MAX).expect("kernel: fewer than 2^32 fences in a group");
         let len = len32(name).expect("kernel: a lock's name is below 4 GiB");
         self.list.push(Fence { slot, len, at: len64(&self.names), applied: 0, end: 0 });
@@ -177,6 +198,7 @@ impl Fences {
     /// other's probe crosses its slot. The index is then as it was before
     /// the fence was made, or larger.
     fn unmake(&mut self, id: u32) {
+        self.era = self.era.wrapping_add(1);
         let f = self.list[ix(id)];
         let mask = self.size - 1;
         let mut at = Fences::start(&self.key, f.slot, self.name(id), mask);
@@ -214,21 +236,28 @@ impl Fences {
     }
 
     /// The fence the judge tests a write under the lock `name` in `slot`
-    /// against: the log end's, (0, 0) for a lock never raised. It makes
-    /// nothing.
-    pub(crate) fn at_end(&self, slot: u16, name: &str) -> Version {
-        match self.probe(slot, name.as_bytes()) {
+    /// against: the log end's, (0, 0) for a lock never raised, and the
+    /// probe that found it. It makes nothing.
+    pub(crate) fn at_end(&self, slot: u16, name: &str) -> (Version, Probe) {
+        let at = self.probe(slot, name.as_bytes());
+        let fence = match at {
             Ok(id) => back(self.list[ix(id)].end),
             Err(_) => Version::ZERO,
-        }
+        };
+        (fence, Probe { at, era: self.era })
     }
 
     /// The judge's raise (`fence-tokens.2`): the log end's fence of the
     /// lock `name` in `slot` rises to `token` as the record of the tail
     /// row at `g` in the order judged is put, and the raise is kept until
-    /// that row is applied or goes.
-    pub(crate) fn raise_end(&mut self, slot: u16, name: &str, token: Version, g: u64) {
-        let (id, made) = self.find(slot, name.as_bytes());
+    /// that row is applied or goes. `probe` is the test's of the same
+    /// write, if it was tested, used while the table is as it was then.
+    pub(crate) fn raise_end(&mut self, slot: u16, name: &str, token: Version, g: u64, probe: Option<Probe>) {
+        let at = match probe {
+            Some(p) if p.era == self.era => p.at,
+            _ => self.probe(slot, name.as_bytes()),
+        };
+        let (id, made) = self.make(slot, name.as_bytes(), at);
         let f = &mut self.list[ix(id)];
         let before = f.end;
         f.end = raised(before, token.number());
@@ -345,17 +374,17 @@ mod tests {
         let mut t = Fences::new(Key::FIXED);
         let names: Vec<String> = (0..200).map(|i| format!("lock-{i}")).collect();
         for (i, n) in (0u64..).zip(&names) {
-            t.raise_end(u16::try_from(i % 3).unwrap(), n, v(i + 1), i);
+            t.raise_end(u16::try_from(i % 3).unwrap(), n, v(i + 1), i, None);
         }
         assert_eq!(t.count(), 200);
         assert!(t.size >= 512, "grown past half full: {}", t.size);
         for (i, n) in (0u64..).zip(&names) {
-            assert_eq!(t.at_end(u16::try_from(i % 3).unwrap(), n), v(i + 1), "{n}");
+            assert_eq!(t.at_end(u16::try_from(i % 3).unwrap(), n).0, v(i + 1), "{n}");
             // The same name in another slot is another lock.
-            assert_eq!(t.at_end(u16::try_from(i % 3 + 3).unwrap(), n), Version::ZERO, "{n}");
+            assert_eq!(t.at_end(u16::try_from(i % 3 + 3).unwrap(), n).0, Version::ZERO, "{n}");
         }
         // A test of a lock never raised makes nothing.
-        assert_eq!(t.at_end(9, "none"), Version::ZERO);
+        assert_eq!(t.at_end(9, "none").0, Version::ZERO);
         assert_eq!(t.count(), 200);
     }
 
@@ -365,59 +394,59 @@ mod tests {
         let name = |i: u64| format!("lock-{i}");
         let slot = |i: u64| u16::try_from(i % 3).unwrap();
         for i in 0..100 {
-            t.raise_end(slot(i), &name(i), v(i + 1), i);
+            t.raise_end(slot(i), &name(i), v(i + 1), i, None);
         }
         t.applied_to(100, true);
         // A hundred more, the index growing among them, then a put back of
         // them all, last first: each goes, its index slot and its name too.
         for i in 100..200 {
-            t.raise_end(slot(i), &name(i), v(i + 1), i);
+            t.raise_end(slot(i), &name(i), v(i + 1), i, None);
         }
         assert!(t.size >= 512);
         t.undo(100);
         assert_eq!((t.count(), len64(&t.names)), (100, (0..100).map(|i| len64(name(i).as_bytes())).sum()));
         for i in 0..200 {
             let want = if i < 100 { v(i + 1) } else { Version::ZERO };
-            assert_eq!(t.at_end(slot(i), &name(i)), want, "{i}");
+            assert_eq!(t.at_end(slot(i), &name(i)).0, want, "{i}");
         }
         // Made again, in another order: each found where it was put.
         for i in (100..200).rev() {
-            t.raise_end(slot(i), &name(i), v(i + 2), 100 + 199 - i);
+            t.raise_end(slot(i), &name(i), v(i + 2), 100 + 199 - i, None);
         }
         for i in 0..200 {
             let want = if i < 100 { v(i + 1) } else { v(i + 2) };
-            assert_eq!(t.at_end(slot(i), &name(i)), want, "{i}");
+            assert_eq!(t.at_end(slot(i), &name(i)).0, want, "{i}");
         }
         // A drop: the ones its raises made go, the applied ones stay.
-        t.raise_end(0, &name(0), v(900), 300);
+        t.raise_end(0, &name(0), v(900), 300, None);
         t.reset_raised();
-        assert_eq!((t.count(), t.at_end(0, &name(0)), t.at_end(1, &name(199))), (100, v(1), Version::ZERO));
+        assert_eq!((t.count(), t.at_end(0, &name(0)).0, t.at_end(1, &name(199)).0), (100, v(1), Version::ZERO));
     }
 
     #[test]
     fn raises_undo_last_first_and_apply_once() {
         let mut t = Fences::new(Key::FIXED);
-        t.raise_end(1, "a", v(5), 0);
-        t.raise_end(1, "a", v(7), 1);
-        t.raise_end(1, "b", v(2), 2);
+        t.raise_end(1, "a", v(5), 0, None);
+        t.raise_end(1, "a", v(7), 1, None);
+        t.raise_end(1, "b", v(2), 2, None);
         // A put back to two rows: b's raise goes, and b with it, since the
         // raise made it; then the rest stay.
         t.undo(2);
-        assert_eq!((t.at_end(1, "a"), t.at_end(1, "b"), t.count()), (v(7), Version::ZERO, 1));
+        assert_eq!((t.at_end(1, "a").0, t.at_end(1, "b").0, t.count()), (v(7), Version::ZERO, 1));
         t.undo(1);
-        assert_eq!(t.at_end(1, "a"), v(5));
+        assert_eq!(t.at_end(1, "a").0, v(5));
         // The row at 0 applied from its tail row raises the applied layer.
         t.applied_to(1, true);
         let mut seen = Vec::new();
         t.each(&mut |slot, name, a, e| seen.push((slot, name.to_string(), a, e)));
         assert_eq!(seen, [(1, "a".into(), v(5), v(5))]);
         // A raise from bytes, then a loss: the log end goes back to applied.
-        t.raise_end(1, "a", v(9), 1);
+        t.raise_end(1, "a", v(9), 1, None);
         t.raise_applied(1, "b", v(3));
         t.reset_raised();
-        assert_eq!((t.at_end(1, "a"), t.at_end(1, "b")), (v(5), Version::ZERO));
+        assert_eq!((t.at_end(1, "a").0, t.at_end(1, "b").0), (v(5), Version::ZERO));
         // A gain: every log end from the applied layer.
         t.reset_ends();
-        assert_eq!(t.at_end(1, "b"), v(3));
+        assert_eq!(t.at_end(1, "b").0, v(3));
     }
 }

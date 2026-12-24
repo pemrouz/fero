@@ -1196,11 +1196,12 @@ fn past_counted(j: &mut Bench, a: Ask) -> u64 {
 
 /// The counts spec/SURFACE.md 5.16's readings record, which have no line:
 /// `FENCE_COUNT="<names> <side>"` under callgrind, the side `plain`,
-/// `lock` or `past`. With `names` fences raised first, 100 rounds of 100
-/// whole-row sets on 1,000 rows, plain or each under a lock drawn across
-/// the names, both copies applying each; `past` instead judges 10 field
-/// writes each refused `too-large` on a row at 64 MiB. Only those are
-/// counted. Ignored: only a count runs it.
+/// `lock`, `merge` or `past`. With `names` fences raised first, 100 rounds
+/// of 100 whole-row sets on 1,000 rows, plain or each under a lock drawn
+/// across the names, or with `merge` a merge of one key under one, both
+/// copies applying each; `past` instead judges 10 field writes each refused
+/// `too-large` on a row at 64 MiB. Only those are counted. Ignored: only a
+/// count runs it.
 #[test]
 #[ignore]
 fn fence_counts() {
@@ -1213,11 +1214,14 @@ fn fence_counts() {
         fol.log.push(lead.log.last().unwrap().clone());
         fol.apply(index);
     };
-    let rows: Vec<Ask> = (0..1_000).map(|r| set(&format!("r{r}"), &[], Value::Int(0))).collect();
+    let merge = side == "merge";
+    let row = if merge { obj(&[("n", Value::Int(0))]) } else { Value::Int(0) };
+    let raised = if merge { obj(&[("n", Value::Int(1))]) } else { Value::Int(1) };
+    let rows: Vec<Ask> = (0..1_000).map(|r| set(&format!("r{r}"), &[], row.clone())).collect();
     setup(&mut lead, &mut fol, &rows);
     for from in (0..names).step_by(1_000) {
         let raise: Vec<Ask> = (from..names.min(from + 1_000))
-            .map(|n| set(&format!("r{}", n % 1_000), &[], Value::Int(1)).under(&format!("l{n}"), v(1)))
+            .map(|n| set(&format!("r{}", n % 1_000), &[], raised.clone()).under(&format!("l{n}"), v(1)))
             .collect();
         setup(&mut lead, &mut fol, &raise);
     }
@@ -1239,8 +1243,9 @@ fn fence_counts() {
         let asks: Vec<Ask> = (0..100u64)
             .map(|i| {
                 let k = r * 100 + i;
-                let a = set(&format!("r{}", k % 1_000), &[], Value::Int(i32::try_from(k).unwrap()));
-                if side == "lock" {
+                let (row, n) = (format!("r{}", k % 1_000), Value::Int(i32::try_from(k).unwrap()));
+                let a = if merge { op(&row, &[], O::Merge, obj(&[("n", n)])) } else { set(&row, &[], n) };
+                if side == "lock" || merge {
                     a.under(&format!("l{}", k * 7_919 % names), v(1))
                 } else {
                     a

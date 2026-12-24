@@ -336,7 +336,7 @@ impl Group {
             // Its lock raises the fence at the log end, kept with the tail
             // row this record pushes (`fence-tokens.2`).
             if let Some(l) = rec.lock() {
-                fences.raise_end(slot, l.name, l.token, tail.pushed());
+                fences.raise_end(slot, l.name, l.token, tail.pushed(), None);
             }
             let key = row.bytes();
             let h = index.hash(key);

@@ -34,6 +34,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
 use crate::end::{end_of, At, Store};
 use crate::end_value::Sets;
+use crate::fences::Probe;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
@@ -202,6 +203,8 @@ pub(crate) struct Given<'a> {
     pub(crate) value: &'a [u8],
     /// Whether it holds bytes at any depth (value tag `BYTES`).
     pub(crate) bytes: bool,
+    /// A merge's first key's: the probe of its merge's lock test.
+    pub(crate) fence: Option<Probe>,
 }
 
 impl Group {
@@ -381,7 +384,7 @@ impl Group {
             buf.extend_from_slice(&rows[1..]);
             buf.extend_from_slice(&steps[ix64(from)..]);
             buf.push(0);
-            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value), fence: None };
             if !self.room_one(c, ask, w, &buf, Some(set), seat, held, fx) {
                 break;
             }
@@ -436,7 +439,7 @@ impl Group {
             // No record: one outcome record, as a remove of nothing logs,
             // answered with its own version (`judged-writes.4`).
             let v = version_of(self.seq.end(seat.slot) + 1);
-            self.nothing(ask, w, seat, Spot::None, v, fx);
+            self.nothing(ask, w, seat, Spot::None, v, None, fx);
             return false;
         }
         self.taken_whole(ask, &undo, fx);
@@ -527,6 +530,7 @@ impl Group {
     /// refusal, as the whole merge's. Its row, found at `at` and `row` bytes
     /// long at the log end, is at most 64 MiB after it, else it is
     /// `too-large` whole (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5).
+    /// Its first key is given `probe`, its lock test's.
     #[cold]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge(
@@ -536,6 +540,7 @@ impl Group {
         w: &Write<'_>,
         seat: Seat,
         (at, row): (At, u64),
+        mut probe: Option<Probe>,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
@@ -574,7 +579,7 @@ impl Group {
                 self.whole.refuse(Fail::LeftOut);
                 break;
             };
-            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value), fence: probe.take() };
             let one = Write { change, guard, op: None, ttl: 0, next: &[], ..*w };
             guard = Guard::None;
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
@@ -669,7 +674,7 @@ impl Group {
                 let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
                 let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
                 let current = match w.guard {
-                    Guard::Lock(name, _) if code == FENCED => self.fences.at_end(seat.slot, name),
+                    Guard::Lock(name, _) if code == FENCED => self.fences.at_end(seat.slot, name).0,
                     _ => end.version,
                 };
                 self.refuse(ask, w, seat, spot_of(end.at), code, current, fx);

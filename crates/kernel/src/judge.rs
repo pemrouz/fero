@@ -98,6 +98,7 @@ use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, end_of, At, End, Store, Warmed};
 use crate::end_value::{work, EndRead, Found, Sets, Want, ROW_NEAR};
+use crate::fences::Probe;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
@@ -268,7 +269,7 @@ impl Group {
                         // And a write with a ttl, whose record holds the
                         // row's end too (5.13 pick 8), or under a lock,
                         // whose first record holds the lock (5.16).
-                        if self.cold(c, ask, w, own, fit == Fit::Never, held, fx) {
+                        if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
                         }
@@ -452,7 +453,9 @@ impl Group {
     /// as [`Group::judge`] judges, with its ttl and its lock. Gives whether
     /// the step stops here, as the door's cap stops it ([`Fit::Full`]). A
     /// hand-in's writes were reckoned together (`hand.rs`), so for one only
-    /// a write that could never fit is told here, as the door tells it.
+    /// a write that could never fit is told here, as the door tells it. It
+    /// is the `k`th of the step's asks with a key, whose hash and find the
+    /// warming made, as [`Group::judge`] takes them.
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn one(
@@ -460,6 +463,7 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        k: u32,
         own: bool,
         never: bool,
         held: &dyn Held,
@@ -480,12 +484,11 @@ impl Group {
             }
         }
         let Some(seat) = self.admit(ask, w, own, fx) else { return false };
-        let h = self.index.hash(w.change.rows().bytes());
-        let found = self.index.first(h);
+        let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
         if w.ttl != 0 {
-            self.judge_one::<false, true, true>(c, ask, w, None, seat, (h, found), never, held, fx);
+            self.judge_one::<false, true, true>(c, ask, w, None, seat, found, never, held, fx);
         } else {
-            self.judge_one::<false, false, true>(c, ask, w, None, seat, (h, found), never, held, fx);
+            self.judge_one::<false, false, true>(c, ask, w, None, seat, found, never, held, fx);
         }
         false
     }
@@ -600,13 +603,20 @@ impl Group {
         // spec/SURFACE.md 5.16 pick 1): `fenced`, naming the fence, a final
         // refusal, from the ask and the table before any read of the row,
         // since a fence is about the writer. A token equal to it passes.
-        // Off, every token passes.
+        // Off, every token passes. The probe is kept for the raise, so the
+        // name is hashed once; a merge's first key was tested as its merge,
+        // whose probe it is given.
+        let mut probe = None;
         if L {
             if let Guard::Lock(name, token) = w.guard {
-                let fence = self.fences.at_end(slot, name);
-                if rule!("fence-tokens.1", token < fence, off = false) {
-                    self.refuse(ask, w, seat, spot_of(end.at), FENCED, fence, fx);
-                    return;
+                probe = given.and_then(|g| g.fence);
+                if probe.is_none() {
+                    let (fence, p) = self.fences.at_end(slot, name);
+                    if rule!("fence-tokens.1", token < fence, off = false) {
+                        self.refuse(ask, w, seat, spot_of(end.at), FENCED, fence, fx);
+                        return;
+                    }
+                    probe = Some(p);
                 }
             }
         }
@@ -683,7 +693,7 @@ impl Group {
         }
         if remove && !end.here {
             count!(self, nothing);
-            self.nothing(ask, w, seat, spot_of(end.at), end.version, fx);
+            self.nothing(ask, w, seat, spot_of(end.at), end.version, probe, fx);
             return;
         }
         // An op (`judged-writes.2`; spec/SURFACE.md 5.6, picks 3 to 9):
@@ -735,7 +745,7 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, seat, (end.at, read.row), held, fx);
+                            self.merge(c, ask, w, seat, (end.at, read.row), probe, held, fx);
                             return;
                         }
                         Found::Object => {}
@@ -780,7 +790,7 @@ impl Group {
         let lock = if L { lock_of(w) } else { None };
         let w = if let (true, Some(lock)) = (L, lock) {
             let set = made.is_some() || touched.is_some();
-            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, lock)
+            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (lock, probe))
         } else if B && given.is_some() {
             // A merge's or a room write's set: its key, made in the judge's
             // room, and its value, the ask's own bytes (CP2).
@@ -1012,6 +1022,7 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        k: u32,
         own: bool,
         never: bool,
         held: &dyn Held,
@@ -1021,7 +1032,7 @@ impl Group {
             return self.room_write(c, ask, w, own, never, held, fx);
         }
         if ask.parts.count == 1 {
-            return self.one(c, ask, w, own, never, held, fx);
+            return self.one(c, ask, w, k, own, never, held, fx);
         }
         self.batch(c, ask, w, own, never, held, fx);
         false
@@ -1033,7 +1044,8 @@ impl Group {
     /// `warm.made`, or the change as the ask holds it), with the lock; and
     /// first raises the lock's fence at the log end to its token, kept
     /// with the place of the tail row the record is about to push
-    /// (`fence-tokens.2`; spec/SURFACE.md 5.16 pick 2).
+    /// (`fence-tokens.2`; spec/SURFACE.md 5.16 pick 2), by the test's
+    /// `probe`.
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn put_under(
@@ -1044,9 +1056,9 @@ impl Group {
         given: Option<Given<'_>>,
         (ending, ends): (bool, u64),
         set: bool,
-        lock: Lock<'_>,
+        (lock, probe): (Lock<'_>, Option<Probe>),
     ) -> Written {
-        self.fences.raise_end(slot, lock.name, lock.token, self.tail.pushed());
+        self.fences.raise_end(slot, lock.name, lock.token, self.tail.pushed(), probe);
         let Group { open, seq, warm, .. } = self;
         let body = match given {
             Some(g) => Put::Set(ch, g.value),
@@ -1191,7 +1203,8 @@ impl Group {
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
     /// stands. Off, nothing is logged, and the answer rests on the log end
-    /// (plant G2).
+    /// (plant G2). Under a lock, `probe` is its test's.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn nothing(
         &mut self,
         ask: &Ask<'_>,
@@ -1199,6 +1212,7 @@ impl Group {
         seat: Seat,
         spot: Spot,
         v: Version,
+        probe: Option<Probe>,
         fx: &mut Effects,
     ) {
         // Without the switch the block always runs, so the first value is
@@ -1237,7 +1251,7 @@ impl Group {
         // takes no guard.
         let w = match lock_of(w) {
             Some(lock) => {
-                self.fences.raise_end(seat.slot, lock.name, lock.token, self.tail.pushed());
+                self.fences.raise_end(seat.slot, lock.name, lock.token, self.tail.pushed(), probe);
                 self.open.put_locked(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome), lock)
             }
             None => self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome)),
