@@ -5,6 +5,7 @@ import { type Change, type Step, putChange, putSteps } from './codec/change.ts'
 import { utf8Len } from './codec/text.ts'
 import { CAP } from './codec/frame.ts'
 import { EMPTY } from './codec/batch.ts'
+import { type Guard, putGuard } from './codec/ask.ts'
 
 /**
  * The most bytes an ASK takes but its check's name, its path and its body: the message's head
@@ -65,6 +66,18 @@ export const mergeMore = (change: Change): number => {
   const w = new Writer(32)
   putSteps(w, change.rows)
   return Object.keys(value).length * (RECORD_MOST + w.n + FIELD_MORE)
+}
+
+/**
+ * The bytes a write's first record adds under a lock, as the kernel's `lock_more` reckons them
+ * (spec/SURFACE.md 5.16; SHAPES 5.2 field 13): its more-flags byte, then the lock's name as text
+ * and its token as a position, the guard's own bytes but its kind. 0 for any other guard.
+ */
+export const lockMore = (guard: Guard): number => {
+  if (guard.kind !== 'lock') return 0
+  const w = new Writer(32)
+  putGuard(w, guard)
+  return w.n
 }
 
 /** The bytes of a change's fields 2 to 4 (SHAPES 5.1), as a record takes it whole. */

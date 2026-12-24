@@ -20,7 +20,7 @@ import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
-import { TTL_MORE, changeBytes, mergeMore, pastCap, pastRoom } from './size.ts'
+import { TTL_MORE, changeBytes, lockMore, mergeMore, pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
 export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
@@ -39,17 +39,20 @@ export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefi
 export interface Issued extends Item { resource: string, body: AskBody }
 
 /**
- * A guard from `opts.if` (2.23; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10), or
- * a FeroError. `{ version }` on any lens; `{ absent: true }` and `{ present: true }`, guard kinds
- * 3 and 4, on any lens too: the leader judges them on the row's presence at the log end on a row's
- * lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`). `{ expired: true
- * }`, guard kind 6, on any lens: the leader judges it on the row, a field write's too: it passes
- * on a row not there or past its end. `{ equals: v }`, guard kind 2, on any lens too (5.11): `v`
- * goes as a value, `undefined` among them, and the leader compares it deeply with the row or the
- * field at the log end. `v` is encoded once, with the write; a `v` the codec refuses makes the
- * write `unencodable`, nothing sent. `bad-arg` for any other `if`, one of two keys or more among
- * them; `bad-position` for a version that is not one version's one text, read strictly (SHAPES
- * 3.2; a number, the old form, included).
+ * A guard from `opts.if` (2.23; spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10, 5.16
+ * pick 4), or a FeroError. `{ version }` on any lens; `{ absent: true }` and `{ present: true }`,
+ * guard kinds 3 and 4, on any lens too: the leader judges them on the row's presence at the log
+ * end on a row's lens (`judged-writes.1`), and on the field's on a field's (`field-guards.1`). `{
+ * expired: true }`, guard kind 6, on any lens: the leader judges it on the row, a field write's
+ * too: it passes on a row not there or past its end. `{ equals: v }`, guard kind 2, on any lens
+ * too (5.11): `v` goes as a value, `undefined` among them, and the leader compares it deeply with
+ * the row or the field at the log end. `v` is encoded once, with the write; a `v` the codec
+ * refuses makes the write `unencodable`, nothing sent. `{ lock: { name, token } }`, guard kind 5,
+ * on any lens (5.16): `name` a string, `token` one version's text, read as `{ version }`'s is; the
+ * leader refuses the write `fenced` below the lock's fence, and a name the codec cannot write
+ * makes it `unencodable`. `bad-arg` for any other `if`, one of two keys or more among them, and
+ * for any other lock form; `bad-position` for a version or a token that is not one version's one
+ * text, read strictly (SHAPES 3.2; a number, the old form, included).
  */
 export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   if (cond === undefined) return { kind: 'none' }
@@ -57,21 +60,41 @@ export const guardOf = (resource: string, cond: unknown): Guard | FeroError => {
   const one = keys.length === 1 ? keys[0] : undefined
   if ((one === 'absent' || one === 'present' || one === 'expired') && (cond as Record<string, unknown>)[one] === true) return { kind: one }
   if (one === 'equals') return { kind: 'equals', value: (cond as { equals: unknown }).equals }
-  if (one !== 'version') {
-    return refused('bad-arg', resource, {
-      detail: 'an if that is not { version }, { absent: true }, { present: true }, { expired: true } or { equals }',
-      hint: 'Use if: { version }, if: { absent: true }, if: { present: true }, if: { expired: true } or if: { equals: value }: the other conditions are not built yet.',
-    })
-  }
-  const v = (cond as { version: unknown }).version
+  if (one === 'lock') return lockOf(resource, (cond as { lock: unknown }).lock)
+  if (one !== 'version') return notBuilt(resource, 'an if that is not { version }, { absent: true }, { present: true }, { expired: true }, { equals } or { lock }')
+  const version = versionAt(resource, 'if: { version }', (cond as { version: unknown }).version)
+  return version instanceof FeroError ? version : { kind: 'version', version }
+}
+
+/** The `bad-arg` of an `if` that is not built, `detail` saying what it is. */
+const notBuilt = (resource: string, detail: string): FeroError =>
+  refused('bad-arg', resource, {
+    detail,
+    hint: 'Use if: { version }, if: { absent: true }, if: { present: true }, if: { expired: true }, if: { equals: value } or if: { lock: { name, token } }: the other conditions are not built yet.',
+  })
+
+/** One version's one text `v`, read strictly, as `what` takes it; `bad-position` else (SHAPES 3.2). */
+const versionAt = (resource: string, what: string, v: unknown): Parts | FeroError => {
   try {
     if (typeof v !== 'string') throw new Refused('BadVersionText', `a version of ${typeof v}, not its text`)
     const { epoch, seq } = readVersionText(v)
-    return { kind: 'version', version: { epoch, seq } }
+    return { epoch, seq }
   } catch (e) {
     if (!(e instanceof Refused)) throw e
-    return refused('bad-position', resource, { detail: `if: { version }: ${e.message}` })
+    return refused('bad-position', resource, { detail: `${what}: ${e.message}` })
   }
+}
+
+/**
+ * The guard of `if: { lock: l }` (spec/SURFACE.md 5.16 pick 4): `l` an object of exactly `name`, a
+ * string, and `token`, one version's text, the version of the write that took the lock.
+ */
+const lockOf = (resource: string, l: unknown): Guard | FeroError => {
+  const keys = l !== null && typeof l === 'object' && !Array.isArray(l) ? Object.keys(l).sort() : []
+  const { name, token } = (keys.length === 2 && keys[0] === 'name' && keys[1] === 'token' ? l : {}) as { name?: unknown, token?: unknown }
+  if (typeof name !== 'string') return notBuilt(resource, 'an if: { lock } that is not { name, token }, its name a string')
+  const at = versionAt(resource, 'if: { lock }', token)
+  return at instanceof FeroError ? at : { kind: 'lock', name, token: at }
 }
 
 /** A write's options, read: its `if`, its `from`, its ttl in milliseconds. */
@@ -191,12 +214,13 @@ export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: T
     const body = encodeAskItem({ kind: 'write', write: askOf(w, marked) })
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
     // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
-    // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8). A touch's
+    // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8); a lock by
+    // its record's field 13 (5.16). A touch's
     // record holds the row's value, which only the leader reads: its op adds no result. Off, only
     // the frame's cap.
     const merge = op?.kind === 'merge'
     const ops = op === undefined || merge || op.kind === 'touch' ? 0 : 1
-    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0)
+    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0) + lockMore(w.guard)
     if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }

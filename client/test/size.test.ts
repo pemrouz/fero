@@ -6,6 +6,7 @@ import { FeroError } from '../src/error.ts'
 import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TTL_MORE, changeBytes } from '../src/size.ts'
 import { op, open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
+import { versionText } from '../src/codec/version.ts'
 import { type Change, putSteps } from '../src/codec/change.ts'
 import { Writer, varintLen } from '../src/codec/num.ts'
 import { fails, itemBytes, keyIn, lastWrite, opened, Script, settle, settled, type Any } from './script.ts'
@@ -149,6 +150,31 @@ test('W1: a batch is reckoned with its items summed: past the bound it is too-la
   await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'], value: 'x'.repeat(b) }])
   await f.batch([{ key: [k, 'a'], value: a }, { key: [k, 'b'.repeat(ops)], value: op.incr(1) }])
   assert.equal(s.kind('write').length, 2, 'at the bound each goes')
+})
+
+// ---- Under a lock (spec/SURFACE.md 5.16) ----
+
+test('a lock\'s bytes count in a record\'s bound, as the kernel\'s lock_more reckons them, its more-flags byte and field 13: a row that fits with no lock may be too-large under one, on a write and on a batch\'s item (write-surface.4; SHAPES 5.2)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  // `job` at (0, 5): the more-flags byte, the name's length and its 3 bytes, the token's two varints.
+  const lock = { name: 'job', token: versionText(0, 5) }
+  const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), ROOM_MOST - RECORD_MOST)
+  const e = await fails(f.set([k], 'x'.repeat(row - 6), { if: { lock } }))
+  assert.equal(e.code, 'too-large')
+  assert.equal(s.kind('write').length, 0, 'nothing sent')
+  await f.set([k], 'x'.repeat(row - 7), { if: { lock } })
+  assert.equal(lastWrite(s).write.guard.kind, 'lock', 'at the bound it goes')
+  const a = 'x'.repeat(500_000)
+  const first = changeBytes({ type: 'update', rows: [k], path: [], at: null, value: a })
+  const b = sized((n) => ({ type: 'update', rows: [k], path: ['b'], at: null, value: 'x'.repeat(n) }), ROOM_MOST - 2 * RECORD_MOST - first - 7)
+  const be = await fails(f.batch([{ key: [k], value: a, if: { lock } }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }]))
+  assert.equal(be.code, 'too-large')
+  assert.equal(s.kind('write').length, 1, 'nothing more sent')
+  await f.batch([{ key: [k], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }])
+  await f.batch([{ key: [k], value: a, if: { lock } }, { key: [k, 'b'], value: 'x'.repeat(b) }])
+  assert.equal(s.kind('write').length, 3, 'with no lock, and at the bound, each goes')
 })
 
 // ---- With a ttl (spec/SURFACE.md 5.13) ----
