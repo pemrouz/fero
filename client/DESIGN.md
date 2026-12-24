@@ -428,7 +428,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts` and `server: false` |
-| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`, `lock`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-target` | `signal` and `until` on `connect` |
 | `bad-path` | `at()`; `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
