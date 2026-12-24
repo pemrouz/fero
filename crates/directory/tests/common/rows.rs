@@ -3,7 +3,7 @@
 //! HEAL 4 names, and the other records' rows hold the directory's half of
 //! what a server or a client does.
 
-use directory::{Counts, Directory, Effect, Effects, Input, Why, MAX_ENTRIES};
+use directory::{Counts, Directory, Effect, Effects, Input, Takeover, Why, MAX_ENTRIES};
 use wire::frame::{HELLO, HINT, LISTING};
 use wire::link_heal::Link;
 
@@ -46,6 +46,8 @@ pub const ROWS: Table = &[
     ("same_inputs_any_seed_same_effects", same_inputs_any_seed_same_effects),
     ("link_holds_at_most_4096_entries", link_holds_at_most_4096_entries),
     ("full_link_takes_over_nothing_but_keeps_its_own", full_link_takes_over_nothing_but_keeps_its_own),
+    ("takeover_waits_50_to_249_ms_then_twice_the_range", takeover_waits_50_to_249_ms_then_twice_the_range),
+    ("takeover_tries_again_after_each_failure", takeover_tries_again_after_each_failure),
 ];
 
 /// `soft-directory.1`: each announced copy is found, in the order
@@ -623,4 +625,46 @@ fn full_link_takes_over_nothing_but_keeps_its_own() -> Result<(), String> {
     t.announce(L1, "orders", ID, C)?;
     same("orders once a withdrawal made room", t.lookup(L3, "orders")?, list(&[C]))?;
     same("passed over", t.d.counts().passed, 1)
+}
+
+/// `soft-directory.6` (spec/HEAL.md 2.13, "The take-over"): after one
+/// failure the wait is drawn from 50 to 249 ms, the range doubling with
+/// each further failure before a link is up, at most 5 s; an up starts it
+/// again. Over many seeds each range is met near both its ends.
+fn takeover_waits_50_to_249_ms_then_twice_the_range() -> Result<(), String> {
+    let mut seen = [(u64::MAX, 0u64); 8];
+    for seed in 0..2_000u64 {
+        let mut k = Takeover::new(seed);
+        for (fails, s) in seen.iter_mut().enumerate() {
+            let wait = k.failed().ok_or("a failure with no try after it")?;
+            *s = (s.0.min(wait), s.1.max(wait));
+            let most = (50 + (200u64 << fails) - 1).min(5_000);
+            hold((50..=most).contains(&wait), &format!("failure {fails} waits {wait} ms, past 50 to {most}"))?;
+        }
+        k.up();
+        let wait = k.failed().ok_or("a failure after an up with no try")?;
+        hold((50..=249).contains(&wait), &format!("after an up the wait is {wait} ms"))?;
+    }
+    for (fails, (low, high)) in seen.iter().enumerate() {
+        let most = (50 + (200u64 << fails) - 1).min(5_000);
+        hold(
+            *low < 50 + (200u64 << fails) / 20 && *high + most / 20 > most,
+            &format!("failure {fails}: waits from {low} to {high} ms"),
+        )?;
+    }
+    same("the longest wait", seen[7].1 <= 5_000 && seen[7].1 > 4_500, true)
+}
+
+/// `soft-directory.6`: whatever has failed, a server tries again, so one of
+/// the box's servers takes the host's place; the same seed draws the same
+/// waits.
+fn takeover_tries_again_after_each_failure() -> Result<(), String> {
+    let mut a = Takeover::new(9);
+    let mut b = Takeover::new(9);
+    for n in 0..40 {
+        let wait = a.failed();
+        hold(wait.is_some(), &format!("failure {n} has no try after it"))?;
+        same("the same seed's wait", wait, b.failed())?;
+    }
+    Ok(())
 }

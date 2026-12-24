@@ -18,7 +18,9 @@
 //!   project's machines'), so a link's end, a withdrawal and a lookup each
 //!   walk only what they touch; the rules (`soft-directory.4`, `.11`,
 //!   `.12`), a link's cap and the silence of a link, by a wheel of beats;
-//! - `index`: the hash indexes, keyed by the caller's seed.
+//! - `index`: the hash indexes, keyed by the caller's seed;
+//! - `takeover`: the waits of a server that would take the host's place
+//!   (`soft-directory.6`), drawn by `io` and the world alike.
 //!
 //! Rules this crate keeps, as flow does: no `std`, no `unsafe`, no I/O; it
 //! depends on `wire` and `rule` only; no floats, no `std` hashed
@@ -32,6 +34,7 @@ extern crate alloc;
 
 mod index;
 mod table;
+mod takeover;
 
 use alloc::vec::Vec;
 
@@ -42,6 +45,7 @@ use wire::Refused;
 
 use index::{Keys, NONE};
 use table::Table;
+pub use takeover::{Takeover, TAKEOVER_FROM, TAKEOVER_MOST, TAKEOVER_SPAN};
 
 /// A link to this directory, as the host numbers it.
 pub type LinkNo = u32;
