@@ -44,8 +44,9 @@ Each file's head says how it works.
 | `consensus/` | Node's Raft: the drive (`mod.rs`), its log, its verbs, the pings |
 | `hub.rs`, `hub/` | the line over several kernel threads, and which thread a group runs on (`seats.rs`) |
 | `handoff.rs` | what one kernel thread hands another |
+| `space.rs` | a thread's free space as `io` posts it, its share of the disk and the snapshot room; each group's level set from it |
 
-**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Not built yet: Node calls none of them.
+**Groups that heal** ([spec/HEAL.md](../../spec/HEAL.md)). Each is pure state with its own tests. Node feeds `full.rs` (`space.rs`, above); it calls none of the others yet.
 
 | File | Holds | HEAL |
 |---|---|---|

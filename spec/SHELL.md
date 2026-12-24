@@ -217,13 +217,13 @@ Rows that come during a flush go into the next round: that is group commit. A ro
 
 A segment is 64 MiB (`segment`), reserved at full size before it is named (`journal.18`) with `fallocate`: the blocks reserved and the size set, nothing written. Writing zeros instead makes every small flush beside it wait and writes every byte twice. A segment made beside a small flush adds about 50 µs to it (provisional).
 
-The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, all beside the journal's own flush. If the maker is late the journal thread waits.
+The segment maker keeps one spare ahead: `spare-<epoch>-<n>`, with its header, reserved, flushed, and its folder flushed (`journal.11`). When a round leaves less than `margin` (5 MiB) in the segment, the journal thread asks for the next one, named by the next chain number, and then makes its own flush. The maker fills in the spare's head, flushes it, renames it `journal-<epoch>-<chain>`, flushes the folder and makes the next spare, all beside the journal's own flush. If the maker is late the journal thread waits. It also keeps the reserve ahead, given only when no spare can be made (`journal.13`, `.14`; HEAL 2.11).
 
-Before its first write into a new segment the journal thread flushes what is left to flush in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare.
+Before its first write into a new segment the journal thread flushes what is left to flush in the old one. A row never crosses two segments: a round starts only with a margin left, and a margin holds the round's cap and the largest row (an entry with a batch of 1 MiB). `Dials::check` refuses dials that break this. A clean stop removes the spare and the reserve.
 
 #### When the disk fails
 
-- **Full.** It shows only when a spare is made, so it tears no row. The process stops `disk-full` (71) when it needs that segment. Not built yet: the reserve (`journal.13` to `.15`, slice 2).
+- **Full.** It shows only when a spare is made, so it tears no row; the journal opens the reserve, and with neither the process stops `disk-full` (71). Before then data writes are refused `disk-full` while posted free space is short (`journal.15`; HEAL 2.11).
 - **A failed write or flush** condemns the dir (`journal.12`), and so does a segment that cannot be made or named for another reason. The journal posts no mark and takes no more rows, writes `condemned-<epoch>` if it can, and the process stops `dir-condemned` (129). A flush is never tried again: Linux may drop the bytes and then report success. Boot refuses a dir with such a file in any retired folder, until slice 2's healing can bring its copies back as new ones.
 
 #### The reader
@@ -814,7 +814,7 @@ What a slice leaves out is a named refusal, never a stand-in (BUILD 3.2). The na
 | A server off Linux, or the addon off Linux x64 | start | `no-server-here` (126) |
 | Listening past loopback, without the test setting (`links.6`) | start | `config` (120), saying it is not built yet |
 | A start that fails on the system: no such dir, a disk or system call that fails | start | `config` (120), `the server did not start: ` and the system's words (V5-61) |
-| A full disk, with no reserve yet (`journal.13` to `.15`) | the next spare segment | `disk-full` (71); the process stops |
+| A full disk, the reserve too (`journal.13`, `.14`) | the next segment | `disk-full` (71); the process stops |
 | A failed write or flush (`journal.12`), or a file of another dir (SHAPES 6.2 field 6) | the journal thread, and each boot on that dir after | `dir-condemned` (129) |
 | A bad row with whole rows after it (`journal.16`) | boot | `group-tainted` (130) |
 | A file whose kind or version boot cannot read (`journal.17`) | boot | `dir-version` (131) |
@@ -825,7 +825,7 @@ A thread of the process that is gone is a fault, not a refusal: its sentence and
 
 No caller can meet the rest: member changes, snapshots, learners, and a transfer outside a test setting.
 
-Not built yet: slice 2 replaces the full disk's stop by the reserve and a `disk-full` that clears. It heals around a server stopped `dir-condemned` or `group-tainted`, as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). The stops themselves stay, unless the owner has a tainted copy heal in place of its stop (HEAL 7.3 item 10).
+Not built yet: slice 2 heals around a server stopped `dir-condemned` or `group-tainted`, as around a dead machine ([HEAL.md](HEAL.md) 2.5, 2.11). The stops themselves stay, unless the owner has a tainted copy heal in place of its stop (HEAL 7.3 item 10).
 
 ### 2.15 The kernel threads a server's groups share
 

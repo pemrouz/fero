@@ -8,9 +8,10 @@
 //! too), a ping that says full, and full past `evict.after`; off, all six
 //! are, so no level is ever entered.
 //!
-//! Node does not call `full.rs` yet (HEAL 6), so no world reaches its
-//! markers and `sim-run kernel-events --off` turns no table red for
-//! them: these rows are their bites.
+//! Node feeds `full.rs` from `space.rs`, and the `short` world (HEAL 5.1)
+//! reaches the level's and the door's markers; no table of `sim-run
+//! kernel-events --off` turns red for any of them, so these rows are their
+//! bites.
 //!
 //! Plants made by hand, each in a temporary edit, and the rows they
 //! turned red:

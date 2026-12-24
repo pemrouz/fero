@@ -33,6 +33,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `full_client.rs` | the Rust driver and its scripted clients, the stand-ins for `world/run.ts` and the TypeScript client, and the seed line's hash |
 | `full_monitor.rs`, `full_lapse.rs` | the monitors; the one for writes of a session after its lapse |
 | `full_machines.rs` | machines as a set that changes (spec/HEAL.md 5.1): the late starts, kills and wiped dirs a seed plans, the name each machine runs under, `grow`, `heal` and `wipe`, and the `voters` and `new-peer` monitors |
+| `full_short.rs` | `short` (spec/HEAL.md 5.1): disks that run short and free again, the free space posted to each kernel thread as `io` posts it, and the `disk-full` monitor |
 | `full_trace.rs` | `tape-read`: a server's tapes and journal read whole and strictly |
 | `replay.rs`, `replay_hub.rs` | a thread's tape fed to a fresh Node and its effects compared; the line's calls run again over several threads' replays |
 
@@ -58,6 +59,7 @@ Unit tests sit beside the code they test: the order of the executive's steps, th
 |---|---|
 | `full_world.rs`, `full_threads.rs` | `base` and `solo` seeds green on one thread and on a thread a group, a seed the same twice, the chaos and the hand-offs reached, seed 1's lines |
 | `full_plants.rs` | each rule `base` can plant, switched off in turn, is caught by the monitor its row names |
+| `full_short.rs` | `short`'s seeds 1 to 20 green under both settings, with writes refused `disk-full` among them |
 | `kernel_beside/` | seeded steps given to the kernel and to a plain model of each copy: judgements, answers, rows, log ends and batches alike, through gains, losses, drops and cuts, and between a seal and its append, where the world never judges |
 | `kernel_streams.rs` | in a log with calls and no deriver, no stream has bit 63 set, a deriver's mark |
 | `plain_shapes.rs`, `hand_readers.rs`, `slot.rs` | the plain codec against `wire`'s golden files; it and `wire` take and refuse the same hand-ins; the world's slot is SHAPES's |
