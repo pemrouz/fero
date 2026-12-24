@@ -2,10 +2,11 @@
 //! Raft (`presence-rows.5`; spec/SURFACE.md 5.17 pick 3), its peers'
 //! messages written by `tests/common/peers.rs`, as `tests/sessions.rs`
 //! does: a tied write of a session neither known nor lapsed is `retry`,
-//! judged by no group; a register applied, as leader or follower, makes it
-//! known; a lapse applied makes it lapsed, and its tied writes go on to meet
-//! `lapsed`; a replay rebuilds the set. And a group that takes no write
-//! seals the removes of a lapse fed to it (`presence-rows.6`).
+//! judged by no group, and so is a batch tied past its first item; a
+//! register applied, as leader or follower, makes it known; a lapse
+//! applied makes it lapsed, and its tied writes go on to meet `lapsed`; a
+//! replay rebuilds the set. And a group that takes no write seals the
+//! removes of a lapse fed to it (`presence-rows.6`).
 
 use alloc::collections::BTreeMap;
 
@@ -158,6 +159,46 @@ impl N {
         asks
     }
 
+    /// One ask of `items`, `(name, tied)`, each a whole-row set of the row
+    /// `[part, name]` of group 0's partition, in `stream`, number `number`:
+    /// a batch, its ask number.
+    pub fn batch(&mut self, name: &str, items: &[(&str, bool)], stream: u64, number: u64) -> u64 {
+        let ask = self.ask;
+        self.ask += 1;
+        let head = AskHead {
+            ask,
+            kind: AskKind::Write,
+            resource: resource_id("shop", name),
+            check: None,
+            stream,
+            number,
+            floor: 0,
+            copy: 0,
+            call_id: 1,
+            time_left: 1000,
+            before: number - 1,
+            stage: 0,
+            path: NO_PATH,
+            count: items.len() as u64,
+        };
+        let mut m = Vec::new();
+        let at = begin_ask(&mut m, &head);
+        let part = peers::part(0);
+        let mut v = Vec::new();
+        put_value(&mut v, &Value::Int(1));
+        for &(row, tied) in items {
+            let rows = [Step::Text(&part), Step::Text(row)];
+            if tied {
+                put_ask_tied_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), Guard::None, 0, None);
+            } else {
+                put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+            }
+        }
+        end_message(&mut m, at, 0).unwrap();
+        self.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
+        ask
+    }
+
     /// The code given to ask `ask`, if any yet.
     pub fn said(&self, ask: u64) -> Option<u8> {
         self.said.get(&ask).copied()
@@ -236,6 +277,26 @@ fn a_tied_write_of_a_session_not_known_is_retry_and_logged_nowhere() {
     let c = n.set(ORDERS, &row, t, 1, false);
     n.commit(ORDERS, 0);
     assert_eq!(n.said(c), Some(DONE));
+}
+
+/// A batch whose tied write is not its first is a tied ask all the same:
+/// for a session not known it is `retry` at the door and logged nowhere;
+/// once the session is known it is judged, each item.
+#[test]
+fn a_batch_tied_past_its_first_item_meets_the_door() {
+    let mut n = N::new(7);
+    n.gain(ORDERS, 0);
+    let s = session(0, 1);
+    n.gain(SESSIONS, peers::group_of(&lease(s)));
+    let items = [("x", false), ("y", true)];
+    let a = n.batch(ORDERS, &items, s, 1);
+    assert_eq!(n.said(a), Some(RETRY), "a session not known, tied on its second item");
+    assert_eq!(n.proposed(ORDERS, 0), 0, "judged by no group, logged nowhere");
+    n.register(s);
+    let b = n.batch(ORDERS, &items, s, 1);
+    assert_eq!(n.proposed(ORDERS, 0), 2, "judged once known, each item");
+    n.commit(ORDERS, 0);
+    assert_eq!(n.said(b), Some(DONE));
 }
 
 /// A lapsed session's tied write goes on to its group, which was fed the
