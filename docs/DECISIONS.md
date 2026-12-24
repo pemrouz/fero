@@ -954,3 +954,19 @@ REJECTED: holding G1 until the time reading passed, when its spread between roun
 Consequences:
 - G1 stands as built; nothing in it changes.
 - No other bar, budget or byte shape moves.
+
+## V5-82 — The directory's port, its projects and a cap on each link (2026-12-24; the owner's answers to spec/HEAL.md 7.3 items 7, 19 and 20, each the page's lean)
+
+Context: the soft directory (HEAL 2.13) runs on one server a machine and tells the processes on that machine where each project's servers are. Three points were the owner's before its host is built. `links.1` said a process listens on one port, but the directory is found at a fixed `rendezvous` address. `links.2` refuses a peer of another project, and a directory serves every project on its machine. And the directory took any number of entries from a link, of any size, from any process on the machine.
+
+Decision:
+1. **The hosting server listens on the `rendezvous` address beside its member port.** `links.1`'s text allows that second address while the process hosts the directory. It is what v4 did, and users see nothing new.
+2. **Directory links name no project and are not refused `wrong-project`.** `links.2` is a rule of member and client links.
+3. **One link holds at most 4,096 entries**, each name and address within SHAPES's own text bounds, and an announcement past that is refused. The cap is held in `soft-directory.4`'s words, beside the rule that an entry lives only while its link does, so it adds no record: a record of its own would put layer L1 past its budget even with headroom.
+
+REJECTED: the directory as a small process of its own, which adds a process users see; the directory on each server's member port, which changes the API's `rendezvous` setting; a `rendezvous` address a project, which changes how a resource is found; no cap, which lets one runaway process grow the host's memory without bound.
+
+Consequences:
+- `links.1`'s and `soft-directory.4`'s texts in spec/ledger.json say so; no record is added, and slice 2's last free place in its budget stays free.
+- G7's host is built on these three; HEAL 7.3 loses items 7, 19 and 20.
+- No bar or byte shape moves.
