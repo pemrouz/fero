@@ -339,7 +339,7 @@ test('S3 (spec/SURFACE.md 5.16 pick 4): a handler\'s write takes if: { lock: { n
         fenced = row.set(1, { if: { lock } })
         void row.n!.remove({ if: { lock } })
         void row.n!.set(op.incr(1), { if: { lock } })
-        const refusedHere = [row.set(1, { if: { lock: { name: 'job', token: 3 } } }), row.set(1, { if: { lock: { name: 'job' } } }),
+        const refusedHere: PromiseLike<unknown>[] = [row.set(1, { if: { lock: { name: 'job', token: 3 } } }), row.set(1, { if: { lock: { name: 'job' } } }),
           (ctx.batch as Batch)([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2, if: { lock: { name: 7, token: lock.token } } }])]
         return Promise.all(refusedHere.map((r) => outcome(r).then(code)))
       },
