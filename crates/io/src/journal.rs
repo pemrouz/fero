@@ -133,7 +133,7 @@ pub struct Buffer {
 impl Weigh for Buffer {
     /// Its rows' bytes, as the journal writes them.
     fn weight(&self) -> usize {
-        self.rows.iter().map(|r| usize::try_from(row_len(r)).unwrap_or(usize::MAX)).sum()
+        self.rows.iter().map(|r| usize::try_from(r.bytes()).unwrap_or(usize::MAX)).sum()
     }
 }
 
@@ -235,17 +235,6 @@ impl Offsets {
             }
         }
     }
-}
-
-/// A row's bytes in the journal: its head and its body.
-#[must_use]
-pub fn row_len(row: &Row) -> u64 {
-    u64::from(ROW_HEAD)
-        + match &row.body {
-            RowBody::Entry { batch, .. } => u64::from(ENTRY_HEAD) + u64::try_from(batch.len()).unwrap_or(u64::MAX),
-            RowBody::Cut { .. } => 16,
-            RowBody::Hard { .. } => 24,
-        }
 }
 
 /// Appends a row in SHAPES 6.3's bytes; a cut's field 1 from `offsets`,
@@ -799,7 +788,7 @@ impl Writer {
         let mut flush = false;
         let mut taken = 0u64;
         while let Some(q) = self.queue.front() {
-            let len = row_len(&q.row);
+            let len = q.row.bytes();
             assert!(
                 len <= self.dials.row,
                 "io: a row of {len} bytes, past the journal's largest row, is the caller's fault (spec/SHELL.md 2.3)"

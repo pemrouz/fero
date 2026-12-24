@@ -163,6 +163,22 @@ pub enum RowBody {
     },
 }
 
+impl Row {
+    /// Its bytes in the journal: SHAPES 6.3's head, then its body (an
+    /// entry's head and batch, a cut's 16 bytes, a hard state's 24). What
+    /// `io` writes, and what Node spends of a thread's free space
+    /// (spec/HEAL.md 2.11).
+    #[must_use]
+    pub fn bytes(&self) -> u64 {
+        u64::from(wire::journal::ROW_HEAD)
+            + match &self.body {
+                RowBody::Entry { batch, .. } => u64::from(wire::journal::ENTRY_HEAD) + len64(batch),
+                RowBody::Cut { .. } => 16,
+                RowBody::Hard { .. } => 24,
+            }
+    }
+}
+
 /// R12's list (SHAPES 10.4, kind 1; spec/SHELL.md 5.1): for each type 1
 /// entry of the `APPEND`s of the frame `bytes`, in the frame's order, the
 /// next of `rows` that is that entry's row, of its group, index, term and

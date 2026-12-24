@@ -192,7 +192,7 @@ fn rows_switch_segments_and_read_back() -> Result<(), String> {
     reads_as(&o2, &all)?;
     let b = booted(&o2)?;
     for p in &b.pieces {
-        let bytes: u64 = p.rows.iter().map(|r| ::io::journal::row_len(r) - 40).sum();
+        let bytes: u64 = p.rows.iter().map(|r| r.bytes() - 40).sum();
         check!(bytes <= JD.piece || p.rows.len() == 1, "a piece of {bytes} bytes");
         check!(p.first == p.rows[0].chain && p.last == p.rows.last().unwrap().chain, "a piece's ends");
     }
