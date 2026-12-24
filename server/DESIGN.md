@@ -123,7 +123,7 @@ The heal is not settled while Node has woken a main thread and no turn has come.
 
 #### Seeds that rest
 
-A seed whose number divides by 4 rests, on every configuration but `solo` and `still`: at least 1,800 calm ticks (`REST_TICKS`), past `session.ms`. So the leases of dead sessions run out while the world still stands. In such a seed client 0 also stops once, for `STOP_MS`, with a write open, so a session with work in flight lapses in every such configuration.
+A seed whose number divides by 4 rests, on every configuration but `solo` and `still`: at least 1,800 calm ticks (`REST_TICKS`), past `session.ms`. So the leases of dead sessions run out while the world still stands. In such a seed client 0 also stops once, for `STOP_MS`, with a write open and its session's register told `done`, so a session with work in flight lapses in every such configuration.
 
 #### The seed line
 
