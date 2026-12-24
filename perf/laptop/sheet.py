@@ -406,30 +406,21 @@ def look(d, warn):
 
 
 SERIES = (
-    ('perf08', 'PERF-08'), ('perf09', 'PERF-09'), ('perf09-meter', 'PERF-09 metered, and the work split'),
-    ('perf09-writer', 'PERF-09\'s per-writer half'), ('perf11', 'PERF-11'), ('p4-real', 'P4\'s batch line'),
-    ('kernel-step', 'The kernel step'), ('perf11-own', 'PERF-11, the measured server on half the processors alone'),
-    ('p4-real-own', 'P4\'s batch line, server 1 on half the processors alone'), ('line', 'The time inside takes'),
+    ('perf09', 'PERF-09'), ('perf08', 'PERF-08'), ('perf11', 'PERF-11'), ('p4-real', 'P4\'s batch line'),
+    ('perf09-meter', 'PERF-09 metered: the work split, the journal and the tape'),
 )
 
 
 def sitting(d, warn):
-    """The sitting on shared kernel threads (5.5, "Turns of builds and thread settings"): each series as `turns.py` read it, then the
-    dials' judges; nothing if it has not run."""
+    """The cut round's sitting (5.5, "What is owed"): each series as `turns.py` read it; nothing if it has not run."""
     if not os.path.isdir(d):
         return []
-    out = ['## Shared kernel threads against the base (after part 2)', warn,
-           'Each series by `perf/pins/turns.sh`: three rounds of `base` (the build before the kernel threads), `one` and `shared` in turn, '
-           'each run after the idle check, each form against the base of its kind as `turns.py` reads it. Then the link threads and the '
-           'spin as dials, by the page\'s rule. Where shared read worse than the base on PERF-11 or P4, both again on half the processors '
-           'alone; then the time inside takes. Recorded beside each pin\'s own bar.', '']
+    out = ['## The cut round against the commit before it (after part 2)', warn,
+           'Each series by `perf/pins/turns.sh`: three rounds of `base` (the commit before the round\'s first cut) and `shared` in turn, '
+           'PERF-09 metered also under `one`, each run after the idle check, each form against the base of its kind as `turns.py` reads '
+           'it. A cut is kept by the page\'s rule. Recorded beside each pin\'s own bar.', '']
     for name, title in SERIES:
         t = read(os.path.join(d, name, 'turns.txt'))
-        if t is None and name.endswith('-own'):
-            continue
-        out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
-    for dial, title in (('threads', 'The link threads, as a dial'), ('spin', 'The kernel thread\'s spin and the wake\'s window, as a dial')):
-        t = read(os.path.join(d, 'dials', dial + '.txt'))
         out += ['### ' + title, '', '```', (t or '(not run)').strip(), '```', '']
     return out
 
@@ -545,7 +536,7 @@ def main(d):
         out += tls(os.path.join(d, 'pins'))
         out += dials(os.path.join(d, 'dials'), warn)
         out += look(os.path.join(d, 'meter'), warn)
-        out += sitting(os.path.join(d, 'shared'), warn)
+        out += sitting(os.path.join(d, 'cut'), warn)
         out += ['## Part 2\'s rows that wait', warn, '| Row | Waits on |', '|---|---|'] + ['| %s | %s |' % w for w in WAITING] + ['']
 
     rows = wincpu(d)

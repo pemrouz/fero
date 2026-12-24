@@ -333,18 +333,15 @@ done
 for r in 1 2 3; do sed -i 's/ [0-9]* a core-second against / 999990 a core-second against /' "$fake/dials/spin-long-perf11-$r.txt"; done
 python3 -I "$ROOT/perf/dials/judge.py" judge spin "$fake/dials" | grep -qxF "spin=long does not pass: each run beats each of the code's on p4-real, but its median is worse than the code's worst on perf11" ||
   { echo "FAIL laptop-check: the spin's judge did not say why long does not pass"; exit 1; }
-# The sitting's section: each series' turns and the dials' judges, as they were written.
-mkdir -p "$fake/shared/perf11" "$fake/shared/dials"
-echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/shared/perf11/turns.txt"
-cp "$fake/dials/spin.txt" "$fake/shared/dials/spin.txt"
+# The sitting's section: each series' turns as they were written, a series not run said so.
+mkdir -p "$fake/cut/perf11"
+echo "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" > "$fake/cut/perf11/turns.txt"
 python3 -I "$LAP/sheet.py" "$fake" > "$fake/sheet.md"
-for want in '## Shared kernel threads against the base (after part 2)' '### PERF-11' \
+for want in '## The cut round against the commit before it (after part 2)' '### PERF-11' \
   "turns shared against base: middle 1 against the base's worst 2 a core-second, higher is better: worse" \
-  "### The kernel thread's spin and the wake's window, as a dial" 'verdict: spin moves from spin 50 wake 500 to none (spin 0 wake 0)'; do
+  '### PERF-09 metered: the work split, the journal and the tape' '(not run)'; do
   grep -qxF -- "$want" "$fake/sheet.md" || { echo "FAIL laptop-check: the sitting's section lacks: $want"; exit 1; }
 done
-grep -qF 'PERF-11, the measured server on half the processors alone' "$fake/sheet.md" &&
-  { echo "FAIL laptop-check: the sheet named a series on half the processors that did not run"; exit 1; }
 # data_pin runs inside steps that keep their folder in `d`; it must not set it.
 sed -n '/^data_pin() {/,/^}/p' "$LAP/run.sh" | grep -qE '^[[:space:]]*d=' &&
   { echo "FAIL laptop-check: data_pin sets d, a step's folder"; exit 1; }
@@ -426,4 +423,4 @@ sh "$ROOT/perf/pins/selftest.sh" | tail -1 | grep -qx 'ok pins selftest' || { ec
 for f in "$LAP"/*.sh "$LAP"/rivals/*/run.sh "$LAP"/rivals/tools-fetch.sh; do
   case $f in *tools-fetch.sh) bash -n "$f" ;; *) sh -n "$f" ;; esac
 done
-echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the sitting on shared threads and perf/pins's readers"
+echo "ok laptop-check: the copies are their sources with the allowed changes, the diffs are current, the self tests pass, the sheet reads part 2, the server pins, PERF-11, the rows on the addon, TLS both ways, the dials, PERF-09's look, the cut round's sitting and perf/pins's readers"
