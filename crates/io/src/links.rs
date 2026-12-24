@@ -8,6 +8,10 @@
 //! to the thread holding the fewest links. Each member this server dials
 //! (its name is the lower, `names`) has a slot on one thread, which dials
 //! it at the start and again `redial_ms` after each link to it ends.
+//! Thread 0 dials each `rendezvous` address the same way, with a caller's
+//! `HELLO` of role 3, on a link numbered with Node's `DIRECTORY` bit
+//! (spec/HEAL.md 2.13); its ends and its up are counted for the directory
+//! host ([`crate::dirhost::Watch`]).
 //!
 //! Link thread `t` of `n` numbers its links `t + 1`, `t + 1 + n` and so on,
 //! so a link's thread is `(link - 1) mod n` ([`thread_of`]). On every link
@@ -27,8 +31,8 @@
 //!
 //! A member link that reads no byte for 10 x `ping_ms`, and a link whose
 //! peer's `HELLO` has not come in that time, is closed for silence; a
-//! client link after its `HELLO` never is. A member link whose queued bytes
-//! pass `member_cap` is closed and dialled again.
+//! client or directory link after its `HELLO` never is. A member link
+//! whose queued bytes pass `member_cap` is closed and dialled again.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::io::ErrorKind;
@@ -124,6 +128,11 @@ pub struct Opts {
     /// answers as a TLS server and each member dialled is a TLS client.
     /// `None` in the product, where every link is the socket itself.
     pub keys: Option<sock::Keys>,
+    /// The `rendezvous` addresses thread 0 dials (spec/HEAL.md 2.13); none
+    /// when this server runs no directory.
+    pub rendezvous: Vec<SocketAddr>,
+    /// What the directory host is told of those links.
+    pub watch: Option<Arc<crate::dirhost::Watch>>,
 }
 
 /// Something a link brought, on the inbox of the link's kind.
@@ -260,7 +269,7 @@ impl Weigh for Out {
 /// The link thread of `link` when there are `threads`.
 #[must_use]
 pub fn thread_of(link: u32, threads: u32) -> usize {
-    usize::try_from(link.wrapping_sub(1) % threads.max(1)).unwrap_or(0)
+    usize::try_from((link & !kernel::DIRECTORY).wrapping_sub(1) % threads.max(1)).unwrap_or(0)
 }
 
 /// The kernel side's ends of the link threads' queues in.
@@ -505,12 +514,15 @@ impl Links {
             });
             let (tx, from_kernel) = mpsc::sync_channel(d.queue);
             outs.push(PortOut::new(tx, d.outbox, Some(Taker::Poll(Arc::clone(&wakers[t])))));
-            let slots = dialled
+            let mut slots: Vec<Slot> = dialled
                 .iter()
                 .enumerate()
                 .filter(|(j, _)| j % threads == t)
-                .map(|(_, &member)| Slot { member, link: None, at: 0 })
+                .map(|(_, &member)| Slot { to: To::Member(member), link: None, at: 0 })
                 .collect();
+            if t == 0 {
+                slots.extend(opts.rendezvous.iter().map(|&a| Slot { to: To::Directory(a), link: None, at: 0 }));
+            }
             workers.push(Worker {
                 t: u32::try_from(t).unwrap_or(0),
                 n,
@@ -537,6 +549,7 @@ impl Links {
                 quieted: None,
                 routing,
                 woken: Vec::new(),
+                watch: opts.watch.clone(),
             });
         }
         let mut handles = Vec::with_capacity(threads);
@@ -658,11 +671,19 @@ struct Peer {
     waker: Arc<Waker>,
 }
 
-/// A member this thread dials.
+/// Whom a slot dials.
+#[derive(Clone, Copy, Debug)]
+enum To {
+    /// The member at this place in `hosts`.
+    Member(usize),
+    /// A directory at a `rendezvous` address.
+    Directory(SocketAddr),
+}
+
+/// A member, or a directory, this thread dials.
 #[derive(Debug)]
 struct Slot {
-    /// Its place in `hosts`.
-    member: usize,
+    to: To,
     /// Its link now, if one is open.
     link: Option<u32>,
     /// When it is dialled next, while no link is open.
@@ -752,6 +773,8 @@ struct Worker {
     routing: Option<Routing>,
     /// The kernel threads something went up to this pass.
     woken: Vec<u64>,
+    /// What the directory host is told of this thread's directory links.
+    watch: Option<Arc<crate::dirhost::Watch>>,
     /// A test's timing of client asks.
     asks: Option<Arc<AskTimes>>,
     /// The test feature's keys, if its links run under TLS.
@@ -879,10 +902,27 @@ impl Worker {
         self.dials.ping_ms.saturating_mul(10)
     }
 
-    /// The next link number, if one is left below 2^31.
+    /// The address slot `k` dials.
+    fn address(&self, k: usize) -> SocketAddr {
+        match self.slots[k].to {
+            To::Member(m) => self.cluster.members[m].address,
+            To::Directory(a) => a,
+        }
+    }
+
+    /// Slot `k`'s link ended or its dial failed: a directory's is counted
+    /// for the directory host (spec/HEAL.md 2.13, "The take-over").
+    fn ended(&self, k: usize) {
+        if let (To::Directory(_), Some(w)) = (self.slots[k].to, &self.watch) {
+            w.failed();
+        }
+    }
+
+    /// The next link number, if one is left below 2^30, under Node's
+    /// `DIRECTORY` and local bits.
     fn number(&mut self) -> Option<u32> {
         let link = u64::from(self.t) + 1 + self.taken * u64::from(self.n);
-        let link = u32::try_from(link).ok().filter(|l| l & LOCAL == 0)?;
+        let link = u32::try_from(link).ok().filter(|l| l & (LOCAL | kernel::DIRECTORY) == 0)?;
         self.taken += 1;
         Some(link)
     }
@@ -947,16 +987,22 @@ impl Worker {
             if slot.link.is_some() || slot.at > now {
                 continue;
             }
-            let m = &self.cluster.members[slot.member];
-            let (address, name) = (m.address, m.name);
+            let (address, came) = match slot.to {
+                To::Member(m) => (self.cluster.members[m].address, Came::Dialled(self.cluster.members[m].name)),
+                To::Directory(a) => (a, Came::Directory),
+            };
             self.counts.dials.fetch_add(1, Ordering::Relaxed);
             self.slots[k].at = now + self.dials.redial_ms;
-            let Ok(s) = TcpStream::connect(address) else { continue };
+            let Ok(s) = TcpStream::connect(address) else {
+                self.ended(k);
+                continue;
+            };
             self.counts.links[self.ix()].fetch_add(1, Ordering::Relaxed);
-            match self.open(s, Came::Dialled(name), Some(k), now) {
+            match self.open(s, came, Some(k), now) {
                 Some(link) => self.slots[k].link = Some(link),
                 None => {
                     self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
+                    self.ended(k);
                 }
             }
         }
@@ -969,12 +1015,12 @@ impl Worker {
     fn open(&mut self, s: TcpStream, came: Came, slot: Option<usize>, now: u64) -> Option<u32> {
         let _ = s.set_nodelay(true);
         let keys = self.keys.as_ref();
-        let mut s = match slot.map(|k| self.cluster.members[self.slots[k].member].address.ip()) {
+        let mut s = match slot.map(|k| self.address(k).ip()) {
             None => Sock::taken(s, keys),
             Some(ip) => Sock::dialled(s, keys, ip),
         }
         .ok()?;
-        let link = self.number()?;
+        let link = self.number()? | if came == Came::Directory { kernel::DIRECTORY } else { 0 };
         self.poll.registry().register(s.tcp_mut(), token(link), Interest::READABLE | Interest::WRITABLE).ok()?;
         let mut hello = Vec::new();
         crate::link::hello(&self.cluster, self.disk, &self.seed, link, &mut hello);
@@ -1077,6 +1123,7 @@ impl Worker {
             if let Some(k) = c.slot {
                 self.slots[k].link = None;
                 self.slots[k].at = now + self.dials.redial_ms;
+                self.ended(k);
             }
             self.counts.links[self.ix()].fetch_sub(1, Ordering::Relaxed);
             return Ok(());
@@ -1116,6 +1163,11 @@ impl Worker {
                     Ok(None) => break,
                     Ok(Some(Got::Up { hello, role })) => {
                         c.up = Some(role);
+                        if role == Role::Directory {
+                            if let Some(w) = &self.watch {
+                                w.up();
+                            }
+                        }
                         match self.routing.as_mut() {
                             None => c.held.push_back((0, Arrived::Up { link, hello })),
                             Some(r) => {
@@ -1169,7 +1221,7 @@ impl Worker {
         let Some(role) = c.up else { return Ok(()) };
         while let Some((t, item)) = c.held.pop_front() {
             let ups = self.ups_of(t);
-            let inbox = if role == Role::Member { &ups.members } else { &ups.asks };
+            let inbox = if role == Role::Client { &ups.asks } else { &ups.members };
             match inbox.try_send(item) {
                 Ok(()) => {
                     if let Some(b) = &ups.kernel {

@@ -73,6 +73,9 @@ pub enum Came {
     Taken,
     /// Dialled, to the member with this name.
     Dialled([u8; 16]),
+    /// Dialled, to a directory at a `rendezvous` address (spec/HEAL.md
+    /// 2.13).
+    Directory,
 }
 
 /// What one link's bytes gave.
@@ -200,15 +203,18 @@ impl Inbound {
             return Err(Why::Shape);
         }
         // `links.2`: a peer of another project is refused. Off, it is
-        // taken.
-        if rule!("links.2", h.project != c.project, off = false) {
+        // taken. A directory serves every project of its box and names
+        // none (V5-83).
+        if self.came != Came::Directory && rule!("links.2", h.project != c.project, off = false) {
             return Err(Why::Project);
         }
         let mine = c.mine().name;
         let fits = match (h.role, self.came) {
-            // A member port takes no directory link (SHAPES 7.3, "A
-            // directory link's `HELLO`s").
-            (Role::Directory, _) => return Err(Why::Shape),
+            // A member port takes no directory link, and a link dialled to
+            // a directory takes the directory's own `HELLO` alone (SHAPES
+            // 7.3, "A directory link's `HELLO`s").
+            (Role::Directory, Came::Directory) if h.project.is_empty() => true,
+            (Role::Directory, _) | (_, Came::Directory) => return Err(Why::Shape),
             // Only a member with a lower name dials this server.
             (Role::Member, Came::Taken) => c.by_name(&h.member).is_some_and(|(_, m)| m.name < mine),
             (Role::Member, Came::Dialled(want)) => h.member == want,

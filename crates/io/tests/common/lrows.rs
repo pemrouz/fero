@@ -538,7 +538,17 @@ impl Side {
         let (atx, asks) = sync_channel(inbox);
         let (rtx, returns) = channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bound_bell()) };
-        let opts = Opts { cluster, open: false, seed: SEED, disk: DISK, dials, asks: None, keys };
+        let opts = Opts {
+            cluster,
+            open: false,
+            seed: SEED,
+            disk: DISK,
+            dials,
+            asks: None,
+            keys,
+            rendezvous: Vec::new(),
+            watch: None,
+        };
         let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
     }

@@ -35,6 +35,9 @@ wire = { path = "../wire" }
 # Node's rows as a step gives them, and boot and the reader hand back the
 # rows a `Boot` input holds. In-repo, no I/O, no std.
 kernel = { path = "../kernel" }
+# The soft directory's table and the take-over's waits, which the
+# directory host runs (spec/HEAL.md 2.13). In-repo, no I/O, no std.
+directory = { path = "../directory" }
 
 # Linux only (spec/SHELL.md 1.1): off Linux the crate is its start check
 # alone, which refuses `no-server-here`, and it takes no outside crate.

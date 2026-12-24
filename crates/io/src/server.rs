@@ -21,6 +21,7 @@
 //! but the kernel thread stops the process.
 
 use std::io::Write as _;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
@@ -119,6 +120,11 @@ pub struct Opts {
     /// a kernel thread a group beside the front, or at most T that the
     /// groups share (spec/SHELL.md 2.15).
     pub threads: Threads,
+    /// The box's `rendezvous` address (spec/HEAL.md 2.13): this server
+    /// links and announces to it, and when it is a loopback address tries
+    /// to host the soft directory there and takes the host's place when it
+    /// stops. `None`: no directory.
+    pub rendezvous: Option<SocketAddr>,
 }
 
 impl Opts {
@@ -151,6 +157,7 @@ impl Opts {
             tls: None,
             meter: None,
             threads: Threads::shared(),
+            rendezvous: None,
         }
     }
 }
@@ -239,6 +246,10 @@ pub struct Server {
     stats: Arc<Stats>,
     meter: Option<Arc<Meter>>,
     links: Option<Links>,
+    /// The directory host's thread, when `rendezvous` is set.
+    dirhost: Option<JoinHandle<()>>,
+    /// What it shows.
+    watch: Option<Arc<crate::dirhost::Watch>>,
     reader: Option<ReaderThread>,
     journal: Option<Journal>,
     tape: Option<TapeWriter>,
@@ -306,6 +317,7 @@ impl Server {
         let (atx, arx) = mpsc::sync_channel(o.links.queue);
         let (rtx, rrx) = mpsc::channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bell.clone()) };
+        let watch = o.rendezvous.map(|_| Arc::new(crate::dirhost::Watch::default()));
         let lopts = links::Opts {
             cluster: cluster.clone(),
             open: false,
@@ -314,6 +326,8 @@ impl Server {
             dials: o.links,
             asks: o.asks.clone(),
             keys: o.tls.clone(),
+            rendezvous: o.rendezvous.into_iter().collect(),
+            watch: watch.clone(),
         };
         let (links, to_links) = if grouped { Links::start_routed(lopts, ups) } else { Links::start(lopts, ups) }?;
         // Under `group` each thread's own rows are numbered from 1 each
@@ -466,7 +480,19 @@ impl Server {
             }
             _ => (Some(kthread), Some(answers_rx), None),
         };
+        // Only a loopback `rendezvous` is this box's to host (spec/HEAL.md
+        // 2.13, "The take-over").
+        let dirhost = match (o.rendezvous, &watch) {
+            (Some(rendezvous), Some(w)) if rendezvous.ip().is_loopback() => {
+                let seed = u64::from_le_bytes(seed[..8].try_into().unwrap_or([0; 8]));
+                let d = crate::dirhost::Opts { rendezvous, beat_ms: o.raft.ping_ms, seed };
+                Some(crate::dirhost::start(d, Arc::clone(w), Arc::clone(&stop))?)
+            }
+            _ => None,
+        };
         Ok(Server {
+            dirhost,
+            watch,
             stop,
             bell,
             kthread,
@@ -680,6 +706,13 @@ impl Server {
         }
     }
 
+    /// Whether this server hosts its box's soft directory (spec/HEAL.md
+    /// 2.13).
+    #[must_use]
+    pub fn hosting(&self) -> bool {
+        self.watch.as_ref().is_some_and(|w| w.hosting())
+    }
+
     /// What the kernel thread counts.
     #[must_use]
     pub fn stats(&self) -> &Arc<Stats> {
@@ -758,6 +791,9 @@ impl Server {
         }
         if let Some(l) = self.links.take() {
             l.stop();
+        }
+        if let Some(d) = self.dirhost.take() {
+            let _ = d.join();
         }
         if let Some(r) = self.reader.take() {
             r.stop();
