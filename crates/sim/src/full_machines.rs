@@ -83,6 +83,10 @@ impl FullConfig {
     pub const SHORT: FullConfig =
         FullConfig { name: "short", scripted: false, changes: Changes::Short, ..FullConfig::CHURN };
 
+    /// `quiet` (spec/HEAL.md 5.1): `base`'s world, its Nodes pinging every
+    /// 2 ms, so two `PING`s fit an election and Node runs quiet copies.
+    pub const QUIET: FullConfig = FullConfig { name: "quiet", ping_ms: Some(2), ..FullConfig::BASE };
+
     /// How many names its machines run under: the members of each Node.
     #[must_use]
     pub const fn names(&self) -> u32 {

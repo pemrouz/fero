@@ -25,8 +25,8 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 /** Some configurations of the world, 200 seeds each, each seed's line the kept one (world/sweep/). */
 const kept = (threads, configs, name = 'kept') => `node world/sweep.ts --kept --threads ${threads} --configs ${configs} --seeds 1..200 --jobs 3 --out target/world/${name}-${threads}`
 const FIRST = 'base,methods,lapse,disk,crash,two', REST = 'solo,derive,behind,cut,cut-one,churn,text-key'
-/** `short`, the full disk's world (spec/HEAL.md 5.1), 200 seeds green: its lines are not kept yet. */
-const short = (threads) => `node world/sweep.ts --threads ${threads} --configs short --seeds 1..200 --jobs 3 --out target/world/short-${threads}`
+/** `short` and `quiet`, the full disk's and quiet groups' worlds (spec/HEAL.md 5.1), 200 seeds green: their lines are not kept yet. */
+const green = (config, threads) => `node world/sweep.ts --threads ${threads} --configs ${config} --seeds 1..200 --jobs 3 --out target/world/${config}-${threads}`
 const tsTests = (glob) => `node --test --experimental-strip-types '${glob}'`
 
 /** set: quick, full, nightly or timed. cargo: takes the target folder. ends: how a line of the output starts. */
@@ -62,8 +62,10 @@ const GATES = [
   { id: 'ts-world', set: 'full', cargo: true, run: tsTests('world/**/*.test.ts') },
   { id: 'world-group', set: 'full', cargo: true, run: kept('group', FIRST), ends: 'ok sweep' },
   { id: 'world-one', set: 'full', cargo: true, run: kept('one', FIRST), ends: 'ok sweep' },
-  { id: 'world-short-group', set: 'full', cargo: true, run: short('group'), ends: 'ok sweep' },
-  { id: 'world-short-one', set: 'full', cargo: true, run: short('one'), ends: 'ok sweep' },
+  { id: 'world-short-group', set: 'full', cargo: true, run: green('short', 'group'), ends: 'ok sweep' },
+  { id: 'world-short-one', set: 'full', cargo: true, run: green('short', 'one'), ends: 'ok sweep' },
+  { id: 'world-quiet-group', set: 'full', cargo: true, run: green('quiet', 'group'), ends: 'ok sweep' },
+  { id: 'world-quiet-one', set: 'full', cargo: true, run: green('quiet', 'one'), ends: 'ok sweep' },
   { id: 'world-again', set: 'full', cargo: true, run: 'node world/run.ts --again --config base --seeds 1..20', ends: /^ok world: .*, again$/m },
   { id: 'codec-guard', set: 'full', cargo: true, run: 'node world/guard.ts', ends: 'ok codec guard' },
   { id: 'codec-guard-plants', set: 'full', cargo: true, run: 'node world/guard.ts --plants', ends: 'ok codec guard plants' },

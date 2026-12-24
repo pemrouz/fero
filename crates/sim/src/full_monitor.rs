@@ -961,6 +961,17 @@ impl Monitor {
                             }
                         }
                     }
+                    // A quiet copy's `QUIET`, read as Raft's verbs are
+                    // (spec/HEAL.md 5.1, `quiet`).
+                    frame::QUIET => {
+                        assert!(
+                            r != Some(Role::Client),
+                            "monitor: frames: server {server} sent a QUIET on client link {link}"
+                        );
+                        let _ = wire::raft_heal::read(frame::QUIET, m.flags, m.body, wire::raft::MOST).unwrap_or_else(
+                            |e| panic!("monitor: frames: server {server} sent a QUIET that does not read: {e:?}"),
+                        );
+                    }
                     v => panic!("monitor: frames: server {server} sent verb {v:#x}"),
                 }
             }

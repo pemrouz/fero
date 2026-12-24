@@ -162,6 +162,8 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer:
       if (t.startsWith('"')) return JSON.parse(t)
       if (/^\d/.test(t)) return toks[k] === '<<' ? num(`${t} << ${(k++, next())}`) : num(t)
       if (t === 'true' || t === 'false') return t === 'true'
+      if (t === 'None') return null
+      if (t === 'Some') return value()
       if (t.startsWith('Changes::')) return t.slice(9).toLowerCase()
       if (toks[k] === '{') return (k++, struct())
       const f = t.startsWith('kernel::flow::') ? new RegExp(`pub const ${t.slice(14)}: u64 = ([^;]+);`).exec(flow) : null
@@ -196,7 +198,7 @@ const rustConfigs = (): { all: string[], worlds: Record<string, unknown>, fewer:
 
 test('the copy of FullConfig is full.rs\'s, field for field, as are the module\'s world index and the names; the heal is runner.ts\'s', () => {
   const rust = rustConfigs()
-  assert.equal(rust.all.length, 16)
+  assert.equal(rust.all.length, 17)
   assert.deepEqual(Object.keys(WORLDS), rust.all, 'the same worlds, in the same order')
   assert.deepEqual(MODULE_WORLDS, rust.all, 'the module\'s worlds, by index, are FullConfig::ALL')
   for (const name of rust.all) assert.deepEqual(WORLDS[name], rust.worlds[name], `world ${name}`)
