@@ -42,6 +42,7 @@ pub const LINK_ROWS: &[(&str, Row)] = &[
     ("a_stream_cut_anywhere_gives_the_same_frames", a_stream_cut_anywhere_gives_the_same_frames),
     ("member_hellos_are_checked_against_the_list", member_hellos_are_checked_against_the_list),
     ("a_peer_of_another_project_is_refused", a_peer_of_another_project_is_refused),
+    ("a_directory_hello_on_a_member_port_closes_bad_shape", a_directory_hello_on_a_member_port_closes_bad_shape),
     ("a_frame_that_does_not_read_closes_bad_shape", a_frame_that_does_not_read_closes_bad_shape),
     ("a_frame_past_the_cap_closes_before_its_body", a_frame_past_the_cap_closes_before_its_body),
     ("a_frame_is_cut_only_once_its_header_is_whole", a_frame_is_cut_only_once_its_header_is_whole),
@@ -303,6 +304,20 @@ fn a_peer_of_another_project_is_refused() -> Result<(), String> {
     for (role, who) in [(Role::Client, [0; 16]), (Role::Member, lower(&c))] {
         let (got, end) = feed(&c, Came::Taken, &frame_of(&[hello_msg("other", role, who)]), &[]);
         check!(got.is_empty() && end == Some(Why::Project), "{role:?} of another project: {got:?}, {end:?}");
+    }
+    Ok(())
+}
+
+fn a_directory_hello_on_a_member_port_closes_bad_shape() -> Result<(), String> {
+    // A member port takes no directory link (SHAPES 7.3), taken or
+    // dialled, whatever member id it names.
+    let c = three();
+    let low = lower(&c);
+    for came in [Came::Taken, Came::Dialled(low)] {
+        for who in [[0; 16], low] {
+            let (got, end) = feed(&c, came, &frame_of(&[hello_msg(PROJECT, Role::Directory, who)]), &[]);
+            check!(got.is_empty() && end == Some(Why::Shape), "{came:?}, {who:?}: {got:?}, {end:?}");
+        }
     }
     Ok(())
 }
