@@ -693,7 +693,7 @@ fn spliced_frame_is_the_whole_frame() -> Result<(), String> {
     apply(&mut l, &u1(2, T + 1));
     let fx = seal(&mut l);
     let pieces = pieces_of(&fx, L1).ok_or("no frame")?;
-    let ping = wire::link::Ping { clock: 5, draining: false, retiring: false };
+    let ping = wire::link::Ping::at(5);
     let (mut out, mut splices) = (Vec::new(), Vec::<Splice>::new());
     wire::frame::begin(&mut out);
     wire::link::put_ping(&mut out, ping).map_err(|e| format!("{e:?}"))?;

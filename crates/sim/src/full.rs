@@ -3345,7 +3345,7 @@ mod tests {
             nonce: [5; 16],
         };
         wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
-        let ping = wire::link::Ping { clock: START_MS, draining: false, retiring: false };
+        let ping = wire::link::Ping::at(START_MS);
         wire::link::put_ping(&mut f, ping).expect("a PING writes");
         frame::seal(&mut f, frame::VERSION, &[]).expect("a frame seals");
         e.act(|w, out| w.client_send(c, 500, &f, out));

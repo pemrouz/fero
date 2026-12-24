@@ -1398,7 +1398,7 @@ impl Node {
             }
         }
         let mut msg = Vec::new();
-        let p = wire::link::Ping { clock: self.wall, draining: false, retiring: false };
+        let p = wire::link::Ping::at(self.wall);
         wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
         for link in due {
             self.send(link, &msg, out);
@@ -1413,7 +1413,7 @@ impl Node {
         let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
         if member && d.pings.up(link, self.now) {
             let mut msg = Vec::new();
-            let p = wire::link::Ping { clock: self.wall, draining: false, retiring: false };
+            let p = wire::link::Ping::at(self.wall);
             wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
             self.send(link, &msg, out);
         }
