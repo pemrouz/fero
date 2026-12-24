@@ -980,7 +980,7 @@ Each slice-2 record, its section here and its step, is a table this page gains a
 | `meta-catalog.4` | 2.14 | G10 | kernel (`version.rs`, `Gate::writes`) | G10's settings table: a write taken while the gate is read-only |
 | `meta-catalog.5` | 2.14 | G10 | kernel (`version.rs`, `version::take`; guarded in `home.rs`) | `roll`; model 10 |
 | `cluster-version.2` | 2.14 | G10 | kernel (`version.rs`, `version::raise`, on `heal/words.rs`'s `Words`) | `roll`; model 10 |
-| `cluster-version.3` | 2.14 | G10 | kernel (`version.rs`: `version::joins` in `Heal`'s pick and add, `version::check`) | `roll`: an old kernel made a copy |
+| `cluster-version.3` | 2.14 | G10 | kernel (`version.rs`: `version::joins` in `Heal::may_hold`, which the pick and the add ask, `version::check`) | `roll`: an old kernel made a copy |
 | `cluster-version.5` | 2.14 | G10 | kernel (`version.rs`, `version::raise`; guarded in `home.rs`) | G10's settings table: a version lowered |
 | `fold-version.1` | 2.14 | G10 | kernel (`version.rs`, `version::fold_due`) | `roll` with F-04 |
 | `fold-version.3` | 2.14 | G10 | kernel (`version.rs`, `Gate::fold`); TypeScript | no switch: it says what the version names; `.4` to `.7` hold it |

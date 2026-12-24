@@ -33,22 +33,19 @@ fn a_step_names_no_heap_word() {
     heal.none_but(
         &[
             ("-> Heal {", "made once a gain"),
-            ("pub fn answer(", "a new seat, once a voter: below"),
-            ("pub fn refused(", "the same"),
+            ("pub fn answer(", "a new seat, once a voter, a refused answer's too: below"),
             ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
             ("pub fn place_hint(", "the same, in a list that keeps its room"),
             ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
         ],
         &[],
     );
-    // `answer` and `refused` push only a seat they have not made: once an
-    // answer, the seat found first.
-    for head in ["pub fn answer(", "pub fn refused("] {
-        let answer = heal.item(head);
-        let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
-        let pushed = answer.find("push(").expect("an answer makes a seat");
-        assert!(found < pushed, "{head} finds the seat before it makes one");
-    }
+    // `answer` pushes only a seat it has not made: once an answer, the seat
+    // found first.
+    let answer = heal.item("pub fn answer(");
+    let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
+    let pushed = answer.find("push(").expect("an answer makes a seat");
+    assert!(found < pushed, "an answer finds the seat before it makes one");
     at("heal/words.rs").none_but(
         &[
             ("fn row(", "a new machine's row, once: `said`, `listed` and `spoke` make it here"),

@@ -201,6 +201,19 @@ struct Seat {
     stalled: bool,
 }
 
+impl Seat {
+    /// Whether its last answer came within `answer_ms`, two heartbeat
+    /// intervals (HEAL 2.4, "Answering now"), whatever its disk says.
+    fn answers_now(&self, f: &Facts<'_>, answer_ms: u64) -> bool {
+        f.now <= self.answered.saturating_add(answer_ms)
+    }
+
+    /// Whether it holds the commit index.
+    fn holds_commit(&self, f: &Facts<'_>) -> bool {
+        self.matched >= f.commit
+    }
+}
+
 /// One group's growth and healing, while this copy leads it.
 #[derive(Clone, Debug)]
 pub struct Heal {
@@ -340,19 +353,10 @@ impl Heal {
     /// A follower's refused answer (an `APPENDED` that refused the
     /// append), at `now`: it answers now, but its hint names its own log's
     /// end, which may hold another term's entries, so it raises nothing it
-    /// holds (`learners.3`). Its stalled flag is kept as an accepted
-    /// answer's is. Once an answer, on the hot path: no heap call once its
-    /// seat is made.
+    /// holds (`learners.3`): an answer whose match, 0, raises no seat's.
     #[inline]
     pub fn refused(&mut self, peer: u64, stalled: bool, now: u64) {
-        if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
-            if now >= s.answered {
-                s.answered = now;
-                s.stalled = stalled;
-            }
-            return;
-        }
-        self.seats.push(Seat { peer, matched: 0, answered: now, stalled });
+        self.answer(peer, 0, stalled, now);
     }
 
     /// A `TRANSFER` from `peer` at `now`, at this leader's term: the
@@ -819,20 +823,7 @@ impl Heal {
                 continue;
             }
             let Some((n, m)) = row(f, x) else { continue };
-            if self.gone_row(n, m) || full::says(m) {
-                continue;
-            }
-            // `meta-members.2` and `meta-catalog.3`: never a machine that
-            // is retiring, nor one that cannot run an allowed hash.
-            if rule!("meta-members.2", retiring(n, m), off = false) {
-                continue;
-            }
-            if !rule!("meta-catalog.3", n == 0 || f.words.runs(n, allowed), off = true) {
-                continue;
-            }
-            // `cluster-version.3` (`version::joins`): never a machine that
-            // has not said it speaks the group's version.
-            if !version::joins(f.words, n, f.home, f.own) {
+            if !self.may_hold(f, n, m, allowed) {
                 continue;
             }
             // `healing-self.16`: only a machine the leader's own link
@@ -1060,8 +1051,8 @@ impl Heal {
                 if !self.retiring(f, x) {
                     staying += 1;
                 }
-                match self.seats.iter().find(|s| s.peer == x) {
-                    Some(s) if s.matched >= f.commit => least = least.min(s.matched),
+                match self.seat(x) {
+                    Some(s) if s.holds_commit(f) => least = least.min(s.matched),
                     _ => all = false,
                 }
             }
@@ -1223,7 +1214,7 @@ impl Heal {
     /// retiring, its last answer said stalled, or its disk is full. A
     /// hand-back's ask from it is dropped.
     fn barred(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.barred_row(f, x) || self.seats.iter().any(|s| s.peer == x && said_stalled(s))
+        self.barred_row(f, x) || self.seat(x).is_some_and(said_stalled)
     }
 
     /// [`Heal::barred`] by the table of machines alone: no row, this
@@ -1241,17 +1232,21 @@ impl Heal {
         full::says(m)
     }
 
-    /// Whether follower `x`'s last answer came within two heartbeat
-    /// intervals and it holds the commit index: an answer moves it.
+    /// [`Heal::holds_now`] of follower `x`'s seat: an answer moves it.
     fn caught_up(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.seats.iter().any(|s| s.peer == x && self.holds_now(f, s))
+        self.seat(x).is_some_and(|s| self.holds_now(f, s))
     }
 
     /// Whether seat `s`'s last answer came within two heartbeat intervals
     /// and it holds the commit index.
     #[inline]
     fn holds_now(&self, f: &Facts<'_>, s: &Seat) -> bool {
-        f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
+        s.answers_now(f, self.opts.answer_ms) && s.holds_commit(f)
+    }
+
+    /// Follower `x`'s seat, if it answered since the seats were kept.
+    fn seat(&self, x: u64) -> Option<&Seat> {
+        self.seats.iter().find(|s| s.peer == x)
     }
 
     /// The best machine to pick for a new copy, among those `placed` does
@@ -1268,24 +1263,30 @@ impl Heal {
             if best.is_some_and(|(k, _)| key >= k) {
                 continue;
             }
-            if placed.contains(&m.peer) || self.gone_row(n, m) || full::says(m) {
-                continue;
-            }
-            if !rule!("healing-self.16", self.reached(f, n, m), off = true) {
-                continue;
-            }
-            if rule!("meta-members.2", retiring(n, m), off = false) {
-                continue;
-            }
-            if !rule!("meta-catalog.3", n == 0 || f.words.runs(n, allowed), off = true) {
-                continue;
-            }
-            if !version::joins(f.words, n, f.home, f.own) {
+            if placed.contains(&m.peer)
+                || !rule!("healing-self.16", self.reached(f, n, m), off = true)
+                || !self.may_hold(f, n, m, allowed)
+            {
                 continue;
             }
             best = Some((key, m.peer));
         }
         best.map(|(_, q)| q)
+    }
+
+    /// Whether row `n`, `m`, may take a new copy (HEAL 2.5, "How a pick
+    /// ranks machines"), but for the leader's reach of it, which the pick
+    /// and the add ask apart: the pick passes over one not reached, the
+    /// add dials it.
+    fn may_hold(&self, f: &Facts<'_>, n: u32, m: &Machine, allowed: &[u8]) -> bool {
+        // `meta-members.2`, `meta-catalog.3` and `cluster-version.3`: never
+        // a machine that is retiring, cannot run an allowed hash or has not
+        // said it speaks the group's version. Off, each such machine too.
+        !self.gone_row(n, m)
+            && !full::says(m)
+            && !rule!("meta-members.2", retiring(n, m), off = false)
+            && rule!("meta-catalog.3", n == 0 || f.words.runs(n, allowed), off = true)
+            && version::joins(f.words, n, f.home, f.own)
     }
 
     /// The spare to dial, among the machines `placed` does not name with
@@ -1364,35 +1365,29 @@ impl Heal {
         f.words.listed_at(n).is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
     }
 
-    /// Whether follower `x` answers now: its last answer within two
-    /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
-    /// now").
+    /// Whether follower `x` answers now (HEAL 2.4, "Answering now"): its
+    /// seat does, and its disk is not full.
     fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
-        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
-        !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
+        !disk_full(f, x) && self.seat(x).is_some_and(|s| s.answers_now(f, self.opts.answer_ms))
     }
 
     /// Whether follower `x` answers now and holds the commit index, for a
     /// promotion: `healing-self.14` and `learners.3`.
     fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
-        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
-        let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
+        let Some(s) = self.seat(x) else { return false };
+        let now = !disk_full(f, x) && s.answers_now(f, self.opts.answer_ms);
         // `healing-self.14`: only a learner that answers now. Off, one that
         // answered once.
         rule!("healing-self.14", now, off = true)
             // `learners.3`: only a learner caught up to the commit index.
             // Off, one behind.
-            && rule!("learners.3", s.matched >= f.commit, off = true)
+            && rule!("learners.3", s.holds_commit(f), off = true)
     }
 
-    /// Whether voter `y` answers now and holds the commit index, for a
-    /// surplus removal.
+    /// Whether voter `y` answers now, its disk not full, and holds the
+    /// commit index, for a surplus removal.
     fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
-        let full = row(f, y).is_some_and(|(_, m)| full::says(m));
-        self.seats.iter().any(|s| {
-            s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
-        })
+        !disk_full(f, y) && self.caught_up(f, y)
     }
 
     /// Whether placed machine `x` is gone to the leader, or said it is
@@ -1455,6 +1450,12 @@ fn said_stalled(s: &Seat) -> bool {
 fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
     let n = f.machines.server(x)?;
     f.machines.get(n).map(|m| (n, m))
+}
+
+/// Whether machine `x` says its disk is full (HEAL 2.11): then it does not
+/// answer now (HEAL 2.4, "Answering now").
+fn disk_full(f: &Facts<'_>, x: u64) -> bool {
+    row(f, x).is_some_and(|(_, m)| full::says(m))
 }
 
 /// Whether `x` is a voter of the group.
