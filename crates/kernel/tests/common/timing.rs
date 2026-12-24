@@ -55,25 +55,17 @@ pub type Warm = (u32, u32);
 /// The warming of most readings.
 pub const WARM: Warm = (3, 30);
 
-/// Warms each case with its yardstick before it, in turn, until each
-/// case's time holds within 5 % from one run to the next, at least `runs`'
-/// first and at most its second; gives the runs made.
-fn warm<W>(
-    w: &mut W,
-    runs: Warm,
-    cases: &mut [&mut dyn FnMut(&mut W) -> u128],
-    yard: &mut dyn FnMut(&mut W) -> u128,
-) -> u32 {
-    let mut last = vec![u128::MAX; cases.len()];
+/// Warms the case with its yardstick before it, in turn, until its time
+/// holds within 5 % from one run to the next, at least `runs`' first and at
+/// most its second; gives the runs made.
+fn warm<W>(w: &mut W, runs: Warm, case: &mut impl FnMut(&mut W) -> u128, yard: &mut impl FnMut(&mut W) -> u128) -> u32 {
+    let mut last = u128::MAX;
     let mut warmed = 0;
     while warmed < runs.1 {
-        let mut held = true;
-        for (case, last) in cases.iter_mut().zip(&mut last) {
-            black_box(yard(w));
-            let took = case(w);
-            held &= took.abs_diff(*last).saturating_mul(20) <= *last;
-            *last = took;
-        }
+        black_box(yard(w));
+        let took = case(w);
+        let held = took.abs_diff(last).saturating_mul(20) <= last;
+        last = took;
         warmed += 1;
         if warmed >= runs.0 && held {
             break;
@@ -126,7 +118,7 @@ pub fn time<W>(
     mut case: impl FnMut(&mut W) -> u128,
     mut yard: impl FnMut(&mut W) -> u128,
 ) -> Read {
-    let warmed = warm(w, runs, &mut [&mut case], &mut yard);
+    let warmed = warm(w, runs, &mut case, &mut yard);
     let before = room(w);
     let mut rounds = Rounds::default();
     for _ in 0..5 {
@@ -139,31 +131,6 @@ pub fn time<W>(
 /// The same, of a case and a yardstick that hold what they run on.
 pub fn time_alone(runs: Warm, mut case: impl FnMut() -> u128, mut yard: impl FnMut() -> u128) -> Read {
     time(&mut (), runs, |()| 0, |()| case(), |()| yard())
-}
-
-/// Two forms of one case, warmed together, then five rounds, each form's
-/// run right after a run of its yardstick. The order changes every round
-/// (`a` first in rounds 1, 3 and 5), so neither form is always the one that
-/// runs on a warmer cache.
-pub fn pair(
-    runs: Warm,
-    mut a: impl FnMut() -> u128,
-    mut b: impl FnMut() -> u128,
-    mut yard: impl FnMut() -> u128,
-) -> [Read; 2] {
-    let (mut a, mut b, mut yard) = (|(): &mut ()| a(), |(): &mut ()| b(), |(): &mut ()| yard());
-    let warmed = warm(&mut (), runs, &mut [&mut a, &mut b], &mut yard);
-    let (mut of_a, mut of_b) = (Rounds::default(), Rounds::default());
-    for round in 0..5 {
-        for turn in 0..2 {
-            if (round + turn) % 2 == 0 {
-                of_a.run(&mut (), &mut a, &mut yard);
-            } else {
-                of_b.run(&mut (), &mut b, &mut yard);
-            }
-        }
-    }
-    [of_a.read(warmed, 0), of_b.read(warmed, 0)]
 }
 
 /// A world of many copies, which a reading calls in turn.

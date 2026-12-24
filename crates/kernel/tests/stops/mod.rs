@@ -18,6 +18,7 @@
 pub mod rows;
 pub mod world;
 
+use kernel::members::Machines;
 use kernel::stop::{Dials, Kind};
 
 use crate::heals::{peer, Built, Got, NOW, W};
@@ -46,6 +47,20 @@ pub fn asked(w: &W, leaver: u8, age: u64) -> Built {
     let mut b = w.build();
     b.heal.leave(peer(leaver), NOW - age, &DIALS);
     b
+}
+
+/// Machine `x`'s number in `machines`, as Node gives a group's leader and
+/// voters to `stop::free`, `carried` and `keeps`: row 0 is this server,
+/// and a machine with no row is `u32::MAX`.
+#[must_use]
+pub fn row(machines: &Machines, x: u8) -> u32 {
+    machines.server(peer(x)).unwrap_or(u32::MAX)
+}
+
+/// The numbers of machines `of` in `machines`, as [`row`] gives each.
+#[must_use]
+pub fn rows(machines: &Machines, of: &[u8]) -> Vec<u32> {
+    of.iter().map(|&x| row(machines, x)).collect()
 }
 
 /// A step at [`NOW`] and the yes it gave, in letters.

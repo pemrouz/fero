@@ -17,12 +17,12 @@
 //! - `told, exit`: a thread's report at the front and the exit's check
 //!   after it, on a process of 8 kernel threads;
 //! - `drain sweep`: a thread's report in a drain, over every group it
-//!   follows: `stop::free_rows` on each, by the voters' and the leader's
-//!   row numbers, its leader up and draining, so the voters that stay are
+//!   follows: `stop::free` on each, by the voters' and the leader's row
+//!   numbers, its leader up and draining, so the voters that stay are
 //!   counted, then `Stop::told` and `Stop::exit`;
 //! - `leave sweep`: a thread's report in a leave: each group's `Going`
-//!   read (`Going::kept`), half done, and `stop::keeps_rows` on each not
-//!   done, then `Stop::told` and `Stop::exit`;
+//!   read (`Going::kept`), half done, and `stop::keeps` on each not done,
+//!   then `Stop::told` and `Stop::exit`;
 //! - `hold`: a held copy's look at an append offered past its log's end
 //!   (`Going::takes`), the commit index moving at each, as under steady
 //!   writes;
@@ -40,27 +40,21 @@
 //! shared box moves both, and the line prints the median of 5 of each and
 //! the median of the 5 ratios. Before the 5, the cases and the yardstick
 //! run in turn until each case's time holds within 5 % from one run to the
-//! next, at least 10 runs and at most 60. Two forms are read in pairs:
-//! warmed together, then in each of the 5 rounds both run, each after its
-//! own yardstick, the kept form first in rounds 1, 3 and 5 and the other
-//! first in 2 and 4, so neither always runs second on a warm cache. The
-//! inputs go through `black_box`, so none is worked out ahead.
+//! next, at least 10 runs and at most 60. The inputs go through
+//! `black_box`, so none is worked out ahead.
 //!
-//! The pairs. The front's sum moved by each report's difference (kept)
-//! against the sum taken again over every thread at each report
-//! (`Summed` below): 6.9 against 10.3 ns for a report and the exit's
-//! check on 8 threads. A sweep by the voters' row numbers, which Node
-//! finds once at each config change (kept), against the same sweep by
-//! peer id (`stop::free`, `stop::keeps`), which looks each voter up in
-//! the table's tree: a drain's 3.8 to 4.1 ns a group against 9.0 to 9.5
-//! at 100 and 4,096 groups (about 57 % less), 8.9 to 9.4 against 11.7 to
-//! 12.0 ns at one; a leave's 2.4 to 2.7 against 4.8 to 5.1 (about half),
-//! the same at one, in two readings.
-//! Earlier pairs, kept in the history: the peer-id form with the
-//! leader's row found once against the form that found it twice, 16 to
-//! 22 % less a group; and `Going` with its ask's time `u64::MAX` before
-//! the first in place of an `Option`, 24 bytes in place of 32, a leave's
-//! sweep the same within the swing, so not kept.
+//! The faster forms tried, and kept, each read beside the other in turn
+//! on this box. The front's sum moved by each report's difference, against
+//! the sum taken again over every thread at each report: 6.9 against 10.3
+//! ns for a report and the exit's check on 8 threads. A sweep by the
+//! voters' row numbers, which Node finds once at each config change,
+//! against the same sweep by peer id, which looks each voter up in the
+//! table's tree: a drain's 3.8 to 4.1 ns a group against 9.0 to 9.5 at 100
+//! and 4,096 groups (about 57 % less), 8.9 to 9.4 against 11.7 to 12.0 ns
+//! at one; a leave's 2.4 to 2.7 against 4.8 to 5.1 (about half), the same
+//! at one. Tried and not kept: `Going` with its ask's time `u64::MAX`
+//! before the first in place of an `Option`, 24 bytes in place of 32, a
+//! leave's sweep the same within the swing.
 //!
 //! Read on this box, the box's swing about twice from one run to the next
 //! (each line's ratio to its yardstick holds better): each read of a
@@ -98,12 +92,12 @@ use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
 use kernel::heal::{Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
-use kernel::stop::{free, free_rows, keeps, keeps_rows, Dials, Going, Kind, Report, Stop};
+use kernel::stop::{free, keeps, Dials, Exit, Going, Kind, Report, Stop};
 use kernel::version::{self, Build, Gate, Held};
 
 #[path = "common/timing.rs"]
 mod timing;
-use timing::{places, shown, time_alone, timed, Read, Warm};
+use timing::{places, shown, time_alone, timed, Warm};
 
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
@@ -115,100 +109,14 @@ const DIALS: Dials = Dials { leave_ms: 20_000 };
 /// The kernel threads of the front's cases.
 const THREADS: u32 = 8;
 
-/// The front's stop with its sum taken again over every thread at each
-/// report, read beside the kept form, which moves the sum by the
-/// difference.
-struct Summed {
-    due: u64,
-    reports: Vec<Option<Report>>,
-    sum: Report,
-    unheard: u32,
-}
-
-impl Summed {
-    fn new(now: u64, leave_ms: u64, threads: u32) -> Summed {
-        Summed {
-            due: now + leave_ms,
-            reports: vec![None; usize::try_from(threads).unwrap()],
-            sum: Report::default(),
-            unheard: threads,
-        }
-    }
-
-    #[inline]
-    fn told(&mut self, thread: u32, r: Report) {
-        let Some(slot) = self.reports.get_mut(usize::try_from(thread).unwrap()) else { return };
-        *slot = Some(r);
-        let mut sum = Report::default();
-        let mut unheard = 0;
-        for s in &self.reports {
-            match s {
-                Some(r) => {
-                    sum.asks += r.asks;
-                    sum.calls += r.calls;
-                    sum.held += r.held;
-                    sum.carried += r.carried;
-                }
-                None => unheard += 1,
-            }
-        }
-        self.sum = sum;
-        self.unheard = unheard;
-    }
-
-    #[inline]
-    fn exit(&self, now: u64) -> u8 {
-        let r = self.sum;
-        if self.unheard == 0 && r.asks == 0 && r.calls == 0 && r.held == 0 {
-            1
-        } else if now < self.due {
-            0
-        } else {
-            2
-        }
-    }
-}
-
-/// The calls the front's case makes, so one case times either form.
-trait Front {
-    fn told(&mut self, thread: u32, r: Report);
-    fn exits(&self, now: u64) -> u8;
-}
-
-impl Front for Stop {
-    #[inline]
-    fn told(&mut self, thread: u32, r: Report) {
-        Stop::told(self, thread, r);
-    }
-
-    #[inline]
-    fn exits(&self, now: u64) -> u8 {
-        match Stop::exit(self, now) {
-            kernel::stop::Exit::Wait => 0,
-            kernel::stop::Exit::Clean => 1,
-            kernel::stop::Exit::Due => 2,
-        }
-    }
-}
-
-impl Front for Summed {
-    #[inline]
-    fn told(&mut self, thread: u32, r: Report) {
-        Summed::told(self, thread, r);
-    }
-
-    #[inline]
-    fn exits(&self, now: u64) -> u8 {
-        Summed::exit(self, now)
-    }
-}
-
 /// The fewest warming runs, and the most.
 const WARM: Warm = (10, 60);
 
-/// One line: a case's median time, its yardstick's, the median ratio, and
-/// with `groups` above 1 the time a group.
-fn line(name: &str, groups: u32, inputs: u32, r: &Read) {
+/// A case beside its yardstick: a line of its median time, its
+/// yardstick's, the median ratio, and with `groups` above 1 the time a
+/// group.
+fn read(name: &str, groups: u32, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
+    let r = time_alone(WARM, case, yard);
     let each = if groups > 1 { format!(", {} ns a group", shown(r.case / u128::from(groups))) } else { String::new() };
     println!(
         "{name:<28} {:>9} ns, its yardstick {:>9} ns, {} times{each}; warmed {}, {inputs} inputs",
@@ -217,26 +125,6 @@ fn line(name: &str, groups: u32, inputs: u32, r: &Read) {
         places(r.ratio),
         r.warmed,
     );
-}
-
-/// A case beside its yardstick: its line.
-fn read(name: &str, groups: u32, inputs: u32, case: impl FnMut() -> u128, yard: impl FnMut() -> u128) {
-    line(name, groups, inputs, &time_alone(WARM, case, yard));
-}
-
-/// The kept form and the other, in turn: a line each.
-fn pair(
-    name: &str,
-    other: &str,
-    groups: u32,
-    inputs: u32,
-    kept: impl FnMut() -> u128,
-    first: impl FnMut() -> u128,
-    yard: impl FnMut() -> u128,
-) {
-    let [k, f] = timing::pair(WARM, kept, first, yard);
-    line(&format!("{name}, kept"), groups, inputs, &k);
-    line(&format!("{name}, {other}"), groups, inputs, &f);
 }
 
 /// A heal's step on a built world at `now`, its facts built as Node
@@ -290,12 +178,9 @@ fn stopping(w: &W, kind: Option<Kind>) -> Built {
 }
 
 /// A thread's groups: each three voters of five machines, this server `A`
-/// among them, led by another, by peer id and by row number, and the table
-/// of machines as `A` holds it.
+/// among them, led by another, by their row numbers in the table of
+/// machines as `A` holds it, which comes with them.
 struct Groups {
-    me: u64,
-    voters: Vec<[u64; 3]>,
-    leaders: Vec<u64>,
     rows: Vec<[u32; 3]>,
     leader_rows: Vec<u32>,
     machines: Machines,
@@ -304,56 +189,43 @@ struct Groups {
 fn groups(n: u32, says: u8) -> Groups {
     let w = healthy().with(D, UP).with(E, UP).says(B, says).says(C, says);
     let machines = w.build().machines;
+    let row = |x: u8| machines.server(peer(x)).unwrap();
     let others = [B, C, D, E];
-    let mut voters = Vec::new();
-    let mut leaders = Vec::new();
+    let mut rows = Vec::new();
+    let mut leader_rows = Vec::new();
     for k in 0..n {
         let k = usize::try_from(k).unwrap();
         let (x, y) = (others[k % 4], others[(k + 1) % 4]);
-        voters.push([peer(A), peer(x), peer(y)]);
-        leaders.push(peer(x));
+        rows.push([row(A), row(x), row(y)]);
+        leader_rows.push(row(x));
     }
-    let row = |p: u64| machines.server(p).unwrap();
-    let rows = voters.iter().map(|v| v.map(row)).collect();
-    let leader_rows = leaders.iter().map(|&l| row(l)).collect();
-    Groups { me: peer(A), voters, leaders, rows, leader_rows, machines }
+    Groups { rows, leader_rows, machines }
 }
 
-/// A drain's report over `g`, then the front's report and exit, by the
-/// voters' row numbers (`free_rows`) or by their peer ids (`free`).
+/// A drain's report over `g`, then the front's report and exit.
 #[inline]
-fn drain_sweep(g: &Groups, front: &mut Stop, now: u64, by_rows: bool) -> u8 {
-    let me = black_box(g.me);
+fn drain_sweep(g: &Groups, front: &mut Stop, now: u64) -> Exit {
     let mut held = 0;
-    if by_rows {
-        for (v, &l) in g.rows.iter().zip(&g.leader_rows) {
-            held += u32::from(!free_rows(Some(l), v, &g.machines));
-        }
-    } else {
-        for (v, &l) in g.voters.iter().zip(&g.leaders) {
-            held += u32::from(!free(me, l, v, &g.machines));
-        }
+    for (v, &l) in g.rows.iter().zip(&g.leader_rows) {
+        held += u32::from(!free(Some(l), v, &g.machines));
     }
     front.told(0, Report { asks: 0, calls: 0, held, carried: 0 });
-    front.exits(now)
+    front.exit(now)
 }
 
 /// A leave's report over `g` and `parts`, then the front's report and
-/// exit, by the voters' row numbers (`keeps_rows`) or by their peer ids
-/// (`keeps`).
+/// exit.
 #[inline]
-fn leave_sweep(g: &Groups, parts: &mut [Going], front: &mut Stop, now: u64, by_rows: bool) -> u8 {
-    let me = black_box(g.me);
+fn leave_sweep(g: &Groups, parts: &mut [Going], front: &mut Stop, now: u64) -> Exit {
     let (mut held, mut carry) = (0, 0);
-    for ((v, r), p) in g.voters.iter().zip(&g.rows).zip(parts.iter_mut()) {
+    for (v, p) in g.rows.iter().zip(parts.iter_mut()) {
         if !p.kept(black_box(10)) {
             held += 1;
-            let k = if by_rows { keeps_rows(r, &g.machines) } else { keeps(me, v, &g.machines) };
-            carry += u32::from(k);
+            carry += u32::from(keeps(v, &g.machines));
         }
     }
     front.told(0, Report { asks: 0, calls: 0, held, carried: carry });
-    front.exits(now)
+    front.exit(now)
 }
 
 #[test]
@@ -464,60 +336,38 @@ fn speed() {
         word(inputs, 1),
     );
 
-    println!("the front, a thread's report and the exit, the kept form and the sum taken again in turn:");
-    let (mut kept, mut summed) = (Stop::new(Kind::Drain, NOW, 20_000, THREADS), Summed::new(NOW, 20_000, THREADS));
+    println!("the front, a thread's report and the exit:");
+    let mut front = Stop::new(Kind::Drain, NOW, 20_000, THREADS);
     let report = |k: u32| Report { asks: k & 1, calls: (k >> 1) & 1, held: (k >> 2) & 3, carried: 0 };
-    pair(
-        "told, exit",
-        "summed",
-        1,
-        inputs,
-        || timed(inputs, |k| front_case(&mut kept, k, report(k))),
-        || timed(inputs, |k| front_case(&mut summed, k, report(k))),
-        word(inputs, 1),
-    );
+    read("told, exit", 1, inputs, || timed(inputs, |k| front_case(&mut front, k, report(k))), word(inputs, 1));
 
     for n in [1, 100, 4_096] {
         let inputs = 2_000_000 / n.min(1_000);
         println!("{n} groups:");
         let g = groups(n, DRAINING);
-        let (mut kfront, mut ofront) = (Stop::new(Kind::Drain, NOW, 20_000, 1), Stop::new(Kind::Drain, NOW, 20_000, 1));
-        assert!(!free(peer(A), g.leaders[0], &g.voters[0], &g.machines), "the leader drains: the follower stays");
-        for (k, (v, &l)) in g.voters.iter().zip(&g.leaders).enumerate() {
-            let r = free_rows(Some(g.leader_rows[k]), &g.rows[k], &g.machines);
-            assert_eq!(free(g.me, l, v, &g.machines), r, "the same answer");
-        }
-        pair(
+        let mut front = Stop::new(Kind::Drain, NOW, 20_000, 1);
+        assert!(!free(Some(g.leader_rows[0]), &g.rows[0], &g.machines), "the leader drains: the follower stays");
+        read(
             &format!("drain sweep, {n}"),
-            "by peer id",
             n,
             inputs,
-            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut kfront, NOW, true)))),
-            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut ofront, NOW, false)))),
+            || timed(inputs, |_| consume(black_box(drain_sweep(black_box(&g), &mut front, NOW)))),
             word(inputs, n),
         );
         let g = groups(n, 0);
-        let (mut kfront, mut pfront) = (Stop::new(Kind::Leave, NOW, 20_000, 1), Stop::new(Kind::Leave, NOW, 20_000, 1));
-        let parts = |n: u32| -> Vec<Going> {
-            (0..n)
-                .map(|k| {
-                    let mut p = Going::new();
-                    p.yes(10 - u64::from(k & 1), 10);
-                    p
-                })
-                .collect()
-        };
-        let (mut kept, mut by_peer) = (parts(n), parts(n));
-        for (v, r) in g.voters.iter().zip(&g.rows) {
-            assert_eq!(keeps(g.me, v, &g.machines), keeps_rows(r, &g.machines), "the same answer");
-        }
-        pair(
+        let mut front = Stop::new(Kind::Leave, NOW, 20_000, 1);
+        let mut parts: Vec<Going> = (0..n)
+            .map(|k| {
+                let mut p = Going::new();
+                p.yes(10 - u64::from(k & 1), 10);
+                p
+            })
+            .collect();
+        read(
             &format!("leave sweep, {n}"),
-            "by peer id",
             n,
             inputs,
-            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut kept, &mut kfront, NOW, true)))),
-            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut by_peer, &mut pfront, NOW, false)))),
+            || timed(inputs, |_| consume(black_box(leave_sweep(black_box(&g), &mut parts, &mut front, NOW)))),
             word(inputs, n),
         );
 
@@ -612,9 +462,9 @@ fn consume<T>(v: T) {
 
 /// The front's case: a report, then the exit's check.
 #[inline]
-fn front_case(f: &mut impl Front, k: u32, r: Report) {
+fn front_case(f: &mut Stop, k: u32, r: Report) {
     black_box(&mut *f).told(black_box(k % THREADS), black_box(r));
-    black_box(f.exits(black_box(NOW)));
+    black_box(f.exit(black_box(NOW)));
 }
 
 mod versions;

@@ -40,7 +40,7 @@ use kernel::heal::Heal;
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{self, Exit, Going, Kind, Report, Stop};
 
-use super::{DIALS, LEAVE};
+use super::{row, rows, DIALS, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, M, NOW, OPTS, UP, W};
 
 /// The most machines.
@@ -479,13 +479,9 @@ fn report(w: &mut World, i: usize) -> Report {
                 .iter()
                 .any(|&v| v != s && !w.gone[usize::from(v)] && w.heard[usize::from(v)] & (DRAINING | RETIRING) == 0),
             Kind::Drain => {
-                let leader = grp.leader.map_or(0, peer);
                 let view = w.view(s, g).build();
-                let free = stop::free(peer(s), leader, &peers(&grp.voters), &view.machines);
-                let at = |l: u8| view.machines.server(peer(l)).unwrap_or(u32::MAX);
-                let rows: Vec<u32> = grp.voters.iter().map(|&v| at(v)).collect();
-                assert_eq!(free, stop::free_rows(grp.leader.map(at), &rows, &view.machines), "free by rows");
-                !free
+                let leader = grp.leader.map(|l| row(&view.machines, l));
+                !stop::free(leader, &rows(&view.machines, &grp.voters), &view.machines)
             }
             // A group it leads is held until handed over, as a group it is
             // in is until its yes holds (the model's `Exit`).
@@ -496,11 +492,7 @@ fn report(w: &mut World, i: usize) -> Report {
         };
         if held {
             r.held += 1;
-            let keeps = stop::keeps(peer(s), &peers(&w.groups[g].voters), &me.machines);
-            let rows: Vec<u32> =
-                w.groups[g].voters.iter().map(|&v| me.machines.server(peer(v)).unwrap_or(u32::MAX)).collect();
-            assert_eq!(keeps, stop::keeps_rows(&rows, &me.machines), "keeps by rows");
-            if keeps {
+            if stop::keeps(&rows(&me.machines, &w.groups[g].voters), &me.machines) {
                 r.carried += 1;
             }
         }

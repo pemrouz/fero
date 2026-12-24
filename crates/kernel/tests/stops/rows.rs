@@ -4,7 +4,7 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, same, step_yes, stopping, Table, DIALS, LEAVE};
+use super::{asked, hold, row, rows, same, step_yes, stopping, Table, DIALS, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
 pub const ROWS: Table = &[
@@ -242,15 +242,15 @@ fn out_and_cut_off() -> W {
 /// carried, yet keeps it, and the leave waits on for its yes.
 fn a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time() -> Result<(), String> {
     let b = out_and_cut_off().build();
-    let three = peers(&[A, C, D]);
-    hold(!carried(peer(B), &three, &b.machines), "a group carried with no voter heard")?;
-    let kept = keeps(peer(B), &three, &b.machines);
+    let three = rows(&b.machines, &[A, C, D]);
+    hold(!carried(&three, &b.machines), "a group carried with no voter heard")?;
+    let kept = keeps(&three, &b.machines);
     hold(kept, "a group the leaver is no voter of does not keep it")?;
     let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
     same("past the due time", s.exit(T + LEAVE), Exit::Wait)?;
     let w = healthy().st(B, St::Down(10)).st(C, St::Down(10));
     let b = w.build();
-    hold(!keeps(peer(A), &peers(&[A, B, C]), &b.machines), "a voter's group that cannot be carried keeps it")
+    hold(!keeps(&rows(&b.machines, &[A, B, C]), &b.machines), "a voter's group that cannot be carried keeps it")
 }
 
 /// Past `leave.ms`, a leave that holds no group exits as a drain does, a
@@ -286,7 +286,7 @@ fn a_new_ask_goes_to_the_target_then_the_leader() -> Result<(), String> {
 /// `free` on world `w`, this server `A` following `B`'s group of three.
 fn free_of(w: &W) -> bool {
     let b = w.build();
-    free(peer(A), peer(B), &peers(&[A, B, C]), &b.machines)
+    free(Some(row(&b.machines, B)), &rows(&b.machines, &[A, B, C]), &b.machines)
 }
 
 /// `clean-stop.7`: the leader `B` is draining and `C` too: no majority
@@ -309,10 +309,10 @@ fn a_draining_follower_goes_when_the_voters_that_stay_are_a_majority() -> Result
     hold(free_of(&healthy()), "a follower waits though no other voter drains")?;
     // Five voters, the leader `B` draining: `C`, `D` and `E` stay.
     let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).build();
-    let five = peers(&[A, B, C, D, E]);
-    hold(free(peer(A), peer(B), &five, &b.machines), "a follower waits though three of five stay")?;
+    let (leader, five) = (Some(row(&b.machines, B)), rows(&b.machines, &[A, B, C, D, E]));
+    hold(free(leader, &five, &b.machines), "a follower waits though three of five stay")?;
     let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).says(C, DRAINING).build();
-    hold(!free(peer(A), peer(B), &five, &b.machines), "a follower left with two of five staying")
+    hold(!free(leader, &five, &b.machines), "a follower left with two of five staying")
 }
 
 /// The clean-stop model's third finding: pings lag, so `B` may drain
@@ -322,19 +322,26 @@ fn a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain() -> Res
 }
 
 fn a_gone_voter_does_not_count_as_staying() -> Result<(), String> {
-    hold(!free_of(&healthy().says(B, DRAINING).st(C, St::Gone)), "a gone voter counted as one that stays")
+    hold(!free_of(&healthy().says(B, DRAINING).st(C, St::Gone)), "a gone voter counted as one that stays")?;
+    // Nor a voter with no row, given as `u32::MAX`: `B` alone stays of
+    // three.
+    let b = healthy().build();
+    hold(
+        !free(Some(row(&b.machines, B)), &[0, row(&b.machines, B), u32::MAX], &b.machines),
+        "a voter with no row stays",
+    )
 }
 
 fn a_follower_that_leads_or_knows_no_leader_is_free() -> Result<(), String> {
     let b = healthy().says(B, DRAINING).says(C, DRAINING).build();
-    let v = peers(&[A, B, C]);
-    hold(free(peer(A), peer(A), &v, &b.machines), "a leader waits on itself")?;
-    hold(free(peer(A), 0, &v, &b.machines), "a follower waits on no leader")
+    let v = rows(&b.machines, &[A, B, C]);
+    hold(free(Some(row(&b.machines, A)), &v, &b.machines), "a leader waits on itself")?;
+    hold(free(None, &v, &b.machines), "a follower waits on no leader")
 }
 
 fn carried_of(w: &W) -> bool {
     let b = w.build();
-    carried(peer(A), &peers(&[A, B, C]), &b.machines)
+    carried(&rows(&b.machines, &[A, B, C]), &b.machines)
 }
 
 /// `clean-stop.3`'s `Carry`: `A` and `B` are a majority of three, and
@@ -344,7 +351,12 @@ fn a_group_is_carried_while_the_leaver_hears_a_majority() -> Result<(), String> 
 }
 
 fn a_group_whose_other_voters_are_cut_off_is_not_carried() -> Result<(), String> {
-    hold(!carried_of(&healthy().st(B, St::Down(10)).st(C, St::Gone)), "a group carried with no other voter heard")
+    hold(!carried_of(&healthy().st(B, St::Down(10)).st(C, St::Gone)), "a group carried with no other voter heard")?;
+    // A voter with no row, given as `u32::MAX`, is not heard: `A` and `B`
+    // are two of four.
+    let b = healthy().build();
+    let four = [0, row(&b.machines, B), u32::MAX, u32::MAX];
+    hold(!carried(&four, &b.machines), "a group carried by voters with no row")
 }
 
 fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> {
@@ -366,7 +378,7 @@ fn a_leaver_counts_itself_only_where_it_is_a_voter() -> Result<(), String> {
     .st(C, St::Down(10))
     .st(D, St::Down(10));
     let b = w.build();
-    hold(!carried(peer(B), &peers(&three), &b.machines), "a leaver out of the config counted itself")?;
+    hold(!carried(&rows(&b.machines, &three), &b.machines), "a leaver out of the config counted itself")?;
     let w = healthy().st(C, St::Down(10));
     hold(carried_of(&w), "a voter that hears one other of three not carried")
 }
