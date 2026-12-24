@@ -108,14 +108,20 @@ impl Sessions {
     fn first(&self, session: u64) -> Option<u64> {
         self.by.range((session, 0)..).next().filter(|&&(s, _)| s == session).map(|&(_, who)| who)
     }
+
+    /// The first session past `after` with a row tied at the log end.
+    fn next(&self, after: u64) -> Option<u64> {
+        self.by.range((after.checked_add(1)?, 0)..).next().map(|&(s, _)| s)
+    }
 }
 
 impl Ties {
-    /// Queues `session` if a row is tied to it at the log end: whether it
-    /// was.
+    /// Queues `session`, a lapse newly fed, if a row is tied to it at the
+    /// log end: whether it was. A session is fed once, so it is queued
+    /// once.
     fn feed(&mut self, session: u64) -> bool {
         let h = &mut self.hook;
-        let tied = h.first(session).is_some() && !h.queue.contains(&session);
+        let tied = h.first(session).is_some();
         if tied {
             h.queue.push_back(session);
         }
@@ -160,19 +166,14 @@ impl Group {
     /// so a batch put back puts it back (`writer-judging.6`).
     #[cold]
     pub(crate) fn tie_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, tie: u64) {
-        let was = self.tie_at(c, spot);
-        if was == tie || matches!(spot, Spot::None) {
-            return;
-        }
-        if B {
-            self.whole.facts.push(Fact::Tie { spot, tie: was });
-        }
-        match spot {
-            Spot::Row(r) => {
-                self.ties.put_end(c, r, tie);
-            }
+        // One find: the table gives back what it held.
+        let was = match spot {
+            Spot::Row(r) => self.ties.put_end(c, r, tie),
             Spot::Overlay(o) => self.ties.put_overlay(o, tie),
-            Spot::None => {}
+            Spot::None => return,
+        };
+        if B && was != tie {
+            self.whole.facts.push(Fact::Tie { spot, tie: was });
         }
     }
 
@@ -180,19 +181,24 @@ impl Group {
     /// copy keeps it (`lapse.rs`), and the leader's queues it when a row is
     /// tied to it at the log end, owing Node a wake at once.
     pub(crate) fn lapse_fed(&mut self, session: u64) {
-        self.lapses.feed(session);
-        if self.term.is_some() && self.ties.feed(session) {
+        if self.lapses.feed(session) && self.term.is_some() && self.ties.feed(session) {
             self.expiry.owe_wake();
         }
     }
 
     /// A gain, or a drop's rebuild: each fed session with a row tied at
-    /// the log end is queued, as it was fed.
+    /// the log end is queued, rising, as the fed set holds them. It walks
+    /// the sessions the index holds, not every session ever fed.
     pub(crate) fn queue_ties(&mut self) {
         let Group { ties, lapses, .. } = self;
-        ties.hook.queue.clear();
-        for session in lapses.fed() {
-            ties.feed(session);
+        let h = &mut ties.hook;
+        h.queue.clear();
+        let mut at = h.by.first().map(|&(s, _)| s);
+        while let Some(session) = at {
+            if lapses.is_fed(session) {
+                h.queue.push_back(session);
+            }
+            at = h.next(session);
         }
     }
 

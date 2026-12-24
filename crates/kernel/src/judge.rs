@@ -1008,10 +1008,10 @@ impl Group {
                 }
             }
             Spot::Overlay(o) => {
+                let was = self.expiry.put_overlay(o, ends);
                 if B {
-                    self.whole.facts.push(Fact::Ending { spot, end: self.expiry.ending(o) });
+                    self.whole.facts.push(Fact::Ending { spot, end: was });
                 }
-                self.expiry.put_overlay(o, ends);
             }
             Spot::None => {}
         }

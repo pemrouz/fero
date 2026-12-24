@@ -59,20 +59,21 @@ pub(crate) enum Lapse {
 }
 
 impl Lapses {
-    /// Node fed `session`: `#sessions` committed its lapse.
+    /// Node fed `session`: `#sessions` committed its lapse. Whether it was
+    /// not fed before.
     ///
     /// # Panics
     /// On a stream with bit 63 set, a deriver reader's, or on the slot
     /// leader's own stream, 0, neither of which a lease binds:
     /// Node's fault.
-    pub(crate) fn feed(&mut self, session: u64) {
+    pub(crate) fn feed(&mut self, session: u64) -> bool {
         assert!(
             session & MARK_STREAM == 0,
             "kernel: a lapse fed for stream {session:#x}, a deriver reader's, which has no lease"
         );
         assert!(session != OWN, "kernel: a lapse fed for stream 0, the slot leader's own, which has no lease");
         self.on = true;
-        self.fed.insert(session);
+        self.fed.insert(session)
     }
 
     /// What the check finds of `stream`'s session at the log end. A stream
@@ -121,10 +122,10 @@ impl Lapses {
         self.applied.iter().copied()
     }
 
-    /// The sessions fed, rising: those whose tied rows a new leader removes
+    /// Whether `session` was fed: a new leader removes its tied rows
     /// (`ties.rs`).
-    pub(crate) fn fed(&self) -> impl Iterator<Item = u64> + '_ {
-        self.fed.iter().copied()
+    pub(crate) fn is_fed(&self, session: u64) -> bool {
+        self.fed.contains(&session)
     }
 }
 

@@ -136,9 +136,12 @@ impl<H: Hook> Side<H> {
             }
         } else {
             let new = f((0, 0));
-            if new != (0, 0) {
-                self.table.insert(r, new);
+            if new == (0, 0) {
+                // Nothing held and nothing given: the bits stand, and the
+                // hook has no move to hear.
+                return (0, 0);
             }
+            self.table.insert(r, new);
             ((0, 0), new)
         };
         H::mark(p, new.0, new.1);
@@ -154,12 +157,14 @@ impl<H: Hook> Side<H> {
         self.update(c.place_mut(r), r, |(a, _)| (a, e)).1
     }
 
-    /// Sets the overlay key `id`'s value at the log end, 0 for none.
-    pub(crate) fn put_overlay(&mut self, id: u32, e: u64) {
-        let was = if e == 0 { self.overlay.remove(&id) } else { self.overlay.insert(id, e) };
-        if self.hook.moved(was.unwrap_or(0), e, IN_OVERLAY | u64::from(id)) {
+    /// Sets the overlay key `id`'s value at the log end, 0 for none: gives
+    /// what it was.
+    pub(crate) fn put_overlay(&mut self, id: u32, e: u64) -> u64 {
+        let was = if e == 0 { self.overlay.remove(&id) } else { self.overlay.insert(id, e) }.unwrap_or(0);
+        if self.hook.moved(was, e, IN_OVERLAY | u64::from(id)) {
             self.again();
         }
+        was
     }
 
     /// The overlay is dropped (`lead.rs`): its keys' values go with it.

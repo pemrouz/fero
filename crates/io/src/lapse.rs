@@ -22,9 +22,10 @@
 //!
 //! The relay carries registers too (`presence-rows.5`; spec/SHELL.md 2.15,
 //! "A register"): a session a `#sessions` thread's apply made known goes,
-//! as form 24, to every other thread in one phase ([`Relay::registered`]),
-//! and the life's known set, kept here, to a thread's first open beside
-//! form 4, under the same hold, so no register falls between.
+//! as form 24, to every other thread but the front, which holds no group,
+//! in one phase ([`Relay::registered`]), and the life's known set, kept
+//! here, to a thread's first open beside form 4, under the same hold, so
+//! no register falls between.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -184,8 +185,10 @@ impl Relay {
 
     /// A step of thread `sender` made `registers` known, its `#sessions`
     /// applies' registers: they join the life's known set and go, as form
-    /// 24, to every other thread alive now, in one phase (`presence-rows.5`).
-    /// A thread made later is handed the set at its open.
+    /// 24, to every other thread alive now that may hold a group, in one
+    /// phase (`presence-rows.5`). The front, thread 0, holds none, so it
+    /// judges no tied write and is sent none. A thread made later is
+    /// handed the set at its open.
     pub fn registered(&self, sender: u64, registers: &[u64]) {
         let mut list = Vec::new();
         put_sessions(&mut list, registers);
@@ -194,7 +197,8 @@ impl Relay {
         let mut held = self.held();
         let Lapses { known, lapsed, .. } = &mut *held;
         known.extend(registers.iter().copied().filter(|s| !lapsed.contains(s)));
-        let to = held.others(sender, None);
+        let mut to = held.others(sender, None);
+        to.remove(&0);
         held.hand(&to, &body);
     }
 
@@ -384,17 +388,18 @@ mod tests {
         }
     }
 
-    /// A register goes, as form 24, to every thread but its sender's, the
-    /// front and `#sessions`' other thread among them, and joins the life's
-    /// set, which a later open reads; a lapse applied takes it out.
+    /// A register goes, as form 24, to every thread but its sender's and
+    /// the front's, `#sessions`' other thread among them, and joins the
+    /// life's set, which a later open reads; a lapse applied takes it out.
     #[test]
     fn a_register_goes_to_every_other_thread_and_a_later_open() {
         let (relay, rx) = five();
         relay.registered(1, &[7, 9]);
-        for t in [0, 2, 3, 4] {
+        for t in [2, 3, 4] {
             assert_eq!(got(&rx[t]), [(24, vec![7, 9], false)], "form 24 on thread {t}");
         }
         assert!(got(&rx[1]).is_empty(), "none to its sender");
+        assert!(got(&rx[0]).is_empty(), "none to the front, which holds no group");
         assert_eq!(relay.open(Vec::new(), [3, 4]).known(), [7, 9]);
         let s = list(&[7]);
         relay.others(1, Some(2), &body(&Hand::Coming { resource: 1, sessions: &s }));

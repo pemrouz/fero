@@ -725,12 +725,16 @@ impl Group {
                 Fact::Ending { spot: Spot::Row(row), end } => {
                     self.expiry.put_end(c, row, end);
                 }
-                Fact::Ending { spot: Spot::Overlay(id), end } => self.expiry.put_overlay(id, end),
+                Fact::Ending { spot: Spot::Overlay(id), end } => {
+                    self.expiry.put_overlay(id, end);
+                }
                 Fact::Ending { spot: Spot::None, .. } | Fact::Tie { spot: Spot::None, .. } => {}
                 Fact::Tie { spot: Spot::Row(row), tie } => {
                     self.ties.put_end(c, row, tie);
                 }
-                Fact::Tie { spot: Spot::Overlay(id), tie } => self.ties.put_overlay(id, tie),
+                Fact::Tie { spot: Spot::Overlay(id), tie } => {
+                    self.ties.put_overlay(id, tie);
+                }
             }
         }
     }
