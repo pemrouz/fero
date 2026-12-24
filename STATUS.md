@@ -29,7 +29,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 ## Next
 
-1. **Slice 1's speed:** one cut round at the work shared threads add, then PERF-09 read again on the laptop (V5-79). Then the cut rounds owed, PERF-11 first, then P4's batch line ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
+1. **Slice 1's speed:** one cut round at the work shared threads add, then PERF-09 read again on the laptop (V5-79). Its first cut, one seal over several inputs (spec/SHELL.md 2.2), is built; `sh perf/laptop/run.sh cut` reads it. Then the cut rounds owed, PERF-11 first, then P4's batch line ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** rows tied to a session, `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
