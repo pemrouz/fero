@@ -271,8 +271,7 @@ impl Server {
         let piece = if o.threads.most().is_some() { o.journal.piece.min(SHARED_PIECE) } else { o.journal.piece };
         let refs: Vec<&str> = o.hosts.iter().map(String::as_str).collect();
         let cluster = Cluster::new(&o.project, &refs, o.me)?;
-        let peer = cluster.mine().peer;
-        let dopts = dir::Opts { project: o.project.clone(), peer, dials: o.lease };
+        let dopts = dir::Opts { project: o.project.clone(), name: cluster.mine().name, dials: o.lease };
         let opened = dir::open(Arc::clone(&o.disk), &o.dir, &dopts, o.on_lost).map_err(|e| match e {
             LeaseError::Refused(r) => r,
             LeaseError::Disk(e) => Refused::from(e),

@@ -88,7 +88,10 @@ fn boot_of(o: &Opened) -> Result<(u64, u64, u64, [u8; 16], String), String> {
     let e = o.life.epoch();
     let bytes = fs::read(o.life.folder().join(format!("boot-{e}"))).map_err(|x| format!("boot-{e}: {x}"))?;
     let b = boot::read(&bytes).map_err(|x| format!("boot-{e} does not read: {x:?}"))?;
-    check!(b.header.epoch == e && b.project == "shop" && b.peer == 7, "boot-{e} holds {b:?}");
+    // Field 4, the peer id made from the member name and the disk id
+    // (SHAPES 2, 6.2).
+    let peer = kernel::members::peer_id(&NAME, &b.header.member);
+    check!(b.header.epoch == e && b.project == "shop" && b.peer == peer, "boot-{e} holds {b:?}");
     Ok((b.retired, b.end, b.header.epoch, b.header.member, b.project.to_string()))
 }
 

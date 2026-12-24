@@ -41,6 +41,9 @@ pub const DIALS: Dials = Dials { lease_ns: 300_000_000, touch_ns: 15_000_000, po
 /// One lease, as nanoseconds.
 pub const LEASE: u64 = DIALS.lease_ns;
 
+/// The member name the dirs open under.
+pub const NAME: [u8; 16] = [7; 16];
+
 /// Fails the row with a message when `cond` is false.
 #[macro_export]
 macro_rules! check {
@@ -190,7 +193,7 @@ pub fn lost_of(l: &Lost) -> Option<Refused> {
 }
 
 pub fn opts() -> Opts {
-    Opts { project: "shop".into(), peer: 7, dials: DIALS }
+    Opts { project: "shop".into(), name: NAME, dials: DIALS }
 }
 
 /// Opens the dir as the process `disk` plants.
