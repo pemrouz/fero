@@ -459,7 +459,7 @@ A `PING` carries its sender's wall clock. Node keeps each member's last reading 
 `link-pings.1`. A member link's first frame after `HELLO` is a `PING`, so the leader has a reading before the first write. After that:
 
 - Where one Node does it all (`one`), a member gets a `PING` when nothing went to it for `ping_ms`, and at least one every `ping_most_ms` whatever else went. The second is needed: a follower answers each heartbeat, so by the first alone it would never ping its leader, and the leader would carry one old reading forward for ever.
-- With several kernel threads, each thread's first frame on a member link is a `PING`, and then the front alone pings, every `ping_ms`, since no thread sees the others' frames.
+- With several kernel threads the front alone pings, at a member link's up and then every `ping_ms`, since no thread sees the others' frames; a group's frame may go first.
 
 The link threads close a member link silent for 10 times `ping_ms` (2.7).
 
