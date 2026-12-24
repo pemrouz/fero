@@ -298,13 +298,14 @@ sed -i 's/^server 2: stopped true blocks 0 /server 2: stopped true blocks 1 /' "
 python3 -I "$ROOT/perf/dials/judge.py" judge ready "$fake/dials" | grep -qxF 'verdict: ready stays 65536: a void run voids the reading, and no run is made again' ||
   { echo "FAIL laptop-check: the dials' judge took a run with a block"; exit 1; }
 # The spin: P4 and PERF-08 lower is better, with the p50 guarded. `none` beats the code on P4 and is
-# no worse elsewhere; `long` beats it too, but its P4 p50 is above the code's highest.
+# no worse elsewhere; `long` beats it too, but its P4 p50 is above the code's highest. A server that
+# also says its hold says it at the line's end.
 python3 -I "$ROOT/perf/dials/judge.py" plan spin > "$fake/plan"
 while read -r r v p _; do
   case $v in code) sw="50 wake 500" q=0.4$r h=0.15 ;; none) sw="0 wake 0" q=0.3$r h=0.15 ;; *) sw="500 wake 500" q=0.2$r h=0.45 ;; esac
   {
     for i in 0 1 2; do
-      echo "server $i: dials threads 2 ready 65536 spin $sw"
+      echo "server $i: dials threads 2 ready 65536 spin $sw hold 16"
       [ "$p" = p4-real ] || echo "server $i: stopped true blocks 0 pauses 0/0/0/0 tape-lost 0"
     done
     case $p in

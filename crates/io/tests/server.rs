@@ -84,7 +84,8 @@ fn kinds(events: &[u8]) -> Vec<(u8, u64)> {
 fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
     let (events, made) = tape_of(folder, epoch, member);
     let kinds = kinds(&events);
-    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST).count();
+    // A seal held is no input (kind 27, spec/SHELL.md 2.2).
+    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST && *k != wire::tape::kind::HELD).count();
     assert!(inputs > 0, "the tape holds no input");
     assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
     assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
