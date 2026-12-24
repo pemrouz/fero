@@ -18,10 +18,8 @@ the caller gives, and nothing it gives depends on the seed, so a replay
 gives the same effects. Each rule in its code is wrapped in a `rule!`
 marker with the rule's id.
 
-This is step G7's first half (HEAL 6). The host that runs it (`io`'s
-directory thread and its port), the `HELLO` of role 3 that names a link's
-project, a server's announcements, the client's finding and the world's
-part are later steps.
+`io` runs it on the directory host's thread (`crates/io/src/dirhost.rs`).
+The client's finding and the world's host are not built yet (HEAL 6).
 
 ## The door
 
