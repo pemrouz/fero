@@ -49,7 +49,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::disk::{Disk, Hooked, Op, RealDisk};
+use ::io::disk::{still, Disk, Hooked, Op, RealDisk};
 use ::io::load;
 use ::io::server::{Opts, Server};
 use ::io::tape::Trace;
@@ -141,12 +141,12 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// A quiet thread's tape is on disk within 200 ms (spec/SHELL.md 2.15): a
+/// A quiet thread's tape is on disk within 200 ms (spec/SHELL.md 2.9): a
 /// few writes, half a second with nothing asked, and the dir copied while
 /// its server still runs. Each thread's tape in the copy is the start of
 /// the one the stop leaves, and all that is missing from it is ticks and
 /// the stop's own digest, so every input of every write answered is there;
-/// each replays `same`.
+/// each replays `same`. The disk's free count is fixed ([`STILL`]).
 #[test]
 fn a_quiet_servers_tapes_are_on_disk() {
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -154,7 +154,7 @@ fn a_quiet_servers_tapes_are_on_disk() {
         let (dir, copy) = (Scratch::new(), Scratch::new());
         let hosts = ports(1);
         let halts: Halts = Arc::default();
-        let s = led(Opts { threads, ..opts(&dir, &hosts, Arc::new(RealDisk), &halts) });
+        let s = led(Opts { threads, ..opts(&dir, &hosts, Arc::new(still(STILL)), &halts) });
         writes(&s, &hosts, 20, 0x33);
         assert!(!turn_until(&s, 500, |_| false));
         copy_dir(dir.path(), copy.path());
@@ -323,7 +323,7 @@ impl Slow {
     /// The real disk, slow at these.
     fn disk(self: &Arc<Slow>) -> Arc<dyn Disk> {
         let slow = Arc::clone(self);
-        Arc::new(Hooked(move |op, path: &Path| slow.before(op, path)))
+        Arc::new(Hooked { hook: move |op, path: &Path| slow.before(op, path), free: None })
     }
 
     fn before(&self, op: Op, path: &Path) -> stdio::Result<()> {
@@ -625,17 +625,25 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
 /// age at which a quiet thread hands its tape's buffer, 200 ms.
 const QUIET: Duration = Duration::from_millis(800);
 
-/// Starts one `bare`, waits for it to be up and a quiet moment more, makes
-/// `switch`'s file, and waits for it to end: its status, and its error stream's lines once they
-/// have come. The dir is left for the caller.
+/// The free count of a quiet row's disk, fixed: 1 TiB. On the real disk
+/// another process's writes move the count, and a move of 64 KiB in a
+/// thread's share posts it (spec/HEAL.md 2.11): an input in the quiet,
+/// which its age may still hold at a copy, or which ends a tape's quiet.
+const STILL: u64 = 1 << 40;
+
+/// Starts one `bare` on a disk whose free count is fixed ([`STILL`]),
+/// waits for it to be up and a quiet moment more, makes `switch`'s file,
+/// and waits for it to end: its status, and its error stream's lines once
+/// they have come. The dir is left for the caller.
 fn one_that_panics(dir: &Scratch, switch: &str, said: &str) -> (std::process::ExitStatus, Vec<String>) {
     let hosts = ports(1);
     let plants = Scratch::new();
     let file = plants.join("plant").to_string_lossy().into_owned();
-    let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str())]);
+    let still = STILL.to_string();
+    let mut p = Proc::start(dir.path(), &hosts, 0, &[(switch, file.as_str()), ("FERO_BARE_FREE", still.as_str())]);
     assert!(until(|| p.up()), "the server is up");
     // A moment of life, so the tape holds inputs, and then of quiet, so no
-    // buffer handed by its age (SHELL 2.15) ends near the panic.
+    // buffer handed by its age (SHELL 2.9) ends near the panic.
     assert!(until(|| p.leads0().is_some()), "the server leads");
     thread::sleep(QUIET);
     std::fs::write(&file, b"").unwrap();
