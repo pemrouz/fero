@@ -67,7 +67,7 @@ pub const ROWS: Table = &[
     ("a_placed_machine_not_reached_is_dialled_before_its_add", a_placed_machine_not_reached_is_dialled_before_its_add),
     ("the_dial_before_an_add_waits_its_time", the_dial_before_an_add_waits_its_time),
     ("a_learner_behind_the_commit_waits", a_learner_behind_the_commit_waits),
-    ("a_learner_that_answered_long_ago_waits", a_learner_that_answered_long_ago_waits),
+    ("a_learner_answers_now_for_two_heartbeat_intervals", a_learner_answers_now_for_two_heartbeat_intervals),
     ("a_full_learner_does_not_answer_now", a_full_learner_does_not_answer_now),
     ("a_refused_append_raises_no_match", a_refused_append_raises_no_match),
     ("a_retiring_learners_place_goes_to_a_pick", a_retiring_learners_place_goes_to_a_pick),
@@ -585,8 +585,12 @@ fn a_learner_behind_the_commit_waits() -> Result<(), String> {
     expect(&learning().answer(D, 12, Some(0)), Got::Wait)
 }
 
-fn a_learner_that_answered_long_ago_waits() -> Result<(), String> {
-    expect(&learning().answer(D, 13, Some(ANSWER + 1)), Got::Wait)
+/// HEAL 2.4, "Answering now": a learner caught up whose last answer is
+/// two heartbeat intervals old answers now and is promoted; one a
+/// millisecond older waits.
+fn a_learner_answers_now_for_two_heartbeat_intervals() -> Result<(), String> {
+    same("at two intervals", step(&learning().answer(D, 13, Some(ANSWER))), Got::Promote(D))?;
+    same("a millisecond past", step(&learning().answer(D, 13, Some(ANSWER + 1))), Got::Wait)
 }
 
 fn a_full_learner_does_not_answer_now() -> Result<(), String> {
