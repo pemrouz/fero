@@ -213,6 +213,8 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     let b = booted(&o)?;
     let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
     let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    // The spare and the reserve made: from here no file grows.
+    made(&m, &["spare-1-2", "reserve-1"])?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (mut one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
@@ -240,6 +242,8 @@ fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
     let b = booted(&o)?;
     let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
     let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    // The spare and the reserve made: from here no file grows.
+    made(&m, &["spare-1-2", "reserve-1"])?;
     d.room(ROOM);
     let _front = j.port(1 << 20).ok_or("no port")?;
     let (_one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
