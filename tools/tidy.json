@@ -27,7 +27,6 @@
     "crates/raft/src/raft.rs": 2650,
     "crates/sim/src/full.rs": 3650,
     "crates/sim/src/full_threads.rs": 2150,
-    "crates/sim/src/kernel_events.rs": 3600,
     "crates/sim/src/lead.rs": 4650,
     "crates/sim/src/lead_kernel.rs": 1700,
     "crates/sim/src/lead_plain.rs": 1750,

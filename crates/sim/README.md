@@ -26,7 +26,7 @@ An **executive** owns the seed's draws, the clock in ticks, the fake network, th
 | `lead_client.rs`, `lead_script.rs` | the clients and each server's own session; the scripted scenarios and the stand-in main thread |
 | **The kernel's side** | |
 | `lead_kernel.rs` | `KernelPath`: the kernel's group as the world's path, driven through its door |
-| `kernel_events.rs` | the event tables |
+| `kernel_events.rs`, `kernel_events/` | the event tables: their list, then a file for writes, takes, calls, hand-ins, `retry` and marks, and what they share |
 | **The full-stack world** | |
 | `full.rs` | the world: servers, lives, links, Node's inputs, the configurations |
 | `full_threads.rs` | a server of several kernel threads: which thread a group runs on, the routing of frames, the hand-offs, the wake |
@@ -72,7 +72,7 @@ No test switches a rule off on a thread that other tests share: the switch is on
 
 - `no_std` with `alloc`, no `unsafe`, no float, no hashed container, and no `usize` or `isize` outside `num.rs`: the WASM build is 32-bit, the native one 64-bit. `crates/wasm/compare.sh` is the backstop.
 - It depends on `raft`, `kernel` (features `switch` and `tally`), `wire` and `rule` (`switch`) alone, and its tests on `rule` (`plants`) and `scan`. No build or target dependency, no build script.
-- Only the files in `DRIVES_THE_KERNEL` name `kernel` or `wire`: `lead_kernel.rs`, `kernel_events.rs`, the `full*` files and the `replay*` files. Of the tests, two name `wire` and none names `kernel`.
+- Only the files in `DRIVES_THE_KERNEL` name `kernel` or `wire`: `lead_kernel.rs`, the event tables, the `full*` files and the `replay*` files. Of the tests, two name `wire` and none names `kernel`.
 - The plain model and its codec share no code with the kernel's path. Two programs that agree must have got there by different roads.
 - No macro is written and no file is included, since either would hide code from the scan.
 

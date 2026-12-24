@@ -49,7 +49,7 @@ Each crate reads its own source in `tests/rules.rs`. The head of each file lists
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, hashed container, float, `unsafe`, dependency, build-time setting or included file; `usize` and `isize` only in `src/num.rs`, the one bridge to slice positions |
 | `crates/kernel/tests/rules.rs` | the same, and no kernel file names `usize`. The deps are exactly `wire`, `rule`, `flow` and `raft`. No file names `sim`, a clock or a random source |
-| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the path side (`lead_kernel.rs`, `kernel_events.rs`) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
+| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the path side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
 
 What the kernel's wall is for:
 - **A replay is byte for byte.** The kernel reads only its inputs: a time or a random number comes in as a number. This holds `fold-all.3`, and the part of `writer-judging.4` that is structure.
@@ -669,7 +669,7 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 
 ### 5.2 Event tables
 
-`crates/sim/src/kernel_events.rs` holds 37 tables: 30 for the leader-path page's events E2 to E13, and the deriver's seven, KM1 to KM7 (not the plants M1 to M7). Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
+`crates/sim/src/kernel_events.rs` lists 37 tables, and its folder holds them: 30 for the leader-path page's events E2 to E13, and the deriver's seven, KM1 to KM7 (not the plants M1 to M7). Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
 
 - Write the expected facts by hand from the page, 2.5 and 2.7, never from what the kernel gives.
 - `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` (`crates/sim-run/tests/kernel.rs`) pins which tables each id turns red, and which ids turn none red. A new step in a table may not change that list without a reason.
