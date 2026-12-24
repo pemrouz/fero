@@ -26,14 +26,15 @@
 //! machine's disk has 0 to 2 spans, drawn at each reset from a stream of
 //! their own ([`Disks::plan`]), so no other configuration draws or hashes
 //! otherwise: each from a tick in 20 to 379 and lasting 20 to 219 ticks,
-//! its free space 0 or, half the time, the reserve plus 0 to 4 MiB;
+//! its free space at first 0 or, half the time, the reserve plus 0 to
+//! 4 MiB, less the rows its server writes in it, as on a real disk;
 //! outside every span it is 1 TiB. The world posts as `io`'s journal does
 //! (`FullWorld::post_free`): at each server tick, to each kernel thread of
-//! the life that has had no post, whose view of the free space moved by
-//! [`MOVED`] or more, or whose count of threads changed. A thread's view is
-//! its last post less its rows written since, counted as its steps hand
-//! them, since the world writes a step's rows at once. Only `short`
-//! posts, so every other configuration's Nodes stay at room.
+//! the life that has had no post, whose share may have drifted
+//! ([`kernel::full::drifted`]), or whose count of threads changed. A
+//! thread's rows written are counted as its steps hand them, since the
+//! world writes a step's rows at once. Only `short` posts, so every other
+//! configuration's Nodes stay at room.
 //!
 //! **`disk-full`** (`journal.15`): (1) an `ANSWER` `disk-full` on a client
 //! link answers a write with a change that is not a remove (`data`), read
@@ -373,17 +374,13 @@ pub const RESERVE: u64 = 64 << 20;
 /// A disk's free space outside every span: 1 TiB.
 pub const ROOMY: u64 = 1 << 40;
 
-/// How far a thread's view may drift from the disk before it is posted
-/// again: 64 KiB, as `io` posts (spec/HEAL.md 2.11, "What is posted").
-pub const MOVED: u64 = 64 << 10;
-
 /// How long after a span its server may still refuse a write `disk-full`,
 /// in ms: room for a post to reach its thread and a refusal to come back
 /// to the front.
 pub const AFTER: u32 = 100;
 
 /// A span of a disk run short: from tick `from` up to, not with, `to`, its
-/// free space `free` bytes.
+/// free space `free` bytes at first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {
     pub from: u32,
@@ -399,11 +396,12 @@ struct View {
     wrote: u64,
 }
 
-/// A seed's disks: each machine's spans, and each kernel thread's view by
-/// its server, life and thread.
+/// A seed's disks: each machine's spans, the bytes its server wrote in
+/// each, and each kernel thread's view by its server, life and thread.
 #[derive(Debug, Default)]
 pub struct Disks {
     spans: Vec<Vec<Span>>,
+    used: BTreeMap<(u32, u32), u64>,
     views: BTreeMap<(u32, u32, u32), View>,
 }
 
@@ -452,10 +450,16 @@ impl Disks {
     }
 
     /// The free space of machine `server`'s disk at tick `now`: its first
-    /// span's there, else [`ROOMY`].
+    /// span's there, less the rows written in it, else [`ROOMY`].
     #[must_use]
     pub fn free(&self, server: u32, now: u32) -> u64 {
-        self.spans(server).iter().find(|s| s.from <= now && now < s.to).map_or(ROOMY, |s| s.free)
+        self.span(server, now)
+            .map_or(ROOMY, |(k, s)| s.free.saturating_sub(self.used.get(&(server, k)).map_or(0, |u| *u)))
+    }
+
+    /// Machine `server`'s first span at tick `now`, by its place.
+    fn span(&self, server: u32, now: u32) -> Option<(u32, &Span)> {
+        (0..).zip(self.spans(server)).find(|(_, s)| s.from <= now && now < s.to)
     }
 
     /// Whether machine `server`'s disk was in a span within the last
@@ -491,9 +495,8 @@ impl FullWorld {
         let threads = if self.setting == Setting::One { 1 } else { n.saturating_sub(1).max(1) };
         for (thread, t) in (0..n).zip(&mut s.threads) {
             let v = self.machines.disks.views.entry((server, s.life, thread)).or_default();
-            let drift =
-                |(was, told): (u64, u32)| told != threads || free.abs_diff(was.saturating_sub(v.wrote)) >= MOVED;
-            if v.posted.is_some_and(|p| !drift(p)) {
+            let due = |(was, told): (u64, u32)| told != threads || kernel::full::drifted(was, free, v.wrote, threads);
+            if v.posted.is_some_and(|p| !due(p)) {
                 continue;
             }
             v.posted = Some((free, threads));
@@ -503,14 +506,19 @@ impl FullWorld {
     }
 
     /// The rows a step of `thread` handed the disk, written at once: their
-    /// bytes count against the thread's view until its next post.
+    /// bytes count against the thread's view until its next post, and
+    /// against the span the disk is in.
     pub(crate) fn wrote(&mut self, server: u32, thread: u32, rows: &[Row]) {
         if self.cfg.changes != Changes::Short || rows.is_empty() {
             return;
         }
+        let bytes = rows.iter().map(Row::bytes).sum::<u64>();
         let life = self.servers[ix(server)].life;
-        let v = self.machines.disks.views.entry((server, life, thread)).or_default();
-        v.wrote += rows.iter().map(Row::bytes).sum::<u64>();
+        let d = &mut self.machines.disks;
+        d.views.entry((server, life, thread)).or_default().wrote += bytes;
+        if let Some((k, _)) = d.span(server, self.now) {
+            *d.used.entry((server, k)).or_default() += bytes;
+        }
     }
 
     /// `disk-full` (2) and (3), after a step of `server` that sent a

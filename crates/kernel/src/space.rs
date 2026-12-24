@@ -19,18 +19,6 @@ pub const fn snapshot_room(bytes: u64) -> u64 {
     (bytes.saturating_mul(21) / 20).saturating_add(ROOM_BASE)
 }
 
-/// A thread's share of `free` bytes on a disk of `threads` (HEAL 2.11):
-/// `threshold`, plus a 1/`threads` part of the space above it; free space
-/// at or below the threshold whole.
-#[must_use]
-pub const fn share(free: u64, threshold: u64, threads: u32) -> u64 {
-    if free <= threshold || threads <= 1 {
-        free
-    } else {
-        threshold + (free - threshold) / threads as u64
-    }
-}
-
 /// A thread's free space, as Node holds it.
 #[derive(Debug, Default)]
 pub(crate) struct Disk {
@@ -47,10 +35,7 @@ impl Node {
     /// thread's rows since its last post, the reserve's size and the
     /// disk's threads that hold groups.
     pub(crate) fn posted(&mut self, free: u64, written: u64, reserve: u64, threads: u32) {
-        let s = &mut self.disk.space;
-        let changed = s.reserve(reserve);
-        let share = share(free, s.threshold(), threads);
-        if s.post(share, written) | changed {
+        if self.disk.space.told(free, written, reserve, threads) {
             self.set_levels();
         }
     }

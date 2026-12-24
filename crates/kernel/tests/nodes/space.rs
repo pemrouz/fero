@@ -137,6 +137,45 @@ fn n_space_rows_handed_count_until_a_post_holds_them() {
     t.done();
 }
 
+/// A post on a disk of two threads, then a value of 240 KiB applied,
+/// which raises the snapshot room by about 256 KiB: the share is reckoned
+/// again at the new threshold, a half of the room's rise above the old
+/// share, so the next write is taken. Held at the post's threshold, the
+/// share would stay where it was, under the new short line.
+#[test]
+fn n_space_the_share_is_reckoned_again_when_the_threshold_moves() {
+    let mut t = leader();
+    t.post(AMPLE, 0, 2);
+    assert_eq!(t.send(1, &[big(0, 1, 240 << 10)]), []);
+    // The row is handed and the post holds it; the value is not applied yet.
+    let wrote = t.wrote();
+    t.post(LINE - SMALL + 2 * SMALL + 384 * KIB, wrote, 2);
+    assert_eq!(codes(&t.commits(0)), [done(0)]);
+    assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), [], "the share held at the post's threshold");
+    t.done();
+}
+
+/// `io` posts a thread again once its share may have drifted 64 KiB from
+/// its share of the disk: by the whole fall of free space less its rows,
+/// or by a 1/T part of the fall less its rows.
+#[test]
+fn n_space_a_post_goes_when_the_share_may_have_drifted() {
+    use kernel::full::{drifted, DRIFT};
+    let was = 1 << 30;
+    // Alone on one thread, the disk falls by its rows: never.
+    assert!(!drifted(was, was - 10 * DRIFT, 10 * DRIFT, 1));
+    // Alone on two: its share falls by half its rows.
+    assert!(!drifted(was, was - DRIFT, DRIFT, 2));
+    assert!(drifted(was, was - 2 * DRIFT, 2 * DRIFT, 2));
+    // Others wrote and it did not: at or below the threshold its share is
+    // the whole disk, so a fall of 64 KiB may move it that far.
+    assert!(!drifted(was, was - DRIFT + 1, 0, 2));
+    assert!(drifted(was, was - DRIFT, 0, 2));
+    // Space freed: its share rises, and its rows add to the drift.
+    assert!(!drifted(was, was + DRIFT / 2, 0, 1));
+    assert!(drifted(was, was + DRIFT / 4, 7 * DRIFT / 8, 4));
+}
+
 #[test]
 fn n_space_the_rows_a_group_holds_raise_the_snapshot_room() {
     let mut t = leader();

@@ -1,8 +1,8 @@
 //! A full disk, the kernel's half (spec/HEAL.md 2.11, "As built in the
 //! kernel").
 //!
-//! - [`Space`]: one a kernel thread. The free space `io` last posted with
-//!   a durable mark, less the rows handed `io` since that no post holds;
+//! - [`Space`]: one a kernel thread. Its share of the free space `io`
+//!   last posted, less the rows handed `io` since that no post holds;
 //!   the reserve's size and the snapshot room; and its [`Level`]: low
 //!   below the threshold, the reserve plus the snapshot room; short below
 //!   the threshold plus [`SMALL`]; each until free space is past its line
@@ -97,6 +97,9 @@ pub const fn retry_after(code: u8) -> Option<u64> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Space {
     free: Option<u64>,
+    /// The disk's threads the last post named, of whose free space this
+    /// thread holds a share.
+    threads: u32,
     /// The bytes of the rows handed `io` that no post holds yet.
     pending: u64,
     reserve: u64,
@@ -108,17 +111,26 @@ impl Space {
     /// Nothing posted: room.
     #[must_use]
     pub const fn new() -> Space {
-        Space { free: None, pending: 0, reserve: 0, room: 0, level: Level::Room }
+        Space { free: None, threads: 1, pending: 0, reserve: 0, room: 0, level: Level::Room }
     }
 
-    /// The free space `io` read for a durable mark, in bytes, and the
-    /// bytes of this thread's rows it wrote since its last read, all before
-    /// this one. Gives whether the level changed, so Node sets its groups'
-    /// levels then.
+    /// The free space `io` read, in bytes, and the bytes of this thread's
+    /// rows it wrote since its last post, all before this one. Gives
+    /// whether the level changed, so Node sets its groups' levels then.
     pub fn post(&mut self, free: u64, written: u64) -> bool {
         self.free = Some(free);
         self.pending = self.pending.saturating_sub(written);
         self.reckon()
+    }
+
+    /// `io`'s post (tape 26) at once: the disk's free space, of which this
+    /// thread takes its share among the disk's `threads`; the bytes of its
+    /// rows written since its last post; the reserve's size. One reckoning,
+    /// so no step between them moves the level. Gives whether it changed.
+    pub fn told(&mut self, free: u64, written: u64, reserve: u64, threads: u32) -> bool {
+        self.reserve = reserve;
+        self.threads = threads;
+        self.post(free, written)
     }
 
     /// A row of `bytes` handed `io` to write: it counts against the free
@@ -162,11 +174,12 @@ impl Space {
         short_hands_away(self.level != Level::Room)
     }
 
-    /// The free space the level is judged on: the last posted, less the rows
-    /// handed since that it does not hold; none before the first post.
+    /// The free space the level is judged on: its share of the last posted,
+    /// reckoned at the threshold now, less the rows handed since that it
+    /// does not hold; none before the first post.
     #[must_use]
     pub fn free(&self) -> Option<u64> {
-        self.free.map(|free| free.saturating_sub(self.pending))
+        self.free.map(|free| share(free, self.threshold(), self.threads).saturating_sub(self.pending))
     }
 
     /// The reserve plus the snapshot room: free space below it is low.
@@ -198,6 +211,36 @@ impl Space {
         self.level = level;
         changed
     }
+}
+
+/// A thread's share of `free` bytes on a disk of `threads` (HEAL 2.11,
+/// "Each thread's share"): `threshold`, plus a 1/`threads` part of the
+/// space above it; free space at or below the threshold whole.
+const fn share(free: u64, threshold: u64, threads: u32) -> u64 {
+    if free <= threshold || threads <= 1 {
+        free
+    } else {
+        threshold + (free - threshold) / threads as u64
+    }
+}
+
+/// How far a thread's share may drift from its share of the free space
+/// `io` reads before `io` posts again (HEAL 2.11, "What is posted"):
+/// 64 KiB, a snapshot room's floor.
+pub const DRIFT: u64 = 64 << 10;
+
+/// Whether a thread whose last post read `was` bytes free, with `wrote`
+/// bytes of its rows written since, may hold a share [`DRIFT`] or more
+/// from its share of `free` on a disk of `threads` (HEAL 2.11, "What is
+/// posted"). Its share moves by between a 1/`threads` part of the fall
+/// and the whole fall, and its rows count in full, so a post goes when
+/// either is that far from them.
+#[must_use]
+pub fn drifted(was: u64, free: u64, wrote: u64, threads: u32) -> bool {
+    let t = threads.max(1) as u64;
+    // Free space freed is a fall below 0: its part and the rows add.
+    let part = if was >= free { ((was - free) / t).abs_diff(wrote) } else { ((free - was) / t).saturating_add(wrote) };
+    was.abs_diff(free.saturating_add(wrote)) >= DRIFT || part >= DRIFT
 }
 
 impl Group {

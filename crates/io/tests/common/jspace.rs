@@ -7,6 +7,8 @@
 //!   the rows written since; the reserve's size; one thread.
 //! - A round on a steady disk posts nothing; space freed while nothing is
 //!   written is posted alone within the idle read's time.
+//! - On a disk of two threads, one that writes alone is posted again as
+//!   its share drifts, so it never goes short with room.
 //! - The maker keeps a reserve at the segment's size (`journal.13`), and
 //!   opens it, marked (`.14`), only when no spare can be made; with
 //!   neither the journal stops `disk-full`, every marked row kept.
@@ -14,8 +16,10 @@
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ::io::journal::{Free, Journal, Said};
+use ::io::journal::{Buffer, Dials, Free, Journal, Said};
+use ::io::port::Bell;
 use ::io::segment::HEAD;
+use kernel::full::{Level, Space};
 use kernel::Row;
 use wire::file::HEADER;
 
@@ -27,6 +31,7 @@ use crate::check;
 pub const SPACE_ROWS: &[(&str, super::Row)] = &[
     ("a_flushing_round_posts_free_space_before_its_marks", a_flushing_round_posts_free_space_before_its_marks),
     ("the_reserve_is_opened_when_no_spare_can_be_made", the_reserve_is_opened_when_no_spare_can_be_made),
+    ("a_thread_that_writes_alone_is_posted_again", a_thread_that_writes_alone_is_posted_again),
 ];
 
 /// The room a row plants, past every line of the tables' dials.
@@ -103,6 +108,70 @@ fn a_flushing_round_posts_free_space_before_its_marks() -> Result<(), String> {
     let got = said(&j, 0, 1);
     let want = Free { free: ROOM + (1 << 20) + room - bytes - one, written: one, reserve: JD.segment, threads: 1 };
     check!(posts(&got) == [want], "after space was freed: {got:?}, not {want:?}");
+    j.stop();
+    Ok(())
+}
+
+/// Thread 1 of two writes 1.75 MiB alone, 64 KiB a buffer, in one segment
+/// of 4 MiB, on a disk 4.9 MiB past the threshold: its share 2.45 MiB past
+/// it. Each buffer is spent at once from a `Space` fed thread 1's posts, as
+/// Node holds it. Its share of the disk stays above 1.5 MiB past the
+/// threshold, over the short line at 1 MiB: posted again each time it
+/// drifts 64 KiB, it never goes short. With no post past the first, its own
+/// rows would count in full and it would go short after about 1.5 MiB.
+fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let b = booted(&o)?;
+    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let dials = Dials { segment: 4 << 20, ..JD };
+    let mut j =
+        Journal::start(o.life.files(), look, b.start.clone(), dials).map_err(|e| format!("the journal: {e}"))?;
+    made(&m, &["spare-1-2", "reserve-1"])?;
+    d.room(1 << 20);
+    let _front = j.port(1 << 20).ok_or("no port")?;
+    let (mut port, said) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
+    let _two = j.join(2, 1 << 20, Bell::new()).ok_or("no join of thread 2")?;
+    let mut space = Space::new();
+    space.room(64 << 10);
+    let take = |space: &mut Space, wait: Duration| -> Result<usize, String> {
+        let (end, mut n) = (Instant::now() + wait, 0);
+        while Instant::now() < end {
+            match said.try_recv().map_err(|_| "thread 1's queue is gone")? {
+                Some(Said::Free(f)) => {
+                    space.told(f.free, f.written, f.reserve, f.threads);
+                    n += 1;
+                }
+                Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
+                Some(Said::Mark(_)) => {}
+                None => thread::sleep(Duration::from_millis(1)),
+            }
+        }
+        Ok(n)
+    };
+    // The first post, at the idle read: thread 1 has had none.
+    check!(take(&mut space, Duration::from_millis(300))? >= 1, "thread 1 had no first post");
+    check!(space.level() == Level::Room, "thread 1 starts {:?}", space.level());
+    let mut rows = Rows::from(1);
+    let (mut wrote, mut posts) = (0u64, 0);
+    while wrote < (7 << 20) / 4 {
+        let b = rows.entries(GA, 16, 4000);
+        let bytes: u64 = b.iter().map(Row::bytes).sum();
+        port.try_send(Buffer { thread: 1, rows: b, flush: true }).map_err(|_| "the journal is gone")?;
+        check!(port.flush().map_err(|_| "the journal is gone")?, "the queue is full");
+        space.spent(bytes);
+        wrote += bytes;
+        posts += take(&mut space, Duration::from_millis(20))?;
+        check!(
+            space.level() == Level::Room,
+            "thread 1 went {:?} with room, at {wrote} bytes written alone and {posts} posts since its first",
+            space.level()
+        );
+    }
+    posts += take(&mut space, Duration::from_millis(300))?;
+    check!(space.level() == Level::Room, "thread 1 is {:?} after {posts} posts", space.level());
+    // Its share falls by half its rows: a post about each 128 KiB.
+    check!(posts >= 10, "thread 1 was posted again {posts} times for {wrote} bytes");
     j.stop();
     Ok(())
 }

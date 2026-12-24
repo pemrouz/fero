@@ -37,8 +37,8 @@
 //! the thread reads the disk's free space ([`crate::disk::Disk::free`]),
 //! adds the room unwritten in the segment unless it came from the reserve
 //! and the spares' room (`segment.rs`), and posts it to each kernel thread
-//! whose view moved by [`MOVED`] or more, or that has none, with the bytes
-//! of its rows written since its last post ([`Free`]). With nothing to
+//! whose share may have drifted ([`kernel::full::drifted`]), or that has
+//! none, with the bytes of its rows written since its last post ([`Free`]). With nothing to
 //! write it reads once alone each [`IDLE_NS`], so space freed while no
 //! row comes still shows.
 //!
@@ -123,10 +123,6 @@ impl Dials {
 /// The journal's queue in, in buffers (SHELL 2.2); what does not fit waits
 /// in the kernel thread's outbox.
 pub const QUEUE: usize = 1024;
-
-/// How far a thread's view of the free space may drift from a read before
-/// it is posted again (spec/HEAL.md 2.11): 64 KiB, a snapshot room's floor.
-pub const MOVED: u64 = 64 << 10;
 
 /// How long the thread waits with nothing to write before it reads the
 /// disk alone (spec/HEAL.md 2.11): 100 ms.
@@ -752,8 +748,8 @@ impl Writer {
     }
 
     /// Reads the disk's free space and posts it to each thread that has
-    /// none, whose view moved by [`MOVED`] or more, or whose count of
-    /// threads changed: thread 0 on the first queue, every joined thread on
+    /// none, whose share may have drifted from its share of the disk
+    /// ([`kernel::full::drifted`]), or whose count of threads changed: thread 0 on the first queue, every joined thread on
     /// its own. The threads that hold groups are the joined ones, or thread
     /// 0 alone under `one`.
     fn post(&mut self) {
@@ -770,7 +766,7 @@ impl Writer {
             let due = self
                 .posted
                 .get(&thread)
-                .is_none_or(|&(was, told)| told != threads || free.abs_diff(was.saturating_sub(wrote)) >= MOVED);
+                .is_none_or(|&(was, told)| told != threads || kernel::full::drifted(was, free, wrote, threads));
             if !due {
                 continue;
             }
