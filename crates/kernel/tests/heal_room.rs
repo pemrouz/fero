@@ -1,13 +1,13 @@
 //! Growth's, healing's and the hand-back's step takes no heap room at
 //! rest, and a warm heal makes no heap call for a change like the last
-//! (spec/HEAL.md 2.5 and 2.6; steps G5's later part, G8's and G9's speed).
+//! (spec/HEAL.md 2.5 and 2.6).
 //! The step runs at each tick of every group a process leads and at each
 //! machine fact, so at rest it must be a few reads with no heap call; a
 //! change writes its placement into the caller's room, which a warm heal
 //! has already grown.
 //!
 //! Two checks stand in for watching the heap calls (`scan::heap` says why):
-//! - the code in `src/heal.rs` names no word that makes or gives back a
+//! - the code in `src/heal/` names no word that makes or gives back a
 //!   heap block, but where the test says why: a hint or a `HELLO` taken, a
 //!   seat made, a change's placement, the front's lists;
 //! - with the `tally` feature, one warm heal, its room and its caller's,
@@ -15,7 +15,7 @@
 //!   pick, an add, a promotion, a removal, an update of the record, a
 //!   dial, a place hint and a gone hint written), each round on the same
 //!   worlds, and holds the same room (`Heal::room`, `Fx::room`,
-//!   `Codes::room`) through 100 rounds, and then through a long term of
+//!   `Words::room`) through 100 rounds, and then through a long term of
 //!   1,000 turns of answers, gone hints and steps after one gain; and a
 //!   warm front's count, through 100 rounds of asks, withdraws, grants
 //!   and returns, holds the same room (`Cap::room`).
@@ -28,36 +28,39 @@ mod heals;
 
 #[test]
 fn a_step_names_no_heap_word() {
-    let heal = Source::of(env!("CARGO_MANIFEST_DIR"), "heal.rs");
-    let list = "a front's list, which the room check below watches";
+    let at = |file| Source::of(env!("CARGO_MANIFEST_DIR"), file);
+    let heal = at("heal/mod.rs");
     heal.none_but(
         &[
-            ("pub fn said(", "a machine's code hashes, once a `HELLO`"),
-            ("pub fn listed(", "a directory's listing, which grows the table for a new machine alone"),
+            ("-> Heal {", "made once a gain"),
+            ("pub fn answer(", "a new seat, once a voter, a refused answer's too: below"),
+            ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
+            ("pub fn place_hint(", "the same, in a list that keeps its room"),
+            ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
+        ],
+        &[],
+    );
+    // `answer` pushes only a seat it has not made: once an answer, the seat
+    // found first.
+    let answer = heal.item("pub fn answer(");
+    let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
+    let pushed = answer.find("push(").expect("an answer makes a seat");
+    assert!(found < pushed, "an answer finds the seat before it makes one");
+    at("heal/words.rs").none_but(
+        &[
+            ("fn row(", "a new machine's row, once: `said`, `listed` and `spoke` make it here"),
+            ("pub fn said(", "a machine's code hashes, once a `HELLO` or a listing, into a row that keeps its room"),
+            ("pub fn listed(", "a new machine's listing time, once: a listing names it"),
             (
                 "pub fn spoke(",
                 "a machine's versions, once a `HELLO`, into a row that keeps its room (`tests/stop_room.rs`)",
             ),
-            ("-> Heal {", "made once a gain"),
-            ("-> Cap {", "made once"),
-            ("pub fn answer(", "a new seat, once a voter: below"),
-            ("pub fn refused(", "the same"),
-            ("pub fn gone_hint(", "a planner's hint, in a list of at most `HINTS`"),
-            ("pub fn place_hint(", "the same, in a list that keeps its room"),
-            ("fn change(", "a change's placement, written into `Fx`, which the room check below watches"),
-            ("pub fn ask(", list),
-            ("pub fn grant(", list),
         ],
         &[],
     );
-    // `answer` and `refused` push only a seat they have not made: once an
-    // answer, the seat found first.
-    for head in ["pub fn answer(", "pub fn refused("] {
-        let answer = heal.item(head);
-        let found = answer.find("iter_mut().find(").expect("an answer finds the seat");
-        let pushed = answer.find("push(").expect("an answer makes a seat");
-        assert!(found < pushed, "{head} finds the seat before it makes one");
-    }
+    at("heal/pull.rs").none_but(&[], &[]);
+    let list = "a front's list, which the room check below watches";
+    at("heal/cap.rs").none_but(&[("-> Cap {", "made once"), ("pub fn ask(", list), ("pub fn grant(", list)], &[]);
 }
 
 /// With the tally: one warm heal, stepped through rounds of every change
@@ -144,7 +147,7 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         for (c, b) in cases.iter().zip(built.iter_mut()) {
             let rows: Vec<u32> = b.machines.rows().map(|(n, _)| n).collect();
             for n in rows {
-                b.codes.said(n, &heals::HASH);
+                b.words.said(n, &heals::HASH);
             }
             heal.lead(b.applied);
             for &p in b.voters.iter().chain(&b.learners) {
@@ -178,7 +181,7 @@ fn a_warm_heal_takes_no_room_on_a_change_like_the_last() {
         }
     };
     let room = |heal: &Heal, fx: &Fx, built: &[heals::Built]| {
-        heal.room() + fx.room() + built.iter().map(|b| b.codes.room()).sum::<u64>()
+        heal.room() + fx.room() + built.iter().map(|b| b.words.room()).sum::<u64>()
     };
     round(&mut heal, &mut fx, &mut built);
     round(&mut heal, &mut fx, &mut built);

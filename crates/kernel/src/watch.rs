@@ -21,7 +21,7 @@
 //!   [`crate::heal::Heal::stalled`]), and keep them awake until then
 //!   ([`Told::keeps_awake`], quiet's busy fact);
 //! - `watchdog.2`: it stands for no group ([`Told::stands`]), takes no
-//!   transfer and asks for no hand-back (`heal.rs`'s `Pull`, given
+//!   transfer and asks for no hand-back (`heal/pull.rs`'s `Pull`, given
 //!   [`Told::stalled`]); it still votes;
 //! - `watchdog.3`: its answers say so ([`Told::unhealthy`], `APPENDED`'s
 //!   bit 5);

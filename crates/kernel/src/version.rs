@@ -11,12 +11,12 @@
 //! - The raises and the take-up, each a check a group's leader asks before
 //!   it appends: [`raise`] (its answer, [`Raise`], names the copy a raise
 //!   waits on), [`fold_raise`], [`fold_due`], [`take`].
-//! - The checks at a join and an open: [`joins`] (called by `heal.rs`'s
-//!   pick and add), [`check`], [`open`] and [`alter`].
+//! - The checks at a join and an open: [`joins`] (called by the leader's
+//!   pick and add in `heal/`), [`check`], [`open`] and [`alter`].
 //! - The guards `home.rs` calls: [`raised`], a version never lowered, and
 //!   [`taken_up`], a settings version taken up only above the last.
 //!
-//! Every marker of these rules sits here, so `home.rs` and `heal.rs` gain
+//! Every marker of these rules sits here, so `home.rs` and `heal/` gain
 //! none. It is pure state, with no clock. Node does not call it yet: step
 //! HT owns Node's files until it ends, so the wiring waits for it (HEAL 6),
 //! with what `wire` owes: `HELLO`'s fields 8 and 9 read (SHAPES 7.3).
@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use rule::rule;
 
-use crate::heal::Codes;
+use crate::heal::Words;
 use crate::home::{Home, Own, Settings};
 use crate::members::Machines;
 
@@ -216,17 +216,17 @@ impl Raise {
 /// Every copy in every group's config, as the home table's records name
 /// them, voters and learners, must have said by a `HELLO` of the life it
 /// runs now that it speaks `v`: a copy that is down has said nothing
-/// (`Codes::down`), so it holds the raise (the format model's `now`). The
+/// (`Words::down`), so it holds the raise (the format model's `now`). The
 /// first copy that has not is the answer, found by the walk the check
 /// makes anyway.
-pub fn raise(v: u8, home: &Home, machines: &Machines, codes: &Codes) -> Raise {
+pub fn raise(v: u8, home: &Home, machines: &Machines, words: &Words) -> Raise {
     // `cluster-version.5`: a version is never raised to or below the one
     // in force. Off, it may be.
     if !rule!("cluster-version.5", v > home.version(), off = true) {
         return Raise::Low;
     }
     let silent = home.groups().find_map(|(_, r)| {
-        r.voters.iter().chain(r.learners).copied().find(|&p| !machines.server(p).is_some_and(|n| codes.speaks(n, v)))
+        r.voters.iter().chain(r.learners).copied().find(|&p| !machines.server(p).is_some_and(|n| words.speaks(n, v)))
     });
     // `cluster-version.2`: only once every copy speaks it. Off, at once.
     match rule!("cluster-version.2", silent, off = None) {
@@ -238,16 +238,16 @@ pub fn raise(v: u8, home: &Home, machines: &Machines, codes: &Codes) -> Raise {
 /// Whether a group's leader may raise its fold version to `pair`
 /// (`fold-version.6`).
 #[must_use]
-pub fn fold_raise(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, codes: &Codes) -> bool {
+pub fn fold_raise(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, words: &Words) -> bool {
     // `fold-version.6`: only once every copy in the config, voters and
     // learners, said by a `HELLO` of its life now that it runs it. Off, at
     // once.
-    rule!("fold-version.6", every(pair, voters, learners, machines, codes), off = true)
+    rule!("fold-version.6", every(pair, voters, learners, machines, words), off = true)
 }
 
 /// Whether every copy of a config said it runs `pair`.
-fn every(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, codes: &Codes) -> bool {
-    voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| codes.folds(n, pair)))
+fn every(pair: Pair, voters: &[u64], learners: &[u64], machines: &Machines, words: &Words) -> bool {
+    voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| words.folds(n, pair)))
 }
 
 /// The fold version a group's leader appends when its log names none
@@ -259,7 +259,7 @@ pub fn fold_due(
     voters: &[u64],
     learners: &[u64],
     machines: &Machines,
-    codes: &Codes,
+    words: &Words,
 ) -> Option<Pair> {
     if held.fold.is_some() {
         return None;
@@ -267,7 +267,7 @@ pub fn fold_due(
     // `fold-version.1`: each group's log names the fold version in force,
     // the highest this build and every copy of its config run. Off, it
     // names none.
-    let pick = build.folds.iter().copied().filter(|&p| every(p, voters, learners, machines, codes)).max();
+    let pick = build.folds.iter().copied().filter(|&p| every(p, voters, learners, machines, words)).max();
     rule!("fold-version.1", pick, off = None)
 }
 
@@ -289,7 +289,7 @@ pub fn take(
     voters: &[u64],
     learners: &[u64],
     machines: &Machines,
-    codes: &Codes,
+    words: &Words,
 ) -> Option<Take> {
     // `meta-catalog.5`: each group takes up a settings version, and a
     // raised version, by an entry in its own log. Off, it takes none up.
@@ -303,7 +303,7 @@ pub fn take(
     let v = home.version();
     (v > own.version().map_or(0, |(x, _)| x)
         && build.speaks(v)
-        && voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| codes.speaks(n, v))))
+        && voters.iter().chain(learners).all(|&p| machines.server(p).is_some_and(|n| words.speaks(n, v))))
     .then_some(Take::Version(v))
 }
 
@@ -312,12 +312,12 @@ pub fn take(
 /// group's version, the higher of the home table's and the group's own
 /// take-up, since the table can lag the group.
 #[must_use]
-pub fn joins(codes: &Codes, n: u32, home: &Home, own: &Own) -> bool {
+pub fn joins(words: &Words, n: u32, home: &Home, own: &Own) -> bool {
     let v = home.version().max(own.version().map_or(0, |(x, _)| x));
     // `cluster-version.3`: a server that cannot speak the resource's
     // version is refused as a copy. Off, any is taken. Row 0 is this
     // server, whose own build the resource check holds.
-    rule!("cluster-version.3", n == 0 || codes.speaks(n, v), off = true)
+    rule!("cluster-version.3", n == 0 || words.speaks(n, v), off = true)
 }
 
 /// Why a build is refused at the resource check.
@@ -396,12 +396,12 @@ pub fn open(options: &[u8], hash: &[u8; 16], own: Option<&Settings>, peer: Optio
 /// Every copy in every group's config must have said it runs a hash of
 /// the new list, so a roll adds the new hash first and drops the old one
 /// only after every copy runs the new.
-pub fn alter(hashes: &[u8], home: &Home, machines: &Machines, codes: &Codes) -> bool {
+pub fn alter(hashes: &[u8], home: &Home, machines: &Machines, words: &Words) -> bool {
     // `meta-catalog.2`: off, any list is taken.
     rule!(
         "meta-catalog.2",
         home.groups().all(|(_, r)| {
-            r.voters.iter().chain(r.learners).all(|&p| machines.server(p).is_some_and(|n| codes.runs(n, hashes)))
+            r.voters.iter().chain(r.learners).all(|&p| machines.server(p).is_some_and(|n| words.runs(n, hashes)))
         }),
         off = true
     )

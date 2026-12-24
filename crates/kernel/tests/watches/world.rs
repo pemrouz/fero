@@ -50,7 +50,7 @@ use wire::raft_heal;
 use wire::tape::Group;
 
 use super::{hold, WAIT};
-use crate::heals::{self, peer, Built, Draw, NOW, OPTS};
+use crate::heals::{self, peer, Built, Draw, NOW, OPTS, SETTLE, WON};
 
 /// The world's step, in milliseconds.
 pub const TICK: u64 = 10;
@@ -172,7 +172,7 @@ impl Copy {
             quorum_at: 0,
             transfer: None,
             heal: Heal::new(OPTS),
-            pull: Pull::new(OPTS),
+            pull: Pull::new(SETTLE, WON),
         }
     }
 
@@ -876,7 +876,7 @@ impl World {
                 applied: c.commit,
                 commit: c.commit,
                 machines: &b.machines,
-                codes: &b.codes,
+                words: &b.words,
                 home: &b.home,
                 own: &b.own,
             };

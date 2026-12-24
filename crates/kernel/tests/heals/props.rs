@@ -206,7 +206,7 @@ impl Run {
     }
 
     fn runs(&self, l: u8) -> bool {
-        self.row(l).is_some_and(|(n, _)| self.one.codes.runs(n, &HASH))
+        self.row(l).is_some_and(|(n, _)| self.one.words.runs(n, &HASH))
     }
 
     fn linked(&self, l: u8) -> bool {

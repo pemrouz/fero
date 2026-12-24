@@ -71,7 +71,7 @@ pub fn row_of(b: &Built, l: u8) -> u32 {
 pub fn all_say(b: &mut Built, letters: &[u8], highest: u8, folds: &[Pair]) {
     for &l in letters {
         let n = if l == crate::heals::A { 0 } else { row_of(b, l) };
-        b.codes.spoke(n, 1, highest, folds);
+        b.words.spoke(n, 1, highest, folds);
     }
 }
 

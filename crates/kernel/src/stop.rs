@@ -9,12 +9,11 @@
 //! - Each group's part, on the thread that holds it: [`free`], whether a
 //!   draining follower may go; [`carried`], whether a hand-over can still
 //!   finish a leave's group, and [`keeps`], whether the group keeps a
-//!   leave waiting past `leave.ms`, each also by the voters' row numbers
-//!   ([`free_rows`], [`carried_rows`], [`keeps_rows`]), which look up no
-//!   peer id; [`Going`], a leaver's ask of the group's leader, the yes
-//!   it takes and its copy's hold; and in `heal.rs`, the stopping leader's
-//!   hand-over and the leader's side of a leave, at the reads of this
-//!   file's functions, so every marker sits here.
+//!   leave waiting past `leave.ms`, each by the voters' row numbers, so
+//!   it looks up no peer id; [`Going`], a leaver's ask of the group's
+//!   leader, the yes it takes and its copy's hold; and in `heal/`, the
+//!   stopping leader's hand-over and the leader's side of a leave, at the
+//!   reads of this file's functions, so every marker sits here.
 //!
 //! It is pure state: the time and every fact come in as numbers, so a life
 //! replays from its inputs. Node does not call it yet (HEAL 6, "Owed to
@@ -25,7 +24,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::num::{ix, len64};
 
-use crate::members::{Machine, Machines, DRAINED, DRAINING, RETIRING};
+use crate::members::{Machines, DRAINED, DRAINING, RETIRING};
 
 /// What kind of stop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,15 +36,6 @@ pub enum Kind {
     /// A stop for good: the server says retiring, and every group it is
     /// in heals around it before it goes (`clean-stop.2`).
     Leave,
-}
-
-/// The dials of a leave at a group's leader, from Node: one copy a
-/// thread, handed in with each `LEAVE` ask (`Heal::leave`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Dials {
-    /// `leave.ms`: from a leave's first ask, how long its leader waits
-    /// before it removes a dead voter for it (`clean-stop.5`).
-    pub leave_ms: u64,
 }
 
 /// What one kernel thread says of its part in a stop (kind 23's form 23).
@@ -233,40 +223,15 @@ pub fn refusal(me: u64, leader: u64, target: u64) -> Refusal {
     }
 }
 
-/// Whether this server, `me`, following a group led by `leader` (0 for
-/// none known) with voters `voters`, may go in a drain (`clean-stop.7`).
+/// Whether this server, following a group led by `leader` with voters
+/// `voters`, may go in a drain (`clean-stop.7`). The leader and the voters
+/// are their numbers in the table of machines, as Node keeps them at each
+/// config change (a row's number never changes), so it looks up no peer
+/// id: row 0 is this server, `leader` is `None` while none is known, and
+/// a voter with no row is given as `u32::MAX`, past any row.
 #[must_use]
-pub fn free(me: u64, leader: u64, voters: &[u64], machines: &Machines) -> bool {
-    if leader == 0 || leader == me {
-        return true;
-    }
-    // The leader's row, found once, is read again for its own place in the
-    // count.
-    let lm = row(machines, leader);
-    let others = voters.iter().filter(|&&v| v != me).map(|&v| if v == leader { lm } else { row(machines, v) });
-    free_of(lm, len64(voters), others)
-}
-
-/// [`free`] with the group's leader and voters by their numbers in the
-/// table of machines, as Node keeps them at each config change (a row's
-/// number never changes), so it looks up no peer id: row 0 is this server,
-/// `leader` is `None` while none is known, and a voter with no row is
-/// given as `u32::MAX`, past any row.
-#[must_use]
-pub fn free_rows(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
-    match leader {
-        None | Some(0) => true,
-        Some(l) => {
-            free_of(machines.get(l), len64(voters), voters.iter().filter(|&&n| n != 0).map(|&n| machines.get(n)))
-        }
-    }
-}
-
-/// [`free`]'s count, over the leader's row and those of the voters but
-/// this server, of `n` voters.
-#[inline]
-fn free_of<'a>(lm: Option<&Machine>, n: u64, others: impl Iterator<Item = Option<&'a Machine>>) -> bool {
-    let Some(lm) = lm else { return true };
+pub fn free(leader: Option<u32>, voters: &[u32], machines: &Machines) -> bool {
+    let Some(lm) = leader.filter(|&l| l != 0).and_then(|l| machines.get(l)) else { return true };
     if lm.says & DRAINED != 0 || lm.link.is_none() || lm.gone {
         return true;
     }
@@ -278,60 +243,42 @@ fn free_of<'a>(lm: Option<&Machine>, n: u64, others: impl Iterator<Item = Option
     rule!(
         "clean-stop.7",
         {
-            let stay = others.filter(|m| m.is_some_and(|m| !m.gone && m.says & DRAINING == 0)).fold(0u64, |k, _| k + 1);
-            stay * 2 > n
+            let stays = |n: u32| n != 0 && machines.get(n).is_some_and(|m| !m.gone && m.says & DRAINING == 0);
+            let stay = voters.iter().filter(|&&n| stays(n)).fold(0u64, |k, _| k + 1);
+            stay * 2 > len64(voters)
         },
         off = true
     )
 }
 
-/// Whether a hand-over can still finish a group with voters `voters` that
-/// leaver `me` is in (the clean-stop model's `Carry`, `clean-stop.3`): the
-/// voters it hears, itself among them only if it is one, are a majority,
-/// and one of those it hears does not say retiring.
+/// Whether a hand-over can still finish a group with voters `voters`, by
+/// their row numbers as [`free`] takes them, that this server, a leaver,
+/// is in (the clean-stop model's `Carry`, `clean-stop.3`): the voters it
+/// hears, itself among them only if it is one, are a majority, and one of
+/// those it hears does not say retiring.
 #[must_use]
-pub fn carried(me: u64, voters: &[u64], machines: &Machines) -> bool {
-    carried_of(len64(voters), voters.iter().map(|&v| if v == me { None } else { Some(row(machines, v)) }))
-}
-
-/// [`carried`] with the voters by their row numbers, as [`free_rows`].
-#[must_use]
-pub fn carried_rows(voters: &[u32], machines: &Machines) -> bool {
-    carried_of(len64(voters), voters.iter().map(|&n| if n == 0 { None } else { Some(machines.get(n)) }))
-}
-
-/// [`carried`]'s count over `n` voters, each `None` for the leaver and
-/// otherwise its row.
-#[inline]
-fn carried_of<'a>(n: u64, voters: impl Iterator<Item = Option<Option<&'a Machine>>>) -> bool {
+pub fn carried(voters: &[u32], machines: &Machines) -> bool {
     let (mut heard, mut stays) = (0u64, false);
-    for v in voters {
-        match v {
-            None => heard += 1,
-            Some(Some(m)) if m.link.is_some() && !m.gone => {
-                heard += 1;
-                stays |= m.says & RETIRING == 0;
-            }
-            Some(_) => {}
+    for &n in voters {
+        if n == 0 {
+            heard += 1;
+        } else if let Some(m) = machines.get(n).filter(|m| m.link.is_some() && !m.gone) {
+            heard += 1;
+            stays |= m.says & RETIRING == 0;
         }
     }
-    stays && heard * 2 > n
+    stays && heard * 2 > len64(voters)
 }
 
-/// Whether a group with voters `voters` that leaver `me` still holds keeps
-/// it waiting past `leave.ms` (`clean-stop.3`): while it is [`carried`],
-/// or while `me` is none of its voters, since nothing of the group then
-/// waits on it and the clean-stop model's `CrashStop` reads only a group
-/// the leaver is a voter of. A thread counts these in its report.
+/// Whether a group with voters `voters`, by their row numbers, that this
+/// server, a leaver, still holds keeps it waiting past `leave.ms`
+/// (`clean-stop.3`): while it is [`carried`], or while this server is
+/// none of its voters, since nothing of the group then waits on it and the
+/// clean-stop model's `CrashStop` reads only a group the leaver is a voter
+/// of. A thread counts these in its report.
 #[must_use]
-pub fn keeps(me: u64, voters: &[u64], machines: &Machines) -> bool {
-    !voters.contains(&me) || carried(me, voters, machines)
-}
-
-/// [`keeps`] with the voters by their row numbers, as [`free_rows`].
-#[must_use]
-pub fn keeps_rows(voters: &[u32], machines: &Machines) -> bool {
-    !voters.contains(&0) || carried_rows(voters, machines)
+pub fn keeps(voters: &[u32], machines: &Machines) -> bool {
+    !voters.contains(&0) || carried(voters, machines)
 }
 
 /// Whether a leader `me` whose last appended config has voters `voters`
@@ -456,11 +403,6 @@ impl Going {
     pub fn dropped(&self) -> u32 {
         self.dropped
     }
-}
-
-/// A machine's row by its peer id; none for no row.
-fn row(machines: &Machines, peer: u64) -> Option<&Machine> {
-    machines.server(peer).and_then(|n| machines.get(n))
 }
 
 /// What a leader's heal reads of a stop (HEAL 2.7), each at its marker.

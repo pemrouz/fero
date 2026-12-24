@@ -3,32 +3,31 @@
 //! takes to keep its group on three live machines and to hand its
 //! leadership on, and the preferred member's ask for it.
 //!
-//! - [`Heal`]: one for each group this copy leads, made when it gains the
-//!   leadership ([`Heal::lead`]) and dropped when it loses it. Its step
-//!   reads the group's state and the facts Node holds ([`Facts`]) and gives
-//!   at most one change ([`Out`]), and none for the group's log while one
-//!   is in flight. After healing's changes it hands the leadership to a
-//!   lead hint's machine or to the preferred member that asked for it.
-//! - [`Codes`]: the code hashes each machine said it can run, by server
+//! - [`Heal`], here: one for each group this copy leads, made when it gains
+//!   the leadership ([`Heal::lead`]) and dropped when it loses it. Its
+//!   step reads the group's state and the facts Node holds ([`Facts`]) and
+//!   gives at most one change ([`Out`]), and none for the group's log while
+//!   one is in flight. After healing's changes it hands the leadership to
+//!   a lead hint's machine or to the preferred member that asked for it.
+//! - [`Words`] (`words.rs`): what each machine said of itself, by server
 //!   number, kept beside the table of machines; a pick and an add take only
 //!   a machine that can run one of the resource's allowed hashes.
-//! - [`Pull`]: one for each copy of a group, led or not: the preferred
-//!   member's ask for the leadership, once it has been live and caught up
-//!   for `settle.ms`, through a place from the front's count.
-//! - [`Cap`]: the front thread's count of the places its server's copies
-//!   hold, at most the cap, granted busiest first.
+//! - [`Pull`] (`pull.rs`): one for each copy of a group, led or not: the
+//!   preferred member's ask for the leadership, once it has been live and
+//!   caught up for `settle.ms`, through a place from the front's count.
+//! - [`Cap`] (`cap.rs`): the front thread's count of the places its
+//!   server's copies hold, at most the cap, granted busiest first.
 //!
 //! Each is pure state: facts and the time go in, a change comes out, so a
-//! step replays from its inputs alone. Each change is a config entry, a
-//! placement entry, an ask of the home group, a dial or a transfer; three
-//! rules hold by that structure and have no switch: a promotion, a removal
-//! and a surplus removal are each a config entry (`healing-self.5`, `.9`,
-//! `.13`).
+//! step replays from its inputs alone. Each change of `Heal`'s is a config
+//! entry, a placement entry, an ask of the home group, a dial or a
+//! transfer; three rules hold by that structure and have no switch: a
+//! promotion, a removal and a surplus removal are each a config entry
+//! (`healing-self.5`, `.9`, `.13`).
 //!
 //! Node does not call it yet: step HT owns Node's files until it ends, so
 //! the wiring waits for it (HEAL 6).
 
-use alloc::collections::BinaryHeap;
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -40,6 +39,14 @@ use crate::members::{Machine, Machines, DRAINING, RETIRING};
 use crate::stop::{self, sites};
 use crate::version;
 
+mod cap;
+mod pull;
+mod words;
+
+pub use cap::{Cap, Key};
+pub use pull::{Pull, PullFacts, PullOut, PullState};
+pub use words::Words;
+
 /// The index of a change Node has not told the index of yet: in flight
 /// until [`Heal::proposed`] or [`Heal::dropped`].
 const PENDING: u64 = u64::MAX;
@@ -47,7 +54,7 @@ const PENDING: u64 = u64::MAX;
 /// The most gone hints kept; the oldest goes first.
 const HINTS: u64 = 16;
 
-/// The step's times, in milliseconds.
+/// The leader's step's times, in milliseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Opts {
     /// `evict.after`: a pick or an add takes only a machine the leader's
@@ -59,140 +66,12 @@ pub struct Opts {
     /// How long a record ask or a dial waits before it is asked again: a
     /// dial's time.
     pub again_ms: u64,
-    /// `settle.ms`: how long the preferred member must want the leadership
-    /// at every step before it asks for it (`handback.1`; 30 s by default).
-    pub settle_ms: u64,
-    /// `won`: `election.ms` plus the most of Raft's jitter. A place held
-    /// this long since its grant is returned (`handback.4`); a leader keeps
-    /// a hand-back ask at most half this long, so a transfer it starts
-    /// reaches its asker while the place is held (HEAL 2.6, "Why half of
-    /// `won`"), and gives no transfer within it of the last.
+    /// `won`: `election.ms` plus the most of Raft's jitter, as [`Pull`]
+    /// holds a place. A leader keeps a hand-back ask at most half this
+    /// long, so a transfer it starts reaches its asker while the place is
+    /// held (HEAL 2.6, "Why half of `won`"), and gives no transfer within
+    /// it of the last.
     pub won_ms: u64,
-}
-
-/// The code hashes each machine said it can run, by server number: from
-/// its `HELLO` and from each directory listing (HEAL 2.13, 2.14); and when
-/// a directory's listing last named each machine.
-#[derive(Clone, Debug, Default)]
-pub struct Codes {
-    rows: Vec<Vec<u8>>,
-    /// When a listing last named each machine, by server number;
-    /// [`NEVER`] for one no listing named.
-    listed: Vec<u64>,
-    /// What each machine's `HELLO` of the life it runs now said of the
-    /// versions it speaks and the fold versions it runs (HEAL 2.14), by
-    /// server number; forgotten when its link closes.
-    words: Vec<Word>,
-}
-
-/// What one machine said of its versions, from a `HELLO` of its life now.
-#[derive(Clone, Debug, Default)]
-struct Word {
-    /// Whether it said anything since its link last closed.
-    said: bool,
-    lowest: u8,
-    highest: u8,
-    folds: Vec<(u64, u64)>,
-}
-
-/// A machine no directory's listing named.
-const NEVER: u64 = u64::MAX;
-
-impl Codes {
-    /// A table that knows no machine's hashes.
-    #[must_use]
-    pub fn new() -> Codes {
-        Codes::default()
-    }
-
-    /// Machine `n` said it can run `hashes`, 16 bytes each, back to back:
-    /// they replace what it said before.
-    pub fn said(&mut self, n: u32, hashes: &[u8]) {
-        if self.rows.get(ix(n)).is_none() {
-            self.rows.resize_with(ix(n) + 1, Vec::new);
-        }
-        let row = &mut self.rows[ix(n)];
-        row.clear();
-        row.extend_from_slice(hashes);
-    }
-
-    /// A directory's listing named machine `n` at `now`, saying it can run
-    /// `hashes`, 16 bytes each, back to back: they replace what it said
-    /// before.
-    pub fn listed(&mut self, n: u32, hashes: &[u8], now: u64) {
-        self.said(n, hashes);
-        if self.listed.get(ix(n)).is_none() {
-            self.listed.resize(ix(n) + 1, NEVER);
-        }
-        self.listed[ix(n)] = now;
-    }
-
-    /// When a directory's listing last named machine `n`; none for one no
-    /// listing named.
-    #[must_use]
-    pub fn listed_at(&self, n: u32) -> Option<u64> {
-        self.listed.get(ix(n)).copied().filter(|&at| at != NEVER)
-    }
-
-    /// Whether machine `n` said it can run one of `allowed`, 16 bytes
-    /// each, back to back. False for a machine that said nothing.
-    #[must_use]
-    pub fn runs(&self, n: u32, allowed: &[u8]) -> bool {
-        // Compared as arrays of 16 bytes, two words, not as slices, which
-        // would call `memcmp` for each.
-        let allowed = allowed.as_chunks::<16>().0;
-        self.rows.get(ix(n)).is_some_and(|said| said.as_chunks::<16>().0.iter().any(|h| allowed.contains(h)))
-    }
-
-    /// Machine `n`'s `HELLO` of the life it runs now said it speaks
-    /// resource versions `lowest` to `highest` and runs the fold versions
-    /// `folds` (HEAL 2.14): they replace what it said before.
-    pub fn spoke(&mut self, n: u32, lowest: u8, highest: u8, folds: &[(u64, u64)]) {
-        if self.words.get(ix(n)).is_none() {
-            self.words.resize_with(ix(n) + 1, Word::default);
-        }
-        let w = &mut self.words[ix(n)];
-        w.said = true;
-        w.lowest = lowest;
-        w.highest = highest;
-        w.folds.clear();
-        w.folds.extend_from_slice(folds);
-    }
-
-    /// Machine `n`'s link closed: what it said of its versions is
-    /// forgotten, so a copy that is down holds a raise (HEAL 2.14, the
-    /// format model's `now`).
-    pub fn down(&mut self, n: u32) {
-        if let Some(w) = self.words.get_mut(ix(n)) {
-            w.said = false;
-        }
-    }
-
-    /// Whether machine `n` said, since its link last opened, that it
-    /// speaks resource version `v`; version 0 every machine speaks.
-    #[must_use]
-    pub fn speaks(&self, n: u32, v: u8) -> bool {
-        v == 0 || self.words.get(ix(n)).is_some_and(|w| w.said && w.lowest <= v && v <= w.highest)
-    }
-
-    /// Whether machine `n` said, since its link last opened, that it runs
-    /// fold version `pair`.
-    #[must_use]
-    pub fn folds(&self, n: u32, pair: (u64, u64)) -> bool {
-        self.words.get(ix(n)).is_some_and(|w| w.said && w.folds.contains(&pair))
-    }
-
-    /// The room its lists hold, in bytes.
-    #[cfg(feature = "tally")]
-    #[must_use]
-    pub fn room(&self) -> u64 {
-        use crate::tally::cap;
-        cap(&self.rows)
-            + self.rows.iter().map(cap).sum::<u64>()
-            + cap(&self.listed)
-            + cap(&self.words)
-            + self.words.iter().map(|w| cap(&w.folds)).sum::<u64>()
-    }
 }
 
 /// What a step reads: the group's state and the facts Node holds.
@@ -213,8 +92,8 @@ pub struct Facts<'a> {
     pub commit: u64,
     /// The table of machines; row 0 is this server.
     pub machines: &'a Machines,
-    /// The code hashes each machine said it can run.
-    pub codes: &'a Codes,
+    /// What each machine said of itself.
+    pub words: &'a Words,
     /// The resource's home table.
     pub home: &'a Home,
     /// The group's own records: its stored placement and its incarnation.
@@ -320,6 +199,19 @@ struct Seat {
     /// Whether its last answer said its main thread is stalled
     /// (`watchdog.3`).
     stalled: bool,
+}
+
+impl Seat {
+    /// Whether its last answer came within `answer_ms`, two heartbeat
+    /// intervals (HEAL 2.4, "Answering now"), whatever its disk says.
+    fn answers_now(&self, f: &Facts<'_>, answer_ms: u64) -> bool {
+        f.now <= self.answered.saturating_add(answer_ms)
+    }
+
+    /// Whether it holds the commit index.
+    fn holds_commit(&self, f: &Facts<'_>) -> bool {
+        self.matched >= f.commit
+    }
 }
 
 /// One group's growth and healing, while this copy leads it.
@@ -461,19 +353,10 @@ impl Heal {
     /// A follower's refused answer (an `APPENDED` that refused the
     /// append), at `now`: it answers now, but its hint names its own log's
     /// end, which may hold another term's entries, so it raises nothing it
-    /// holds (`learners.3`). Its stalled flag is kept as an accepted
-    /// answer's is. Once an answer, on the hot path: no heap call once its
-    /// seat is made.
+    /// holds (`learners.3`): an answer whose match, 0, raises no seat's.
     #[inline]
     pub fn refused(&mut self, peer: u64, stalled: bool, now: u64) {
-        if let Some(s) = self.seats.iter_mut().find(|s| s.peer == peer) {
-            if now >= s.answered {
-                s.answered = now;
-                s.stalled = stalled;
-            }
-            return;
-        }
-        self.seats.push(Seat { peer, matched: 0, answered: now, stalled });
+        self.answer(peer, 0, stalled, now);
     }
 
     /// A `TRANSFER` from `peer` at `now`, at this leader's term: the
@@ -577,19 +460,19 @@ impl Heal {
         self.rest = false;
     }
 
-    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
-    /// this server's `dials`, one copy a thread: an ask kept takes its due
-    /// time from its first ask, so no heal holds a copy of `leave.ms`. One
+    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), with
+    /// `leave_ms`, `leave.ms`: an ask kept takes its due time from its
+    /// first ask, so no heal holds a copy of `leave.ms`. One
     /// ask is kept at a time: another leaver's, while one waits
     /// unanswered, is passed over, and its leaver asks again; but not
     /// while the one kept is a non-voter's whose yes waits, since only a
     /// voter's kept ask can bring a dead voter's removal.
-    pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
+    pub fn leave(&mut self, peer: u64, now: u64, leave_ms: u64) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
             Some(l) if !l.answered && !l.yields => {}
             _ => {
-                let due = now.saturating_add(dials.leave_ms);
+                let due = now.saturating_add(leave_ms);
                 self.leave = Some(Leave { peer, due, answered: false, yields: false });
             }
         }
@@ -622,8 +505,7 @@ impl Heal {
             // own link reaches is stale, dropped so that it never counts
             // once the link goes down. Off, it is kept.
             rule!("planner-hints.1", {
-                self.hinted
-                    .retain(|&p| f.machines.server(p).and_then(|n| f.machines.get(n)).is_none_or(|m| m.link.is_none()));
+                self.hinted.retain(|&p| f.machines.by_peer(p).is_none_or(|(_, m)| m.link.is_none()));
             });
         }
         if self.busy.is_some_and(|b| f.applied >= b) {
@@ -939,21 +821,8 @@ impl Heal {
             if !rule!("healing-self.1", !v.contains(&x) && !l.contains(&x), off = true) {
                 continue;
             }
-            let Some((n, m)) = row(f, x) else { continue };
-            if self.gone_row(n, m) || full::says(m) {
-                continue;
-            }
-            // `meta-members.2` and `meta-catalog.3`: never a machine that
-            // is retiring, nor one that cannot run an allowed hash.
-            if rule!("meta-members.2", retiring(n, m), off = false) {
-                continue;
-            }
-            if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
-                continue;
-            }
-            // `cluster-version.3` (`version::joins`): never a machine that
-            // has not said it speaks the group's version.
-            if !version::joins(f.codes, n, f.home, f.own) {
+            let Some((n, m)) = f.machines.by_peer(x) else { continue };
+            if !self.may_hold(f, n, m, allowed) {
                 continue;
             }
             // `healing-self.16`: only a machine the leader's own link
@@ -1181,8 +1050,8 @@ impl Heal {
                 if !self.retiring(f, x) {
                     staying += 1;
                 }
-                match self.seats.iter().find(|s| s.peer == x) {
-                    Some(s) if s.matched >= f.commit => least = least.min(s.matched),
+                match self.seat(x) {
+                    Some(s) if s.holds_commit(f) => least = least.min(s.matched),
                     _ => all = false,
                 }
             }
@@ -1241,7 +1110,7 @@ impl Heal {
         p.iter().any(|&x| {
             x != lv
                 && !voter(f, x)
-                && row(f, x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
+                && f.machines.by_peer(x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
                 && !self.leaving(f, x, allowed)
         }) || self.pick(f, p, allowed).is_some()
     }
@@ -1344,13 +1213,13 @@ impl Heal {
     /// retiring, its last answer said stalled, or its disk is full. A
     /// hand-back's ask from it is dropped.
     fn barred(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.barred_row(f, x) || self.seats.iter().any(|s| s.peer == x && said_stalled(s))
+        self.barred_row(f, x) || self.seat(x).is_some_and(said_stalled)
     }
 
     /// [`Heal::barred`] by the table of machines alone: no row, this
     /// server, says draining or retiring, or its disk is full.
     fn barred_row(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some((n, m)) = row(f, x) else { return true };
+        let Some((n, m)) = f.machines.by_peer(x) else { return true };
         if n == 0 {
             return true;
         }
@@ -1362,17 +1231,21 @@ impl Heal {
         full::says(m)
     }
 
-    /// Whether follower `x`'s last answer came within two heartbeat
-    /// intervals and it holds the commit index: an answer moves it.
+    /// [`Heal::holds_now`] of follower `x`'s seat: an answer moves it.
     fn caught_up(&self, f: &Facts<'_>, x: u64) -> bool {
-        self.seats.iter().any(|s| s.peer == x && self.holds_now(f, s))
+        self.seat(x).is_some_and(|s| self.holds_now(f, s))
     }
 
     /// Whether seat `s`'s last answer came within two heartbeat intervals
     /// and it holds the commit index.
     #[inline]
     fn holds_now(&self, f: &Facts<'_>, s: &Seat) -> bool {
-        f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
+        s.answers_now(f, self.opts.answer_ms) && s.holds_commit(f)
+    }
+
+    /// Follower `x`'s seat, if it answered since the seats were kept.
+    fn seat(&self, x: u64) -> Option<&Seat> {
+        self.seats.iter().find(|s| s.peer == x)
     }
 
     /// The best machine to pick for a new copy, among those `placed` does
@@ -1389,24 +1262,30 @@ impl Heal {
             if best.is_some_and(|(k, _)| key >= k) {
                 continue;
             }
-            if placed.contains(&m.peer) || self.gone_row(n, m) || full::says(m) {
-                continue;
-            }
-            if !rule!("healing-self.16", self.reached(f, n, m), off = true) {
-                continue;
-            }
-            if rule!("meta-members.2", retiring(n, m), off = false) {
-                continue;
-            }
-            if !rule!("meta-catalog.3", n == 0 || f.codes.runs(n, allowed), off = true) {
-                continue;
-            }
-            if !version::joins(f.codes, n, f.home, f.own) {
+            if placed.contains(&m.peer)
+                || !rule!("healing-self.16", self.reached(f, n, m), off = true)
+                || !self.may_hold(f, n, m, allowed)
+            {
                 continue;
             }
             best = Some((key, m.peer));
         }
         best.map(|(_, q)| q)
+    }
+
+    /// Whether row `n`, `m`, may take a new copy (HEAL 2.5, "How a pick
+    /// ranks machines"), but for the leader's reach of it, which the pick
+    /// and the add ask apart: the pick passes over one not reached, the
+    /// add dials it.
+    fn may_hold(&self, f: &Facts<'_>, n: u32, m: &Machine, allowed: &[u8]) -> bool {
+        // `meta-members.2`, `meta-catalog.3` and `cluster-version.3`: never
+        // a machine that is retiring, cannot run an allowed hash or has not
+        // said it speaks the group's version. Off, each such machine too.
+        !self.gone_row(n, m)
+            && !full::says(m)
+            && !rule!("meta-members.2", retiring(n, m), off = false)
+            && rule!("meta-catalog.3", n == 0 || f.words.runs(n, allowed), off = true)
+            && version::joins(f.words, n, f.home, f.own)
     }
 
     /// The spare to dial, among the machines `placed` does not name with
@@ -1434,7 +1313,7 @@ impl Heal {
             if placed.contains(&m.peer) || m.link.is_some() || m.address.is_empty() || self.hinted.contains(&m.peer) {
                 continue;
             }
-            if retiring(n, m) || full::says(m) || !f.codes.runs(n, allowed) || self.reached(f, n, m) {
+            if retiring(n, m) || full::says(m) || !f.words.runs(n, allowed) || self.reached(f, n, m) {
                 continue;
             }
             best = Some((key, n));
@@ -1465,7 +1344,7 @@ impl Heal {
             if c.live >= 3 {
                 break;
             }
-            if member(f, m.peer) || retiring(n, m) || !(n == 0 || f.codes.runs(n, allowed)) {
+            if member(f, m.peer) || retiring(n, m) || !(n == 0 || f.words.runs(n, allowed)) {
                 continue;
             }
             if !self.gone_row(n, m) {
@@ -1482,61 +1361,55 @@ impl Heal {
     /// Whether a directory's listing named machine `n` within
     /// `evict.after`: a gone machine still counts then.
     fn listed_lately(&self, f: &Facts<'_>, n: u32) -> bool {
-        f.codes.listed_at(n).is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
+        f.words.listed_at(n).is_some_and(|at| f.now <= at.saturating_add(self.opts.evict_ms))
     }
 
-    /// Whether follower `x` answers now: its last answer within two
-    /// heartbeat intervals, and its disk not full (HEAL 2.4, "Answering
-    /// now").
+    /// Whether follower `x` answers now (HEAL 2.4, "Answering now"): its
+    /// seat does, and its disk is not full.
     fn answers(&self, f: &Facts<'_>, x: u64) -> bool {
-        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
-        !full && self.seats.iter().any(|s| s.peer == x && f.now <= s.answered.saturating_add(self.opts.answer_ms))
+        !disk_full(f, x) && self.seat(x).is_some_and(|s| s.answers_now(f, self.opts.answer_ms))
     }
 
     /// Whether follower `x` answers now and holds the commit index, for a
     /// promotion: `healing-self.14` and `learners.3`.
     fn ready(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some(s) = self.seats.iter().find(|s| s.peer == x) else { return false };
-        let full = row(f, x).is_some_and(|(_, m)| full::says(m));
-        let now = !full && f.now <= s.answered.saturating_add(self.opts.answer_ms);
+        let Some(s) = self.seat(x) else { return false };
+        let now = !disk_full(f, x) && s.answers_now(f, self.opts.answer_ms);
         // `healing-self.14`: only a learner that answers now. Off, one that
         // answered once.
         rule!("healing-self.14", now, off = true)
             // `learners.3`: only a learner caught up to the commit index.
             // Off, one behind.
-            && rule!("learners.3", s.matched >= f.commit, off = true)
+            && rule!("learners.3", s.holds_commit(f), off = true)
     }
 
-    /// Whether voter `y` answers now and holds the commit index, for a
-    /// surplus removal.
+    /// Whether voter `y` answers now, its disk not full, and holds the
+    /// commit index, for a surplus removal.
     fn holds(&self, f: &Facts<'_>, y: u64) -> bool {
-        let full = row(f, y).is_some_and(|(_, m)| full::says(m));
-        self.seats.iter().any(|s| {
-            s.peer == y && !full && f.now <= s.answered.saturating_add(self.opts.answer_ms) && s.matched >= f.commit
-        })
+        !disk_full(f, y) && self.caught_up(f, y)
     }
 
     /// Whether placed machine `x` is gone to the leader, or said it is
     /// retiring, or is outside the config and cannot run an allowed hash,
     /// so no add could ever take it.
     fn leaving(&self, f: &Facts<'_>, x: u64, allowed: &[u8]) -> bool {
-        row(f, x).is_some_and(|(n, m)| {
+        f.machines.by_peer(x).is_some_and(|(n, m)| {
             self.gone_row(n, m)
                 || retiring(n, m)
                 // `meta-catalog.3`: a machine that cannot run an allowed
                 // hash is replaced by healing. Off, it keeps its place.
-                || rule!("meta-catalog.3", n != 0 && !f.codes.runs(n, allowed) && !member(f, x), off = false)
+                || rule!("meta-catalog.3", n != 0 && !f.words.runs(n, allowed) && !member(f, x), off = false)
         })
     }
 
     /// Whether machine `x` said it is retiring.
     fn retiring(&self, f: &Facts<'_>, x: u64) -> bool {
-        row(f, x).is_some_and(|(n, m)| retiring(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| retiring(n, m))
     }
 
     /// Whether machine `x` is gone to the leader.
     fn gone(&self, f: &Facts<'_>, x: u64) -> bool {
-        row(f, x).is_some_and(|(n, m)| self.gone_row(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| self.gone_row(n, m))
     }
 
     /// Whether row `n`, `m`, is gone: silent past `evict.after`, full
@@ -1572,10 +1445,10 @@ fn said_stalled(s: &Seat) -> bool {
     rule!("watchdog.2", s.stalled, off = false)
 }
 
-/// Machine `x`'s row and its number, if the table holds one.
-fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
-    let n = f.machines.server(x)?;
-    f.machines.get(n).map(|m| (n, m))
+/// Whether machine `x` says its disk is full (HEAL 2.11): then it does not
+/// answer now (HEAL 2.4, "Answering now").
+fn disk_full(f: &Facts<'_>, x: u64) -> bool {
+    f.machines.by_peer(x).is_some_and(|(_, m)| full::says(m))
 }
 
 /// Whether `x` is a voter of the group.
@@ -1611,438 +1484,8 @@ type Rank = (u64, u8, u64);
 /// know), then the fewest copies, then the most room, then the lower peer
 /// id.
 fn rank(f: &Facts<'_>, n: u32, m: &Machine) -> Rank {
-    match f.codes.listed_at(n) {
-        Some(_) => (m.copies.min(NEVER - 1), u8::MAX - m.room, m.peer),
-        None => (NEVER, u8::MAX, m.peer),
-    }
-}
-
-/// What the preferred member's ask reads (HEAL 2.6, "The preferred
-/// member's ask"): one copy's facts, as its thread holds them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PullFacts {
-    /// The time, in milliseconds of the steady clock.
-    pub now: u64,
-    /// This server's peer id.
-    pub me: u64,
-    /// The group's preferred member, as this thread's home table names it;
-    /// 0 for none.
-    pub preferred: u64,
-    /// Whether this copy is a voter of the group.
-    pub voter: bool,
-    /// The leader this copy knows; 0 for none.
-    pub leader: u64,
-    /// This copy's applied index.
-    pub applied: u64,
-    /// The commit index this copy knows.
-    pub commit: u64,
-    /// Whether this server says it is draining or retiring, or that its
-    /// disk is full (HEAL 2.11); `planner-hints.6`'s marker reads it.
-    pub leaving: bool,
-    /// Whether this server's main thread is stalled, as the front's
-    /// verdict has reached this thread (`watch.rs`).
-    pub stalled: bool,
-}
-
-/// What the preferred member's ask gives.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PullOut {
-    /// An ask of the front for a place (kind 23 form 15, a draft), with
-    /// the copy's recent writes.
-    Ask {
-        /// The copy's recent writes.
-        writes: u64,
-    },
-    /// A `TRANSFER` to this machine, the leader the copy knows (HEAL 3.3).
-    Transfer {
-        /// The leader.
-        to: u64,
-    },
-    /// The place given back to the front (kind 23 form 17, a draft).
-    Return,
-    /// The ask withdrawn from the front, its copy closed while it waited
-    /// (kind 23 form 18, a draft).
-    Withdraw,
-}
-
-/// Where the preferred member's ask stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PullState {
-    /// It does not want the leadership, or has not looked yet.
-    Idle,
-    /// It has wanted the leadership at every step since this time.
-    Settling {
-        /// When it started to want it.
-        since: u64,
-    },
-    /// It asked the front for a place and waits for its grant.
-    Waiting,
-    /// It holds a place, granted at this time, and asked the leader.
-    Holding {
-        /// When the place was granted.
-        since: u64,
-    },
-}
-
-/// One copy's ask for its group's leadership, while this server is the
-/// group's preferred member (HEAL 2.6, "The preferred member's ask").
-/// Pure state: Node steps it at each fact it reads and when it falls due,
-/// and hands its outputs to the front and to the leader.
-#[derive(Clone, Debug)]
-pub struct Pull {
-    settle_ms: u64,
-    won_ms: u64,
-    state: PullState,
-    /// When it next needs a step with no new fact; [`NEVER`] for never.
-    due: u64,
-    /// Its recent writes, as of `epoch`, the time shifted right by 10.
-    writes: u64,
-    epoch: u64,
-}
-
-impl Pull {
-    /// A copy's ask, idle.
-    #[must_use]
-    pub fn new(opts: Opts) -> Pull {
-        Pull { settle_ms: opts.settle_ms, won_ms: opts.won_ms, state: PullState::Idle, due: NEVER, writes: 0, epoch: 0 }
-    }
-
-    /// The ask's step, at a fact it reads or when [`Pull::due`]: at most
-    /// one output. A step that does not want the leadership makes a
-    /// settling copy idle and gives back a place held; a waiting copy waits
-    /// on for its grant. A copy that has wanted it at every step for
-    /// `settle.ms` asks the front for a place.
-    pub fn step(&mut self, f: &PullFacts) -> Option<PullOut> {
-        let wants = wants(f);
-        match self.state {
-            PullState::Idle => {
-                if wants {
-                    self.settle(f.now);
-                }
-                None
-            }
-            PullState::Settling { since } => {
-                if !wants {
-                    self.idle();
-                    return None;
-                }
-                // `handback.1`: it asks once it has wanted the leadership
-                // for `settle.ms`. Off, at its next step.
-                if !rule!("handback.1", f.now >= since.saturating_add(self.settle_ms), off = true) {
-                    return None;
-                }
-                self.to(PullState::Waiting);
-                Some(PullOut::Ask { writes: self.writes(f.now) })
-            }
-            PullState::Waiting => None,
-            PullState::Holding { since } => {
-                // `handback.4`: a place not won within `won` is given
-                // back. Off, it is held on.
-                let late = rule!("handback.4", f.now >= since.saturating_add(self.won_ms), off = false);
-                if wants && !late {
-                    return None;
-                }
-                self.back(wants, f.now);
-                Some(PullOut::Return)
-            }
-        }
-    }
-
-    /// The front granted a place: the `TRANSFER` to send, to the leader
-    /// this copy knows, if it waits and still wants the leadership; else
-    /// the place given back at once.
-    pub fn granted(&mut self, f: &PullFacts) -> PullOut {
-        if self.state != PullState::Waiting {
-            return PullOut::Return;
-        }
-        if !wants(f) {
-            self.idle();
-            return PullOut::Return;
-        }
-        self.to(PullState::Holding { since: f.now });
-        PullOut::Transfer { to: f.leader }
-    }
-
-    /// Whether a `TIMEOUT-NOW` that reaches this copy is stepped into its
-    /// Raft: `hand_back` is its bit, `leaving` and `stalled` this server's
-    /// state now. The two fixes of the elections model are here.
-    #[inline]
-    #[must_use]
-    pub fn takes(&self, hand_back: bool, leaving: bool, stalled: bool) -> bool {
-        // `planner-hints.6`: a copy that says draining or retiring drops
-        // every one, so a drain that starts while it is on its way does
-        // not win the group (the first fix). Off, it takes it.
-        if rule!("planner-hints.6", leaving, off = false) {
-            return false;
-        }
-        // `watchdog.2`: so does a stalled one. Off, it takes it.
-        if rule!("watchdog.2", stalled, off = false) {
-            return false;
-        }
-        // `handback.3`: a hand-back's only while the copy holds a place,
-        // so a late one, or one a crashed life asked for, cannot pull past
-        // the cap (the second fix). Off, whatever it holds.
-        !hand_back || rule!("handback.3", matches!(self.state, PullState::Holding { .. }), off = true)
-    }
-
-    /// The copy applied `n` writes at `now`. A write at a time before the
-    /// last one's counts as at the last's.
-    #[inline]
-    pub fn wrote(&mut self, n: u64, now: u64) {
-        let epoch = now >> 10;
-        if epoch > self.epoch {
-            self.writes = halved(self.writes, epoch - self.epoch);
-            self.epoch = epoch;
-        }
-        self.writes = self.writes.saturating_add(n);
-    }
-
-    /// The copy's recent writes at `now`: each write counts one, and the
-    /// count halves each 1,024 ms.
-    #[must_use]
-    pub fn writes(&self, now: u64) -> u64 {
-        halved(self.writes, (now >> 10).saturating_sub(self.epoch))
-    }
-
-    /// When the ask next needs a step with no new fact: a settle's end or
-    /// a give-up's time; `u64::MAX` for never, while idle or waiting. Node
-    /// compares it with the time at a tick, one field read.
-    #[inline]
-    #[must_use]
-    pub fn due(&self) -> u64 {
-        self.due
-    }
-
-    /// Where the ask stands.
-    #[must_use]
-    pub fn state(&self) -> PullState {
-        self.state
-    }
-
-    /// The copy goes, its group closed or its copy removed: what Node
-    /// sends the front for it. A place it holds is given back; an ask that
-    /// waits is withdrawn, so its grant costs no round trip and holds no
-    /// live ask back. A grant already on its way comes to a thread with no
-    /// copy, which gives it back at once.
-    pub fn close(&mut self) -> Option<PullOut> {
-        let out = match self.state {
-            PullState::Holding { .. } => Some(PullOut::Return),
-            PullState::Waiting => Some(PullOut::Withdraw),
-            PullState::Idle | PullState::Settling { .. } => None,
-        };
-        self.idle();
-        out
-    }
-
-    fn settle(&mut self, now: u64) {
-        self.to(PullState::Settling { since: now });
-    }
-
-    fn idle(&mut self) {
-        self.to(PullState::Idle);
-    }
-
-    /// The ask moves to `state`, and its due with it: the one place
-    /// either changes, so a due never stands for a state left behind.
-    fn to(&mut self, state: PullState) {
-        self.state = state;
-        self.due = match state {
-            PullState::Idle | PullState::Waiting => NEVER,
-            PullState::Settling { since } => since.saturating_add(self.settle_ms),
-            PullState::Holding { since } => since.saturating_add(self.won_ms),
-        };
-    }
-
-    /// After a return: it settles again from the start while it wants the
-    /// leadership.
-    fn back(&mut self, wants: bool, now: u64) {
-        if wants {
-            self.settle(now);
-        } else {
-            self.idle();
-        }
-    }
-}
-
-/// Whether a copy with facts `f` wants its group's leadership (HEAL 2.6):
-/// it is the preferred member, a voter, not the leader, knows a leader,
-/// has applied all it knows committed, and says neither draining nor
-/// retiring nor is stalled.
-fn wants(f: &PullFacts) -> bool {
-    f.preferred == f.me
-        && f.me != 0
-        // `handback.2`: only a voter pulls the leadership back. Off, a
-        // learner too.
-        && rule!("handback.2", f.voter, off = true)
-        && f.leader != f.me
-        && f.leader != 0
-        && f.applied >= f.commit
-        // `planner-hints.6`: never while this server says draining or
-        // retiring. Off, then too.
-        && !rule!("planner-hints.6", f.leaving, off = false)
-        // `watchdog.2`: never while its main thread is stalled. Off, then
-        // too.
-        && !rule!("watchdog.2", f.stalled, off = false)
-}
-
-/// `n` halved `times` times.
-fn halved(n: u64, times: u64) -> u64 {
-    if times >= 64 {
-        0
-    } else {
-        n >> times
-    }
-}
-
-/// A group, among every resource's: the key of a place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Key {
-    /// The resource's number.
-    pub resource: u64,
-    /// The group's number.
-    pub group: u16,
-}
-
-/// An ask's rank at the front (HEAL 2.6, "Busiest first, as time
-/// passes"), fixed when the front takes it: 0 for no recent writes; else
-/// `now`, plus 1, plus the log of the writes, base 2, in 1,024ths (1,024 k
-/// for a top bit k, plus the ten bits after it). A count halves each
-/// 1,024 ms as the time gains 1,024, so two ranks compare as their counts
-/// would at any later time.
-fn busy(writes: u64, now: u64) -> u64 {
-    if writes == 0 {
-        return 0;
-    }
-    let k = writes.ilog2();
-    let tail = if k >= 10 { writes >> (k - 10) } else { writes << (10 - k) };
-    now.saturating_add(1).saturating_add(u64::from(k) * 1_024 + (tail & 1_023))
-}
-
-/// An ask the front holds: its group, and one number that orders it, its
-/// rank ([`busy`]) in the high half and its order counted down in the
-/// low, so the higher rank comes first, the earlier of equals, by one
-/// compare.
-#[derive(Clone, Copy, Debug)]
-struct Asked {
-    key: Key,
-    first: u128,
-}
-
-impl PartialEq for Asked {
-    fn eq(&self, o: &Asked) -> bool {
-        self.first == o.first
-    }
-}
-
-impl Eq for Asked {}
-
-impl PartialOrd for Asked {
-    fn partial_cmp(&self, o: &Asked) -> Option<core::cmp::Ordering> {
-        Some(self.cmp(o))
-    }
-}
-
-impl Ord for Asked {
-    fn cmp(&self, o: &Asked) -> core::cmp::Ordering {
-        self.first.cmp(&o.first)
-    }
-}
-
-/// The front thread's count of the places this server's copies hold, at
-/// most the cap (HEAL 2.6, "The front's count"). It frees a place only at
-/// its return, never by its own clock: the asking thread's time-out
-/// returns it, so the count is the places held plus the returns on their
-/// way (the elections model's `CountRight`).
-#[derive(Clone, Debug)]
-pub struct Cap {
-    most: u32,
-    /// The places granted and not yet given back.
-    held: Vec<Key>,
-    /// The asks not yet granted, the next grant on top.
-    waiting: BinaryHeap<Asked>,
-    seq: u64,
-}
-
-impl Cap {
-    /// A count that holds no place, its cap `most`.
-    #[must_use]
-    pub fn new(most: u32) -> Cap {
-        Cap { most, held: Vec::new(), waiting: BinaryHeap::new(), seq: 0 }
-    }
-
-    /// A copy asks for a place, with its recent writes, at `now`, the time
-    /// the front takes it. An ask made twice is kept twice: each grant
-    /// comes back as a return.
-    pub fn ask(&mut self, key: Key, writes: u64, now: u64) {
-        // `handback.3`: the busiest first, by recent writes as time
-        // passes, the earliest of equals. Off, every ask ranks the same:
-        // the earliest first.
-        let rank = rule!("handback.3", busy(writes, now), off = 0);
-        let first = (u128::from(rank) << 64) | u128::from(u64::MAX - self.seq);
-        self.waiting.push(Asked { key, first });
-        self.seq += 1;
-    }
-
-    /// A place given back: false for a key that holds none, which changes
-    /// nothing.
-    pub fn returned(&mut self, key: Key) -> bool {
-        match self.held.iter().position(|&k| k == key) {
-            Some(k) => {
-                self.held.swap_remove(k);
-                true
-            }
-            None => false,
-        }
-    }
-
-    /// A closed copy's ask withdrawn: true when an ask of `key` waited,
-    /// which goes; false when none did, as it was granted first, which
-    /// changes nothing. A group's hand-offs come in order and a key is
-    /// never used again in a life (SHELL 2.15), so the ask that waits is
-    /// the closed copy's.
-    pub fn withdrawn(&mut self, key: Key) -> bool {
-        let before = self.waiting.len();
-        let mut gone = false;
-        self.waiting.retain(|a| {
-            let this = !gone && a.key == key;
-            gone |= this;
-            !this
-        });
-        self.waiting.len() < before
-    }
-
-    /// The next grant: the busiest waiting ask, the earliest of equals,
-    /// while fewer than the cap are held (`handback.3`). Node calls it
-    /// after each input until it gives none.
-    pub fn grant(&mut self) -> Option<Key> {
-        // `handback.3`: at most the cap held. Off, no cap.
-        if self.waiting.is_empty() || !rule!("handback.3", self.held.len() < ix(self.most), off = true) {
-            return None;
-        }
-        let key = self.waiting.pop()?.key;
-        self.held.push(key);
-        Some(key)
-    }
-
-    /// How many places are held: granted and not yet given back.
-    #[must_use]
-    pub fn held(&self) -> u32 {
-        u32::try_from(self.held.len()).unwrap_or(u32::MAX)
-    }
-
-    /// How many asks wait.
-    #[must_use]
-    pub fn waiting(&self) -> u32 {
-        u32::try_from(self.waiting.len()).unwrap_or(u32::MAX)
-    }
-
-    /// The room its lists hold, in bytes.
-    #[cfg(feature = "tally")]
-    #[must_use]
-    pub fn room(&self) -> u64 {
-        use crate::tally::cap;
-        let room = size_of::<Asked>().saturating_mul(self.waiting.capacity());
-        let waiting = u64::try_from(room).unwrap_or(u64::MAX);
-        cap(&self.held) + waiting
+    match f.words.listed_at(n) {
+        Some(_) => (m.copies.min(u64::MAX - 1), u8::MAX - m.room, m.peer),
+        None => (u64::MAX, u8::MAX, m.peer),
     }
 }

@@ -7,11 +7,11 @@
 //! Three checks stand in for watching the heap calls (`scan::heap` says why):
 //! - `Watch` and `Told` are `Copy`, so they hold no heap block at all;
 //! - the code in `src/watch.rs` names no word that makes or gives back a
-//!   heap block (`tests/heal_room.rs` reads what it adds to `src/heal.rs`);
+//!   heap block (`tests/heal_room.rs` reads what it adds to `src/heal/`);
 //! - with the `tally` feature, warm heals, each leading a world whose
 //!   hand-away gives a transfer or waits, told stalled and healthy again
 //!   and gaining their groups round after round, hold the same room
-//!   (`Heal::room`, `Fx::room`, `Codes::room`) through 100 rounds.
+//!   (`Heal::room`, `Fx::room`, `Words::room`) through 100 rounds.
 
 extern crate alloc;
 
@@ -101,7 +101,7 @@ fn a_warm_heal_takes_no_room_handing_its_group_away() {
             assert!(!b.heal.handed(), "round {k}: told healthy, nothing handed since");
         }
     };
-    let room = |built: &[Built]| built.iter().map(|b| b.heal.room() + b.fx.room() + b.codes.room()).sum::<u64>();
+    let room = |built: &[Built]| built.iter().map(|b| b.heal.room() + b.fx.room() + b.words.room()).sum::<u64>();
     round(0, &mut built, &mut told);
     round(1, &mut built, &mut told);
     let warm = room(&built);

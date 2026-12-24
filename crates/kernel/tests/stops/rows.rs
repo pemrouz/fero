@@ -4,7 +4,7 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, same, step_yes, stopping, Table, DIALS, LEAVE};
+use super::{asked, hold, row, rows, same, step_yes, stopping, Table, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
 pub const ROWS: Table = &[
@@ -211,8 +211,8 @@ fn a_leave_waits_past_its_due_time_while_every_group_keeps_it() -> Result<(), St
 
 /// `clean-stop.3` and the clean-stop model's `CrashStop`: at `leave.ms` a
 /// leaver stops as a crash would once one group it holds cannot be
-/// carried, though another still could be (as first built, one carried
-/// group kept it waiting).
+/// carried, though another still could be: one carried group does not
+/// keep it waiting.
 fn a_leave_stops_at_its_due_time_once_one_group_does_not_keep_it() -> Result<(), String> {
     let s = said(Kind::Leave, report(0, 0, 2, 1));
     same("before its due time", s.exit(T + LEAVE - 1), Exit::Wait)?;
@@ -242,15 +242,15 @@ fn out_and_cut_off() -> W {
 /// carried, yet keeps it, and the leave waits on for its yes.
 fn a_leave_kept_by_a_group_it_is_no_voter_of_waits_past_its_due_time() -> Result<(), String> {
     let b = out_and_cut_off().build();
-    let three = peers(&[A, C, D]);
-    hold(!carried(peer(B), &three, &b.machines), "a group carried with no voter heard")?;
-    let kept = keeps(peer(B), &three, &b.machines);
+    let three = rows(&b.machines, &[A, C, D]);
+    hold(!carried(&three, &b.machines), "a group carried with no voter heard")?;
+    let kept = keeps(&three, &b.machines);
     hold(kept, "a group the leaver is no voter of does not keep it")?;
     let s = said(Kind::Leave, report(0, 0, 1, u32::from(kept)));
     same("past the due time", s.exit(T + LEAVE), Exit::Wait)?;
     let w = healthy().st(B, St::Down(10)).st(C, St::Down(10));
     let b = w.build();
-    hold(!keeps(peer(A), &peers(&[A, B, C]), &b.machines), "a voter's group that cannot be carried keeps it")
+    hold(!keeps(&rows(&b.machines, &[A, B, C]), &b.machines), "a voter's group that cannot be carried keeps it")
 }
 
 /// Past `leave.ms`, a leave that holds no group exits as a drain does, a
@@ -286,7 +286,7 @@ fn a_new_ask_goes_to_the_target_then_the_leader() -> Result<(), String> {
 /// `free` on world `w`, this server `A` following `B`'s group of three.
 fn free_of(w: &W) -> bool {
     let b = w.build();
-    free(peer(A), peer(B), &peers(&[A, B, C]), &b.machines)
+    free(Some(row(&b.machines, B)), &rows(&b.machines, &[A, B, C]), &b.machines)
 }
 
 /// `clean-stop.7`: the leader `B` is draining and `C` too: no majority
@@ -309,10 +309,10 @@ fn a_draining_follower_goes_when_the_voters_that_stay_are_a_majority() -> Result
     hold(free_of(&healthy()), "a follower waits though no other voter drains")?;
     // Five voters, the leader `B` draining: `C`, `D` and `E` stay.
     let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).build();
-    let five = peers(&[A, B, C, D, E]);
-    hold(free(peer(A), peer(B), &five, &b.machines), "a follower waits though three of five stay")?;
+    let (leader, five) = (Some(row(&b.machines, B)), rows(&b.machines, &[A, B, C, D, E]));
+    hold(free(leader, &five, &b.machines), "a follower waits though three of five stay")?;
     let b = healthy().with(D, UP).with(E, UP).says(B, DRAINING).says(C, DRAINING).build();
-    hold(!free(peer(A), peer(B), &five, &b.machines), "a follower left with two of five staying")
+    hold(!free(leader, &five, &b.machines), "a follower left with two of five staying")
 }
 
 /// The clean-stop model's third finding: pings lag, so `B` may drain
@@ -322,19 +322,26 @@ fn a_follower_waits_for_a_leader_not_heard_draining_when_the_rest_drain() -> Res
 }
 
 fn a_gone_voter_does_not_count_as_staying() -> Result<(), String> {
-    hold(!free_of(&healthy().says(B, DRAINING).st(C, St::Gone)), "a gone voter counted as one that stays")
+    hold(!free_of(&healthy().says(B, DRAINING).st(C, St::Gone)), "a gone voter counted as one that stays")?;
+    // Nor a voter with no row, given as `u32::MAX`: `B` alone stays of
+    // three.
+    let b = healthy().build();
+    hold(
+        !free(Some(row(&b.machines, B)), &[0, row(&b.machines, B), u32::MAX], &b.machines),
+        "a voter with no row stays",
+    )
 }
 
 fn a_follower_that_leads_or_knows_no_leader_is_free() -> Result<(), String> {
     let b = healthy().says(B, DRAINING).says(C, DRAINING).build();
-    let v = peers(&[A, B, C]);
-    hold(free(peer(A), peer(A), &v, &b.machines), "a leader waits on itself")?;
-    hold(free(peer(A), 0, &v, &b.machines), "a follower waits on no leader")
+    let v = rows(&b.machines, &[A, B, C]);
+    hold(free(Some(row(&b.machines, A)), &v, &b.machines), "a leader waits on itself")?;
+    hold(free(None, &v, &b.machines), "a follower waits on no leader")
 }
 
 fn carried_of(w: &W) -> bool {
     let b = w.build();
-    carried(peer(A), &peers(&[A, B, C]), &b.machines)
+    carried(&rows(&b.machines, &[A, B, C]), &b.machines)
 }
 
 /// `clean-stop.3`'s `Carry`: `A` and `B` are a majority of three, and
@@ -344,7 +351,12 @@ fn a_group_is_carried_while_the_leaver_hears_a_majority() -> Result<(), String> 
 }
 
 fn a_group_whose_other_voters_are_cut_off_is_not_carried() -> Result<(), String> {
-    hold(!carried_of(&healthy().st(B, St::Down(10)).st(C, St::Gone)), "a group carried with no other voter heard")
+    hold(!carried_of(&healthy().st(B, St::Down(10)).st(C, St::Gone)), "a group carried with no other voter heard")?;
+    // A voter with no row, given as `u32::MAX`, is not heard: `A` and `B`
+    // are two of four.
+    let b = healthy().build();
+    let four = [0, row(&b.machines, B), u32::MAX, u32::MAX];
+    hold(!carried(&four, &b.machines), "a group carried by voters with no row")
 }
 
 fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> {
@@ -353,7 +365,7 @@ fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> 
 
 /// The clean-stop model's `Carry` counts the leaver among the group's
 /// voters only: `B` is out of `A`, `C` and `D` and hears `A` alone, one
-/// of three (as first built, it counted itself as well).
+/// of three, so the group is not carried.
 fn a_leaver_counts_itself_only_where_it_is_a_voter() -> Result<(), String> {
     let three = [A, C, D];
     let w = W {
@@ -366,7 +378,7 @@ fn a_leaver_counts_itself_only_where_it_is_a_voter() -> Result<(), String> {
     .st(C, St::Down(10))
     .st(D, St::Down(10));
     let b = w.build();
-    hold(!carried(peer(B), &peers(&three), &b.machines), "a leaver out of the config counted itself")?;
+    hold(!carried(&rows(&b.machines, &three), &b.machines), "a leaver out of the config counted itself")?;
     let w = healthy().st(C, St::Down(10));
     hold(carried_of(&w), "a voter that hears one other of three not carried")
 }
@@ -485,7 +497,7 @@ fn a_stopping_leader_hands_the_group_to_a_caught_up_voter() -> Result<(), String
 
 /// HEAL 2.7 and 2.8: a kept lead hint's record goes before a stopping
 /// leader's hand-over, as before the watchdog's hand-away, else it is lost
-/// with this leadership (as first built, the hand-over went first).
+/// with this leadership.
 fn a_stopping_leader_sends_a_kept_hints_record_before_it_hands_over() -> Result<(), String> {
     let mut b = stopping(&W { lead_hint: Some(C), ..healthy() }, Kind::Drain);
     same("the first step", b.step(NOW), Got::Hint(C))?;
@@ -611,8 +623,8 @@ fn a_leave_waits_while_a_spare_can_take_its_place() -> Result<(), String> {
 /// counts only while it can be reached. `D`, placed in `B`'s stead and
 /// added as a learner, has gone down without a word (a server that left
 /// before a ping said so is one), so it cannot take `B`'s place and the
-/// yes comes (found by the drawn world: as first built, the leave waited
-/// on `D` until `evict.after`).
+/// yes comes, with no wait on `D` until `evict.after` (found by the drawn
+/// world).
 fn a_placed_spare_that_cannot_be_reached_holds_no_leave() -> Result<(), String> {
     let w = W {
         learners: vec![D],
@@ -680,8 +692,7 @@ fn no_yes_without_a_majority_of_the_voters_left() -> Result<(), String> {
 /// A voter that says retiring leaves too, so it is not counted for the
 /// yes's majority: `B` and `C` of three both retire, and neither has a
 /// yes, which would leave `A` one voter of three once both went. Of five,
-/// `A`, `D` and `E` stay, a majority, and `B` has its yes (as first built,
-/// `B` and then `C` each had one).
+/// `A`, `D` and `E` stay, a majority, and `B` alone has its yes.
 fn a_voter_that_says_retiring_is_not_counted_for_the_yes() -> Result<(), String> {
     let w = three_no_spare().says(C, RETIRING);
     let mut b = asked(&w, B, 0);
@@ -767,7 +778,7 @@ fn under_steady_writes_a_voter_that_leaves_holds_and_is_done() -> Result<(), Str
         b.heal.answer(peer(B), mine.min(end - 1), false, now);
         b.heal.answer(peer(C), end - 1, false, now);
         if going.ask(now, AGAIN) {
-            b.heal.leave(peer(B), now, &DIALS);
+            b.heal.leave(peer(B), now, LEAVE);
         }
         b.step(now);
         if let Some((_, index)) = b.heal.yes() {
@@ -788,7 +799,7 @@ fn a_yes_is_given_once_an_ask() -> Result<(), String> {
     same("the first yes", yes, Some((B, 12)))?;
     let (_, yes) = step_yes(&mut b);
     same("a second step", yes, None)?;
-    b.heal.leave(peer(B), NOW, &DIALS);
+    b.heal.leave(peer(B), NOW, LEAVE);
     let (_, yes) = step_yes(&mut b);
     same("a new ask", yes, Some((B, 12)))
 }
@@ -849,8 +860,8 @@ fn no_voter_is_removed_for_a_leaver_that_does_not_answer() -> Result<(), String>
 /// HEAL 2.7: `D`, a retiring learner, asks first, and its yes waits (`B`
 /// retires too, `C` is dead: only `A` stays). Kept, its ask would hold
 /// the place for good; it gives way to `B`'s, a voter's, whose leave then
-/// has `C` removed past `leave.ms` (found by the drawn world with two
-/// stoppers: as first built, `B`'s ask was passed over).
+/// has `C` removed past `leave.ms`, not passed over (found by the drawn
+/// world with two stoppers).
 fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     let w = W {
         learners: vec![D],
@@ -860,17 +871,17 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     }
     .says(D, RETIRING);
     let mut b = w.build();
-    b.heal.leave(peer(D), NOW - LEAVE, &DIALS);
+    b.heal.leave(peer(D), NOW - LEAVE, LEAVE);
     same("the learner's ask", b.step(NOW), Got::Wait)?;
-    b.heal.leave(peer(B), NOW - LEAVE, &DIALS);
+    b.heal.leave(peer(B), NOW - LEAVE, LEAVE);
     same("the ask kept", b.heal.leaver().map(crate::heals::letter), Some(B))?;
     same("the voter's leave", b.step(NOW + 1), Got::Remove(C))
 }
 
 /// The clean-stop model's `Ret(l, Lv)` on `RemoveDead`: a leaver that came
 /// back as a new life says nothing, its leave no longer runs, and the ask
-/// it left is dropped, so no voter is removed and no yes is given for it
-/// (as first built, `C` was removed for it).
+/// it left is dropped, so no voter is removed and no yes is given for it:
+/// `C` stays.
 fn a_kept_ask_is_dropped_once_the_leaver_is_not_heard_retiring() -> Result<(), String> {
     let mut b = asked(&healthy().answer(C, 12, Some(5_000)), B, LEAVE);
     let got = b.step(NOW);

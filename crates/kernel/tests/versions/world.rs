@@ -121,9 +121,9 @@ fn run(seed: u64) -> Result<(), String> {
         let n = if k == 0 { 0 } else { t.machines.server(crate::heals::peer(COPIES[k])).unwrap() };
         if up {
             let (lo, hi) = b.range();
-            t.codes.spoke(n, lo, hi, b.folds());
+            t.words.spoke(n, lo, hi, b.folds());
         } else {
-            t.codes.down(n);
+            t.words.down(n);
         }
     };
     for (k, c) in copies.iter().enumerate() {
@@ -148,7 +148,7 @@ fn run(seed: u64) -> Result<(), String> {
             // A raise of the resource version.
             1 => {
                 let v = home.version() + 1;
-                if v <= 3 && version::raise(v, &home, &tables.machines, &tables.codes).goes() {
+                if v <= 3 && version::raise(v, &home, &tables.machines, &tables.words).goes() {
                     for (k, c) in copies.iter().enumerate() {
                         if !c.build.speaks(v) {
                             return Err(format!("version {v} raised past copy {k}'s build"));
@@ -181,7 +181,7 @@ fn run(seed: u64) -> Result<(), String> {
                 let held = held_of(&log, c.held);
                 let v = peers(&COPIES);
                 let entry = if let Some(t) =
-                    version::take(&c.home, &c.own, &c.build, &v, &[], &tables.machines, &tables.codes)
+                    version::take(&c.home, &c.own, &c.build, &v, &[], &tables.machines, &tables.words)
                 {
                     match t {
                         Take::Settings(s) => Some(Entry::Record(settings_taken(s), None)),
@@ -194,10 +194,10 @@ fn run(seed: u64) -> Result<(), String> {
                             Some(Entry::Record(version_taken(x), None))
                         }
                     }
-                } else if let Some(p) = version::fold_due(held, &c.build, &v, &[], &tables.machines, &tables.codes) {
+                } else if let Some(p) = version::fold_due(held, &c.build, &v, &[], &tables.machines, &tables.words) {
                     Some(Entry::Record(fold(p), Some(p)))
                 } else if let Some(&p) = c.build.folds().iter().max().filter(|&&p| held.fold.is_some_and(|f| p > f)) {
-                    version::fold_raise(p, &v, &[], &tables.machines, &tables.codes)
+                    version::fold_raise(p, &v, &[], &tables.machines, &tables.words)
                         .then(|| Entry::Record(fold(p), Some(p)))
                 } else {
                     let mut g = c.gate;
