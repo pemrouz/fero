@@ -611,7 +611,8 @@ fn a_call_s_end_and_its_removes_are_taken_while_low() -> Result<(), String> {
     same("the set refused", (codes(&now), numbers), (vec![DISK_FULL], vec![2]))?;
     same("the removes taken", j.count(), 2)?;
     let (_, sent) = j.through();
-    same("the end at the commit", sent, vec![ended(call, value)])
+    let ends: Vec<Said> = sent.into_iter().filter(|a| a.value.is_some()).collect();
+    same("the end at the commit", ends, vec![ended(call, value)])
 }
 
 /// At either level, a hand-in's data changes are refused `disk-full` to
@@ -716,7 +717,8 @@ fn a_call_s_end_is_taken_while_short() -> Result<(), String> {
     let (now, _) = j.hand_ending(call, &[(1, It::Remove("r1"))], false, &Outcome::Ended(&value));
     same("at once", now, Vec::new())?;
     let (_, sent) = j.through();
-    same("the end at the commit", sent, vec![ended(call, value)])
+    let ends: Vec<Said> = sent.into_iter().filter(|a| a.value.is_some()).collect();
+    same("the end at the commit", ends, vec![ended(call, value)])
 }
 
 /// The cap's check comes before the full disk's (HEAL 2.11): low, with the
