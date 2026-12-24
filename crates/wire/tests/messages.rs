@@ -729,7 +729,7 @@ fn each_refusal_is_named() {
     let mut cases: Vec<(Vec<u8>, Refused)> = Vec::new();
     // The walk: a verb not listed, one not read yet, a flag not named, a
     // body past the end.
-    cases.push((msg(0x05, 0, &[]), Refused::BadVerb));
+    cases.push((msg(0x09, 0, &[]), Refused::BadVerb));
     cases.push((msg(0x40, 0, &[]), Refused::BadVerb));
     for verb in [0x02, 0x04, 0x14, 0x17, 0x18, 0x34] {
         cases.push((msg(verb, 0, &[]), Refused::VerbNotYet));
