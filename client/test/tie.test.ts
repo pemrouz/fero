@@ -4,6 +4,7 @@
 // other place is refused at issue and nothing is sent. T3: a tied write waits for its session's
 // register to be `done`, and so does what its stream sends behind it in its slot. T4: a tied write
 // that never left goes under the new session at a lapse, or when a register gets no `done`.
+// T5: a client that ties nothing asks for no drain more than before ties.
 // `presence-rows.5`'s client half turns T3 red when switched off.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -261,4 +262,15 @@ test('T4: a register that gets no done takes a new session a span later, and the
   await answer(s, t, { code: 0, version: { epoch: 0, seq: 5 } })
   await answer(s, b, { code: 0, version: { epoch: 0, seq: 6 } })
   for (const h of [tied, behind]) assert.equal(await settled(h), true)
+})
+
+test('T5: while no tied write waits, a register\'s done asks for no drain, so a client that ties nothing steps as before ties', async () => {
+  const { s } = await leased(true)
+  const [reg] = leaseAsks(s) as [Got]
+  s.drive = false
+  assert.equal(s.woken, false)
+  s.reply(reg, { code: 0, version: { epoch: 0, seq: 1 } })
+  s.flush()
+  await settle()
+  assert.equal(s.woken, false, 'the register\'s done asked for a drain')
 })

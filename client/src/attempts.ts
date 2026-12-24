@@ -186,14 +186,20 @@ export class Attempts {
     this.#release(stream)
   }
 
-  /** Each attempt of `stream` that waits for its register goes at the next drain. */
+  /**
+   * Each attempt of `stream` that waits for its register goes at the next drain. With none, no
+   * drain is asked for, so a client that ties nothing steps as it did before ties.
+   */
   #release(stream: Stream): void {
+    if (this.#held === 0) return
+    let any = false
     for (const a of this.#open) {
       if (a.state !== 'lease' || a.stream !== stream) continue
       a.state = 'new'
       this.#held--
+      any = true
     }
-    this.#net.poke()
+    if (any) this.#net.poke()
   }
 
   /**
