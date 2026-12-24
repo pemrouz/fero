@@ -133,17 +133,12 @@ impl Group {
     }
 
     /// The earliest end of a row this copy leads, or one a moved end left
-    /// in its heap (`expiry.rs`), or 0 while a lapsed session's tied rows
-    /// wait to go (`ties.rs`), for Node's own check that a step's end
+    /// in its heap (`expiry.rs`), for Node's own check that a step's end
     /// missed no group past its end.
     #[cfg(feature = "tally")]
     #[must_use]
     pub(crate) fn next_end(&self) -> Option<u64> {
-        if self.ties.waiting() {
-            Some(0)
-        } else {
-            self.expiry.next()
-        }
+        self.expiry.next()
     }
 
     /// Whether Node is owed this group's earliest end as its wake, so a
@@ -156,16 +151,11 @@ impl Group {
         self.expiry.owes()
     }
 
-    /// Node takes the wake it is owed: the group's earliest end, if any,
-    /// or at once while a lapsed session's tied rows wait to go
-    /// (`presence-rows.6`; `ties.rs`).
+    /// Node takes the wake it is owed: the group's earliest end, if any.
+    /// A lapsed session's tied rows need none: each step that leaves them
+    /// waiting is one Node notes (`ties.rs`, "The removes").
     pub(crate) fn take_wake(&mut self) -> Option<u64> {
-        let end = self.expiry.take_wake();
-        if self.ties.waiting() {
-            Some(0)
-        } else {
-            end
-        }
+        self.expiry.take_wake()
     }
 
     /// Whether a lapsed session's tied rows wait to go on this copy, which

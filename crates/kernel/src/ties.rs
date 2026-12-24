@@ -20,10 +20,10 @@
 //! **The judge** moves the log-end tie (`judge.rs`): a whole-row set or op
 //! with bit 1 ties its row to its stream, one without unties it, and so
 //! does a whole remove; a field write keeps it, and so does a touch from
-//! the stream the row is tied to at the log end, whose record carries bit 1. A batch or a whole hand-in
-//! put back undoes its ties, last first (`whole.rs`); a loss or a drop
-//! sets each back to its applied tie, and a gain folds the tail in
-//! (`lead.rs`).
+//! the stream the row is tied to at the log end, whose record carries
+//! bit 1. A batch or a whole hand-in put back undoes its ties, last first
+//! (`whole.rs`); a loss or a drop sets each back to its applied tie, and a
+//! gain folds the tail in (`lead.rs`).
 //!
 //! **The removes** (`presence-rows.6`). A lapse fed to the leader's copy
 //! queues its session when a row is tied to it at the log end, and a gain
@@ -32,8 +32,14 @@
 //! tied to the queue's first session, reason 4 `session`, while each fits
 //! what is left of the batch (`links.4`): the rest wait for the next seal.
 //! Each is a ttl's expiry in all but its reason ([`Group::expire_one`]).
-//! While the queue holds a session, the group owes Node a wake at once,
-//! so a group that takes no write still seals. A follower queues nothing.
+//! A group that takes no write still seals while the queue holds a
+//! session, with no wake: each way a session comes to wait is a step Node
+//! notes, and Node seals the groups a step notes at its end. Node notes
+//! the group whose leader a lapse fed queued its session (`Node::feed`,
+//! `sessions.rs`), and every fact it steps a group through, so a gain's
+//! and a drop's rebuild (`Gained`, `Dropped`) and the `Appended` of a
+//! batch a seal filled before the queue was empty. A follower queues
+//! nothing.
 
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
@@ -117,15 +123,12 @@ impl Sessions {
 
 impl Ties {
     /// Queues `session`, a lapse newly fed, if a row is tied to it at the
-    /// log end: whether it was. A session is fed once, so it is queued
-    /// once.
-    fn feed(&mut self, session: u64) -> bool {
+    /// log end. A session is fed once, so it is queued once.
+    fn feed(&mut self, session: u64) {
         let h = &mut self.hook;
-        let tied = h.first(session).is_some();
-        if tied {
+        if h.first(session).is_some() {
             h.queue.push_back(session);
         }
-        tied
     }
 
     /// Whether a session waits for its rows to go.
@@ -179,10 +182,11 @@ impl Group {
 
     /// `#sessions` committed `session`'s lapse (`Input::Lapsed`): every
     /// copy keeps it (`lapse.rs`), and the leader's queues it when a row is
-    /// tied to it at the log end, owing Node a wake at once.
+    /// tied to it at the log end. Node notes the group then, so the step's
+    /// end seals it (the module's "The removes").
     pub(crate) fn lapse_fed(&mut self, session: u64) {
-        if self.lapses.feed(session) && self.term.is_some() && self.ties.feed(session) {
-            self.expiry.owe_wake();
+        if self.lapses.feed(session) && self.term.is_some() {
+            self.ties.feed(session);
         }
     }
 
@@ -249,8 +253,5 @@ impl Group {
             self.expire_one(c, spot, &key, mask, Reason::Session);
         }
         self.ties.hook.key = key;
-        if self.ties.waiting() {
-            self.expiry.owe_wake();
-        }
     }
 }

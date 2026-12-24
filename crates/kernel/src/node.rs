@@ -1053,9 +1053,9 @@ impl Node {
     }
 
     /// With the tally: a resource the step did not touch owes nothing at
-    /// its end, a row past its end below `clock` among it, and one not
-    /// touched since the last gather owes the main thread nothing. The
-    /// world and the tests run it at every step.
+    /// its end, a row past its end below `clock` or a lapsed session's tied
+    /// rows among it, and one not touched since the last gather owes the
+    /// main thread nothing. The world and the tests run it at every step.
     #[cfg(feature = "tally")]
     fn none_missed(&self, clock: u64) {
         for (n, r) in &self.resources {
@@ -1069,8 +1069,8 @@ impl Node {
                         "kernel: resource {n} has records to seal, and the step did not note it"
                     );
                     assert!(
-                        h.term.is_none() || h.waits || h.g.next_end().is_none_or(|e| e >= clock),
-                        "kernel: resource {n} holds a row past its end, and the step did not note it"
+                        h.term.is_none() || h.waits || (h.g.next_end().is_none_or(|e| e >= clock) && !h.g.ties_wait()),
+                        "kernel: resource {n} holds a row past its end or a lapsed session's tied rows unnoted"
                     );
                     assert!(
                         self.thread.is_none() || (h.told == Some(now) && !half),
