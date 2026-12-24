@@ -1,0 +1,11 @@
+= {"form":"record","record":{"seq":"9","more":"04","numbers":{"stream":"9","number":"7","floor":"7"},"mark":false,"body":["change",{"type":"update","rows":[["text","u1"]],"path":[],"at":null,"value":["null"]}],"tail":"036a6f620105"}}
+1a                       # SHAPES 5.2 field 1 length: 26 bytes follow
+80                       # SHAPES 5.2 field 2 kind: type 0 update, record kind 0, bit 7 more flags follow
+04                       # SHAPES 5.2 field 3 more flags: bit 2 a lock follows; bit 7 clear, no more
+09                       # SHAPES 5.2 field 4 slot sequence: 9
+09 00 00 00 00 00 00 00  # SHAPES 5.2 field 5 stream: u64, 9
+07                       # SHAPES 5.2 field 6 number: 7
+07                       # SHAPES 5.2 field 7 floor: 7
+01 01 02 75 31 00 01     # SHAPES 5.2 field 11 the change, as SHAPES 5.1: row key "u1", no field path, value null
+03 6a 6f 62              # SHAPES 5.2 field 13 lock: its name as text, "job"
+01 05                    # SHAPES 5.2 field 13 lock: its token as a position, epoch 1, sequence 5

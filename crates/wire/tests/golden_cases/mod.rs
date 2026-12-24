@@ -436,6 +436,42 @@ pub const CASES: &[(&str, Case)] = &[
             tail: &[0xe8, 0x07],
         })),
     ),
+    // A write taken under a lock: field 13 behind more-flags bit 2, after
+    // field 12 when bit 0 is set too, and on a remove of nothing
+    // (spec/SURFACE.md 5.16).
+    (
+        "record-lock",
+        Good(Meaning::Record(R {
+            seq: 9,
+            more: &[0x04],
+            numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
+            mark: false,
+            body: RB::Change(U1_NULL),
+            tail: &[0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05],
+        })),
+    ),
+    (
+        "record-lock-end",
+        Good(Meaning::Record(R {
+            seq: 9,
+            more: &[0x05],
+            numbers: Some(Numbers { stream: 9, number: 7, floor: 7 }),
+            mark: false,
+            body: RB::Change(U1_NULL),
+            tail: &[0xe8, 0x07, 0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05],
+        })),
+    ),
+    (
+        "record-nothing-lock",
+        Good(Meaning::Record(R {
+            seq: 6,
+            more: &[0x04],
+            numbers: Some(Numbers { stream: 9, number: 4, floor: 4 }),
+            mark: false,
+            body: RB::Outcome(&[U1], Outcome::Nothing),
+            tail: &[0x03, 0x6a, 0x6f, 0x62, 0x01, 0x05],
+        })),
+    ),
     (
         "record-tail",
         Good(Meaning::Record(R {

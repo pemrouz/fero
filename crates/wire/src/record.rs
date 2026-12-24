@@ -29,6 +29,15 @@
 //! step, then its reason, 1 to 4 ([`Reason`]; [`Refused::BadOutcome`]
 //! else).
 //!
+//! **A lock** (spec/SURFACE.md 5.16; `fence-tokens.2`). A write taken under
+//! a `lock` guard has more-flags bit 2 ([`MORE_LOCK`]) on its first record
+//! and field 13, the lock ([`Lock`]): its name as `text`, then its token as
+//! a position, after field 12 when bit 0 is set too ([`More`],
+//! [`put_change_record_more`], [`put_set_record_more`]). A remove of
+//! nothing taken under one carries it on its outcome
+//! ([`put_outcome_record_locked`]). [`Record::lock`] reads it from the
+//! tail.
+//!
 //! **The kinds** (SHAPES 11.3). 0 a data change; 1 an outcome with no
 //! change, which is its key, then 1 a resent attempt's refusal and its code
 //! (a session's end in a group among them, its first `lapsed`), 2 a remove
@@ -61,25 +70,31 @@
 //! stream, so a record of a deriver's stream has it and no other does. A
 //! bare mark is always a mark: given a stream without bit 63,
 //! [`put_mark_record`] writes what it is given, and the read refuses it.
-//! The only more flag they write is a row's end.
+//! The more flags they write are a row's end and a lock.
 //!
 //! **The read** is strict and in place: each part is a slice of the bytes
 //! read. Beyond what every read refuses, it refuses by name the bits of a
 //! kind byte that do not fit together ([`Refused::BadKind`]), a bit 6 that
 //! does not match the stream ([`Refused::BadMark`]), a last more flags byte
-//! of 0 ([`Refused::EmptyFlags`]), a bare mark's output slot past 4,095
-//! ([`Refused::BadSlot`]), a bad outcome ([`Refused::BadOutcome`]), and a
-//! field that runs past the record's length ([`Refused::PastEnd`]). The
-//! bytes after the fields it knows, up to the length, are given as the
-//! tail, and stepped over (SHAPES 11.11 rule 1).
+//! of 0 ([`Refused::EmptyFlags`]), a more flag a record of its kind never
+//! sets ([`Refused::BadKind`]: a data change sets only bits 0 and 2, a
+//! remove of nothing only bit 2, and no other outcome nor a bare mark any),
+//! a bare mark's output slot past 4,095 ([`Refused::BadSlot`]), a bad
+//! outcome ([`Refused::BadOutcome`]), and a field that runs past the
+//! record's length ([`Refused::PastEnd`]). Fields 12 and 13 are read
+//! strictly when their bits say they follow. The bytes after the fields it
+//! knows, up to the length, are given as the tail, and stepped over
+//! (SHAPES 11.11 rule 1).
 
 use alloc::vec::Vec;
 
 use crate::change::{Change, Steps, Type};
 use crate::num::{len64, put_u16, put_u64, put_varint, varint_len, Reader};
 use crate::slot::SLOTS;
+use crate::text::put_text;
 use crate::value::{Check, Keys};
-use crate::Refused;
+use crate::version::put_position;
+use crate::{Refused, Version};
 
 /// Record kind 0: a data change.
 pub const KIND_CHANGE: u8 = 0;
@@ -93,6 +108,10 @@ pub const KIND_EXPIRY: u8 = 3;
 /// A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's
 /// end, follows the change.
 pub const MORE_EXPIRY: u8 = 1;
+/// A record's more-flags bit 2 (SHAPES 5.2 field 3): field 13, the lock
+/// the write was taken under, follows the change, after field 12 when bit
+/// 0 is set too.
+pub const MORE_LOCK: u8 = 1 << 2;
 
 /// Kind byte bit 5: `at` follows in the change.
 pub const HAS_AT: u8 = 1 << 5;
@@ -297,6 +316,23 @@ impl Record<'_> {
         Reader::new(self.tail).varint().ok()
     }
 
+    /// Field 13, the lock the write was taken under, when more-flags bit 2
+    /// says it follows: in the tail, after field 12 when bit 0 is set too.
+    /// None when the bit is clear. The read took the record only once the
+    /// field read strictly.
+    #[must_use]
+    pub fn lock(&self) -> Option<Lock<'_>> {
+        let flags = *self.more.first()?;
+        if flags & MORE_LOCK == 0 {
+            return None;
+        }
+        let mut r = Reader::new(self.tail);
+        if flags & MORE_EXPIRY != 0 {
+            r.varint().ok()?;
+        }
+        Some(Lock { name: r.text().ok()?, token: r.position().ok()? })
+    }
+
     /// An expiry's reason (kind 3), the byte before the tail; none for any
     /// other kind.
     #[must_use]
@@ -308,6 +344,69 @@ impl Record<'_> {
         }
         let at = self.bytes.len().checked_sub(self.tail.len() + 1)?;
         Reason::of(*self.bytes.get(at)?)
+    }
+}
+
+/// Field 13 (SHAPES 5.2): the lock a write was taken under, its name and
+/// its token, the version of the write that took the lock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lock<'a> {
+    /// The lock's name.
+    pub name: &'a str,
+    /// Its token.
+    pub token: Version,
+}
+
+impl Lock<'_> {
+    /// Field 13's bytes: the name as `text`, then the token as a position.
+    #[must_use]
+    pub fn size(&self) -> u64 {
+        let name = len64(self.name.as_bytes());
+        u64::from(varint_len(name))
+            + name
+            + u64::from(varint_len(u64::from(self.token.epoch())))
+            + u64::from(varint_len(self.token.seq()))
+    }
+}
+
+/// What a data change's more flags say (SHAPES 5.2 fields 3, 12 and 13):
+/// a row's end, a lock, each or both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct More<'a> {
+    /// Field 12, the row's end in writer time.
+    pub end: Option<u64>,
+    /// Field 13, the lock the write was taken under.
+    pub lock: Option<Lock<'a>>,
+}
+
+impl More<'_> {
+    /// The more-flags byte: 0 when there is neither.
+    #[must_use]
+    pub fn flags(&self) -> u8 {
+        (if self.end.is_some() { MORE_EXPIRY } else { 0 }) | if self.lock.is_some() { MORE_LOCK } else { 0 }
+    }
+
+    /// The bytes of fields 12 and 13 after the change.
+    #[must_use]
+    pub fn len(&self) -> u64 {
+        self.end.map_or(0, |e| u64::from(varint_len(e))) + self.lock.map_or(0, |l| l.size())
+    }
+
+    /// Whether there is neither, so a record of it has no more flags.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.end.is_none() && self.lock.is_none()
+    }
+
+    /// Appends fields 12 and 13, each when it is there.
+    fn put(&self, out: &mut Vec<u8>) {
+        if let Some(end) = self.end {
+            put_varint(out, end);
+        }
+        if let Some(l) = self.lock {
+            put_text(out, l.name);
+            put_position(out, l.token);
+        }
     }
 }
 
@@ -350,15 +449,15 @@ pub fn put_set_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<
     out.extend_from_slice(value);
 }
 
-/// Appends fields 1 to 7 of a record with more-flags bit 0, an expiry time
-/// ([`MORE_EXPIRY`]): as [`put_head`], with bit 7 and the more-flags byte.
-fn put_head_ending(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64) {
+/// Appends fields 1 to 7 of a record with the more-flags byte `flags`,
+/// not 0: as [`put_head`], with bit 7 and the byte.
+fn put_head_more(out: &mut Vec<u8>, kind: u8, flags: u8, seq: u64, n: &Numbers, rest: u64) {
     let len =
         2 + u64::from(varint_len(seq)) + 8 + u64::from(varint_len(n.number)) + u64::from(varint_len(n.floor)) + rest;
     put_varint(out, len);
     let kind = kind | HAS_MORE;
     out.push(if n.is_mark() { kind | HAS_MARK } else { kind });
-    out.push(MORE_EXPIRY);
+    out.push(flags);
     put_varint(out, seq);
     put_u64(out, n.stream);
     put_varint(out, n.number);
@@ -370,24 +469,53 @@ fn put_head_ending(out: &mut Vec<u8>, kind: u8, seq: u64, n: &Numbers, rest: u64
 /// with a ttl, its end stamped by the leader (`writer-time.4`;
 /// spec/SURFACE.md 5.13 pick 1).
 pub fn put_change_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, end: u64) {
-    let at = if change.at().is_some() { HAS_AT } else { 0 };
-    let kind = change.ty().code() | (KIND_CHANGE << 2) | at;
-    let bytes = change.bytes();
-    put_head_ending(out, kind, seq, n, len64(bytes) + u64::from(varint_len(end)));
-    out.extend_from_slice(bytes);
-    put_varint(out, end);
+    put_change_record_more(out, seq, n, change, &More { end: Some(end), lock: None });
 }
 
 /// Appends a record that sets `value` at `change`'s key as
 /// [`put_set_record`] does, with the row's end `end` as field 12 after it:
 /// a whole-row op's result or a touch with a ttl.
 pub fn put_set_record_ending(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, value: &[u8], end: u64) {
+    put_set_record_more(out, seq, n, change, value, &More { end: Some(end), lock: None });
+}
+
+/// Appends a record of a data change (kind 0) as [`put_change_record`]
+/// does, with what `more` says after it: field 12, the row's end, and field
+/// 13, the lock it was taken under (spec/SURFACE.md 5.16), each when it is
+/// there. With neither, the record has no more flags.
+pub fn put_change_record_more(out: &mut Vec<u8>, seq: u64, n: &Numbers, change: &Change<'_>, more: &More<'_>) {
+    if more.is_empty() {
+        return put_change_record(out, seq, n, change);
+    }
+    let at = if change.at().is_some() { HAS_AT } else { 0 };
+    let kind = change.ty().code() | (KIND_CHANGE << 2) | at;
+    let bytes = change.bytes();
+    put_head_more(out, kind, more.flags(), seq, n, len64(bytes) + more.len());
+    out.extend_from_slice(bytes);
+    more.put(out);
+}
+
+/// Appends a record that sets `value` at `change`'s key as
+/// [`put_set_record`] does, with what `more` says after it, as
+/// [`put_change_record_more`] puts it: an op's result, a touch or a
+/// merge's row, with an end or a lock.
+pub fn put_set_record_more(
+    out: &mut Vec<u8>,
+    seq: u64,
+    n: &Numbers,
+    change: &Change<'_>,
+    value: &[u8],
+    more: &More<'_>,
+) {
+    if more.is_empty() {
+        return put_set_record(out, seq, n, change, value);
+    }
     let key = key_bytes(change);
     let kind = Type::Update.code() | (KIND_CHANGE << 2);
-    put_head_ending(out, kind, seq, n, len64(key) + len64(value) + u64::from(varint_len(end)));
+    put_head_more(out, kind, more.flags(), seq, n, len64(key) + len64(value) + more.len());
     out.extend_from_slice(key);
     out.extend_from_slice(value);
-    put_varint(out, end);
+    more.put(out);
 }
 
 /// Appends an expiry (kind 3; `writer-time.5`; spec/SURFACE.md 5.13 pick
@@ -440,6 +568,17 @@ pub fn put_outcome_record(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &Steps<
     put_outcome(out, row, outcome);
 }
 
+/// Appends a remove of nothing (kind 1, outcome 2) taken under `lock`, as
+/// [`put_outcome_record`] does, with more-flags bit 2 and field 13 after
+/// the outcome (spec/SURFACE.md 5.16 pick 2).
+pub fn put_outcome_record_locked(out: &mut Vec<u8>, seq: u64, n: &Numbers, row: &Steps<'_>, lock: Lock<'_>) {
+    let more = More { end: None, lock: Some(lock) };
+    let rest = len64(row.bytes()) + 1 + Outcome::Nothing.len() + more.len();
+    put_head_more(out, KIND_OUTCOME << 2, MORE_LOCK, seq, n, rest);
+    put_outcome(out, row, Outcome::Nothing);
+    more.put(out);
+}
+
 /// Appends a bare mark (kind 2) to an open batch's buffer: slot sequence
 /// `seq`, the numbers `n`, whose stream must be a mark's for the record to
 /// read, and the output slot `slot`, below 4,096. Bit 6 is set from `n`, so
@@ -470,6 +609,39 @@ impl<'a> Reader<'a> {
         let flags = r.since(*self);
         *self = r;
         Ok(flags)
+    }
+
+    /// Checks a record's more flags against what it holds, and reads the
+    /// fields they say follow, strictly, from the tail (SHAPES 5.2: a data
+    /// change sets only bits 0 and 2, each or both, a remove of nothing
+    /// only bit 2, no other outcome nor a bare mark any). Kinds 5 and 6 are
+    /// skipped whole.
+    ///
+    /// # Errors
+    /// [`Refused::BadKind`] for a flag the record's kind never sets, or a
+    /// second more-flags byte, which sets a flag past bit 6; and as
+    /// [`Reader::varint`], [`Reader::text`] and [`Reader::position`] for
+    /// fields 12 and 13.
+    fn more_fields(more: &[u8], body: &Body<'_>, tail: &'a [u8]) -> Result<(), Refused> {
+        let may = match body {
+            Body::Skipped { .. } => return Ok(()),
+            Body::Change { .. } => MORE_EXPIRY | MORE_LOCK,
+            Body::Outcome { outcome: Outcome::Nothing, .. } => MORE_LOCK,
+            Body::Outcome { .. } | Body::Mark { .. } => 0,
+        };
+        let [flags] = more else { return Err(Refused::BadKind) };
+        if flags & !may != 0 {
+            return Err(Refused::BadKind);
+        }
+        let mut r = Reader::new(tail);
+        if flags & MORE_EXPIRY != 0 {
+            r.varint()?;
+        }
+        if flags & MORE_LOCK != 0 {
+            r.text()?;
+            r.position()?;
+        }
+        Ok(())
     }
 
     /// An outcome's field 11: its key, whose field path has no step, then
@@ -545,8 +717,9 @@ impl<'a> Reader<'a> {
     /// [`Refused::MustUnderstand`] for change type 3, in a record of any
     /// kind (SHAPES 11.11 rule 3 names no kind), and for record kinds 4
     /// and 7; [`Refused::BadKind`] for an outcome or a bare mark with a
-    /// change type or `at`, a bare mark with bit 6 clear, and an expiry
-    /// whose kind byte is not a remove's alone;
+    /// change type or `at`, a bare mark with bit 6 clear, an expiry
+    /// whose kind byte is not a remove's alone, and a more flag the
+    /// record's kind never sets; fields 12 and 13 as their reads refuse;
     /// [`Refused::BadMark`] for a bit 6 that does not match the stream's
     /// bit 63; [`Refused::EmptyFlags`], [`Refused::BadSlot`] and
     /// [`Refused::BadOutcome`] as above; [`Refused::PastEnd`] for a field
@@ -603,8 +776,12 @@ impl<'a> Reader<'a> {
         } else {
             Body::Skipped { kind: code }
         };
+        let tail = r.rest();
+        if !more.is_empty() {
+            Reader::more_fields(more, &body, tail)?;
+        }
         let bytes = outer.since(*self);
         *self = outer;
-        Ok(Record { seq, more, body, tail: r.rest(), bytes })
+        Ok(Record { seq, more, body, tail, bytes })
     }
 }
