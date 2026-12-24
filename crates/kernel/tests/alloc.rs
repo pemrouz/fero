@@ -64,6 +64,7 @@ const FILES: &[&str] = &[
     "batch.rs",
     "tail.rs",
     "apply.rs",
+    "apply/run.rs",
     "fold.rs",
     "place.rs",
     "index.rs",
@@ -142,7 +143,7 @@ const NOT_MAKES: &[(&str, &str, usize, &str)] = &[
         "the keys a room write removes, taken while each is judged and put back before its removes end",
     ),
     (
-        "apply.rs",
+        "apply/run.rs",
         "rows_left.clone()",
         2,
         "the walk over the oldest batch's tail rows, copied to look at the next row after a field set one step deep, and to take a run's later rows for its one pass (spec/SURFACE.md 5.14): an iterator over the tail's own rows, which holds no block",
