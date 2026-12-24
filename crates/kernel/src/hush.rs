@@ -1,7 +1,7 @@
 //! Node's half of quiet groups (spec/HEAL.md 2.9, "What Node does"; the
 //! drive's half is `consensus/hush.rs`): each member's ping time, the
-//! `PING`s and a member link's up, the `QUIET`s written after the step's
-//! Raft messages, the views of each copy's quiet state, and the park's end.
+//! `PING`s and a member link's up, the `QUIET`s written, the views of
+//! each copy's quiet state, and the park's end.
 
 use alloc::vec::Vec;
 use core::cmp::Reverse;
@@ -68,8 +68,7 @@ impl Node {
         (0u32..).zip(&self.cluster).find(|(_, s)| s.id == *member).map(|(n, _)| n)
     }
 
-    /// Each `QUIET` the copies gave in the step, on its member's link,
-    /// after the step's Raft messages.
+    /// Each `QUIET` the copies gave in the step, on its member's link.
     pub(crate) fn quiet_out(&mut self, d: &mut Drive, out: &mut NodeOut) {
         if d.hush.sends.is_empty() {
             return;

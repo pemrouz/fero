@@ -1335,6 +1335,11 @@ impl Node {
             }
             self.seal(clock, out);
         }
+        // Each `QUIET` after the step's Raft messages, so a leader's last
+        // heartbeat goes before its "quiet at" (`quiet-groups.3`).
+        if !rule!("quiet-groups.3", true, off = false) {
+            self.quiet_out(&mut d, out);
+        }
         let mut at = 0;
         for &(to, len) in &d.sends {
             let msg = &d.sent[at..at + ix(len)];
