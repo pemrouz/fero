@@ -239,6 +239,16 @@ fn the_version_the_caps_and_the_bound_are_the_callers() {
     let f = frame_of(&[an_append(&batch)], frame::VERSION);
     assert!(read_as(&f, Role::Member, &Limits { batch: len, ..LIMITS }).is_ok());
     assert_eq!(read_as(&f, Role::Member, &Limits { batch: len - 1, ..LIMITS }), Err(Refused::TooBig));
+    // The message's own faults come before the cap: that APPEND with a
+    // byte after its last field is Trailing, its batch past the cap or not.
+    let mut long = an_append(&batch);
+    long.push(0);
+    let n = u32::from_le_bytes(long[2..6].try_into().unwrap()) + 1;
+    long[2..6].copy_from_slice(&n.to_le_bytes());
+    let f = frame_of(&[long], frame::VERSION);
+    for cap in [len, len - 1] {
+        assert_eq!(read_as(&f, Role::Member, &Limits { batch: cap, ..LIMITS }), Err(Refused::Trailing), "{cap}");
+    }
     // The bound: a term at it reads, one past it is refused.
     let f = frame_of(&[a_vote(raft::MOST)], frame::VERSION);
     assert!(read_as(&f, Role::Member, &LIMITS).is_ok());

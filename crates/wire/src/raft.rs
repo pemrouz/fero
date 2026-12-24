@@ -527,6 +527,18 @@ const fn named(verb: u8) -> u8 {
 /// [`Refused::Trailing`] for bytes after the last field; and as the readers
 /// of each field.
 pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Raft<'_>, Refused> {
+    read_within(verb, flags, body, most, u64::MAX)
+}
+
+/// As [`read`], each batch an `APPEND` carries at most `batch` bytes by its
+/// length (`links.4`'s batch half, given by [`crate::parts::Limits`]),
+/// checked in the read's one walk of the entries.
+///
+/// # Errors
+/// As [`read`]; then [`Refused::TooBig`] for a batch past `batch` in a
+/// message that reads whole.
+#[inline]
+pub(crate) fn read_within(verb: u8, flags: u8, body: &[u8], most: u64, batch: u64) -> Result<Raft<'_>, Refused> {
     if !is_raft(verb) {
         return Err(Refused::BadVerb);
     }
@@ -535,25 +547,42 @@ pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Raft<'_>, Ref
     }
     let mut r = Reader::new(body);
     let head = r.raft_head(most)?;
-    let read = match verb {
+    // Each form is made where it is given back, after its last field and
+    // the check that no byte is left: a message is read on every Raft
+    // verb a peer sends (SHAPES 7.4).
+    match verb {
         VOTE => {
             let last_term = bounded(r.u64()?, most)?;
             let last_index = bounded(r.u64()?, most)?;
-            Raft::Vote(Vote { head, last_term, last_index, pre: flags & PRE != 0, transfer: flags & TRANSFER != 0 })
+            whole(&r)?;
+            Ok(Raft::Vote(Vote { head, last_term, last_index, pre: flags & PRE != 0, transfer: flags & TRANSFER != 0 }))
         }
-        VOTED => Raft::Voted(Voted { head, pre: flags & PRE != 0, refused: flags & VOTE_REFUSED != 0 }),
-        APPEND => Raft::Append(append(&mut r, head, flags, most)?),
-        APPENDED => Raft::Appended(appended(&mut r, head, flags, most)?),
-        _ => Raft::TimeoutNow(TimeoutNow { head, hand_back: flags & HAND_BACK != 0 }),
-    };
-    if !r.is_done() {
-        return Err(Refused::Trailing);
+        VOTED => {
+            whole(&r)?;
+            Ok(Raft::Voted(Voted { head, pre: flags & PRE != 0, refused: flags & VOTE_REFUSED != 0 }))
+        }
+        APPEND => append(&mut r, head, flags, most, batch),
+        APPENDED => appended(&mut r, head, flags, most),
+        _ => {
+            whole(&r)?;
+            Ok(Raft::TimeoutNow(TimeoutNow { head, hand_back: flags & HAND_BACK != 0 }))
+        }
     }
-    Ok(read)
 }
 
-/// An `APPEND`'s fields after the common four.
-fn append<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<Append<'a>, Refused> {
+/// No byte left after a message's last field.
+const fn whole(r: &Reader<'_>) -> Result<(), Refused> {
+    if r.is_done() {
+        Ok(())
+    } else {
+        Err(Refused::Trailing)
+    }
+}
+
+/// An `APPEND`'s fields after the common four. Always inlined, so
+/// [`read_within`] makes the form where it gives it back, with no copy.
+#[inline(always)]
+fn append<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64, batch: u64) -> Result<Raft<'a>, Refused> {
     let kind = match (flags & HEARTBEAT != 0, flags & READ_INDEX != 0) {
         (false, false) => Kind::Entries,
         (true, false) => Kind::Heartbeat,
@@ -572,18 +601,26 @@ fn append<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<Ap
     }
     prev_index.checked_add(count).filter(|&last| last <= most).ok_or(Refused::RaftTooBig)?;
     let from = *r;
+    let mut big = false;
     for _ in 0..count {
-        let (term, _) = entry(r)?;
+        let (term, data) = entry(r)?;
         bounded(term, most)?;
+        big |= data.batch().is_some_and(|b| len64(b) > batch);
     }
     let entries = r.since(from);
     let context = context(r, flags)?;
+    whole(r)?;
+    if big {
+        return Err(Refused::TooBig);
+    }
     let fields = AppendHead { head, prev_term, prev_index, commit, kind, context };
-    Ok(Append { fields, count, entries })
+    Ok(Raft::Append(Append { fields, count, entries }))
 }
 
-/// An `APPENDED`'s fields after the common four.
-fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<Appended<'a>, Refused> {
+/// An `APPENDED`'s fields after the common four. Always inlined, as
+/// [`append`] is.
+#[inline(always)]
+fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<Raft<'a>, Refused> {
     let kind = match (flags & HEARTBEAT_ANSWER != 0, flags & READ_INDEX != 0) {
         (false, false) => Kind::Entries,
         (true, false) => Kind::Heartbeat,
@@ -598,7 +635,17 @@ fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<
     let hint_index = bounded(r.u64()?, most)?;
     let hint_term = bounded(r.u64()?, most)?;
     let context = context(r, flags)?;
-    Ok(Appended { head, index, hint_index, hint_term, kind, refused, context, unhealthy: flags & UNHEALTHY != 0 })
+    whole(r)?;
+    Ok(Raft::Appended(Appended {
+        head,
+        index,
+        hint_index,
+        hint_term,
+        kind,
+        refused,
+        context,
+        unhealthy: flags & UNHEALTHY != 0,
+    }))
 }
 
 /// Where each batch an `APPEND`'s body carries starts and ends, as offsets

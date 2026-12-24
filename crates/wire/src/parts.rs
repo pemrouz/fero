@@ -36,7 +36,7 @@ use crate::ask::{ask, AskKind};
 use crate::frame::{self, ANSWER, ASK, END, HEAD, MESSAGE_HEAD, PING, SUB};
 use crate::link::Role;
 use crate::num::{len64, Reader};
-use crate::raft::{self, Raft};
+use crate::raft;
 use crate::{Keys, Refused};
 
 /// What the caller of [`read`] gives it.
@@ -181,13 +181,7 @@ pub fn read(
                 crate::answer::answer(m.flags, m.body, keys)?;
             }
             v if member && raft::is_raft(v) => {
-                if let Raft::Append(a) = raft::read(v, m.flags, m.body, limits.bound)? {
-                    for e in a.entries() {
-                        if e.data.batch().is_some_and(|b| len64(b) > limits.batch) {
-                            return Err(Refused::TooBig);
-                        }
-                    }
-                }
+                raft::read_within(v, m.flags, m.body, limits.bound, limits.batch)?;
             }
             _ => return Err(Refused::BadVerb),
         }
