@@ -38,15 +38,6 @@ pub enum Kind {
     Leave,
 }
 
-/// The dials of a leave at a group's leader, from Node: one copy a
-/// thread, handed in with each `LEAVE` ask (`Heal::leave`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Dials {
-    /// `leave.ms`: from a leave's first ask, how long its leader waits
-    /// before it removes a dead voter for it (`clean-stop.5`).
-    pub leave_ms: u64,
-}
-
 /// What one kernel thread says of its part in a stop (kind 23's form 23).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Report {

@@ -40,7 +40,7 @@ use kernel::heal::Heal;
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{self, Exit, Going, Kind, Report, Stop};
 
-use super::{row, rows, DIALS, LEAVE};
+use super::{row, rows, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, M, NOW, OPTS, UP, W};
 
 /// The most machines.
@@ -391,7 +391,7 @@ fn run(seed: u64) -> Result<(), String> {
                     && w.reach(s, l)
                     && w.stoppers[i].going[g].ask(now, crate::heals::AGAIN)
                 {
-                    w.groups[g].heal.leave(peer(s), now, &DIALS);
+                    w.groups[g].heal.leave(peer(s), now, LEAVE);
                 }
             }
             // The leader's step on the world's facts.

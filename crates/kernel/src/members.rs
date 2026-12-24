@@ -601,6 +601,14 @@ impl Machines {
         self.by_peer.get(&peer).copied()
     }
 
+    /// The number and the row of the machine of peer id `peer`, if one is
+    /// known.
+    #[must_use]
+    pub fn by_peer(&self, peer: u64) -> Option<(u32, &Machine)> {
+        let n = self.server(peer)?;
+        self.get(n).map(|m| (n, m))
+    }
+
     /// How many machines the table holds, this server's own row among
     /// them.
     #[must_use]

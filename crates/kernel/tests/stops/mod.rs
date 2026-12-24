@@ -19,16 +19,15 @@ pub mod rows;
 pub mod world;
 
 use kernel::members::Machines;
-use kernel::stop::{Dials, Kind};
+use kernel::stop::Kind;
 
 use crate::heals::{peer, Built, Got, NOW, W};
 pub use rule::plants::{hold, same, Table};
 
-/// `leave.ms` in the rows, in milliseconds.
+/// `leave.ms` in the rows, in milliseconds: from a leave's first ask, how
+/// long its leader waits before it removes a dead voter for it
+/// (`clean-stop.5`).
 pub const LEAVE: u64 = 20_000;
-
-/// A leave's dials at the leader: `leave.ms` [`LEAVE`].
-pub const DIALS: Dials = Dials { leave_ms: LEAVE };
 
 /// World `w` built, its leader told that this server stops with `kind`,
 /// its calls at the group ended.
@@ -41,11 +40,11 @@ pub fn stopping(w: &W, kind: Kind) -> Built {
 }
 
 /// World `w` built, its leader holding `leaver`'s ask, which came `age`
-/// ago, under [`DIALS`].
+/// ago, under [`LEAVE`].
 #[must_use]
 pub fn asked(w: &W, leaver: u8, age: u64) -> Built {
     let mut b = w.build();
-    b.heal.leave(peer(leaver), NOW - age, &DIALS);
+    b.heal.leave(peer(leaver), NOW - age, LEAVE);
     b
 }
 

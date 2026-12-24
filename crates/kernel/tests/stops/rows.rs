@@ -4,7 +4,7 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, row, rows, same, step_yes, stopping, Table, DIALS, LEAVE};
+use super::{asked, hold, row, rows, same, step_yes, stopping, Table, LEAVE};
 use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
 
 pub const ROWS: Table = &[
@@ -779,7 +779,7 @@ fn under_steady_writes_a_voter_that_leaves_holds_and_is_done() -> Result<(), Str
         b.heal.answer(peer(B), mine.min(end - 1), false, now);
         b.heal.answer(peer(C), end - 1, false, now);
         if going.ask(now, AGAIN) {
-            b.heal.leave(peer(B), now, &DIALS);
+            b.heal.leave(peer(B), now, LEAVE);
         }
         b.step(now);
         if let Some((_, index)) = b.heal.yes() {
@@ -800,7 +800,7 @@ fn a_yes_is_given_once_an_ask() -> Result<(), String> {
     same("the first yes", yes, Some((B, 12)))?;
     let (_, yes) = step_yes(&mut b);
     same("a second step", yes, None)?;
-    b.heal.leave(peer(B), NOW, &DIALS);
+    b.heal.leave(peer(B), NOW, LEAVE);
     let (_, yes) = step_yes(&mut b);
     same("a new ask", yes, Some((B, 12)))
 }
@@ -872,9 +872,9 @@ fn a_non_voters_waiting_ask_gives_way_to_the_next() -> Result<(), String> {
     }
     .says(D, RETIRING);
     let mut b = w.build();
-    b.heal.leave(peer(D), NOW - LEAVE, &DIALS);
+    b.heal.leave(peer(D), NOW - LEAVE, LEAVE);
     same("the learner's ask", b.step(NOW), Got::Wait)?;
-    b.heal.leave(peer(B), NOW - LEAVE, &DIALS);
+    b.heal.leave(peer(B), NOW - LEAVE, LEAVE);
     same("the ask kept", b.heal.leaver().map(crate::heals::letter), Some(B))?;
     same("the voter's leave", b.step(NOW + 1), Got::Remove(C))
 }

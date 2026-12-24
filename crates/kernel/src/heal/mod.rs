@@ -460,19 +460,19 @@ impl Heal {
         self.rest = false;
     }
 
-    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), under
-    /// this server's `dials`, one copy a thread: an ask kept takes its due
-    /// time from its first ask, so no heal holds a copy of `leave.ms`. One
+    /// A leaver's `LEAVE` ask from `peer` came at `now` (HEAL 2.7), with
+    /// `leave_ms`, `leave.ms`: an ask kept takes its due time from its
+    /// first ask, so no heal holds a copy of `leave.ms`. One
     /// ask is kept at a time: another leaver's, while one waits
     /// unanswered, is passed over, and its leaver asks again; but not
     /// while the one kept is a non-voter's whose yes waits, since only a
     /// voter's kept ask can bring a dead voter's removal.
-    pub fn leave(&mut self, peer: u64, now: u64, dials: &stop::Dials) {
+    pub fn leave(&mut self, peer: u64, now: u64, leave_ms: u64) {
         match &mut self.leave {
             Some(l) if l.peer == peer => l.answered = false,
             Some(l) if !l.answered && !l.yields => {}
             _ => {
-                let due = now.saturating_add(dials.leave_ms);
+                let due = now.saturating_add(leave_ms);
                 self.leave = Some(Leave { peer, due, answered: false, yields: false });
             }
         }
@@ -505,8 +505,7 @@ impl Heal {
             // own link reaches is stale, dropped so that it never counts
             // once the link goes down. Off, it is kept.
             rule!("planner-hints.1", {
-                self.hinted
-                    .retain(|&p| f.machines.server(p).and_then(|n| f.machines.get(n)).is_none_or(|m| m.link.is_none()));
+                self.hinted.retain(|&p| f.machines.by_peer(p).is_none_or(|(_, m)| m.link.is_none()));
             });
         }
         if self.busy.is_some_and(|b| f.applied >= b) {
@@ -822,7 +821,7 @@ impl Heal {
             if !rule!("healing-self.1", !v.contains(&x) && !l.contains(&x), off = true) {
                 continue;
             }
-            let Some((n, m)) = row(f, x) else { continue };
+            let Some((n, m)) = f.machines.by_peer(x) else { continue };
             if !self.may_hold(f, n, m, allowed) {
                 continue;
             }
@@ -1111,7 +1110,7 @@ impl Heal {
         p.iter().any(|&x| {
             x != lv
                 && !voter(f, x)
-                && row(f, x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
+                && f.machines.by_peer(x).is_some_and(|(_, m)| m.link.is_some() || self.answers(f, x))
                 && !self.leaving(f, x, allowed)
         }) || self.pick(f, p, allowed).is_some()
     }
@@ -1220,7 +1219,7 @@ impl Heal {
     /// [`Heal::barred`] by the table of machines alone: no row, this
     /// server, says draining or retiring, or its disk is full.
     fn barred_row(&self, f: &Facts<'_>, x: u64) -> bool {
-        let Some((n, m)) = row(f, x) else { return true };
+        let Some((n, m)) = f.machines.by_peer(x) else { return true };
         if n == 0 {
             return true;
         }
@@ -1394,7 +1393,7 @@ impl Heal {
     /// retiring, or is outside the config and cannot run an allowed hash,
     /// so no add could ever take it.
     fn leaving(&self, f: &Facts<'_>, x: u64, allowed: &[u8]) -> bool {
-        row(f, x).is_some_and(|(n, m)| {
+        f.machines.by_peer(x).is_some_and(|(n, m)| {
             self.gone_row(n, m)
                 || retiring(n, m)
                 // `meta-catalog.3`: a machine that cannot run an allowed
@@ -1405,12 +1404,12 @@ impl Heal {
 
     /// Whether machine `x` said it is retiring.
     fn retiring(&self, f: &Facts<'_>, x: u64) -> bool {
-        row(f, x).is_some_and(|(n, m)| retiring(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| retiring(n, m))
     }
 
     /// Whether machine `x` is gone to the leader.
     fn gone(&self, f: &Facts<'_>, x: u64) -> bool {
-        row(f, x).is_some_and(|(n, m)| self.gone_row(n, m))
+        f.machines.by_peer(x).is_some_and(|(n, m)| self.gone_row(n, m))
     }
 
     /// Whether row `n`, `m`, is gone: silent past `evict.after`, full
@@ -1446,16 +1445,10 @@ fn said_stalled(s: &Seat) -> bool {
     rule!("watchdog.2", s.stalled, off = false)
 }
 
-/// Machine `x`'s row and its number, if the table holds one.
-fn row<'a>(f: &Facts<'a>, x: u64) -> Option<(u32, &'a Machine)> {
-    let n = f.machines.server(x)?;
-    f.machines.get(n).map(|m| (n, m))
-}
-
 /// Whether machine `x` says its disk is full (HEAL 2.11): then it does not
 /// answer now (HEAL 2.4, "Answering now").
 fn disk_full(f: &Facts<'_>, x: u64) -> bool {
-    row(f, x).is_some_and(|(_, m)| full::says(m))
+    f.machines.by_peer(x).is_some_and(|(_, m)| full::says(m))
 }
 
 /// Whether `x` is a voter of the group.

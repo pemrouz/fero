@@ -29,7 +29,6 @@ fn copy<T: Copy>() {}
 #[test]
 fn the_stop_and_the_versions_name_no_heap_word() {
     copy::<kernel::stop::Kind>();
-    copy::<kernel::stop::Dials>();
     copy::<kernel::stop::Report>();
     copy::<kernel::stop::Exit>();
     copy::<kernel::stop::Refusal>();
@@ -55,7 +54,7 @@ fn the_stop_and_the_versions_name_no_heap_word() {
 fn a_warm_heal_takes_no_room_through_a_stop() {
     use heals::{healthy, peer, updated, Built, Got, St, A, B, C, NOW, UP, W, WON};
     use kernel::members::RETIRING;
-    use kernel::stop::{Dials, Kind};
+    use kernel::stop::Kind;
 
     /// A world, its stop, its kept ask and its age, and its step's change.
     type Case = (W, Option<Kind>, Option<(u8, u64)>, Got);
@@ -100,7 +99,7 @@ fn a_warm_heal_takes_no_room_through_a_stop() {
                 b.heal.calls(false);
             }
             if let Some((l, age)) = ask {
-                b.heal.leave(peer(*l), now - age, &Dials { leave_ms: LEAVE });
+                b.heal.leave(peer(*l), now - age, LEAVE);
             }
             let got = b.step(now);
             assert_eq!(&got, want, "round {k}: {w:?}");

@@ -69,8 +69,8 @@
 //! misses, not the step); and a leader's yes 78 to 84 ns, the leaver's
 //! peer id found once (a reading that worked it out from the names in
 //! the timed loop read 200 to 210 ns, the harness's cost, not the step's).
-//! A group's `Heal` is 320 bytes, 16 less since the leave's dials come
-//! with each ask, one copy a thread. A held copy's look at an append 2.8
+//! A group's `Heal` is 312 bytes: `leave.ms` comes with each leave's ask,
+//! so no heal keeps a copy of it. A held copy's look at an append 2.8
 //! ns, about 2.5 times its yardstick, once an append on a leaving copy
 //! only. `Going` is 56 bytes with its hold, 32 without: a leave's sweep
 //! read 5.1 and 3.0 ns a group at 100 and 4,096 groups against 5.4 and
@@ -92,7 +92,7 @@ use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
 use kernel::heal::{Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
-use kernel::stop::{free, keeps, Dials, Exit, Going, Kind, Report, Stop};
+use kernel::stop::{free, keeps, Exit, Going, Kind, Report, Stop};
 use kernel::version::{self, Build, Gate, Held};
 
 #[path = "common/timing.rs"]
@@ -103,8 +103,8 @@ use timing::{places, shown, time_alone, timed, Warm};
 /// machines' reach long, so each step may give the transfer again.
 const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, won_ms: 2 };
 
-/// The dials a leave's ask comes with.
-const DIALS: Dials = Dials { leave_ms: 20_000 };
+/// `leave.ms`, which a leave's ask comes with.
+const LEAVE: u64 = 20_000;
 
 /// The kernel threads of the front's cases.
 const THREADS: u32 = 8;
@@ -337,7 +337,7 @@ fn speed() {
     );
 
     println!("the front, a thread's report and the exit:");
-    let mut front = Stop::new(Kind::Drain, NOW, 20_000, THREADS);
+    let mut front = Stop::new(Kind::Drain, NOW, LEAVE, THREADS);
     let report = |k: u32| Report { asks: k & 1, calls: (k >> 1) & 1, held: (k >> 2) & 3, carried: 0 };
     read("told, exit", 1, inputs, || timed(inputs, |k| front_case(&mut front, k, report(k))), word(inputs, 1));
 
@@ -345,7 +345,7 @@ fn speed() {
         let inputs = 2_000_000 / n.min(1_000);
         println!("{n} groups:");
         let g = groups(n, DRAINING);
-        let mut front = Stop::new(Kind::Drain, NOW, 20_000, 1);
+        let mut front = Stop::new(Kind::Drain, NOW, LEAVE, 1);
         assert!(!free(Some(g.leader_rows[0]), &g.rows[0], &g.machines), "the leader drains: the follower stays");
         read(
             &format!("drain sweep, {n}"),
@@ -355,7 +355,7 @@ fn speed() {
             word(inputs, n),
         );
         let g = groups(n, 0);
-        let mut front = Stop::new(Kind::Leave, NOW, 20_000, 1);
+        let mut front = Stop::new(Kind::Leave, NOW, LEAVE, 1);
         let mut parts: Vec<Going> = (0..n)
             .map(|k| {
                 let mut p = Going::new();
@@ -431,7 +431,7 @@ fn speed() {
     let steps = 200_000;
     let w = healthy().says(B, RETIRING);
     let mut b = stopping(&w, None);
-    b.heal.leave(peer(B), NOW, &DIALS);
+    b.heal.leave(peer(B), NOW, LEAVE);
     assert_eq!(step(&mut b, NOW), None, "the yes");
     assert_eq!(b.heal.yes(), Some((peer(B), 12)), "the yes names the commit");
     // The leaver's peer id found once: the harness's `peer` works it out
@@ -445,7 +445,7 @@ fn speed() {
             timed(steps, |_| {
                 // The leaver's ask again each time, which wants a new yes
                 // (another peer's would be dropped: only `B` retires).
-                b.heal.leave(black_box(leaver), NOW, &DIALS);
+                b.heal.leave(black_box(leaver), NOW, LEAVE);
                 black_box(step(black_box(&mut b), black_box(NOW)));
                 black_box(b.heal.yes());
             })
