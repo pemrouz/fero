@@ -22,6 +22,7 @@ use crate::streams::Streams;
 use crate::tail::Tail;
 #[cfg(feature = "tally")]
 use crate::tally::Tally;
+use crate::ties::Ties;
 use crate::time::Time;
 use crate::whole::Whole;
 use crate::window::Window;
@@ -89,6 +90,9 @@ pub struct Group {
     /// The rows' ends: the side table, the leader's heap and W
     /// (`writer-time.4`, `.5`; `expiry.rs`).
     pub(crate) expiry: Expiry,
+    /// The rows' ties to sessions: the side tables, the index by session
+    /// and the leader's queue (`presence-rows.4`, `.6`; `ties.rs`).
+    pub(crate) ties: Ties,
     #[cfg(feature = "tally")]
     pub(crate) tally: Tally,
     /// For tests only, with the tally: whether the apply folds each record
@@ -146,6 +150,7 @@ impl Group {
             lapses: Lapses::default(),
             whole: Whole::default(),
             expiry: Expiry::default(),
+            ties: Ties::default(),
             #[cfg(feature = "tally")]
             tally: Tally::default(),
             #[cfg(feature = "tally")]
@@ -219,7 +224,7 @@ impl Group {
             Input::Cut { from } => self.cut(from),
             Input::Take => self.take(c, fx),
             Input::Listen(on) => self.listen(on),
-            Input::Lapsed { session } => self.lapses.feed(session),
+            Input::Lapsed { session } => self.lapse_fed(session),
         }
     }
 

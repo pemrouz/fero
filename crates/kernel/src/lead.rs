@@ -114,6 +114,8 @@ impl Group {
         // first seal (`writer-time.4`; spec/SURFACE.md 5.13 picks 1 and 5).
         self.expiry.now = None;
         self.expiry.build();
+        // Each fed session's rows tied at the log end go (`presence-rows.6`).
+        self.queue_ties();
     }
 
     /// E9: this copy leads no more. Every answer waiting goes as
@@ -137,8 +139,10 @@ impl Group {
         });
         // This term's running calls go: no run can end here any more.
         self.calls.lost(fx);
-        // The table of ends ordered by time goes, and W with it.
+        // The table of ends ordered by time goes, and W with it, and the
+        // sessions whose rows were to go.
         self.expiry.drop_heap();
+        self.ties.drop_queue();
         self.reset_end(c, false);
         self.drop_overlay();
         // Rows judged in this term never apply in another. Off, the rows
@@ -190,8 +194,11 @@ impl Group {
             self.open.count = 0;
             self.fold_tail(c, tail);
             // The table of ends ordered by time, built again from the ends
-            // the log end holds now (spec/SURFACE.md 5.13 pick 5).
+            // the log end holds now (spec/SURFACE.md 5.13 pick 5), and the
+            // queue of sessions whose rows go, since a batch dropped may
+            // have held their expiries.
             self.expiry.build();
+            self.queue_ties();
             built = true;
         });
         if !built {
@@ -214,7 +221,7 @@ impl Group {
     /// start. It counts the tail rows it walks,
     /// and the chunks count the places it reads and writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
-        let Group { overlay, seq, streams, time, tail, lapses, expiry, fences, .. } = self;
+        let Group { overlay, seq, streams, time, tail, lapses, expiry, ties, fences, .. } = self;
         let mut rows = 0u64;
         // Off, the log end stays as it was.
         rule!("writer-judging.5", {
@@ -239,9 +246,14 @@ impl Group {
                 if let Some(p) = place {
                     let pl = c.place_mut(p);
                     pl.set_end(pl.applied(), pl.here_applied());
-                    // Its end too (`writer-time.4`).
+                    // Its end and its tie too (`writer-time.4`,
+                    // `presence-rows.4`).
+                    let tied = pl.tied();
                     if pl.ends() {
                         expiry.reset(c, p);
+                    }
+                    if tied {
+                        ties.reset(c, p);
                     }
                 }
                 streams.reset_end(r.sid);
@@ -257,8 +269,10 @@ impl Group {
         // Off, the overlay's keys and their log-end facts stay.
         rule!("writer-judging.5", {
             self.overlay.clear(&mut self.index);
-            // Its keys' ends go with it (`writer-time.4`).
+            // Its keys' ends and ties go with it (`writer-time.4`,
+            // `presence-rows.4`).
             self.expiry.clear_overlay();
+            self.ties.clear_overlay();
         });
     }
 
@@ -290,7 +304,8 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, fences, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, ties, fences, .. } =
+            self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -375,6 +390,8 @@ impl Group {
                     // to it, or clears it; a field record keeps it.
                     let ending = rec.expiry();
                     let ends = if remove { 0 } else { ending.unwrap_or(0) };
+                    // And its tie, bit 1 (`presence-rows.4`), the same way.
+                    let tie = if !remove && rec.tied() { numbers.stream } else { 0 };
                     if let Some((ve, there)) = after(here, whole, remove, v) {
                         match found {
                             Ok(Id::Row(r)) => {
@@ -382,15 +399,21 @@ impl Group {
                                 p.move_end(ve, there, holds);
                                 // Only a row that has an end or gets one
                                 // reaches its place again (PK7).
+                                let tied = p.tied();
                                 if whole && (ends != 0 || p.ends()) {
                                     let (a, _) = expiry.of(c, r);
                                     expiry.put(c, r, (a, ends));
+                                }
+                                if whole && (tie != 0 || tied) {
+                                    let (a, _) = ties.of(c, r);
+                                    ties.put(c, r, (a, tie));
                                 }
                             }
                             Ok(Id::Overlay(o)) => {
                                 overlay.move_end(o, ve, there, holds);
                                 if whole {
                                     expiry.put_overlay(o, ends);
+                                    ties.put_overlay(o, tie);
                                 }
                             }
                             Err(hole) => {
@@ -400,6 +423,7 @@ impl Group {
                                 spot = Spot::Overlay(id);
                                 if whole {
                                     expiry.put_overlay(id, ends);
+                                    ties.put_overlay(id, tie);
                                 }
                             }
                         }
@@ -413,13 +437,7 @@ impl Group {
                     let from = end - len_of(ch.bytes());
                     let path = Bytes { at: from + len_of(ch.rows().bytes()), len: len_of(ch.path().bytes()) };
                     let value = ch.value().map_or(Bytes::default(), |x| Bytes { at: end - len_of(x), len: len_of(x) });
-                    let kind = if remove {
-                        Kind::Remove
-                    } else if ending.is_some() {
-                        Kind::Ending(holds)
-                    } else {
-                        Kind::Update(holds)
-                    };
+                    let kind = if remove { Kind::Remove } else { Kind::set(holds, ending.is_some(), tie != 0) };
                     (kind, path, value)
                 }
                 None => {

@@ -63,7 +63,7 @@ use crate::tail::{Kind, Row, Spot};
 
 /// A heap pair's second half for a key in the overlay: its id past this
 /// bit. A place's is its row number, below it.
-const IN_OVERLAY: u64 = 1 << 32;
+pub(crate) const IN_OVERLAY: u64 = 1 << 32;
 
 /// The pairs the heap may hold past twice the live ends before it is made
 /// again from them (spec/SURFACE.md 5.13 pick 5).
@@ -369,14 +369,15 @@ impl Group {
                 break;
             }
             self.expiry.heap.pop();
-            self.expire_one(c, spot, &key, mask);
+            self.expire_one(c, spot, &key, mask, Reason::Ttl);
         }
         self.expiry.key = key;
     }
 
-    /// One expiry: the record, the row's log end a whole remove's, its end
-    /// cleared, its stream noted, and its tail row, with no answer.
-    fn expire_one(&mut self, c: &mut Chunks, spot: Spot, key: &[u8], mask: u16) {
+    /// One expiry, for `why`: the record, the row's log end a whole
+    /// remove's, its end and its tie cleared (`ties.rs`), its stream noted,
+    /// and its tail row, with no answer.
+    pub(crate) fn expire_one(&mut self, c: &mut Chunks, spot: Spot, key: &[u8], mask: u16, why: Reason) {
         let Ok(steps) = Reader::new(key).steps() else { panic!("kernel: a row's key reads as steps") };
         let slot = steps.slot(mask).unwrap_or_default();
         // The record, in the slot leader's own stream, numbered by its
@@ -384,7 +385,7 @@ impl Group {
         // alone, and the row stays on every copy.
         let s = self.seq.end(slot) + 1;
         let n = Numbers { stream: OWN, number: s, floor: s };
-        let body = Put::Expiry(key, Reason::Ttl);
+        let body = Put::Expiry(key, why);
         let written = rule!("writer-time.5", Some(self.open.put(&mut self.seq, slot, &n, body)), off = None);
         // Its end goes at the log end, with the record or without it.
         if let Spot::Row(r) = spot {
@@ -393,6 +394,7 @@ impl Group {
         } else if let Spot::Overlay(id) = spot {
             self.expiry.put_overlay(id, 0);
         }
+        self.tie_moved::<false>(c, spot, 0);
         let Some(w) = written else { return };
         let v = version_of(w.seq);
         match spot {

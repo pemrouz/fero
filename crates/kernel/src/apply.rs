@@ -118,6 +118,7 @@ use crate::streams::{Kept, Side, Streams};
 use crate::tail::{Bytes as TailBytes, Kind, Row, Spot};
 #[cfg(feature = "tally")]
 use crate::tally::{size, Touched};
+use crate::ties::Ties;
 use crate::window::Window;
 
 /// The buffers the apply reuses, entry after entry.
@@ -305,7 +306,21 @@ impl Group {
     /// folded in one pass (spec/SURFACE.md 5.14).
     fn walk_bytes<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, batch: &Batch<'_>, fx: &mut Effects) {
         let Group {
-            opts, next, share, index, big, window, room, overlay, seq, streams, lapses, expiry, fences, ..
+            opts,
+            next,
+            share,
+            index,
+            big,
+            window,
+            room,
+            overlay,
+            seq,
+            streams,
+            lapses,
+            expiry,
+            ties,
+            fences,
+            ..
         } = self;
         let mask = opts.mask();
         let mut made = 0u32;
@@ -398,6 +413,7 @@ impl Group {
                 overlay,
                 window,
                 expiry,
+                ties,
                 #[cfg(feature = "tally")]
                 touched: &mut self.tally.touched,
             };
@@ -423,11 +439,16 @@ impl Group {
                     }
                 }
             }
-            // A whole-row set's end, field 12 (`writer-time.4`), and the
-            // lock it was taken under, field 13, which raises the fence
-            // (`fence-tokens.2`): read only from a record with more flags.
-            let end = if rec.more.is_empty() { 0 } else { fences.applied_from(slot, &rec) };
-            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, end));
+            // A whole-row set's end, field 12 (`writer-time.4`), the lock
+            // it was taken under, field 13, which raises the fence
+            // (`fence-tokens.2`), and its tie, bit 1 (`presence-rows.4`):
+            // read only from a record with more flags.
+            let more = if rec.more.is_empty() {
+                (0, 0)
+            } else {
+                (fences.applied_from(slot, &rec), if rec.tied() { numbers.stream } else { 0 })
+            };
+            made += u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, more));
         }
         *next += u64::from(batch.count());
         fx.made = made;
@@ -446,8 +467,23 @@ impl Group {
     /// When a tail row's span is not inside the entry, or its path does not
     /// read: the entry is not the batch this copy sealed (`row-store.2`).
     fn apply_rows<const RUNS: bool>(&mut self, c: &mut Chunks, e: Entry<'_>, fx: &mut Effects) {
-        let Group { next, share, index, big, window, room, overlay, seq, streams, time, tail, lapses, expiry, .. } =
-            self;
+        let Group {
+            next,
+            share,
+            index,
+            big,
+            window,
+            room,
+            overlay,
+            seq,
+            streams,
+            time,
+            tail,
+            lapses,
+            expiry,
+            ties,
+            ..
+        } = self;
         let Some(b) = tail.front() else { return };
         time.apply(b.time);
         touch!(self.tally, time, 8);
@@ -460,6 +496,7 @@ impl Group {
             overlay,
             window,
             expiry,
+            ties,
             #[cfg(feature = "tally")]
             touched: &mut self.tally.touched,
         };
@@ -487,12 +524,13 @@ impl Group {
                 continue;
             }
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
-            let (ty, bytes, end) = match r.kind {
-                Kind::Update(bytes) => (Type::Update, bytes, 0),
+            let (ty, bytes, more) = match r.kind {
+                Kind::Update(bytes) => (Type::Update, bytes, (0, 0)),
                 // A whole-row set with the row's end, field 12, right after
-                // its value (`writer-time.4`).
-                Kind::Ending(bytes) => (Type::Update, bytes, end_after(e, r.value)),
-                Kind::Remove => (Type::Remove, false, 0),
+                // its value (`writer-time.4`), or a tie to its stream
+                // (`presence-rows.4`), or both.
+                Kind::Ending(f) => (Type::Update, f & Kind::HOLDS != 0, more_of(e, r, f, streams)),
+                Kind::Remove => (Type::Remove, false, (0, 0)),
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, and it makes no notice.
                 Kind::Nothing(_) | Kind::Refusal(_) | Kind::Call | Kind::Mark => continue,
@@ -529,7 +567,7 @@ impl Group {
                 // `judged-writes.6` off. It changes nothing, as from bytes.
                 Spot::None => continue,
             };
-            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, end));
+            made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, more));
         }
         *next += u64::from(b.rows);
         fx.made = made;
@@ -584,8 +622,9 @@ struct Rows<'a> {
     fold: &'a mut Buffers,
     overlay: &'a mut Overlay,
     window: &'a mut Window,
-    /// The rows' ends (`expiry.rs`).
+    /// The rows' ends (`expiry.rs`) and ties (`ties.rs`).
     expiry: &'a mut Expiry,
+    ties: &'a mut Ties,
     /// CP9's counts, when the tally is built.
     #[cfg(feature = "tally")]
     touched: &'a mut Touched,
@@ -595,9 +634,10 @@ impl Rows<'_> {
     /// Applies one change of type `ty`, field path `path` and value
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
     /// `to` names, whose key is `key` when `to` is new. `end` is a
-    /// whole-row set's end, its field 12, 0 for none: the row's applied end
-    /// follows a whole-row record and stays on a field record
-    /// (`expiry.rs`). Gives whether it moved the row's version, folded into
+    /// whole-row set's end, its field 12, and `tie` the session it ties its
+    /// row to, each 0 for none: the row's applied end and tie follow a
+    /// whole-row record and stay on a field record (`expiry.rs`,
+    /// `ties.rs`). Gives whether it moved the row's version, folded into
     /// the row's notice in the open window (spec/SURFACE.md 5.15).
     ///
     /// This and [`Rows::ran`] are one law (spec/SURFACE.md 5.14): for a
@@ -605,8 +645,9 @@ impl Rows<'_> {
     /// record what this does beside the fold of its row. A step added here
     /// for such a record must be mirrored in `ran`, or must make
     /// [`Rows::can_run`] false wherever it applies, so no run starts there.
-    /// The row's end is such a step (`expiry.applied` on a field record of
-    /// a row that has one), so `can_run` is false on a row with an end.
+    /// The row's end and tie are such steps (`expiry.applied` and
+    /// `ties.applied` on a field record of a row that has one), so
+    /// `can_run` is false on a row with an end or a tie.
     #[allow(clippy::too_many_arguments)]
     fn change<'s>(
         &mut self,
@@ -618,7 +659,7 @@ impl Rows<'_> {
         value: Option<&[u8]>,
         bytes: bool,
         v: Version,
-        end: u64,
+        (end, tie): (u64, u64),
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
@@ -651,10 +692,12 @@ impl Rows<'_> {
                 if met {
                     p.set_end(p.applied(), p.here_applied());
                 }
-                // When the record has an end or the row had one: one test of
-                // word 4 on a plain write, taken with the end's, not after it.
-                if (end != 0) | p.ends() {
+                // When the record has an end or a tie or the row had one:
+                // one test of word 4 on a plain write, taken with the end's,
+                // not after it.
+                if ((end | tie) != 0) | p.side_tables() {
                     self.expiry.applied(p, r, whole, end, met);
+                    self.ties.applied(p, r, whole, tie, met);
                 }
                 (r, folded, fresh)
             }
@@ -674,6 +717,9 @@ impl Rows<'_> {
                 if end != 0 || self.expiry.ending(o) != 0 {
                     self.expiry.moved_in(p, r, end, o);
                 }
+                if tie != 0 || self.ties.ending(o) != 0 {
+                    self.ties.moved_in(p, r, tie, o);
+                }
                 self.index.swap(self.overlay.hash(o), Id::Overlay(o), Id::Row(r));
                 self.overlay.leave(o, r);
                 touch!(self, places, 0);
@@ -690,6 +736,9 @@ impl Rows<'_> {
                 self.window.made(p);
                 if end != 0 {
                     self.expiry.made(p, r, end);
+                }
+                if tie != 0 {
+                    self.ties.made(p, r, tie);
                 }
                 if let Some(hole) = hole {
                     self.index.put(hole, Id::Row(r));
@@ -715,7 +764,7 @@ impl Rows<'_> {
 
     /// Whether a run may be folded in one pass on the place of row number
     /// `row` (spec/SURFACE.md 5.14): it is there as applied, with no end
-    /// (`expiry.rs`). This is the
+    /// and no tie (`expiry.rs`, `ties.rs`). This is the
     /// one test of a run's start on its place, beside its records' shape
     /// (`one_set`, `run_rec`, [`TEXT_STEP`]), and both walks ask it: a
     /// step [`Rows::change`] takes for a field set on such a place that
@@ -728,10 +777,12 @@ impl Rows<'_> {
     /// the run's pass.
     fn can_run(&self, c: &Chunks, row: u32) -> bool {
         let p = c.place(row);
-        // A row with an end folds a record at a time: `change` moves its
-        // log-end end on each field record it meets (`expiry.applied`),
-        // which `ran` does not mirror.
-        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false) && p.here_applied() && !p.ends()
+        // A row with an end or a tie folds a record at a time: `change`
+        // moves its log-end end and tie on each field record it meets
+        // (`expiry.applied`, `ties.applied`), which `ran` does not mirror.
+        rule!("fold-all.1", rule!("row-version.1", true, off = false), off = false)
+            && p.here_applied()
+            && !p.side_tables()
     }
 
     /// The run of field sets from tail rows that starts at row `first`,
@@ -802,7 +853,7 @@ impl Rows<'_> {
                 // records are field sets, which carry no end.
                 Err(_) => {
                     let path = if i == 0 { path } else { path_of(e, r) };
-                    self.change(c, To::Row(row), &[], Type::Update, path, Some(span(e, r.value)), bytes, v, 0)
+                    self.change(c, To::Row(row), &[], Type::Update, path, Some(span(e, r.value)), bytes, v, (0, 0))
                 }
             });
         }
@@ -901,7 +952,7 @@ impl Rows<'_> {
                         _ => again.next().and_then(|n| run_rec(&n, key)).map(|(.., change)| change),
                     };
                     let Some(change) = change else { break };
-                    self.change(c, To::Row(row), key, Type::Update, change.path(), change.value(), r.bytes, v, 0)
+                    self.change(c, To::Row(row), key, Type::Update, change.path(), change.value(), r.bytes, v, (0, 0))
                 }
             });
         }
@@ -1047,6 +1098,14 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
         Some(bytes) => bytes,
         None => panic!("row-store.2: a tail row's span {at}..{end} is not inside entry {}", e.index),
     }
+}
+
+/// A [`Kind::Ending`] tail row `r`'s end and tie, flags `f`, 0 for none:
+/// the end read after its value, the tie its stream (`ties.rs`).
+#[cold]
+fn more_of(e: Entry<'_>, r: &Row, f: u8, streams: &Streams) -> (u64, u64) {
+    let end = if f & Kind::ENDS != 0 { end_after(e, r.value) } else { 0 };
+    (end, if f & Kind::TIES != 0 { streams.stream_of(r.sid) } else { 0 })
 }
 
 /// The end, field 12, a tail row's whole-row set carries right after its

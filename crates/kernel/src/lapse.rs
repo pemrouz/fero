@@ -120,6 +120,12 @@ impl Lapses {
     pub(crate) fn applied(&self) -> impl Iterator<Item = u64> + '_ {
         self.applied.iter().copied()
     }
+
+    /// The sessions fed, rising: those whose tied rows a new leader removes
+    /// (`ties.rs`).
+    pub(crate) fn fed(&self) -> impl Iterator<Item = u64> + '_ {
+        self.fed.iter().copied()
+    }
 }
 
 /// The session a record ends, if it is a session's end: a refusal outcome

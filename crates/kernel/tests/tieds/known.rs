@@ -4,7 +4,8 @@
 //! does: a tied write of a session neither known nor lapsed is `retry`,
 //! judged by no group; a register applied, as leader or follower, makes it
 //! known; a lapse applied makes it lapsed, and its tied writes go on to meet
-//! `lapsed`; a replay rebuilds the set.
+//! `lapsed`; a replay rebuilds the set. And a group that takes no write
+//! seals the removes of a lapse fed to it (`presence-rows.6`).
 
 use alloc::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use wire::change::{Step, Type};
 use wire::code::RETRY;
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::Role;
-use wire::record::Body;
+use wire::record::{Body, Reason};
 use wire::tape::Header;
 use wire::value::{put_value, Value};
 use wire::Keys;
@@ -180,6 +181,18 @@ impl N {
     pub fn known(&self) -> u32 {
         self.node.known()
     }
+
+    /// The reasons of the expiries proposed and not yet committed in group
+    /// `g` of `name`.
+    pub fn expiries(&self, name: &str, g: u16) -> Vec<Reason> {
+        let key = key_of(name, g);
+        let mut out = Vec::new();
+        for p in self.peers.pending(key) {
+            let b = wire::batch::read(&p.2, &mut Keys::new()).unwrap();
+            out.extend(b.records().filter_map(|r| r.reason()));
+        }
+        out
+    }
 }
 
 fn records(batch: &[u8]) -> usize {
@@ -251,4 +264,27 @@ fn a_followers_apply_and_a_replay_rebuild_the_known_set() {
     let a = m.set(ORDERS, &peers::part(0), s, 1, true);
     assert_eq!(m.proposed(ORDERS, 0), 1, "known by the follower's apply");
     assert_ne!(m.said(a), Some(RETRY));
+}
+
+/// A lapse fed to a group with a row tied to the session makes the group
+/// seal its remove at the step's end, though it takes no write: the feed
+/// is a wake (DESIGN 2.5, "The removes").
+#[test]
+fn a_quiet_group_seals_its_removes_once_fed() {
+    let mut n = N::new(7);
+    n.gain(ORDERS, 0);
+    let s = session(0, 1);
+    let g = peers::group_of(&lease(s));
+    n.gain(SESSIONS, g);
+    n.register(s);
+    let a = n.set(ORDERS, &peers::part(0), s, 1, true);
+    n.commit(ORDERS, 0);
+    assert_eq!(n.said(a), Some(DONE));
+    assert_eq!(n.proposed(ORDERS, 0), 0);
+    n.tick(2 + SESSION_MS + 10);
+    // The lapse commits and applies in one step, whose end seals the
+    // remove.
+    n.ack(key_of(SESSIONS, g));
+    assert_eq!(n.known(), 0, "the lapse applied");
+    assert_eq!(n.expiries(ORDERS, 0), [Reason::Session], "the remove, sealed with no write");
 }

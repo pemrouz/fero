@@ -440,6 +440,13 @@ impl Node {
             }
             for h in r.groups.iter_mut().flatten() {
                 h.g.step(&mut r.chunks, Input::Lapsed { session }, &mut fx);
+                // A leader with rows tied to the session seals at the
+                // step's end, written or not (`presence-rows.6`).
+                if h.g.ties_wait() {
+                    for list in [&mut self.touched, &mut self.owing] {
+                        crate::node::note(list, number);
+                    }
+                }
             }
         }
     }

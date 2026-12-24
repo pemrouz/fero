@@ -261,14 +261,17 @@ impl Group {
                     } else if self.open.level != crate::full::Level::Room && crate::full::refused(ask, w, fx) {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
-                    } else if ask.parts.count != 1 || (w.room | (w.ttl != 0) | matches!(w.guard, Guard::Lock(..))) {
+                    } else if ask.parts.count != 1
+                        || (w.room | (w.ttl != 0) | w.tie | matches!(w.guard, Guard::Lock(..)))
+                    {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
                         // that fills the batch while the open batch holds
                         // records stops the step, as `Fit::Full` does.
                         // And a write with a ttl, whose record holds the
-                        // row's end too (5.13 pick 8), or under a lock,
-                        // whose first record holds the lock (5.16).
+                        // row's end too (5.13 pick 8), a tied one (5.17),
+                        // or one under a lock, whose first record holds the
+                        // lock (5.16).
                         if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
@@ -471,7 +474,7 @@ impl Group {
     ) -> bool {
         let mut never = never;
         if !never {
-            let more = if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w);
+            let more = if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w) + u64::from(w.tie);
             match self.fit(write_most(w) + more) {
                 Fit::Never => never = true,
                 _ if own => {}
@@ -550,22 +553,23 @@ impl Group {
             self.refuse(ask, w, seat, Spot::None, BAD_KEY, Version::ZERO, fx);
             return;
         }
-        if T {
-            // A ttl on a field write, or on an op or a merge on a field (a
-            // merge makes field records, its row there or not), from the
-            // ask alone: refused `field-ttl`, a final refusal, logged on a
-            // resend. Off, the write is judged as if it had no ttl.
+        if T || (L && w.tie) {
+            // A ttl or a tie on a field write, or on an op or a merge on a
+            // field (a merge makes field records, its row there or not),
+            // from the ask alone: refused `field-ttl`, a final refusal,
+            // logged on a resend (5.17 pick 1). Off, the write is judged as
+            // if it had neither.
             if ch.path().left() != 0 || w.op == Some(Op::Merge) {
                 if rule!("field-records.2", true, off = false) {
                     self.refuse(ask, w, seat, Spot::None, FIELD_TTL, Version::ZERO, fx);
                 } else {
-                    let plain = Write { ttl: 0, ..*w };
+                    let plain = Write { ttl: 0, tie: false, ..*w };
                     self.judge_one::<B, false, L>(c, ask, &plain, given, seat, (h, found), never, held, fx);
                 }
                 return;
             }
             // No W before the term's first seal (5.13 pick 1): `retry`.
-            if self.expiry.now.is_none() {
+            if T && self.expiry.now.is_none() {
                 self.retry::<B>(ask, mark, fx);
                 return;
             }
@@ -788,9 +792,13 @@ impl Group {
         let ending = T && !remove && !(B && given.is_some());
         let ends = if ending { self.expiry.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
         let lock = if L { lock_of(w) } else { None };
-        let w = if let (true, Some(lock)) = (L, lock) {
+        // A tied whole-row set's record ties its row to its stream
+        // (`presence-rows.4`; 5.17 pick 1), which a stream's own check
+        // made sure is a session's (`wire`). Off, it ties nothing.
+        let tie = if L && w.tie && !remove && rule!("presence-rows.4", true, off = false) { numbers.stream } else { 0 };
+        let w = if L && (lock.is_some() || tie != 0) {
             let set = made.is_some() || touched.is_some();
-            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (lock, probe))
+            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (tie != 0, lock, probe))
         } else if B && given.is_some() {
             // A merge's or a room write's set: its key, made in the judge's
             // room, and its value, the ask's own bytes (CP2).
@@ -829,15 +837,16 @@ impl Group {
                             Fact::Place { row: r, end: p.end(), here: p.here_at_end(), bytes: p.bytes_pending() };
                         self.whole.facts.push(fact);
                     }
-                    // The row's end at the log end moves on a whole-row
-                    // write: set with a ttl, else cleared, when it has one
-                    // (5.13 pick 6). One test of word 4 on a plain write.
-                    let moved = T || (whole && p.ends_at_end());
+                    // The row's end and its tie at the log end move on a
+                    // whole-row write: set with a ttl or a tie, else
+                    // cleared, when it has one (5.13 pick 6, 5.17 pick 1).
+                    // One test of word 4 on a plain write.
+                    let moved = T || tie != 0 || (whole && p.whole_moves());
                     p.move_end(ve, here, holds);
                     // Word 1 and word 4 (DESIGN 2.3).
                     touch!(self.tally, places, 16);
                     if moved {
-                        self.end_moved::<B>(c, spot, ends);
+                        self.end_moved::<B>(c, spot, ends, tie);
                     }
                 }
                 At::Overlay(o) => {
@@ -847,8 +856,8 @@ impl Group {
                     }
                     self.overlay.move_end(o, ve, here, holds);
                     touch!(self.tally, overlay, 0);
-                    if T || (whole && self.expiry.ending(o) != 0) {
-                        self.end_moved::<B>(c, spot, ends);
+                    if T || tie != 0 || (whole && (self.expiry.ending(o) | self.ties.ending(o)) != 0) {
+                        self.end_moved::<B>(c, spot, ends, tie);
                     }
                 }
                 At::Hole(hole) => {
@@ -861,8 +870,8 @@ impl Group {
                     spot = Spot::Overlay(id);
                     touch!(self.tally, overlay, 0);
                     touch!(self.tally, index, 0);
-                    if T {
-                        self.end_moved::<B>(c, spot, ends);
+                    if T || tie != 0 {
+                        self.end_moved::<B>(c, spot, ends, tie);
                     }
                 }
             }
@@ -877,13 +886,7 @@ impl Group {
         }
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
-        let kind = if remove {
-            Kind::Remove
-        } else if ending {
-            Kind::Ending(holds)
-        } else {
-            Kind::Update(holds)
-        };
+        let kind = if remove { Kind::Remove } else { Kind::set(holds, ending, tie != 0) };
         self.keep(ask, seat, kind, spot, w, v, made, fx);
         #[cfg(feature = "overlay")]
         if self.entered {
@@ -987,11 +990,12 @@ impl Group {
         }
     }
 
-    /// The row at `spot`'s end at the log end moves to `ends`, 0 for none
-    /// (5.13 pick 6), and with `B` what it was is written down first, so a
-    /// batch put back puts it back (`writer-judging.6`).
+    /// The row at `spot`'s end at the log end moves to `ends`, and its tie
+    /// to `tie`, 0 for none (5.13 pick 6, 5.17 pick 1; `ties.rs`), and with
+    /// `B` what each was is written down first, so a batch put back puts
+    /// it back (`writer-judging.6`).
     #[cold]
-    fn end_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, ends: u64) {
+    fn end_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, ends: u64, tie: u64) {
         match spot {
             Spot::Row(r) => {
                 let (a, was) = self.expiry.of(c, r);
@@ -1008,6 +1012,7 @@ impl Group {
             }
             Spot::None => {}
         }
+        self.tie_moved::<B>(c, spot, tie);
     }
 
     /// A batch, a room write, or a write with a ttl or a lock, off the
@@ -1038,14 +1043,14 @@ impl Group {
         false
     }
 
-    /// Puts the first record of a write taken under `lock` into the open
-    /// batch, the record [`Group::judge_one`] makes for it (a set `given`
-    /// apart, one with the row's end, `set` the judge's own value in
-    /// `warm.made`, or the change as the ask holds it), with the lock; and
-    /// first raises the lock's fence at the log end to its token, kept
-    /// with the place of the tail row the record is about to push
-    /// (`fence-tokens.2`; spec/SURFACE.md 5.16 pick 2), by the test's
-    /// `probe`.
+    /// Puts the first record of a write taken under `lock`, or with `tie`
+    /// a tied one (5.17), into the open batch, the record
+    /// [`Group::judge_one`] makes for it (a set `given` apart, one with the
+    /// row's end, `set` the judge's own value in `warm.made`, or the change
+    /// as the ask holds it), with the lock and the tie; and first raises
+    /// the lock's fence at the log end to its token, kept with the place
+    /// of the tail row the record is about to push (`fence-tokens.2`;
+    /// spec/SURFACE.md 5.16 pick 2), by the test's `probe`.
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn put_under(
@@ -1056,9 +1061,11 @@ impl Group {
         given: Option<Given<'_>>,
         (ending, ends): (bool, u64),
         set: bool,
-        (lock, probe): (Lock<'_>, Option<Probe>),
+        (tie, lock, probe): (bool, Option<Lock<'_>>, Option<Probe>),
     ) -> Written {
-        self.fences.raise_end(slot, lock.name, lock.token, self.tail.pushed(), probe);
+        if let Some(lock) = lock {
+            self.fences.raise_end(slot, lock.name, lock.token, self.tail.pushed(), probe);
+        }
         let Group { open, seq, warm, .. } = self;
         let body = match given {
             Some(g) => Put::Set(ch, g.value),
@@ -1067,7 +1074,7 @@ impl Group {
             None if set => Put::Set(ch, &warm.made),
             None => Put::Change(ch),
         };
-        open.put_locked(seq, slot, n, body, lock)
+        open.put_more(seq, slot, n, body, (tie, lock))
     }
 
     /// Pushes the tail row of a record just taken, whose answer names
@@ -1252,7 +1259,7 @@ impl Group {
         let w = match lock_of(w) {
             Some(lock) => {
                 self.fences.raise_end(seat.slot, lock.name, lock.token, self.tail.pushed(), probe);
-                self.open.put_locked(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome), lock)
+                self.open.put_more(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome), (false, Some(lock)))
             }
             None => self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome)),
         };

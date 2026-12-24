@@ -133,12 +133,17 @@ impl Group {
     }
 
     /// The earliest end of a row this copy leads, or one a moved end left
-    /// in its heap (`expiry.rs`), for Node's own check that a step's end
+    /// in its heap (`expiry.rs`), or 0 while a lapsed session's tied rows
+    /// wait to go (`ties.rs`), for Node's own check that a step's end
     /// missed no group past its end.
     #[cfg(feature = "tally")]
     #[must_use]
     pub(crate) fn next_end(&self) -> Option<u64> {
-        self.expiry.next()
+        if self.ties.waiting() {
+            Some(0)
+        } else {
+            self.expiry.next()
+        }
     }
 
     /// Whether Node is owed this group's earliest end as its wake, so a
@@ -151,9 +156,24 @@ impl Group {
         self.expiry.owes()
     }
 
-    /// Node takes the wake it is owed: the group's earliest end, if any.
+    /// Node takes the wake it is owed: the group's earliest end, if any,
+    /// or at once while a lapsed session's tied rows wait to go
+    /// (`presence-rows.6`; `ties.rs`).
     pub(crate) fn take_wake(&mut self) -> Option<u64> {
-        self.expiry.take_wake()
+        let end = self.expiry.take_wake();
+        if self.ties.waiting() {
+            Some(0)
+        } else {
+            end
+        }
+    }
+
+    /// Whether a lapsed session's tied rows wait to go on this copy, which
+    /// leads (`presence-rows.6`; `ties.rs`): its next seal removes them.
+    #[inline]
+    #[must_use]
+    pub(crate) fn ties_wait(&self) -> bool {
+        self.ties.waiting()
     }
 
     /// The group's wake passed: its next seal owes Node its earliest end.
@@ -413,6 +433,25 @@ impl Group {
             Id::Row(r) => Some(self.expiry.of(c, r)),
             Id::Overlay(o) => Some((0, self.expiry.ending(o))),
         }
+    }
+
+    /// The ties of the row whose key's bytes are `key` (`presence-rows.4`),
+    /// applied and at the log end, each a session, 0 for none, as
+    /// [`Group::ends`] gives its ends.
+    #[must_use]
+    pub fn ties(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
+        match self.find(c, key)? {
+            Id::Row(r) => Some(self.ties.of(c, r)),
+            Id::Overlay(o) => Some((0, self.ties.ending(o))),
+        }
+    }
+
+    /// The ties' tables as they stand (`ties.rs`): the entries by place
+    /// and by overlay id, the rows the index by session holds, and the
+    /// sessions the leader's queue holds.
+    #[must_use]
+    pub fn tied(&self) -> [u64; 4] {
+        self.ties.held()
     }
 
     /// The table of ends as it stands (`expiry.rs`): W, the largest writer

@@ -94,6 +94,7 @@ mod tail;
 #[cfg(feature = "tally")]
 pub mod tally;
 pub mod tape;
+mod ties;
 mod time;
 pub mod version;
 pub mod view;

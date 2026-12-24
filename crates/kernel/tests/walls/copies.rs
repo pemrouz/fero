@@ -126,7 +126,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
          change, only its numbers, a path of one byte and the reason",
     ),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
-    ("batch.rs", "put_locked", 1, "`Open::put_locked` itself, which writes one record, a write's first under a lock"),
+    ("batch.rs", "put_more", 1, "`Open::put_more` itself, which writes one record, a write's first under a lock or a tied one"),
     (
         "batch.rs",
         "put_change_record_more",
@@ -316,14 +316,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
         "judge.rs",
         "put_under",
         2,
-        "the judge's own `put_under`, defined and called: a take's first record under a lock, through `put_locked`",
+        "the judge's own `put_under`, defined and called: a take's first record under a lock or tied, through `put_more`",
     ),
     (
         "judge.rs",
-        "put_locked",
+        "put_more",
         2,
-        "records into the open batch under a lock, one an ask: a take's first (in `put_under`) and a remove of \
-         nothing's",
+        "records into the open batch under a lock or tied, one an ask: a take's first (in `put_under`) and a remove \
+         of nothing's",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     (
@@ -477,8 +477,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
          copied twice (7.3 item 23), never a value: a set's value is the ask's own bytes, given apart, which the \
          record writer copies once, as it copies a plain write's change",
     ),
-    ("whole.rs", "put", 1, "a place's ends put back with the batch: numbers"),
-    ("whole.rs", "put_overlay", 1, "an overlay key's end put back with the batch: a number"),
+    ("whole.rs", "put", 2, "a place's ends and its ties put back with the batch: numbers"),
+    ("whole.rs", "put_overlay", 2, "an overlay key's end and its tie put back with the batch: numbers"),
     (
         "whole.rs",
         "pack",
@@ -620,7 +620,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put_set_record_ending` 0 times, not 2",
             "batch.rs: `put_expiry_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
-            "batch.rs: `put_locked` 0 times, not 1",
+            "batch.rs: `put_more` 0 times, not 1",
             "batch.rs: `put_change_record_more` 0 times, not 3",
             "batch.rs: `put_set_record_more` 0 times, not 3",
             "batch.rs: `put_outcome_record_locked` 0 times, not 2",
