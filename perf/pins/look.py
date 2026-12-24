@@ -185,6 +185,9 @@ def meter_thread(label, d, journal):
         flush = '%.0f us a flush' % (d.get('flush_ns', 0) / flushes / 1000) if flushes else 'no flush'
         out.append('meter %s: the journal %.0f rounds and %.0f flushes a second, %s, its writes and flushes %s of the window' % (
             label, d.get('rounds', 0) / s, flushes / s, flush, pct(d.get('write_ns', 0) + d.get('flush_ns', 0), w)))
+        # Beside the disk's two speeds (spec/SHELL.md 5.5): the bytes each flush carries.
+        each = '%.1f KiB a flush' % (d.get('jbytes', 0) / flushes / 1024) if flushes else 'no flush'
+        out.append('meter %s: the journal wrote %.2f MB a second, %s' % (label, d.get('jbytes', 0) / s / 1e6, each))
     return out, steps + effects
 
 
@@ -198,6 +201,7 @@ def meter(path, server, writes, snaps=None):
     alone = len(threads) == 1 and 0 in threads and threads[0][0] == 'all'
     out = []
     works = []
+    tapes = []
     for k in sorted(threads):
         group, ls = threads[k]
         name = label if alone else '%s thread %d (group %s)' % (label, k, group)
@@ -212,6 +216,7 @@ def meter(path, server, writes, snaps=None):
             continue
         lines, busy = meter_thread(name, d, k == 0)
         out += lines
+        tapes.append(d.get('tape', 0) / (d['at'] / 1e9))
         if writes:
             out.append('meter %s: %.2f us of the kernel thread\'s busy time a write answered (%d answered)' % (
                 name, busy / writes / 1000, writes))
@@ -223,6 +228,9 @@ def meter(path, server, writes, snaps=None):
                 out.append('meter %s: %.2f us on a processor less the spin a write answered' % (name, work / writes / 1000))
             else:
                 works.append(None)
+    if tapes:
+        # The tape is written and never flushed, but it goes to the journal's disk.
+        out.append('meter %s: the tape took %.2f MB a second' % (label, sum(tapes) / 1e6))
     if not alone and writes and snaps:
         if any(x is None for x in works):
             out.append('meter %s: a kernel thread was not read, so no sum' % label)

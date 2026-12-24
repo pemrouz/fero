@@ -33,7 +33,7 @@ def run(folder, threads, records, run_ns, spin=10**8, seats=None):
         for (k, g), rec in zip(threads, records):
             head = '' if g == 'all' else 'thread=%d group=%s ' % (k, g)
             a = {'records': 0} if rec is not None else {}
-            b = {'spin_ns': spin, 'step_ns.client': 2 * 10**9, 'entries': 100, 'asks': 6400}
+            b = {'spin_ns': spin, 'step_ns.client': 2 * 10**9, 'entries': 100, 'asks': 6400, 'tape': 10**7}
             if rec is not None:
                 b['records'] = rec
             out += [line(10**9, a, head), line(11 * 10**9, b, head)]
@@ -79,6 +79,7 @@ want m.txt 'meter server 1 thread 1 (group ab12:0): 104000 records applied a sec
 want m.txt 'meter server 1 thread 1 (group ab12:0): 1.50 us on a processor less the spin a write answered'
 want m.txt 'meter server 1 thread 0 (group none): 0.20 us on a processor less the spin a write answered'
 want m.txt "meter server 1: the 3 kernel threads' work summed 3.10 us a write answered; the busiest 1.50 us"
+want m.txt 'meter server 1: the tape took 3.00 MB a second'
 want m.txt 'meter server 1: 4.20 us on a processor less the spin a write answered'
 python3 -I "$look" split "$fake"/one-meter-? -- "$fake"/group-meter-? >"$fake/s.txt"
 want s.txt "split server 1: one's kernel thread 4.20 us a write (middle of 4.00, 4.20, 4.40)"

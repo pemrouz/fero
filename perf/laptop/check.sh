@@ -377,7 +377,7 @@ def line(at, v):
     return 'meter at=%d %s' % (at, ' '.join(kv))
 after = {'step_ns.client': 4e9, 'effect_ns.client': 1e9, 'step_ns.mark': 2e9, 'step_ns.member': 1e9, 'spin_ns': 1e8,
          'parks': 100, 'frames': 30000, 'asks': 1920000, 'entries': 60000, 'entry_bytes': 240000000, 'applied': 60000,
-         'applying': 15000, 'rounds': 20000, 'flushes': 10000, 'flush_ns': 2e9, 'write_ns': 1e9}
+         'applying': 15000, 'rounds': 20000, 'flushes': 10000, 'flush_ns': 2e9, 'write_ns': 1e9, 'jbytes': 3e8, 'tape': 5e7}
 open(f + '/out1', 'w').write('up\n' + line(10**9, {}) + '\n' + line(11 * 10**9, after) + '\nstopped true\n')
 open(f + '/out0', 'w').write('up\n' + line(10**9, {}) + '\nstopped true\n')
 snap = lambda at, cpu, k, r, w, l: {'at': at, 'cpu': cpu, 'cpus': 4, 'procs': {
@@ -393,6 +393,7 @@ for want in 'meter server 1: window 10.00 s; the kernel thread busy 80.0 % (step
   'meter server 1: by input, client frames 50.0 %, marks 20.0 %, member frames 10.0 %, the rest 0.0 %' \
   'meter server 1: 192000 asks a second in 3000 client frames; 6000 entries applied a second, 32.0 asks and 4000 bytes an entry; 4.0 entries an applying step' \
   'meter server 1: the journal 2000 rounds and 1000 flushes a second, 200 us a flush, its writes and flushes 30.0 % of the window' \
+  'meter server 1: the journal wrote 30.00 MB a second, 29.3 KiB a flush' 'meter server 1: the tape took 5.00 MB a second' \
   "meter server 1: 4.00 us of the kernel thread's busy time a write answered (2000000 answered)" \
   'meter server 1: 4.20 us on a processor less the spin a write answered' \
   'threads: window 10.00 s; the box 40.0 % busy, 4 processors' \
