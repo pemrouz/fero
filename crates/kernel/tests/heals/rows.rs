@@ -56,6 +56,10 @@ pub const ROWS: Table = &[
     ("a_pick_of_equal_loads_takes_the_lower_peer", a_pick_of_equal_loads_takes_the_lower_peer),
     ("a_pick_passes_over_a_retiring_machine", a_pick_passes_over_a_retiring_machine),
     ("a_pick_passes_over_a_machine_with_no_allowed_hash", a_pick_passes_over_a_machine_with_no_allowed_hash),
+    (
+        "a_pick_passes_over_a_machine_that_says_another_hash_since",
+        a_pick_passes_over_a_machine_that_says_another_hash_since,
+    ),
     ("a_pick_passes_over_a_machine_not_reached", a_pick_passes_over_a_machine_not_reached),
     ("a_pick_passes_over_a_full_machine", a_pick_passes_over_a_full_machine),
     ("a_spare_known_only_by_the_directory_is_dialled", a_spare_known_only_by_the_directory_is_dialled),
@@ -493,6 +497,19 @@ fn a_pick_passes_over_a_retiring_machine() -> Result<(), String> {
 fn a_pick_passes_over_a_machine_with_no_allowed_hash() -> Result<(), String> {
     let w = healthy().st(C, St::Gone).with(D, M { code: false, ..UP }).load(E, 3, 0);
     expect(&w, Got::Place(vec![A, B, E]))
+}
+
+/// What a machine says of its code replaces what it said before (HEAL
+/// 2.5, "How a pick ranks machines"): `D`, the quietest spare, said the
+/// allowed hash in its listing, then says another in its `HELLO`, so the
+/// next pick passes it over.
+fn a_pick_passes_over_a_machine_that_says_another_hash_since() -> Result<(), String> {
+    let w = healthy().st(C, St::Gone).with(D, UP).load(E, 3, 0);
+    same("D says the allowed hash", step(&w), Got::Place(vec![A, B, D]))?;
+    let mut b = w.build();
+    let n = b.machines.server(peer(D)).ok_or("D has a row")?;
+    b.words.said(n, &OTHER);
+    same("D says another since", b.step(NOW), Got::Place(vec![A, B, E]))
 }
 
 fn a_pick_passes_over_a_machine_not_reached() -> Result<(), String> {
