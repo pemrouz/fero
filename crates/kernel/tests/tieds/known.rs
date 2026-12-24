@@ -31,7 +31,7 @@ const MEMBERS: [Member<'static>; 3] = [
 pub const SESSIONS: &str = "#sessions";
 pub const ORDERS: &str = "orders";
 const LINK: u32 = 1;
-const SESSION_MS: u64 = 1_500;
+pub const SESSION_MS: u64 = 1_500;
 
 /// A Node, its tape and effects, the harness's peers, and the answers on
 /// `LINK`.
@@ -115,37 +115,47 @@ impl N {
     /// A whole-row set of `row` in `name`, in `stream`, number `number`,
     /// tied or not: its ask number.
     pub fn set(&mut self, name: &str, row: &str, stream: u64, number: u64, tied: bool) -> u64 {
-        let ask = self.ask;
-        self.ask += 1;
-        let head = AskHead {
-            ask,
-            kind: AskKind::Write,
-            resource: resource_id("shop", name),
-            check: None,
-            stream,
-            number,
-            floor: 0,
-            copy: 0,
-            call_id: 1,
-            time_left: 1000,
-            before: number - 1,
-            stage: 0,
-            path: NO_PATH,
-            count: 1,
-        };
+        self.sets(name, &[(row, stream, number, tied)])[0]
+    }
+
+    /// The same for each of `writes`, `(row, stream, number, tied)`, in one
+    /// frame: their ask numbers.
+    pub fn sets(&mut self, name: &str, writes: &[(&str, u64, u64, bool)]) -> Vec<u64> {
         let mut m = Vec::new();
-        let at = begin_ask(&mut m, &head);
-        let rows = [Step::Text(row)];
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Int(1));
-        if tied {
-            put_ask_tied_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), Guard::None, 0, None);
-        } else {
-            put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+        let mut asks = Vec::new();
+        for &(row, stream, number, tied) in writes {
+            let ask = self.ask;
+            self.ask += 1;
+            asks.push(ask);
+            let head = AskHead {
+                ask,
+                kind: AskKind::Write,
+                resource: resource_id("shop", name),
+                check: None,
+                stream,
+                number,
+                floor: 0,
+                copy: 0,
+                call_id: 1,
+                time_left: 1000,
+                before: number - 1,
+                stage: 0,
+                path: NO_PATH,
+                count: 1,
+            };
+            let at = begin_ask(&mut m, &head);
+            let rows = [Step::Text(row)];
+            let mut v = Vec::new();
+            put_value(&mut v, &Value::Int(1));
+            if tied {
+                put_ask_tied_write(&mut m, false, Type::Update, &rows, &[], None, Some(&v), Guard::None, 0, None);
+            } else {
+                put_ask_write(&mut m, Type::Update, &rows, &[], None, Some(&v), Guard::None);
+            }
+            end_message(&mut m, at, 0).unwrap();
         }
-        end_message(&mut m, at, 0).unwrap();
         self.step(NodeIn::Frame { link: LINK, bytes: &framed(&m) });
-        ask
+        asks
     }
 
     /// The code given to ask `ask`, if any yet.

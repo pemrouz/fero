@@ -5,6 +5,7 @@
 pub mod known;
 pub mod named;
 pub mod seeded;
+pub mod time;
 
 use alloc::collections::BTreeMap;
 

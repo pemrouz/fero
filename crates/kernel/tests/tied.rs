@@ -5,7 +5,8 @@
 //!   and a follower: `tieds/seeded.rs`;
 //! - S2, the named cases of a group's ties and removes: `tieds/named.rs`;
 //! - the known sessions (`presence-rows.5`), and a quiet group's removes,
-//!   on a Node: `tieds/known.rs`.
+//!   on a Node: `tieds/known.rs`;
+//! - what a tie costs, a count run by hand: `tieds/time.rs`.
 //!
 //! Each of the step's markers, switched off in a copy of this binary, turns
 //! its tests red.
