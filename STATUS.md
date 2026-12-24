@@ -31,7 +31,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 1. **Slice 1's speed:** one cut round at the work shared threads add, then PERF-09 read again on the laptop (V5-79). Its first cut, one seal over several inputs (spec/SHELL.md 2.2), is built; `sh perf/laptop/run.sh cut` reads it. Then the cut rounds owed, PERF-11 first, then P4's batch line ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
-3. **Full API:** `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
+3. **Full API:** `touch()` with no ttl keeps a row's length (V5-81), `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
 
 ## Open bugs
@@ -45,6 +45,5 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
-- **What `touch()` with no ttl resets a row's end to** ([card 0025](spec/cards/0025-touch-length.md)): a record keeps each ttl's length, the rows rule's ttl, or the form goes.
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the hint call, the directory's port, defaults users see, a power cut of a whole box.

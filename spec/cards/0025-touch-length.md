@@ -1,6 +1,6 @@
 # Question 25. What `touch()` with no ttl resets a row's end to
 
-**Open from 2026-12-24.** One question, yours under V5-40: it is a byte shape and a form users write.
+**Answered 2026-12-24 (see the end); open from 2026-12-24.** One question, yours under V5-40: it is a byte shape and a form users write.
 
 API.md says `touch()` keeps a row's value and resets its ttl. A record holds a row's end as a time (SHAPES 5.2 field 12), not the length it came from, so no copy knows the length. So `touch()` with no ttl is refused `bad-arg` today ([SURFACE](../SURFACE.md) 5.13 pick 7, 7.3 item 26), while `touch({ ttl: '30s' })` works.
 
@@ -40,3 +40,7 @@ The case against: the app repeats the length at each touch, and a form API.md pr
 ## Left out
 
 Working the length out as the end less the time of the write that set it. That time is stamped when the batch is sealed, up to a step after the write was judged, so the length would shrink by up to a step at each touch, and a heartbeat row would end early.
+
+## Answer
+
+2026-12-24: A, recorded as V5-81 (docs/DECISIONS.md).

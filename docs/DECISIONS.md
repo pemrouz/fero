@@ -954,3 +954,16 @@ REJECTED: holding G1 until the time reading passed, when its spread between roun
 Consequences:
 - G1 stands as built; nothing in it changes.
 - No other bar, budget or byte shape moves.
+
+## V5-81 — `touch()` with no ttl: a record that sets an end keeps its length (2026-12-24; the owner's answer to card 0025)
+
+Context: API.md has `touch()` keep a row's value and reset its ttl. A record holds a row's end as a time (SHAPES 5.2 field 12), not the length it came from, so no copy knows the length, and `touch()` with no ttl was refused `bad-arg` (spec/SURFACE.md 5.13 pick 7, 7.3 item 26). Card 0025 weighed three ways.
+
+Decision: **a record that sets an end also carries the length it came from** (A): a new field after field 12, only when field 12 is there. The leader keeps each row's length beside its end. `touch()` with no ttl resets the end to writer time now plus that length. On a row with no end it stays `bad-arg`, until the rows rule gives one.
+
+REJECTED: B, the rows rule's ttl, which would touch a row given its own ttl to the rule's; C, taking the no-ttl form out of API.md.
+
+Consequences:
+- A byte shape moves: SHAPES 5.2 gains the field, the format's version rises and the golden byte files are made again. About 4 bytes more on each record with a ttl and about 16 bytes of memory for each row with an end; rows with no ttl pay nothing.
+- It is built after rows tied to a session (spec/SURFACE.md section 6, A3), framed on SURFACE first. When the byte change lands is agreed with whoever merges v5.
+- No rule, budget or bar moves.
