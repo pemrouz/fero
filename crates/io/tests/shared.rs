@@ -786,7 +786,7 @@ fn told_past(
 /// kernel thread (form 24), so a tied write there stops being `retry`;
 /// and a thread made by a later open is handed the life's known set with
 /// its first open, so its first tied write is judged (`presence-rows.5`;
-/// spec/SHELL.md 2.15, "A register").
+/// spec/SHELL.md 2.15, "A session's lapse"; spec/SURFACE.md 5.17 pick 3).
 #[test]
 fn a_register_reaches_every_thread_and_a_later_threads_open() {
     let (dir, halts) = (Scratch::new(), Halts::default());

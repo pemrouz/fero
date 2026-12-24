@@ -887,7 +887,7 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 
 A row written `while: 'session'` is **tied** to the writer's session: it goes when the session's lease lapses in `#sessions` (V5-54), as a presence row should. The tie is the write's stream, which is the client's session (the client's page, 2.7), so a record holds it as a flag (`presence-rows.4`). A group's leader takes a tied write only from a session whose lease its server has applied (`presence-rows.5`), and once a lapse is fed to the group, its leader removes the session's rows by expiries in its own log (`presence-rows.6`).
 
-The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session"); a register's crossing, SHELL 2.15.
+The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session"); a register's crossing, SHELL 2.15, "A session's lapse".
 
 **The picks.** Each is the builder's (V5-40).
 

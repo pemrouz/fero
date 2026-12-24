@@ -21,11 +21,12 @@
 //! and its queueing.
 //!
 //! The relay carries registers too (`presence-rows.5`; spec/SHELL.md 2.15,
-//! "A register"): a session a `#sessions` thread's apply made known goes,
-//! as form 24, to every other thread but the front, which holds no group,
-//! in one phase ([`Relay::registered`]), and the life's known set, kept
-//! here, to a thread's first open beside form 4, under the same hold, so
-//! no register falls between.
+//! "A session's lapse"; spec/SURFACE.md 5.17 pick 3): a session a
+//! `#sessions` thread's apply made known goes, as form 24, to every other
+//! thread but the front, which holds no group, in one phase
+//! ([`Relay::registered`]), and the life's known set, kept here, to a
+//! thread's first open beside form 4, under the same hold, so no register
+//! falls between.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
