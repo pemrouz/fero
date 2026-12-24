@@ -447,7 +447,9 @@ const fn bounded(v: u64, most: u64) -> Result<u64, Refused> {
 }
 
 impl Reader<'_> {
-    /// The five common fields, the term at most `most`.
+    /// The five common fields, the term at most `most`. Inlined, as it is
+    /// read on every Raft message (SHAPES 7.4).
+    #[inline]
     pub(crate) fn raft_head(&mut self, most: u64) -> Result<Head, Refused> {
         let mut r = *self;
         let resource = r.take16()?;
