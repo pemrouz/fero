@@ -4,8 +4,9 @@
 //! healing's worlds (`follow.rs`), the short leader's hand-away
 //! (`away.rs`) and two drawn checks (`props.rs`). `journal.15` is marked
 //! six times: for the space's level, which writes are data, a call's take
-//! once low, a short leader's hand-away, a ping that says full, and full
-//! past `evict.after`; off, all six are, so no level is ever entered.
+//! once low, a short leader's hand-away (which `Space::keeps_awake` reads
+//! too), a ping that says full, and full past `evict.after`; off, all six
+//! are, so no level is ever entered.
 //!
 //! Node does not call `full.rs` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
@@ -64,7 +65,8 @@ use rule::plants::Plants;
 /// a hand-in's change and a whole hand-in refused, a full learner not
 /// promoted and a full voter not counted as holding the commit, a machine
 /// full past `evict.after` gone to healing, told once by the table, and a
-/// short leader handing its group to a voter with room.
+/// short leader handing its group to a voter with room, its group kept
+/// awake until then.
 const PLANTS: &[(&str, &str)] = &[
     ("journal.15", "space_below_the_threshold_is_low"),
     ("journal.15", "space_exactly_at_the_threshold_is_short_not_low"),
