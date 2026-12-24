@@ -46,5 +46,6 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
 - **Slice 1's speed** ([card 0024](spec/cards/0024-shared-speed.md)): PERF-09 on shared threads, one cut round at the work the split adds, or the miss accepted for slice 1.
+- **What `touch()` with no ttl resets a row's end to** ([card 0025](spec/cards/0025-touch-length.md)): a record keeps each ttl's length, the rows rule's ttl, or the form goes.
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the hint call, the directory's port, defaults users see, a power cut of a whole box.
