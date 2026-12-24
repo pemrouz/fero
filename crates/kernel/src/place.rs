@@ -340,6 +340,7 @@ impl Place {
         };
         put(self.bytes_mut(), 0, &key[..ix(klen.min(INLINE))]);
         self.w[ix(META)] = u64::from(klen) << KEY_SHIFT;
+        big.counts(klen, 0);
         if klen > INLINE {
             let n = big.take();
             big.bytes_mut(n).extend_from_slice(key);
@@ -444,7 +445,8 @@ impl Place {
     /// key goes into the place's words, touching only the words it covers,
     /// and a long row's buffer, if the row had one, goes back to `big`.
     /// Else key and value go to a long row's buffer. An empty value is a
-    /// removed row's: the key and the place stay (`row-store.7`).
+    /// removed row's: the key and the place stay (`row-store.7`). Either
+    /// way `big` counts the new value's bytes in place of the old.
     ///
     /// # Panics
     /// If the place has no key, or the value is past 2^32 - 1 bytes.
@@ -452,6 +454,7 @@ impl Place {
         let klen = self.key_len();
         assert!(klen != 0, "row-store.1: a value is set on a place that has a key");
         let vlen = len32(value).expect("row-store.1: a value is under 2^32 bytes");
+        big.counts(vlen, self.value_len());
         if u64::from(klen) + u64::from(vlen) <= u64::from(INLINE) {
             put(self.bytes_mut(), klen, value);
             if let Some(n) = self.big() {

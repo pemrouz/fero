@@ -28,11 +28,15 @@ struct Buffer {
     free: bool,
 }
 
-/// A region's long rows: buffers by number, and the free list.
+/// A region's long rows: buffers by number, and the free list. And the
+/// bytes of every key and value its places hold, long or not, a running
+/// count `place.rs` keeps as it makes places and sets values: what a
+/// snapshot of the region holds (spec/HEAL.md 2.11, the snapshot room).
 #[derive(Debug, Default)]
 pub struct Big {
     buffers: Vec<Buffer>,
     free: Vec<u32>,
+    rows: u64,
 }
 
 impl Big {
@@ -95,6 +99,17 @@ impl Big {
     /// If `n` was never taken, or is given back.
     pub fn bytes_mut(&mut self, n: u32) -> &mut Vec<u8> {
         &mut self.held_mut(n).bytes
+    }
+
+    /// The bytes of every key and value the region's places hold.
+    #[must_use]
+    pub const fn rows(&self) -> u64 {
+        self.rows
+    }
+
+    /// A place's key or value of `bytes` came in place of `was`.
+    pub(crate) fn counts(&mut self, bytes: u32, was: u32) {
+        self.rows = self.rows + u64::from(bytes) - u64::from(was);
     }
 
     /// How many buffers rows hold now.
