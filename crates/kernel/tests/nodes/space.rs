@@ -9,7 +9,8 @@
 //! - A post is taken as the thread's share: the threshold, and the space
 //!   above it split evenly among the disk's threads.
 //! - Each row a step hands `io` counts against the share until a post
-//!   holds it, and the rows' bytes a group holds raise the snapshot room.
+//!   holds it, and the rows' bytes the largest group holds set the
+//!   snapshot room, which falls when that group shrinks or closes.
 //! - A group made while low starts low.
 //! - Its pings say full while short, and stop once it has room.
 //! - The post is on the tape, kind 26.
@@ -148,6 +149,34 @@ fn n_space_the_rows_a_group_holds_raise_the_snapshot_room() {
     t.post(LINE + 4 * KIB, wrote, 1);
     assert_eq!(codes(&t.send(1, &[w(1, 0, 2).plain()])), [refused(1)]);
     t.done();
+}
+
+/// A row's value cut back from 8 KiB, applied, or its resource closed:
+/// the snapshot room falls back, so the post that leaves 4 KiB of room
+/// takes the next write.
+#[test]
+fn n_space_the_snapshot_room_falls_when_the_largest_group_shrinks_or_closes() {
+    for close in [false, true] {
+        let mut t = leader();
+        t.post(AMPLE, 0, 1);
+        assert_eq!(t.send(1, &[big(0, 1, 8 << 10)]), []);
+        assert_eq!(codes(&t.commits(0)), [done(0)]);
+        // The next write: to `totals`, the first of its stream there.
+        let next = if close {
+            t.step(NodeIn::Line(LineCall::Close { resource: 1 }));
+            assert_eq!(t.open("totals"), 2);
+            t.elect((resource_id("shop", "totals"), 0), 1);
+            W { resource: resource_id("shop", "totals"), ..w(2, 0, 1).plain() }
+        } else {
+            assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), []);
+            assert_eq!(codes(&t.commits(0)), [done(1)]);
+            w(2, 0, 3).plain()
+        };
+        let wrote = t.wrote();
+        t.post(LINE + 4 * KIB, wrote, 1);
+        assert_eq!(t.send(1, &[next]), [], "closed: {close}");
+        t.done();
+    }
 }
 
 #[test]

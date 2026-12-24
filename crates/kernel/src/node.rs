@@ -614,6 +614,8 @@ pub struct Node {
     /// `#sessions`' leader half: the lease tables, the lapse writer and
     /// the sessions lapsed.
     pub(crate) sessions: Sessions,
+    /// The thread's free space (spec/HEAL.md 2.11; `space.rs`).
+    pub(crate) disk: crate::space::Disk,
     /// Under `Threads::Group`, this thread's number; none under `One`.
     pub(crate) thread: Option<u64>,
     /// The hand-offs made since the step began, for `NodeOut::hands`.
@@ -715,6 +717,7 @@ impl Node {
             drive,
             readings: Readings::new(count),
             sessions: Sessions::new(&o.seed, o.session_ms, o.election_ms),
+            disk: crate::space::Disk::default(),
             thread: match o.threads {
                 Threads::One => None,
                 Threads::Group { thread } => Some(thread),
@@ -930,7 +933,7 @@ impl Node {
                 self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
             }
             NodeIn::Durable { chain } => self.drive.as_mut().expect(IN).durable(*chain),
-            NodeIn::Free { .. } => {}
+            NodeIn::Free { free, written, reserve, threads } => self.posted(*free, *written, *reserve, *threads),
             NodeIn::Boot { first, last, end, rows } => self.drive.as_mut().expect(IN).boot(*first, *last, *end, rows),
             NodeIn::Line(call) => {
                 take = matches!(call, LineCall::Take(_));
@@ -960,6 +963,7 @@ impl Node {
         self.woken(clock);
         self.seal(clock, out);
         self.settle(clock, out);
+        self.spend(out);
         self.lost_lead(out);
         self.flush(out);
         let d = self.drive.as_mut().expect(IN);
@@ -1383,7 +1387,7 @@ impl Node {
     }
 
     /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
-    /// wall clock: while a group is here, or always with
+    /// wall clock and its disk's level ([`Node::ping`]): while a group is here, or always with
     /// [`crate::Dials::ping_idle`]. Under `Threads::Group` the front alone,
     /// every `ping_ms` whatever else it sent, since no thread sees the
     /// others' frames (spec/SHELL.md 2.15).
@@ -1404,23 +1408,21 @@ impl Node {
             }
         }
         let mut msg = Vec::new();
-        let p = wire::link::Ping::at(self.wall);
-        wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
+        self.ping(&mut msg);
         for link in due {
             self.send(link, &msg, out);
         }
     }
 
     /// A member's link that came up gets a `PING` at once,
-    /// its first frame after `HELLO`, carrying this server's wall clock
-    /// (`link-pings.1`; spec/SHELL.md 2.6).
+    /// its first frame after `HELLO`, as at a tick (`link-pings.1`;
+    /// spec/SHELL.md 2.6).
     fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
         let d = self.drive.as_mut().expect(IN);
         let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
         if member && d.pings.up(link, self.now) {
             let mut msg = Vec::new();
-            let p = wire::link::Ping::at(self.wall);
-            wire::link::put_ping(&mut msg, p).expect("kernel: a PING's body is 8 bytes");
+            self.ping(&mut msg);
             self.send(link, &msg, out);
         }
     }

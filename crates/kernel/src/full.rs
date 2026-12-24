@@ -26,8 +26,8 @@
 //!   writes where an answer becomes a message (`route.rs`).
 //!
 //! It is pure state: free space and the time come in as numbers, so a life
-//! replays from its inputs. Node does not call `Space` yet (HEAL 2.11,
-//! "What Node, `io` and `wire` do").
+//! replays from its inputs. Node holds one `Space` a thread and feeds it
+//! (`space.rs`; HEAL 2.11, "Node's and `io`'s half, as built").
 
 use rule::rule;
 use wire::ask::Write;
