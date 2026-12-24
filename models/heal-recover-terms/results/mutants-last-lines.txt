@@ -1,1 +1,0 @@
-ok mutants RecoverTerms: rules 12, made 14, equivalent 0, frame-dead 0, caught 14 of 14 (100.0 %), bar 85 %; flips and swaps 2 of 2 (100.0 %)

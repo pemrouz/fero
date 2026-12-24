@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 4 owes: a clean stop, with a leaver cut off from part of its groups, and the drain, the calls and the whole-project stop that HEAL 2.7 added. No product code. Two TLA+ specs, one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines, earlier readings) are in git: `git show f266ec3c:models/heal-stop/results/`.
+
 - [Leave.tla](Leave.tla): the leave (HEAL 2.7, LAYERS 8.9 B): `clean-stop.1` to `.6`, `meta-members.1` and `.2`, the healing steps a leave rides on (HEAL 2.5), the leaver's ask and the leader's answer as messages.
 - [Drain.tla](Drain.tla): the drain (`clean-stop.7`, `planner-hints.6`), the calls through a stopping server (HEAL 2.7, "Calls are not cut off"; `route-forward.3`) and a whole project stopped at once ("A whole project stops at once", with the pings' drained flag).
 

@@ -2,6 +2,8 @@
 
 `HealElect.tla` models [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 5: one machine leads every group and crashes; each group elects on its own; the machine comes back, and the hand-back brings each group to its preferred member under the cap, while the watchdog hands a stalled server's groups away. `run.sh` reruns every check (it needs `TLA_JAR`).
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/heal-elect/results/`.
+
 ## The question
 
 Many groups elect at once after a crash. Does each group get one leader a term? Does the hand-back keep its cap, counted across a process's groups by one count on the front thread (HEAL 2.5, "Caps across a process's groups", V5-67), with asks and returns lost, late or doubled? Does a place come back when a transfer is not won in time? Does the watchdog (HEAL 2.8), judged once a process on the front thread and handed to each group's thread, hand every group away from a stalled server and keep it from taking any, while it still votes? Once things settle, does each group end with its preferred member, busiest first?
