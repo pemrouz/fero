@@ -8,7 +8,6 @@ use kernel::quiet::{self, Quiet};
 use kernel::watch::{Told, Verdict, Watch, NEVER};
 use wire::line::call::TAKE;
 use wire::raft::{self, Appended, Head, Kind, Raft};
-use wire::raft_heal;
 use wire::tape::Group;
 
 use super::world;
@@ -269,19 +268,27 @@ fn a_thread_told_stalled_stands_for_nothing() -> Result<(), String> {
 fn a_thread_told_stalled_says_so_in_its_answers() -> Result<(), String> {
     let said = |t: &Told| -> Result<bool, String> {
         let a = Appended {
-            head: Head { group: Group { resource: [7; 16], group: 0 }, from: peer(B), to: peer(A), term: 3 },
+            head: Head {
+                group: Group { resource: [7; 16], group: 0 },
+                incarnation: 0,
+                from: peer(B),
+                to: peer(A),
+                term: 3,
+            },
             index: 12,
             hint_index: 0,
             hint_term: 0,
             kind: Kind::Entries,
             refused: false,
             context: None,
+            unhealthy: t.unhealthy(),
         };
         let mut m = Vec::new();
-        raft_heal::put_appended(&mut m, &a, t.unhealthy()).map_err(|e| format!("{e:?}"))?;
-        let (read, s) = raft_heal::read_said(m[0], m[1], &m[6..], raft::MOST).map_err(|e| format!("{e:?}"))?;
-        hold(matches!(read, Raft::Appended(b) if b.index == 12), "the answer reads back")?;
-        Ok(s.unhealthy)
+        raft::put_appended(&mut m, &a).map_err(|e| format!("{e:?}"))?;
+        let read = raft::read(m[0], m[1], &m[6..], raft::MOST).map_err(|e| format!("{e:?}"))?;
+        let Raft::Appended(b) = read else { return Err("the answer reads back as another verb".into()) };
+        hold(b.index == 12, "the answer reads back")?;
+        Ok(b.unhealthy)
     };
     same("a healthy thread's answer", said(&Told::new())?, false)?;
     same("a stalled thread's answer", said(&told(Verdict::Stalled))?, true)

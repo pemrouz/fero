@@ -32,7 +32,7 @@ use wire::journal::Row;
 use wire::link::{self, put_ping};
 use wire::link_heal::{self, HintKind, Link, Machine};
 use wire::marks::{self, BadMarks};
-use wire::raft::{self, Raft};
+use wire::raft;
 use wire::raft_heal::{self, Leave, Message, Peers, Quiet, Snapshot, Verb};
 use wire::rows::{put_any_row, Body, Change};
 use wire::snapshot;
@@ -466,54 +466,6 @@ fn heal_raft(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refu
         }
         _ => raft_heal::put(&mut out, &Message { head: h, verb: m.verb })?,
     }
-    Ok((line, out))
-}
-
-fn kind(k: raft::Kind) -> &'static str {
-    match k {
-        raft::Kind::Entries => "entries",
-        raft::Kind::Heartbeat => "heartbeat",
-        raft::Kind::ReadIndex => "read-index",
-    }
-}
-
-/// One of slice 1's `APPENDED` or `TIMEOUT-NOW` with slice 2's bits: its
-/// meaning line and its bytes again.
-fn said(verb: u8, flags: u8, body: &[u8]) -> Result<(String, Vec<u8>), Refused> {
-    let (x, said) = raft_heal::read_said(verb, flags, body, raft::MOST)?;
-    let h = *x.head();
-    let mut out = Vec::new();
-    let (name, own) = match x {
-        Raft::Appended(a) => {
-            raft_heal::put_appended(&mut out, &a, said.unhealthy)?;
-            let own = format!(
-                ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{}",
-                num(a.index),
-                num(a.hint_index),
-                num(a.hint_term),
-                kind(a.kind),
-                a.refused,
-                a.context.map_or("null".into(), hex)
-            );
-            ("appended", own)
-        }
-        Raft::TimeoutNow(h) => {
-            raft_heal::put_timeout_now(&mut out, &h, said.hand_back)?;
-            ("timeout-now", String::new())
-        }
-        // The files hold these two verbs alone.
-        _ => return Err(Refused::BadVerb),
-    };
-    let line = format!(
-        "{{\"form\":\"raft\",\"shape\":\"said\",\"verb\":\"{name}\",\"resource\":{},\"group\":{},\"from\":{},\"to\":{},\"term\":{}{own},\"unhealthy\":{},\"hand_back\":{}}}",
-        hex(&h.group.resource),
-        num(h.group.group),
-        num(h.from),
-        num(h.to),
-        num(h.term),
-        said.unhealthy,
-        said.hand_back
-    );
     Ok((line, out))
 }
 
@@ -979,12 +931,11 @@ fn read(shape: &str, bytes: &[u8]) -> Result<Result<(String, Vec<u8>), String>, 
             }
             got
         }
-        "raft" | "said" | "link" | "ask-system" | "ping" => {
+        "raft" | "link" | "ask-system" | "ping" => {
             let mut w = r;
             let got = message(&mut w)
                 .and_then(|(v, f, b)| match shape {
                     "raft" => heal_raft(v, f, b),
-                    "said" => said(v, f, b),
                     "ask-system" => ask_system(v, f, b),
                     "ping" => ping(v, f, b),
                     _ => link(v, f, b),
@@ -1022,7 +973,7 @@ fn form_for(shape: &str) -> &'static str {
     match shape {
         "row" | "system" => "journal-row",
         "snapshot" | "groupseg" | "resource-id" | "store-id" | "bad-marks" | "unsure" => "journal",
-        "raft" | "said" | "link" | "ask-system" | "ping" => "raft",
+        "raft" | "link" | "ask-system" | "ping" => "raft",
         _ => "",
     }
 }
@@ -1072,7 +1023,7 @@ fn every_heal_file_reads_as_its_meaning_and_writes_back_or_is_refused_by_name() 
             Err(e) => panic!("{e}"),
         }
     }
-    assert!(good == 87 && bad == 200, "{good} good and {bad} bad files");
+    assert!(good == 83 && bad == 196, "{good} good and {bad} bad files");
 }
 
 #[test]
@@ -1192,41 +1143,6 @@ fn every_change_to_a_heal_file_is_refused_where_it_was_or_read_in_its_one_form()
         }
     }
     assert!(taken > 0, "no changed bytes were taken");
-}
-
-#[test]
-fn slice_1s_appended_and_timeout_now_read_as_before_with_nothing_said() {
-    // Every slice 1 file of the two verbs that take a new bit reads through
-    // `read_said` as `raft::read` reads it, good or bad, with nothing said,
-    // and a good one is written as the same bytes.
-    let names: Vec<String> = fs::read_dir(golden_dir())
-        .unwrap()
-        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-        .filter(|n| {
-            let n = n.strip_prefix("bad-").unwrap_or(n);
-            n.starts_with("raft-appended") || n.starts_with("raft-timeout-now")
-        })
-        .collect();
-    assert!(names.len() >= 12, "{names:?}");
-    for n in &names {
-        let text = fs::read_to_string(golden_dir().join(n)).unwrap();
-        let bytes = bytes_of(n, &text);
-        let (verb, flags, body) = message(&mut Reader::new(&bytes)).unwrap();
-        let old = raft::read(verb, flags, body, raft::MOST);
-        let new = raft_heal::read_said(verb, flags, body, raft::MOST);
-        assert_eq!(
-            old,
-            new.map(|(x, s)| {
-                assert_eq!(s, raft_heal::Said::default(), "{n}");
-                x
-            }),
-            "{n}"
-        );
-        if old.is_ok() {
-            let (_, back) = said(verb, flags, body).unwrap();
-            assert_eq!(back, bytes, "{n}");
-        }
-    }
 }
 
 /// Rows of about 30 KB each, in their order: a number partition each, a

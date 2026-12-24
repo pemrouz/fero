@@ -29,7 +29,7 @@ use wire::frame::{self, begin, seal, Splice, ASK, CAP, HELLO, VERSION};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::put_u32;
 use wire::parts::Body;
-use wire::raft::{self, AppendHead, Head as RaftHead, Kind};
+use wire::raft::{self, AppendHead, Data, Head as RaftHead, Kind};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 
@@ -366,11 +366,11 @@ fn a_frame_is_cut_only_once_its_header_is_whole() -> Result<(), String> {
 
 /// An `APPEND` of one entry carrying `batch`.
 fn an_append(batch: &[u8]) -> Vec<u8> {
-    let head = RaftHead { group: Group { resource: [7; 16], group: 1 }, from: 1, to: 2, term: 6 };
+    let head = RaftHead { group: Group { resource: [7; 16], group: 1 }, incarnation: 0, from: 1, to: 2, term: 6 };
     let fields = AppendHead { head, prev_term: 5, prev_index: 70, commit: 69, kind: Kind::Entries, context: None };
     let mut m = Vec::new();
     let at = raft::begin_append(&mut m, &fields, 1);
-    raft::put_entry(&mut m, 5, Some(batch));
+    raft::put_entry(&mut m, 5, Data::Batch(batch));
     raft::end_append(&mut m, at, &fields).unwrap();
     m
 }

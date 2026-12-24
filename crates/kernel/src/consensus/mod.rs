@@ -205,7 +205,7 @@ pub(crate) fn rows_of_frame(bytes: &[u8], rows: &[Row], only: Option<&[u8]>, lis
         };
         let group = a.fields.head.group;
         for e in a.entries() {
-            let Some(batch) = e.batch else { continue };
+            let Some(batch) = e.data.batch() else { continue };
             let row = rest.find(|r| {
                 r.group == group
                     && matches!(&r.body, RowBody::Entry { index, term, batch: b }

@@ -224,7 +224,7 @@ impl Told {
     }
 
     /// `watchdog.3`: `APPENDED`'s bit 5 on each answer this thread's
-    /// copies send, as `wire::raft_heal::put_appended` takes it.
+    /// copies send, `wire::raft::Appended::unhealthy`.
     #[inline]
     #[must_use]
     pub fn unhealthy(&self) -> bool {

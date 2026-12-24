@@ -25,8 +25,9 @@ use wire::flow::{
 use wire::frame::{self, begin, end_message, seal, ANSWER, ASK, CAP, DELTA, END, HELLO, PING, SNAP, SUB};
 use wire::link::{put_hello, put_ping, Hello, Ping, Role};
 use wire::num::{put_u32, put_varint};
-use wire::raft::{self, AppendHead, Appended, Head as RaftHead, Kind, Vote, Voted};
+use wire::raft::{self, AppendHead, Appended, Data, Head as RaftHead, Kind, TimeoutNow, Vote, Voted};
 use wire::record::{put_change_record, put_mark_record, Numbers, MARK_STREAM};
+use wire::rows::{Change, MemberChange};
 use wire::tape::Group as RaftGroup;
 use wire::value::{put_value, Value};
 use wire::{Keys, Reader, Refused, Version};
@@ -277,7 +278,7 @@ fn corpus() -> Vec<Vec<u8>> {
 
 /// A Raft message's common fields.
 fn raft_head(term: u64) -> RaftHead {
-    RaftHead { group: RaftGroup { resource: RES, group: 1 }, from: 0x1111, to: 0x2222, term }
+    RaftHead { group: RaftGroup { resource: RES, group: 1 }, incarnation: 0, from: 0x1111, to: 0x2222, term }
 }
 
 /// A sealed batch of one record, the bytes an `APPEND` carries whole.
@@ -303,15 +304,17 @@ fn raft_corpus() -> Vec<Vec<u8>> {
         raft::put_voted(&mut m, &Voted { head: raft_head(5), pre, refused: transfer }).unwrap();
         all.push(core::mem::take(&mut m));
     }
-    // Entries: a batch, Raft's own empty entry, another batch; none; a
-    // heartbeat with a context and without; a read index with its context.
+    // Entries: a batch, Raft's own empty entry, another batch, a member
+    // change; none; a heartbeat with a context and without; a read index
+    // with its context.
     let (one, two) = (a_batch(5), a_batch(6));
     let fields =
         AppendHead { head: raft_head(6), prev_term: 5, prev_index: 70, commit: 69, kind: Kind::Entries, context: None };
-    let at = raft::begin_append(&mut m, &fields, 3);
-    raft::put_entry(&mut m, 5, Some(&one));
-    raft::put_entry(&mut m, 6, None);
-    raft::put_entry(&mut m, 6, Some(&two));
+    let at = raft::begin_append(&mut m, &fields, 4);
+    raft::put_entry(&mut m, 5, Data::Batch(&one));
+    raft::put_entry(&mut m, 6, Data::Empty);
+    raft::put_entry(&mut m, 6, Data::Batch(&two));
+    raft::put_entry(&mut m, 6, Data::Member(MemberChange { change: Change::Learner, peer: 0x3333 }));
     raft::end_append(&mut m, at, &fields).unwrap();
     all.push(core::mem::take(&mut m));
     let at = raft::begin_append(&mut m, &fields, 0);
@@ -333,9 +336,11 @@ fn raft_corpus() -> Vec<Vec<u8>> {
         kind: Kind::Entries,
         refused: false,
         context: None,
+        unhealthy: false,
     };
     for a in [
         answer,
+        Appended { unhealthy: true, ..answer },
         Appended { refused: true, index: 70, hint_index: 65, hint_term: 4, ..answer },
         Appended { kind: Kind::Heartbeat, index: 0, context: Some(&[1, 2, 3]), ..answer },
         Appended { kind: Kind::Heartbeat, index: 0, ..answer },
@@ -344,7 +349,13 @@ fn raft_corpus() -> Vec<Vec<u8>> {
         raft::put_appended(&mut m, &a).unwrap();
         all.push(core::mem::take(&mut m));
     }
-    raft::put_timeout_now(&mut m, &raft_head(6)).unwrap();
+    for hand_back in [false, true] {
+        raft::put_timeout_now(&mut m, &TimeoutNow { head: raft_head(6), hand_back }).unwrap();
+        all.push(core::mem::take(&mut m));
+    }
+    // An incarnation of two bytes.
+    let head = RaftHead { incarnation: 300, ..raft_head(6) };
+    raft::put_voted(&mut m, &Voted { head, pre: false, refused: false }).unwrap();
     all.push(core::mem::take(&mut m));
     // At the bound: every term and index 2^62 - 1.
     let most = raft::MOST;
@@ -356,7 +367,7 @@ fn raft_corpus() -> Vec<Vec<u8>> {
     all.push(core::mem::take(&mut m));
     let top = AppendHead { head: raft_head(most), prev_term: most, prev_index: most - 1, commit: most, ..fields };
     let at = raft::begin_append(&mut m, &top, 1);
-    raft::put_entry(&mut m, most, None);
+    raft::put_entry(&mut m, most, Data::Empty);
     raft::end_append(&mut m, at, &top).unwrap();
     all.push(core::mem::take(&mut m));
     all
@@ -733,7 +744,8 @@ fn each_refusal_is_named() {
         (frame::VOTED, 4),
         (frame::APPEND, 2),
         (frame::APPENDED, 4),
-        (frame::TIMEOUT_NOW, 1),
+        (frame::APPENDED, 0x40),
+        (frame::TIMEOUT_NOW, 2),
     ] {
         cases.push((msg(verb, flags, &[]), Refused::BadFlags));
     }

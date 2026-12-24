@@ -102,13 +102,13 @@ pub fn framed(messages: &[u8]) -> Vec<u8> {
 }
 
 fn head(key: Key, from: u64, to: u64, term: u64) -> Head {
-    Head { group: Group { resource: key.0, group: key.1 }, from, to, term }
+    Head { group: Group { resource: key.0, group: key.1 }, incarnation: 0, from, to, term }
 }
 
 /// A `TIMEOUT-NOW`.
 pub fn timeout_now(key: Key, from: u64, to: u64, term: u64) -> Vec<u8> {
     let mut m = Vec::new();
-    rv::put_timeout_now(&mut m, &head(key, from, to, term)).unwrap();
+    rv::put_timeout_now(&mut m, &rv::TimeoutNow { head: head(key, from, to, term), hand_back: false }).unwrap();
     m
 }
 
@@ -144,7 +144,7 @@ pub fn append(
         AppendHead { head: head(key, from, to, term), prev_term: prev.0, prev_index: prev.1, commit, kind, context };
     let at = rv::begin_append(&mut m, &a, u64::try_from(entries.len()).unwrap());
     for (t, batch) in entries {
-        rv::put_entry(&mut m, *t, *batch);
+        rv::put_entry(&mut m, *t, batch.map_or(rv::Data::Empty, rv::Data::Batch));
     }
     rv::end_append(&mut m, at, &a).unwrap();
     m
@@ -159,8 +159,16 @@ pub fn appended(
     context: Option<&[u8]>,
 ) -> Vec<u8> {
     let mut m = Vec::new();
-    let a =
-        Appended { head: head(key, from, to, term), index, hint_index: 0, hint_term: 0, kind, refused: false, context };
+    let a = Appended {
+        head: head(key, from, to, term),
+        index,
+        hint_index: 0,
+        hint_term: 0,
+        kind,
+        refused: false,
+        context,
+        unhealthy: false,
+    };
     rv::put_appended(&mut m, &a).unwrap();
     m
 }

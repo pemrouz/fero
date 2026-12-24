@@ -122,7 +122,7 @@ fn a_batch(term: u64, pad: usize) -> Vec<u8> {
 }
 
 fn raft_head(term: u64) -> RaftHead {
-    RaftHead { group: RaftGroup { resource: RES, group: 1 }, from: 0x1111, to: 0x2222, term }
+    RaftHead { group: RaftGroup { resource: RES, group: 1 }, incarnation: 0, from: 0x1111, to: 0x2222, term }
 }
 
 /// An `APPEND` of one entry carrying `batch`.
@@ -131,7 +131,7 @@ fn an_append(batch: &[u8]) -> Vec<u8> {
         AppendHead { head: raft_head(6), prev_term: 5, prev_index: 70, commit: 69, kind: Kind::Entries, context: None };
     let mut m = Vec::new();
     let at = raft::begin_append(&mut m, &fields, 1);
-    raft::put_entry(&mut m, 5, Some(batch));
+    raft::put_entry(&mut m, 5, raft::Data::Batch(batch));
     raft::end_append(&mut m, at, &fields).unwrap();
     m
 }

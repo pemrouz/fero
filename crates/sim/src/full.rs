@@ -1213,7 +1213,7 @@ impl FullWorld {
                 continue;
             };
             let g = a.fields.head.group;
-            for e in a.entries().filter(|e| e.batch.is_some()) {
+            for e in a.entries().filter(|e| e.data.batch().is_some()) {
                 let c = chains.next().expect("a row for each batch: the frame put back whole");
                 let row = journal.row(c).expect("a row named holds an entry: the frame put back whole");
                 assert!(

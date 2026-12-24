@@ -126,26 +126,28 @@ pub const END: u8 = 0x33;
 pub const CREDIT: u8 = 0x34;
 
 /// The flag bits `verb` names, for a verb read here: `PING`'s state (bit 0
-/// draining, bit 1 retiring, bit 2 disk full, bit 3 drained), `ASK`'s resource check (bit 0; bit 1 is kept
-/// for slice 7's trace context, so it is not named yet), `ANSWER`'s four,
-/// and `SNAP`'s part (bit 0 first, bit 1 last, bit 2 cut, bit 3 piece);
-/// and the Raft verbs' (7.4): `VOTE`'s and `VOTED`'s bits 0 and 1,
-/// `APPEND`'s bits 0, 3 and 4, and `APPENDED`'s bits 0, 1, 3 and 4.
-/// `HELLO`, `SUB`, `DELTA`, `END` and `TIMEOUT-NOW` name none.
+/// draining, bit 1 retiring, bit 2 disk full, bit 3 drained), `ASK`'s
+/// resource check (bit 0; bit 1 is kept for slice 7's trace context, so it
+/// is not named yet), `ANSWER`'s four, and `SNAP`'s part (bit 0 first, bit
+/// 1 last, bit 2 cut, bit 3 piece); and the Raft verbs' (7.4): `VOTE`'s
+/// and `VOTED`'s bits 0 and 1, `APPEND`'s bits 0, 3 and 4, `APPENDED`'s
+/// bits 0, 1, 3, 4 and 5, and `TIMEOUT-NOW`'s bit 0. `HELLO`, `SUB`,
+/// `DELTA` and `END` name none.
 ///
 /// # Errors
 /// [`Refused::VerbNotYet`] for a verb SHAPES 11.1 lists that is not read
 /// here, and [`Refused::BadVerb`] for one it does not list.
 pub const fn flags_named(verb: u8) -> Result<u8, Refused> {
     match verb {
-        HELLO | SUB | DELTA | END | TIMEOUT_NOW => Ok(0),
+        HELLO | SUB | DELTA | END => Ok(0),
+        TIMEOUT_NOW => Ok(0b1),
         PING => Ok(0b1111),
         VOTE | VOTED => Ok(0b11),
         SNAP => Ok(0b1111),
         ASK => Ok(0b1),
         ANSWER => Ok(0b1111),
         APPEND => Ok(0b1_1001),
-        APPENDED => Ok(0b1_1011),
+        APPENDED => Ok(0b11_1011),
         DOOR | DIAG | SNAPSHOT | QUIET | REPAIR | REPAIRED | CREDIT => Err(Refused::VerbNotYet),
         _ => Err(Refused::BadVerb),
     }

@@ -1,11 +1,12 @@
 //! The Raft family (SHAPES 7.4): `VOTE`, `VOTED`, `APPEND`, `APPENDED` and
 //! `TIMEOUT-NOW`, the five verbs slice 1 sends between members.
 //!
-//! Every Raft message starts with the same four fields:
+//! Every Raft message starts with the same five fields, in this order:
 //!
 //! | # | Field | Bytes |
 //! |---|---|---|
 //! | 1 | group | 18: the resource id, then the group number (`u16`) |
+//! | 5 | incarnation | `varint`: the group's incarnation as the sender holds it |
 //! | 2 | from | `u64`: the sender's peer id |
 //! | 3 | to | `u64`: the receiver's peer id |
 //! | 4 | term | `u64`: the sender's term |
@@ -17,23 +18,30 @@
 //!   refused.
 //! - `APPEND`: the previous log term, the previous log index and the
 //!   commit, each a `u64`; a `varint` count of entries; each entry its term
-//!   (`u64`) and its type (`u8`: 0 Raft's own empty entry, 1 a batch), and
-//!   for type 1 its batch exactly as SHAPES 5.3, whose first field is its
-//!   length. An entry's index is the previous index plus its place, from 1.
-//!   Flag bit 0: a heartbeat; bit 3: asks for a read index; bit 4: a
-//!   context follows, a `varint` length and its bytes.
+//!   (`u64`) and its type (`u8`: 0 Raft's own empty entry, 1 a batch, 2 a
+//!   member change); for type 1 its batch exactly as SHAPES 5.3, whose
+//!   first field is its length; for type 2 the change's kind (`u8`, etcd's
+//!   numbers: 0 add a voter, 1 remove, 3 add a learner) and the peer id
+//!   (`u64`) it names. An entry's index is the previous index plus its
+//!   place, from 1. Flag bit 0: a heartbeat; bit 3: asks for a read index;
+//!   bit 4: a context follows, a `varint` length and its bytes.
 //! - `APPENDED`: the index, the hint index and the hint term, each a `u64`.
 //!   Flag bit 0: refused; bit 1: answers a heartbeat; bit 3: gives a read
-//!   index; bit 4: a context follows, as on `APPEND`.
-//! - `TIMEOUT-NOW`: nothing more, and no flag.
+//!   index; bit 4: a context follows, as on `APPEND`; bit 5: the sender's
+//!   main thread is not healthy (`watchdog.3`), on any answer.
+//! - `TIMEOUT-NOW`: nothing more. Flag bit 0: a hand-back's
+//!   (`handback.3`).
 //!
 //! **One legal form** (spec/SHELL.md 3.2). A heartbeat and a read index
 //! are never both, and either carries no entry ([`Refused::BadCount`]); a
 //! context goes only with one of them, or with an answer to one, and holds
 //! at least one byte, since no context is bit 4 clear; refused goes only
 //! on a plain `APPENDED` ([`Refused::BadFlags`] for each). An entry's type
-//! is 0 or 1 ([`Refused::BadCode`]), and a type 1 entry's batch is at
-//! least an empty batch's 55 bytes by its length ([`Refused::BadLength`]).
+//! is 0, 1 or 2, and a member change's kind 0, 1 or 3, never etcd's update
+//! (2) ([`Refused::BadCode`] for each); a type 1 entry's batch is at least
+//! an empty batch's 55 bytes by its length ([`Refused::BadLength`]). The
+//! incarnation is not judged here: what a receiver does with one above or
+//! below its own is its own (spec/HEAL.md 2.15).
 //! The batch is not read here: its checksum and its records are the
 //! receiver's one read (`batch-checksum.1`). Fields a form does not use,
 //! such as a heartbeat's previous term and index, are carried as they
@@ -61,6 +69,7 @@ use alloc::vec::Vec;
 use crate::batch::EMPTY;
 use crate::frame::{begin_message, end_message, APPEND, APPENDED, TIMEOUT_NOW, VOTE, VOTED};
 use crate::num::{len64, put_u16, put_u64, put_varint, Reader};
+use crate::rows::{Change, MemberChange, MEMBER};
 use crate::tape::Group;
 use crate::Refused;
 
@@ -84,12 +93,20 @@ pub const HEARTBEAT_ANSWER: u8 = 1 << 1;
 pub const READ_INDEX: u8 = 1 << 3;
 /// `APPEND`'s and `APPENDED`'s flag bit 4: a context follows.
 pub const CONTEXT: u8 = 1 << 4;
+/// `APPENDED`'s flag bit 5: the sender's main thread is not healthy
+/// (`watchdog.3`), on any answer.
+pub const UNHEALTHY: u8 = 1 << 5;
+/// `TIMEOUT-NOW`'s flag bit 0: a hand-back's (`handback.3`).
+pub const HAND_BACK: u8 = 1;
 
-/// The four fields every Raft message starts with.
+/// The five fields every Raft message starts with, slice 2's verbs
+/// ([`crate::raft_heal`]) too, in their bytes' order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Head {
     /// Field 1: which group.
     pub group: Group,
+    /// Field 5: the group's incarnation as the sender holds it.
+    pub incarnation: u64,
     /// Field 2: the sender's peer id.
     pub from: u64,
     /// Field 3: the receiver's peer id.
@@ -188,9 +205,30 @@ pub struct Entry<'a> {
     pub index: u64,
     /// Its term.
     pub term: u64,
-    /// Its batch, whole as SHAPES 5.3, for type 1; none for Raft's own
-    /// empty entry, type 0.
-    pub batch: Option<&'a [u8]>,
+    /// What it holds, by its type.
+    pub data: Data<'a>,
+}
+
+/// What an entry holds, by its type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Data<'a> {
+    /// Type 0: Raft's own empty entry.
+    Empty,
+    /// Type 1: a batch, whole as SHAPES 5.3.
+    Batch(&'a [u8]),
+    /// Type 2: a member change.
+    Member(MemberChange),
+}
+
+impl<'a> Data<'a> {
+    /// Its batch, for type 1.
+    #[must_use]
+    pub const fn batch(&self) -> Option<&'a [u8]> {
+        match self {
+            Data::Batch(b) => Some(b),
+            _ => None,
+        }
+    }
 }
 
 /// The entries of an `APPEND` read, in order.
@@ -208,10 +246,10 @@ impl<'a> Iterator for Entries<'a> {
         if self.left == 0 {
             return None;
         }
-        let (term, batch) = entry(&mut self.r).ok()?;
+        let (term, data) = entry(&mut self.r).ok()?;
         self.left -= 1;
         self.index = self.index.checked_add(1)?;
-        Some(Entry { index: self.index, term, batch })
+        Some(Entry { index: self.index, term, data })
     }
 }
 
@@ -232,6 +270,17 @@ pub struct Appended<'a> {
     pub refused: bool,
     /// Flag bit 4's context, at least one byte when there is one.
     pub context: Option<&'a [u8]>,
+    /// Flag bit 5: the sender's main thread is not healthy.
+    pub unhealthy: bool,
+}
+
+/// A `TIMEOUT-NOW`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimeoutNow {
+    /// The common fields.
+    pub head: Head,
+    /// Flag bit 0: a hand-back's.
+    pub hand_back: bool,
 }
 
 /// A Raft message read.
@@ -245,8 +294,8 @@ pub enum Raft<'a> {
     Append(Append<'a>),
     /// `APPENDED`.
     Appended(Appended<'a>),
-    /// `TIMEOUT-NOW`: the common fields alone.
-    TimeoutNow(Head),
+    /// `TIMEOUT-NOW`.
+    TimeoutNow(TimeoutNow),
 }
 
 impl Raft<'_> {
@@ -258,7 +307,7 @@ impl Raft<'_> {
             Raft::Voted(v) => &v.head,
             Raft::Append(a) => &a.fields.head,
             Raft::Appended(a) => &a.head,
-            Raft::TimeoutNow(h) => h,
+            Raft::TimeoutNow(t) => &t.head,
         }
     }
 }
@@ -269,9 +318,11 @@ pub const fn is_raft(verb: u8) -> bool {
     matches!(verb, VOTE | VOTED | APPEND | APPENDED | TIMEOUT_NOW)
 }
 
-fn put_head(out: &mut Vec<u8>, h: &Head) {
+/// Appends the five common fields, in their bytes' order.
+pub(crate) fn put_head(out: &mut Vec<u8>, h: &Head) {
     out.extend_from_slice(&h.group.resource);
     put_u16(out, h.group.group);
+    put_varint(out, h.incarnation);
     put_u64(out, h.from);
     put_u64(out, h.to);
     put_u64(out, h.term);
@@ -287,7 +338,7 @@ fn put_context(out: &mut Vec<u8>, context: Option<&[u8]>) {
 /// Appends a `VOTE` message.
 ///
 /// # Errors
-/// None in practice: its body is 58 bytes. As [`end_message`].
+/// None in practice: its body is at most 68 bytes. As [`end_message`].
 pub fn put_vote(out: &mut Vec<u8>, v: &Vote) -> Result<(), Refused> {
     let flags = if v.pre { PRE } else { 0 } | if v.transfer { TRANSFER } else { 0 };
     let at = begin_message(out, VOTE, flags);
@@ -300,7 +351,7 @@ pub fn put_vote(out: &mut Vec<u8>, v: &Vote) -> Result<(), Refused> {
 /// Appends a `VOTED` message.
 ///
 /// # Errors
-/// None in practice: its body is 42 bytes. As [`end_message`].
+/// None in practice: its body is at most 52 bytes. As [`end_message`].
 pub fn put_voted(out: &mut Vec<u8>, v: &Voted) -> Result<(), Refused> {
     let flags = if v.pre { PRE } else { 0 } | if v.refused { VOTE_REFUSED } else { 0 };
     let at = begin_message(out, VOTED, flags);
@@ -311,10 +362,10 @@ pub fn put_voted(out: &mut Vec<u8>, v: &Voted) -> Result<(), Refused> {
 /// Appends a `TIMEOUT-NOW` message.
 ///
 /// # Errors
-/// None in practice: its body is 42 bytes. As [`end_message`].
-pub fn put_timeout_now(out: &mut Vec<u8>, h: &Head) -> Result<(), Refused> {
-    let at = begin_message(out, TIMEOUT_NOW, 0);
-    put_head(out, h);
+/// None in practice: its body is at most 52 bytes. As [`end_message`].
+pub fn put_timeout_now(out: &mut Vec<u8>, t: &TimeoutNow) -> Result<(), Refused> {
+    let at = begin_message(out, TIMEOUT_NOW, if t.hand_back { HAND_BACK } else { 0 });
+    put_head(out, &t.head);
     end_message(out, at, 0)
 }
 
@@ -328,7 +379,8 @@ pub fn put_appended(out: &mut Vec<u8>, a: &Appended<'_>) -> Result<(), Refused> 
         Kind::Heartbeat => HEARTBEAT_ANSWER,
         Kind::ReadIndex => READ_INDEX,
     } | if a.refused { REFUSED } else { 0 }
-        | if a.context.is_some() { CONTEXT } else { 0 };
+        | if a.context.is_some() { CONTEXT } else { 0 }
+        | if a.unhealthy { UNHEALTHY } else { 0 };
     let at = begin_message(out, APPENDED, flags);
     put_head(out, &a.head);
     put_u64(out, a.index);
@@ -356,15 +408,21 @@ pub fn begin_append(out: &mut Vec<u8>, a: &AppendHead<'_>, count: u64) -> u64 {
     at
 }
 
-/// Appends one entry of an `APPEND`: its term, then type 0 with no batch,
-/// or type 1 and the batch's bytes whole.
-pub fn put_entry(out: &mut Vec<u8>, term: u64, batch: Option<&[u8]>) {
+/// Appends one entry of an `APPEND`: its term, then its type and what it
+/// holds: nothing for type 0, the batch's bytes whole for type 1, the
+/// change's kind and peer id for type 2.
+pub fn put_entry(out: &mut Vec<u8>, term: u64, data: Data<'_>) {
     put_u64(out, term);
-    match batch {
-        None => out.push(0),
-        Some(b) => {
+    match data {
+        Data::Empty => out.push(0),
+        Data::Batch(b) => {
             out.push(1);
             out.extend_from_slice(b);
+        }
+        Data::Member(m) => {
+            out.push(MEMBER);
+            out.push(m.change.code());
+            put_u64(out, m.peer);
         }
     }
 }
@@ -389,37 +447,43 @@ const fn bounded(v: u64, most: u64) -> Result<u64, Refused> {
 }
 
 impl Reader<'_> {
-    /// The four common fields, the term at most `most`.
-    fn raft_head(&mut self, most: u64) -> Result<Head, Refused> {
+    /// The five common fields, the term at most `most`.
+    pub(crate) fn raft_head(&mut self, most: u64) -> Result<Head, Refused> {
         let mut r = *self;
         let resource = r.take16()?;
         let group = r.u16()?;
+        let incarnation = r.varint()?;
         let from = r.u64()?;
         let to = r.u64()?;
         let term = bounded(r.u64()?, most)?;
         *self = r;
-        Ok(Head { group: Group { resource, group }, from, to, term })
+        Ok(Head { group: Group { resource, group }, incarnation, from, to, term })
     }
 }
 
-/// One entry's term and batch, by structure: its term, its type, and for
-/// type 1 the batch by its own length. The terms' bound is the caller's.
-fn entry<'a>(r: &mut Reader<'a>) -> Result<(u64, Option<&'a [u8]>), Refused> {
+/// One entry's term and what it holds, by structure: its term, its type,
+/// for type 1 the batch by its own length, for type 2 the change. The
+/// terms' bound is the caller's.
+fn entry<'a>(r: &mut Reader<'a>) -> Result<(u64, Data<'a>), Refused> {
     let mut w = *r;
     let term = w.u64()?;
-    let batch = match w.u8()? {
-        0 => None,
+    let data = match w.u8()? {
+        0 => Data::Empty,
         1 => {
             let len = { w }.u32()?;
             if len < EMPTY {
                 return Err(Refused::BadLength);
             }
-            Some(w.take(u64::from(len))?)
+            Data::Batch(w.take(u64::from(len))?)
+        }
+        MEMBER => {
+            let change = Change::of(w.u8()?).ok_or(Refused::BadCode)?;
+            Data::Member(MemberChange { change, peer: w.u64()? })
         }
         _ => return Err(Refused::BadCode),
     };
     *r = w;
-    Ok((term, batch))
+    Ok((term, data))
 }
 
 /// A context, when `flags` has bit 4: a length and at least one byte.
@@ -439,7 +503,8 @@ const fn named(verb: u8) -> u8 {
     match verb {
         VOTE | VOTED => 0b11,
         APPEND => HEARTBEAT | READ_INDEX | CONTEXT,
-        APPENDED => REFUSED | HEARTBEAT_ANSWER | READ_INDEX | CONTEXT,
+        APPENDED => REFUSED | HEARTBEAT_ANSWER | READ_INDEX | CONTEXT | UNHEALTHY,
+        TIMEOUT_NOW => HAND_BACK,
         _ => 0,
     }
 }
@@ -455,7 +520,8 @@ const fn named(verb: u8) -> u8 {
 /// [`Refused::RaftTooBig`] for a term or an index past `most`, or an
 /// entry's index past 2^64; [`Refused::BadCount`] for a heartbeat or a read
 /// index with an entry; [`Refused::BadCode`] for an entry's type other than
-/// 0 or 1; [`Refused::BadLength`] for a batch shorter than an empty one;
+/// 0, 1 or 2, or a change's kind other than 0, 1 or 3;
+/// [`Refused::BadLength`] for a batch shorter than an empty one;
 /// [`Refused::Trailing`] for bytes after the last field; and as the readers
 /// of each field.
 pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Raft<'_>, Refused> {
@@ -476,7 +542,7 @@ pub fn read(verb: u8, flags: u8, body: &[u8], most: u64) -> Result<Raft<'_>, Ref
         VOTED => Raft::Voted(Voted { head, pre: flags & PRE != 0, refused: flags & VOTE_REFUSED != 0 }),
         APPEND => Raft::Append(append(&mut r, head, flags, most)?),
         APPENDED => Raft::Appended(appended(&mut r, head, flags, most)?),
-        _ => Raft::TimeoutNow(head),
+        _ => Raft::TimeoutNow(TimeoutNow { head, hand_back: flags & HAND_BACK != 0 }),
     };
     if !r.is_done() {
         return Err(Refused::Trailing);
@@ -530,7 +596,7 @@ fn appended<'a>(r: &mut Reader<'a>, head: Head, flags: u8, most: u64) -> Result<
     let hint_index = bounded(r.u64()?, most)?;
     let hint_term = bounded(r.u64()?, most)?;
     let context = context(r, flags)?;
-    Ok(Appended { head, index, hint_index, hint_term, kind, refused, context })
+    Ok(Appended { head, index, hint_index, hint_term, kind, refused, context, unhealthy: flags & UNHEALTHY != 0 })
 }
 
 /// Where each batch an `APPEND`'s body carries starts and ends, as offsets
@@ -542,24 +608,31 @@ pub(crate) fn batches(body: &[u8], mut on: impl FnMut(u64, u64)) {
     let _ = loose(body, &mut on);
 }
 
-/// The loose walk of [`batches`]: past the common four and the three
-/// fields after them, 66 bytes, the count, then each entry.
+/// The loose walk of [`batches`]: past the group, the incarnation, the
+/// three `u64`s after it and the three after them, the count, then each
+/// entry: past a member change's 9 bytes, nothing more for any other type
+/// but a batch.
 fn loose(body: &[u8], on: &mut impl FnMut(u64, u64)) -> Result<(), Refused> {
     let mut r = Reader::new(body);
-    r.take(66)?;
+    r.take(18)?;
+    r.varint()?;
+    r.take(48)?;
     let count = r.varint()?;
     for _ in 0..count {
         r.take(8)?;
-        if r.u8()? != 1 {
-            continue;
+        match r.u8()? {
+            1 => {
+                let len = { r }.u32()?;
+                if len < 4 {
+                    return Err(Refused::BadLength);
+                }
+                let start = len64(body) - r.left();
+                r.take(u64::from(len))?;
+                on(start, len64(body) - r.left());
+            }
+            MEMBER => r.take(9).map(drop)?,
+            _ => {}
         }
-        let len = { r }.u32()?;
-        if len < 4 {
-            return Err(Refused::BadLength);
-        }
-        let start = len64(body) - r.left();
-        r.take(u64::from(len))?;
-        on(start, len64(body) - r.left());
     }
     Ok(())
 }

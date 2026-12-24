@@ -183,7 +183,7 @@ pub fn read(
             v if member && raft::is_raft(v) => {
                 if let Raft::Append(a) = raft::read(v, m.flags, m.body, limits.bound)? {
                     for e in a.entries() {
-                        if e.batch.is_some_and(|b| len64(b) > limits.batch) {
+                        if e.data.batch().is_some_and(|b| len64(b) > limits.batch) {
                             return Err(Refused::TooBig);
                         }
                     }

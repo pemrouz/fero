@@ -25,7 +25,7 @@ use wire::change::{Step, Type};
 use wire::code::{MOVED, TOO_LARGE};
 use wire::frame::{self, end_message, ANSWER};
 use wire::link::Role;
-use wire::raft::{self as rv, AppendHead, Appended, Head, Kind, Raft, Vote, Voted};
+use wire::raft::{self as rv, AppendHead, Appended, Data, Head, Kind, Raft, Vote, Voted};
 use wire::tape::{Group, Header};
 use wire::value::{put_value, Value};
 use wire::{Keys, Refused};
@@ -135,7 +135,7 @@ fn head(from: u64, to: u64, term: u64) -> Head {
 
 /// A message to group `g` from `from` to `to` in `term`.
 fn head_in(g: u16, from: u64, to: u64, term: u64) -> Head {
-    Head { group: Group { resource: id(), group: g }, from, to, term }
+    Head { group: Group { resource: id(), group: g }, incarnation: 0, from, to, term }
 }
 
 fn vote(from: u64, to: u64, term: u64, last: (u64, u64), pre: bool) -> Vec<u8> {
@@ -174,7 +174,7 @@ fn append_in(
     let a = AppendHead { head, prev_term: prev.0, prev_index: prev.1, commit, kind, context: None };
     let at = rv::begin_append(&mut m, &a, u64::try_from(terms.len()).unwrap());
     for &t in terms {
-        rv::put_entry(&mut m, t, None);
+        rv::put_entry(&mut m, t, Data::Empty);
     }
     rv::end_append(&mut m, at, &a).unwrap();
     m
@@ -190,6 +190,7 @@ fn appended(from: u64, to: u64, term: u64, index: u64) -> Vec<u8> {
         kind: Kind::Entries,
         refused: false,
         context: None,
+        unhealthy: false,
     };
     rv::put_appended(&mut m, &a).unwrap();
     m
@@ -559,12 +560,17 @@ fn d7_a_verb_naming_another_sender_or_receiver_closes_the_link() {
 fn d8_a_verb_for_a_group_not_here_is_dropped() {
     let mut t = T::usual();
     let mut other = Vec::new();
-    let h =
-        Head { group: Group { resource: resource_id("shop", "carts"), group: 0 }, from: PEER_ID, to: ME_ID, term: 1 };
+    let h = Head {
+        group: Group { resource: resource_id("shop", "carts"), group: 0 },
+        incarnation: 0,
+        from: PEER_ID,
+        to: ME_ID,
+        term: 1,
+    };
     rv::put_vote(&mut other, &Vote { head: h, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
     assert_eq!(t.heard(TO_PEER, &other), []);
     let mut past = Vec::new();
-    let h = Head { group: Group { resource: id(), group: 2 }, from: PEER_ID, to: ME_ID, term: 1 };
+    let h = Head { group: Group { resource: id(), group: 2 }, incarnation: 0, from: PEER_ID, to: ME_ID, term: 1 };
     rv::put_vote(&mut past, &Vote { head: h, last_term: 0, last_index: 0, pre: false, transfer: false }).unwrap();
     assert_eq!(t.heard(TO_PEER, &past), []);
     assert_eq!(t.rows(), (vec![], false));
@@ -576,17 +582,31 @@ fn d8_a_verb_for_a_group_not_here_is_dropped() {
 const GOLDEN_FROM: u64 = 0x1d4c_7aa8_0e5f_31b2;
 const GOLDEN_TO: u64 = 0x9a3e_0b17_c2d4_6f05;
 
+/// A Node whose member link `TO_PEER` is up, the peer ids the golden
+/// files' sender and receiver.
+fn golden_peer() -> T {
+    let members = [
+        Member { peer: GOLDEN_TO, id: ME, address: "me:1" },
+        Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
+        Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
+    ];
+    let mut t = T {
+        node: Node::new(&opts(ME, &members, dials())),
+        tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
+        out: NodeOut::default(),
+        journal: BTreeMap::new(),
+    };
+    t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
+    assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+    t
+}
+
 /// D9 (`links.7`): each golden file with a term or an index at 2^62
 /// closes its member link `bad-shape` through Node's read, and never
 /// reaches Raft; the same bytes at 2^62 - 1 are taken.
 #[test]
 fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
     common::arm();
-    let members = [
-        Member { peer: GOLDEN_TO, id: ME, address: "me:1" },
-        Member { peer: GOLDEN_FROM, id: PEER, address: "peer:2" },
-        Member { peer: OTHER_ID, id: OTHER, address: "other:3" },
-    ];
     let mut names = golden_names("bad-raft-");
     names.retain(|n| n.ends_with("-2-62"));
     assert_eq!(names.len(), 15);
@@ -594,15 +614,32 @@ fn d9_links_7_a_term_or_an_index_at_2_62_closes_the_link() {
         let (meaning, bytes) = golden_said(name);
         assert!(meaning.contains("RaftTooBig"), "{name}: {meaning}");
         assert_eq!(rv::read(bytes[0], bytes[1], &bytes[6..], rv::MOST).err(), Some(Refused::RaftTooBig), "{name}");
-        let mut t = T {
-            node: Node::new(&opts(ME, &members, dials())),
-            tape: Tape::new(&Header { epoch: 1, member: ME }, 1),
-            out: NodeOut::default(),
-            journal: BTreeMap::new(),
-        };
-        t.step(NodeIn::Line(LineCall::Open { name: NAME, options: &[8, 0] }));
-        assert_eq!(t.up(TO_PEER, Role::Member, PEER), []);
+        let mut t = golden_peer();
         assert_eq!(t.frame(TO_PEER, &bytes), [(TO_PEER, BAD_SHAPE)], "{name}");
+        assert_eq!(t.rows(), (vec![], false), "{name}");
+    }
+}
+
+/// D36 (spec/HEAL.md 6, "Owed to Node"): of what slice 2 adds to slice 1's
+/// Raft verbs, an `APPEND` that carries a member change closes its member
+/// link `bad-shape`, since Node steps no config entry yet; an `APPENDED`
+/// with bit 5, a `TIMEOUT-NOW` with bit 0 and an incarnation above 0 are
+/// taken, and close nothing. The golden files' bytes, through Node's read.
+#[test]
+fn d36_a_member_change_closes_the_link_and_the_new_bits_do_not() {
+    common::arm();
+    for (name, closes) in [
+        ("raft-append-member", true),
+        ("raft-appended-unhealthy", false),
+        ("raft-appended-refused-unhealthy", false),
+        ("raft-timeout-now-hand-back", false),
+        ("raft-timeout-now-incarnation-2", false),
+    ] {
+        let (_, bytes) = golden_said(name);
+        let mut t = golden_peer();
+        let closed = t.frame(TO_PEER, &bytes);
+        assert_eq!(closed.len(), usize::from(closes), "{name}: {closed:?}");
+        assert!(closed.iter().all(|&c| c == (TO_PEER, BAD_SHAPE)), "{name}: {closed:?}");
         assert_eq!(t.rows(), (vec![], false), "{name}");
     }
 }
@@ -996,6 +1033,7 @@ fn refused(from: u64, to: u64, term: u64, index: u64, hint: (u64, u64)) -> Vec<u
         kind: Kind::Entries,
         refused: true,
         context: None,
+        unhealthy: false,
     };
     rv::put_appended(&mut m, &a).unwrap();
     m
@@ -1012,6 +1050,7 @@ fn beat_answer(from: u64, to: u64, term: u64) -> Vec<u8> {
         kind: Kind::Heartbeat,
         refused: false,
         context: None,
+        unhealthy: false,
     };
     rv::put_appended(&mut m, &a).unwrap();
     m
@@ -1306,7 +1345,7 @@ fn append_batch(batch: &[u8]) -> Vec<u8> {
         context: None,
     };
     let at = rv::begin_append(&mut m, &a, 1);
-    rv::put_entry(&mut m, 1, Some(batch));
+    rv::put_entry(&mut m, 1, Data::Batch(batch));
     rv::end_append(&mut m, at, &a).unwrap();
     m
 }
@@ -1623,6 +1662,7 @@ fn d24_a_read_state_of_another_life_is_dropped() {
             kind: Kind::ReadIndex,
             refused: false,
             context: Some(&ctx),
+            unhealthy: false,
         };
         rv::put_appended(&mut m, &a).unwrap();
         m
@@ -2051,9 +2091,9 @@ fn d31_a_follower_s_frame_goes_on_the_tape_by_the_rows_it_wrote() {
         context: None,
     };
     let at = rv::begin_append(&mut m, &a, 3);
-    rv::put_entry(&mut m, 1, Some(&b1));
-    rv::put_entry(&mut m, 1, None);
-    rv::put_entry(&mut m, 1, Some(&b2));
+    rv::put_entry(&mut m, 1, Data::Batch(&b1));
+    rv::put_entry(&mut m, 1, Data::Empty);
+    rv::put_entry(&mut m, 1, Data::Batch(&b2));
     rv::end_append(&mut m, at, &a).unwrap();
     let whole = framed(&m);
     let from = t.tape.buf.len();

@@ -29,8 +29,9 @@ use wire::cursor::{put_cursor, Slots};
 use wire::flow;
 use wire::frame::{self, begin, begin_message, end_message, seal, CAP};
 use wire::link::{self, Role};
-use wire::raft::{self, Kind, Raft};
+use wire::raft::{self, Data, Kind, Raft};
 use wire::record::{Body, Record, HAS_MARK};
+use wire::rows::Change as MemberKind;
 use wire::{Keys, Reader, Refused};
 
 /// Every link file: `good` ones hold a meaning, the others a refusal.
@@ -621,6 +622,14 @@ fn kind(k: Kind) -> &'static str {
     }
 }
 
+fn member_kind(c: MemberKind) -> &'static str {
+    match c {
+        MemberKind::Voter => "voter",
+        MemberKind::Remove => "remove",
+        MemberKind::Learner => "learner",
+    }
+}
+
 /// A whole Raft message read under the bound `links.7` gives, printed as
 /// its meaning line: the common four, then the verb's own fields.
 fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
@@ -649,7 +658,14 @@ fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
         Raft::Voted(v) => format!(",\"pre\":{},\"refused\":{}", v.pre, v.refused),
         Raft::Append(a) => {
             let entries = list(a.entries().map(|e| {
-                format!("{{\"index\":{},\"term\":{},\"batch\":{}}}", num(e.index), num(e.term), opt(e.batch, hex))
+                let data = match e.data {
+                    Data::Empty => "\"batch\":null".to_string(),
+                    Data::Batch(b) => format!("\"batch\":{}", hex(b)),
+                    Data::Member(m) => {
+                        format!("\"member\":{{\"change\":\"{}\",\"peer\":{}}}", member_kind(m.change), num(m.peer))
+                    }
+                };
+                format!("{{\"index\":{},\"term\":{},{data}}}", num(e.index), num(e.term))
             }));
             let f = a.fields;
             format!(
@@ -662,20 +678,22 @@ fn raft_line(bytes: &[u8]) -> Result<String, Refused> {
             )
         }
         Raft::Appended(a) => format!(
-            ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{}",
+            ",\"index\":{},\"hint_index\":{},\"hint_term\":{},\"kind\":\"{}\",\"refused\":{},\"context\":{},\"unhealthy\":{}",
             num(a.index),
             num(a.hint_index),
             num(a.hint_term),
             kind(a.kind),
             a.refused,
-            opt(a.context, hex)
+            opt(a.context, hex),
+            a.unhealthy
         ),
-        Raft::TimeoutNow(_) => String::new(),
+        Raft::TimeoutNow(t) => format!(",\"hand_back\":{}", t.hand_back),
     };
     Ok(format!(
-        "{{\"form\":\"raft\",\"verb\":\"{verb}\",\"resource\":{},\"group\":{},\"from\":{},\"to\":{},\"term\":{}{own}}}",
+        "{{\"form\":\"raft\",\"verb\":\"{verb}\",\"resource\":{},\"group\":{},\"incarnation\":{},\"from\":{},\"to\":{},\"term\":{}{own}}}",
         hex(&h.group.resource),
         num(h.group.group),
+        num(h.incarnation),
         num(h.from),
         num(h.to),
         num(h.term)
