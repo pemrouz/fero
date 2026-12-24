@@ -135,6 +135,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
     ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
     ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, offset: 12 })),
+    ("bad-tape-bad-batch-short", BadEvent(Bad::Field(Refused::PastEnd))),
     ("tape-hand-in", Case::Event(Event::HandIn(&[1, 2, 3, 4, 5]))),
     ("tape-link-up", Case::Event(Event::LinkUp { link: 2, hello: &[0x01, 0x02, 0x03] })),
     ("tape-link-down", Case::Event(Event::LinkDown { link: 2 })),
