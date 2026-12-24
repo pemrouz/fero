@@ -4,8 +4,8 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, row, rows, same, step_yes, stopping, Table, LEAVE};
-use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
+use super::{asked, hold, row, rows, same, step_yes, stopping, Table};
+use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, EVICT, LEAVE, M, NOW, UP, W};
 
 pub const ROWS: Table = &[
     ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
@@ -46,6 +46,7 @@ pub const ROWS: Table = &[
     ("a_follower_that_leads_or_knows_no_leader_is_free", a_follower_that_leads_or_knows_no_leader_is_free),
     ("a_group_is_carried_while_the_leaver_hears_a_majority", a_group_is_carried_while_the_leaver_hears_a_majority),
     ("a_group_whose_other_voters_are_cut_off_is_not_carried", a_group_whose_other_voters_are_cut_off_is_not_carried),
+    ("a_gone_voter_whose_link_is_up_is_not_heard", a_gone_voter_whose_link_is_up_is_not_heard),
     ("a_group_whose_heard_voters_all_retire_is_not_carried", a_group_whose_heard_voters_all_retire_is_not_carried),
     ("a_leaver_counts_itself_only_where_it_is_a_voter", a_leaver_counts_itself_only_where_it_is_a_voter),
     ("a_leader_that_appended_its_own_removal_takes_no_write", a_leader_that_appended_its_own_removal_takes_no_write),
@@ -357,6 +358,16 @@ fn a_group_whose_other_voters_are_cut_off_is_not_carried() -> Result<(), String>
     let b = healthy().build();
     let four = [0, row(&b.machines, B), u32::MAX, u32::MAX];
     hold(!carried(&four, &b.machines), "a group carried by voters with no row")
+}
+
+/// A voter whose link is up but that has been silent past `evict.after`
+/// is gone (HEAL 2.1), so it is not heard: `A` hears no other voter of
+/// three. No listing names `B`, so its last word is its `HELLO`.
+fn a_gone_voter_whose_link_is_up_is_not_heard() -> Result<(), String> {
+    let b = healthy().with(B, M { st: St::Up(EVICT + 1), listed: false, ..UP }).st(C, St::Down(10)).build();
+    let m = b.machines.get(row(&b.machines, B)).ok_or("B has a row")?;
+    hold(m.link.is_some() && m.gone, "B's link is up and B is gone")?;
+    hold(!carried(&rows(&b.machines, &[A, B, C]), &b.machines), "a group carried by a gone voter whose link is up")
 }
 
 fn a_group_whose_heard_voters_all_retire_is_not_carried() -> Result<(), String> {

@@ -40,8 +40,8 @@ use kernel::heal::Heal;
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{self, Exit, Going, Kind, Report, Stop};
 
-use super::{row, rows, LEAVE};
-use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, M, NOW, OPTS, UP, W};
+use super::{row, rows};
+use crate::heals::{healthy, peer, peers, updated, Built, Draw, Got, St, ANSWER, LEAVE, M, NOW, OPTS, UP, W};
 
 /// The most machines.
 const MOST: u8 = 5;

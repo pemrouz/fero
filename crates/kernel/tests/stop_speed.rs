@@ -88,7 +88,7 @@ mod heals;
 
 use core::hint::black_box;
 
-use heals::{healthy, peer, Built, A, B, C, D, E, NOW, UP, W};
+use heals::{healthy, peer, Built, A, B, C, D, E, LEAVE, NOW, UP, W};
 use kernel::heal::{Facts, Fx, Heal, Opts, Out};
 use kernel::home::{Home, Own};
 use kernel::members::{Machines, DRAINING, RETIRING};
@@ -102,9 +102,6 @@ use timing::{places, shown, time_alone, timed, Warm};
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
 const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, won_ms: 2 };
-
-/// `leave.ms`, which a leave's ask comes with.
-const LEAVE: u64 = 20_000;
 
 /// The kernel threads of the front's cases.
 const THREADS: u32 = 8;

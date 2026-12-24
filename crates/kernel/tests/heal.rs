@@ -71,7 +71,7 @@ const PLANTS: &[(&str, &str)] = &[
     ("healing-self.11", "the_step_follows_the_pages_model"),
     ("healing-self.12", "a_surplus_removal_waits_for_the_others"),
     ("healing-self.12", "the_step_follows_the_pages_model"),
-    ("healing-self.14", "a_learner_that_answered_long_ago_waits"),
+    ("healing-self.14", "a_learner_answers_now_for_two_heartbeat_intervals"),
     ("healing-self.14", "a_full_learner_does_not_answer_now"),
     ("healing-self.14", "the_step_follows_the_pages_model"),
     ("healing-self.14", "the_pages_safety_properties_hold_on_drawn_runs"),
