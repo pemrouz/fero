@@ -260,7 +260,7 @@ mod tests {
     use super::*;
     use crate::{ENTRY_COST, PART_COST};
 
-    /// F2's pick 4: the fixed charges cover what a 64-bit build lays out:
+    /// The fixed charges cover what a 64-bit build lays out:
     /// an entry with its `Rc`'s two counts and its place in the ring, which
     /// may keep twice the room its entries take, and 16 bytes of the
     /// allocator's own for each of its four blocks (the entry, its batch,

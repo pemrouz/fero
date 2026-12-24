@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 7 owes: `par` on batches (LAYERS 1.6 on the `design` branch), with a damaged header, a voter change during a repair, one journal a process, and `REPAIR` and `REPAIRED` lost, late or doubled. The design is HEAL 2.12: `disk-incarnation.1` and `par-repair.1` to `.6`. No product code. One TLA+ spec, [Repair.tla](Repair.tla), one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines, earlier readings) are in git: `git show f266ec3c:models/heal-repair/results/`.
+
 The model has two readings, each written before its runs. The first found F1 to F6, and HEAL 2.12 took their changes as its items 1 to 5 and "The edge". The second reading bounds terms and messages so every mutant ends, checks that a bad mark clears, and adds a power cut of the whole box (HEAL 7.2 item 13); it found F7.
 
 Each claim is marked: *(checked)* by TLC on every reachable state of the stated bound, *(measured)* a count or a time from a run here, *(reasoned)* argued and not run.

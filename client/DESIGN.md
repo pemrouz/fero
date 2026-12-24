@@ -612,7 +612,7 @@ These run at the end of every seed that has the TypeScript clients, on every con
 | M-cover | A ready whole's place names all 4,096 slots |
 | M-ryw | A write told `done` finds the selection that holds its row at or past its version |
 | M-mono | A `get` never gives a row older than one this process saw |
-| M-order | A stream's records in a slot commit in number order |
+| M-order | A stream's changes in a slot commit in number order; a write whose number it skips was told `refused`; and a slot leader's own stream numbers a change by its slot sequence. A call on a row told `done` or `threw` changed it before its writer's later asks to that row did (`O1Def` of [models/call-stream](../models/call-stream/README.md)) |
 | M-inside | No code of block 140 reaches app code, and every rejection has a code, an outcome and a hint |
 | M-finish | After the heal every write, read and call has had one reaction, and every link is ready |
 | M-lease | A session lapses only when its client could not have kept it (below), and a renew told `conflict` is followed at once by a new session's register |

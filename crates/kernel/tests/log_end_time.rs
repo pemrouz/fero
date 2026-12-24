@@ -40,14 +40,16 @@ extern crate alloc;
 use alloc::collections::VecDeque;
 use std::time::Instant;
 
-use kernel::{Ask, Chunks, Effects, Entry, Group, GroupOpts, Input, Reply};
-use wire::ask::{put_ask_op_write, put_ask_write, AskParts, Guard, Item};
-use wire::change::{put_steps, Step, Type};
+use kernel::{Chunks, Effects, Group, GroupOpts, Input};
+use wire::ask::{put_ask_op_write, put_ask_write, Guard};
+use wire::change::{Step, Type};
 use wire::op::Op;
-use wire::value::{put_value, Value};
-use wire::{Keys, Reader};
+use wire::value::Value;
+use wire::Keys;
 
 mod common;
+use common::ask::{enc, key, obj, text};
+use common::writer::{seal, settle, Writer};
 #[path = "common/timing.rs"]
 mod timing;
 use timing::median_float;
@@ -82,8 +84,7 @@ struct Side {
     frame: Frame,
     /// Steps late the commit and the apply come.
     late: usize,
-    next: u64,
-    floor: u64,
+    w: Writer,
     index: u64,
     /// Sealed and appended, not yet committed and applied: index and bytes.
     held: VecDeque<(u64, Vec<u8>)>,
@@ -122,8 +123,7 @@ impl Side {
             op,
             frame,
             late,
-            next: 1,
-            floor: 1,
+            w: Writer::new(),
             index: 0,
             held: VecDeque::new(),
             done: 0,
@@ -138,18 +138,12 @@ impl Side {
         match frame {
             Frame::H => {}
             Frame::F => {
-                let mut v = Vec::new();
-                put_value(
-                    &mut v,
-                    &Value::Object(vec![("name".into(), Value::Text("user".into())), ("n".into(), Value::Int(0))]),
-                );
-                let bytes = vec![write(&["c"], &[], &v, false)];
+                let bytes = vec![write(&["c"], &[], &user(0), false)];
                 s.step(&bytes);
                 s.drain();
             }
             Frame::S => {
-                let mut v = Vec::new();
-                put_value(&mut v, &Value::Int(0));
+                let v = enc(&Value::Int(0));
                 for chunk in (0..ROWS).collect::<Vec<_>>().chunks(64) {
                     let names: Vec<String> = chunk.iter().map(|r| format!("r{r}")).collect();
                     let bytes: Vec<Vec<u8>> = names.iter().map(|n| write(&[n], &[], &v, false)).collect();
@@ -164,8 +158,7 @@ impl Side {
 
     /// The bytes of `k` asks of this form, made before the clock.
     fn make(&mut self, k: u64) -> Vec<Vec<u8>> {
-        let mut one = Vec::new();
-        put_value(&mut one, &Value::Int(1));
+        let one = enc(&Value::Int(1));
         (0..k)
             .map(|_| match self.frame {
                 Frame::H => write(&["c"], &[], &one, self.op),
@@ -184,29 +177,11 @@ impl Side {
     /// taken.
     fn step(&mut self, bytes: &[Vec<u8>]) {
         let mut keys = Keys::new();
-        let asks: Vec<Ask<'_>> = bytes
-            .iter()
-            .map(|b| {
-                let w = Reader::new(b).ask_write(&mut keys).expect("a bench's write reads strictly");
-                let number = self.next;
-                self.next += 1;
-                let parts = AskParts {
-                    stream: 1,
-                    number,
-                    floor: self.floor,
-                    copy: 0,
-                    before: number - 1,
-                    count: 1,
-                    item: Item::Write(w),
-                };
-                Ask { reply: Reply { link: 1, tag: 0, ask: number, session: 1 }, parts }
-            })
-            .collect();
+        let asks = self.w.asks(bytes, &mut keys);
         let held: Vec<(u64, &[u8])> = self.held.iter().map(|(i, b)| (*i, &b[..])).collect();
         self.g.step_held(&mut self.c, Input::Asks(&asks), &held, &mut self.fx);
         assert!(self.fx.full.is_none(), "a step's asks fit one batch");
-        self.g.step(&mut self.c, Input::Seal { clock: 1 }, &mut self.fx);
-        let data = core::mem::take(&mut self.fx.batch);
+        let data = seal(&mut self.g, &mut self.c, 1, &mut self.fx);
         self.index += 1;
         self.g.step(&mut self.c, Input::Appended { index: self.index, term: 1 }, &mut self.fx);
         self.held.push_back((self.index, data));
@@ -218,13 +193,9 @@ impl Side {
     /// The oldest batch held committed, applied and taken.
     fn settle(&mut self) {
         let (index, data) = self.held.pop_front().expect("a batch held");
-        self.g.step(&mut self.c, Input::Committed { index }, &mut self.fx);
-        let taken = u64::try_from(self.fx.answers.iter().filter(|a| a.code == 0).count()).unwrap();
-        assert_eq!(taken, u64::try_from(self.fx.answers.len()).unwrap(), "every ask taken");
+        let taken = settle(&mut self.g, &mut self.c, index, &data, &mut self.fx);
         self.done += taken;
-        self.floor += taken;
-        self.g.step(&mut self.c, Input::Apply(Entry { index, term: 1, data: &data }), &mut self.fx);
-        self.g.step(&mut self.c, Input::Take, &mut self.fx);
+        self.w.answered(taken);
     }
 
     /// Every batch held settled.
@@ -248,8 +219,7 @@ impl Side {
 
     /// The value of row `["p", row]` once applied.
     fn value(&self, row: &str) -> Vec<u8> {
-        let mut want = Vec::new();
-        put_steps(&mut want, &[Step::Text("p"), Step::Text(row)]);
+        let want = key("p", row);
         let mut found = Vec::new();
         self.g.rows(&self.c, &mut |k, _, b| {
             if k == want.as_slice() {
@@ -258,6 +228,11 @@ impl Side {
         });
         found
     }
+}
+
+/// The bytes of `{ name: 'user', n }`.
+fn user(n: i32) -> Vec<u8> {
+    enc(&obj(&[("name", text("user")), ("n", Value::Int(n))]))
 }
 
 /// A write on `["p", row...]` at `path` of `value`: a set, or an add.
@@ -288,21 +263,12 @@ fn frame(frame: Frame, k: u64, late: usize) -> Vec<f64> {
         assert_eq!(done, ROUND, "every ask of every form taken");
         s.drain();
     }
-    let want = |n: u64| {
-        let mut v = Vec::new();
-        put_value(&mut v, &Value::Int(i32::try_from(n).unwrap()));
-        v
-    };
+    let want = |n: u64| i32::try_from(n).unwrap();
     for s in sides.iter().filter(|s| s.op) {
         match frame {
-            Frame::H => assert_eq!(s.value("c"), want(ROUND)),
-            Frame::F => {
-                let mut v = Vec::new();
-                let n = Value::Int(i32::try_from(ROUND).unwrap());
-                put_value(&mut v, &Value::Object(vec![("name".into(), Value::Text("user".into())), ("n".into(), n)]));
-                assert_eq!(s.value("c"), v);
-            }
-            Frame::S => assert_eq!(s.value("r0"), want(ROUND.div_ceil(ROWS))),
+            Frame::H => assert_eq!(s.value("c"), enc(&Value::Int(want(ROUND)))),
+            Frame::F => assert_eq!(s.value("c"), user(want(ROUND))),
+            Frame::S => assert_eq!(s.value("r0"), enc(&Value::Int(want(ROUND.div_ceil(ROWS))))),
         }
     }
     let mut times: Vec<Vec<f64>> = sides.iter().map(|_| Vec::new()).collect();

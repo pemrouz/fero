@@ -624,7 +624,7 @@ const answerOwn = async (line: Script, m: Main, asks: Own[], result: unknown = n
 /** An own write's row, or null for any other ask. */
 const rowOfOwn = (o: Own): unknown => (o.ask.item?.kind === 'write' ? o.ask.item.write.change.rows[0] : null)
 
-test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer (S7b)', async () => {
+test('a write to the other group\'s row is an own ask in the run\'s stream, not the life\'s; the end waits for its answer', async () => {
   await withMain(async (line, m) => {
     let w: PromiseLike<Ack> | null = null
     const h = await open(line, m, {
@@ -750,7 +750,7 @@ test('the rooms\' S2: a handler\'s room.set on a room of the other group is an o
   }
 })
 
-test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s (S7b)', async () => {
+test('a method call from a handler is an own ask in the run\'s stream, and its value is the handler\'s', async () => {
   await withMain(async (line, m) => {
     await open(line, m, {
       chain(v: unknown, ctx: Ctx) { return (ctx.at as { relay(v: unknown): PromiseLike<unknown> }).relay(v) },
@@ -817,7 +817,7 @@ test('a nested call the handler fires and does not await holds the run\'s end un
   })
 })
 
-test('a root call runs with no group: each write an own ask, one stream a run, no loss ends it, its end of group "none" (S7b, E3)', async () => {
+test('a root call runs with no group: each write an own ask, one stream a run, no loss ends it, its end of group "none"', async () => {
   await withMain(async (line, m) => {
     const seen: string[] = []
     const ws: PromiseLike<Ack>[] = []

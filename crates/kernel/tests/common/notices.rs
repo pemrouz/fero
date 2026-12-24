@@ -1,6 +1,7 @@
 //! The plain model of notices and takes, and one copy that takes beside
 //! it: a test applies the same entries to both, and what each take gives
-//! must be the same (`tests/window.rs`, `tests/runs.rs`).
+//! must be the same (`tests/window.rs`, `tests/runs.rs`,
+//! `tests/notices.rs`).
 
 extern crate alloc;
 
@@ -158,6 +159,22 @@ impl Model {
     }
 }
 
+/// What the take that wrote `fx` gave: each notice's flags, row, version,
+/// bytes and bytes before, whether something listened, and the rows to
+/// read again.
+pub fn took(fx: &Effects) -> Took {
+    let cut = |s: kernel::Span| fx.arena[usize::try_from(s.at).unwrap()..][..usize::try_from(s.len).unwrap()].to_vec();
+    let mut before = fx.before.iter();
+    let notices = fx
+        .notices
+        .iter()
+        .map(|n| (n.flags, n.row, n.version, n.bytes.map(cut), n.before().then(|| cut(*before.next().unwrap()))))
+        .collect();
+    assert!(before.next().is_none(), "one span before a notice with bit 2");
+    let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v, cut(s))))).collect();
+    Took { notices, listened: fx.listened, again }
+}
+
 /// One group on one copy, fed committed entries in order.
 pub struct Copy {
     pub g: Group,
@@ -180,22 +197,9 @@ impl Copy {
         self.g.step(&mut self.c, Input::Listen(on), &mut self.fx);
     }
 
-    /// A take: each notice's flags, row, version, bytes and bytes before,
-    /// whether something listened, and the rows to read again.
     pub fn take(&mut self) -> Took {
         self.g.step(&mut self.c, Input::Take, &mut self.fx);
-        let fx = &self.fx;
-        let cut =
-            |s: kernel::Span| fx.arena[usize::try_from(s.at).unwrap()..][..usize::try_from(s.len).unwrap()].to_vec();
-        let mut before = fx.before.iter();
-        let notices = fx
-            .notices
-            .iter()
-            .map(|n| (n.flags, n.row, n.version, n.bytes.map(cut), n.before().then(|| cut(*before.next().unwrap()))))
-            .collect();
-        assert!(before.next().is_none(), "one span before a notice with bit 2");
-        let again = fx.again.iter().map(|a| (a.row, a.before.map(|(v, s)| (v, cut(s))))).collect();
-        Took { notices, listened: fx.listened, again }
+        took(&self.fx)
     }
 
     /// Row `key`'s version and bytes as of the last take.

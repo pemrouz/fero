@@ -1,5 +1,5 @@
-// The WASM build of the simulator, as the full-stack world's runner drives it (server/DESIGN.md 2.1
-// and S4b): the module, built by cargo as crates/wasm/full-compare.sh builds it unless FERO_WASM
+// The WASM build of the simulator, as the full-stack world's runner drives it (server/DESIGN.md 2.1):
+// the module, built by cargo as crates/wasm/full-compare.sh builds it unless FERO_WASM
 // names one, and its exports as typed calls. The ABI is plain numbers and two buffers in the
 // module's memory, one written here (`full_in`) and one read (`full_out_ptr`, `full_out_len`); a
 // 64-bit number crosses as two 32-bit halves, low half first. The exports and their bytes are
@@ -51,26 +51,26 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   crash: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], points: true },
   two: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1] },
   methods: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
-  // R4c's picks 2 and 3: `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
+  // `derive` with server 0's pause (and an 8 KB ring, the Rust half's, which
   // the module gives: `Sim.flowDial`); `cut` with server 1's deriver too.
   behind: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'behind', after: 16 },
   cut: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0, 1], pause: 'cut', points: true },
-  // R4c's amendment 1: `cut-one` pauses after 16 records, not 4; so does `behind` since the relay change.
+  // `cut-one` and `behind` pause after 16 records, not 4.
   'cut-one': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [0], pause: 'cut-one', after: 16 },
-  // The recorder's R6 (its page's 5.4): three servers, one client, `orders` alone, no chaos; its
+  // The recorder's (RECORDER 5.4): three servers, one client, `orders` alone, no chaos; its
   // app makes the sets (`Still`, app.ts) and the runner leaves it out of the default list.
   still: { servers: 3, clients: 1, resources: ['orders'], scripted: false, derivers: [] },
-  // The client's C9a (its page's 2.18 pick 2): `base`'s world, whose apps also remove rows and write
-  // a row again before its last write's answer; since C9c (2.21 pick 9) the Rust half's own, with
+  // The client's (its page's 5.1): `base`'s world, whose apps also remove rows and write
+  // a row again before its last write's answer; the Rust half's own, with
   // `flow`'s part cap, frame budget and ring of its own (`Sim.flowDial`).
   churn: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [] },
   // `base`'s world (spec/SHELL.md 5.1), the Rust half's own, whose flushes take
   // E-01's times, drawn, and whose crashes are three times as likely.
   disk: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], points: true },
-  // The server's S5b (server/DESIGN.md 2.12): `base`'s world, the Rust half's own, in which client
+  // The leases' (server/DESIGN.md 2.12): `base`'s world, the Rust half's own, in which client
   // 0 stops once, a write of its open, until its lease has lapsed (endpoint.ts, `STOP_MS`).
   lapse: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
-  // The server's S6 (server/DESIGN.md 2.8): `base`'s world, whose server lives, with the TypeScript
+  // The backing's (server/DESIGN.md 2.8): `base`'s world, whose server lives, with the TypeScript
   // clients, build views over each resource's `data` (outputs.ts).
   'text-key': { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: true, derivers: [], world: 'base' },
   // spec/HEAL.md 5.1: `base`'s world with no scripted frames, on machines that change. `servers` counts
@@ -87,7 +87,7 @@ export const namesOf = (config: ConfigName): number => CONFIG[config].names ?? C
 /** The configurations later steps make green (spec/HEAL.md 5.1): out of a bare run and the sweep until then. */
 export const OWED: readonly ConfigName[] = ['grow', 'heal', 'wipe']
 
-/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (the recorder's R6), and those `OWED`. */
+/** The configurations a bare run and the sweep take: all but `still`, whose seed is 10,000 sets (RECORDER 5.4), and those `OWED`. */
 export const SEEDED: readonly ConfigName[] = CONFIGS.filter((c) => c !== 'still' && !OWED.includes(c))
 
 /** The Rust half's index of a configuration's world: its own, or that of the world it is made from. */
@@ -355,7 +355,7 @@ export class Sim {
   /** Whether Node woke the server's main thread for the turn just given, or it only fell due. */
   woke(server: number): boolean { return this.x.full_woke(server) === 1 }
   acked(bytes: Uint8Array): void { this.x.full_acked(this.input(bytes)) }
-  // R4's (spec/RECORDER.md 5.1).
+  // The tapes' (spec/RECORDER.md 5.1).
   /** The trap table's address: `TRAP_THREADS` rows a server, each four u64, read after a trap with no call. */
   tapes(): number { return this.x.full_tapes() >>> 0 }
   /** How a server's groups sit on its kernel threads (spec/SHELL.md 2.15), in the seeds begun after. */
@@ -400,7 +400,7 @@ export class Sim {
    * One group's committed log at a seed's end, copied: server 0's batches from index 1 to its
    * copy's applied index, one after another (client DESIGN 5.1). Read after `finish`.
    */
-  // R5's (spec/RECORDER.md 2.7).
+  // The replay's (spec/RECORDER.md 2.7).
   /**
    * Replays one server's tapes, the first of life `first`, in `full_trace`'s layout: the inputs
    * replayed, or the text of the first difference. A fault in Node traps: read `replayAt` then.
@@ -412,7 +412,7 @@ export class Sim {
     return Number(new DataView(out.buffer, out.byteOffset, 8).getBigUint64(0, true))
   }
   /**
-   * R7's (spec/RECORDER.md 2.10): the tape of one kernel thread of a life replayed, `bytes` that
+   * The viewer's (spec/RECORDER.md 2.10): the tape of one kernel thread of a life replayed, `bytes` that
    * tape alone then the server's journal in `full_trace`'s layout, and its sent view, copied: for
    * each input the frames Node handed out and the batches it proposed; or the text of the first
    * difference. A fault in Node traps: read `replayAt` then.

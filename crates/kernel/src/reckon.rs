@@ -80,7 +80,7 @@ pub(crate) fn lock_more(w: &Write<'_>) -> u64 {
 
 /// The most bytes a write's result can add over its operand: a number is
 /// at most a tag and 8 bytes, and an operand at least a tag and 1 byte, so
-/// 7 at most, reckoned as 8 (spec/SURFACE.md 5.6, A2's pick 9).
+/// 7 at most, reckoned as 8 (spec/SURFACE.md 5.6, pick 9).
 pub(crate) const OP_MORE: u64 = 8;
 
 /// The most bytes the write `w` can add to the open batch: a record's most

@@ -102,20 +102,19 @@ pub fn red(rows: impl IntoIterator<Item = (&'static str, Check)>) -> Vec<String>
     red
 }
 
-/// Every id marked in `path`, a file or a folder.
+/// Every id marked in `path`, a file, or a folder and all under it.
 #[cfg(feature = "switch")]
-fn marked(path: &Path, ids: &mut BTreeSet<String>) {
+pub fn marked(path: &Path) -> BTreeSet<String> {
     if path.is_dir() {
-        for f in fs::read_dir(path).expect("a folder of the source") {
-            marked(&f.expect("a file of the source").path(), ids);
-        }
-        return;
+        let files = fs::read_dir(path).expect("a folder of the source");
+        return files.flat_map(|f| marked(&f.expect("a file of the source").path())).collect();
     }
     let text = fs::read_to_string(path).expect("a file of the source");
-    for part in text.split("rule!(").skip(1) {
+    let id = |part: &str| {
         let id = part.trim_start().strip_prefix('"').expect("a marker starts with its id");
-        ids.insert(id.split('"').next().expect("an id ends").into());
-    }
+        id.split('"').next().expect("an id ends").into()
+    };
+    text.split("rule!(").skip(1).map(id).collect()
 }
 
 impl Plants {
@@ -142,8 +141,7 @@ impl Plants {
     #[cfg(feature = "switch")]
     #[allow(clippy::print_stdout)]
     fn bite(&self) {
-        let mut ids = BTreeSet::new();
-        marked(Path::new(self.src), &mut ids);
+        let ids = marked(Path::new(self.src));
         let planted: BTreeSet<String> = self.plants.iter().map(|(id, _)| (*id).into()).collect();
         assert_eq!(ids, planted, "the ids {} marks, and the ids with a plant", self.src);
         if let Ok(id) = std::env::var("PLANTS_SHOW") {

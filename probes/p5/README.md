@@ -54,7 +54,7 @@ This is half of gate 11 ([kernel DESIGN](../../crates/kernel/DESIGN.md) 5.4), ru
     TLA_JAR=/path/tla2tools.jar ./run.sh                # 18 bounds, about 35 minutes
     TLA_JAR=/path/tla2tools.jar ./run.sh big            # all 25, about two hours
     TLA_JAR=/path/tla2tools.jar ./run.sh big d-lives    # only the bounds named
-    TLA_JAR=/path/tla2tools.jar ./run.sh mutants [id]   # plant the mistakes; rewrites results/mutants.*
+    TLA_JAR=/path/tla2tools.jar ./run.sh mutants [id]   # plant the mistakes; with no id, rewrites results/mutants.md
 
 Each bound prints one line, `ok` or `WRONG`, with what it got and what it should get. A safety bound must say `pass`. A reach bound (`reach`, `reachdoor`, `d-reach`) must say `violated`: it claims that the goal is never reached. The last line is `ok p5`, or `FAILED p5` with exit 1.
 

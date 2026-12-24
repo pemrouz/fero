@@ -2,6 +2,8 @@
 
 The model [spec/HEAL.md](../../spec/HEAL.md) 5.2 item 8 owes: quiet groups (HEAL 2.9) with the failure detection LAYERS left owed (K-22 and G-30). No product code. A TLA+ model, [Quiet.tla](Quiet.tla), one `.cfg` per bound, `run.sh`, and results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines) are in git: `git show f266ec3c:models/quiet/results/`.
+
 Each claim below is marked: *(checked)* by the model checker on every reachable state of the stated bound, *(measured)* a time or a state count from a run here, or *(reasoned)* argued and not run.
 
 ## The question

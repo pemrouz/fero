@@ -68,7 +68,7 @@ export interface Call { kind: number, body: Uint8Array }
 export interface TapeCounts {
   seeds: number, calls: number, callEvents: number, events: number, tapeBytes: number
   rows: number, pointers: number, journalBytes: number
-  /** R5's: the tapes replayed, their inputs, and the time the replays took, in ms. */
+  /** The tapes replayed, their inputs, and the time the replays took, in ms. */
   replays: number, replayInputs: number, replayMs: number
 }
 
@@ -171,7 +171,7 @@ export const segments = (journal: Uint8Array): { life: bigint, first: bigint, by
   return out
 }
 
-/** A fault in a replay, as R5's picks name it. */
+/** A fault in a replay, by its place on the tape. */
 export const faultText = (at: ReplayAt, text: string): string =>
   `fault at life ${at.life}${at.thread === 0 ? '' : ` thread ${at.thread}`} input ${at.input} (event ${at.event}, kind ${at.kind}): ${text}`
 

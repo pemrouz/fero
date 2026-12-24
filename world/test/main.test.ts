@@ -1,6 +1,6 @@
 // The servers' main threads in the world (server/DESIGN.md 2.10): each life runs the product's
 // turn and open, its takes are read again by the world's own reader, and the counted pins hold
-// on every seed. Each plant S5 adds turns red at its row's monitor (4.2): J5, J6, J8, J10, J13,
+// on every seed. Each plant of the main thread's rules turns red at its row's monitor (4.2): J5, J6, J8, J10, J13,
 // J9 with readers, N7 at `turn`, and J11 at `same-bytes`. A server life's own writes cross the
 // line on `base`, and J7 turns red at `open`.
 import { test } from 'node:test'
@@ -29,7 +29,7 @@ test('the main threads take until empty a turn, hand in only own asks, and read 
     assert.ok(c.turns > 0)
     // Each turn that woke takes until a take ends without kind 13 (SHAPES 10.3): one take, and
     // one more after each take that ended with kind 13; a turn that only fell due, a ticker's
-    // (S5c's points on base), takes nothing.
+    // (the fresh points on base), takes nothing.
     const more = c.kinds[MORE] ?? 0
     assert.equal(c.takes, c.turns - c.dueTurns + more, `${c.takes} takes in ${c.turns} turns, ${c.dueTurns} only due, ${more} kind 13 items`)
     assert.ok(c.dueTurns < c.turns, `${c.dueTurns} of ${c.turns} turns only due`)
@@ -67,7 +67,7 @@ const plantRed = async (off: string, config: ConfigName, more: string[] = []): P
   }
 }
 
-test('each plant S5 adds turns red at its row\'s monitor', async () => {
+test('each plant of the main thread\'s rules turns red at its row\'s monitor', async () => {
   assert.match(await plantRed('open.1:ts', 'base'), /^monitor: open: server \d: orders refused: /)
   assert.match(await plantRed('open.2:ts', 'base'), /^monitor: open: server \d: orders resolved before the world read kind 10/)
   assert.match(await plantRed('open.8:ts', 'solo'), /^monitor: open: server 0: orders refused: fero: config \(refused\): listen asks for 3 voters, and this world has 1/)
@@ -77,7 +77,7 @@ test('each plant S5 adds turns red at its row\'s monitor', async () => {
   assert.match(await plantRed('main-wake.1:rust', 'base'), /^monitor: turn: server \d woke to nothing/)
 })
 
-test('J7 (open.6) off turns base red at open: a write in flight at destroy() goes on (S5a)', async () => {
+test('J7 (open.6) off turns base red at open: a write in flight at destroy() goes on', async () => {
   assert.match(await plantRed('open.6:ts', 'base'), /^monitor: open: server \d life \d+: its own write to srv\dx ended done, not destroyed/)
 })
 

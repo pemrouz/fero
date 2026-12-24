@@ -150,7 +150,7 @@ impl Kind {
 /// and 8 bytes (SHAPES 4).
 const NUMBER_MOST: u32 = 9;
 
-/// The result an op made (spec/SURFACE.md 5.6, A2's pick 8), a number in
+/// The result an op made (spec/SURFACE.md 5.6, pick 8), a number in
 /// its one legal form, kept with its answer until the commit sends it: a
 /// sealed batch leaves the group with the caller, so the commit cannot
 /// read the record's value back.

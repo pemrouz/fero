@@ -1,5 +1,5 @@
-// The hand-made `#groups` the deriver's tests share (R2's picks in the deriver page's 2.4, R3's in
-// its 6.3): a store behind the client's scripted server that answers each `#groups` write and
+// The hand-made `#groups` the deriver's tests share (the deriver's page, 2.4 and
+// 6.3): a store behind the client's scripted server that answers each `#groups` write and
 // keeps a local copy that stands as of the last take, as call 6's reads do.
 import { Script, opened, settle, settled } from '../../../client/test/script.ts'
 import { GROUPS } from '../../../client/src/key.ts'

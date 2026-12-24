@@ -218,7 +218,7 @@ mod tests {
         out
     }
 
-    /// F2's pick 4: a part's run keeps its part alive, not its batch, so a
+    /// A part's run keeps its part alive, not its batch, so a
     /// slow partition's queue holds alive only the bytes it counts.
     #[test]
     fn a_part_s_run_holds_the_part_alone() {

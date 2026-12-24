@@ -1,5 +1,5 @@
 // J-own (server/DESIGN.md 5.3; 2.10): a server's own asks on a scripted line, J-turn's and
-// J-open's rows for S5a. A handle's write goes through the life's client on the line: the
+// J-open's rows. A handle's write goes through the life's client on the line: the
 // open's hints first, as one hand-in, then the write in a later one, each own ask the local
 // link 0 and a whole ASK message (E4); its answer comes up as a kind 9 item and resolves it
 // (E1). A write in flight at destroy() is answered `destroyed`, `refused` before a copy left
@@ -240,7 +240,7 @@ test('a hand-in Node takes fewer asks of than were handed in is a fault (E4)', a
   })
 })
 
-test('a life\'s client holds a lease: its register beside the first own write, and Main.due() its next renew (S5b pick 11)', async () => {
+test('a life\'s client holds a lease: its register beside the first own write, and Main.due() its next renew', async () => {
   let t = 1_000
   await withMain(async (line, m) => {
     const h = await handle(line, m)

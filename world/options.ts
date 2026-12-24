@@ -23,11 +23,11 @@ export interface Options {
   history: string | null
   /** RULE_OFF, read: the id and which halves it switches off. */
   off: { id: string, rust: boolean, ts: boolean } | null
-  /** R4's: the tapes' digest spacing (null: they record nothing), `--again`, `--keep`'s folder, `--digests`. */
+  /** The tapes' digest spacing (null: they record nothing), `--again`, `--keep`'s folder, `--digests`. */
   every: number | null, again: boolean, keep: string | null, digests: boolean
-  /** R4c's `--reach`: a count of 5.3 at 0 fails the run. */
+  /** `--reach`: a count of 5.3 at 0 fails the run. */
   reach: boolean
-  /** R6's: what `still` writes, and which servers' lives listen through `data` (the recorder's page 5.4). */
+  /** What `still` writes, and which servers' lives listen through `data` (the recorder's page 5.4). */
   still: Still & { listen: 'none' | 'early' | 'late' }
 }
 /** RULE_OFF=<id>[:rust|:ts], read; the id must be the ledger's. */

@@ -65,12 +65,12 @@ import { type Derivation, GROUPS, NAME, SOURCE, TARGET } from './derive.ts'
 import { type Pause } from './wasm.ts'
 import { mono } from '../client/src/world.ts'
 
-/** S5c's pick 6: a life's fresh points of each resource: reached ones it wants, the most it asks, and the gap after one ends. */
+/** A life's fresh points of each resource: reached ones it wants, the most it asks, and the gap after one ends. */
 export const POINTS = 3
 const POINTS_ASKED = 8
 const POINT_GAP_MS = 25
 
-/** R4c's pick 3: the records `fn` runs in a life before its pause, and the rows the pause writes. */
+/** The records `fn` runs in a life before its pause, and the rows the pause writes. */
 export const PAUSE_AFTER = 4
 export const PAUSE_ROWS = 64
 
@@ -122,7 +122,7 @@ const rowOfLens = (at: unknown): string => String(at).split('.')[1] as string
 
 /**
  * The handlers of `totals` on `methods`, each on the row it is called on, every write a handler
- * makes through `write`. A life's table watches each write for `run-writes`; R9's replay of a call
+ * makes through `write`. A life's table watches each write for `run-writes`; the replay of a call
  * (world/calls.ts) makes a table of its own for each call it replays, so a handler runs alone.
  */
 export const methodTable = (write: (at: At, v: number) => Handle<Ack>): Record<(typeof METHODS)[number], (v: number, ctx: Ctx) => unknown> => ({
@@ -181,26 +181,26 @@ export class ServerApp {
   /** Batches the life's readers took, and the throws they made. */
   batches = 0
   throws = 0
-  /** The life's number, and whether it runs S5a's own writes. */
+  /** The life's number, and whether it runs its own writes. */
   readonly #life: number
   readonly #own: boolean
   readonly #writes: OwnWrite[] = []
   /** The life's method table's names, on `methods`; null elsewhere. */
   readonly methods: ReadonlySet<string> | null
   readonly #runWrites: RunWrite[] = []
-  /** R4b's: the seed's deriver record, in a configuration with a deriver; whether this server derives; its runner. */
+  /** The seed's deriver record, in a configuration with a deriver; whether this server derives; its runner. */
   readonly #derivation: Derivation | null
   readonly #derives: boolean
   readonly #handles = new Map<string, ServerOpened>()
   #runner: Runner | null = null
-  /** Every runner of the life, the one a pause stopped too (count d of R4c's pick 8). */
+  /** Every runner of the life, the one a pause stopped too. */
   readonly runners: Runner[] = []
-  /** R4c's: the life's pause, or null; whether it has begun; the world's cut. */
+  /** The life's pause, or null; whether it has begun; the world's cut. */
   readonly #pause: Pause | null
   readonly #after: number
   #paused = false
   readonly #cut: ((name: string) => void) | null
-  /** S5c's: whether the life asks fresh points; how many it asked and how many were reached, of each resource; how many are open or waiting their gap. */
+  /** Whether the life asks fresh points; how many it asked and how many were reached, of each resource; how many are open or waiting their gap. */
   readonly #points: boolean
   readonly #asked = new Map<string, number>()
   readonly #reached = new Map<string, number>()
@@ -208,7 +208,7 @@ export class ServerApp {
   /** The fresh points this life saw end, reached and not. */
   pointsReached = 0
   pointsNot = 0
-  /** S6's: what the runner does with each first open's handle once it resolves, or null. */
+  /** What the runner does with each first open's handle once it resolves, or null. */
   opened: ((name: string, h: ServerOpened) => void) | null = null
 
   constructor(at: number, main: Main, resources: readonly string[], solo: boolean, sessions: boolean, life = 1, methods = false, deriving: Deriving | null = null, points = false) {
@@ -229,7 +229,7 @@ export class ServerApp {
   }
 
   /**
-   * S5c's pick 6: a fresh point of `name`; when it ends, the next one gap later, by a ticker,
+   * A fresh point of `name`; when it ends, the next one gap later, by a ticker,
    * until three are reached or eight asked. A point asked at the open often finds no leader known
    * yet and ends at once; the later ones fall while a copy back from a crash still catches up.
    */
@@ -337,7 +337,7 @@ export class ServerApp {
     })
   }
 
-  /** S5a's own writes: two on the handle the open gave, then one on a second handle destroyed at once. */
+  /** The life's own writes: two on the handle the open gave, then one on a second handle destroyed at once. */
   #write(h: ServerOpened): void {
     const row = `srv${this.at}`, v = this.#life * 100
     this.#track(row, 'done', h.set([row], v + 1))
@@ -351,7 +351,7 @@ export class ServerApp {
     })
   }
 
-  /** R4b's pick 4: the life's own rows of the source, a set, a row that gives nothing, a remove. */
+  /** The life's own rows of the source, a set, a row that gives nothing, a remove. */
   #source(h: ServerOpened): void {
     const r = `r${this.at}.${this.#life}`, x = `x${this.at}.${this.#life}`
     this.#track(r, 'done', h.set([r], this.#life), SOURCE, 'write', true)
@@ -359,13 +359,13 @@ export class ServerApp {
     this.#track(r, 'done', h.remove([r]), SOURCE, 'remove', true)
   }
 
-  /** R4b's pick 2: the deriver, on the life's handles of the source and the target. */
+  /** The deriver, on the life's handles of the source and the target. */
   #derive(): void {
     const d = this.#derivation as Derivation
     const target = this.#handles.get(TARGET) as ServerOpened
     const inner = d.fn(this.at, this.#main, target)
     let ran = 0
-    // R4c's pick 3: the life's pause, once fn has run its records.
+    // The life's pause, once fn has run its records.
     const fn = this.#pause === null ? inner : async (e: Entry): Promise<void> => {
       await inner(e)
       if (++ran !== this.#after || this.#paused) return
@@ -383,7 +383,7 @@ export class ServerApp {
   }
 
   /**
-   * R4c's pick 3: the deriver stopped, then the pause's rows written one at a time, each after the
+   * The deriver stopped, then the pause's rows written one at a time, each after the
    * last's answer; then the world's cut in the two cut rows, and the deriver again.
    */
   #stopAndWrite(): void {

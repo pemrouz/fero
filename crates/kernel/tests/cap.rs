@@ -311,7 +311,7 @@ fn while_the_batch_before_waits_a_hand_in_is_judged_past_the_cap() {
 
 /// A handed-in op is reckoned at its change and 8 bytes more, the most its
 /// result adds over its operand (`writer-judging.8`; spec/SURFACE.md 5.6,
-/// A2's pick 9), first by the hand-in's bytes: from a batch with one
+/// pick 9), first by the hand-in's bytes: from a batch with one
 /// record, an op whose change is what is left less a record's 52 and 8
 /// is taken, and one byte more stops the hand-in before it.
 #[test]
