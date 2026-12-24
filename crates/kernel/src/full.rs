@@ -15,8 +15,9 @@
 //!   says which writes count. Once low a call's take is refused too
 //!   (`calls.rs`, [`call_refused`]). A group of `#sessions` takes its
 //!   level from [`Level::sessions`]: low alone, never short.
-//! - A short leader: [`short_hands_away`], read by `Heal::short`, so a step
-//!   that leads hands the group to a voter with room.
+//! - A short leader: [`short_hands_away`], read by `Heal::short`, so a
+//!   step that leads hands the group to a voter with room, and by
+//!   [`Space::keeps_awake`], so its group never goes quiet before.
 //! - A full follower: [`says`], whether a machine's pings say its disk is
 //!   full, so it does not answer now, and [`gone`], whether they have said
 //!   so for longer than `evict.after`, so healing treats it as gone. Each
@@ -49,10 +50,10 @@ pub const DISK_FULL: u8 = 71;
 /// free space that moves by less does not flip the level.
 pub const BAND: u64 = 1 << 20;
 
-/// The small room kept above the threshold, of a thread's share of the
-/// disk, for the small writes short lets through: calls' takes and the
-/// writes of `#sessions` (HEAL 2.11). Short comes below the threshold plus
-/// it, low below the threshold.
+/// The small room, of a thread's share of the disk: the room between the
+/// two lines (HEAL 2.11). Short comes below the threshold plus it, low
+/// below the threshold. Calls' takes and `#sessions`' writes may use it,
+/// shared with what any level takes; one open batch may take it all.
 pub const SMALL: u64 = 1 << 20;
 
 /// The wait `disk-full`'s answer names, in milliseconds (SHAPES 7.5 field
@@ -157,7 +158,7 @@ impl Space {
     /// for each copy it leads, beside its Raft's own (HEAL 2.11): while
     /// short or low. A quiet group's followers send no `APPENDED` and a
     /// target must answer now, so a group to be handed away must not go
-    /// quiet. It reads [`short_hands_away`], so it turns off with it.
+    /// quiet. It reads `short_hands_away`, so it turns off with it.
     #[inline]
     #[must_use]
     pub fn keeps_awake(&self) -> bool {

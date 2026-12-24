@@ -1636,7 +1636,8 @@ pub struct PullFacts {
     pub applied: u64,
     /// The commit index this copy knows.
     pub commit: u64,
-    /// Whether this server says it is draining or retiring.
+    /// Whether this server says it is draining or retiring, or that its
+    /// disk is full (HEAL 2.11); `planner-hints.6`'s marker reads it.
     pub leaving: bool,
     /// Whether this server's main thread is stalled, as the front's
     /// verdict has reached this thread (`watch.rs`).
