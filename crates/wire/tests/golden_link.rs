@@ -468,14 +468,21 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
     Ok(match m.verb {
         frame::HELLO => {
             let h = link::hello(m.body)?;
-            let role = if h.role == Role::Member { "member" } else { "client" };
+            let role = match h.role {
+                Role::Member => "member",
+                Role::Client => "client",
+                Role::Directory => "directory",
+            };
+            let folds = list(h.folds.folds().map(|(s, f)| format!("{{\"schedule\":{},\"fold\":{}}}", num(s), num(f))));
             format!(
-                "{{\"form\":\"hello\",\"project\":{},\"version\":{},\"lowest\":{},\"role\":\"{role}\",\"member\":{},\"nonce\":{}}}",
+                "{{\"form\":\"hello\",\"project\":{},\"version\":{},\"lowest\":{},\"role\":\"{role}\",\"member\":{},\"disk\":{},\"nonce\":{},\"hashes\":{},\"folds\":{folds}}}",
                 text(h.project),
                 num(h.version),
                 num(h.lowest),
                 hex(&h.member),
-                hex(&h.nonce)
+                hex(&h.disk),
+                hex(&h.nonce),
+                list(h.hashes().map(hex))
             )
         }
         frame::PING => {

@@ -65,6 +65,7 @@ const MEMBERS: [Member<'static>; 3] = [
 const OPTS: NodeOpts<'static> = NodeOpts {
     project: "shop",
     member: [1; 16],
+    disk: [0x0d; 16],
     seed: [7; 16],
     index_key: kernel::index::Key::FIXED,
     members: &MEMBERS,

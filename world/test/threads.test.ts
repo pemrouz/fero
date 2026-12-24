@@ -194,7 +194,7 @@ test('one frame a thread took in two parts, and a frame sent again', () => {
 
 const hello = written((w) => {
   beginFrame(w)
-  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), nonce: new Uint8Array(16).fill(3) })
+  putHello(w, { project: 'shop', version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(3), hashes: [], folds: [] })
   sealFrame(w)
 })
 /** A client's link comes up. */

@@ -58,14 +58,18 @@ fn n_link_a_hello_that_does_not_read_or_of_another_version_closes_its_link() {
         }
         bodies.push((name.clone(), golden(&name)[6..].to_vec()));
     }
-    // Version 2, from SHAPES's member file; version 0; a body cut short;
-    // no body.
+    // Version 2, from SHAPES's member file; a directory link's two, which
+    // a member port does not take (SHAPES 7.3); version 0; a body cut
+    // short; no body.
     bodies.push(("msg-hello-member".into(), golden("msg-hello-member")[6..].to_vec()));
+    for name in ["msg-hello-directory", "msg-hello-directory-caller"] {
+        bodies.push((name.into(), golden(name)[6..].to_vec()));
+    }
     bodies.push(("version 0".into(), hello_to("shop", 0, Role::Client, [0; 16])));
     let cut = hello(Role::Client, [0; 16]);
     bodies.push(("cut".into(), cut[..cut.len() - 1].to_vec()));
     bodies.push(("empty".into(), Vec::new()));
-    assert_eq!(bodies.len(), 7);
+    assert_eq!(bodies.len(), 19);
     for (n, (name, body)) in bodies.iter().enumerate() {
         let link = u32::try_from(n).unwrap() + 1;
         assert_eq!(t.step(NodeIn::LinkUp { link, hello: body }), [(link, BAD_SHAPE)], "{name}");
@@ -147,7 +151,12 @@ fn n_link_node_s_hello_is_one_frame_of_version_1() {
     assert_eq!(m.len(), 1);
     assert_eq!(m[0].verb, HELLO);
     let h = wire::link::hello(m[0].body).unwrap();
-    assert_eq!((h.project, h.version, h.lowest, h.role, h.member), ("shop", 1, 1, Role::Member, [1; 16]));
+    assert_eq!(
+        (h.project, h.version, h.lowest, h.role, h.member, h.disk),
+        ("shop", 1, 1, Role::Member, [1; 16], [0x0d; 16])
+    );
+    // No code hash or fold version until Node holds a build's (HEAL 2.14).
+    assert_eq!((h.hashes, h.folds.count()), (&[][..], 0));
     assert_eq!(h.nonce, nonce([7; 16], 5));
     // Another link, another nonce; another seed, another nonce; the same
     // options and link, the same bytes.

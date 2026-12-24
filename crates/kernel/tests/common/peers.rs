@@ -88,7 +88,7 @@ pub fn hello(role: Role, member: [u8; 16]) -> Vec<u8> {
 /// A `HELLO` body to `project`, its highest version `version`.
 pub fn hello_to(project: &str, version: u8, role: Role, member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    put_hello(&mut m, &Hello { project, version, lowest: 1, role, member, nonce: [5; 16] }).unwrap();
+    put_hello(&mut m, &Hello { lowest: 1, role, member, ..Hello::client(project, version, [5; 16]) }).unwrap();
     m[6..].to_vec()
 }
 

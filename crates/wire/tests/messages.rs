@@ -70,7 +70,7 @@ fn ask_head(kind: AskKind, count: u64) -> AskHead<'static> {
 fn corpus() -> Vec<Vec<u8>> {
     let mut all = Vec::new();
     let mut m = Vec::new();
-    let hello = Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
+    let hello = Hello::client("shop", 1, [5; 16]);
     put_hello(&mut m, &hello).unwrap();
     all.push(core::mem::take(&mut m));
     put_hello(&mut m, &Hello { role: Role::Member, member: [9; 16], ..hello }).unwrap();
@@ -752,8 +752,8 @@ fn each_refusal_is_named() {
     let mut short = c[2].clone();
     short.pop();
     cases.push((short, Refused::PastEnd));
-    // HELLO: a role of 3; a client's member id.
-    cases.push((edit(0, 7, 8, &[3]), Refused::BadCode));
+    // HELLO: a role of 4; a client's member id.
+    cases.push((edit(0, 7, 8, &[4]), Refused::BadCode));
     cases.push((edit(0, 8, 9, &[1]), Refused::NotZero));
     // An ask of kind 3 or 4, and a stage past 2.
     let kind_at = 1;

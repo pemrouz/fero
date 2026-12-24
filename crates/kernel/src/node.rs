@@ -57,6 +57,9 @@ pub struct NodeOpts<'a> {
     pub project: &'a str,
     /// This server's member id.
     pub member: [u8; 16],
+    /// This server's disk id: its dir's incarnation (SHAPES 6.2 field 6),
+    /// which its `HELLO` names (7.3 field 7).
+    pub disk: [u8; 16],
     /// 16 bytes for this life's `HELLO` nonces: under a world the life's
     /// seed, in 1b bytes the shell reads from a random source once a life.
     pub seed: [u8; 16],
@@ -494,6 +497,8 @@ pub(crate) struct Lead {
 pub struct Node {
     pub(crate) project: String,
     pub(crate) member: [u8; 16],
+    /// `NodeOpts.disk`.
+    pub(crate) disk: [u8; 16],
     pub(crate) seed: [u8; 16],
     /// `NodeOpts.index_key`.
     pub(crate) index_key: Key,
@@ -671,6 +676,7 @@ impl Node {
         Node {
             project: String::from(o.project),
             member: o.member,
+            disk: o.disk,
             seed: o.seed,
             index_key: o.index_key,
             links,
@@ -1498,7 +1504,7 @@ impl Node {
     /// hands Node the `LinkUp` (server/DESIGN.md 2.11). A view: it changes
     /// nothing and is not on the tape.
     pub fn hello(&self, link: u32, out: &mut Vec<u8>) {
-        link::hello(&self.project, self.member, &self.seed, link, out);
+        link::hello(&self.project, self.member, self.disk, &self.seed, link, out);
     }
 
     /// The last step's asks, each its link, its flags and its body in its

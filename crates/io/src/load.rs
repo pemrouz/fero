@@ -39,7 +39,7 @@ use wire::ask::{begin_ask, put_ask_write, put_call, AskHead, AskKind, Guard, NO_
 use wire::change::{put_key, Step, Type};
 use wire::code::{DISK_FULL, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN};
 use wire::frame::{self, begin, end_message, seal, ANSWER, CAP, HELLO, VERSION};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::{put_hello, Hello};
 use wire::value::{put_value, Value};
 use wire::Keys;
 
@@ -373,14 +373,7 @@ impl Load {
         };
         let _ = s.tcp().set_read_timeout(Some(Duration::from_millis(2)));
         let nonce = clock::random16().unwrap_or([9; 16]);
-        let h = Hello {
-            project: &self.o.project,
-            version: VERSION,
-            lowest: VERSION,
-            role: Role::Client,
-            member: [0; 16],
-            nonce,
-        };
+        let h = Hello::client(&self.o.project, VERSION, nonce);
         let mut m = Vec::new();
         if put_hello(&mut m, &h).is_err() || s.write_all(&framed(&m)).is_err() {
             self.next_server();

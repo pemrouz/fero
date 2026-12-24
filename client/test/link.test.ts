@@ -106,7 +106,7 @@ test('a message a client is never sent closes its link: an ASK, an END, a second
       numbers: { stream: 1n, number: 0, floor: 0, before: 0 }, copy: 0, callId: 0, timeLeft: 0, stage: 0, rows: [], path: [], item: null, call: null,
     })),
     bytesOf((w) => putEnd(w, { sub: 1, code: 143, where: null, earliest: null })),
-    bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16) })),
+    bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16), hashes: [], folds: [] })),
   ]
   for (const m of msgs) {
     const { s, h, link } = await oneOut()
@@ -125,7 +125,7 @@ test('the server\'s HELLO must name the client\'s project and role 1, else the l
       void opened(s)
       await settle()
       const link = s.linkTo('a')
-      s.bytes(link, bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), nonce: new Uint8Array(16) })))
+      s.bytes(link, bytesOf((w) => putHello(w, { project: PROJECT, version: 1, lowest: 1, role: 'client', member: new Uint8Array(16), disk: new Uint8Array(16), nonce: new Uint8Array(16), hashes: [], folds: [] })))
       s.flush()
     } else {
       void opened(s)

@@ -18,15 +18,28 @@ const ZERO = new Uint8Array(16)
 
 test('HELLO and PING round trip, and refuse what has no form', () => {
   const hellos: Hello[] = [
-    { project: 'shop', version: 1, lowest: 1, role: 'client', member: ZERO, nonce: id(5) },
-    { project: 'café', version: 2, lowest: 1, role: 'member', member: id(9), nonce: id(5) },
+    { project: 'shop', version: 1, lowest: 1, role: 'client', member: ZERO, disk: new Uint8Array(16), nonce: id(5), hashes: [], folds: [] },
+    { project: 'café', version: 2, lowest: 1, role: 'member', member: id(9), disk: new Uint8Array(16), nonce: id(5), hashes: [], folds: [] },
+    { project: 'shop', version: 1, lowest: 1, role: 'member', member: id(9), disk: id(13), nonce: id(5), hashes: [id(0xa1), id(0xb2)],
+      folds: [{ schedule: 4n, fold: 1n }, { schedule: 4n, fold: 2n ** 64n - 1n }, { schedule: 5n, fold: 0n }] },
+    { project: '', version: 1, lowest: 1, role: 'directory', member: ZERO, disk: ZERO, nonce: id(5), hashes: [], folds: [] },
+    { project: 'shop', version: 1, lowest: 1, role: 'directory', member: id(9), disk: id(13), nonce: id(5), hashes: [id(0xa1)], folds: [] },
   ]
   for (const h of hellos) assert.deepEqual(again(putHello, (_, b) => readHello(b), h), h)
   for (const p of [{ clock: 0, draining: false, retiring: false }, { clock: 2 ** 53 - 1, draining: true, retiring: true }] as Ping[]) {
     assert.deepEqual(again(putPing, readPing, p), p)
   }
   const h = hellos[0] as Hello
+  const m = hellos[2] as Hello
   putRefuses(putHello, { ...h, member: id(1) }, 'NotZero')
+  putRefuses(putHello, { ...h, disk: id(1) }, 'NotZero')
+  putRefuses(putHello, { ...h, hashes: [id(1)] }, 'BadCount')
+  putRefuses(putHello, { ...h, folds: [{ schedule: 4n, fold: 1n }] }, 'BadCount')
+  putRefuses(putHello, { ...hellos[3] as Hello, disk: id(1) }, 'NotZero')
+  putRefuses(putHello, { ...hellos[4] as Hello, folds: [{ schedule: 4n, fold: 1n }] }, 'BadCount')
+  putRefuses(putHello, { ...m, folds: [{ schedule: 4n, fold: 1n }, { schedule: 4n, fold: 1n }] }, 'BadList')
+  putRefuses(putHello, { ...m, folds: [{ schedule: 2n ** 64n, fold: 1n }] }, 'Unencodable')
+  putRefuses(putHello, { ...m, hashes: [new Uint8Array(15)] }, 'Unencodable')
   putRefuses(putHello, { ...h, role: 'peer' as Hello['role'] }, 'Unencodable')
   putRefuses(putHello, { ...h, version: 256 }, 'Unencodable')
   putRefuses(putHello, { ...h, nonce: new Uint8Array(15) }, 'Unencodable')
@@ -34,16 +47,23 @@ test('HELLO and PING round trip, and refuse what has no form', () => {
   putRefuses(putPing, { clock: 2 ** 53, draining: false, retiring: false }, 'UnsafeNumber')
   putRefuses(putPing, { clock: -1, draining: false, retiring: false }, 'Unencodable')
   putRefuses(putPing, { clock: 1, draining: 1 as unknown as boolean, retiring: false }, 'Unencodable')
-  // The read: a role, then a client's member id; a clock past 2^53 only after the trailing bytes.
-  const hello = (role: string, member: string): Uint8Array => body('0473686f70' + '0101' + role + member + '05'.repeat(16))
-  refuses(() => readHello(hello('03', '00'.repeat(16))), 'BadCode')
+  // The read: a role, then a client's ids, its counts; a clock past 2^53 only after the trailing bytes.
+  const hello = (role: string, member: string, disk = '00'.repeat(16), counts = '0000'): Uint8Array =>
+    body('0473686f70' + '0101' + role + member + disk + '05'.repeat(16) + counts)
+  refuses(() => readHello(hello('04', '00'.repeat(16))), 'BadCode')
   refuses(() => readHello(hello('02', '01' + '00'.repeat(15))), 'NotZero')
+  refuses(() => readHello(hello('02', '00'.repeat(16), '01' + '00'.repeat(15))), 'NotZero')
+  refuses(() => readHello(hello('02', '00'.repeat(16), '00'.repeat(16), '01' + 'a1'.repeat(16) + '00')), 'BadCount')
+  refuses(() => readHello(hello('03', '00'.repeat(16), '00'.repeat(16), '000104' + '01')), 'BadCount')
+  refuses(() => readHello(hello('01', '01'.repeat(16), '00'.repeat(16), '00020401' + '0401')), 'BadList')
+  refuses(() => readHello(hello('01', '01'.repeat(16), '00'.repeat(16), '02' + 'a1'.repeat(16))), 'PastEnd')
   assert.equal(readHello(hello('01', '01' + '00'.repeat(15))).role, 'member')
+  assert.equal(readHello(hello('03', '01' + '00'.repeat(15))).role, 'directory')
   refuses(() => readHello(Uint8Array.of(...hello('02', '00'.repeat(16)), 0)), 'Trailing')
   // Two faults: a client's member id that is not zero, then a nonce cut short. wire checks the
-  // id before it reads the nonce, so NotZero; a role that is not 1 or 2 before a cut member id.
-  refuses(() => readHello(hello('02', '01' + '00'.repeat(15)).subarray(0, 32)), 'NotZero')
-  refuses(() => readHello(hello('03', '01' + '00'.repeat(15)).subarray(0, 12)), 'BadCode')
+  // ids before it reads the nonce, so NotZero; a role that is not 1 to 3 before a cut member id.
+  refuses(() => readHello(hello('02', '01' + '00'.repeat(15)).subarray(0, 48)), 'NotZero')
+  refuses(() => readHello(hello('04', '01' + '00'.repeat(15)).subarray(0, 12)), 'BadCode')
   putRefuses(putHello, { ...h, member: id(1), nonce: new Uint8Array(15) }, 'NotZero')
   refuses(() => readPing(0, body('0000000000002000')), 'UnsafeNumber')
   refuses(() => readPing(0, body('0000000000002000' + '00')), 'Trailing')
@@ -467,7 +487,7 @@ test('ANSWER: each code SHAPES 11.7 names reads with the fields 7.5 gives it, an
 
 test('the link writers refuse a text that is not a string, and a list that is not a list, as Unencodable', () => {
   const NaS = 5 as unknown as string
-  const hello: Hello = { project: 'shop', version: 1, lowest: 1, role: 'client', member: ZERO, nonce: id(5) }
+  const hello: Hello = { project: 'shop', version: 1, lowest: 1, role: 'client', member: ZERO, disk: new Uint8Array(16), nonce: id(5), hashes: [], folds: [] }
   putRefuses(putHello, { ...hello, project: NaS }, 'Unencodable', 'a project that is a number')
   const check = { name: 'orders', version: 1, incarnation: 0 }
   const call = ask({ kind: 'call', rows: ['u1'], item: null, call: { method: 'add', arg: 1 } })

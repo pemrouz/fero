@@ -78,6 +78,8 @@ pub const SOCKET_ROWS: &[(&str, Row)] = &[
 
 const PROJECT: &str = "shop";
 const SEED: [u8; 16] = [3; 16];
+/// Each side's disk id, which its `HELLO` names.
+const DISK: [u8; 16] = [0x0d; 16];
 
 // ---- bytes ----
 
@@ -103,7 +105,7 @@ fn frame_of(messages: &[Vec<u8>]) -> Vec<u8> {
 /// A `HELLO` message.
 fn hello_msg(project: &str, role: Role, member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello { project, version: VERSION, lowest: VERSION, role, member, nonce: [5; 16] };
+    let h = Hello { role, member, ..Hello::client(project, VERSION, [5; 16]) };
     put_hello(&mut m, &h).unwrap();
     m
 }
@@ -521,7 +523,7 @@ impl Side {
         let (atx, asks) = sync_channel(inbox);
         let (rtx, returns) = channel();
         let ups = Ups { members: mtx, asks: atx, returns: rtx, kernel: Some(bound_bell()) };
-        let opts = Opts { cluster, open: false, seed: SEED, dials, asks: None, keys };
+        let opts = Opts { cluster, open: false, seed: SEED, disk: DISK, dials, asks: None, keys };
         let (links, to) = Links::start(opts, ups).map_err(|e| format!("{e:?}"))?;
         Ok(Side { links: Some(links), to, members, asks, returns, m: Vec::new(), a: Vec::new(), sent: BTreeMap::new() })
     }
@@ -621,7 +623,7 @@ fn member_hello(hosts: &[String], me: usize, link: u32) -> Vec<u8> {
     let hosts: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let c = Cluster::new(PROJECT, &hosts, me).unwrap();
     let mut f = Vec::new();
-    link::hello(&c, &SEED, link, &mut f);
+    link::hello(&c, DISK, &SEED, link, &mut f);
     f
 }
 
@@ -845,6 +847,7 @@ fn the_newer_member_link_wins_with_a_real_node() -> Result<(), String> {
     let mut node = Node::new(&NodeOpts {
         project: PROJECT,
         member: cluster.mine().name,
+        disk: cluster.mine().name,
         seed: SEED,
         index_key: kernel::index::Key::FIXED,
         members: &members,

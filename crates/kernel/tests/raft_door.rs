@@ -73,6 +73,7 @@ fn opts<'a>(member: [u8; 16], members: &'a [Member<'a>], raft: Dials) -> NodeOpt
     NodeOpts {
         project: "shop",
         member,
+        disk: member,
         seed: [7; 16],
         index_key: kernel::index::Key::FIXED,
         members,

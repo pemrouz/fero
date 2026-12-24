@@ -66,7 +66,7 @@ use wire::flow::{
 };
 use wire::frame::{self, Splice};
 use wire::hand::{self, put_hand_in, put_number};
-use wire::link::{self, put_hello, put_ping, Hello, Ping, Role};
+use wire::link::{self, put_hello, put_ping, Hello, Ping};
 use wire::num::len64;
 use wire::record::{put_change_record, put_mark_record, put_outcome_record, Body, Numbers, Outcome};
 use wire::value::{put_value, Value};
@@ -569,7 +569,7 @@ fn the_link_message_writers_keep_the_buffer_s_block_and_the_reads_a_warm_room() 
         methods: 0,
         check: None,
     };
-    let hello = Hello { project: "shop", version: 1, lowest: 1, role: Role::Client, member: [0; 16], nonce: [5; 16] };
+    let hello = Hello::client("shop", 1, [5; 16]);
     let mut buf: Vec<u8> = Vec::with_capacity(1 << 16);
     let (place, room) = (buf.as_ptr(), buf.capacity());
     for _ in 0..10 {

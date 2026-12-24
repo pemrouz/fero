@@ -23,7 +23,7 @@ use std::time::Duration;
 use kernel::resource_id;
 use wire::flow::{delta, end, put_sub, snap, STATE, WHOLE};
 use wire::frame::{self, begin, seal, CAP, DELTA, END, HELLO, PING, SNAP, VERSION};
-use wire::link::{put_hello, Hello, Role};
+use wire::link::{put_hello, Hello};
 use wire::Keys;
 
 use crate::clock;
@@ -66,7 +66,7 @@ pub struct Watched {
 /// The first frame of a link: its `HELLO`, then its two `SUB`s.
 #[must_use]
 pub fn first_frame(project: &str, id: &[u8; 16], nonce: [u8; 16]) -> Vec<u8> {
-    let h = Hello { project, version: VERSION, lowest: VERSION, role: Role::Client, member: [0; 16], nonce };
+    let h = Hello::client(project, VERSION, nonce);
     let mut f = Vec::new();
     begin(&mut f);
     let _ = put_hello(&mut f, &h);
@@ -243,7 +243,7 @@ mod tests {
         let m: Vec<_> = read.messages().collect();
         assert_eq!(m.iter().map(|m| m.verb).collect::<Vec<_>>(), vec![HELLO, frame::SUB, frame::SUB]);
         let h = wire::link::hello(m[0].body).unwrap();
-        assert_eq!((h.project, h.role), ("shop", Role::Client));
+        assert_eq!((h.project, h.role), ("shop", wire::link::Role::Client));
         for (g, m) in (0u16..).zip(&m[1..]) {
             let s = wire::flow::sub(m.body).unwrap();
             assert_eq!((s.sub, s.resource, s.selector, s.mode, s.group), (u64::from(g) + 1, id, WHOLE, STATE, g));

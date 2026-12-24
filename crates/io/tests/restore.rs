@@ -56,7 +56,7 @@ fn head(from: u64, to: u64, term: u64) -> Head {
 
 fn hello(member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello { project: "shop", version: 1, lowest: 1, role: Role::Member, member, nonce: [5; 16] };
+    let h = Hello { role: Role::Member, member, ..Hello::client("shop", 1, [5; 16]) };
     put_hello(&mut m, &h).unwrap();
     m[6..].to_vec()
 }
@@ -114,6 +114,7 @@ impl Run {
         let opts = NodeOpts {
             project: "shop",
             member: ME,
+            disk: ME,
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,
@@ -755,6 +756,7 @@ fn group_opts(thread: u64) -> NodeOpts<'static> {
     NodeOpts {
         project: "shop",
         member: ME,
+        disk: ME,
         seed: [7; 16],
         index_key: kernel::index::Key::FIXED,
         members: &MEMBERS,

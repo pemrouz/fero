@@ -877,7 +877,7 @@ fn a_servers_node_hashes_each_group_by_a_key_from_the_life_key_in_node_e() {
     let life = Key::new(made.key);
     let names: Vec<&str> = hosts.iter().map(String::as_str).collect();
     let cluster = ::io::names::Cluster::new(PROJECT, &names, 0).unwrap();
-    let mut node = ::io::server::node_of(&made, &cluster);
+    let mut node = ::io::server::node_of(&made, &cluster, [0; 16]);
     let (mut tape, mut out) = (Tape::off(), NodeOut::default());
     node.step(NodeIn::Line(LineCall::Open { name: "k", options: &[8, 0] }), &mut tape, &mut out);
     let r = out.line;

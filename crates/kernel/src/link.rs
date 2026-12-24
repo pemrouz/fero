@@ -123,8 +123,10 @@ impl Links {
             !self.up.contains_key(&link),
             "kernel: LinkUp for link {link}, which is up, is the caller's fault (server/DESIGN.md 2.5)"
         );
+        // A member port takes no directory link (SHAPES 7.3, "A directory
+        // link's `HELLO`s").
         let h = match wire::link::hello(hello) {
-            Ok(h) if h.version == VERSION => h,
+            Ok(h) if h.version == VERSION && h.role != Role::Directory => h,
             _ => {
                 out.closed.push((link, BAD_SHAPE));
                 return;
@@ -399,11 +401,13 @@ impl<'a> Iterator for Asks<'a> {
 }
 
 /// Writes into `out` Node's `HELLO` for `link`, one whole frame: its
-/// project, version 1, lowest 1, role member, its member id and the link's
-/// nonce (`links.2`'s server half). The link layer sends it once, first.
-pub(crate) fn hello(project: &str, member: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
+/// project, version 1, lowest 1, role member, its member id and disk id,
+/// the link's nonce (`links.2`'s server half), and no code hash or fold
+/// version, until Node holds a build's (spec/HEAL.md 2.14). The link layer
+/// sends it once, first.
+pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello { project, version: VERSION, lowest: VERSION, role: Role::Member, member, nonce: nonce(seed, link) };
+    let h = Hello { role: Role::Member, member, disk, ..Hello::client(project, VERSION, nonce(seed, link)) };
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
     seal(out, &[]);
 }

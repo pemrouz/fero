@@ -1045,6 +1045,7 @@ impl FullWorld {
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
             member,
+            disk: member,
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
@@ -3326,14 +3327,7 @@ mod tests {
         let EndAt::Server { link: Some(nl), .. } = e.world().links[&wl].ends[1] else { panic!("no server end") };
         let mut f = Vec::new();
         frame::begin(&mut f);
-        let h = wire::link::Hello {
-            project: PROJECT,
-            version: 1,
-            lowest: 1,
-            role: wire::link::Role::Client,
-            member: [0; 16],
-            nonce: [5; 16],
-        };
+        let h = wire::link::Hello::client(PROJECT, 1, [5; 16]);
         wire::link::put_hello(&mut f, &h).expect("a HELLO writes");
         let ping = wire::link::Ping::at(START_MS);
         wire::link::put_ping(&mut f, ping).expect("a PING writes");

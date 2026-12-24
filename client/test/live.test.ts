@@ -300,7 +300,7 @@ const notNowServer = async (code: number): Promise<{ address: string, copies: Ma
         beginFrame(out)
         for (const m of readFrame(f).messages) {
           if (m.verb === HELLO) {
-            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })
             continue
           }
           if (m.verb !== ASK) continue
@@ -378,7 +378,7 @@ const doneServer = async (port: number): Promise<{ close: () => void }> => {
         beginFrame(out)
         for (const m of readFrame(f).messages) {
           if (m.verb === HELLO) {
-            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })
+            putHello(out, { project: 'p', version: 1, lowest: 1, role: 'member', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })
             continue
           }
           if (m.verb !== ASK) continue
@@ -512,7 +512,7 @@ const serverProc = async (port: number, killOnWrite: boolean, pushAfterSub = fal
     '      beginFrame(out)',
     '      for (const m of readFrame(f).messages) {',
     '        if (m.verb === HELLO) {',
-    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), nonce: new Uint8Array(16).fill(7) })',
+    '          putHello(out, { project: \'p\', version: 1, lowest: 1, role: \'member\', member: new Uint8Array(16).fill(9), disk: new Uint8Array(16), nonce: new Uint8Array(16).fill(7), hashes: [], folds: [] })',
     '          continue',
     '        }',
     '        if (m.verb === SUB) {',

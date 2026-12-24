@@ -264,6 +264,7 @@ impl T {
         let o = NodeOpts {
             project: "shop",
             member: [1; 16],
+            disk: [1; 16],
             seed: [7; 16],
             index_key: kernel::index::Key::FIXED,
             members: &MEMBERS,

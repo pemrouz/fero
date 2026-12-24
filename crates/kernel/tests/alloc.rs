@@ -808,6 +808,7 @@ mod room {
                     let o = NodeOpts {
                         project: "shop",
                         member: *me,
+                        disk: *me,
                         seed: [u8::try_from(n).unwrap() + 1; 16],
                         index_key: kernel::index::Key::FIXED,
                         members: &THREE,

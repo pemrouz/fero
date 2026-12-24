@@ -171,9 +171,9 @@ pub const SHARED_PIECE: u64 = 64 << 10;
 /// through it and reads the key each group hashes by (kernel DESIGN 2.2,
 /// fix 1).
 #[must_use]
-pub fn node_of(made: &Made, cluster: &Cluster) -> Node {
+pub fn node_of(made: &Made, cluster: &Cluster, disk: [u8; 16]) -> Node {
     let members = cluster.for_node();
-    Node::new(&made.opts(cluster.mine().name, &members))
+    Node::new(&made.opts(cluster.mine().name, disk, &members))
 }
 
 /// The product's answer to a halt: the refusal's sentence and its code
@@ -311,6 +311,7 @@ impl Server {
             cluster: cluster.clone(),
             open: false,
             seed,
+            disk: life.member(),
             dials: o.links,
             asks: o.asks.clone(),
             keys: o.tls.clone(),
@@ -346,7 +347,8 @@ impl Server {
         let (template_made, template_cluster) = (made.clone(), cluster.clone());
         // Node holds `Rc`s, so it is made on the kernel thread, from the
         // record just written.
-        let make = move || node_of(&made, &cluster);
+        let disk = life.member();
+        let make = move || node_of(&made, &cluster, disk);
         let mut tape = if o.tape_off {
             Tape::off()
         } else {

@@ -525,7 +525,7 @@ export class Script {
   /** Puts the server's HELLO on link `link`. */
   hello(link: number, h: Partial<Hello> = {}): void {
     const end = this.#ends.get(link) as End
-    putHello(end.out, { project: this.#serverProject, version: 1, lowest: 1, role: 'member', member: id16(9), nonce: id16(7), ...h })
+    putHello(end.out, { project: this.#serverProject, version: 1, lowest: 1, role: 'member', member: id16(9), disk: new Uint8Array(16), nonce: id16(7), hashes: [], folds: [], ...h })
     end.waiting = true
   }
 
