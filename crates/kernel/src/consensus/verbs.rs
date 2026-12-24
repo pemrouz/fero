@@ -119,9 +119,10 @@ pub(crate) fn bound() -> u64 {
     rule!("links.7", verbs::MOST, off = u64::MAX)
 }
 
-/// Whether `verb` is one of Raft's (SHAPES 7.4).
+/// Whether `verb` is one of Raft's (SHAPES 7.4), or `QUIET`, which goes
+/// to its group's copy as they do (spec/HEAL.md 2.9).
 pub(crate) const fn is_verb(verb: u8) -> bool {
-    verbs::is_raft(verb)
+    verbs::is_raft(verb) || verb == wire::frame::QUIET
 }
 
 /// A member's batch, copied out of its frame into an entry's data, with
@@ -165,6 +166,10 @@ pub(crate) fn check(
     keys: &mut Keys,
     marks: &mut Vec<Option<Checked>>,
 ) -> bool {
+    if verb == wire::frame::QUIET {
+        let m = wire::raft_heal::read(verb, flags, body, bound());
+        return m.is_ok_and(|m| m.head.from == from && m.head.to == to);
+    }
     let Ok(v) = verbs::read(verb, flags, body, bound()) else { return false };
     if v.head().from != from || v.head().to != to {
         return false;

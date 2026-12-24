@@ -343,6 +343,11 @@ impl Links {
         self.up.get(&link).map(|l| l.role)
     }
 
+    /// The member on `link`, while it is a member's link that is up.
+    pub(crate) fn member_of(&self, link: u32) -> Option<[u8; 16]> {
+        self.up.get(&link).filter(|l| l.role == Role::Member).map(|l| l.member)
+    }
+
     /// Whether `link` is up.
     pub(crate) fn is_up(&self, link: u32) -> bool {
         self.up.contains_key(&link)

@@ -907,7 +907,7 @@ impl Node {
         match input {
             NodeIn::LinkUp { link, hello } => {
                 self.links.up(*link, hello, &self.project, out);
-                self.ping_up(*link, out);
+                self.member_up(*link, out);
             }
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
@@ -922,6 +922,7 @@ impl Node {
             }
             NodeIn::Frame { link, bytes } => {
                 self.links.frame(*link, bytes, out);
+                self.heard_on(*link);
                 self.route(out);
                 self.verbs_in();
                 self.clocks_in();
@@ -965,6 +966,7 @@ impl Node {
             ),
             NodeIn::Part { link, list, bytes } => {
                 self.links.frame_part(*link, bytes, list, out);
+                self.heard_on(*link);
                 self.route(out);
                 self.verbs_in();
                 self.clocks_in();
@@ -1315,6 +1317,7 @@ impl Node {
             for (resource, group, point) in out.reads.drain(..) {
                 d.read_index((resource, group), point);
             }
+            d.made();
             // What the copies said, swapped with the drive's spare list,
             // so both keep their room (CP1's cuts).
             let mut said = core::mem::take(&mut d.heard);
@@ -1342,6 +1345,7 @@ impl Node {
         }
         d.sends.clear();
         d.sent.clear();
+        self.quiet_out(&mut d, out);
         out.rows.append(&mut d.rows);
         out.flush |= core::mem::take(&mut d.flush);
         out.backs.append(&mut d.backs);
@@ -1398,48 +1402,9 @@ impl Node {
     /// steady time it came (`writer-time.1`).
     fn clocks_in(&mut self) {
         for &(member, clock) in self.links.pings() {
-            if let Some(n) = (0u32..).zip(&self.cluster).find(|(_, s)| s.id == member).map(|(n, _)| n) {
+            if let Some(n) = self.number_of(&member) {
                 self.readings.came(n, clock, self.now);
             }
-        }
-    }
-
-    /// At a tick, a `PING` to each member whose link is due one (`link-pings.1`, in `consensus/ping.rs`), carrying this server's
-    /// wall clock and its disk's level ([`Node::ping`]): while a group is here, or always with [`crate::Dials::ping_idle`].
-    /// Under `Threads::Group` the front alone, every `ping_ms` whatever else it sent (spec/SHELL.md 2.15).
-    fn pings(&mut self, out: &mut NodeOut) {
-        let d = self.drive.as_mut().expect(IN);
-        let (ping_ms, most_ms) = match self.thread {
-            Some(crate::hub::FRONT) => (d.dials().ping_ms, d.dials().ping_ms),
-            Some(_) => return,
-            None if !d.any() && !d.dials().ping_idle => return,
-            None => (d.dials().ping_ms, d.dials().ping_most_ms),
-        };
-        let mut due = Vec::new();
-        for s in self.cluster.iter().filter(|s| s.id != self.member) {
-            if let Some(link) = self.links.member(&s.id) {
-                if d.pings.due(link, self.now, ping_ms, most_ms) {
-                    due.push(link);
-                }
-            }
-        }
-        let mut msg = Vec::new();
-        self.ping(&mut msg);
-        for link in due {
-            self.send(link, &msg, out);
-        }
-    }
-
-    /// A member's link that came up gets a `PING` at once, its first frame after `HELLO`, as at a
-    /// tick (`link-pings.1`; spec/SHELL.md 2.6): under `Threads::Group` from the front alone (2.15).
-    fn ping_up(&mut self, link: u32, out: &mut NodeOut) {
-        let front = self.thread.is_none_or(|t| t == crate::hub::FRONT);
-        let d = self.drive.as_mut().expect(IN);
-        let member = self.cluster.iter().any(|s| s.id != self.member && self.links.member(&s.id) == Some(link));
-        if front && member && d.pings.up(link, self.now) {
-            let mut msg = Vec::new();
-            self.ping(&mut msg);
-            self.send(link, &msg, out);
         }
     }
 
@@ -1451,6 +1416,10 @@ impl Node {
         let d = self.drive.as_mut().expect(IN);
         let mut marks = self.links.marks().iter();
         for (verb, flags, body) in self.links.verbs() {
+            if verb == wire::frame::QUIET {
+                d.quiet_take(flags, body);
+                continue;
+            }
             let (g, m) = crate::consensus::verbs::read(verb, flags, body, &mut marks)
                 .expect("kernel: a verb the link's read took reads again");
             if g.group < 2 && d.holds((g.resource, g.group)) {

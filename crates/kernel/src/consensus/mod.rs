@@ -15,6 +15,7 @@
 //! - a `MsgStorageApply` gives its entries to apply, and its answer steps
 //!   back in once Node has applied them.
 
+pub(crate) mod hush;
 pub(crate) mod log;
 pub(crate) mod ping;
 pub(crate) mod verbs;
@@ -29,8 +30,10 @@ use rule::rule;
 use wire::num::{ix, ix64, len64};
 use wire::tape::Group;
 
+use self::hush::{Hush, In};
 use self::log::Log;
 use crate::input::Entry;
+use crate::quiet::{Quiet, NEVER};
 
 /// The dials of Node's own Raft (spec/SHELL.md 2.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -405,6 +408,13 @@ struct Copy {
     /// Each voter's read in flight, by Raft id, named by its last index:
     /// at most one a voter, ended by an answer that ends there.
     asked: BTreeMap<u64, u64>,
+    /// Its quiet state (spec/HEAL.md 2.9); the turn it takes its Raft tick
+    /// in, none while quiet; the due last put in the drive's heap; and the
+    /// read indexes Node asked that have no read state yet (quiet's busy).
+    quiet: Quiet,
+    turn: Option<u32>,
+    due: u64,
+    reading: u32,
 }
 
 /// A voter's pin on its read-backs.
@@ -494,6 +504,8 @@ pub(crate) struct Drive {
     rd: raft::Ready,
     /// What went on each member link, for the pings.
     pub(crate) pings: ping::Pings,
+    /// Quiet copies' shared part (spec/HEAL.md 2.9).
+    pub(crate) hush: Hush,
     /// The read-backs asked since Node last took them.
     pub(crate) backs: Vec<Back>,
     /// Each resource whose copies handed out a row in this life, with how
@@ -585,6 +597,7 @@ impl Drive {
         assert!(peers.iter().all(|&p| p != 0), "kernel: a peer id of 0 is the caller's fault (2.6)");
         let mut life = [0; 8];
         life.copy_from_slice(&seed[..8]);
+        let hush = Hush::new(&dials, &peers, me);
         Drive {
             dials,
             peers,
@@ -613,6 +626,7 @@ impl Drive {
             stirred: Vec::new(),
             rd: raft::Ready::default(),
             pings: ping::Pings::default(),
+            hush,
             backs: Vec::new(),
             wrote: BTreeMap::new(),
             restoring: VecDeque::new(),
@@ -790,18 +804,14 @@ impl Drive {
             pins: BTreeMap::new(),
             ticks: 0,
             asked: BTreeMap::new(),
+            quiet: self.hush.quiet(self.id()),
+            turn: None,
+            due: NEVER,
+            reading: 0,
         };
         self.stirred.push(key);
         self.copies.insert(key, copy);
-        // The first turn with room; with none, the one that holds the
-        // fewest, the lowest at a tie.
-        let turn = self.turns.iter().position(|t| len64(t) < TURN_FILL).or_else(|| {
-            let fewest = (0..).zip(&self.turns).min_by_key(|&(n, t)| (t.len(), n));
-            fewest.map(|(n, _)| n)
-        });
-        let turn = &mut self.turns[turn.expect("kernel: a Raft tick has a turn or more")];
-        let at = turn.binary_search(&key).unwrap_or_else(|at| at);
-        turn.insert(at, key);
+        self.take_turn(key);
     }
 
     /// One piece of a restore's rows (tape kind 6): every row from chain
@@ -902,6 +912,7 @@ impl Drive {
         self.held.retain(|h| h.key.0 != resource);
         self.applied.retain(|a| a.0 .0 != resource);
         self.said.retain(|s| s.0 .0 != resource);
+        self.quiet_close(resource);
     }
 
     /// A tick at steady time `now` (milliseconds): each copy takes one Raft
@@ -915,6 +926,7 @@ impl Drive {
     /// in one step, which every other input would wait for (spec/SHELL.md
     /// 2.15).
     pub(crate) fn tick(&mut self, now: u64) {
+        self.quiet_now(now);
         let Some(last) = self.ticked else {
             self.ticked = Some(now);
             return;
@@ -932,6 +944,8 @@ impl Drive {
         } else {
             (self.ticked, self.passed) = (Some(last + n * len), by - n * turns);
         }
+        // A quiet copy whose due has passed takes its look first.
+        self.looks();
         for t in 0..turns {
             let round = |upto: u64| (upto + turns - t) / turns;
             let due = if n > ELECTION_TICK { ELECTION_TICK } else { (round(by) - round(before)).min(ELECTION_TICK) };
@@ -951,9 +965,14 @@ impl Drive {
                     }
                 }
                 self.drain(key);
+                for _ in 0..due {
+                    self.feed(key, In::Tick);
+                }
             }
             self.turns[ix64(t)] = keys;
         }
+        // What the quiet copies made, and their turns, before the floors.
+        self.made();
         // The floor at every tick, whether or not a Raft tick went by.
         self.floors();
     }
@@ -1143,6 +1162,7 @@ impl Drive {
         if let Some(done) = &mut self.done {
             done.push(Done::Sealed { group: key, batch: batch.clone() });
         }
+        self.feed(key, In::Write);
         let Some(c) = self.copies.get_mut(&key) else { return };
         match c.node.propose(Some(batch)) {
             Ok(()) => c.proposed = true,
@@ -1160,7 +1180,9 @@ impl Drive {
     /// A read index for fresh point `point`: its context is the life's tag,
     /// then the point.
     pub(crate) fn read_index(&mut self, key: Key, point: u64) {
+        self.feed(key, In::Write);
         let Some(c) = self.copies.get_mut(&key) else { return };
+        c.reading += 1;
         let mut ctx = Vec::with_capacity(16);
         ctx.extend_from_slice(&self.life);
         ctx.extend_from_slice(&point.to_le_bytes());
@@ -1172,6 +1194,7 @@ impl Drive {
     /// copy here is dropped: a peer may open a resource first. A message
     /// Raft refuses is dropped, as etcd's loop drops it.
     pub(crate) fn step(&mut self, key: Key, m: pb::Message) {
+        self.quiet_steps(key, &m);
         let Some(c) = self.copies.get_mut(&key) else { return };
         let _ = c.node.step(m);
         self.drain(key);
@@ -1243,7 +1266,7 @@ impl Drive {
     /// A message to a peer, as its verb; dropped when it names no server
     /// of the cluster or has no verb.
     fn send(&mut self, key: Key, m: &pb::Message) {
-        let Some(to) = self.server(m.get_to()) else { return };
+        let Some(to) = self.server(m.get_to()).filter(|_| self.quiet_sends(key, m)) else { return };
         let at = self.sent.len();
         if verbs::put(&mut self.sent, Group { resource: key.0, group: key.1 }, m) {
             let len = u32::try_from(self.sent.len() - at).expect("kernel: a verb is shorter than 4 GiB");
@@ -1281,6 +1304,7 @@ impl Drive {
         if c.lt.is_some() && (!leads || c.lt != Some(term)) {
             c.lt = None;
             c.proposed = false;
+            c.reading = 0;
             self.said.push((key, Said::Lost));
         }
         let mut gained = false;
@@ -1288,6 +1312,7 @@ impl Drive {
             let tail = owned(&c.log.from(c.applied + 1));
             self.said.push((key, Said::Gained { term, tail }));
             c.lt = Some(term);
+            c.reading = 0;
             gained = true;
         }
         let lead = st.soft_state.lead;
@@ -1331,6 +1356,9 @@ impl Drive {
             }
             let mut p = [0; 8];
             p.copy_from_slice(point);
+            if let Some(c) = self.copies.get_mut(&key) {
+                c.reading = c.reading.saturating_sub(1);
+            }
             self.said.push((key, Said::Read { index: rs.index, point: u64::from_le_bytes(p) }));
         }
         if gained {

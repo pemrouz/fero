@@ -7,7 +7,7 @@
 //! down within its bound; and with `PING`s too far apart for an election
 //! no copy goes quiet.
 
-use std::collections::VecDeque;
+use alloc::collections::VecDeque;
 
 use kernel::quiet::State;
 use kernel::{LineCall, Node, NodeIn, NodeOpts, NodeOut, Tape};
@@ -247,6 +247,8 @@ fn quiet_followers_whose_leader_is_cut_off_elect_another_and_it_steps_down() {
 #[test]
 fn a_thread_whose_copies_are_all_quiet_parks_until_its_next_due() {
     let mut c = settled();
+    // A tick takes the floors of the copies the last frames stirred.
+    c.run(1);
     for n in 0..3 {
         let at = c.node(n).idle_until().expect("a thread of quiet copies parks");
         assert!(at > c.now && at <= c.now + E + 2, "server {n} parks until {at}, at {}", c.now);

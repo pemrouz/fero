@@ -274,6 +274,25 @@ impl Node {
         }
     }
 
+    /// When the lapse writer next may remove a lease, as steady
+    /// milliseconds, for a park's end (spec/HEAL.md 2.9): for each group
+    /// this copy leads, its gain's wait or its first lease's end, the later,
+    /// the writer time a batch sealed now would carry read as running with
+    /// the wall.
+    pub(crate) fn next_lapse(&self) -> Option<u64> {
+        let s = &self.sessions;
+        let number = s.resource?;
+        let ends = (0u32..).zip(&s.groups).filter_map(|(g, gs)| {
+            let gained = gs.gained.filter(|&at| at != u64::MAX)?;
+            let first = gs.rows.values().map(|l| l.time.saturating_add(s.session_ms)).min()?;
+            let h = self.resources.get(&number)?.groups[ix(g)].as_ref()?;
+            let stamp = self.wall.max(h.g.time.end);
+            let end = self.now.saturating_add(first.saturating_sub(stamp)).saturating_add(1);
+            Some(gained.saturating_add(s.election_ms).max(end))
+        });
+        ends.min()
+    }
+
     /// At each tick: each `#sessions` group this copy leads, once
     /// `election_ms` has passed since its gain, removes each lease that
     /// has lapsed and has no remove out.
