@@ -179,15 +179,22 @@ pub(crate) fn check(
     }
     if let Verb::Append(x) = v {
         if x.fields.kind == Kind::Entries {
-            if x.entries().any(|e| matches!(e.data, Data::Member(_))) {
-                return false;
+            // One walk of the entries. A verb that reads false leaves the
+            // marks as they were, so no later verb's batch takes one of its.
+            let at = marks.len();
+            let read = x.entries().all(|e| match e.data {
+                Data::Empty => true,
+                Data::Member(_) => false,
+                Data::Batch(b) => {
+                    let read =
+                        rule!("batch-checksum.1", wire::batch::read(b, keys).map(|r| Some(r.checked())), off = Ok(None));
+                    read.map(|mark| marks.push(mark)).is_ok()
+                }
+            });
+            if !read {
+                marks.truncate(at);
             }
-            for b in x.entries().filter_map(|e| e.data.batch()) {
-                let read =
-                    rule!("batch-checksum.1", wire::batch::read(b, keys).map(|r| Some(r.checked())), off = Ok(None));
-                let Ok(mark) = read else { return false };
-                marks.push(mark);
-            }
+            return read;
         }
     }
     true
