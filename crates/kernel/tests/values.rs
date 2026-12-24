@@ -9,9 +9,10 @@
 //!   at the commit carrying the result, what is missing, the bounds, what
 //!   is not a number, and one row written by ops many times wherever its
 //!   records sit;
-//! - V8: sizes (`writer-judging.8`): a field op or a plain field write
-//!   that would take a row past 64 MiB (5.16 pick 5), and an op whose ask
-//!   could never fit with 8 bytes more;
+//! - V8: sizes (`writer-judging.8`): a field op, a plain field write (60
+//!   steps deep, a batch's item and a whole hand-in's change among them)
+//!   or a merge that would take a row past 64 MiB (5.16 pick 5), and an op
+//!   whose ask could never fit with 8 bytes more;
 //! - V9: a repeat of an op carries its version and no result (the hand-in
 //!   half is in `tests/hand.rs`);
 //! - V10: what stays left out;
@@ -32,20 +33,21 @@
 #![allow(clippy::float_arithmetic)]
 
 use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
-use kernel::{EndItem, Input, Reply};
+use kernel::{CallAsk, EndItem, Input, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_each};
 use wire::ask::{put_ask_write, AskParts, Guard, Item, Write};
 use wire::change::{Step, Type};
 use wire::code::NO_LEADER;
+use wire::hand::Outcome as Ended;
 use wire::op::Op;
 use wire::record::{Body, Outcome, HAS_MARK};
 use wire::value::Value;
 use wire::{Keys, Reader};
 
 mod common;
-use common::ask::{add, enc, key, num, obj, op, remove, set, text, DERIVER, G, O, P};
-use common::bench::{conflict, done, made, refused, Bench, Said};
+use common::ask::{add, batch, enc, key, num, obj, op, remove, set, text, Ask, DERIVER, G, O, P};
+use common::bench::{conflict, done, hand_in, head, made, refused, Bench, Said};
 
 fn float(x: f64) -> Value {
     Value::Float(x.to_bits())
@@ -512,6 +514,98 @@ fn v8_a_plain_field_write_keeps_its_row_within_64_mib() {
     assert_eq!(j.answer(n), done(n, seq + 3));
 }
 
+/// V8, a plain field write 60 steps deep, the most a path takes: each
+/// new step adds its name and 3 bytes more to the row (its name's length,
+/// the object's tag and its count), which the change's bytes do not hold,
+/// so a row and change that together stay below 64 MiB can still pass it.
+/// One byte past is `too-large`; at 64 MiB it is taken.
+#[test]
+fn v8_a_deep_field_write_is_reckoned_with_each_step() {
+    const ROW_CAP: usize = 64 << 20;
+    let names = ["a"; 60];
+    let deep = || set("big", &names, Value::Int(1));
+    // What the deep set adds to a small row: 4 bytes a step.
+    let mut k = Bench::lead(1);
+    k.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    k.through();
+    let before = k.value("big").unwrap().len();
+    k.ask(deep());
+    k.through();
+    let grows = k.value("big").unwrap().len() - before;
+    assert_eq!(grows, 60 * 4, "a 1-byte name, its length, the tag and the count, a step");
+    let mut j = Bench::lead(1);
+    j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    j.through();
+    let each = 1_000_000;
+    for k in 0..67 {
+        j.ask(set("big", &[&format!("f{k:02}")], Value::Bytes(vec![7; each])));
+        j.through();
+    }
+    let now = j.value("big").unwrap().len();
+    // The last field: its name's length and 4 bytes, the bytes' tag, and
+    // a 3-byte length; the row then `grows` less one below 64 MiB.
+    let last = ROW_CAP - grows + 1 - now - 1 - 4 - 1 - 3;
+    j.ask(set("big", &["last"], Value::Bytes(vec![7; last])));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP - grows + 1);
+    let n = j.ask(deep());
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE), "one byte past 64 MiB");
+    assert_eq!(j.count(), 0, "a first send's refusal leaves no record");
+    let seq = j.end_seq("big") + 1;
+    j.ask(set("big", &["last"], Value::Bytes(vec![7; last - 1])));
+    j.through();
+    let n = j.ask(deep());
+    assert_eq!(j.answer(n), done(n, seq + 1));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
+}
+
+/// V8, a plain field write as a batch's item and as a whole hand-in's
+/// change (spec/SURFACE.md 5.16 pick 5; 5.8): on a row one byte below 64
+/// MiB, a field set that would take it past is `too-large`, the whole
+/// refused; one that keeps its size is taken.
+#[test]
+fn v8_a_plain_field_write_in_a_batch_or_a_whole_hand_in_keeps_its_row_within_64_mib() {
+    const ROW_CAP: usize = 64 << 20;
+    let mut j = Bench::lead(1);
+    j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    j.through();
+    let each = 1_000_000;
+    for k in 0..67 {
+        j.ask(set("big", &[&format!("f{k:02}")], Value::Bytes(vec![7; each])));
+        j.through();
+    }
+    let now = j.value("big").unwrap().len();
+    let last = ROW_CAP - 1 - now - 1 - 4 - 1 - 3;
+    j.ask(set("big", &["last"], Value::Bytes(vec![7; last])));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP - 1);
+    // A new field `m`: its name, its length, the int's 2 bytes.
+    let past = || set("big", &["m"], Value::Int(1));
+    let n = j.ask(batch(&[set("o", &[], Value::Int(1)), past()]));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE), "a batch's item");
+    assert_eq!(j.count(), 0, "nothing of the batch is logged");
+    let n = j.ask(batch(&[set("o", &[], Value::Int(1)), set("big", &["n"], Value::Int(2))]));
+    assert_eq!(j.answer(n).code, 0, "the same size, taken");
+    j.through();
+    // A call on `["p", "h"]`, then its hand-in taken whole: the answers
+    // wait on the open batch, which holds the call's take.
+    let rows = key(P, "h");
+    let steps = Reader::new(&rows).steps().unwrap();
+    let reply = Reply { link: 9, tag: 4, ask: 1_000, session: 9 };
+    j.step(Input::Call(CallAsk { reply, stream: 100, number: 1, floor: 0, copy: 0, before: 0, rows: steps }));
+    let call = |s: &Said| (s.link, s.ask) == (9, 1_000);
+    let whole = |change: Ask| hand_in(&head((9, 1_000)), Ended::Goes, true, &[change]);
+    j.step(Input::HandIn(&whole(past())));
+    let codes: Vec<u8> = j.waiting().iter().filter(|s| call(s)).map(|s| s.code).collect();
+    assert_eq!(codes, [TOO_LARGE], "a whole hand-in's change");
+    j.through();
+    j.step(Input::HandIn(&whole(set("big", &["n"], Value::Int(3)).numbered(2))));
+    let codes: Vec<u8> = j.through().iter().filter(|s| call(s)).map(|s| s.code).collect();
+    assert_eq!(codes, [0], "the same size, taken");
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP - 1);
+}
+
 /// V8, a merge (spec/SURFACE.md 5.16 pick 5; 5.9): a merge whose field
 /// sets would take its row past 64 MiB is `too-large` whole, a final
 /// refusal, and one that brings it to 64 MiB is taken; a key set over a
@@ -734,6 +828,8 @@ fn v11_writer_judging_8_switched_off_bites() {
         &[
             "v8_a_field_op_keeps_its_row_within_64_mib",
             "v8_a_plain_field_write_keeps_its_row_within_64_mib",
+            "v8_a_deep_field_write_is_reckoned_with_each_step",
+            "v8_a_plain_field_write_in_a_batch_or_a_whole_hand_in_keeps_its_row_within_64_mib",
             "v8_a_merge_keeps_its_row_within_64_mib",
             "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large",
         ],

@@ -653,23 +653,24 @@ fn f2_a_fence_made_by_a_raise_put_back_or_dropped_goes_with_it() {
     assert_eq!(applied(&t.on[1 - t.lead]), applied(&t.on[t.lead]));
 }
 
+/// The most bytes a whole-row set of `x` to bytes can hold while its
+/// record's most stays `under` bytes below an empty batch's room.
+fn filling(under: u64) -> usize {
+    let room = ROOM_MOST - under - RECORD_MOST - u64::try_from(ask::key(P, "x").len()).unwrap() - 1;
+    let mut n = room - 1;
+    while 1 + u64::from(wire::num::varint_len(n)) + n > room {
+        n -= 1;
+    }
+    assert_eq!(1 + u64::from(wire::num::varint_len(n)) + n, room, "the most is exactly {under} below the room");
+    usize::try_from(n).unwrap()
+}
+
 /// F2: a lock's bytes are reckoned at the cap: the more-flags byte and
 /// field 13. A set whose record's most is 7 bytes below an empty batch's
 /// room takes the lock `job` at (0, 5), and one 6 bytes below is
 /// `too-large` under it, though it fits with none.
 #[test]
 fn f2_a_locks_bytes_are_reckoned_at_the_cap() {
-    // The most bytes a whole-row set of `x` to bytes can hold while its
-    // record's most stays `under` bytes below the room.
-    let filling = |under: u64| {
-        let room = ROOM_MOST - under - RECORD_MOST - u64::try_from(ask::key(P, "x").len()).unwrap() - 1;
-        let mut n = room - 1;
-        while 1 + u64::from(wire::num::varint_len(n)) + n > room {
-            n -= 1;
-        }
-        assert_eq!(1 + u64::from(wire::num::varint_len(n)) + n, room, "the most is exactly {under} below the room");
-        usize::try_from(n).unwrap()
-    };
     // The lock's bytes: the more-flags byte, the name's length and its 3
     // bytes, and the token's two varints.
     assert_eq!(1 + 1 + 3 + 1 + 1, 7);
@@ -683,6 +684,31 @@ fn f2_a_locks_bytes_are_reckoned_at_the_cap() {
         let data = j.seal();
         assert!(u64::try_from(data.len()).unwrap() <= CAP);
     }
+}
+
+/// F2: a single write with a ttl and a lock is reckoned with both
+/// (`Group::one`): the ttl's 11 bytes and the lock's 7. A set whose
+/// record's most is 18 bytes below an empty batch's room is taken with
+/// both, and one 17 below is `too-large`, though it fits with either
+/// alone.
+#[test]
+fn f2_a_ttl_beside_a_lock_is_reckoned_at_the_cap() {
+    let write = |under: u64, ttl: bool, lock: bool| {
+        let a = set("x", &[], Value::Bytes(vec![0; filling(under)]));
+        let a = if ttl { a.ttl(100) } else { a };
+        let a = if lock { a.under("job", v(5)) } else { a };
+        // A seal first gives the group its writer time, which a ttl needs.
+        let mut j = Bench::lead(1);
+        j.at(1_000).seal();
+        let n = j.ask(a);
+        let code = said(&j, n, 0).0;
+        assert!(u64::try_from(j.at(1_100).seal().len()).unwrap() <= CAP);
+        code
+    };
+    assert_eq!(write(17, true, false), DONE, "a ttl alone fits");
+    assert_eq!(write(17, false, true), DONE, "a lock alone fits");
+    assert_eq!(write(17, true, true), TOO_LARGE, "both: a byte past the room");
+    assert_eq!(write(18, true, true), DONE, "both: at the room");
 }
 
 /// F2: a batch's item under a lock is reckoned with the lock's bytes: the
