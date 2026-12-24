@@ -4,7 +4,7 @@
 //! is green with every rule on and some table goes red with the rule off, so
 //! the rule is seen to bite (the design's gate 10).
 
-use crate::args::{flag, panic_text, quiet_hook};
+use crate::args::{panic_text, quiet_hook, rule_off};
 use sim::kernel_events::{Table, TABLES};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
@@ -37,12 +37,10 @@ fn events_verdict(off: Option<&str>, all: usize, green: usize, bit: usize) -> (b
 /// line each. With `--off <id>`, each table green with every rule on runs
 /// again with `id` switched off.
 pub(crate) fn kernel_events(args: &[String]) -> ExitCode {
-    let given = args.iter().any(|a| a == "--off");
-    let off = flag(args, "--off").filter(|id| !id.starts_with("--"));
-    if given && off.is_none() {
-        eprintln!("sim-run kernel-events: --off names one rule id");
-        return ExitCode::from(2);
-    }
+    let off = match rule_off(args, "kernel-events", "--off") {
+        Ok(off) => off,
+        Err(refused) => return refused,
+    };
     // A table's panic is reported on its line, not by the hook.
     quiet_hook();
     let (mut green, mut bit) = (0, 0);

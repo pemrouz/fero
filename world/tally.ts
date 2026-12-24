@@ -276,6 +276,12 @@ const tally = async (out: string, jobs: number, tables: boolean): Promise<number
   const wasm = modulePath()
   const plants: Plant[] = []
   const kernelIds = new Set(pages[0]?.ids ?? [])
+  // A red seed is a catch only if the same seeds are green with every rule on.
+  const on = await cached(out, 'beside-on', () => exec(simRun, ['beside', 'hands', '1', '20']))
+  if (!/^ok beside hands: 20 seeds$/m.test(on)) {
+    process.stdout.write(`FAIL tally: the kernel and its plain model part with every rule on\n`)
+    return 1
+  }
   for (const id of kernelIds) {
     if (!halves.get(id)?.has('rust')) continue
     const text = await cached(out, `beside-${id}`, () => exec(simRun, ['beside', 'hands', '1', '20', '--off', id]))

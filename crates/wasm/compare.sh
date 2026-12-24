@@ -103,10 +103,11 @@ case "${1:-check}" in
   trap)
     sides "$TARGET/trap" --features sim/trap-width || { echo "FAILED wasm compare trap: a build failed"; exit 1; }
     n=$(grep -cv '^ok' "$WORK/native.txt")
+    m=$(grep -cv '^ok' "$WORK/wasm.txt")
     same=$(grep -v '^ok' "$WORK/native.txt" | grep -cxFf "$WORK/wasm.txt")
-    if [ "$NATIVE_EXIT" != 0 ] || [ "$WASM_EXIT" != 0 ] || [ "$n" = 0 ]; then
+    if [ "$NATIVE_EXIT" != 0 ] || [ "$WASM_EXIT" != 0 ] || [ "$n" = 0 ] || [ "$n" != "$m" ]; then
       grep -h '^FAIL' "$WORK/native.txt" "$WORK/wasm.txt"
-      echo "FAILED wasm compare trap: each side must run every seed (native exited $NATIVE_EXIT, WASM $WASM_EXIT, $n lines)"
+      echo "FAILED wasm compare trap: each side must run every seed (native exited $NATIVE_EXIT with $n lines, WASM $WASM_EXIT with $m)"
       exit 1
     fi
     if [ "$same" != 0 ]; then echo "FAILED wasm compare trap: $same of $n seed lines are the same with the trap planted"; exit 1; fi

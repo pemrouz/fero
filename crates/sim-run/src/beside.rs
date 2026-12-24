@@ -1,7 +1,7 @@
 //! `beside`: seeds of the kernel held to the plain model, step by step
 //! (`sim::beside`).
 
-use crate::args::{flag, panic_text, quiet_hook};
+use crate::args::{panic_text, quiet_hook, rule_off};
 use sim::beside::{run, Kind, Seen, KINDS};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::ExitCode;
@@ -21,7 +21,10 @@ pub(crate) fn beside(args: &[String]) -> ExitCode {
         eprintln!("sim-run beside: no kind {name}; there are {:?}", KINDS.map(|k| k.name));
         return ExitCode::from(2);
     };
-    let off: Option<&'static str> = flag(args, "--off").map(|id| &*String::leak(id.to_string()));
+    let off = match rule_off(args, "beside", "--off") {
+        Ok(off) => off,
+        Err(refused) => return refused,
+    };
     quiet_hook();
     for seed in start..start + count {
         // A new list each seed: what the runs must see is the tests' matter.
@@ -47,6 +50,7 @@ mod tests {
         let two = code(ExitCode::from(2));
         assert_eq!(code(beside(&args(&["beside", "base", "1", "1"]))), two);
         assert_eq!(code(beside(&args(&["beside", "writes", "1"]))), two);
+        assert_eq!(code(beside(&args(&["beside", "writes", "1", "1", "--off"]))), two, "a flag with no id");
         assert_eq!(code(beside(&args(&["beside", "writes", "1", "2"]))), code(ExitCode::SUCCESS));
     }
 }

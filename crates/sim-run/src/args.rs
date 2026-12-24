@@ -1,5 +1,7 @@
 //! What the modes share: the flags they read and how a panic is reported.
 
+use std::process::ExitCode;
+
 /// The text of a panic, from its payload.
 pub(crate) fn panic_text(p: &(dyn std::any::Any + Send)) -> String {
     match (p.downcast_ref::<String>(), p.downcast_ref::<&str>()) {
@@ -21,6 +23,22 @@ pub(crate) fn quiet_hook() {
 /// The value after a flag such as `--off`.
 pub(crate) fn flag<'a>(args: &'a [String], name: &str) -> Option<&'a str> {
     args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str)
+}
+
+/// The rule that `flag` switches off in the mode named, if the flag is given.
+/// One with no id after it is refused: every rule would be on, and the green
+/// run would read as a rule that does not bite.
+pub(crate) fn rule_off(args: &[String], mode: &str, name: &str) -> Result<Option<&'static str>, ExitCode> {
+    if !args.iter().any(|a| a == name) {
+        return Ok(None);
+    }
+    match flag(args, name).filter(|id| !id.starts_with("--")) {
+        Some(id) => Ok(Some(&*String::leak(id.to_string()))),
+        None => {
+            eprintln!("sim-run {mode}: {name} names one rule id");
+            Err(ExitCode::from(2))
+        }
+    }
 }
 
 #[cfg(test)]

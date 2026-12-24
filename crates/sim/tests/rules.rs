@@ -7,8 +7,8 @@
 //! - no file takes code or bytes from a file the scans never read: no
 //!   `#[path = ...]`, alone or in a `cfg_attr`, no `include!`,
 //!   `include_str!` or `include_bytes!`, and no module declared with no body
-//!   (`mod name;`) but in `lib.rs`, the crate's root, and `kernel_events.rs`,
-//!   whose tables are files of its folder. So the scans read every
+//!   (`mod name;`) but in `lib.rs`, the crate's root, and in `beside.rs` and
+//!   `kernel_events.rs`, whose parts are files of their folders. So the scans read every
 //!   file the crate builds, from `src/` down, and the plain model (the wall
 //!   below) cannot run another file's code, `wire`'s included, under its own
 //!   name;
@@ -78,8 +78,9 @@ fn outline_mods(joined: &Joined) -> Vec<usize> {
     out
 }
 
-/// The files that declare modules with no body: the crate's root, and the
-/// event tables, whose modules are in their own folder, `kernel_events/`.
+/// The files that declare modules with no body: the crate's root, and the runs
+/// beside the plain model and the event tables, whose modules are in their own
+/// folders, `beside/` and `kernel_events/`.
 const DECLARES: [&str; 3] = ["lib.rs", "beside.rs", "kernel_events.rs"];
 
 /// What reads a file while building, and so brings in code or bytes the
@@ -500,7 +501,10 @@ fn reexports(joined: &Joined) -> Vec<usize> {
 /// made there. `num.rs` names no other module. `words.rs`, the shared types, names
 /// no module of the kernel's side in its shipped code: not `kernel_copy`, nor
 /// `kernel_events`. So code from the path,
-/// `wire`'s CRC say, cannot reach the codec through `num.rs`.
+/// `wire`'s CRC say, cannot reach the codec through `num.rs`. And `words.rs`
+/// holds no free function but `slot_of`, which the kernel's side may not take
+/// (see `shared_code`): one that both sides call would judge for both, and
+/// they would agree on its mistake.
 fn bridges(words: &str, num: &str) -> Vec<String> {
     let mut broken = Vec::new();
     for (name, text) in [("words.rs", words), ("num.rs", num)] {
@@ -522,6 +526,10 @@ fn bridges(words: &str, num: &str) -> Vec<String> {
         for line in &lines {
             if has_word(&line.bare, "KernelCopy") {
                 broken.push(format!("{name}:{}: names the path", line.n));
+            }
+            let free = !line.code.starts_with(' ') && has_word(&line.code, "fn");
+            if name == "words.rs" && free && !has_word(&line.code, "slot_of") {
+                broken.push(format!("{name}:{}: a function both sides could call", line.n));
             }
         }
     }
@@ -560,7 +568,7 @@ fn the_bridge_scan_can_fail() {
         assert!(!bridges(&words, &format!("{early}{bad}\n{num}")).is_empty(), "hidden in num.rs: {bad}");
         assert!(bridges(&words, &format!("{}{num}", test_module(bad))).is_empty(), "seen in num.rs's unit test: {bad}");
     }
-    let in_lead = [
+    let in_words = [
         "pub use crate::beside::kernel_copy::KernelCopy;",
         "pub(crate) use crate::beside::run;",
         "fn f() { crate::beside::kernel_copy::cut(); }",
@@ -568,8 +576,9 @@ fn the_bridge_scan_can_fail() {
         "fn f() { super::kernel_events::run(); }",
         "type Shown = KernelCopy;",
         "fn f() { crate::beside::r#kernel_copy::cut(); }",
+        "pub fn judge(a: &Ask) -> u8 { 0 }",
     ];
-    for bad in in_lead {
+    for bad in in_words {
         assert!(!bridges(&format!("{bad}\n{words}"), &num).is_empty(), "not seen in words.rs: {bad}");
         assert!(!bridges(&format!("{early}{bad}\n{words}"), &num).is_empty(), "hidden in words.rs: {bad}");
         assert!(
@@ -581,7 +590,7 @@ fn the_bridge_scan_can_fail() {
     // comment are fine.
     let fine = [
         "use crate::trace::Sum;",
-        "pub fn reuse(used: u32) -> u32 { used }",
+        "pub struct Reuse { used: u32 }",
         "let s = \"pub use crate::beside::kernel_copy::x;\"; // pub use KernelCopy",
     ];
     for line in fine {
@@ -708,7 +717,7 @@ const WIRE_TESTS: [&str; 2] = ["hand_readers.rs", "slot.rs"];
 
 /// The test files that name the crate `wire`, but [`WIRE_TESTS`]' two, and
 /// those that name the crate `kernel`, any of them, as `file:line`. A test
-/// reaches the kernel only through `sim`'s path to it (`sim::beside::kernel_copy`),
+/// reaches the kernel only through `sim`'s own runs (`sim::beside::run`),
 /// so a test that says it names no `wire` or `kernel` item is held to it.
 fn wire_in_tests() -> Vec<String> {
     let mut files = Vec::new();
