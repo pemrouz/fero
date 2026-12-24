@@ -371,6 +371,15 @@ Once `#sessions` commits a lapse, Node feeds the session's id to each group of e
 - Ended sessions have two layers, applied and log end, as streams do. A loss forgets an end that never committed.
 - With its switch off, `client-sessions.5` lets the attempt go on to the `gap` check, and `client-sessions.9` answers at once.
 
+#### Rows tied to a session
+
+A **tied** row goes when its session lapses (SURFACE 5.17). The tie is the stream of the write that made the row, so it needs no field.
+- **Known sessions** (`presence-rows.5`). Node keeps, on each kernel thread, the sessions whose lease row's register it has applied in `#sessions` and whose lapse it has not: `sessions.rs` adds one at the apply of a lease row made, and takes it out with the lapse. A tied write of a session neither known nor lapsed is answered `retry` at the door, before the group's step, so the judge never sees it; a lapsed session's goes on, to step 2a. Across kernel threads a register is handed to every thread once, after its apply, by the relay that carries lapses: one phase, since a thread that does not know it yet only says `retry`. A thread's first open hands it the life's whole set, as with lapses.
+- **Two layers**, as the ends' are (Rows with an end): the judge ties and unties the log end, the apply the applied layer. A whole-row write with bit 1 ties its row to the record's stream; one without unties it; a whole remove and an expiry untie it; a field write keeps it. A loss or a drop sets each tie back to its applied value; a gain folds the tail in. A batch or a whole hand-in put back undoes its ties, last first.
+- **Where the ties sit.** A flag in the place says a row has a tie, and the ties sit in a side table by place, with an index by session for the removes, so an untied row costs no byte and a plain write reads only flags it reads now.
+- **The removes** (`presence-rows.6`). A fed lapse queues the session on the leader's copy. At the next seal, after the ends', the leader logs an expiry of each row tied to it at the log end, reason 4, while each fits the batch; the rest wait for the next seal. A gain queues each fed session with rows tied at the log end. A group that takes no write still seals: the feed is a wake, as an end is. A follower queues nothing.
+- **A marked write, a write in stream 0 or of a stream with bit 63** with bit 1 is `BadKind` where it is read, since no lease binds those streams.
+
 #### Refusals, and what a resend is told
 
 | Kind | Which | Record | When it goes |

@@ -103,7 +103,7 @@ Slice 4 makes no need of the hosted stage harder:
 
 **Not built yet:**
 - **A missing parent** (`shape-rule.1`). A field write whose parent is missing is to be refused `absent-path`, before the judge's other checks. Today a clean `{}` is made there. It waits for the simulator's plain model (7.2 item 13).
-- **Rows tied to a session** (`presence-rows.4` to `.6`). A row written `while: 'session'` carries its session, which is the write's stream, so the tie is a flag and no field. The leader takes it only once the session's record has committed, and refuses one tied to a session it does not know. When a lapse commits in `#sessions`, which Node already feeds to the groups of every other resource (V5-54), each group led here removes that session's rows by records in its own log, with the reason `session`.
+- **Rows tied to a session** (`presence-rows.4` to `.6`): framed in 5.17.
 - **`rows: false`** (`stream-rows.1`, `.2`). Such a resource logs its records, sends them on and folds none; the kernel is told so at the open. An op, a claim or a guard on it is refused `no-rows`, and so is a `get`, a `connect` or a `past` on its lens, by the client. Which side refuses the op is open (7.2 item 10).
 - **Smaller gaps** of ops (5.6), of merges and rooms (7.2 items 17 to 19) and of `ttl` and `touch` (5.13).
 
@@ -304,7 +304,7 @@ Its own page: [STEPS.md](STEPS.md).
 What each part needs of [SHAPES.md](SHAPES.md), where a byte is drawn before any code. To fill a field SHAPES marks open, or to add one at a message's end by its growth rules (11.11), is the builder's. To change a field that slice 1 fixed is a card.
 
 1. **An op.** Built (5.6): field 16 of an ask (7.5); the result in field 10 of an `ANSWER`.
-2. **An ask's more flags** (7.5 field 14). A ttl is built (5.13); a lock rides its guard (5.16). Not drawn: the session tie, bit 1, which has no field.
+2. **An ask's more flags** (7.5 field 14). A ttl is built (5.13); a lock rides its guard (5.16); a session tie is bit 1, with no field (5.17).
 3. **An expiry and a remove that fero made.** Built (5.13): record kind 3 with a reason byte, `ttl`, `max`, `where` or `session`. An entry of `changes()` is to show the reason.
 4. **A room write's `ASK`.** Built (5.9).
 5. **`CREDIT`** (7.6). Not drawn. SHAPES's draft has it for each subscription, and the rule for each link, so it is to take subscription number 0, which means the link. The grant for writes is to be a field at the end of `ANSWER` that may be skipped.
@@ -884,6 +884,30 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 
 **Read:** a plain write 9,611.56 (base 9,645.28); a record 6,442.98, 6,442.83 (6,445.51, 6,445.32), and 6,293.86, 6,265.17 at PK2's rows (6,301.23, 6,272.54); a follower's 5,732.24 (5,785.14). Under a lock, at a million rows less the client (cachegrind, 2 MiB last level), at 1, 1,000 and 100,000 names (4,096, 382,062, 400,629 fences): a write 5,931, 5,979 and 6,055, misses 3.68, 5.39 and 5.42 (4,959 and 3.76 under a version); a follower's record 6,648, 6,751 and 6,872, misses 6.04, 7.03 and 7.05 (5,732 and 5.03). A refused field write: 6.2 million (`fence_counts`, a test build).
 
+### 5.17 Rows tied to a session
+
+A row written `while: 'session'` is **tied** to the writer's session: it goes when the session's lease lapses in `#sessions` (V5-54), as a presence row should. The tie is the write's stream, which is the client's session (the client's page, 2.7), so a record holds it as a flag (`presence-rows.4`). A group's leader takes a tied write only from a session whose lease its server has applied (`presence-rows.5`), and once a lapse is fed to the group, its leader removes the session's rows by expiries in its own log (`presence-rows.6`).
+
+The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1); the known sessions, the ties and the order of the removes, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Rows tied to a session").
+
+**The picks.** Each is the builder's (V5-40).
+
+1. **What ties.** A whole-row set, plain or an op, on a row's lens and in the array form, and a batch's row item, with `while: 'session'`. A field write keeps its row's tie as it is; `while` on one stays `field-ttl`. A later whole-row write without `while` unties the row, and one under another session ties it to that one. A ttl and a tie may stand together: whichever ends first removes the row. `while` on a remove, `set(fn)`, a touch, a merge, a room write, a marked write and a handler's write is `bad-arg` (a handler's stream has no lease yet: [server DESIGN](../server/DESIGN.md) 2.12), and so is any `while` on a client made without a lease.
+2. **When the client sends it.** Only once its lease's register is `done`; before, it waits, as a write waits for its link. After a lapse, a tied write not yet sent goes under the new session.
+3. **A session the server does not know** (`presence-rows.5`). Each kernel thread keeps the sessions whose register it has applied and whose lapse it has not. A tied write of a session neither among them nor lapsed is refused `retry` before it is judged, so it is logged nowhere; the client sends it again by itself. So `retry` is only one server's apply behind another's answer. A register crosses to every kernel thread in one phase, since a thread that does not know it yet only says `retry` (SHELL 2.15). A lapsed session's goes on to its group, and meets `lapsed` as every attempt of it does now.
+4. **The tie on every copy** (`presence-rows.4`). The apply notes each tied row's session as applied and at the log end, as the ends are (5.13 pick 4). A batch or hand-in put back undoes the log end's ties. A row with no tie costs no byte.
+5. **The removes** (`presence-rows.6`). When a group is fed a lapse, its leader logs an expiry of each row tied to that session at the log end, reason 4 `session` (SHAPES 11.3), in its next batch, as a ttl's (5.13 pick 3). A new leader does the same at its gain for each fed session that still has rows. A follower writes none. A row that ended first by its ttl is gone; the second finds no row.
+
+**The tests.** `crates/kernel/tests/tied.rs`: S1 runs seeded tied, untied and field writes, ttls, put backs, registers and lapses, losses and gains, against a model of the ties and the known sessions on a leader and a follower, checking every answer, record's flag and expiry, both layers and the tables' sizes each step; S2 names each case. `wire`'s goldens hold a tied record and an ask's bit 1. The client's tests cover pick 1's forms and pick 2's wait. Each bites on a planted form and with each rule off.
+
+**The readings**, on the fat LTO build (V5-73), against v5 before ties, lines fixed first.
+
+| Reading | Line |
+|---|---|
+| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base |
+| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses |
+| A lapse fed to a group with 1, 100 and 10,000 rows tied to the session: the leader's instructions a row removed | recorded |
+
 ## 6. Order of work
 
 Each step has a short code, which comments, tests and other pages use.
@@ -962,7 +986,9 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **34. A plain handed-in write that no batch could hold is taken while the batch before waits for its place in the log** (5.6, "A gap, not fixed yet"). Its record passes 1 MiB; it should be `too-large`, as a hand-in taken whole already is. The way: the same check in `crates/kernel/src/hand.rs`, for each write. Closes at A3's next frame, with item 16.
 - **35. The fence table has no bound** (5.16): an applied fence stays (`fence-tokens.2`), and a cap that dropped one would let an older holder through. The bound is in how the lock library names locks, and closes with it (slice 6).
 - **36. The simulator meets locks.** `undrawn` in `crates/sim-run/tests/kernel.rs` gains `"fence-tokens.1"`, `"fence-tokens.2"` (`[&str; 14]`), biting in the kernel's `tests/fences.rs`, switched. KM5 leaves out a `lock` guard, judged now; it takes an add of a text, as the kernel's `G::LeftOut` (`tests/nodes/mod.rs`): in `crates/sim/src/kernel_events/bench.rs`, `Ask`'s `lock` becomes `text_add`, `write()`'s guard `self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)))`, and a `text_add` returns `put_ask_op_write(&mut out, self.marked, &rows, &path, &bytes(&Value::Text("a".into())), guard, Op::Add)`'s bytes; in `marks.rs`, KM5 asks `.text_add()`, "an add of a text is left out". Until then KM5 and four sim-run tests are red. Closes with the world lane's next change there.
-- **37. The snapshot's fence table** (SHAPES 9, field 8, table 2): the cut writes the applied layer, by slot and then name, rising, and the load fills both layers. Until then a copy loaded from one has no fences; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
+- **37. The snapshot's fences, ends and ties** (SHAPES 9, field 8). Table 2 holds the fences, by slot and then name, rising; no table holds a row's end (5.13) or its tie (5.17) yet. The cut writes the applied layer and the load fills both. Until then a copy loaded from one has none of them, so its rows never expire nor go with their session; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
+- **38. No world draws a tie** (5.17), as none draws a lock: `undrawn` in `crates/sim-run/tests/kernel.rs` gains `presence-rows.4` to `.6`, biting in the kernel's `tests/tied.rs`, switched. The exact change is named at the build.
+- **39. A server with no copy of a `#sessions` group** never knows that group's sessions, so it refuses their tied writes `retry`, and it is fed no lapse of them either. In slice 1 every server holds every group. Closes with slice 2's placement (`presence-rows.6`'s one follow a process).
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
