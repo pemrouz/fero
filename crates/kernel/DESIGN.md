@@ -228,6 +228,7 @@ Past step 5 only writes go on. Step 6 reads the ask's form and the row's shape, 
 | a ttl before the term's first seal | `retry` |
 | the path names one of the other eleven names of `Object.prototype` | left out |
 | more than an empty batch could hold | `too-large` |
+| a `lock` guard whose token is below the fence at the log end | `fenced` with the fence (`fence-tokens.1`) |
 | a field write below bytes by a name that is not an index or `length` | `bad-shape` (`shape-rule.3`) |
 | a parent on the path that cannot hold the step | `bad-shape` or `sparse-hole` (`shape-rule.2`) |
 | a field write to a row not there | `absent-row` (`judged-writes.6`) |
@@ -296,6 +297,15 @@ A ttl becomes an end, W + ttl. **W** is the largest writer time of the leader's 
 - A **touch** (`judged-writes.5`) logs a whole-row set of the value at the log end with a new end, so no copy learns a new kind of record. On a row not there it is `absent-row`. It is reckoned once the value is read: `too-large` past an empty batch's room, `retry` if it does not fit what is left.
 - A **seal** first stamps W, then makes an expiry record for each row whose end is below W, the earliest first, while each fits the batch; the rest wait for the next seal (`writer-time.5`). An expiry is in the slot leader's own stream and makes no answer. A group that takes no write still seals once an end passes: Node keeps each group's earliest end as a wake (`Group::take_wake`).
 - Two flags in the place's word 4 say whether it has an end, applied and at the log end. The ends sit in a side table, so a row with no end costs no byte. The leader's heap of ends is built at a gain and after a drop, and goes at a loss. A moved end leaves its old pair, skipped when popped; the heap is made again past twice the live ends plus `SLACK`, 64.
+
+#### Fences
+
+A **fence** is the highest lock token the group has seen for one lock name in one slot (SURFACE 5.16). `fences.rs` holds them.
+- **Two layers**, as the stream table's: the judge reads and raises the log end; the apply raises the applied layer at each record that carries a lock. A loss or a drop sets each entry a dropped tail row raised back to its applied value; a gain folds the tail into the log end from the applied layer. An entry is never taken out (`fence-tokens.2`).
+- **The index** is its own open addressing table, keyed by SipHash-1-3 of the slot and the name under the group's key, as the stream table's is. The names sit in one arena.
+- **The test** (`fence-tokens.1`) is step 6's row after `too-large`: from the ask and the table, before any read of the row, since a fence is about the writer.
+- **The raise** (`fence-tokens.2`) comes as the write's first record is put: the fence at the log end rises to the token, and that record carries the lock, more-flags bit 2 and field 13. A remove of nothing's outcome carries it too. A refusal raises nothing and carries none. A batch or a whole hand-in put back undoes its raises with its records; each item sees the raises of the items before it.
+- **A marked write** refused `fenced` is never logged, a resend's included, so its mark does not rise (V5-20 item 16).
 
 #### Batches
 

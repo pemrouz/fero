@@ -103,7 +103,7 @@ Slice 4 makes no need of the hosted stage harder:
 
 **Not built yet:**
 - **A missing parent** (`shape-rule.1`). A field write whose parent is missing is to be refused `absent-path`, before the judge's other checks. Today a clean `{}` is made there. It waits for the simulator's plain model (7.2 item 13).
-- **Fences** (`fence-tokens.1`, `.2`). A write under a lock token below the highest its group has seen for that lock is refused `fenced`. Each write taken under the lock raises the highest. The group keeps it after the lock's row is gone, in its judging tables, and so in its snapshot (slice 2).
+- **Fences** (`fence-tokens.1`, `.2`): 5.16.
 - **Rows tied to a session** (`presence-rows.4` to `.6`). A row written `while: 'session'` carries its session, which is the write's stream, so the tie is a flag and no field. The leader takes it only once the session's record has committed, and refuses one tied to a session it does not know. When a lapse commits in `#sessions`, which Node already feeds to the groups of every other resource (V5-54), each group led here removes that session's rows by records in its own log, with the reason `session`.
 - **`rows: false`** (`stream-rows.1`, `.2`). Such a resource logs its records, sends them on and folds none; the kernel is told so at the open. An op, a claim or a guard on it is refused `no-rows`, and so is a `get`, a `connect` or a `past` on its lens, by the client. Which side refuses the op is open (7.2 item 10).
 - **Smaller gaps** of ops (5.6), of merges and rooms (7.2 items 16 to 19) and of `ttl` and `touch` (5.13).
@@ -922,6 +922,31 @@ A **notice** tells the main thread that a row changed since the last **take**, t
 
 **The reading V5-72 rests on**, counted: the listened take of a merge of 8,192 keys was 8,192 notices and 1.7 GB, and is one notice and 425,864 bytes. A plain write stayed within the 5 instructions of V5-70. One cost is known: another record on a row that has a notice already, outside a run, reads about 40 instructions more while nothing listens.
 
+### 5.16 Locks and fences
+
+A **lock** is a named row a writer holds for a while; its **token** is the version of the write that took it, so a later holder's is larger. The group's leader keeps a **fence**, the highest token it has seen for each lock in each slot, and refuses `fenced` a write under a token below it (`fence-tokens.1`), so a holder that lost its lock unknowing cannot write over the next one's work. Each write taken under a lock raises the fence, which stays after the lock row is gone (`fence-tokens.2`). The lock library, `lock(name)`, is later (`lock-rows`); until then a token is any version a writer hands in. No rule, budget, bar or word a user reads moves.
+
+The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the table and the judge's order, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Fences").
+
+**The picks.** Each is the builder's (V5-40).
+
+1. **What passes.** A token equal to the fence, since a holder writes many times under one. A resend of a write that committed gets its answer, never `fenced`: a repeat is answered before any check.
+2. **What raises.** Every write taken: a set or remove of a row or a field, an op, a merge, a touch, an item of a batch, a change of a hand-in, and a remove of nothing, since a deriver's bump is a fenced write that may change nothing (API.md 3.11). A refusal raises nothing. A batch or a whole hand-in refused or put back leaves every fence as it was.
+3. **A marked write** refused `fenced` is logged on no copy, a resend's included: it leaves no mark, so the right writer's copy lands (V5-20 item 16). Any other `fenced` is logged as other refusals are.
+4. **The client's form.** `if: { lock: l }`, `l` being `{ name, token }`: a string, and one version's text read as `if: { version }` reads one (`bad-position` else); any other form `bad-arg`. On any lens, with an op, as a batch's item and on a touch; `set(fn)` takes no `if`, and a room write no guard. `fenced` comes back with `current`, the fence. A handler's writes take the same form through the same reader (`guardOf`).
+5. **7.2 item 16.** A plain field write whose row's size and value could pass 64 MiB is reckoned as an op's result is (`row_after`), `too-large` past it: one compare of sizes already read.
+
+**The tests.** `crates/kernel/tests/fences.rs`: F1, a seeded run against a model of the table, over slots, names, tokens that rise and go back, marked and plain writers, every write of pick 2, wholes put back, losses, drops and gains, on a leader and a follower, checking every answer, every record's lock and both layers after each step; F2, each case by name. `wire`'s goldens gain a record and a remove of nothing with a lock. Each red on the code before or a planted form, and with each rule off.
+
+**The readings**, by callgrind on the fat LTO build (V5-73), against v5 before the step; lines fixed before any reading.
+
+| Reading | Line |
+|---|---|
+| A plain write, `Group::step_held` an ask (`kernel-vs-best count kernel 1 40`) | within 5 of the base |
+| A record at 1 and 64 writers, at a million rows and at PK2's 10,000; a follower's record | within 5 |
+| A write under a lock, an ask, with 1, 1,000 and 100,000 names in the table | recorded, with its misses |
+| A follower's record that carries a lock; a field write refused past the bound | recorded |
+
 ## 6. Order of work
 
 Each step has a short code, which comments, tests and other pages use.
@@ -989,7 +1014,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **10. Which side refuses an op on a `rows: false` resource** (2.1). The judge, which moves `stream-rows.1` to the Rust list of the [README](README.md), or the client and the server's TypeScript, which leaves that list as it is. Closes at A3's next frame.
 - **12. What `get({ version: true })` answers on the root.** API.md allows it on every lens and does not say what the root gives. Until it is built it is `bad-arg`, its hint saying it is not built on the root yet (5.5 pick 3). Closes at A7's frame. An answer that is a new name or value users read goes to 7.3.
 - **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/lead_plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
-- **16. A plain field write can grow a row past 64 MiB.** SHAPES 1 sets that bound, but the judge checks a row's size only after an op's result, and the client cannot see the row. The way: the judge reckons a plain field write's row as an op's, reading the row only when the bound could be passed. Closes at A3's next frame.
+- **16. A plain field write can grow a row past 64 MiB** (SHAPES 1): the judge checks a row's size only after an op's result, and the client cannot see the row. 5.16 pick 5 closes it.
 - **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record and `data-store.6`, and no step builds it: which one does is the owner's (7.3 item 22).
@@ -999,6 +1024,10 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **30. A take past 4 GiB stops the kernel thread.** While something listens, a take holds each changed row twice in one buffer with `u32` offsets, and its item's length is a `u32` too (SHAPES 10.3). So about 32 rows near 64 MiB, changed in one take, reach it. The window's saved copies have the same bound at about 64 such rows, listening or not. The thread panics, so no wrong answer goes out. Closes with `row-store.8` in slice 2 ([HEAL](HEAL.md) 2.16). A read-again item of more than 64 such rows would meet the same `u32`, and a wider item is a byte shape, the owner's.
 - **32. A hand edit in `data`'s built files is not caught.** `tools/data.mjs --check` compares build ids, so an edit inside `dist/` that still loads passes. It needs `data`'s build to write a list of its files' hashes.
 - **34. A plain handed-in write that no batch could hold is taken while the batch before waits for its place in the log** (5.6, "A gap, not fixed yet"). Its record passes 1 MiB; it should be `too-large`, as a hand-in taken whole already is. The way: the same check in `crates/kernel/src/hand.rs`, for each write. Closes at A3's next frame, with item 16.
+
+- **35. The fence table has no bound** (5.16): an entry a lock name a slot was written under, never taken out (`fence-tokens.2`). A cap that dropped one would let an older holder through, so the bound is in how the lock library names locks. Closes with it (slice 6).
+- **36. `undrawn` gains `fence-tokens.1` and `.2`** in `crates/sim-run/tests/kernel.rs`, each turning no table red and biting in a switched copy of `crates/kernel/tests/fences.rs`. Until then that test is red. Closes with the world lane's next change to that file.
+- **37. The snapshot's fence table** (SHAPES 9, field 8, table 2): the cut writes the applied layer, by slot and then name, rising, and the load fills both layers. Until then a copy loaded from one starts with no fences; no running server loads one yet. Closes with the healing lane's next change to `snap.rs`.
 
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
