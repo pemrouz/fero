@@ -509,8 +509,6 @@ mod tests {
     /// entry's batch row its index, term, count and time.
     #[test]
     fn a_fold_gives_the_tail_rows_the_judge_gave() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut lead = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         lead.step(&mut c, Input::Gained { term: 1, tail: &[] }, &mut fx);

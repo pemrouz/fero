@@ -517,8 +517,6 @@ mod tests {
     /// A place in `c` given to `key`, a whole-row set of `value` at `v`:
     /// its row number.
     fn place(c: &mut Chunks, share: &mut Share, big: &mut Big, key: &[u8], value: &[u8], v: Version) -> u32 {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let row = share.give(c);
         c.place_mut(row).make(big, key, value, v, (v, true));
         row

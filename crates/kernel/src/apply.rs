@@ -1126,8 +1126,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "batch-checksum.1: entry 1 does not read as a batch: BadCrc")]
     fn an_unmarked_batch_with_a_bad_checksum_is_a_fault_at_its_apply() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut g = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let mut data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..]))]);
@@ -1140,8 +1138,6 @@ mod tests {
     /// count of records read); it hands the mark on for `flow`.
     #[test]
     fn a_batch_opened_by_its_mark_applies_without_a_second_read() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..])), (Type::Update, &[][..], Some(&[5, 4][..]))]);
         let mark = wire::batch::read(&data, &mut Keys::new()).unwrap().checked();
         let (mut by_read, mut by_mark) = (Group::new(&OPTS), Group::new(&OPTS));
@@ -1162,8 +1158,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "batch-checksum.1: entry 1 does not open by its read's mark")]
     fn a_batch_opened_by_another_batch_s_mark_is_a_fault() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let data = batch(1, &[(Type::Update, &[][..], Some(&[5, 2][..]))]);
         let other = batch(1, &[(Type::Update, &[][..], Some(&[5, 3][..]))]);
         let mark = wire::batch::read(&other, &mut Keys::new()).unwrap().checked();
@@ -1178,8 +1172,6 @@ mod tests {
     /// (the deriver's design, 2.9).
     #[test]
     fn a_bare_mark_from_bytes_raises_its_slot_and_mark_and_makes_no_notice() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut g = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let data = with_bare_mark(1, 3, 5 * 256 + 255);
@@ -1200,8 +1192,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "srchi-marks.12: entry 1's bare mark names slot 16, past this group's 16")]
     fn a_bare_mark_to_a_slot_past_the_count_is_a_named_fault() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut g = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let data = with_bare_mark(1, 16, 255);
@@ -1242,8 +1232,6 @@ mod tests {
     /// in one take gets none (spec/SURFACE.md 5.15).
     #[test]
     fn each_record_that_moves_a_version_makes_its_rows_notice() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let a = [Step::Text("a")];
         let b = [Step::Text("b")];
         let one: &[u8] = &[8, 1, 1, b'a', 5, 2];
@@ -1298,8 +1286,6 @@ mod tests {
     /// 5.15).
     #[test]
     fn a_notice_says_the_row_is_gone_only_after_a_whole_remove() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let a = [Step::Text("a")];
         let z = [Step::Text("z")];
         let row: &[u8] = &[8, 2, 1, b'a', 5, 2, 1, b'b', 5, 4];
@@ -1336,8 +1322,6 @@ mod tests {
     /// same, even of undefined. Each record alone in its take.
     #[test]
     fn a_whole_set_of_the_rows_own_value_leaves_it_as_it_was() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut g = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let null: &[u8] = &[1];
@@ -1384,8 +1368,6 @@ mod tests {
     /// its take.
     #[test]
     fn each_way_a_fold_goes_gives_its_flags_and_version() {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let mut g = Group::new(&OPTS);
         let (mut c, mut fx) = (Chunks::new(), Effects::new());
         let list = Value::Array(vec![Value::Int(1)]);
