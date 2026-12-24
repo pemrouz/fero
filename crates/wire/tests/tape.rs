@@ -134,7 +134,7 @@ const CASES: &[(&str, Case)] = &[
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
     ("bad-tape-boot-falls", BadEvent(Bad::Boot)),
     ("bad-tape-boot-end-2", BadEvent(Bad::Flag)),
-    ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, offset: 12 })),
+    ("tape-bad-batch", Case::Event(Event::BadBatch { group: G1, index: 12, term: 3 })),
     ("bad-tape-bad-batch-short", BadEvent(Bad::Field(Refused::PastEnd))),
     ("tape-hand-in", Case::Event(Event::HandIn(&[1, 2, 3, 4, 5]))),
     ("tape-link-up", Case::Event(Event::LinkUp { link: 2, hello: &[0x01, 0x02, 0x03] })),
@@ -378,8 +378,13 @@ mod json {
             Event::Boot { first, last, end } => {
                 format!("{{\"kind\":\"boot\",\"first\":{},\"last\":{},\"end\":{end}}}", num(first), num(last))
             }
-            Event::BadBatch { group: g, offset } => {
-                format!("{{\"kind\":\"bad-batch\",\"group\":{},\"offset\":{}}}", group(g), num(offset))
+            Event::BadBatch { group: g, index, term } => {
+                format!(
+                    "{{\"kind\":\"bad-batch\",\"group\":{},\"index\":{},\"term\":{}}}",
+                    group(g),
+                    num(index),
+                    num(term)
+                )
             }
             Event::HandIn(b) => format!("{{\"kind\":\"hand-in\",\"buffer\":{}}}", hex(b)),
             Event::LinkUp { link, hello } => {
@@ -660,7 +665,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Fsync { durable: 1 << 33 },
         Event::Store { call: u64::MAX, code: 255 },
         Event::Boot { first: 0, last: u64::MAX, end: true },
-        Event::BadBatch { group: g, offset: u64::MAX },
+        Event::BadBatch { group: g, index: u64::MAX, term: u64::MAX },
         Event::HandIn(&[9; 200]),
         Event::LinkUp { link: 0, hello: &[] },
         Event::LinkDown { link: 1 << 20 },
