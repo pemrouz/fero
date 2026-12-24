@@ -35,7 +35,7 @@
 //! While the queue holds a session, the group owes Node a wake at once,
 //! so a group that takes no write still seals. A follower queues nothing.
 
-use alloc::collections::{BTreeMap, BTreeSet, VecDeque};
+use alloc::collections::{BTreeSet, VecDeque};
 use alloc::vec::Vec;
 
 use rule::rule;
@@ -58,9 +58,11 @@ pub(crate) type Ties = Side<Sessions>;
 /// sessions whose rows go.
 #[derive(Debug, Default)]
 pub(crate) struct Sessions {
-    /// By session: each row tied to it at the log end, a place's row
-    /// number or a key in the overlay's id past [`IN_OVERLAY`].
-    by: BTreeMap<u64, BTreeSet<u64>>,
+    /// Each row tied at the log end, as its session and the row: a
+    /// place's row number or a key in the overlay's id past
+    /// [`IN_OVERLAY`]. One set of pairs, so a session's rows are a range
+    /// of it and a move is one remove and one insert.
+    by: BTreeSet<(u64, u64)>,
     /// On the leader's copy: the fed sessions with rows tied at the log
     /// end, the first fed first.
     queue: VecDeque<u64>,
@@ -87,14 +89,11 @@ impl Hook for Sessions {
         if was == now {
             return false;
         }
-        if let Some(rows) = self.by.get_mut(&was) {
-            rows.remove(&who);
-            if rows.is_empty() {
-                self.by.remove(&was);
-            }
+        if was != 0 {
+            self.by.remove(&(was, who));
         }
         if now != 0 {
-            self.by.entry(now).or_default().insert(who);
+            self.by.insert((now, who));
         }
         false
     }
@@ -103,12 +102,20 @@ impl Hook for Sessions {
     fn again(&mut self, _: &mut dyn Iterator<Item = (u64, u64)>) {}
 }
 
+impl Sessions {
+    /// The first row tied to `session` at the log end, by its name in the
+    /// index.
+    fn first(&self, session: u64) -> Option<u64> {
+        self.by.range((session, 0)..).next().filter(|&&(s, _)| s == session).map(|&(_, who)| who)
+    }
+}
+
 impl Ties {
     /// Queues `session` if a row is tied to it at the log end: whether it
     /// was.
     fn feed(&mut self, session: u64) -> bool {
         let h = &mut self.hook;
-        let tied = h.by.contains_key(&session) && !h.queue.contains(&session);
+        let tied = h.first(session).is_some() && !h.queue.contains(&session);
         if tied {
             h.queue.push_back(session);
         }
@@ -130,7 +137,7 @@ impl Ties {
     /// holds and the sessions queued, for the tests.
     pub(crate) fn held(&self) -> [u64; 4] {
         let n = |x| u64::try_from(x).unwrap_or(u64::MAX);
-        let rows = self.hook.by.values().map(|s| n(s.len())).sum();
+        let rows = n(self.hook.by.len());
         let (table, overlay) = self.entries();
         [table, overlay, rows, n(self.hook.queue.len())]
     }
@@ -203,7 +210,7 @@ impl Group {
         let mask = self.opts.mask();
         let mut key = core::mem::take(&mut self.ties.hook.key);
         while let Some(&session) = self.ties.hook.queue.front() {
-            let Some(who) = self.ties.hook.by.get(&session).and_then(|rows| rows.first().copied()) else {
+            let Some(who) = self.ties.hook.first(session) else {
                 self.ties.hook.queue.pop_front();
                 continue;
             };
