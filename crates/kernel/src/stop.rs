@@ -12,7 +12,7 @@
 //!   leave waiting past `leave.ms`, each also by the voters' row numbers
 //!   ([`free_rows`], [`carried_rows`], [`keeps_rows`]), which look up no
 //!   peer id; [`Going`], a leaver's ask of the group's leader, the yes
-//!   it takes and its copy's hold; and in `heal.rs`, the stopping leader's
+//!   it takes and its copy's hold; and in `heal/`, the stopping leader's
 //!   hand-over and the leader's side of a leave, at the reads of this
 //!   file's functions, so every marker sits here.
 //!

@@ -99,18 +99,18 @@ fn a_build_speaks_its_range_and_version_0() -> Result<(), String> {
 fn a_machine_speaks_only_what_its_hello_said_since_its_link_opened() -> Result<(), String> {
     let mut b = healthy().build();
     let n = row_of(&b, B);
-    hold(b.codes.speaks(n, 0), "version 0 not spoken")?;
-    hold(!b.codes.speaks(n, 1), "a version spoken with nothing said")?;
-    b.codes.spoke(n, 1, 2, &[(1, 1)]);
-    hold(b.codes.speaks(n, 2) && !b.codes.speaks(n, 3), "the range said")?;
-    hold(b.codes.folds(n, (1, 1)) && !b.codes.folds(n, (1, 2)), "the folds said")?;
-    b.codes.down(n);
-    hold(!b.codes.speaks(n, 2) && !b.codes.folds(n, (1, 1)), "a word kept past its link's close")?;
-    hold(b.codes.speaks(n, 0), "version 0 not spoken once down")
+    hold(b.words.speaks(n, 0), "version 0 not spoken")?;
+    hold(!b.words.speaks(n, 1), "a version spoken with nothing said")?;
+    b.words.spoke(n, 1, 2, &[(1, 1)]);
+    hold(b.words.speaks(n, 2) && !b.words.speaks(n, 3), "the range said")?;
+    hold(b.words.folds(n, (1, 1)) && !b.words.folds(n, (1, 2)), "the folds said")?;
+    b.words.down(n);
+    hold(!b.words.speaks(n, 2) && !b.words.folds(n, (1, 1)), "a word kept past its link's close")?;
+    hold(b.words.speaks(n, 0), "version 0 not spoken once down")
 }
 
 fn raise_of(b: &Built, v: u8) -> bool {
-    raise(v, &b.home, &b.machines, &b.codes).goes()
+    raise(v, &b.home, &b.machines, &b.words).goes()
 }
 
 /// A raise that waits names the first copy that has not said it speaks
@@ -119,10 +119,10 @@ fn raise_of(b: &Built, v: u8) -> bool {
 fn a_raise_names_the_copy_it_waits_on() -> Result<(), String> {
     let mut b = healthy().build();
     all_say(&mut b, &[A, B], 2, &[(1, 1)]);
-    same("the answer", raise(2, &b.home, &b.machines, &b.codes), Raise::Waits(peer(C)))?;
+    same("the answer", raise(2, &b.home, &b.machines, &b.words), Raise::Waits(peer(C)))?;
     all_say(&mut b, &[C], 2, &[(1, 1)]);
-    same("every copy speaks it", raise(2, &b.home, &b.machines, &b.codes), Raise::Goes)?;
-    same("version 0", raise(0, &b.home, &b.machines, &b.codes), Raise::Low)
+    same("every copy speaks it", raise(2, &b.home, &b.machines, &b.words), Raise::Goes)?;
+    same("version 0", raise(0, &b.home, &b.machines, &b.words), Raise::Low)
 }
 
 /// `cluster-version.2`: `C` has not said it speaks 2.
@@ -141,7 +141,7 @@ fn a_copy_that_is_down_holds_a_raise() -> Result<(), String> {
     let mut b = healthy().build();
     all_say(&mut b, &[A, B, C], 2, &[(1, 1)]);
     let n = row_of(&b, C);
-    b.codes.down(n);
+    b.words.down(n);
     hold(!raise_of(&b, 2), "a raise with a copy down")
 }
 
@@ -197,12 +197,12 @@ fn a_fold_raise_waits_for_every_copy_of_the_group() -> Result<(), String> {
     all_say(&mut b, &[A, B], 1, &[(1, 1), (1, 2)]);
     all_say(&mut b, &[C], 1, &[(1, 1)]);
     let (v, l) = (peers(&[A, B, C]), Vec::new());
-    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "a fold raise past a copy that cannot run it")?;
+    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.words), "a fold raise past a copy that cannot run it")?;
     all_say(&mut b, &[C], 1, &[(1, 1), (1, 2)]);
-    hold(fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "no fold raise once every copy runs it")?;
+    hold(fold_raise((1, 2), &v, &l, &b.machines, &b.words), "no fold raise once every copy runs it")?;
     let n = row_of(&b, B);
-    b.codes.down(n);
-    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "a fold raise with a copy down")
+    b.words.down(n);
+    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.words), "a fold raise with a copy down")
 }
 
 /// Group `A`, `B`, `C` with `D` a learner: `A`, `B` and `C` run `(1, 1)`
@@ -224,9 +224,9 @@ fn with_an_old_learner() -> (Built, Vec<u64>, Vec<u64>) {
 /// the raise.
 fn a_learner_holds_a_fold_raise() -> Result<(), String> {
     let (mut b, v, l) = with_an_old_learner();
-    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "a fold raise past a learner that cannot run it")?;
+    hold(!fold_raise((1, 2), &v, &l, &b.machines, &b.words), "a fold raise past a learner that cannot run it")?;
     all_say(&mut b, &[D], 1, &[(1, 1), (1, 2)]);
-    hold(fold_raise((1, 2), &v, &l, &b.machines, &b.codes), "no fold raise once the learner runs it")
+    hold(fold_raise((1, 2), &v, &l, &b.machines, &b.words), "no fold raise once the learner runs it")
 }
 
 /// `fold-version.1` over a learner: the first fold is the highest every
@@ -234,7 +234,7 @@ fn a_learner_holds_a_fold_raise() -> Result<(), String> {
 fn a_learner_is_counted_for_the_first_fold() -> Result<(), String> {
     let (b, v, l) = with_an_old_learner();
     let me = Build::new(1, 1, &[(1, 1), (1, 2)]);
-    same("the fold due", fold_due(Held::default(), &me, &v, &l, &b.machines, &b.codes), Some((1, 1)))
+    same("the fold due", fold_due(Held::default(), &me, &v, &l, &b.machines, &b.words), Some((1, 1)))
 }
 
 /// `fold-version.1`: the highest fold every copy runs, `(1, 1)`.
@@ -244,16 +244,16 @@ fn a_log_that_names_no_fold_gets_the_highest_every_copy_runs() -> Result<(), Str
     all_say(&mut b, &[C], 1, &[(1, 1)]);
     let me = Build::new(1, 1, &[(1, 1), (1, 2)]);
     let v = peers(&[A, B, C]);
-    same("the fold due", fold_due(Held::default(), &me, &v, &[], &b.machines, &b.codes), Some((1, 1)))?;
+    same("the fold due", fold_due(Held::default(), &me, &v, &[], &b.machines, &b.words), Some((1, 1)))?;
     all_say(&mut b, &[C], 1, &[(1, 1), (1, 2)]);
-    same("every copy runs both", fold_due(Held::default(), &me, &v, &[], &b.machines, &b.codes), Some((1, 2)))
+    same("every copy runs both", fold_due(Held::default(), &me, &v, &[], &b.machines, &b.words), Some((1, 2)))
 }
 
 fn a_log_that_names_a_fold_gets_none() -> Result<(), String> {
     let mut b = healthy().build();
     all_say(&mut b, &[A, B, C], 1, &[(1, 1)]);
     let held = Held { fold: Some((1, 1)), version: 0, settings: 0 };
-    same("the fold due", fold_due(held, &build(1, 1), &peers(&[A, B, C]), &[], &b.machines, &b.codes), None)
+    same("the fold due", fold_due(held, &build(1, 1), &peers(&[A, B, C]), &[], &b.machines, &b.words), None)
 }
 
 /// A home table with `settings` v1 (heals'), and `extra` records after.
@@ -271,7 +271,7 @@ fn home_with(extra: &[Vec<u8>]) -> Home {
 fn take_of(home: &Home, own: &Own, me: &Build) -> Option<Take> {
     let mut b = healthy().build();
     all_say(&mut b, &[A, B, C], 3, &[(1, 1)]);
-    take(home, own, me, &peers(&[A, B, C]), &[], &b.machines, &b.codes)
+    take(home, own, me, &peers(&[A, B, C]), &[], &b.machines, &b.words)
 }
 
 /// `meta-catalog.5`.
@@ -318,11 +318,11 @@ fn a_take_up_waits_for_every_copy_of_the_groups_config() -> Result<(), String> {
     all_say(&mut b, &[A, B], 2, &[(1, 1)]);
     all_say(&mut b, &[C], 1, &[(1, 1)]);
     let me = build(1, 2);
-    same("a voter that speaks 1", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), None)?;
+    same("a voter that speaks 1", take(&home, &own, &me, &v, &l, &b.machines, &b.words), None)?;
     all_say(&mut b, &[C], 2, &[(1, 1)]);
-    same("a learner that said nothing", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), None)?;
+    same("a learner that said nothing", take(&home, &own, &me, &v, &l, &b.machines, &b.words), None)?;
     all_say(&mut b, &[D], 2, &[(1, 1)]);
-    same("every copy speaks 2", take(&home, &own, &me, &v, &l, &b.machines, &b.codes), Some(Take::Version(2)))
+    same("every copy speaks 2", take(&home, &own, &me, &v, &l, &b.machines, &b.words), Some(Take::Version(2)))
 }
 
 /// The home group takes nothing up: its own settings and version records
@@ -473,12 +473,12 @@ fn a_machine_that_has_not_said_it_speaks_the_version_is_not_made_a_copy() -> Res
     let mut b = w.build();
     b.home.apply(20, &version(2)).expect("a version record");
     let n = row_of(&b, D);
-    b.codes.spoke(n, 1, 2, &[(1, 1)]);
+    b.words.spoke(n, 1, 2, &[(1, 1)]);
     let got = b.step(NOW);
     hold(matches!(&got, Got::Place(p) if p.contains(&D)), &format!("a machine that speaks 2 not placed: {got:?}"))?;
-    hold(version::joins(&b.codes, n, &b.home, &b.own), "the join's check at 2")?;
+    hold(version::joins(&b.words, n, &b.home, &b.own), "the join's check at 2")?;
     b.home.apply(21, &version(3)).expect("a version record");
-    hold(!version::joins(&b.codes, n, &b.home, &b.own), "the join's check at 3")
+    hold(!version::joins(&b.words, n, &b.home, &b.own), "the join's check at 3")
 }
 
 /// `cluster-version.3` over the group's own take-up: group 1 took 2 up
@@ -489,11 +489,11 @@ fn a_join_reads_the_groups_take_up_where_the_table_lags() -> Result<(), String> 
     let mut b = healthy().with(D, UP).build();
     b.home.apply(20, &version(1)).expect("a version record");
     let n = row_of(&b, D);
-    b.codes.spoke(n, 1, 1, &[(1, 1)]);
+    b.words.spoke(n, 1, 1, &[(1, 1)]);
     let mut own = took(1);
     own.apply(4, &version_taken(2)).expect("a take-up");
-    hold(version::joins(&b.codes, n, &b.home, &took(1)), "refused at the table's version")?;
-    hold(!version::joins(&b.codes, n, &b.home, &own), "a machine that speaks 1 joins a group that took 2 up")
+    hold(version::joins(&b.words, n, &b.home, &took(1)), "refused at the table's version")?;
+    hold(!version::joins(&b.words, n, &b.home, &own), "a machine that speaks 1 joins a group that took 2 up")
 }
 
 fn the_resource_check_refuses_a_build_that_cannot_speak_the_version() -> Result<(), String> {
@@ -543,14 +543,14 @@ fn an_older_peer_record_does_not_override_the_copys_own() -> Result<(), String> 
 /// `meta-catalog.2`: every copy runs only the old hash.
 fn an_alter_drops_no_hash_a_copy_still_runs_alone() -> Result<(), String> {
     let mut b = healthy().build();
-    hold(!alter(&NEW, &b.home, &b.machines, &b.codes), "an alter dropped the hash every copy runs")?;
-    hold(alter(&both(), &b.home, &b.machines, &b.codes), "an alter that adds the new hash refused")?;
+    hold(!alter(&NEW, &b.home, &b.machines, &b.words), "an alter dropped the hash every copy runs")?;
+    hold(alter(&both(), &b.home, &b.machines, &b.words), "an alter that adds the new hash refused")?;
     for l in [B, C] {
         let n = row_of(&b, l);
-        b.codes.said(n, &NEW);
+        b.words.said(n, &NEW);
     }
-    b.codes.said(0, &NEW);
-    hold(alter(&NEW, &b.home, &b.machines, &b.codes), "an alter after the roll refused")?;
+    b.words.said(0, &NEW);
+    hold(alter(&NEW, &b.home, &b.machines, &b.words), "an alter after the roll refused")?;
     let _ = peer(A);
     Ok(())
 }

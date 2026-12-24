@@ -1,9 +1,9 @@
 //! Growth, healing and the hand-back (spec/HEAL.md 2.4 to 2.6): every
-//! row green, then each marker of `heal.rs` switched off in turn
+//! row green, then each marker of `src/heal/` switched off in turn
 //! (`rule::plants`). The rows are in `heals/rows.rs` and, the
 //! hand-back's, `heals/backs.rs`.
 //!
-//! Node does not call `heal.rs` yet (HEAL 6), so no world reaches its
+//! Node does not call `heal/` yet (HEAL 6), so no world reaches its
 //! markers and `sim-run kernel-events --off` turns no table red for
 //! them: these rows are their bites.
 //!
@@ -17,7 +17,7 @@ mod heals;
 
 use rule::plants::Plants;
 
-/// Each id with a marker in `heal.rs`, and a row its off form must turn
+/// Each id with a marker in `heal/`, and a row its off form must turn
 /// red by a failed check, not a panic; an id listed twice must turn both
 /// red. HEAL 4's tests, the kernel's half: G8's pick table
 /// (`healing-self.19`: a pick among machines with one copy and five takes
@@ -166,7 +166,7 @@ const PLANTS: &[(&str, &str)] = &[
 #[test]
 fn every_row_is_green_and_each_marker_bites() {
     let plants = Plants {
-        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal.rs"),
+        src: concat!(env!("CARGO_MANIFEST_DIR"), "/src/heal"),
         plants: PLANTS,
         tables: &[heals::rows::ROWS, heals::backs::ROWS],
         ..Plants::NONE

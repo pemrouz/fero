@@ -21,7 +21,7 @@
 //! - A full follower: [`says`], whether a machine's pings say its disk is
 //!   full, so it does not answer now, and [`gone`], whether they have said
 //!   so for longer than `evict.after`, so healing treats it as gone. Each
-//!   is read in `heal.rs`, so every marker sits here.
+//!   is read in `heal/`, so every marker sits here.
 //! - [`retry_after`]: the wait `disk-full`'s answer names, which Node
 //!   writes where an answer becomes a message (`route.rs`).
 //!

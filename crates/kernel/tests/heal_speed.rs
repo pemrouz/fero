@@ -133,7 +133,7 @@ use alloc::collections::BinaryHeap;
 use core::hint::black_box;
 use std::time::Instant;
 
-use kernel::heal::{Cap, Codes, Facts, Fx, Heal, Key, Opts, Out, Pull, PullFacts, PullOut};
+use kernel::heal::{Cap, Facts, Fx, Heal, Key, Opts, Out, Pull, PullFacts, PullOut, Words};
 use kernel::home::{Home, Own};
 use kernel::members::{self, Machines, Who};
 use wire::link_heal::{self, Link, Machine as Listed};
@@ -151,7 +151,10 @@ const AGAIN: u64 = 1_000;
 /// The heal's `evict.after` is far longer than the table's, so a clock
 /// moved a dial's time on at each input never ages a machine's reach; the
 /// table marks a machine gone at its own tick, which the cases never take.
-const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAIN, settle_ms: 30_000, won_ms: 2_000 };
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: 200, again_ms: AGAIN, won_ms: WON };
+/// The copy's ask's `settle.ms` and `won`, in ms.
+const SETTLE: u64 = 30_000;
+const WON: u64 = 2_000;
 const T0: u64 = 7_000_000;
 const NOW: u64 = T0 + EVICT + 100_000;
 const HASH: [u8; 16] = [0x5a; 16];
@@ -189,7 +192,7 @@ fn group(kind: GroupKind, voters: &[u64], learners: &[u64], placement: &[u64], a
 /// A world: the tables a step reads, and its heal.
 struct World {
     machines: Machines,
-    codes: Codes,
+    words: Words,
     home: Home,
     own: Own,
     heal: Heal,
@@ -200,7 +203,7 @@ struct World {
     commit: u64,
     now: u64,
     /// The yardsticks' lists: a word a machine, and the placed peers.
-    words: Vec<u64>,
+    list: Vec<u64>,
     placed: Vec<u64>,
     /// The ask and the lead hint taken before each step; 0 for none.
     ask: u64,
@@ -275,9 +278,9 @@ fn world(n: u32, shape: Shape) -> World {
         t.up(k, true, machine(k), NOW, &mut mfx).unwrap();
     }
     t.tick(NOW, &mut mfx);
-    let mut codes = Codes::new();
+    let mut words = Words::new();
     for (k, _) in t.rows() {
-        codes.said(k, &HASH);
+        words.said(k, &HASH);
     }
     let three = [peer(0), peer(1), peer(2)];
     let healed = [peer(0), peer(1), peer(3)];
@@ -344,10 +347,10 @@ fn world(n: u32, shape: Shape) -> World {
     for &p in voters.iter().chain(&learners) {
         heal.answer(p, config_at, false, NOW);
     }
-    let words = (0..1_024).collect();
+    let list = (0..1_024).collect();
     World {
         machines: t,
-        codes,
+        words,
         home,
         own,
         heal,
@@ -357,7 +360,7 @@ fn world(n: u32, shape: Shape) -> World {
         config_at,
         commit: config_at,
         now: NOW,
-        words,
+        list,
         placed: placement.to_vec(),
         ask: 0,
         hint: 0,
@@ -392,7 +395,7 @@ impl World {
             applied: self.commit,
             commit: self.commit,
             machines: &self.machines,
-            codes: &self.codes,
+            words: &self.words,
             home: &self.home,
             own: &self.own,
         };
@@ -476,13 +479,13 @@ fn run(w: &mut World, c: &Case, inputs: u32) -> u128 {
 
 fn yard(w: &World, which: Yard, inputs: u32) -> u128 {
     let start = Instant::now();
-    let mask = w.words.len() - 1;
+    let mask = w.list.len() - 1;
     let mut k = 0usize;
     for _ in 0..inputs {
         match which {
             Yard::Word => {
                 k = (k + 1) & mask;
-                black_box(w.words[black_box(k)]);
+                black_box(w.list[black_box(k)]);
             }
             Yard::Reads => {
                 black_box(w.home.record(black_box(0)));
@@ -652,7 +655,7 @@ fn pull_and_cap() {
     let base = wants(NOW);
     let facts = |now: u64| PullFacts { now, ..base };
     // A settling copy, its settle's end far off.
-    let mut p = Pull::new(OPTS);
+    let mut p = Pull::new(SETTLE, WON);
     assert_eq!(p.step(&wants(NOW)), None);
     let now = NOW + 1;
     read(
@@ -677,7 +680,7 @@ fn pull_and_cap() {
         },
         word(inputs),
     );
-    let mut q = Pull::new(OPTS);
+    let mut q = Pull::new(SETTLE, WON);
     let mut at = NOW;
     read(
         "wrote",
@@ -705,14 +708,14 @@ fn pull_and_cap() {
     // One hand-back after another: the step that asks, the grant, the
     // step that gives the place back at the give-up's time, which settles
     // again.
-    let mut h = Pull::new(OPTS);
+    let mut h = Pull::new(SETTLE, WON);
     let mut t = NOW;
     assert_eq!(h.step(&wants(t)), None);
     let mut cycle = || {
-        t += OPTS.settle_ms;
+        t += SETTLE;
         assert!(matches!(h.step(black_box(&facts(t))), Some(PullOut::Ask { .. })));
         assert!(matches!(h.granted(black_box(&facts(t))), PullOut::Transfer { .. }));
-        t += OPTS.won_ms;
+        t += WON;
         assert_eq!(h.step(black_box(&facts(t))), Some(PullOut::Return));
     };
     read("hand-back", "a list's index", inputs / 3, || timed(inputs / 3, |_| cycle()) / 3, word(inputs / 3));

@@ -107,8 +107,7 @@ const WAIT: u64 = 2_000;
 
 /// The hand-away's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
-const OPTS: Opts =
-    Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, won_ms: 2 };
 
 /// The first form, read beside the kept one: the verdict in a `bool` and
 /// the last take in an `Option`, with the kept form's count of changes.
@@ -238,7 +237,7 @@ fn tick(b: &mut Built, now: u64) -> Option<Out> {
         applied: b.applied,
         commit: b.commit,
         machines: &b.machines,
-        codes: &b.codes,
+        words: &b.words,
         home: &b.home,
         own: &b.own,
     };

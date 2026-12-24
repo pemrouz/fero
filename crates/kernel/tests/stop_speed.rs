@@ -13,7 +13,7 @@
 //!   home table with settings and a version and a group that took both up;
 //! - `raised`, `taken up`: the two guards `home.rs` reads at a version's
 //!   and a take-up's apply;
-//! - `speaks`: a join's check of one machine (`Codes::speaks`);
+//! - `speaks`: a join's check of one machine (`Words::speaks`);
 //! - `told, exit`: a thread's report at the front and the exit's check
 //!   after it, on a process of 8 kernel threads;
 //! - `drain sweep`: a thread's report in a drain, over every group it
@@ -107,8 +107,7 @@ use timing::{places, shown, time_alone, timed, Read, Warm};
 
 /// The hand-over's heal: its `won` 2 ms, its answers' time and its
 /// machines' reach long, so each step may give the transfer again.
-const OPTS: Opts =
-    Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, settle_ms: 30_000, won_ms: 2 };
+const OPTS: Opts = Opts { evict_ms: u64::MAX / 4, answer_ms: u64::MAX / 4, again_ms: 1_000, won_ms: 2 };
 
 /// The dials a leave's ask comes with.
 const DIALS: Dials = Dials { leave_ms: 20_000 };
@@ -251,7 +250,7 @@ fn step(b: &mut Built, now: u64) -> Option<Out> {
         applied: b.applied,
         commit: b.commit,
         machines: &b.machines,
-        codes: &b.codes,
+        words: &b.words,
         home: &b.home,
         own: &b.own,
     };
@@ -268,7 +267,7 @@ fn step_on(b: &Built, heal: &mut Heal, fx: &mut Fx, now: u64) -> Option<Out> {
         applied: b.applied,
         commit: b.commit,
         machines: &b.machines,
-        codes: &b.codes,
+        words: &b.words,
         home: &b.home,
         own: &b.own,
     };
@@ -452,14 +451,14 @@ fn speed() {
     );
     let mut b = healthy().build();
     let n = b.machines.server(peer(B)).unwrap();
-    b.codes.spoke(n, 1, 3, &[(1, 1)]);
+    b.words.spoke(n, 1, 3, &[(1, 1)]);
     read(
         "speaks",
         1,
         inputs,
         || {
             timed(inputs, |k| {
-                consume(black_box(black_box(&b.codes).speaks(black_box(n), u8::try_from(k & 3).unwrap())))
+                consume(black_box(black_box(&b.words).speaks(black_box(n), u8::try_from(k & 3).unwrap())))
             })
         },
         word(inputs, 1),

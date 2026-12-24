@@ -13,7 +13,7 @@ use wire::tape::Group;
 
 use super::world;
 use super::{hold, same, told, Table, T, WAIT};
-use crate::heals::{self, healthy, peer, updated, Built, Got, A, ANSWER, B, C, D, E, NOW, OPTS, WON};
+use crate::heals::{self, healthy, peer, updated, Built, Got, A, ANSWER, B, C, D, E, NOW, SETTLE, WON};
 
 /// Every row, by name.
 pub const ROWS: Table = &[
@@ -328,14 +328,14 @@ fn told_says_whether_the_verdict_changed() -> Result<(), String> {
 /// drops a `TIMEOUT-NOW` and its preferred copy does not ask for the
 /// leadership back; a healthy one takes it and starts to settle.
 fn a_stalled_thread_takes_no_transfer_and_asks_no_hand_back() -> Result<(), String> {
-    let p = Pull::new(OPTS);
+    let p = Pull::new(SETTLE, WON);
     same(
         "a TIMEOUT-NOW",
         (p.takes(false, false, Told::new().stalled()), p.takes(false, false, told(Verdict::Stalled).stalled())),
         (true, false),
     )?;
     let state = |t: &Told| {
-        let mut p = Pull::new(OPTS);
+        let mut p = Pull::new(SETTLE, WON);
         let f = PullFacts {
             now: NOW,
             me: peer(B),
