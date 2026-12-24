@@ -256,7 +256,7 @@ fn drive(threads: Option<Threads>) {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// A test build's dials (spec/SHELL.md 5.5, "The laptop's next sitting"):
+/// A test build's dials (spec/SHELL.md 5.5, "The dials"):
 /// `FERO_PINS_DIALS` read as `bare` reads its own, refused as `bare`
 /// refuses it, and unset, no dial at all.
 #[cfg(feature = "pins")]
