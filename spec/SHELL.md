@@ -141,7 +141,7 @@ loop {
 }
 ```
 
-Each input is one step of Node, and Node seals the open batches at its end, unless the loop holds the seal: with the next input in hand, it tells Node so first (tape kind 27), at most `hold` (16) steps in a row, and that step seals nothing; the next seals what both touched. So a seal never waits for an input that has not come, and each of the journal's 1,024 buffers (2.1) may carry `hold` + 1 inputs' writes.
+Each input is one step of Node, and Node seals the open batches at its end, unless the loop holds the seal: with the next input in hand, it tells Node so first (tape kind 27), at most `hold` steps in a row (0, none, while card 0026 is open), and that step seals nothing; the next seals what both touched. So a seal never waits for an input that has not come, and each of the journal's 1,024 buffers (2.1) may carry `hold` + 1 inputs' writes.
 
 #### The spin
 
@@ -1260,7 +1260,7 @@ Three dials can move a row that misses, and `sh perf/dials/run.sh threads|ready|
 
 #### What is owed
 
-- **PERF-09 on shared threads first** (V5-79): one cut round at the work the split adds, the journal looked at beside it, then one laptop sitting (`run.sh cut`). Fixed before any run: the round aims at (b) and (c) of 2.15's split at its tip, by `turns.sh` `one+meter` against `shared+meter` on PERF-09. Each cut is kept by the rule above against the commit before it: PERF-09 is its row, PERF-08, PERF-11 and P4 are rows it reaches, and on PERF-08 and P4's plain case its middle p50 is no higher than the base's highest. Its one cut, one seal over several inputs (2.2), lifts PERF-09 28 % but slows P4's plain case, so card 0026 asks ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)).
+- **PERF-09 on shared threads first** (V5-79): one cut round at the work the split adds, the journal looked at beside it, then one laptop sitting (`run.sh cut`). Fixed before any run: the round aims at (b) and (c) of 2.15's split at its tip, by `turns.sh` `one+meter` against `shared+meter` on PERF-09. Each cut is kept by the rule above against the commit before it: PERF-09 is its row, PERF-08, PERF-11 and P4 are rows it reaches, and on PERF-08 and P4's plain case its middle p50 is no higher than the base's highest. Its one cut (2.2) lifts PERF-09 28 % but slows P4's plain case, so card 0026 asks ([2026-12-24](../perf/laptop/results/2026-12-24/README.md)).
 - **The other misses, in order** (V5-63): PERF-11, then P4's batch line, a cut round each; PK1, PK2, PK3 and PK6 by the first release; TEST-01 when its time slows the build. E-62's cut round kept nothing.
 - **PERF-11's next cut:** one copy of a round's shared parts. Today Node copies them into every link's frame. It would put them once in a buffer of `NodeOut`, whose spans each frame names, and `io` would make that buffer one `Arc<[u8]>`, so the kernel holds none (CP7). Moving `flow` to the link threads is no cut, since PERF-11 counts every thread. On shared threads a follower's threads each send at their own pace, so links carry more, smaller frames: about 45 % more processor time than one kernel thread for the same deliveries. Holding a link's next frame while the last is on its way was tried and gathered nothing.
 - **P4's batch line** on shared threads, where the plain case misses (0.739 ms) though one kernel thread holds it (0.197): the spin's dial moved nothing, so next a gather made ahead of the take. Takes fill 57 % of the main thread's windows there, against 34 % with one kernel thread.

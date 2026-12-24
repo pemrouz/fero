@@ -93,7 +93,8 @@ pub struct Loop {
     /// brings find it awake: 500 µs, a guess H11 sets; 0 for none.
     pub after_wake_ns: u64,
     /// The most inputs in a row whose seal the loop holds while it has the
-    /// next in hand: 16, a guess; 0 for none.
+    /// next in hand; 0 for none. It is 0 while card 0026 asks whether the
+    /// laptop's reading at 16 keeps it (spec/SHELL.md 2.2).
     pub hold: u32,
 }
 
@@ -106,7 +107,7 @@ impl Loop {
         outbox: 8 << 20,
         wake_gap_ns: 200_000,
         after_wake_ns: 500_000,
-        hold: 16,
+        hold: 0,
     };
 }
 

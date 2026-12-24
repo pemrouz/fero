@@ -4,7 +4,7 @@
 
 **The round's one cut lifts PERF-09 by 28 %, but P4's plain case reads worse, so the rule does not keep it.** Keep it anyway? And what comes next for PERF-09?
 
-When it is due, and what waits: now. The cut is on v5, with `hold` at 16, until you answer. Nothing else waits on it. Silence is never a yes.
+When it is due, and what waits: now. Until you answer, the cut's code is on v5 with `hold` at 0, as the rule says, so no seal is held. Nothing else waits on it. Silence is never a yes.
 
 ## What the cut does
 
@@ -21,7 +21,7 @@ Three rounds of each, in turn; each figure is the middle.
 
 ## A (recommended): keep it, and go on to the owed rounds
 
-`hold` stays at 16. The miss on P4's plain case is recorded, and P4's own owed round takes it up. PERF-09's next limit, the journal, waits for its own round after the owed rounds, PERF-11 then P4.
+`hold` goes back to 16. The miss on P4's plain case is recorded, and P4's own owed round takes it up. PERF-09's next limit, the journal, waits for its own round after the owed rounds, PERF-11 then P4.
 
 The case for it: the round's own row gains 28 %, and every run beat every base run. PERF-08 and PERF-11 do not move. P4 already misses its bar by about 2.5 times on both builds, and its p50 does not move.
 
@@ -35,7 +35,7 @@ The case for it: PERF-09 is the slice's write bar, and the journal now stops it.
 
 ## C: drop it
 
-`hold` goes to 0, and the cut's code goes. PERF-09 stays about 320,000. The owed rounds go on as planned.
+`hold` stays at 0, and the cut's code goes. PERF-09 stays about 320,000. The owed rounds go on as planned.
 
 The case for it: the rule stands as fixed, and no row is worse. The case against: the round ends with nothing kept, and its largest gain is lost.
 

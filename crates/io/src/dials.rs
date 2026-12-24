@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(Dials::read("spin=0,wake=0"), Ok(Dials { spin_ns: 0, wake_ns: 0, ..shell }));
         assert_eq!(Dials::read("wake=500,spin=500"), Ok(Dials { spin_ns: 500_000, wake_ns: 500_000, ..shell }));
         assert_eq!(Dials::read("threads=1,ready=1048576"), Ok(Dials { threads: 1, ready: 1 << 20, ..shell }));
-        assert_eq!(Dials::read("hold=0"), Ok(Dials { hold: 0, ..shell }));
+        assert_eq!(Dials::read("hold=16"), Ok(Dials { hold: 16, ..shell }));
         assert_eq!(Dials::read("spin=0,hold=4096"), Ok(Dials { spin_ns: 0, hold: 4096, ..shell }));
     }
 
@@ -184,6 +184,6 @@ mod tests {
         let (mut l, mut r, mut run) = (links::Dials::default(), kernel::Dials::default(), Loop::SHELL);
         Dials::shell().set(&mut l, &mut r, &mut run);
         assert_eq!((l, r, run), (links::Dials::default(), kernel::Dials::default(), Loop::SHELL));
-        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 16");
+        assert_eq!(Dials::shell().said(), "dials threads 2 ready 65536 spin 50 wake 500 hold 0");
     }
 }

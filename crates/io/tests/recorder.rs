@@ -541,9 +541,11 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
     let plants = Scratch::new();
     let fault: Vec<String> =
         (0..3).map(|i| plants.join(&format!("fault-{i}")).to_string_lossy().into_owned()).collect();
+    // Each life holds seals, so the replay replays them (spec/SHELL.md 2.2).
     let env = |i: usize| -> Vec<(&str, &str)> {
         let mut e = LEASE.to_vec();
         e.push(("FERO_BARE_FAULT", fault[i].as_str()));
+        e.push(("FERO_BARE_DIALS", "hold=16"));
         e
     };
     let paths: Vec<&Path> = dirs.iter().map(Scratch::path).collect();
