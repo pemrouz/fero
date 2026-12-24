@@ -19,19 +19,21 @@
 //! Before any reading it holds `others` rows with an end far off (10^3 or
 //! 10^5, the "other ends") and 4,096 rows of 8 small fields, which the
 //! write forms write in turn, an ask a row. The forms: a plain whole-row
-//! set of a row's value; the same with a ttl; a touch with a ttl; a plain
-//! whole remove; and the expiry of `n` rows that end at one time, n = 1,
+//! set of a row's value; the same with a ttl; a touch with a ttl; a touch
+//! with none, which keeps the row's length (V5-81); a plain whole remove;
+//! and the expiry of `n` rows that end at one time, n = 1,
 //! 1,000 and 100,000, made off the clock with the ttl 1, then on the clock
 //! seals past their end and applies until every one is gone. Before each
 //! write form's round its rows are made ready off the clock: a plain set,
 //! a ttl set and a remove meet rows with no end, set plain again; a touch
-//! meets rows a ttl set gave an end.
+//! of either form meets rows a ttl set gave an end.
 //!
 //! **The time**: each form's median over 21 timed rounds after one
 //! untimed (5 for the expiry of 100,000), in ns an ask, or a row gone.
 //!
 //! **The count**: with `TTL_COUNT` set to `form,others,k` (forms `plain`,
-//! `ttl`, `touch`, `remove`, `expiry`), the test runs that form alone:
+//! `ttl`, `touch`, `touch0`, `remove`, `expiry`), the test runs that form
+//! alone:
 //! for a write form, `k` asks in steps of 64 in `measured`, every ask made
 //! before it; for `expiry`, the `k` rows made before it and their seals
 //! and applies in it. Under callgrind with `--toggle-collect=*measured*`,
@@ -39,10 +41,12 @@
 //! instructions an ask or a row.
 //!
 //! **The bytes**: with `TTL_BYTES` set to `leader` or `follower` and
-//! `ttl` or `plain` (`leader-ttl`, ...), the test makes 10^5 rows, with an
-//! end or not, on a leader, or on a follower applying a leader's batches,
+//! `ttl`, `tied` or `plain` (`leader-ttl`, ...), the test makes 10^5 rows,
+//! with an end, tied to the writer's session (spec/SURFACE.md 5.17) or
+//! neither, on a leader, or on a follower applying a leader's batches,
 //! and prints how much the process's resident memory grew. The bytes the
-//! end tables hold a row are the `ttl` growth less the `plain`, over 10^5.
+//! end tables hold a row are the `ttl` growth less the `plain`, over 10^5,
+//! and the ties' the `tied` growth less the `plain`.
 //! The workspace forbids `unsafe`, in its tests too, so no counting
 //! allocator can read them (DESIGN 7.3 item 12); the resident memory of a
 //! fresh process is read instead, to its 4 KiB pages.
@@ -53,7 +57,7 @@ extern crate alloc;
 use std::time::Instant;
 
 use kernel::{Chunks, Effects, Entry, Group, GroupOpts, Input};
-use wire::ask::{put_ask_more_write, put_ask_touch, Guard};
+use wire::ask::{put_ask_more_write, put_ask_tied_write, put_ask_touch, Guard};
 use wire::change::{Step, Type};
 use wire::value::Value;
 use wire::Keys;
@@ -88,6 +92,8 @@ enum Form {
     Plain,
     Ttl,
     Touch,
+    /// A touch with no ttl, which keeps the row's length.
+    Touch0,
     Remove,
 }
 
@@ -97,6 +103,7 @@ impl Form {
             Form::Plain => "plain",
             Form::Ttl => "ttl",
             Form::Touch => "touch",
+            Form::Touch0 => "touch0",
             Form::Remove => "remove",
         }
     }
@@ -123,10 +130,19 @@ fn remove(row: &str) -> Vec<u8> {
     out
 }
 
-fn touch(row: &str) -> Vec<u8> {
+/// A touch of `["p", row]`, with `ttl` when not 0.
+fn touch(row: &str, ttl: u64) -> Vec<u8> {
     let rows = [Step::Text("p"), Step::Text(row)];
     let mut out = Vec::new();
-    put_ask_touch(&mut out, &rows, Guard::None, TTL);
+    put_ask_touch(&mut out, &rows, Guard::None, ttl);
+    out
+}
+
+/// A whole-row set of `value` on `["p", row]` tied to the writer's session.
+fn tied(row: &str, value: &[u8]) -> Vec<u8> {
+    let rows = [Step::Text("p"), Step::Text(row)];
+    let mut out = Vec::new();
+    put_ask_tied_write(&mut out, false, Type::Update, &rows, &[], None, Some(value), Guard::None, 0, None);
     out
 }
 
@@ -197,7 +213,8 @@ impl Side {
                 match form {
                     Form::Plain => set(&name, &self.value, 0),
                     Form::Ttl => set(&name, &self.value, TTL),
-                    Form::Touch => touch(&name),
+                    Form::Touch => touch(&name, TTL),
+                    Form::Touch0 => touch(&name, 0),
                     Form::Remove => remove(&name),
                 }
             })
@@ -311,7 +328,7 @@ fn measured(side: &mut Side, steps: &[Vec<Vec<u8>>], past: Option<u64>) {
 fn ready(side: &mut Side, form: Form) {
     match form {
         Form::Plain | Form::Ttl | Form::Remove => side.put_back(),
-        Form::Touch => {
+        Form::Touch | Form::Touch0 => {
             side.round(Form::Ttl);
         }
     }
@@ -335,7 +352,13 @@ fn count(spec: &str) {
         measured(&mut side, &[], Some(past));
         format!("count expiry with {others} other ends: {k} rows in measured")
     } else {
-        let form = FORMS.into_iter().find(|f| f.name() == form).expect("a form: plain, ttl, touch, remove or expiry");
+        let form =
+            FORMS.into_iter().find(|f| f.name() == form).expect("a form: plain, ttl, touch, touch0, remove or expiry");
+        // A touch with no ttl on a row with no end is refused: its first
+        // round meets rows a ttl set gave one, as every later one does.
+        if form == Form::Touch0 {
+            ready(&mut side, form);
+        }
         side.round(form);
         ready(&mut side, form);
         let steps: Vec<Vec<Vec<u8>>> = (0..k / K).map(|_| side.make(form, K)).collect();
@@ -356,30 +379,36 @@ fn resident() -> u64 {
 /// The rows the bytes reading makes.
 const MANY: u64 = 100_000;
 
-/// A leader of `MANY` rows of 8 small fields, with an end each or not.
-fn many(ttl: u64, keep: bool) -> Side {
+/// A leader of `MANY` rows of 8 small fields, with an end each, tied
+/// each to the writer's session, or neither.
+fn many(ttl: u64, tie: bool, keep: bool) -> Side {
     let mut s = Side::keeping(0, keep);
     let value = row_value();
     for chunk in (0..MANY).collect::<Vec<_>>().chunks(64) {
-        let bytes: Vec<Vec<u8>> = chunk.iter().map(|r| set(&format!("m{r}"), &value, ttl)).collect();
+        let bytes: Vec<Vec<u8>> = chunk
+            .iter()
+            .map(|r| if tie { tied(&format!("m{r}"), &value) } else { set(&format!("m{r}"), &value, ttl) })
+            .collect();
         s.step(&bytes);
     }
     assert_eq!(s.live(), if ttl == 0 { 0 } else { MANY });
+    assert_eq!(s.g.tied()[2], if tie { MANY } else { 0 }, "the ties' index: a row each");
     s
 }
 
 #[allow(clippy::print_stdout)]
 fn bytes_of(spec: &str) {
-    let (copy, form) = spec.split_once('-').expect("leader-ttl, leader-plain, follower-ttl or follower-plain");
-    let ttl = match form {
-        "ttl" => FAR,
-        "plain" => 0,
-        _ => panic!("ttl or plain"),
+    let (copy, form) = spec.split_once('-').expect("leader or follower, then -ttl, -tied or -plain");
+    let (ttl, tie) = match form {
+        "ttl" => (FAR, false),
+        "tied" => (0, true),
+        "plain" => (0, false),
+        _ => panic!("ttl, tied or plain"),
     };
     let grew = match copy {
         "leader" => {
             let before = resident();
-            let s = many(ttl, false);
+            let s = many(ttl, tie, false);
             let grew = resident() - before;
             drop(s);
             grew
@@ -387,7 +416,7 @@ fn bytes_of(spec: &str) {
         "follower" => {
             // The leader's batches, kept; the leader kept too, so the
             // follower's blocks are new ones, not the leader's given back.
-            let mut s = many(ttl, true);
+            let mut s = many(ttl, tie, true);
             let kept = s.kept.take().unwrap();
             let before = resident();
             let mut g = common::group(&OPTS);
@@ -399,6 +428,7 @@ fn bytes_of(spec: &str) {
             }
             let grew = resident() - before;
             assert_eq!(g.expiry().2, if ttl == 0 { 0 } else { MANY }, "a follower's side table: a row an entry");
+            assert_eq!(g.tied()[0], if tie { MANY } else { 0 }, "a follower's ties: a row an entry");
             drop(s);
             grew
         }
@@ -407,7 +437,7 @@ fn bytes_of(spec: &str) {
     println!("bytes {spec}: {grew} grown over {MANY} rows");
 }
 
-const FORMS: [Form; 4] = [Form::Plain, Form::Ttl, Form::Touch, Form::Remove];
+const FORMS: [Form; 5] = [Form::Plain, Form::Ttl, Form::Touch, Form::Touch0, Form::Remove];
 
 #[test]
 #[ignore = "a timed reading: run alone, under the timing lock"]
@@ -428,7 +458,7 @@ fn a_ttl_costs() {
             ready(&mut side, f);
             side.round(f);
         }
-        let mut times = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
+        let mut times = [Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new()];
         for _ in 0..ROUNDS {
             for (f, t) in FORMS.iter().zip(&mut times) {
                 ready(&mut side, *f);

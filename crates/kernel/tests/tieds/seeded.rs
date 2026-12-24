@@ -350,24 +350,31 @@ fn run(seed: u64, steps: u32, seen: &mut Seen) {
     seen.lapsed += u32::try_from(m.ended.last().map_or(0, BTreeSet::len)).unwrap();
 }
 
-/// Both layers of each row's tie on both copies, and the tables' sizes.
+/// Both layers of each row's tie on both copies, and the tables' sizes:
+/// the table of the log end's own ties holds a row only while its two
+/// layers differ, so it is empty on a follower and at rest.
 fn check(t: &Two, m: &Model, at: &str) {
     let applied = &m.log[m.applied];
     for i in 0..2 {
         let leads = i == t.lead;
         let end = if leads { &m.open } else { applied };
-        let (mut table, mut overlay, mut index) = (0, 0, 0);
+        let (mut table, mut overlay, mut index, mut own) = (0, 0, 0, 0);
         for name in ROWS {
             let a = applied.get(name).map_or(0, |x| x.tie);
             let e = end.get(name).map_or(0, |x| x.tie);
             assert_eq!(t.ties(i, name).unwrap_or_default(), (a, e), "{at}: copy {i}'s ties of {name}");
             let placed = m.placed[i].contains(name);
             table += u64::from(placed && (a != 0 || e != 0));
+            own += u64::from(placed && a != e);
             overlay += u64::from(!placed && e != 0);
             index += u64::from(e != 0);
         }
         let queue = if leads { u64::try_from(m.queue.len()).unwrap() } else { 0 };
         assert_eq!(t.tied(i), [table, overlay, index, queue], "{at}: copy {i}'s tables");
+        assert_eq!(t.moved(i), own, "{at}: copy {i}'s table of the log end's own ties");
+        if !leads || (m.applied + 1 == m.log.len() && m.open == *applied) {
+            assert_eq!(t.moved(i), 0, "{at}: copy {i}'s, a follower's or at rest");
+        }
     }
 }
 

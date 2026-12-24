@@ -77,11 +77,12 @@ pub(crate) enum Kind {
     /// A change of type update: a whole-row set or a field write; true when its value holds bytes.
     Update(bool),
     /// A whole-row set whose record has more flags: it carries the row's
-    /// end, field 12, right after its value (`writer-time.4`: a set with a
-    /// ttl, a touch, or a whole-row op with one), or ties its row to its
-    /// stream (`presence-rows.4`), or both. Its flags are
-    /// [`Kind::HOLDS`], [`Kind::ENDS`] and [`Kind::TIES`]: flags, not
-    /// kinds, for [`Kind::Nothing`]'s reason.
+    /// end, field 12, right after its value, and its length, field 15,
+    /// last (`writer-time.4`: a set with a ttl, a touch, or a whole-row op
+    /// with one), or ties its row to its stream (`presence-rows.4`), or
+    /// both. Its flags are [`Kind::HOLDS`], [`Kind::ENDS`], [`Kind::TIES`]
+    /// and [`Kind::LOCKS`]: flags, not kinds, for [`Kind::Nothing`]'s
+    /// reason.
     Ending(u8),
     /// A change of type remove: a whole remove or a field remove, or an
     /// expiry (record kind 3, `writer-time.5`).
@@ -109,17 +110,20 @@ pub(crate) enum Kind {
 
 impl Kind {
     /// [`Kind::Ending`]'s flags: its value holds bytes, its record carries
-    /// the row's end, it ties its row to its stream.
+    /// the row's end and length, it ties its row to its stream, and a lock,
+    /// field 13, sits between the end and its length.
     pub(crate) const HOLDS: u8 = 1;
     pub(crate) const ENDS: u8 = 2;
     pub(crate) const TIES: u8 = 4;
+    pub(crate) const LOCKS: u8 = 8;
 
     /// A whole-row set's kind: [`Kind::Ending`] with an end or a tie, else
-    /// [`Kind::Update`].
+    /// [`Kind::Update`]; `locks` says a lock sits after its end.
     #[inline]
-    pub(crate) fn set(holds: bool, ends: bool, ties: bool) -> Kind {
+    pub(crate) fn set(holds: bool, ends: bool, ties: bool, locks: bool) -> Kind {
         if ends | ties {
-            Kind::Ending(u8::from(holds) | if ends { Kind::ENDS } else { 0 } | if ties { Kind::TIES } else { 0 })
+            let more = if ends { Kind::ENDS | if locks { Kind::LOCKS } else { 0 } } else { 0 };
+            Kind::Ending(u8::from(holds) | more | if ties { Kind::TIES } else { 0 })
         } else {
             Kind::Update(holds)
         }

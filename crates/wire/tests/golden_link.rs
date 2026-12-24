@@ -488,7 +488,11 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
                     w.marked,
                     // A ttl and a tie print only when given, so a file of
                     // before reads as it did.
-                    if w.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(w.ttl)) },
+                    if w.ttl == 0 || w.ttl == ask::TTL_KEPT {
+                        String::new()
+                    } else {
+                        format!(",\"ttl\":{}", num(w.ttl))
+                    },
                     if w.tie { ",\"tie\":true" } else { "" },
                     w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
                     if w.room { ",\"room\":true" } else { "" }

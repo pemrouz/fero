@@ -12,7 +12,8 @@
 
 use wire::again;
 use wire::ask::{
-    self, begin_ask, put_ask_more_write, put_ask_touch, put_item, AskHead, AskKind, Guard, Item, Write, TTL_MOST,
+    self, begin_ask, put_ask_more_write, put_ask_touch, put_item, AskHead, AskKind, Guard, Item, Write, TTL_KEPT,
+    TTL_MOST,
 };
 use wire::change::{put_change, Step, Type};
 use wire::file::Header;
@@ -126,13 +127,14 @@ fn t1_a_ttl_and_a_touch_read_back_field_for_field() {
     let b = write(&[], &one, Guard::None, 0, None);
     assert_eq!(b[0], 0x00);
     assert_eq!(read(&b).unwrap().ttl, 0);
-    // A touch, with a ttl and without one.
-    for (ttl, more) in [(1000u64, 0x21u8), (0, 0x20)] {
+    // A touch, with a ttl and without one, which reads as `TTL_KEPT` and
+    // is written again with no field 20.
+    for (ttl, more, read_as) in [(1000u64, 0x21u8, 1000), (0, 0x20, TTL_KEPT)] {
         let mut b = Vec::new();
         put_ask_touch(&mut b, &U1, Guard::Version(Version::new(0, 4).unwrap()), ttl);
         assert_eq!(b[1], more);
         let w = read(&b).unwrap();
-        assert_eq!((w.ttl, w.op), (ttl, Some(Op::Touch)));
+        assert_eq!((w.ttl, w.op), (read_as, Some(Op::Touch)));
         assert_eq!(w.change.value(), Some(&[2u8][..]), "undefined");
         assert_eq!(w.change.path().left(), 0);
         let mut again = Vec::new();
@@ -417,7 +419,7 @@ fn t1_a_records_end_and_its_length_read_back_field_for_field() {
     let mut b = Vec::new();
     put_ask_touch(&mut b, &U1, Guard::None, 0);
     assert_eq!(&b[..2], &[0x80, 0x20], "an op, no ttl");
-    assert_eq!((read(&b).unwrap().ttl, read(&b).unwrap().op), (0, Some(Op::Touch)));
+    assert_eq!((read(&b).unwrap().ttl, read(&b).unwrap().op), (TTL_KEPT, Some(Op::Touch)));
 }
 
 #[test]

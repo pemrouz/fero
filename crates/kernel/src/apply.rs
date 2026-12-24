@@ -83,7 +83,7 @@ use wire::edit::FieldPath;
 use wire::num::ix;
 #[cfg(feature = "tally")]
 use wire::num::len64;
-use wire::record::{Body, Numbers};
+use wire::record::{Body, Ending, Numbers};
 use wire::{Keys, Reader, Refused, Version};
 
 use crate::big::Big;
@@ -96,7 +96,7 @@ use crate::index::{Hole, Id, Index};
 use crate::input::{Entry, GroupOpts};
 use crate::lapse::ends;
 use crate::overlay::Overlay;
-use crate::place::KeyWords;
+use crate::place::{KeyWords, Place};
 use crate::streams::{Kept, Side, Streams};
 use crate::tail::{Bytes as TailBytes, Kind, Row, Spot};
 #[cfg(feature = "tally")]
@@ -433,7 +433,10 @@ impl Group {
             let more = if rec.more.is_empty() {
                 None
             } else {
-                Some((fences.applied_from(slot, &rec), if rec.tied() { numbers.stream } else { 0 }))
+                Some(More {
+                    end: Ok(fences.applied_from(slot, &rec)),
+                    tie: if rec.tied() { numbers.stream } else { 0 },
+                })
             };
             made +=
                 u32::from(rows.change(c, to, key, change.ty(), change.path(), change.value(), bytes, v, more.as_ref()));
@@ -514,11 +517,11 @@ impl Group {
                 continue;
             }
             note(streams, r.sid, r.floor, kept_of(r.kind, r.number, v, before, e.index));
-            let (ty, bytes, more) = match r.kind {
+            let (ty, bytes, ending) = match r.kind {
                 Kind::Update(bytes) => (Type::Update, bytes, None),
                 // A whole-row set with the row's end, field 12, right after its value
                 // (`writer-time.4`), or a tie to its stream (`presence-rows.4`), or both.
-                Kind::Ending(f) => (Type::Update, f & Kind::HOLDS != 0, Some(more_of(e, r, f, streams))),
+                Kind::Ending(f) => (Type::Update, f & Kind::HOLDS != 0, Some(f)),
                 Kind::Remove => (Type::Remove, false, None),
                 // A bare mark changes no row: its slot's sequence and its
                 // stream are noted, and it makes no notice.
@@ -556,6 +559,8 @@ impl Group {
                 // `judged-writes.6` off. It changes nothing, as from bytes.
                 Spot::None => continue,
             };
+            // Made at the call, so a plain record's apply carries no more than a test.
+            let more = ending.map(|f| more_of(e, r, f, streams));
             made += u32::from(rows.change(c, to, &[], ty, path, value, bytes, v, more.as_ref()));
         }
         *next += u64::from(b.rows);
@@ -595,11 +600,26 @@ struct Rows<'a> {
 }
 
 impl Rows<'_> {
+    /// The row's end and tie applied, on the place `p`, row number `r`
+    /// (`expiry.rs`, `ties.rs`): apart, so a plain write's apply holds none
+    /// of it. A tail row's end the log end holds is not read (`More`).
+    #[cold]
+    #[inline(never)]
+    fn side_tables(&mut self, p: &mut Place, r: u32, whole: bool, more: Option<&More<'_>>, met: bool) {
+        let (end, tie) = more.map_or((Some(Ending::NONE), 0), |m| (m.end_unless(met), m.tie));
+        if let (None, Some(m)) = (end, more) {
+            debug_assert_eq!(self.expiry.end_at(p, r), m.end(), "row-store.2: the log end holds the end");
+        }
+        self.expiry.applied(p, r, whole, end, met);
+        self.ties.applied(p, r, whole, Some(tie), met);
+    }
+
     /// Applies one change of type `ty`, field path `path` and value
     /// `value`, which holds bytes if `bytes`, at version `v`, to the row
     /// `to` names, whose key is `key` when `to` is new. `more`, for a record with more flags
-    /// only, holds its end, field 12, and its tie, each 0 for none: the row's applied end and
-    /// tie follow a whole-row record and stay on a field record (`expiry.rs`, `ties.rs`).
+    /// only, holds its end and length, fields 12 and 15, and its tie, each none for none: the
+    /// row's applied end and tie follow a whole-row record and stay on a field record
+    /// (`expiry.rs`, `ties.rs`).
     /// Gives whether it moved the row's version, folded into the row's notice in the open
     /// window (spec/SURFACE.md 5.15).
     ///
@@ -621,7 +641,7 @@ impl Rows<'_> {
         value: Option<&[u8]>,
         bytes: bool,
         v: Version,
-        more: Option<&(u64, u64)>,
+        more: Option<&More<'_>>,
     ) -> bool {
         let whole = path.step_count() == 0;
         let whole_set = whole && value.is_some();
@@ -657,9 +677,7 @@ impl Rows<'_> {
                 // When the record has more flags or the row had an end or a tie: one test of
                 // word 4 on a plain write, taken with the record's, not after it.
                 if more.is_some() | p.side_tables() {
-                    let (end, tie) = more.copied().unwrap_or_default();
-                    self.expiry.applied(p, r, whole, end, met);
-                    self.ties.applied(p, r, whole, tie, met);
+                    self.side_tables(p, r, whole, more, met);
                 }
                 (r, folded, fresh)
             }
@@ -676,7 +694,7 @@ impl Rows<'_> {
                 self.window.made(p);
                 // Its end and tie applied, and at the log end, which the overlay key held.
                 if more.is_some() | self.sides {
-                    let (end, tie) = more.copied().unwrap_or_default();
+                    let (end, tie) = more.map_or((Ending::NONE, 0), |m| (m.end(), m.tie));
                     self.expiry.moved_in(p, r, end, o);
                     self.ties.moved_in(p, r, tie, o);
                 }
@@ -694,8 +712,9 @@ impl Rows<'_> {
                 p.make(self.big, key, value, v, (v, true));
                 p.set_bytes_applied(bytes);
                 self.window.made(p);
-                if let Some(&(end, tie)) = more {
-                    if end != 0 {
+                if let Some(m) = more {
+                    let (end, tie) = (m.end(), m.tie);
+                    if !end.is_none() {
                         self.expiry.made(p, r, end);
                     }
                     if tie != 0 {
@@ -772,6 +791,7 @@ pub(crate) fn version(index: u64, seq: u64) -> Version {
 }
 
 /// The bytes of an entry a tail row's span names.
+#[inline(always)]
 fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
     let (at, end) = (ix(b.at), ix(b.at) + ix(b.len));
     match e.data.get(at..end) {
@@ -780,24 +800,67 @@ fn span<'e>(e: Entry<'e>, b: TailBytes) -> &'e [u8] {
     }
 }
 
-/// A [`Kind::Ending`] tail row `r`'s end and tie, flags `f`, 0 for none:
-/// the end read after its value, the tie its stream (`ties.rs`).
+/// A record's end and length, fields 12 and 15, and its tie, as
+/// [`Rows::change`] takes them, each none for none.
+#[derive(Clone, Copy)]
+pub(crate) struct More<'e> {
+    /// The end and length read, or a tail row's not read yet: the entry,
+    /// the row's value, and whether a lock sits before the length.
+    end: Result<Ending, (Entry<'e>, TailBytes, bool)>,
+    /// The stream the row is tied to, 0 for none.
+    tie: u64,
+}
+
+impl More<'_> {
+    /// The end and length.
+    fn end(&self) -> Ending {
+        match self.end {
+            Ok(end) => end,
+            Err((e, value, locks)) => end_after(e, value, locks),
+        }
+    }
+
+    /// The end and length, or `None` for a tail row's not read yet on a
+    /// row whose log end is not past the record (`met`): then the log end
+    /// holds them, as the judge or the fold of the tail put them there,
+    /// and the side table takes them from there with no read of the bytes.
+    fn end_unless(&self, met: bool) -> Option<Ending> {
+        match self.end {
+            Err(_) if met => None,
+            _ => Some(self.end()),
+        }
+    }
+}
+
+/// A [`Kind::Ending`] tail row `r`'s end and tie, flags `f`, none for
+/// none: the end and its length after its value, read where the apply
+/// needs them, the tie its stream (`ties.rs`).
 #[cold]
-fn more_of(e: Entry<'_>, r: &Row, f: u8, streams: &Streams) -> (u64, u64) {
-    let end = if f & Kind::ENDS != 0 { end_after(e, r.value) } else { 0 };
-    (end, if f & Kind::TIES != 0 { streams.stream_of(r.sid) } else { 0 })
+fn more_of<'e>(e: Entry<'e>, r: &Row, f: u8, streams: &Streams) -> More<'e> {
+    let end = if f & Kind::ENDS != 0 { Err((e, r.value, f & Kind::LOCKS != 0)) } else { Ok(Ending::NONE) };
+    More { end, tie: if f & Kind::TIES != 0 { streams.stream_of(r.sid) } else { 0 } }
 }
 
 /// The end, field 12, a tail row's whole-row set carries right after its
-/// value at `value` (`Kind::Ending`; `writer-time.4`).
+/// value at `value`, and its length, field 15, after the lock, field 13,
+/// when `locks` (`Kind::Ending`; `writer-time.4`).
 ///
 /// # Panics
 /// When it does not read: the entry is not the batch this copy sealed
 /// (`row-store.2`).
 #[cold]
-fn end_after(e: Entry<'_>, value: TailBytes) -> u64 {
+fn end_after(e: Entry<'_>, value: TailBytes, locks: bool) -> Ending {
     let at = ix(value.at) + ix(value.len);
-    match e.data.get(at..).map(|rest| Reader::new(rest).varint()) {
+    let fields = |rest| {
+        let mut r = Reader::new(rest);
+        let end = r.varint()?;
+        if locks {
+            r.text()?;
+            r.position()?;
+        }
+        Ok::<_, Refused>(Ending { end, length: r.varint()? })
+    };
+    match e.data.get(at..).map(fields) {
         Some(Ok(end)) => end,
         _ => panic!("row-store.2: entry {}'s end after the value at {at} does not read", e.index),
     }

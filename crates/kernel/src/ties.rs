@@ -78,6 +78,8 @@ pub(crate) struct Sessions {
 }
 
 impl Hook for Sessions {
+    type V = u64;
+
     fn has(p: &Place) -> bool {
         p.tied()
     }
@@ -86,12 +88,17 @@ impl Hook for Sessions {
         p.tied()
     }
 
-    fn mark(p: &mut Place, a: u64, e: u64) {
-        p.set_tied(a != 0 || e != 0);
+    /// One bit for both layers: it cannot say the applied one has none.
+    fn none_applied(p: &Place) -> bool {
+        !p.tied()
+    }
+
+    fn mark(p: &mut Place, a: bool, e: bool) {
+        p.set_tied(a || e);
     }
 
     /// The index: `who` leaves its session `was` and joins `now`.
-    fn moved(&mut self, was: u64, now: u64, who: u64) -> bool {
+    fn moved(&mut self, was: u64, now: u64, who: u64, _: u64) -> bool {
         if was == now {
             return false;
         }
@@ -105,7 +112,7 @@ impl Hook for Sessions {
     }
 
     /// The index is kept as each tie moves, so it is never made again.
-    fn again(&mut self, _: &mut dyn Iterator<Item = (u64, u64)>) {}
+    fn again(&mut self, _: impl Iterator<Item = (u64, u64)>, _: impl Iterator<Item = (u64, u64)>, _: u64) {}
 }
 
 impl Sessions {
@@ -142,13 +149,13 @@ impl Ties {
         self.hook.queue = VecDeque::new();
     }
 
-    /// The table's and the overlay table's entries, the rows the index
-    /// holds and the sessions queued, for the tests.
+    /// The places tied in either layer, the overlay table's entries, the
+    /// rows the index holds and the sessions queued, for the tests.
     pub(crate) fn held(&self) -> [u64; 4] {
         let n = |x| u64::try_from(x).unwrap_or(u64::MAX);
         let rows = n(self.hook.by.len());
-        let (table, overlay) = self.entries();
-        [table, overlay, rows, n(self.hook.queue.len())]
+        let (places, _, overlay) = self.entries();
+        [places, overlay, rows, n(self.hook.queue.len())]
     }
 }
 

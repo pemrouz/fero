@@ -24,6 +24,7 @@ use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
 use wire::code::{DONE, TOO_LARGE};
 use wire::num::{ix64, len64, put_varint, Reader};
+use wire::record::Ending;
 use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
 use wire::version::put_position;
@@ -69,9 +70,9 @@ pub(crate) enum Fact {
     Overlay { id: u32, end: Version, here: bool, bytes: bool },
     /// A key the item put in the overlay and the key index, by its hash.
     Put { id: u32, hash: u32 },
-    /// A row's end at the log end, 0 for none (`writer-time.4`): a place's
-    /// or a key in the overlay's.
-    Ending { spot: Spot, end: u64 },
+    /// A row's end and its length at the log end (`writer-time.4`): a
+    /// place's or a key in the overlay's.
+    Ending { spot: Spot, end: Ending },
     /// A row's tie at the log end, 0 for none (`presence-rows.4`; `ties.rs`).
     Tie { spot: Spot, tie: u64 },
 }

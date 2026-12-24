@@ -83,7 +83,7 @@
 //! answer has not committed waits on it (`stream-numbers.8`).
 use rule::rule;
 use wire::answer::LAPSED;
-use wire::ask::{check_mark, AskParts, Guard, Item, Write};
+use wire::ask::{check_mark, AskParts, Guard, Item, Write, TTL_KEPT};
 use wire::change::{Steps, Type};
 use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
@@ -114,8 +114,8 @@ use crate::tally::size;
 use crate::whole::{Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, ROOM_TOO_LARGE,
-    SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
+    ABSENT_ROW, BAD_ARG, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP,
+    ROOM_TOO_LARGE, SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code
@@ -269,9 +269,10 @@ impl Group {
                         // that fills the batch while the open batch holds
                         // records stops the step, as `Fit::Full` does.
                         // And a write with a ttl, whose record holds the
-                        // row's end too (5.13 pick 8), a tied one (5.17),
-                        // or one under a lock, whose first record holds the
-                        // lock (5.16).
+                        // row's end too (5.13 pick 8), a touch with none
+                        // among them (`TTL_KEPT`, pick 7), a tied one
+                        // (5.17), or one under a lock, whose first record
+                        // holds the lock (5.16).
                         if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
@@ -502,9 +503,10 @@ impl Group {
     /// refusal is kept, not sent, whose log-end facts are written down
     /// before each change, and whose stream note waits for the batch's end. With `B`, `given` is the value of a set a
     /// merge or a room write makes, `w`'s change its key alone ([`Given`]).
-    /// With `T`, `w` has a ttl: a field write's is refused, and a
-    /// whole-row set's record holds the row's end, W + ttl
-    /// (`writer-time.4`; spec/SURFACE.md 5.13). Without it, the plain
+    /// With `T`, `w` has a ttl, or is a touch with none ([`TTL_KEPT`]): a
+    /// field write's is refused, and a whole-row set's record holds the
+    /// row's end, W + ttl, and its length (`writer-time.4`;
+    /// spec/SURFACE.md 5.13). Without it, the plain
     /// write's path pays one test of a bit its place's word 4 holds, for a
     /// whole-row write on a row with an end, which it clears. With `L`,
     /// `w` may be under a lock (5.16): tested against its fence, and its
@@ -708,6 +710,8 @@ impl Group {
         // A touch's record sets the row's value at the log end, copied into
         // the judge's room; whether it may hold bytes.
         let mut touched: Option<bool> = None;
+        // The end's length: the ttl, or a touch's with none, the row's.
+        let mut length = w.ttl;
         let made = match w.op {
             // A touch (`judged-writes.5`; spec/SURFACE.md 5.13 pick 7), a
             // whole-row write with a ttl: on a row there, a whole-row set
@@ -724,6 +728,16 @@ impl Group {
                     count!(self, absent);
                     self.refuse(ask, w, seat, spot_of(end.at), ABSENT_ROW, end.version, fx);
                     return;
+                }
+                // With no ttl, the row's length at the log end; a row with
+                // no end there is `bad-arg`, a final refusal as
+                // `absent-row` is.
+                if w.ttl == TTL_KEPT {
+                    length = self.end_at(c, end.at).length;
+                    if length == 0 {
+                        self.refuse(ask, w, seat, spot_of(end.at), BAD_ARG, end.version, fx);
+                        return;
+                    }
                 }
                 let more = if L { lock_more(w) } else { 0 };
                 match self.touch_value(c, &ch, end.at, more, held) {
@@ -788,11 +802,13 @@ impl Group {
             _ => None,
         };
         // With a ttl, a whole-row set's record holds the row's end, W +
-        // ttl (`writer-time.4`; 5.13 picks 1 and 6).
+        // ttl, and its length (`writer-time.4`; 5.13 picks 1, 4 and 6).
         let ending = T && !remove && !(B && given.is_some());
-        let ends = if ending { self.expiry.hook.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
-        // Its length, field 15: the ttl it came from (5.13 pick 4).
-        let record_end = Ending { end: ends, length: w.ttl };
+        let ends = if ending {
+            Ending { end: self.expiry.hook.now.unwrap_or_default().saturating_add(length), length }
+        } else {
+            Ending::NONE
+        };
         let lock = if L { lock_of(w) } else { None };
         // A tied whole-row set's record ties its row to its stream
         // (`presence-rows.4`; 5.17 pick 1), which a stream's own check
@@ -804,7 +820,7 @@ impl Group {
         let tie = if L && ties && !remove && rule!("presence-rows.4", true, off = false) { numbers.stream } else { 0 };
         let w = if L && (lock.is_some() || tie != 0) {
             let set = made.is_some() || touched.is_some();
-            self.put_under(slot, &numbers, &ch, given, (ending, record_end), set, (tie != 0, lock, probe))
+            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (tie != 0, lock, probe))
         } else if B && given.is_some() {
             // A merge's or a room write's set: its key, made in the judge's
             // room, and its value, the ask's own bytes (CP2).
@@ -812,9 +828,9 @@ impl Group {
             self.open.put(&mut self.seq, slot, &numbers, Put::Set(&ch, value))
         } else if ending {
             let body = if made.is_some() || touched.is_some() {
-                Put::SetEnding(&ch, &self.warm.made, record_end)
+                Put::SetEnding(&ch, &self.warm.made, ends)
             } else {
-                Put::Ending(&ch, record_end)
+                Put::Ending(&ch, ends)
             };
             self.open.put(&mut self.seq, slot, &numbers, body)
         } else {
@@ -862,7 +878,7 @@ impl Group {
                     }
                     self.overlay.move_end(o, ve, here, holds);
                     touch!(self.tally, overlay, 0);
-                    if T || tie != 0 || (whole && (self.expiry.ending(o) | self.ties.ending(o)) != 0) {
+                    if T || tie != 0 || (whole && (self.expiry.ending(o).end | self.ties.ending(o)) != 0) {
                         self.end_moved::<B>(c, spot, ends, tie);
                     }
                 }
@@ -892,7 +908,7 @@ impl Group {
         }
         // The mark and the kept answer.
         touch!(self.tally, streams, 8 + size::<Kept>());
-        let kind = if remove { Kind::Remove } else { Kind::set(holds, ending, tie != 0) };
+        let kind = if remove { Kind::Remove } else { Kind::set(holds, ending, tie != 0, ending && lock.is_some()) };
         self.keep(ask, seat, kind, spot, w, v, made, fx);
         #[cfg(feature = "overlay")]
         if self.entered {
@@ -952,7 +968,7 @@ impl Group {
             // a row with no end, or an end not passed, is `conflict`. A row
             // with an end before the term's first seal is `retry`.
             Guard::Expired => {
-                let ends = if end.here { self.end_at(c, end.at) } else { 0 };
+                let ends = if end.here { self.end_at(c, end.at).end } else { 0 };
                 let now = self.expiry.hook.now;
                 if ends != 0 && now.is_none() {
                     return None;
@@ -986,22 +1002,22 @@ impl Group {
         read
     }
 
-    /// The end at the log end of the key found at `at`, 0 for none
+    /// The end and its length at the log end of the key found at `at`
     /// (`writer-time.4`).
-    fn end_at(&self, c: &Chunks, at: At) -> u64 {
+    fn end_at(&self, c: &Chunks, at: At) -> Ending {
         match at {
             At::Row(r) => self.expiry.at_end(c, r),
             At::Overlay(o) => self.expiry.ending(o),
-            At::Hole(_) => 0,
+            At::Hole(_) => Ending::NONE,
         }
     }
 
-    /// The row at `spot`'s end at the log end moves to `ends`, and its tie
-    /// to `tie`, 0 for none (5.13 pick 6, 5.17 pick 1; `ties.rs`), and with
-    /// `B` what each was is written down first, so a batch put back puts
-    /// it back (`writer-judging.6`).
+    /// The row at `spot`'s end and length at the log end move to `ends`,
+    /// and its tie to `tie`, 0 for none (5.13 pick 6, 5.17 pick 1;
+    /// `ties.rs`), and with `B` what each was is written down first, so a
+    /// batch put back puts it back (`writer-judging.6`).
     #[cold]
-    fn end_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, ends: u64, tie: u64) {
+    fn end_moved<const B: bool>(&mut self, c: &mut Chunks, spot: Spot, ends: Ending, tie: u64) {
         match spot {
             Spot::Row(r) => {
                 let was = self.expiry.put_end(c, r, ends);
@@ -1388,8 +1404,9 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 /// the judge refuses it by [`LEFT_OUT`] before it looks at the path's names
 /// or the row, so `bad-key` never wins over it (DESIGN 2.5). An op whose
 /// operand or a bound is not a number is left out (5.6, held back 6), and
-/// a touch with no ttl (5.13 pick 7). A path naming one of the other
-/// eleven inherited names is left out after `bad-key`, by the caller. A
+/// a touch with a ttl of 0, which no read gives: one with none reads as
+/// [`TTL_KEPT`]. A path naming one of the other eleven inherited names is
+/// left out after `bad-key`, by the caller. A
 /// deriver's marked write is judged as any write, but a bit 6 that does
 /// not match the stream's bit 63 is left out, as the whole ask's read
 /// refuses it (`check_mark`): the record writers set bit 6 from the stream
@@ -1415,8 +1432,8 @@ fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
 }
 
 /// Whether `left_out` leaves out the op `op` on the change `ch`: its
-/// operand or a bound is not a number. Apart, so the plain write's check
-/// stays small.
+/// operand or a bound is not a number, or a touch has a ttl of 0. Apart,
+/// so the plain write's check stays small.
 #[cold]
 fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
     let bound = |b: Option<&[u8]>| b.is_none_or(|b| number_of(b).is_some());
@@ -1430,8 +1447,8 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Merge => {
             return (ch.path().left() != 0 && ttl == 0) || keys_of(ch.value()).is_none_or(|k| k == 0);
         }
-        // A touch with no ttl, which would keep the ttl the row was given,
-        // which no record holds (spec/SURFACE.md 5.13 pick 7; 7.3 item 26).
+        // A touch with no ttl reads as `TTL_KEPT` (spec/SURFACE.md 5.13
+        // pick 7), so a 0 is a write made by hand.
         Op::Touch => return ttl == 0,
     };
     !bounds || ch.value().and_then(number_of).is_none()
