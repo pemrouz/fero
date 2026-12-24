@@ -77,6 +77,7 @@
 //! `count` runs one side for a set number of steps after a whole untimed
 //! round, for cachegrind's counts a record (the bench's README).
 
+use std::fmt::Write as _;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -179,7 +180,9 @@ fn recycle<'b>(mut v: Vec<Ask<'_>>) -> Vec<Ask<'b>> {
 }
 
 /// The kernel's client: the version each row's last answer named, and the
-/// step's asks as SHAPES 7.5's bytes. Outside the clock.
+/// step's asks as SHAPES 7.5's bytes. Outside the clock. With `names` above
+/// 0, `count`'s lock side: a round's asks each under row `r`'s lock `l{r %
+/// names}` at the token (1, 1) in place of a version guard (5.16).
 struct KernelClient {
     shape: Shape,
     heard: Vec<Version>,
@@ -187,6 +190,8 @@ struct KernelClient {
     spans: Vec<(usize, usize)>,
     value: Vec<u8>,
     keys: Keys,
+    names: u32,
+    name: String,
 }
 
 impl KernelClient {
@@ -198,13 +203,16 @@ impl KernelClient {
             spans: Vec::with_capacity(STEP),
             value: Vec::with_capacity(64),
             keys: Keys::new(),
+            names: 0,
+            name: String::with_capacity(16),
         }
     }
 
-    /// One ask, guarded by the version last heard for the row: with
-    /// `field` and PK3's shape a field write of `n` to the number `n`, else
-    /// a whole-row set of `key` to row `n` of the shape.
-    fn put(&mut self, key: &str, n: u32, guard: Version, field: bool) {
+    /// One ask of row `row`, guarded by the version last heard for it, or
+    /// under its lock on the lock side: with `field` and PK3's shape a
+    /// field write of `n` to the number `n`, else a whole-row set of `key`
+    /// to row `n` of the shape.
+    fn put(&mut self, key: &str, row: u32, n: u32, guard: Version, field: bool) {
         self.value.clear();
         let path: &[Step<'_>] = if field && self.shape == Shape::Field {
             best::value::put_int(&mut self.value, n);
@@ -216,15 +224,14 @@ impl KernelClient {
         let mut r = Reader::new(&self.value);
         assert!(r.value(&mut self.keys).is_ok() && r.is_done(), "a value reads strictly");
         let at = self.src.len();
-        put_ask_write(
-            &mut self.src,
-            Type::Update,
-            &[Step::Text(key)],
-            path,
-            None,
-            Some(&self.value),
-            Guard::Version(guard),
-        );
+        self.name.clear();
+        let guard = if self.names == 0 {
+            Guard::Version(guard)
+        } else {
+            write!(self.name, "l{}", row % self.names).expect("a name");
+            Guard::Lock(&self.name, Version::new(1, 1).expect("a version"))
+        };
+        put_ask_write(&mut self.src, Type::Update, &[Step::Text(key)], path, None, Some(&self.value), guard);
         self.spans.push((at, self.src.len()));
     }
 
@@ -235,7 +242,7 @@ impl KernelClient {
         for c in from..from + count {
             let (k0, k1) = a.keys[c];
             let key = core::str::from_utf8(&a.src[k0..k1]).expect("a key is text");
-            self.put(key, value_of(c), self.heard[ix(a.rows[c])], true);
+            self.put(key, a.rows[c], value_of(c), self.heard[ix(a.rows[c])], true);
         }
     }
 
@@ -266,6 +273,8 @@ struct Leader {
     taken: u64,
     /// PK6's batches sealed and appended, not yet committed.
     held: Vec<Vec<u8>>,
+    /// Whether the asks are `count`'s lock side's.
+    locks: bool,
 }
 
 impl Leader {
@@ -290,6 +299,7 @@ impl Leader {
             answers: Vec::with_capacity(STEP),
             taken: 0,
             held: Vec::new(),
+            locks: false,
         };
         l.g.step(&mut l.c, Input::Gained { term: 1, tail: &[] }, &mut l.fx);
         let mut cl = KernelClient::new(rows, shape);
@@ -299,7 +309,7 @@ impl Leader {
             cl.spans.clear();
             let to = (from + u32::try_from(STEP).expect("a step")).min(rows);
             for i in from..to {
-                cl.put(&format!("u{i}"), i, Version::ZERO, false);
+                cl.put(&format!("u{i}"), i, i, Version::ZERO, false);
             }
             l.step(&cl.src, &cl.spans, 0, &mut t);
             after(&l);
@@ -345,7 +355,9 @@ impl Leader {
         self.asks = recycle(asks);
         let taken = self.answers.iter().filter(|a| a.1.is_some()).count();
         assert!(self.answers.len() == spans.len(), "every ask answered at the commit");
-        assert!(self.fx.notices.len() == taken && self.fx.arena.is_empty(), "a notice an ask taken, with no bytes");
+        // Under locks a row's second ask in a step is taken too, its notice folded (5.15).
+        let n = self.fx.notices.len();
+        assert!((n == taken || self.locks && n < taken) && self.fx.arena.is_empty(), "a notice a row taken, no bytes");
         self.taken += u64::try_from(taken).expect("a count");
         // The CRC alone over the batch just sealed, outside the step's
         // clock: what of the seal it is.
@@ -1121,11 +1133,19 @@ pub(crate) fn first_green(
 /// untimed round, then `steps` steps more, where only `follower` has the
 /// follower apply each step's batch from its bytes and take; so
 /// `follower`'s count less `follower-leader`'s is the follower's alone.
-pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32) {
+/// With `names` above 0, the kernel's sides are the lock side
+/// ([`KernelClient`]), and each says how many fences its table holds.
+pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32, names: u32) {
     assert!(steps <= STEPS, "at most {STEPS} steps");
+    let fences = |g: &Group| {
+        let mut n = 0u64;
+        g.fences(&mut |_, _, _, _| n += 1);
+        println!("count: {names} names, {n} fences");
+    };
     match side {
         "kernel" | "kernel-client" => {
             let (mut l, mut cl) = Leader::new(writers, rows, Shape::Whole, |_| {});
+            (cl.names, l.locks) = (names, names > 0);
             kernel_round(&mut l, &mut cl, a, STEPS);
             if side == "kernel" {
                 kernel_round(&mut l, &mut cl, a, steps);
@@ -1137,8 +1157,9 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32)
                 }
             }
             println!("count: {side} with {writers} writers, {steps} steps after a round, {} asks taken", l.taken);
+            fences(&l.g);
         }
-        "best" | "best-client" => {
+        "best" | "best-client" if names == 0 => {
             let (mut b, mut cl) = BestSide::new(rows, Shape::Whole, false, |_| {});
             best_round(&mut b, &mut cl, a, STEPS);
             if side == "best" {
@@ -1157,6 +1178,7 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32)
             let (mut l, mut cl) = Leader::new(1, rows, Shape::Whole, |l| {
                 kf.follow(l);
             });
+            (cl.names, l.locks) = (names, names > 0);
             let mut part = [0u64; 8];
             for k in 0..STEPS + steps {
                 let from = (k % STEPS) * STEP;
@@ -1168,9 +1190,10 @@ pub(crate) fn count(a: &Asks, side: &str, writers: u64, steps: usize, rows: u32)
                 }
             }
             println!("count: {side}, {steps} steps after a round, {} asks taken", l.taken);
+            fences(&l.g);
         }
         _ => panic!(
-            "count: the side is kernel, kernel-client, best, best-client, follower or follower-leader, not {side}"
+            "count: the side is kernel, kernel-client, best, best-client, follower or follower-leader, not {side}, and best's take no names"
         ),
     }
 }
