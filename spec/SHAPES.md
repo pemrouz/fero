@@ -295,7 +295,7 @@ The boot record is the header, then:
 | 1 | project | `text` | A dir of another project is refused `wrong-project` | S (field) |
 | 2 | retired folder's epoch | `u64`, 0 for none | The folder the new holder renamed before it read it | S (field), P (encoding) |
 | 3 | end | `u64` | A bound in the retired folder that this holder never reads past, named before it reads the folder: the bytes of the folder's journal segments laid end to end in chain order, as they stood at the rename. With segments made at full size it is not where the rows end: that comes from the next folder's first chain number, as a segment's end comes from the next segment's name (`journal.4`; spec/SHELL.md 3.1) | S (field), P (encoding) |
-| 4 | peer id | `u64` | This copy's Raft id. *Slice 2's draft (HEAL 2.1, 3.1):* made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer | P (question 5, closed for the dir) |
+| 4 | peer id | `u64` | This copy's Raft id. *Slice 2's draft (HEAL 2.1, 3.1):* made from the member name and the disk id as section 2 draws it, so a wiped dir boots as a new peer. `io` still makes its Raft ids from the name alone, not from this field, until HEAL 6's item owed to `io` lands | P (question 5, closed for the dir) |
 | 5 | checksum | `crc` over fields 1 to 4 | | N |
 
 ### 6.3 One journal row
