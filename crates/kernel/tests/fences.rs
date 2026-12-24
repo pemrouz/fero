@@ -9,7 +9,8 @@
 //!   change, a remove of nothing), batches and whole hand-ins put back,
 //!   seals, applies, drops, losses and gains. After each step it checks
 //!   every answer, both layers of the leader's table and the applied layer
-//!   of the follower's, and at each seal every record's lock;
+//!   of the follower's, each table whole, so no fence is left over, and at
+//!   each seal every record's lock;
 //! - F2: each case by name;
 //! - `fence_counts`, ignored: the counts spec/SURFACE.md 5.16 records;
 //! - and each of the step's markers, switched off in a copy of this binary,
@@ -115,8 +116,9 @@ fn records(data: &[u8]) -> Vec<Rec> {
 }
 
 /// A table as a test reads it: each lock by its slot and name, its fence
-/// applied and at the log end. A fence never raised but made and put back
-/// reads (0, 0), as one the table does not hold.
+/// applied and at the log end. A fence made by a raise put back or dropped
+/// is taken out with it, so every fence the table holds is one a record
+/// in the log, or in the open batch, raised.
 type Table = BTreeMap<(u16, String), (Version, Version)>;
 
 /// Copy `j`'s fence table, which holds one fence a lock in a slot.
@@ -128,13 +130,13 @@ fn table(j: &Bench) -> Table {
         assert!(out.insert((slot, name.to_string()), (applied, end)).is_none(), "two fences for {slot} {name}");
     });
     assert_eq!(out.len(), made);
-    out.retain(|_, layers| *layers != (Version::ZERO, Version::ZERO));
     out
 }
 
-/// The same, its applied layer alone, as a follower's is read.
+/// The same, its applied layer alone, as a follower's is read: every
+/// fence it holds, each raised by a record it applied.
 fn applied(j: &Bench) -> BTreeMap<(u16, String), Version> {
-    table(j).into_iter().filter(|(_, (a, _))| *a != Version::ZERO).map(|(k, (a, _))| (k, a)).collect()
+    table(j).into_iter().map(|(k, (a, _))| (k, a)).collect()
 }
 
 /// A table of the entries `(part, name, applied, end)`.
@@ -607,6 +609,50 @@ fn f2_a_drop_and_a_loss_put_the_log_end_back_and_a_gain_folds_the_tail() {
     assert_eq!(applied(&t.on[0]), applied(&t.on[1]));
 }
 
+/// F2: a fence a raise made goes with the raise when it is put back or
+/// dropped, so refusals and drops leave the table no larger: 1,000 batches
+/// each refused by its second item, the first under a lock never raised; a
+/// batch of a new lock dropped; and a loss, whose leader takes out the
+/// fences its unapplied raises made, which the next leader makes again from
+/// its tail. Leader and follower end with the same fences.
+#[test]
+fn f2_a_fence_made_by_a_raise_put_back_or_dropped_goes_with_it() {
+    let mut t = T::new();
+    t.ask(set("y", &[], Value::Int(1)).under("kept", v(1)));
+    t.through();
+    let one = of(&[(P, "kept", v(1), v(1))]);
+    for i in 0..1_000u64 {
+        let a =
+            batch(&[set("a", &[], Value::Int(1)).under(&format!("n{i}"), v(2)), set("none", &["f"], Value::Int(1))]);
+        let n = t.ask(a);
+        assert_eq!(t.said(n), (ABSENT_ROW, None));
+    }
+    assert_eq!(t.table(), one, "the put back took its fences out");
+    assert_eq!(applied(&t.on[1]), applied(&t.on[0]));
+    // The index made room for none of them: a new lock still finds its
+    // place, and every fence reads back.
+    t.ask(set("a", &[], Value::Int(1)).under("n7", v(3)));
+    assert_eq!(t.table(), of(&[(P, "kept", v(1), v(1)), (P, "n7", Version::ZERO, v(3))]));
+    t.drop();
+    assert_eq!(t.table(), one, "the drop took the fence its batch made out");
+    for i in 0..100u64 {
+        t.ask(set("a", &[], Value::Int(1)).under(&format!("d{i}"), v(4)));
+    }
+    t.ask(set("a", &[], Value::Int(1)).under("kept", v(4)));
+    t.seal();
+    t.switch();
+    assert_eq!(table(&t.on[1 - t.lead]), one, "the old leader's loss took its fences out");
+    let mut folded = of(&[(P, "kept", v(1), v(4))]);
+    folded.extend((0..100).map(|i| ((slot(P), format!("d{i}")), (Version::ZERO, v(4)))));
+    assert_eq!(t.table(), folded, "the new leader's, made again from its tail");
+    for i in 0..100u64 {
+        t.ask(set("a", &[], Value::Int(1)).under(&format!("d{i}"), v(5)));
+    }
+    t.through();
+    assert_eq!(t.table().len(), 101);
+    assert_eq!(applied(&t.on[1 - t.lead]), applied(&t.on[t.lead]));
+}
+
 /// F2: a lock's bytes are reckoned at the cap: the more-flags byte and
 /// field 13. A set whose record's most is 7 bytes below an empty batch's
 /// room takes the lock `job` at (0, 5), and one 6 bytes below is
@@ -1073,8 +1119,7 @@ fn f1_run(seed: u64, steps: u32) {
             }
         }
         let want = m.table();
-        let ends = |tb: &Table| -> Table { tb.clone().into_iter().filter(|(_, (_, e))| *e != Version::ZERO).collect() };
-        assert_eq!(ends(&t.table()), ends(&want), "{at}: the leader's table");
+        assert_eq!(t.table(), want, "{at}: the leader's table");
         let applied_want: BTreeMap<(u16, String), Version> =
             want.iter().filter(|(_, (a, _))| *a != Version::ZERO).map(|(k, (a, _))| (k.clone(), *a)).collect();
         assert_eq!(applied(&t.on[1 - t.lead]), applied_want, "{at}: the follower's applied layer");
