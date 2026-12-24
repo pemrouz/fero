@@ -65,13 +65,13 @@
 //!   message's head as it reads the verb ([`Monitor::raft_heads`]).
 //! - `disk-full` (spec/HEAL.md 5.1): (1) here, an `ANSWER` `disk-full` on a
 //!   client link answers a write with a change that is not a remove; `frames`
-//!   counts the refusals for (2) and (3), which read the disks (`full_short.rs`).
+//!   counts the refusals for (2) and (3), which read the disks (`full_disk.rs`).
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
 use crate::full::PROJECT;
+use crate::full_disk::data;
 use crate::full_lapse::Lapses;
-use crate::full_short::data;
 use crate::lead_monitor::RaftMonitor;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;

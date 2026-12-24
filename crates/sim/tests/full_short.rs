@@ -6,7 +6,10 @@ use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld};
 use sim::full_client::{run_full_seed, Driver};
 use sim::full_threads::Setting;
-use wire::code::DISK_FULL;
+
+/// `disk-full`'s code (spec/SHAPES.md 11.7), read from the page and not from
+/// `wire`, which this test does not name.
+const DISK_FULL: u8 = 71;
 
 #[test]
 fn short_is_green_and_refuses_writes_disk_full_while_its_disks_are_short() {

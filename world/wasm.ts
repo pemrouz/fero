@@ -80,7 +80,7 @@ export const CONFIG: Record<ConfigName, { servers: number, clients: number, reso
   heal: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
   wipe: { servers: 4, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [], names: 3 },
   // spec/HEAL.md 5.1: `churn`'s world with no scripted frames, whose machines' disks run short and
-  // free again (crates/sim/src/full_short.rs); its apps churn as `churn`'s do (`churns`).
+  // free again (crates/sim/src/full_disk.rs); its apps churn as `churn`'s do (`churns`).
   short: { servers: 3, clients: 2, resources: ['orders', 'totals'], scripted: false, derivers: [] },
 }
 

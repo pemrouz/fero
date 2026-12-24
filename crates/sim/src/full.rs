@@ -47,11 +47,10 @@
 //! every batch up to its group's applied index.
 
 use crate::exec::{Change, Chaos, Out, World};
-use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, PIECE};
+use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, Post, PIECE};
 use crate::full_journal::{Journal, Rot};
 pub use crate::full_machines::{Changes, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
-use crate::full_short::Post;
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
 use crate::rng::mix;
@@ -475,7 +474,7 @@ pub(crate) enum In {
     Durable {
         own: u64,
     },
-    /// Tape 26, the free space the world posts on `short` (`full_short.rs`).
+    /// Tape 26, the free space the world posts on `short` (`full_disk.rs`).
     Free(Post),
     Back {
         group: Group,

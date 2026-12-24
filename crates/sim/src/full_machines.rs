@@ -32,7 +32,7 @@
 
 use crate::exec::Change;
 use crate::full::{FullConfig, FullWorld, Link, ADDRESSES};
-use crate::full_short::Disks;
+use crate::full_disk::Disks;
 use crate::num::ix;
 use crate::rng::{mix, Rng};
 use alloc::format;
@@ -56,7 +56,7 @@ pub enum Changes {
     /// the chaos draws one: the dir wiped, the same name and address.
     Wipe,
     /// `short`: each machine runs from tick 0 under its own name, and its
-    /// disk runs short and frees again ([`crate::full_short`]).
+    /// disk runs short and frees again ([`crate::full_disk::Disks`]).
     Short,
 }
 
