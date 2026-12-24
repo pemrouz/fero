@@ -246,7 +246,7 @@ fn n_space_a_fall_under_64_kib_keeps_the_bound_until_a_post() {
         assert_eq!(codes(&t.commits(0)), [done(2)]);
         let next = w(3, 0, 3).plain();
         if kept {
-            assert_eq!(codes(&t.send(1, &[next.clone()])), [refused(3)], "the bound stays");
+            assert_eq!(codes(&t.send(1, core::slice::from_ref(&next))), [refused(3)], "the bound stays");
             let wrote = t.wrote();
             t.post(free, wrote, 1);
         }
