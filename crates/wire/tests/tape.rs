@@ -124,6 +124,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-pointer-count-0", BadEvent(Bad::EmptyPointer)),
     ("tape-tick", Case::Event(Event::Tick { steady_ns: 5_000_000, wall_ms: 1_700_000_000_005 })),
     ("tape-fsync", Case::Event(Event::Fsync { durable: 4096 })),
+    ("tape-free", Case::Event(Event::Free { free: 1 << 30, written: 4096, reserve: 64 << 20, threads: 3 })),
     ("tape-store", Case::Event(Event::Store { call: 300, code: 2 })),
     ("tape-boot", Case::Event(Event::Boot { first: 70, last: 77, end: true })),
     ("tape-boot-piece", Case::Event(Event::Boot { first: 1, last: 1, end: false })),
@@ -216,7 +217,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-26", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-27", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
@@ -355,6 +356,13 @@ mod json {
                 format!("{{\"kind\":\"tick\",\"steady_ns\":{},\"wall_ms\":{}}}", num(steady_ns), num(wall_ms))
             }
             Event::Fsync { durable } => format!("{{\"kind\":\"fsync\",\"durable\":{}}}", num(durable)),
+            Event::Free { free, written, reserve, threads } => format!(
+                "{{\"kind\":\"free\",\"free\":{},\"written\":{},\"reserve\":{},\"threads\":{}}}",
+                num(free),
+                num(written),
+                num(reserve),
+                num(threads)
+            ),
             Event::Store { call, code } => {
                 format!("{{\"kind\":\"store\",\"call\":{},\"code\":{}}}", num(call), num(code))
             }
@@ -640,6 +648,7 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Pointer(p),
         Event::Tick { steady_ns: u64::MAX, wall_ms: 1 },
         Event::Fsync { durable: 1 << 33 },
+        Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX },
         Event::Store { call: u64::MAX, code: 255 },
         Event::Boot { first: 0, last: u64::MAX, end: true },
         Event::BadBatch { group: g, offset: u64::MAX },

@@ -246,6 +246,17 @@ pub enum Event<'a> {
         /// The frame with each named batch left out.
         frame: &'a [u8],
     },
+    /// Kind 26: free space posted to the thread (spec/HEAL.md 2.11).
+    Free {
+        /// The disk's free space, in bytes.
+        free: u64,
+        /// The bytes of this thread's rows written since its last post.
+        written: u64,
+        /// The reserve's size, in bytes.
+        reserve: u64,
+        /// The disk's kernel threads that hold groups.
+        threads: u32,
+    },
 }
 
 impl Event<'_> {
@@ -277,6 +288,7 @@ impl Event<'_> {
             Event::Hand(_) => kind::HAND,
             Event::Called { .. } => kind::CALL,
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
+            Event::Free { .. } => kind::FREE,
         }
     }
 
@@ -295,6 +307,7 @@ impl Event<'_> {
             Event::Pointer(p) => pointer(p),
             Event::Tick { .. } | Event::Digest { .. } => 16,
             Event::Fsync { .. } => 8,
+            Event::Free { .. } => 28,
             Event::Boot { .. } => 17,
             Event::Store { call, .. } => v(*call) + 1,
             Event::BadBatch { .. } => GROUP + 8,
@@ -345,6 +358,12 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             put_u64(out, *b);
         }
         Event::Fsync { durable } => put_u64(out, *durable),
+        Event::Free { free, written, reserve, threads } => {
+            put_u64(out, *free);
+            put_u64(out, *written);
+            put_u64(out, *reserve);
+            put_u32(out, *threads);
+        }
         Event::Boot { first, last, end } => {
             put_u64(out, *first);
             put_u64(out, *last);

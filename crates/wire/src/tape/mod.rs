@@ -105,6 +105,8 @@ pub mod kind {
     pub const CALL: u8 = 24;
     /// A frame received in part, under `group` (`input-recorder.2`).
     pub const PART: u8 = 25;
+    /// Free space posted to the thread (spec/HEAL.md 2.11).
+    pub const FREE: u8 = 26;
     /// The highest kind; every kind from 1 to it is drawn but [`RETIRED`].
     pub const LAST: u8 = 25;
 }
