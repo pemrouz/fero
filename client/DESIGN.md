@@ -131,7 +131,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 **Bounds** (`write-surface.4`), both `too-large`:
 
-- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
+- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 19 for a ttl or a touch, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
 - One ask stays under the frame cap of 4 MiB.
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
@@ -510,7 +510,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 
 A ttl is a number of ms above 0, rounded up, or text: a number and `ms`, `s`, `m`, `h` or `d`, its decimals read exactly. It is from 1 to 2^53 - 1 ms, else `bad-arg`. A plain row write, a batch's row item and a handler's `set` take one. On a field or a merge it is `field-ttl` (`field-records.2`); on a remove or a `set(fn)` it is `bad-arg`.
 
-`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the leader resets the end by the length the row's ttl had (V5-81), and refuses it `bad-arg` on a row with no end; on a field it is `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
+`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the ask carries none (op kind 6, no field 20), and the leader resets the end by the length the row's ttl had (V5-81); on a row with no end it refuses it `bad-arg`, which the client shows with a hint to give a ttl. On a field it is `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
 
 A row past its end is removed by the leader's own record (kind 3), which a reader folds as any remove. A write that must not depend on when that record comes asks `if: { expired: true }`.
 

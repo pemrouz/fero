@@ -179,23 +179,24 @@ test('a lock\'s bytes count in a record\'s bound, as the kernel\'s lock_more rec
 
 // ---- With a ttl (spec/SURFACE.md 5.13) ----
 
-test('C1: a ttl\'s 11 bytes count in a record\'s bound: a row that fits with no ttl may be too-large with one (write-surface.4; spec/SURFACE.md 5.13 pick 8)', async () => {
+test('C1: a ttl\'s 19 bytes, its end\'s and its length\'s, count in a record\'s bound: a row that fits with no ttl may be too-large with one (write-surface.4; spec/SURFACE.md 5.13 picks 4 and 8)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
+  assert.equal(TTL_MORE, 19, 'the kernel\'s TTL_MORE')
   const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), ROOM_MOST - RECORD_MOST)
-  const e = await fails(f.set([k], 'x'.repeat(row - 10), { ttl: 5 }))
+  const e = await fails(f.set([k], 'x'.repeat(row - 18), { ttl: 5 }))
   assert.equal(e.code, 'too-large')
   assert.equal(s.kind('write').length, 0, 'nothing sent')
-  await f.set([k], 'x'.repeat(row - 11), { ttl: 5 })
+  await f.set([k], 'x'.repeat(row - 19), { ttl: 5 })
   assert.equal(lastWrite(s).write.ttl, 5, 'at the bound it goes')
 })
 
-test('C1: a batch\'s row item with a ttl counts its 11 bytes in the batch\'s bound, as the kernel\'s hand_most does: one byte past it is too-large, nothing sent; at it the batch goes (write-surface.4; spec/SURFACE.md 5.13 pick 8)', async () => {
+test('C1: a batch\'s row item with a ttl counts its 19 bytes in the batch\'s bound, as the kernel\'s hand_most does: one byte past it is too-large, nothing sent; at it the batch goes (write-surface.4; spec/SURFACE.md 5.13 pick 8)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
-  assert.equal(TTL_MORE, 11, 'the kernel\'s TTL_MORE')
+  assert.equal(TTL_MORE, 19, 'the kernel\'s TTL_MORE')
   const a = 'x'.repeat(500_000)
   const first = changeBytes({ type: 'update', rows: [k], path: [], at: null, value: a })
   const b = sized((n) => ({ type: 'update', rows: [k], path: ['b'], at: null, value: 'x'.repeat(n) }), ROOM_MOST - 2 * RECORD_MOST - first - TTL_MORE)
@@ -203,7 +204,7 @@ test('C1: a batch\'s row item with a ttl counts its 11 bytes in the batch\'s bou
   assert.equal(e.code, 'too-large')
   assert.match(e.hint, /a batch holds at most 1 MiB/)
   assert.equal(s.kind('write').length, 0, 'nothing sent')
-  // With no ttl the same items fit: the 11 bytes are what take it past.
+  // With no ttl the same items fit: the 19 bytes are what take it past.
   await f.batch([{ key: [k], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }])
   await f.batch([{ key: [k], value: a, ttl: 5 }, { key: [k, 'b'], value: 'x'.repeat(b) }])
   assert.equal(s.kind('write').length, 2, 'at the bound it goes')
