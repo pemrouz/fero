@@ -11,6 +11,7 @@
 //!   every answer, both layers of the leader's table and the applied layer
 //!   of the follower's, and at each seal every record's lock;
 //! - F2: each case by name;
+//! - `fence_counts`, ignored: the counts spec/SURFACE.md 5.16 records;
 //! - and each of the step's markers, switched off in a copy of this binary,
 //!   turns its tests red.
 //!
@@ -1088,6 +1089,96 @@ fn f1_run(seed: u64, steps: u32) {
 fn f1_a_seeded_run_holds_the_model() {
     for seed in 1..=40 {
         f1_run(seed, 300);
+    }
+}
+
+/// One round on a leader: `asks` judged, sealed, placed, committed and
+/// applied. Its entry's index.
+fn lead_round(j: &mut Bench, asks: &[Ask]) -> u64 {
+    j.asks(asks);
+    j.seal();
+    let index = j.place();
+    j.commit(index);
+    j.apply(index);
+    index
+}
+
+/// A round callgrind counts alone, `--toggle-collect='*leader_counted*'`.
+#[inline(never)]
+fn leader_counted(j: &mut Bench, asks: &[Ask]) -> u64 {
+    lead_round(j, asks)
+}
+
+/// The follower's apply of one entry from its bytes, counted the same way
+/// with `--toggle-collect='*follower_counted*'`.
+#[inline(never)]
+fn follower_counted(j: &mut Bench, index: u64) {
+    j.apply(index);
+}
+
+/// One write judged alone, counted the same way with
+/// `--toggle-collect='*past_counted*'`.
+#[inline(never)]
+fn past_counted(j: &mut Bench, a: Ask) -> u64 {
+    j.ask(a)
+}
+
+/// The counts spec/SURFACE.md 5.16's readings record, which have no line:
+/// `FENCE_COUNT="<names> <side>"` under callgrind, the side `plain`,
+/// `lock` or `past`. With `names` fences raised first, 100 rounds of 100
+/// whole-row sets on 1,000 rows, plain or each under a lock drawn across
+/// the names, both copies applying each; `past` instead judges 10 field
+/// writes each refused `too-large` on a row at 64 MiB. Only those are
+/// counted. Ignored: only a count runs it.
+#[test]
+#[ignore]
+fn fence_counts() {
+    let given = std::env::var("FENCE_COUNT").unwrap_or_else(|_| "1 lock".into());
+    let (names, side) = given.split_once(' ').expect("FENCE_COUNT is `<names> <side>`");
+    let names: u64 = names.parse().expect("a count of names");
+    let (mut lead, mut fol) = (Bench::lead(1), Bench::follower());
+    let setup = |lead: &mut Bench, fol: &mut Bench, asks: &[Ask]| {
+        let index = lead_round(lead, asks);
+        fol.log.push(lead.log.last().unwrap().clone());
+        fol.apply(index);
+    };
+    let rows: Vec<Ask> = (0..1_000).map(|r| set(&format!("r{r}"), &[], Value::Int(0))).collect();
+    setup(&mut lead, &mut fol, &rows);
+    for from in (0..names).step_by(1_000) {
+        let raise: Vec<Ask> = (from..names.min(from + 1_000))
+            .map(|n| set(&format!("r{}", n % 1_000), &[], Value::Int(1)).under(&format!("l{n}"), v(1)))
+            .collect();
+        setup(&mut lead, &mut fol, &raise);
+    }
+    if side == "past" {
+        let each = 1_000_000;
+        setup(&mut lead, &mut fol, &[set("big", &[], obj(&[("n", Value::Int(1))]))]);
+        for k in 0..67 {
+            setup(&mut lead, &mut fol, &[set("big", &[&format!("f{k:02}")], Value::Bytes(vec![7; each]))]);
+        }
+        let near = (64 << 20) - lead.value("big").unwrap().len();
+        for _ in 0..10 {
+            let a = set("big", &["last"], Value::Bytes(vec![7; near]));
+            let n = past_counted(&mut lead, a);
+            assert_eq!(lead.answer(n).code, TOO_LARGE);
+        }
+        return;
+    }
+    for r in 0..100u64 {
+        let asks: Vec<Ask> = (0..100u64)
+            .map(|i| {
+                let k = r * 100 + i;
+                let a = set(&format!("r{}", k % 1_000), &[], Value::Int(i32::try_from(k).unwrap()));
+                if side == "lock" {
+                    a.under(&format!("l{}", k * 7_919 % names), v(1))
+                } else {
+                    a
+                }
+            })
+            .collect();
+        let index = leader_counted(&mut lead, &asks);
+        fol.log.push(lead.log.last().unwrap().clone());
+        follower_counted(&mut fol, index);
     }
 }
 
