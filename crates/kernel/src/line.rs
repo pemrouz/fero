@@ -184,8 +184,8 @@ impl Node {
             LineCall::Health(buf) => out.line = self.health(buf),
             LineCall::Read { resource, form, operands, buf } => out.line = self.read(*resource, *form, operands, buf),
             LineCall::Listen { resource, on, .. } => self.listen(*resource, *on),
-            LineCall::Open { name, .. } => out.line = self.open(name),
-            LineCall::Close { resource } => self.close(*resource),
+            LineCall::Open { name, .. } => out.line = self.open(name, out),
+            LineCall::Close { resource } => self.close(*resource, out),
             LineCall::Fresh { resource } => out.line = self.fresh(*resource, out),
         }
     }
@@ -379,7 +379,7 @@ impl Node {
     /// Call 8, an open: the resource's number, made the first time its
     /// name is opened, with its id and its two groups over one `Chunks`.
     /// Node reads nothing in the options.
-    fn open(&mut self, name: &str) -> u64 {
+    fn open(&mut self, name: &str, out: &mut NodeOut) -> u64 {
         assert!(
             self.thread.is_none(),
             "kernel: call 8 on a thread of `Threads::Group` is the caller's fault: the hub hands form 10 (spec/SHELL.md \
@@ -396,6 +396,7 @@ impl Node {
         self.add_resource(number, id, name, groups);
         // A copy of each group starts (spec/SHELL.md 2.6).
         self.drive.as_mut().expect(crate::node::IN).open(id, None);
+        self.announce_opened(number, out);
         number
     }
 
@@ -403,7 +404,7 @@ impl Node {
     /// numbered `number` by the hub, held alone, over a chunk list and a
     /// key index of its own. A number this thread holds already, or a name,
     /// is the hub's fault.
-    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str) {
+    pub(crate) fn open_group(&mut self, number: u64, group: u16, name: &str, out: &mut NodeOut) {
         assert!(group < 2, "kernel: form 10 names group {group}: a resource has groups 0 and 1");
         assert!(
             !self.resources.contains_key(&number) && !self.names.contains_key(name),
@@ -415,6 +416,7 @@ impl Node {
         self.add_resource(number, id, name, groups);
         self.next = self.next.max(number + 1);
         self.drive.as_mut().expect(crate::node::IN).open(id, Some(group));
+        self.announce_opened(number, out);
     }
 
     /// Enters an opened resource under its number, its id and its name, with
@@ -439,11 +441,14 @@ impl Node {
 
     /// Call 8, a close: the resource and its groups go, with what waits on
     /// them. Under `Threads::Group`, form 10's close.
-    pub(crate) fn close(&mut self, number: u64) {
+    pub(crate) fn close(&mut self, number: u64, out: &mut NodeOut) {
         let r = self
             .resources
             .remove(&number)
             .expect("kernel: a close of a resource not open is the caller's fault (server/DESIGN.md 2.5)");
+        if r.groups[0].is_some() {
+            self.withdraw_closed(&r.name, out);
+        }
         self.ids.remove(&r.id);
         self.names.remove(&r.name);
         self.relays.closed(number);

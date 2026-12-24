@@ -45,6 +45,7 @@ macro_rules! touch {
     };
 }
 
+mod announce;
 mod apply;
 mod batch;
 pub mod big;
@@ -120,7 +121,7 @@ pub use group::Group;
 pub use index::Index;
 pub use input::{Ask, CallAsk, Entry, GroupOpts, Held, Input, NoneHeld};
 pub use line::LineCall;
-pub use link::{Asks, BAD_SHAPE, ENDED, VERSION, WRONG_PROJECT};
+pub use link::{Asks, BAD_SHAPE, DIRECTORY, ENDED, VERSION, WRONG_PROJECT};
 pub use live::{Feed, FlowFault};
 pub use node::{resource_id, HandTo, LogRead, Node, NodeIn, NodeOpts, NodeOut, Threads};
 pub use place::{KeyWords, Place};

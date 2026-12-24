@@ -910,6 +910,9 @@ impl Node {
             NodeIn::LinkUp { link, hello } => {
                 self.links.up(*link, hello, &self.project, out);
                 self.member_up(*link, out);
+                if self.links.role(*link) == Some(wire::link::Role::Directory) {
+                    self.directory_up(*link, out);
+                }
             }
             NodeIn::LinkDown { link } => {
                 self.links.down(*link);
@@ -945,6 +948,7 @@ impl Node {
                 self.lapse_writer(out);
                 self.drive.as_mut().expect(IN).tick(self.now);
                 self.pings(out);
+                self.directory_pings(out);
             }
             NodeIn::Back { group, first, entries, .. } => {
                 self.drive.as_mut().expect(IN).back((group.resource, group.group), *first, entries);
@@ -988,7 +992,7 @@ impl Node {
         self.flush(out);
         let d = self.drive.as_mut().expect(IN);
         for (link, _) in &out.frames {
-            if self.links.role(*link) == Some(wire::link::Role::Member) {
+            if matches!(self.links.role(*link), Some(wire::link::Role::Member | wire::link::Role::Directory)) {
                 d.pings.went(*link, self.now);
             }
         }

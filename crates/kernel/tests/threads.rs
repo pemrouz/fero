@@ -53,7 +53,7 @@ use wire::answer::{Member, DONE, LAPSED};
 use wire::ask::{begin_ask, put_ask_mark, put_ask_write, put_call, AskHead, AskKind, Check, Guard, NO_PATH};
 use wire::change::{Step, Type};
 use wire::code::NO_LEADER;
-use wire::frame::{self, end_message, ANSWER, ASK, DELTA, END, SNAP};
+use wire::frame::{self, end_message, ANNOUNCE, ANSWER, ASK, DELTA, END, PING, SNAP, WITHDRAW};
 use wire::link::Role;
 use wire::raft::Kind;
 use wire::tape::{self, put_sessions, read_hand, Hand, Header};
@@ -1231,9 +1231,9 @@ fn the_front_alone_pings_a_member_link_at_its_up_and_every_ping_ms() {
         let (mut front, mut b) = (T::with(0, dials), T::with(2, dials));
         b.open(ORDERS_NO, 1, ORDERS);
         front.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
-        assert_eq!(front.verbs(PEER_LINK), [frame::PING], "the front's first frame on the link");
+        assert_eq!(front.verbs(PEER_LINK), [PING], "the front's first frame on the link");
         b.step(NodeIn::LinkUp { link: PEER_LINK, hello: &hello(Role::Member, PEER) });
-        assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at the link's up, ping_idle {idle}");
+        assert!(!b.verbs(PEER_LINK).contains(&PING), "group 1's thread at the link's up, ping_idle {idle}");
         for ms in 2..=301 {
             // The front answers an ask that names no open resource now and
             // then, so the link is never quiet for `ping_ms`.
@@ -1242,10 +1242,10 @@ fn the_front_alone_pings_a_member_link_at_its_up_and_every_ping_ms() {
                 assert_eq!(front.verbs(PEER_LINK), [ANSWER]);
             }
             front.tick(ms);
-            let want: &[u8] = if ms % 100 == 1 { &[frame::PING] } else { &[] };
+            let want: &[u8] = if ms % 100 == 1 { &[PING] } else { &[] };
             assert_eq!(front.verbs(PEER_LINK), want, "the front at {ms} ms, ping_idle {idle}");
             b.tick(ms);
-            assert!(!b.verbs(PEER_LINK).contains(&frame::PING), "group 1's thread at {ms} ms, ping_idle {idle}");
+            assert!(!b.verbs(PEER_LINK).contains(&PING), "group 1's thread at {ms} ms, ping_idle {idle}");
         }
     }
 }
@@ -2900,4 +2900,37 @@ fn the_hub_s_line_over_threads_that_share_groups() {
     }
     assert_eq!(line.call(8, &open_input("d"), &mut [], &mut door), 5);
     assert_eq!(line.router.threads(5), Some([2, 1]));
+}
+
+/// A directory link (spec/HEAL.md 2.13, "Announcements") under
+/// `Threads::Group`: every thread takes its up, the front alone pings it,
+/// and a resource's home thread, group 0's, alone announces it, at its open
+/// and on a new link, and withdraws it at its close. Red on a build where
+/// each thread that holds a group announces, or where the front does not
+/// ping.
+#[test]
+fn a_resource_s_home_thread_alone_tells_the_directory() {
+    const D: u32 = kernel::DIRECTORY | 1;
+    let mut own = Vec::new();
+    wire::link::put_hello(&mut own, &wire::link::Hello::directory(1, [4; 16])).unwrap();
+    let [mut front, mut home, mut other] = [T::new(0), T::new(1), T::new(2)];
+    for t in [&mut front, &mut home, &mut other] {
+        t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
+        assert_eq!(t.out.closed, [], "a thread closed the directory link");
+    }
+    assert_eq!(front.verbs(D), [PING]);
+    assert_eq!(home.verbs(D), []);
+    assert_eq!(other.verbs(D), []);
+    home.open(1, 0, "orders");
+    assert_eq!(home.verbs(D), [ANNOUNCE]);
+    other.open(1, 1, "orders");
+    assert_eq!(other.verbs(D), []);
+    for t in [&mut front, &mut home, &mut other] {
+        t.step(NodeIn::LinkDown { link: D });
+        t.step(NodeIn::LinkUp { link: D, hello: &own[6..] });
+    }
+    assert_eq!((front.verbs(D), home.verbs(D), other.verbs(D)), (vec![PING], vec![ANNOUNCE], vec![]));
+    home.form(&Hand::Close { resource: 1 });
+    other.form(&Hand::Close { resource: 1 });
+    assert_eq!((home.verbs(D), other.verbs(D)), (vec![WITHDRAW], vec![]));
 }
