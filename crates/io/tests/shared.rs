@@ -735,3 +735,93 @@ fn bare_shares_as_many_threads_as_it_is_told() {
     assert!(p.stop(), "a clean stop");
     assert_same(dir.path(), false);
 }
+
+/// A frame of one whole-row set of `[part(g), "t"]` in `resource`, ask
+/// `ask`, write 1 of `stream`, tied to its session (spec/SURFACE.md 5.17).
+fn tied(resource: &str, ask: u64, stream: u64, g: u16) -> Vec<u8> {
+    let mut m = Vec::new();
+    let h = AskHead { resource: resource_id("shop", resource), ..head(ask, AskKind::Write, stream, 1, NO_PATH, 1) };
+    let at = wire::ask::begin_ask(&mut m, &h);
+    let mut v = Vec::new();
+    wire::value::put_value(&mut v, &int(ask));
+    let (p, t) = (part(g), wire::change::Step::Text("t"));
+    let rows = [wire::change::Step::Text(&p), t];
+    let ty = wire::change::Type::Update;
+    wire::ask::put_ask_tied_write(&mut m, false, ty, &rows, &[], None, Some(&v), Guard::None, 0, None);
+    wire::frame::end_message(&mut m, at, 0).unwrap();
+    sealed(&m)
+}
+
+/// Sends what `f` gives for a fresh ask number until it is told other than
+/// `no-leader` or `moved` (140, 141), or `retry` (142) while `retry` is
+/// still sent again, for 20 seconds at most: its code, and how many
+/// `retry`s came before it.
+fn told_past(
+    s: &Server,
+    c: &mut Client,
+    room: &mut Room,
+    ask: &mut u64,
+    again: bool,
+    f: impl Fn(u64) -> Vec<u8>,
+) -> (u8, u32) {
+    let (end, mut retries) = (Instant::now() + Duration::from_secs(20), 0);
+    loop {
+        *ask += 1;
+        let n = *ask;
+        c.send(&f(n));
+        assert!(turn_all(&[s], room, 10_000, || !c.codes(n).is_empty()), "ask {n} answered");
+        match c.codes(n)[0] {
+            142 if !again => return (142, retries),
+            code @ 140..=142 => {
+                retries += u32::from(code == 142);
+                assert!(Instant::now() < end, "still {code} after {retries} retries");
+                thread::sleep(Duration::from_millis(5));
+            }
+            code => return (code, retries),
+        }
+    }
+}
+
+/// R7: a register applied on `#sessions`' thread reaches every other
+/// kernel thread (form 24), so a tied write there stops being `retry`;
+/// and a thread made by a later open is handed the life's known set with
+/// its first open, so its first tied write is judged (`presence-rows.5`;
+/// spec/SHELL.md 2.15, "A register").
+#[test]
+fn a_register_reaches_every_thread_and_a_later_threads_open() {
+    let (dir, halts) = (Scratch::new(), Halts::default());
+    let hosts = ports(1);
+    let s = start(&dir, &hosts, Threads::Group, &halts);
+    let mut room = Room::new(1 << 20);
+    let numbers = [open(&s, "#sessions"), open(&s, "orders")];
+    opened(&s, &mut room, &numbers);
+    let mut c = Client::new(&hosts[0]);
+    let mut ask = 0;
+    // A session whose lease row's group is `g`: orders' group `g` runs on
+    // another thread.
+    let session = 0x1234_5678_9abc_def1_u64;
+    let key = format!("{session:016x}");
+    let g = wire::slot::slot_group(wire::slot::slot_of(key.as_bytes(), wire::slot::SLOT_MASK));
+    assert_ne!(s.seats(numbers[0]).unwrap()[usize::from(g)], s.seats(numbers[1]).unwrap()[usize::from(g)]);
+    let (code, _) = told_past(&s, &mut c, &mut room, &mut ask, false, |n| tied("orders", n, session, g));
+    assert_eq!(code, 142, "a session no thread knows");
+    // Its register, then the tied write, sent again while `retry`.
+    let register = |n: u64| {
+        let mut m = Vec::new();
+        let h =
+            AskHead { resource: resource_id("shop", "#sessions"), ..head(n, AskKind::Write, session, 1, NO_PATH, 1) };
+        write_under(&mut m, &h, &[&key], Some(&int(n)), Guard::None);
+        sealed(&m)
+    };
+    assert_eq!(told_past(&s, &mut c, &mut room, &mut ask, true, register).0, DONE);
+    let (code, retries) = told_past(&s, &mut c, &mut room, &mut ask, true, |n| tied("orders", n, session, g));
+    assert_eq!(code, DONE, "after {retries} retries");
+    // A resource opened later: new threads, handed the set at their open.
+    let later = open(&s, "later");
+    opened(&s, &mut room, &[later]);
+    let (code, retries) = told_past(&s, &mut c, &mut room, &mut ask, false, |n| tied("later", n, session, g));
+    assert_eq!((code, retries), (DONE, 0), "the later threads knew the session at their open");
+    assert!(s.stop(), "a clean stop");
+    assert!(halted(&halts).is_empty(), "{:?}", halted(&halts));
+    assert_same(dir.path(), false);
+}

@@ -904,6 +904,13 @@ impl Run {
                 gone |= self.hand_out(to, bytes);
             }
         }
+        // The registers this step applied, to every other thread as form
+        // 24, after the step's other hand-offs (`presence-rows.5`).
+        if !self.node.registers().is_empty() {
+            if let Some(g) = &self.k.group {
+                g.relay.registered(self.k.thread, self.node.registers());
+            }
+        }
         self.owed |= self.out.wake;
         // A held picture's walk stopped at the step's bound: a tick is due
         // at once, so the walk goes on at this pass and not at the next

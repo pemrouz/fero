@@ -158,6 +158,13 @@ pub trait Door {
     /// The life's lapsed sessions, and those whose lapse waits (form 4).
     fn lapses(&mut self) -> (Vec<u64>, Vec<u64>);
 
+    /// The life's known sessions (form 24; `presence-rows.5`), read in the
+    /// same hold as [`Door::lapses`], rising. None by default: a door whose
+    /// threads hand no register on.
+    fn known(&mut self) -> Vec<u64> {
+        Vec::new()
+    }
+
     /// The journal thread's durable mark, a chain number (call 4).
     fn durable(&mut self) -> u64;
 
@@ -499,10 +506,11 @@ impl Line {
 
     /// Call 8, an open: the number of a name open already; else the next
     /// one, its two groups' threads handed form 10 and then form 4, and
-    /// only then the table (spec/SHELL.md 2.15). A thread that holds
-    /// another open group gets no form 4: it stepped every form 2 and 7
-    /// itself, and the thread whose lapse waits would hold its own
-    /// sessions' attempts for nothing (spec/SHELL.md 2.15).
+    /// form 24 when any session is known, and only then the table
+    /// (spec/SHELL.md 2.15). A thread that holds another open group gets
+    /// no form 4 or 24: it stepped every form 2, 7 and 24 itself, and the
+    /// thread whose lapse waits would hold its own sessions' attempts for
+    /// nothing (spec/SHELL.md 2.15).
     fn open(&mut self, name: &str, options: &[u8], door: &mut impl Door) -> u64 {
         if let Some(number) = self.router.number(name) {
             return number;
@@ -511,14 +519,19 @@ impl Line {
         let number = self.resource;
         let threads = door.place(number, name);
         let (lapsed, waiting) = door.lapses();
-        let (mut l, mut w) = (Vec::new(), Vec::new());
+        let known = door.known();
+        let (mut l, mut w, mut k) = (Vec::new(), Vec::new(), Vec::new());
         put_sessions(&mut l, &lapsed);
         put_sessions(&mut w, &waiting);
+        put_sessions(&mut k, &known);
         let mut parts = Vec::new();
         for (group, thread) in (0u16..).zip(threads) {
             parts.push(Part { thread, ask: Ask::hand(&Hand::Open { resource: number, group, name, options }) });
             if self.router.first(thread).is_none() {
                 parts.push(Part { thread, ask: Ask::hand(&Hand::Lapses { lapsed: &l, waiting: &w }) });
+                if !known.is_empty() {
+                    parts.push(Part { thread, ask: Ask::hand(&Hand::Known { sessions: &k }) });
+                }
             }
         }
         door.step(parts);

@@ -911,6 +911,8 @@ One phase is not enough: another thread could write the session's end before thi
 - **`#sessions` closed between the phases.** Its thread drops what it kept, and the relay sends form 7 with 0, so nobody holds for ever. A form 3 already queued applies first. If that thread was itself told of the lapse, it gets the 0 too.
 - **A thread with no open group that gets one in between** gets form 4. The hub reads the relay's lists and queues the form in one hold of the lock, so no lapse falls between.
 
+**A register** (`presence-rows.5`) takes one phase, since a thread that does not know it yet only says `retry`: once a `#sessions` thread applies a lease row's first set, the relay hands form 24 to every other thread and keeps the life's known set, which an open hands a new thread beside form 4, in the same hold.
+
 #### The line's hub
 
 The hub is `kernel::hub::Line`, pure code over a door to the threads. `io`'s door runs it on the calling thread, and the world and the replay run the same code.

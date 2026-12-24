@@ -18,6 +18,14 @@
 //!   opened later is fed the life's whole set as it opens, so each group
 //!   ends the session in its own log (`client-sessions.5`); only an
 //!   applied entry feeds, so only a committed lapse (`client-sessions.9`).
+//! - **The known sessions** (`presence-rows.5`; DESIGN 2.5, "Rows tied to a
+//!   session"). The sessions whose lease row a set this thread applied
+//!   wrote, a register or a renew, and whose lapse it has not applied:
+//!   [`Known`], beside the lapsed set. The door answers a tied write of a
+//!   session in neither `retry`. Under `Threads::Group` the `#sessions`
+//!   thread gives each one new to it in [`Node::registers`], which `io`
+//!   hands every other thread as form 24, and a thread's first open is
+//!   handed the life's whole set (spec/SHELL.md 2.15).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
@@ -33,6 +41,7 @@ use wire::slot::{fnv1a64, slot_of, SLOT_MASK};
 use wire::{Reader, Version};
 
 use crate::effect::{Answer, Effects, Reply};
+use crate::index::{stream_hash, Key};
 use crate::input::{Ask, Input};
 use crate::node::{Node, NodeOut};
 
@@ -103,6 +112,114 @@ pub(crate) struct Sessions {
     /// The sessions whose lapse this life has applied (or, with a switch
     /// off, fed at their end), fed to every other group.
     lapsed: BTreeSet<u64>,
+    /// The sessions known (`presence-rows.5`).
+    known: Known,
+    /// Under `Threads::Group`, the sessions this step's applies made known
+    /// here; at its end, those of the step that ended, for
+    /// [`Node::registers`].
+    registered: Vec<u64>,
+    handed: Vec<u64>,
+}
+
+/// The slot the known table hashes a session with: none of the 4,096, so
+/// its starts are not the stream table's.
+const KNOWN_SLOT: u16 = u16::MAX;
+
+/// A set of sessions (`presence-rows.5`): open addressing, linear probing,
+/// one `u64` a slot, 0 empty, since no session is 0. At most half full, it
+/// doubles past that; a remove shifts the entries after it back, so no slot
+/// is marked deleted. A probe starts at SipHash-1-3 of the session under
+/// the life's key ([`stream_hash`]), so ids a client picks cannot be made
+/// to start in one place, as the stream table's (DESIGN 2.2); the key is
+/// handed to each call, since Node keeps it.
+#[derive(Debug)]
+pub(crate) struct Known {
+    slots: Vec<u64>,
+    /// The slots' count less one: a power of two less one.
+    mask: u32,
+    len: u32,
+}
+
+impl Known {
+    /// An empty set.
+    pub(crate) fn new() -> Known {
+        Known { slots: alloc::vec![0; 16], mask: 15, len: 0 }
+    }
+
+    fn start(key: &Key, session: u64, mask: u32) -> u32 {
+        let [a, b, c, d, ..] = stream_hash(key, session, KNOWN_SLOT).to_le_bytes();
+        u32::from_le_bytes([a, b, c, d]) & mask
+    }
+
+    /// Where `session` is, or the empty slot that ends its probe.
+    fn slot(&self, key: &Key, session: u64) -> (u32, bool) {
+        let mask = self.mask;
+        let mut at = Known::start(key, session, mask);
+        loop {
+            match self.slots[ix(at)] {
+                0 => return (at, false),
+                s if s == session => return (at, true),
+                _ => at = (at + 1) & mask,
+            }
+        }
+    }
+
+    /// Whether `session` is in the set.
+    pub(crate) fn has(&self, key: &Key, session: u64) -> bool {
+        self.slot(key, session).1
+    }
+
+    /// How many sessions it holds.
+    pub(crate) const fn len(&self) -> u32 {
+        self.len
+    }
+
+    /// Puts `session` in; whether it was not in before.
+    pub(crate) fn add(&mut self, key: &Key, session: u64) -> bool {
+        debug_assert!(session != 0, "kernel: no session is 0");
+        let (at, has) = self.slot(key, session);
+        if has {
+            return false;
+        }
+        self.slots[ix(at)] = session;
+        self.len += 1;
+        if self.len > self.mask.div_ceil(2) {
+            self.mask = 2 * self.mask + 1;
+            let old = core::mem::replace(&mut self.slots, alloc::vec![0; ix(self.mask) + 1]);
+            for s in old.into_iter().filter(|&s| s != 0) {
+                let (at, _) = self.slot(key, s);
+                self.slots[ix(at)] = s;
+            }
+        }
+        true
+    }
+
+    /// Takes `session` out; whether it was in.
+    pub(crate) fn take(&mut self, key: &Key, session: u64) -> bool {
+        let (mut hole, has) = self.slot(key, session);
+        if !has {
+            return false;
+        }
+        let mask = self.mask;
+        let mut next = (hole + 1) & mask;
+        loop {
+            let s = self.slots[ix(next)];
+            if s == 0 {
+                break;
+            }
+            // It moves back to the hole when the hole is no nearer than its
+            // start, counted back from where it sits.
+            let start = Known::start(key, s, mask);
+            if next.wrapping_sub(start) & mask >= next.wrapping_sub(hole) & mask {
+                self.slots[ix(hole)] = s;
+                hole = next;
+            }
+            next = (next + 1) & mask;
+        }
+        self.slots[ix(hole)] = 0;
+        self.len -= 1;
+        true
+    }
 }
 
 impl Sessions {
@@ -124,12 +241,22 @@ impl Sessions {
             out: BTreeMap::new(),
             ask: 1,
             lapsed: BTreeSet::new(),
+            known: Known::new(),
+            registered: Vec::new(),
+            handed: Vec::new(),
         }
     }
 
     /// Whether `number` is the resource opened as `#sessions`.
     pub(crate) fn is(&self, number: u64) -> bool {
         self.resource == Some(number)
+    }
+
+    /// The step's end under `Threads::Group`: its registers are handed out
+    /// ([`Node::registers`]), those of the step before dropped.
+    pub(crate) fn hand_registers(&mut self) {
+        self.handed.clear();
+        core::mem::swap(&mut self.handed, &mut self.registered);
     }
 }
 
@@ -159,6 +286,41 @@ fn hex(session: u64) -> [u8; 16] {
 }
 
 impl Node {
+    /// Whether a tied write of `session` goes on to its group: the session
+    /// is known here, or has lapsed, and so meets `lapsed` there
+    /// (`presence-rows.5`; spec/SURFACE.md 5.17 pick 3).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn takes_tie(&self, session: u64) -> bool {
+        self.sessions.known.has(&self.index_key, session) || self.sessions.lapsed.contains(&session)
+    }
+
+    /// `session` is known here (`presence-rows.5`): handed from another
+    /// thread (form 24). One that has lapsed stays out.
+    pub(crate) fn know(&mut self, session: u64) {
+        let s = &mut self.sessions;
+        if !s.lapsed.contains(&session) {
+            s.known.add(&self.index_key, session);
+        }
+    }
+
+    /// Under `Threads::Group`, the sessions the last step's applies of
+    /// `#sessions` made known on this thread, each a register's first apply
+    /// here, in apply order: the caller hands them to every other kernel
+    /// thread as form 24's list, in one phase (`presence-rows.5`;
+    /// spec/SHELL.md 2.15). Under `Threads::One` none.
+    #[must_use]
+    pub fn registers(&self) -> &[u64] {
+        &self.sessions.handed
+    }
+
+    /// How many sessions this thread knows (`presence-rows.5`). A view, for
+    /// tests.
+    #[must_use]
+    pub fn known(&self) -> u32 {
+        self.sessions.known.len()
+    }
+
     /// Call 8 opened resource `number` as `name`: `#sessions` is noted, and
     /// any other resource's groups are fed every session this life has
     /// lapsed.
@@ -222,7 +384,9 @@ impl Node {
         let batch =
             read(entry, &mut self.keys).expect("kernel: an entry the group applied reads, as it did at its apply");
         let time = batch.head().time;
-        let table = &mut self.sessions.groups[ix(u32::from(group))].rows;
+        let threaded = self.thread.is_some();
+        let s = &mut self.sessions;
+        let table = &mut s.groups[ix(u32::from(group))].rows;
         for rec in batch.records() {
             let Body::Change { change, .. } = rec.body else { continue };
             let Some(session) = session_of(change.rows()) else { continue };
@@ -232,6 +396,10 @@ impl Node {
             } else {
                 let version = crate::apply::version(0, rec.seq);
                 table.insert(session, Lease { version, time });
+                // Any set of a lease row makes its session known.
+                if !s.lapsed.contains(&session) && s.known.add(&self.index_key, session) && threaded {
+                    s.registered.push(session);
+                }
             }
         }
         lapsed
@@ -260,6 +428,8 @@ impl Node {
     /// once a life. Off (`client-sessions.5`, N12), no group is fed, so the
     /// groups go on taking the session's attempts.
     pub(crate) fn feed(&mut self, session: u64) {
+        // A session lapsed is known no more (`presence-rows.5`).
+        self.sessions.known.take(&self.index_key, session);
         if !rule!("client-sessions.5", true, off = false) || !self.sessions.lapsed.insert(session) {
             return;
         }
@@ -382,5 +552,40 @@ impl Node {
             let nums = self.sessions.nums.entry((o.group, o.slot)).or_default();
             nums.done = nums.done.max(o.number);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The known table against a plain set, over adds and takes drawn to
+    /// grow it past several doublings and shrink it again: every answer,
+    /// every member and its count, after each step.
+    #[test]
+    fn the_known_table_holds_what_a_plain_set_holds() {
+        let key = Key::new(*b"known table test");
+        let (mut k, mut model) = (Known::new(), BTreeSet::new());
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for step in 0..20_000u32 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            // Few ids, so adds meet ids in and takes meet ids out; ids in a
+            // narrow range, so their probes run into one another.
+            let id = 1 + x % if step < 10_000 { 3_000 } else { 300 };
+            if x >> 60 < 9 || step < 4_000 {
+                assert_eq!(k.add(&key, id), model.insert(id), "add {id} at {step}");
+            } else {
+                assert_eq!(k.take(&key, id), model.remove(&id), "take {id} at {step}");
+            }
+            assert_eq!(u64::from(k.len()), u64::try_from(model.len()).unwrap());
+            if step % 997 == 0 {
+                for id in 1..=3_000 {
+                    assert_eq!(k.has(&key, id), model.contains(&id), "{id} at {step}");
+                }
+            }
+        }
+        assert!(k.mask >= 4_095, "it grew past several doublings");
     }
 }

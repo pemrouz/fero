@@ -25,7 +25,12 @@
 //!    a session held by a form 2 of another open stays held;
 //! 8. kind 10 gone: group 1's thread may hand up its calls of that open;
 //! 9. a sub dropped: `flow` ends it with no `END`, and `io` is told;
-//! 10. a group's open or close; 11. a fresh point asked; 12. a gather.
+//! 10. a group's open or close; 11. a fresh point asked; 12. a gather;
+//! 24. sessions known, a register applied on a `#sessions` thread or the
+//!     life's set at a thread's first open: each is known here, but one
+//!     that lapsed (`presence-rows.5`). A thread's own registers go out by
+//!     [`Node::registers`], since `io` keeps the life's set as it hands
+//!     them on.
 //!
 //! A form that names an open this thread does not hold, by its number, is
 //! dropped with nothing else done, so nothing of an earlier open reaches a
@@ -190,6 +195,11 @@ impl Node {
                     self.fresh_group(resource, point, out);
                 }
             }
+            Hand::Known { sessions: s } => {
+                for session in sessions(s) {
+                    self.know(session);
+                }
+            }
             Hand::Gather => {
                 self.gather();
                 core::mem::swap(&mut out.items, &mut self.list.items);
@@ -243,6 +253,7 @@ impl Node {
         }
         self.fresh_gathered();
         out.hands.append(&mut self.handing);
+        self.sessions.hand_registers();
     }
 
     /// Before an entry of `#sessions` is applied under `Threads::Group`:

@@ -112,13 +112,16 @@ fn i1_a_tie_reads_back_field_for_field() {
     let b = tied(Type::Update, &[], Some(&one), 1000, None);
     let mut plain = Vec::new();
     put_ask_more_write(&mut plain, false, Type::Update, &U1, &[], None, Some(&one), Guard::None, 0, None);
-    for items in [vec![a.clone()], vec![a.clone(), plain.clone(), b.clone()], vec![plain.clone(), b.clone()]] {
+    let all = [vec![a.clone()], vec![a.clone(), plain.clone(), b.clone()], vec![plain.clone(), b.clone()]];
+    for items in all.into_iter().chain([vec![plain.clone()], vec![plain.clone(), plain.clone()]]) {
         let (flags, body) = whole(&items, 9);
         let got = ask::ask(flags, &body, &mut Keys::new()).unwrap();
         let Some(Item::Write(first)) = got.item else { panic!("a write") };
         let ties: Vec<bool> = core::iter::once(first).chain(first.more().map(Result::unwrap)).map(|w| w.tie).collect();
         let want: Vec<bool> = items.iter().map(|i| i[0] & 0x80 != 0 && i[1] & MORE_TIE != 0).collect();
         assert_eq!(ties, want);
+        // The door's one look: whether any write of the ask is tied.
+        assert_eq!(got.tied, want.contains(&true), "{want:?}");
         // A forward writes the ask's items again as they were read.
         let mut again = Vec::new();
         put_item(&mut again, &Item::Write(first));

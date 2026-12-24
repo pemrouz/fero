@@ -779,13 +779,14 @@ fn room_form(rows: u64, path: u64, ty: Type, first: Option<u8>, no_guard: bool) 
 /// The writes of a batch after its first, `item`, read strictly from `r`:
 /// `count` less one, each a write with bit 6 clear, their bytes kept in
 /// the first's [`Write::next`] (SHAPES 7.5 field 13 above 1). A tied one
-/// needs a `stream` a lease may bind ([`tie_stream`]).
+/// needs a `stream` a lease may bind ([`tie_stream`]). Whether any is
+/// tied.
 fn batch<'a>(
     r: &mut Reader<'a>,
     item: &mut Item<'a>,
     (count, stream): (u64, u64),
     keys: &mut Keys,
-) -> Result<(), Refused> {
+) -> Result<bool, Refused> {
     let Item::Write(first) = item else { return Err(Refused::BadCount) };
     if first.marked {
         return Err(Refused::BadMark);
@@ -799,6 +800,7 @@ fn batch<'a>(
         return Err(Refused::BadOp);
     }
     let from = *r;
+    let mut tied = false;
     // Each write takes a byte at least, so a count past the bytes left
     // ends in a refusal, never in a long loop.
     for _ in 1..count {
@@ -821,10 +823,11 @@ fn batch<'a>(
         }
         if w.tie {
             tie_stream(stream)?;
+            tied = true;
         }
     }
     first.next = r.since(from);
-    Ok(())
+    Ok(tied)
 }
 
 /// An `ASK`'s kind (SHAPES 7.5 field 2), of those slice 1 reads.
@@ -1015,6 +1018,10 @@ pub struct Ask<'a> {
     /// Fields 14 and 15 of a write's one item: a write, or a deriver's
     /// bare mark.
     pub item: Option<Item<'a>>,
+    /// Whether any write of the ask is tied to its session (more-flags bit
+    /// 1, spec/SURFACE.md 5.17), its first or a later one of a batch: the
+    /// door's one look before it asks whether the session is known.
+    pub tied: bool,
     /// Field 18, for a call.
     pub call: Option<Call<'a>>,
 }
@@ -1111,6 +1118,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
     let path = r.steps()?;
     let count = r.varint()?;
     let no_path = rows.left() == 0 && path.left() == 0;
+    let mut tied = false;
     let (item, call) = match kind {
         AskKind::Write => {
             if count == 0 || call_id == 0 {
@@ -1120,12 +1128,13 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
                 return Err(Refused::NotZero);
             }
             let mut item = r.ask_item(keys)?;
-            if matches!(item, Item::Write(Write { tie: true, .. })) {
+            tied = matches!(item, Item::Write(Write { tie: true, .. }));
+            if tied {
                 tie_stream(stream)?;
             }
             check_mark(stream, item.marked())?;
             if count > 1 {
-                batch(&mut r, &mut item, (count, stream), keys)?;
+                tied |= batch(&mut r, &mut item, (count, stream), keys)?;
             }
             (Some(item), None)
         }
@@ -1176,6 +1185,7 @@ pub fn ask<'a>(flags: u8, body: &'a [u8], keys: &mut Keys) -> Result<Ask<'a>, Re
         path,
         count,
         item,
+        tied,
         call,
     })
 }

@@ -19,6 +19,12 @@
 //! a lapse's form 2 reaches a new thread or its form 4 names the lapse's
 //! sessions as waiting, and no form 7 falls between the reading of form 4
 //! and its queueing.
+//!
+//! The relay carries registers too (`presence-rows.5`; spec/SHELL.md 2.15,
+//! "A register"): a session a `#sessions` thread's apply made known goes,
+//! as form 24, to every other thread in one phase ([`Relay::registered`]),
+//! and the life's known set, kept here, to a thread's first open beside
+//! form 4, under the same hold, so no register falls between.
 
 use std::collections::BTreeSet;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -51,6 +57,9 @@ struct Lapses {
     lanes: Vec<Lane<Lined>>,
     /// The sessions whose lapse this life applied.
     lapsed: BTreeSet<u64>,
+    /// The sessions known: registered on a `#sessions` thread, and not
+    /// lapsed since.
+    known: BTreeSet<u64>,
     /// The lapses between their phases.
     waiting: Vec<Lapsing>,
 }
@@ -75,6 +84,12 @@ impl Opening<'_> {
     pub fn lists(&self) -> (Vec<u64>, Vec<u64>) {
         (self.held.lapsed.iter().copied().collect(), self.waiting.clone())
     }
+
+    /// Form 24's list: the life's known sessions, rising.
+    #[must_use]
+    pub fn known(&self) -> Vec<u64> {
+        self.held.known.iter().copied().collect()
+    }
 }
 
 impl Lapses {
@@ -96,7 +111,8 @@ impl Relay {
     /// A life's relay, over the front thread's line queue.
     #[must_use]
     pub fn new(front: Lane<Lined>) -> Relay {
-        Relay(Mutex::new(Lapses { lanes: vec![front], lapsed: BTreeSet::new(), waiting: Vec::new() }))
+        let lanes = vec![front];
+        Relay(Mutex::new(Lapses { lanes, lapsed: BTreeSet::new(), known: BTreeSet::new(), waiting: Vec::new() }))
     }
 
     /// The lock; a holder that panicked left nothing half done that the
@@ -158,9 +174,28 @@ impl Relay {
                 }
                 held.waiting.retain(|l| !its(l));
                 held.lapsed.extend(sessions(list));
+                for s in sessions(list) {
+                    held.known.remove(&s);
+                }
             }
             h => panic!("io: a step hands form {} to every other thread", h.form()),
         }
+    }
+
+    /// A step of thread `sender` made `registers` known, its `#sessions`
+    /// applies' registers: they join the life's known set and go, as form
+    /// 24, to every other thread alive now, in one phase (`presence-rows.5`).
+    /// A thread made later is handed the set at its open.
+    pub fn registered(&self, sender: u64, registers: &[u64]) {
+        let mut list = Vec::new();
+        put_sessions(&mut list, registers);
+        let mut body = Vec::new();
+        put_hand(&mut body, &Hand::Known { sessions: &list });
+        let mut held = self.held();
+        let Lapses { known, lapsed, .. } = &mut *held;
+        known.extend(registers.iter().copied().filter(|s| !lapsed.contains(s)));
+        let to = held.others(sender, None);
+        held.hand(&to, &body);
     }
 
     /// Thread `from` holds a lapse's sessions, as `body`, its form 3, says.
@@ -232,6 +267,7 @@ mod tests {
                 Hand::Coming { sessions: s, .. } => (2, sessions(s).collect(), false),
                 Hand::Held { sessions: s, .. } => (3, sessions(s).collect(), false),
                 Hand::Applied { sessions: s, applied, .. } => (7, sessions(s).collect(), applied),
+                Hand::Known { sessions: s } => (24, sessions(s).collect(), false),
                 h => (h.form(), Vec::new(), false),
             });
         }
@@ -346,6 +382,28 @@ mod tests {
             assert_eq!(got(&rx[0]), [(7, vec![7], false)], "applied: {applied}");
             assert_eq!(got(&rx[1]), [(7, vec![7], applied)]);
         }
+    }
+
+    /// A register goes, as form 24, to every thread but its sender's, the
+    /// front and `#sessions`' other thread among them, and joins the life's
+    /// set, which a later open reads; a lapse applied takes it out.
+    #[test]
+    fn a_register_goes_to_every_other_thread_and_a_later_open() {
+        let (relay, rx) = five();
+        relay.registered(1, &[7, 9]);
+        for t in [0, 2, 3, 4] {
+            assert_eq!(got(&rx[t]), [(24, vec![7, 9], false)], "form 24 on thread {t}");
+        }
+        assert!(got(&rx[1]).is_empty(), "none to its sender");
+        assert_eq!(relay.open(Vec::new(), [3, 4]).known(), [7, 9]);
+        let s = list(&[7]);
+        relay.others(1, Some(2), &body(&Hand::Coming { resource: 1, sessions: &s }));
+        relay.others(1, Some(2), &body(&Hand::Applied { resource: 1, sessions: &s, applied: true }));
+        let opening = relay.open(Vec::new(), [3, 4]);
+        assert_eq!((opening.lists(), opening.known()), ((vec![7], vec![]), vec![9]));
+        drop(opening);
+        relay.registered(2, &[7]);
+        assert_eq!(relay.open(Vec::new(), [3, 4]).known(), [9], "a lapsed session stays out");
     }
 
     /// `#sessions` closed between the phases: every thread told, by form 2
