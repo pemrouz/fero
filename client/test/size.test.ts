@@ -3,7 +3,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { FeroError } from '../src/error.ts'
-import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TTL_MORE, changeBytes } from '../src/size.ts'
+import { FIELD_MORE, HEAD_MOST, OP_MORE, RECORD_MOST, ROOM_MOST, TIE_MORE, TTL_MORE, changeBytes } from '../src/size.ts'
 import { op, open } from '../src/index.ts'
 import { CAP } from '../src/codec/frame.ts'
 import { versionText } from '../src/codec/version.ts'
@@ -207,4 +207,26 @@ test('C1: a batch\'s row item with a ttl counts its 11 bytes in the batch\'s bou
   await f.batch([{ key: [k], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }])
   await f.batch([{ key: [k], value: a, ttl: 5 }, { key: [k, 'b'], value: 'x'.repeat(b) }])
   assert.equal(s.kind('write').length, 2, 'at the bound it goes')
+})
+
+// ---- With a tie (spec/SURFACE.md 5.17) ----
+
+test('C1: a tie\'s more-flags byte counts in a record\'s bound, as the kernel reckons it, alone and in a batch: a row that fits untied may be too-large tied (write-surface.4; spec/SURFACE.md 5.17)', async () => {
+  const s = new Script({ lease: true })
+  const f = await opened(s)
+  const k = keyIn(0)
+  assert.equal(TIE_MORE, 1, 'the kernel\'s u64::from(w.tie)')
+  const row = sized((n) => ({ type: 'update', rows: [k], path: [], at: null, value: 'x'.repeat(n) }), ROOM_MOST - RECORD_MOST)
+  const writes = (): number => s.kind('write').filter((g) => g.ask.item?.kind === 'write' && g.ask.item.write.tie === true).length
+  assert.equal((await fails(f.set([k], 'x'.repeat(row), { while: 'session' }))).code, 'too-large')
+  await f.set([k], 'x'.repeat(row))
+  await f.set([k], 'x'.repeat(row - 1), { while: 'session' })
+  assert.equal(writes(), 1, 'at the bound it goes, tied')
+  const a = 'x'.repeat(500_000)
+  const first = changeBytes({ type: 'update', rows: [k], path: [], at: null, value: a })
+  const b = sized((n) => ({ type: 'update', rows: [k], path: ['b'], at: null, value: 'x'.repeat(n) }), ROOM_MOST - 2 * RECORD_MOST - first - TIE_MORE)
+  assert.equal((await fails(f.batch([{ key: [k], value: a, while: 'session' }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }]))).code, 'too-large')
+  await f.batch([{ key: [k], value: a }, { key: [k, 'b'], value: 'x'.repeat(b + 1) }])
+  await f.batch([{ key: [k], value: a, while: 'session' }, { key: [k, 'b'], value: 'x'.repeat(b) }])
+  assert.equal(writes(), 2, 'at the batch\'s bound it goes, tied')
 })

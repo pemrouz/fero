@@ -54,6 +54,9 @@ export const FIELD_MORE = 2
 /** The bytes a record with a ttl adds: its more-flags byte and its end's varint, as the kernel's `TTL_MORE` (spec/SURFACE.md 5.13 pick 8). */
 export const TTL_MORE = 11
 
+/** The byte a tied record adds, its more-flags byte, as the kernel reckons it (spec/SURFACE.md 5.17; `hand_most`). */
+export const TIE_MORE = 1
+
 /**
  * What a merge adds past its change and a record's most, as the kernel's `merge_most` reckons it
  * (spec/SURFACE.md 5.9, 5.12): for each own key of its operand, the field set it makes on a row

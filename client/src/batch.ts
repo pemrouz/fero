@@ -6,10 +6,10 @@
 // on a refusal: a list that is not an array, an item that is not a plain object, that has another
 // key, both `value` and `remove` or neither, `bad-arg`; each key as a write's is (`write-surface.3`);
 // items in two partitions, `cross-partition` (`write-surface.6`); `from` in the options, `bad-arg`,
-// since a batch takes no mark (`srchi-marks.15`); `once`, `timeout` and a row item's `while`,
-// `bad-arg`, not built yet, as a write's options are; a field item's `ttl` or `while`,
-// `field-ttl` (`field-records.2`); an op as an item's whole value, as on a `set`. A row item's
-// `ttl` (spec/SURFACE.md 5.13 pick 12) is read as a set's, and a remove item's is `bad-arg`. A
+// since a batch takes no mark (`srchi-marks.15`); `once` and `timeout`, `bad-arg`, not built yet,
+// as a write's options are; a field item's `ttl` or `while`, `field-ttl` (`field-records.2`); an
+// op as an item's whole value, as on a `set`. A row item's `ttl` (spec/SURFACE.md 5.13 pick 12)
+// and `while: 'session'` (5.17 pick 1) are read as a set's, and a remove item's are `bad-arg`. A
 // list of no item answers `[]` and sends nothing; a list of one goes as that one write.
 //
 // Two items or more are encoded once together (`encodeAskItems`) and go as one ask of that count,
@@ -24,15 +24,15 @@ import { type AskBody, encodeAskItems } from './codec/ask.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
-import { TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
-import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
+import { TIE_MORE, TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
+import { type Item, type NoTie, type Tally, askOf, durationOf, guardOf, noWhile, whileOf } from './write.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
 import { isFn, isLens } from './lens.ts'
 
 /** A batch, checked at issue: its items, and, for two or more, their body encoded once. */
 export interface Batched { items: Item[], body: AskBody | null }
 
-/** The keys an item may hold: `while` only so a field item's is `field-ttl` (pick 10). */
+/** The keys an item may hold. */
 const ITEM_KEYS: ReadonlySet<string> = new Set(['key', 'value', 'remove', 'if', 'ttl', 'while'])
 
 /** The hint of an item that is not one. */
@@ -54,8 +54,11 @@ const batchOpts = (resource: string, opts: unknown): FeroError | null => {
   return null
 }
 
-/** One item, checked as a write is (pick 9): its shape, its key, its options, its value. */
-const itemOf = (resource: string, x: unknown): Item | FeroError => {
+/**
+ * One item, checked as a write is (pick 9): its shape, its key, its options, its value. `noTie`
+ * says why no item may tie its row, null where one may (spec/SURFACE.md 5.17 pick 1).
+ */
+const itemOf = (resource: string, x: unknown, noTie: NoTie | null): Item | FeroError => {
   if (x === null || typeof x !== 'object' || Array.isArray(x) || isLens(x)) {
     return refused('bad-arg', resource, { detail: 'a batch item that is not an object', hint: ITEM_HINT })
   }
@@ -83,15 +86,13 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
   // A merge as an item is not built yet (spec/SURFACE.md 5.9, merges, item 1).
   if (w.op?.kind === 'merge') return refused('bad-arg', resource, { detail: 'op.merge as a batch item', hint: 'Write a merge on its own: in a batch it is not built yet.' })
   const { key } = w
-  // A field item's ttl or while is field-ttl before it is looked at as not built (pick 10).
+  // A field item's ttl or while is field-ttl before it is looked at (pick 10).
   const field = key.path.length > 0
   for (const k of ['ttl', 'while']) {
     if (!Object.hasOwn(o, k)) continue
     if (field && rule('field-records.2', () => true, false)) {
       return refused('field-ttl', resource, { key: key.text, detail: `${k} on a field item`, hint: `A ${k} is a row's: a field takes none.` })
     }
-    if (k === 'ttl') continue
-    return refused('bad-arg', resource, { key: key.text, detail: `a batch item's ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
   // A row item's ttl (spec/SURFACE.md 5.13 pick 12), as a set's.
   let ttl: number | undefined
@@ -101,9 +102,18 @@ const itemOf = (resource: string, x: unknown): Item | FeroError => {
     if (d instanceof FeroError) return d
     ttl = d
   }
+  // And its while, as a set's (5.17 pick 1).
+  let tie = false
+  if (Object.hasOwn(o, 'while')) {
+    const t = whileOf(resource, o['while'])
+    if (t instanceof FeroError) return t
+    if (type === 'remove') return noWhile(resource, key.text, 'a remove item')
+    if (noTie !== null) return refused('bad-arg', resource, { key: key.text, ...noTie })
+    tie = t
+  }
   const guard = guardOf(resource, o['if'])
   if (guard instanceof FeroError) return guard
-  return { ...w, guard, ttl }
+  return { ...w, guard, ttl, tie }
 }
 
 /** Whether two keys' first steps, their partitions, are one (API 3.6). */
@@ -112,8 +122,9 @@ const samePartition = (a: Key, b: Key): boolean => a.rows[0] === b.rows[0]
 /**
  * A batch at issue (pick 9): its options, its items checked in order, the first refusal given
  * back, then their partition, then, for two items or more, their one encode, counted in `tally`.
+ * `noTie` says why no item may tie its row, null where one may (spec/SURFACE.md 5.17 pick 1).
  */
-export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, tally: Tally): Batched | FeroError => {
+export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, tally: Tally, noTie: NoTie | null): Batched | FeroError => {
   if (!Array.isArray(writes)) {
     return refused('bad-arg', resource, { detail: 'a batch that is not an array', hint: 'Give batch() an array of items: f.batch([{ key: [k], value }]).' })
   }
@@ -121,7 +132,7 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   if (bad !== null) return bad
   const items: Item[] = []
   for (const x of writes as unknown[]) {
-    const item = itemOf(resource, x)
+    const item = itemOf(resource, x, noTie)
     if (item instanceof FeroError) return item
     items.push(item)
   }
@@ -138,10 +149,11 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   try {
     const body = encodeAskItems(items.map((i) => askOf(i)))
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
-    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1), an item's ttl and lock among them.
-    // Off, only the frame's cap.
+    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1), an item's ttl, lock and tie among
+    // them. Off, only the frame's cap.
     const ops = items.filter((i) => i.op !== undefined).length
     const more = items.filter((i) => i.ttl !== undefined).length * TTL_MORE + items.reduce((n, i) => n + lockMore(i.guard), 0)
+      + items.filter((i) => i.tie === true).length * TIE_MORE
     if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), more), false)) {
       return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
     }

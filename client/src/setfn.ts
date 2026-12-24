@@ -16,7 +16,7 @@ import { type Parts, readVersionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Handle } from './handle.ts'
 import { depthOf, textKey } from './key.ts'
-import { optsOf } from './write.ts'
+import { noWhile, optsOf } from './write.ts'
 import { isFn } from './lens.ts'
 
 /** The tries `set(fn)` makes before it gives up `conflict`: 8 writes sent (API 3.7). */
@@ -67,6 +67,8 @@ const setFnOpts = (resource: string, opts: unknown, field: boolean): FeroError |
   if (o.ttl !== undefined) {
     return refused('bad-arg', resource, { detail: 'a ttl on set(fn)', hint: 'Leave ttl out of set(fn): set the row with a value to give it a ttl.' })
   }
+  // Nor a tie (5.17 pick 1).
+  if (o.tie) return noWhile(resource, undefined, 'set(fn)')
   return null
 }
 

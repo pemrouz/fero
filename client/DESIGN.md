@@ -131,7 +131,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 
 **Bounds** (`write-surface.4`), both `too-large`:
 
-- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
+- One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl, `TIE_MORE` 1 for a tie. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
 - One ask stays under the frame cap of 4 MiB.
 
 A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
@@ -256,6 +256,8 @@ A client holds its session by a row in `#sessions`: the key is the session id in
 **A lapse** is a renew told `conflict` (`presence-rows.2`): the row was removed. The client makes a new session at once and registers it; new writes go on it. The old session's open attempts go on under their own stream and numbers, each to its group's own answer, `done` or `lapsed` (`client-sessions.5`, `client-sessions.9`). `lapsed` is final and means the write never landed, so an app can write again. The old stream is let go with its last open attempt.
 
 The lease stops at the client's last `destroy()`. On the line there is none unless its maker asks (`lease: true`), as a server life's main thread does.
+
+**A tied write** (`while: 'session'`; [SURFACE](../spec/SURFACE.md) 5.17) ties its row to the session, so the row goes at the session's lapse. A whole row's set takes it, plain or an op, and so does a batch's row item. A field write or item is `field-ttl`; a remove, `set(fn)`, a touch, a merge, a room write, a marked write, a caller's stream, a handler and a client with no lease are `bad-arg`, since no lease covers what they ride. A tied write waits in the state `lease` until its session's register is `done` (`presence-rows.5`, the writer's half), and so does any later attempt of its stream, resource and slot, so the numbers still go in the order made and none meets `gap` behind it. When the session moves on, at a lapse or a span after a register with no `done`, a tied write with no copy sent yet goes under the new session: a new number and call id, its old number a hole, and it waits for the new register. A tied write with a copy out goes on under its own session, to `done` or `lapsed`. Past 10 s unsent, it ends `timeout` as any write.
 
 ### 2.8 The live link: the client's half
 
@@ -476,7 +478,7 @@ It reads the row on a row's lens (`judged-writes.1`) and the field on a field's 
 
 ### 2.25 `f.batch`
 
-`f.batch(writes)` writes several rows of one partition, all or none. An item is `{ key, value }` or `{ key, remove: true }`, with its own `if` and, on a row, `ttl`. The call takes no option.
+`f.batch(writes)` writes several rows of one partition, all or none. An item is `{ key, value }` or `{ key, remove: true }`, with its own `if` and, on a row, `ttl` and `while` (2.7). The call takes no option.
 
 - `bad-arg`: an item with both or neither of `value` and `remove`, a function as a value, a merge. A key that is not an array is `bad-path`. An op is taken.
 - Items of two partitions are `cross-partition` (`write-surface.6`).
@@ -499,7 +501,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 - `fn` that gives `undefined` writes nothing. What it throws rejects the handle as it is.
 - On `conflict` it reads again, at or past the refusal's `current`, and calls `fn` again: from the store when a selection holds the row and has folded that far, else by a one-time read. After 8 tries (`TRIES`) the last `conflict` rejects.
 - `fn` may run several times, so it must only work out a value. A promise is `unencodable`, and a function as its result `bad-arg`.
-- It takes no `if`, `from` or `ttl` (`bad-arg`), and does not run on a server's line, a caller's stream or the lease. A full queue refuses it before its first read.
+- It takes no `if`, `from`, `ttl` or `while` (`bad-arg`), and does not run on a server's line, a caller's stream or the lease. A full queue refuses it before its first read.
 - An assignment of a function is `set(fn)` too. It has no handle, so its failure goes to the fault printer.
 
 ### 2.29 `ttl` and `touch`
@@ -582,7 +584,7 @@ These ids have no switch. A test holds each:
 Rules with a half elsewhere:
 
 - Server page: `open.1`, `.2`, `.6`, `world.1`, `links.2`, `.3`, and Node's halves of `subscribe.4`, `.6` and `.31`.
-- Kernel's page: `client-sessions.5`, `.7`, `stream-numbers.6`, `.9`, `fold-all.1`.
+- Kernel's page: `client-sessions.5`, `.7`, `stream-numbers.6`, `.9`, `fold-all.1`, `presence-rows.5`.
 - Deriver's page: `subscribe.21`, `.22`.
 - One half in `client/` and one in `flow`: `subscribe.27`, `.37`, `.41`.
 
