@@ -52,14 +52,13 @@ fn the_stop_and_the_versions_name_no_heap_word() {
 #[cfg(feature = "tally")]
 #[test]
 fn a_warm_heal_takes_no_room_through_a_stop() {
-    use heals::{healthy, peer, updated, Built, Got, St, A, B, C, NOW, UP, W, WON};
+    use heals::{healthy, peer, updated, Built, Got, St, A, B, C, LEAVE, NOW, UP, W, WON};
     use kernel::members::RETIRING;
     use kernel::stop::Kind;
 
     /// A world, its stop, its kept ask and its age, and its step's change.
     type Case = (W, Option<Kind>, Option<(u8, u64)>, Got);
 
-    const LEAVE: u64 = 20_000;
     let one_and_a_learner = W {
         voters: vec![A],
         learners: vec![B],

@@ -60,6 +60,9 @@ pub const NOW: u64 = T0 + EVICT + 100_000;
 /// `settle.ms`, and `won`: `election.ms` plus the most of its jitter.
 pub const SETTLE: u64 = 30_000;
 pub const WON: u64 = 2_500;
+/// `leave.ms`: from a leave's first ask, how long its leader waits before
+/// it removes a dead voter for it (`clean-stop.5`).
+pub const LEAVE: u64 = 20_000;
 
 /// The step's times.
 pub const OPTS: Opts = Opts { evict_ms: EVICT, answer_ms: ANSWER, again_ms: AGAIN, won_ms: WON };

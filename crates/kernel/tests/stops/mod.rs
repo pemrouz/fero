@@ -21,13 +21,8 @@ pub mod world;
 use kernel::members::Machines;
 use kernel::stop::Kind;
 
-use crate::heals::{peer, Built, Got, NOW, W};
+use crate::heals::{peer, Built, Got, LEAVE, NOW, W};
 pub use rule::plants::{hold, same, Table};
-
-/// `leave.ms` in the rows, in milliseconds: from a leave's first ask, how
-/// long its leader waits before it removes a dead voter for it
-/// (`clean-stop.5`).
-pub const LEAVE: u64 = 20_000;
 
 /// World `w` built, its leader told that this server stops with `kind`,
 /// its calls at the group ended.

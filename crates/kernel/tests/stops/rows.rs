@@ -4,8 +4,8 @@
 use kernel::members::{DRAINED, DRAINING, RETIRING};
 use kernel::stop::{carried, free, keeps, refusal, writes, Exit, Going, Kind, Refusal, Report, Stop};
 
-use super::{asked, hold, row, rows, same, step_yes, stopping, Table, LEAVE};
-use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, M, NOW, UP, W};
+use super::{asked, hold, row, rows, same, step_yes, stopping, Table};
+use crate::heals::{healthy, peer, peers, updated, Got, St, A, AGAIN, B, C, D, E, LEAVE, M, NOW, UP, W};
 
 pub const ROWS: Table = &[
     ("a_drain_says_draining_and_a_leave_retiring", a_drain_says_draining_and_a_leave_retiring),
