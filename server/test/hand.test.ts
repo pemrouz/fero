@@ -67,7 +67,7 @@ const handOf = (outcome: HandOutcome, writes: AskWrite[]): Uint8Array => {
   return w.copy()
 }
 
-test('the stub holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch or a room write', () => {
+test('the stub holds each law of a hand-in\'s changes at every place: any code but threw, and any change that is marked, a touch, a room write or tied', () => {
   const set: AskWrite = { change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }, guard: { kind: 'none' }, marked: false }
   const none = valueBytes(['undefined'])
   for (let code = 0; code < 256; code++) {
@@ -82,6 +82,7 @@ test('the stub holds each law of a hand-in\'s changes at every place: any code b
     [{ ...set, marked: true }, /marked/],
     [{ ...set, change: { ...set.change, value: undefined }, op: { kind: 'touch' } }, /touch/],
     [{ ...set, change: { ...set.change, value: {} }, room: true }, /room write/],
+    [{ ...set, tie: true }, /tied/],
   ]
   for (const [write, why] of own) {
     for (const writes of [[write], [write, set], [set, write], [set, set, write]]) {
