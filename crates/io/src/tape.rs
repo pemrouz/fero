@@ -459,6 +459,19 @@ impl TapeEnd {
         Ok(())
     }
 
+    /// When [`TapeEnd::aged`] next hands the buffer, in steady nanoseconds,
+    /// for the end of a park past a tick (spec/HEAL.md 2.9, "A thread's
+    /// turns and its park"): none while it holds ticks alone. A hand by
+    /// size since the last look makes it early, never late.
+    #[must_use]
+    pub const fn age_due(&self) -> Option<u64> {
+        if self.more {
+            Some(self.at.saturating_add(self.dials.age_ns))
+        } else {
+            None
+        }
+    }
+
     /// Hands `buf` now, whatever it holds (a stop's last bytes), and swaps
     /// it for an empty one; nothing when it is empty. The buffers back are
     /// taken here: they are no work, so they ring no bell.

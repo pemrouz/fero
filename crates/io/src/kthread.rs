@@ -287,6 +287,14 @@ struct Run {
     taken: u64,
     /// When the next tick is due, in steady nanoseconds.
     tick_at: u64,
+    /// When the dial's next tick falls, `tick_ns` after the last: a thread
+    /// whose copies are all quiet parks past it, and then steps a `Tick`
+    /// before any input (spec/HEAL.md 2.9, "A thread's turns and its
+    /// park").
+    plain: u64,
+    /// A park ran out while an item's wake had not come: the thread parks
+    /// no longer than its tick from then on (spec/HEAL.md 2.9).
+    late_seen: bool,
     /// When the lease was last touched by this loop.
     touched: u64,
     /// The ask inbox's pause: when it began and its cause.
@@ -366,6 +374,8 @@ pub fn run(make: impl FnOnce() -> Node, k: Kit) {
         share: 0,
         taken: 0,
         tick_at: 0,
+        plain: 0,
+        late_seen: false,
         touched: clock::steady_ns(),
         paused: None,
         owed: false,
@@ -437,6 +447,11 @@ impl Run {
             // in it waits for the pause's end, and is no reason not to park.
             let seen = self.k.bell.sent();
             self.pressure();
+            // After a park past a tick, Node's clock first.
+            let early = self.tick_at > self.plain && clock::steady_ns() >= self.plain && {
+                self.tick_at = 0;
+                self.tick()
+            };
             let mut busy = self.returns();
             busy |= self.line();
             if matches!(self.k.stats.gap.load(Ordering::Relaxed), 1 | 3) {
@@ -457,7 +472,7 @@ impl Run {
             }
             // Work, not a tick alone, lets the next idle spin.
             self.worked |= busy;
-            busy |= self.tick();
+            busy |= self.tick() | early;
             self.give_wake(busy);
             if !busy && !self.done {
                 self.idle(seen);
@@ -802,13 +817,15 @@ impl Run {
     }
 
     /// Step 4: a tick, when one is due; and the lease's touch when this
-    /// loop makes it.
+    /// loop makes it. The next falls `tick_ns` later, or later still for a
+    /// thread whose copies are all quiet ([`Run::until`]).
     fn tick(&mut self) -> bool {
         let now = clock::steady_ns();
         if now < self.tick_at {
             return false;
         }
-        self.tick_at = now + self.k.dials.tick_ns;
+        self.plain = now + self.k.dials.tick_ns;
+        self.tick_at = self.plain;
         self.step(Input::Tick, NodeIn::Tick { steady_ns: now, wall_ms: clock::wall_ms() });
         // A quiet thread's tape goes to its writer by its age (2.15).
         if !self.faulted && self.k.writer.aged(&mut self.k.tape.buf, now).is_err() {
@@ -830,7 +847,30 @@ impl Run {
                 }
             }
         }
+        if self.tick_at == self.plain {
+            self.tick_at = self.until();
+        }
         true
+    }
+
+    /// When a thread next ticks (spec/HEAL.md 2.9, "A thread's turns and
+    /// its park"): at the dial's tick, or, once Node's copies are all
+    /// quiet, at the earliest of Node's `idle_until`, the tape's age and
+    /// the lease's touch, never sooner than the dial's; at the dial's
+    /// always, once a park ran out with a wake still to come.
+    fn until(&self) -> u64 {
+        if self.late_seen || self.faulted {
+            return self.plain;
+        }
+        let Some(ms) = self.node.idle_until() else { return self.plain };
+        let mut at = ms.saturating_mul(1_000_000);
+        if let Some(due) = self.k.writer.age_due() {
+            at = at.min(due);
+        }
+        if let Some(t) = &self.k.touch {
+            at = at.min(self.touched.saturating_add(t.period_ns()));
+        }
+        at.max(self.plain)
     }
 
     /// One step, then its effects; `kind` is its input.
@@ -951,6 +991,10 @@ impl Run {
             }
         }
         self.owed |= self.out.wake;
+        // A step that woke a quiet copy ends a park past a tick.
+        if self.tick_at > self.plain {
+            self.tick_at = self.until();
+        }
         // A held picture's walk stopped at the step's bound: a tick is due
         // at once, so the walk goes on at this pass and not at the next
         // input (client/DESIGN.md 2.10; SHELL 2.2).
@@ -1126,6 +1170,7 @@ impl Run {
         if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
             let at = clock::steady_ns();
             self.late = Some(self.late.map_or((came, at), |(c, a)| (c.max(came), a)));
+            self.late_seen = true;
         }
     }
 
