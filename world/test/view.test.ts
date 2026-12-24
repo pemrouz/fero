@@ -487,11 +487,11 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
   let trace: SeedTrace
   try {
     await r.load()
-    ;({ trace } = await seedTrace(r, sim, 'base', 2))
+    ;({ trace } = await seedTrace(r, sim, 'base', 5))
   } finally {
     r.close()
   }
-  const src = worldSource(sim, 'base-2', trace)
+  const src = worldSource(sim, 'base-5', trace)
   const { frame: FRAME, part: PART, hand: HAND, digest: DIGEST } = TAPE
   /** A link's down (SHAPES 11.10), its own number here: the viewer reads it by `TAPE`'s. */
   const LINK_DOWN = 10
@@ -516,7 +516,7 @@ for (const threads of ['group', 'shared4'] as const) test(`a real run's lost tap
    * down comes last, whether its one digest is the clean stop's own, and its sent view.
    */
   interface Change { readonly keep?: (e: number) => boolean, readonly bare?: number, readonly lost?: boolean, readonly down?: number, readonly short?: boolean, readonly sent?: (x: ReturnType<typeof records>[number], i: number) => boolean }
-  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-2', {
+  const real = (s: number, l: number, change: Record<number, Change>): Trace => new Trace('base-5', {
     run: null,
     history: undefined,
     servers: lives.map((ls, i) => ls.map(({ x, views, evs }) => {
