@@ -8,7 +8,7 @@
 // sent or handed, and each link's loss, also go to the client's watch (`watch.ts`; client DESIGN
 // 5.1), a frame handed before the client reads it.
 import { Client } from '../client/src/client.ts'
-import { DONE, codeNumber } from '../client/src/codec/code.ts'
+import { DONE } from '../client/src/codec/code.ts'
 import { SESSIONS } from '../client/src/opens.ts'
 import { leaseKey } from '../client/src/lease.ts'
 import { useClient } from '../client/src/index.ts'
@@ -42,15 +42,12 @@ export class WorldClient extends Client {
  * chaos, at which a write of its app is open and no ask of its lease is: a register or renew in
  * flight would commit in the stop and move the lease's end past it. A client 0 whose opens resolve
  * only in the heal has made no write by then, so it writes on in the heal until its stop begins.
- * (Both found at S5b2's first run.) And not on a session whose register was refused `disk-full` and
- * never told `done`: it has no lease to lapse, and the client takes a new session a span later
- * (`short`, whose `#sessions` refuses a register `disk-full` once low; spec/HEAL.md 5.1). A register
- * that ended any other way may have committed, and the stop takes its session.
+ * (Both found at S5b2's first run.) And only on a session one of whose lease writes was told
+ * `done`: a register refused (`short`'s low `#sessions` refuses one `disk-full`; spec/HEAL.md 5.1)
+ * or told `unknown` may have made no lease, which no lapse could then remove. The client renews or
+ * takes a new session soon after, so the stop begins on one.
  */
 export const STOP_MS = SESSION_MS + 10 + 200
-
-/** `disk-full`'s number (SHAPES 11.7). */
-const DISK_FULL = codeNumber('disk-full')
 
 /** Where the stop's tick is drawn: [STOP_FROM, STOP_FROM + STOP_SPAN). */
 const STOP_FROM = 20
@@ -188,22 +185,17 @@ export class Endpoint {
       // A register or renew in flight would commit while it is stopped and move its lease's end
       // past the stop's, so the stop waits for its answer (S5b2, found at the first run).
       const open = this.client.open.some((a) => a.kind === 'write' && a.resource !== SESSIONS)
-      if (!open || this.client.open.some((a) => a.resource === SESSIONS) || this.#refused()) return false
+      if (!open || this.client.open.some((a) => a.resource === SESSIONS) || !this.#leased()) return false
       this.stop = { from: tick, to: tick + STOP_MS, session: this.client.session.id }
     }
     return tick < this.stop.to
   }
 
-  /** Whether a lease write of the client's session was refused `disk-full` and none was told `done`: it has no lease. */
-  #refused(): boolean {
+  /** Whether a lease write of the client's session was told `done`: then its lease stood. */
+  #leased(): boolean {
     const session = this.client.session.id
-    let refused = false
-    for (const t of this.watch.leases.values()) {
-      if (t.stream !== session) continue
-      if (t.taken?.code === DONE) return false
-      refused ||= t.taken?.code === DISK_FULL
-    }
-    return refused
+    for (const t of this.watch.leases.values()) if (t.stream === session && t.taken?.code === DONE) return true
+    return false
   }
 
   /** The events the world filed for this client, each to the client or the scripted links. */
