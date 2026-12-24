@@ -296,14 +296,23 @@ fn idle_cpu() {
         }
         let _ = turn_until(&s, &mut room, Instant::now() + Duration::from_secs(2), || false);
         let ticks = AtomicU64::new(cpu_ticks());
+        // Each kernel thread's ticks and parks of the first server.
+        let counts = || -> Vec<(u64, u64)> {
+            s.views()
+                .iter()
+                .map(|v| (v.stats.ticks.load(Ordering::Acquire), v.stats.parks.load(Ordering::Acquire)))
+                .collect()
+        };
+        let before = counts();
         let t0 = Instant::now();
         let _ = turn_until(&s, &mut room, t0 + Duration::from_secs(10), || false);
         let used = cpu_ticks() - ticks.load(Ordering::Relaxed);
         let wall = t0.elapsed().as_secs_f64();
+        let each: Vec<(u64, u64)> = counts().iter().zip(&before).map(|(a, b)| (a.0 - b.0, a.1 - b.1)).collect();
         #[allow(clippy::cast_precision_loss)]
         let share = used as f64 / 100.0 / wall * 100.0;
         say(&format!(
-            "idle {threads:?} n={n}, {} servers: {share:.1} % of a processor over {wall:.1} s ({} kernel threads a server)",
+            "idle {threads:?} n={n}, {} servers: {share:.1} % of a processor over {wall:.1} s ({} kernel threads a server; the first's ticks and parks each: {each:?})",
             hosts.len(),
             s.views().len()
         ));
