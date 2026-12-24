@@ -10,8 +10,8 @@
 //! same parts the link thread got.
 //!
 //! **What a server takes.** From any peer: `PING`, `ASK` (7.5), `SUB` and
-//! `END` (7.6). From a member alone: `ANSWER`, to an ask it relayed, and
-//! the five Raft verbs (7.4). Never: a second `HELLO`, `SNAP` or `DELTA`,
+//! `END` (7.6). From a member alone: `ANSWER`, to an ask it relayed, the
+//! five Raft verbs and `QUIET` (7.4; spec/HEAL.md 2.9). Never: a second `HELLO`, `SNAP` or `DELTA`,
 //! which only a server sends; each is refused [`Refused::BadVerb`], as a
 //! member-only verb from a client is.
 //!
@@ -33,10 +33,11 @@
 use alloc::vec::Vec;
 
 use crate::ask::{ask, AskKind};
-use crate::frame::{self, ANSWER, ASK, END, HEAD, MESSAGE_HEAD, PING, SUB};
+use crate::frame::{self, ANSWER, ASK, END, HEAD, MESSAGE_HEAD, PING, QUIET, SUB};
 use crate::link::Role;
 use crate::num::{len64, Reader};
 use crate::raft::{self, Raft};
+use crate::raft_heal;
 use crate::{Keys, Refused};
 
 /// What the caller of [`read`] gives it.
@@ -179,6 +180,9 @@ pub fn read(
             }
             ANSWER if member => {
                 crate::answer::answer(m.flags, m.body, keys)?;
+            }
+            QUIET if member => {
+                raft_heal::read(QUIET, m.flags, m.body, limits.bound)?;
             }
             v if member && raft::is_raft(v) => {
                 if let Raft::Append(a) = raft::read(v, m.flags, m.body, limits.bound)? {

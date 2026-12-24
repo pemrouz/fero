@@ -6,9 +6,10 @@
 //! Slice 1 sends none of these, so they live apart from [`crate::raft`],
 //! whose [`Raft`] the kernel matches in full: a verb added there would
 //! break that match. The step that wires slice 2's Raft into the kernel
-//! moves them in. The frame's walk ([`crate::frame::flags_named`]) still
-//! refuses these verbs and bits until then, so this module reads one
-//! message's verb, flags and body, as [`crate::raft::read`] does.
+//! moves them in. The frame's walk ([`crate::frame::flags_named`]) takes
+//! `QUIET`, which Node sends (spec/HEAL.md 2.9), and still refuses the
+//! others and the bits, so this module reads one message's verb, flags and
+//! body, as [`crate::raft::read`] does.
 //!
 //! **The head.** Each new verb starts with SHAPES 7.4's common fields in
 //! slice 2's order: the group (18 bytes), the group's incarnation
