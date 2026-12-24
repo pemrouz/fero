@@ -245,6 +245,35 @@ fn cpu_ticks() -> u64 {
     f[11].parse::<u64>().unwrap() + f[12].parse::<u64>().unwrap()
 }
 
+/// A kernel thread whose copies are all quiet parks past its 5 ms tick
+/// (spec/HEAL.md 2.9, "A thread's turns and its park"): three servers in
+/// one process, `r1` open on each; once its groups are quiet, each kernel
+/// thread of the first ticks far fewer than 200 times a second, even with
+/// each `PING` that comes stepping a `Tick` first.
+#[test]
+fn a_kernel_thread_of_quiet_groups_parks_past_its_tick() {
+    let (dirs, halts) = ([Scratch::new(), Scratch::new(), Scratch::new()], Halts::default());
+    let hosts = ports(3);
+    let mut all: Vec<Server> = (0..3).map(|me| start(&dirs[me], &hosts, me, Threads::Group, &halts)).collect();
+    let s = all.remove(0);
+    let mut room = Room::new(1 << 20);
+    for other in &all {
+        open(other, "r1");
+    }
+    open_and_answer(&s, &hosts, &mut room, 1, Instant::now() + Duration::from_secs(60)).unwrap();
+    let _ = turn_until(&s, &mut room, Instant::now() + Duration::from_secs(3), || false);
+    let ticks = || -> Vec<u64> { s.views().iter().map(|v| v.stats.ticks.load(Ordering::Acquire)).collect() };
+    let before = ticks();
+    let t0 = Instant::now();
+    let _ = turn_until(&s, &mut room, t0 + Duration::from_secs(1), || false);
+    let after = ticks();
+    let ms = u64::try_from(t0.elapsed().as_millis()).unwrap();
+    for (n, (b, a)) in before.iter().zip(&after).enumerate() {
+        assert!((a - b) * 10 < ms, "kernel thread {n} ticked {} times in {ms} ms", a - b);
+    }
+    assert!(halts.lock().unwrap().is_empty());
+}
+
 #[test]
 #[ignore = "a timed reading: run it alone under the box's timing lock"]
 fn idle_cpu() {
