@@ -510,7 +510,7 @@ The rules on the bytes and the kernel's expansion are [SURFACE](../spec/SURFACE.
 
 A ttl is a number of ms above 0, rounded up, or text: a number and `ms`, `s`, `m`, `h` or `d`, its decimals read exactly. It is from 1 to 2^53 - 1 ms, else `bad-arg`. A plain row write, a batch's row item and a handler's `set` take one. On a field or a merge it is `field-ttl` (`field-records.2`); on a remove or a `set(fn)` it is `bad-arg`.
 
-`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl it is `bad-arg` (SURFACE 7.3 item 26), and on a field `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
+`touch({ ttl, if })` on a row's lens, or `f.touch([key], opts)`, moves the row's end and keeps its value (`judged-writes.5`); on a row that is not there the leader refuses it `absent-row`. With no ttl the leader resets the end by the length the row's ttl had (V5-81), and refuses it `bad-arg` on a row with no end; on a field it is `bad-path`. In a method's handler it is `bad-arg`: not built there yet (SURFACE 7.2 item 28).
 
 A row past its end is removed by the leader's own record (kind 3), which a reader folds as any remove. A write that must not depend on when that record comes asks `if: { expired: true }`.
 
