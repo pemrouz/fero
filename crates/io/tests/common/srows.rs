@@ -44,9 +44,9 @@
 //!
 //! `a_short_disk_refuses_writes_on_every_group_thread_until_freed`: the
 //! same server on a disk with room for no new spare, as `server.rs`'s
-//! short-disk row (spec/HEAL.md 2.11): both group threads refuse writes
-//! `disk-full` and no thread halts; once space is freed every write is
-//! taken.
+//! short-disk row (spec/HEAL.md 2.11): each group thread refuses writes
+//! `disk-full`, counted by the group of each refused write, and no thread
+//! halts; once space is freed every write is taken.
 
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -351,14 +351,20 @@ fn a_short_disk_refuses_writes_on_every_group_thread_until_freed() -> Result<(),
         load.run(writes, &sp, true)
     });
     let halted = || !halts.lock().unwrap_or_else(PoisonError::into_inner).is_empty();
+    // Each group on a thread of its own: each thread refuses.
+    let each = || shown.disk_full_by_group.iter().map(|n| n.load(Ordering::Relaxed)).collect::<Vec<_>>();
     let end = Instant::now() + Duration::from_secs(60);
-    while shown.disk_full.load(Ordering::Relaxed) < 3 && !halted() && Instant::now() < end {
+    while (shown.disk_full.load(Ordering::Relaxed) < 3 || each().contains(&0)) && !halted() && Instant::now() < end {
         if s.wait_wake(Duration::from_millis(5)) {
             s.turn(&mut room);
         }
     }
-    let refused = shown.disk_full.load(Ordering::Relaxed);
-    check!(refused >= 3 && !halted(), "{refused} writes refused disk-full; halts: {:?}", halts.lock());
+    let (refused, by) = (shown.disk_full.load(Ordering::Relaxed), each());
+    check!(
+        refused >= 3 && !by.contains(&0) && !halted(),
+        "{refused} writes refused disk-full, by group {by:?}; halts: {:?}",
+        halts.lock()
+    );
     d.room(1 << 30);
     let end = Instant::now() + Duration::from_secs(60);
     while !writer.is_finished() && !halted() && Instant::now() < end {

@@ -10,7 +10,9 @@
 //! - On a disk of two threads, one that writes alone is posted again as
 //!   its share drifts, so it never goes short with room.
 //! - A thread's snapshot room, given with its buffers, is posted to every
-//!   thread as the disk's, its threads' largest, again at each change.
+//!   thread as the disk's, its threads' largest, again at each change; a
+//!   join posts every thread the new count of threads.
+//! - Once the reserve is opened a post counts none of its room.
 //! - The maker keeps a reserve at the segment's size (`journal.13`), and
 //!   opens it, marked (`.14`), only when no spare can be made; with
 //!   neither the journal stops `disk-full`, every marked row kept.
@@ -35,6 +37,8 @@ pub const SPACE_ROWS: &[(&str, super::Row)] = &[
     ("the_reserve_is_opened_when_no_spare_can_be_made", the_reserve_is_opened_when_no_spare_can_be_made),
     ("a_thread_that_writes_alone_is_posted_again", a_thread_that_writes_alone_is_posted_again),
     ("a_thread_s_snapshot_room_is_posted_to_every_thread", a_thread_s_snapshot_room_is_posted_to_every_thread),
+    ("a_join_posts_every_thread_the_new_count", a_join_posts_every_thread_the_new_count),
+    ("a_post_counts_no_room_of_the_reserve", a_post_counts_no_room_of_the_reserve),
 ];
 
 /// The room a row plants, past every line of the tables' dials.
@@ -178,18 +182,23 @@ fn a_thread_that_writes_alone_is_posted_again() -> Result<(), String> {
     Ok(())
 }
 
-/// The disk's snapshot room in each post `said` gives within `wait`.
-fn rooms(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<u64>, String> {
+/// The posts `said` gives within `wait`.
+fn frees(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<Free>, String> {
     let (end, mut out) = (Instant::now() + wait, Vec::new());
     while Instant::now() < end {
         match said.try_recv().map_err(|_| "the queue is gone")? {
-            Some(Said::Free(f)) => out.push(f.room),
+            Some(Said::Free(f)) => out.push(f),
             Some(Said::Stop(s)) => return Err(format!("the journal stopped: {s:?}")),
             Some(Said::Mark(_)) => {}
             None => thread::sleep(Duration::from_millis(1)),
         }
     }
     Ok(out)
+}
+
+/// The disk's snapshot room in each post `said` gives within `wait`.
+fn rooms(said: &::io::port::PortIn<Said>, wait: Duration) -> Result<Vec<u64>, String> {
+    Ok(frees(said, wait)?.iter().map(|f| f.room).collect())
 }
 
 /// Threads 1 and 2 joined, nothing written: thread 1 gives a snapshot
@@ -218,6 +227,61 @@ fn a_thread_s_snapshot_room_is_posted_to_every_thread() -> Result<(), String> {
     }
     j.stop();
     Ok(())
+}
+
+/// Thread 1 joined and posted, one thread; thread 2 joins, nothing
+/// written: at the next read thread 1 is posted again, naming two, and
+/// thread 2 has its first post. Red where a change in the count of threads
+/// is not posted: thread 1 would keep a share of the space above the
+/// threshold for one thread, twice its own.
+fn a_join_posts_every_thread_the_new_count() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, o) = m.life()?;
+    let b = booted(&o)?;
+    let look = o.life.look().map_err(|e| format!("the look: {e}"))?;
+    let mut j = Journal::start(o.life.files(), look, b.start.clone(), JD).map_err(|e| format!("the journal: {e}"))?;
+    d.room(ROOM);
+    let _front = j.port(1 << 20).ok_or("no port")?;
+    let (_one, said1) = j.join(1, 1 << 20, Bell::new()).ok_or("no join of thread 1")?;
+    let count = |f: Vec<Free>| f.iter().map(|f| f.threads).collect::<Vec<_>>();
+    let first = count(frees(&said1, Duration::from_millis(300))?);
+    check!(first == [1], "thread 1's first posts name {first:?} threads");
+    let (_two, said2) = j.join(2, 1 << 20, Bell::new()).ok_or("no join of thread 2")?;
+    let got = (count(frees(&said1, Duration::from_millis(300))?), count(frees(&said2, Duration::from_millis(1))?));
+    check!(got == (vec![2], vec![2]), "after thread 2 joined the posts name {got:?} threads");
+    j.stop();
+    Ok(())
+}
+
+/// Room for no spare, 1,000 bytes, and rows written until the reserve is
+/// opened: the next post, made due by a buffer that names a snapshot room,
+/// holds the disk's free space alone, what is left of the 1,000, with no
+/// room of the reserve (HEAL 2.11, "Free space"). Red where the reserve's
+/// unwritten room counts as free: the post holds most of a segment more.
+fn a_post_counts_no_room_of_the_reserve() -> Result<(), String> {
+    let mut m = Machine::new();
+    let (d, _o, j, mut r) = first(&mut m)?;
+    made(&m, &["spare-1-2", "reserve-1"])?;
+    d.room(1000);
+    for _ in 0..300 {
+        let rows = r.entries(GA, 1, 900);
+        let last = rows[0].chain;
+        send(&j, rows, true)?;
+        let got = said(&j, last, 0);
+        check!(!got.iter().any(|s| matches!(s, Said::Stop(_))), "the journal stopped first: {got:?}");
+        if m.path("e1/reserve-1").exists() {
+            continue;
+        }
+        let rows = r.entries(GA, 1, 100);
+        let last = rows[0].chain;
+        j.send(Buffer { thread: 0, rows, flush: true, room: 64 << 10 }).map_err(|_| "the journal is gone")?;
+        said(&j, last, 0);
+        let free: Vec<u64> = posts(&said(&j, 0, 1)).iter().map(|f| f.free).collect();
+        check!(matches!(free[..], [f] if f <= 1000), "the post once the reserve was opened: {free:?}");
+        j.stop();
+        return Ok(());
+    }
+    Err("the reserve was never opened".into())
 }
 
 /// The first byte after a segment's header and first chain number: 1 for

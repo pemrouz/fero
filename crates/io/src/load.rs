@@ -201,6 +201,9 @@ pub struct Shown {
     /// Copies refused `disk-full` (spec/HEAL.md 2.11), each sent again
     /// once its wait is over.
     pub disk_full: AtomicU64,
+    /// The same, by the group of a resource's two that holds the write's
+    /// slot (`wire::slot::slot_group`).
+    pub disk_full_by_group: [AtomicU64; 2],
     /// Whether the fill is over (at once without one).
     pub filled: AtomicBool,
     /// The most writes in flight after any send since it was last taken
@@ -604,6 +607,10 @@ impl Load {
             }
             if code == DISK_FULL {
                 self.shown.disk_full.fetch_add(1, Ordering::Relaxed);
+                if let Some(p) = self.pending.get(&n) {
+                    let g = usize::from(wire::slot::slot_group(p.slot));
+                    self.shown.disk_full_by_group[g].fetch_add(1, Ordering::Relaxed);
+                }
             }
             if let Some(p) = self.pending.get_mut(&n) {
                 p.ask = None;
