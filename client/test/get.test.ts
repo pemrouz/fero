@@ -320,6 +320,19 @@ test('positions come from a picture\'s place, a DELTA\'s slots touched, an END\'
   }
 })
 
+test('a fenced\'s current is no position seen: the fence is a lock\'s token, the version of another row\'s write, which may sit in another slot or group (positions.2; spec/SURFACE.md 5.16)', async () => {
+  const floor = (s: Script, key: string): number | undefined => seqIn(subOf(s, ONE_READ, key).sub.cursor, slot(key))
+  const { s, f } = await start()
+  s.auto.writes = false
+  const w = f.set([K], 1, { if: { lock: { name: 'job', token: versionText(0, 1) } } })
+  await settle()
+  s.reply(s.kind('write').at(-1)!, { code: 51, current: { epoch: 0, seq: 40 } })
+  s.flush()
+  await assert.rejects(Promise.resolve(w), (e: unknown) => e instanceof FeroError && e.code === 'fenced' && e.current === versionText(0, 40))
+  await f.data[K].get()
+  assert.equal(floor(s, K), undefined, 'the fence is not a floor')
+})
+
 // ---- Its refusals (error-shape.1) ----
 
 test('a one-time read whose check is refused on its link rejects with that code, a FeroError, outcome refused', async () => {

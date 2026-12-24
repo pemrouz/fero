@@ -84,7 +84,8 @@ fn kinds(events: &[u8]) -> Vec<(u8, u64)> {
 fn clean_tape_at(folder: &std::path::Path, epoch: u64, member: [u8; 16], first: u64, hosts: &[String]) -> Made {
     let (events, made) = tape_of(folder, epoch, member);
     let kinds = kinds(&events);
-    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST).count();
+    // A seal held is no input (kind 27, spec/SHELL.md 2.2).
+    let inputs = kinds.iter().filter(|(k, _)| *k != wire::tape::kind::DIGEST && *k != wire::tape::kind::HELD).count();
     assert!(inputs > 0, "the tape holds no input");
     assert_eq!(kinds.last(), Some(&(wire::tape::kind::DIGEST, u64::try_from(inputs).unwrap())), "the last digest");
     assert_eq!((made.me, made.hosts.as_slice(), made.raft.first_chain), (0, hosts, first));
@@ -567,7 +568,9 @@ fn a_paused_ask_inbox_holds_its_asks_and_parks() {
     let d = FaultDisk::new(who(41), &world);
     let mut o = opts(&dir, &hosts, 0, &halts);
     o.disk = Arc::clone(&d) as Arc<dyn Disk>;
-    o.run = Loop { outbox: 64 << 10, ..Loop::SHELL };
+    // One seal a frame, so the frames' rows fill the journal's queue, as a
+    // held seal's fewer and larger rows do not (spec/SHELL.md 2.2).
+    o.run = Loop { outbox: 64 << 10, hold: 0, ..Loop::SHELL };
     let s = led(o);
     let st = Arc::clone(s.stats());
     // The journal's next flush: its segment's handle was opened as a spare.

@@ -30,6 +30,14 @@
 // reason, 1 ttl, 2 max, 3 where, 4 session (BadOutcome else). A record read from one carries
 // `reason`; a record with `reason` is written as one.
 //
+// **A lock** (spec/SURFACE.md 5.16; wire's record.rs). A write taken under a `lock` guard has
+// more-flags bit 2 and field 13 on its first record: the lock's name as text, then its token as
+// a position, after field 12 when bit 0 is set too; a remove of nothing taken under one carries
+// it on its outcome. The read keeps it in the tail, and `lockOf` reads it from there. Of the more
+// flags a data change sets only bits 0 and 2, a remove of nothing only bit 2, no other outcome
+// nor a bare mark any (BadKind else, both ways), and fields 12 and 13 are read strictly when
+// their bits say they follow.
+//
 // **Marks** (SHAPES 5.2 fields 2, 5 and 6; server/derive/DESIGN.md 3). A deriver reader writes
 // on a stream of its own, bit 63 set, and its numbers are its marks: the source record's
 // sequence × 256 and the write's place among that record's writes to one output slot, 255 for
@@ -57,6 +65,8 @@
 // message's own, is named first.
 import { Reader, Writer, Refused, SAFE_END, isWide, varintLen } from './num.ts'
 import { SLOTS } from './slot.ts'
+import { readText } from './text.ts'
+import { type Parts, readPosition } from './version.ts'
 import { rule } from '../rule.ts'
 import { type Change, type Step, HAS_AT, HAS_MARK, HAS_MORE, changeBits, putChange, putSteps, readChange, readKey, typeOf } from './change.ts'
 
@@ -67,6 +77,8 @@ export const KIND_EXPIRY = 3
 
 /** A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's end, follows the change. */
 export const MORE_EXPIRY = 0x01
+/** A record's more-flags bit 2 (SHAPES 5.2 field 3): field 13, the lock, follows, after field 12 when bit 0 is set too. */
+export const MORE_LOCK = 0x04
 
 /** Why fero removed a row: an expiry's reason (SHAPES 5.2 field 11 of kind 3), by its byte from 1. */
 export type Reason = 'ttl' | 'max' | 'where' | 'session'
@@ -124,6 +136,43 @@ export const expiryOf = (rec: LogRecord): number | null => {
     return v < SAFE_END ? v : null
   } catch {
     return null
+  }
+}
+
+/**
+ * Field 13, the lock a write was taken under, when more-flags bit 2 says it follows: in the tail,
+ * after field 12 when bit 0 is set too. Null when the bit is clear; a record read strictly has the
+ * field in its form.
+ */
+export const lockOf = (rec: LogRecord): { name: string, token: Parts } | null => {
+  const flags = rec.more.length === 0 ? 0 : rec.more[0] as number
+  if ((flags & MORE_LOCK) === 0) return null
+  try {
+    const r = new Reader(rec.tail)
+    if (flags & MORE_EXPIRY) r.varintOrBig()
+    const name = readText(r)
+    return { name, token: readPosition(r) }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Checks a record's more flags against what it holds, and reads the fields they say follow from
+ * its tail, strictly (SHAPES 5.2): a data change sets only bits 0 and 2, a remove of nothing only
+ * bit 2, no other outcome nor a bare mark any (BadKind). A skipped kind is not checked.
+ */
+const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void => {
+  if (more.length === 0 || body.kind === 'skipped') return
+  const may = body.kind === 'change' ? MORE_EXPIRY | MORE_LOCK
+    : body.kind === 'outcome' && body.outcome.kind === 'nothing' && body.outcome.room !== true ? MORE_LOCK : 0
+  const flags = more[0] as number
+  if (more.length !== 1 || (flags & ~may) !== 0) throw new Refused('BadKind', 'a more flag the record\'s kind never sets')
+  const r = new Reader(tail)
+  if (flags & MORE_EXPIRY) r.varintOrBig()
+  if (flags & MORE_LOCK) {
+    readText(r)
+    readPosition(r)
   }
 }
 
@@ -288,6 +337,8 @@ export const putRecordLoose = (w: Writer, rec: LogRecord): boolean => {
       } else if (body.kind === 'outcome') putOutcome(w, body.rows, body.outcome)
       else w.u16(body.slot)
     }
+    // After the body, where the read checks them.
+    checkMoreFields(rec.more, body, rec.tail)
     w.raw(rec.tail)
     const len = w.n - start - 1
     const k = varintLen(len)
@@ -389,6 +440,7 @@ export const readRecordLoose = (r: Reader): LogRecord => {
       body = { kind: 'skipped', code: recordKind(kind), bits: kind & SKIPPED_BITS }
     }
     const rec: LogRecord = { seq, more, body, tail: b.slice(inner.at) }
+    checkMoreFields(more, body, rec.tail)
     if (reason !== undefined) rec.reason = reason
     return rec
   } catch (e) {

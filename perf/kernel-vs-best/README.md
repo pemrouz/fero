@@ -24,14 +24,14 @@ node perf/kernel-vs-best/plants.mjs selftest                   # only how a run 
 
 A run takes a few minutes after the build and needs Linux on x86-64, Node, `objdump` and `nm`. A run worth keeping is made alone, at a commit with nothing uncommitted, at a load under 1 with no build running (`builds at start: 0`). On the laptop, `sh perf/laptop/run.sh pk` makes the series.
 
-**Counts**, for a change too small to time. `count <side> <writers> <steps> [rows]` runs one side untimed: its store made, one round, then the steps given (at most 2,000). Rows are PK1's million unless given; `10000` counts PK2's shape.
+**Counts**, for a change too small to time. `count <side> <writers> <steps> [rows] [names]` runs one side untimed: its store made, one round, then the steps given (at most 2,000). Rows are PK1's million unless given; `10000` counts PK2's shape. With `names`, a kernel side's writes each carry a lock in place of their version guard (spec/SURFACE.md 5.16): row `r`'s `l{r % names}`, all at one token, so after the round every write meets its fence and passes. The run says how many fences the leader's table then holds.
 
 ```
 CARGO_PROFILE_RELEASE_DEBUG=line-tables-only cargo build --release --manifest-path perf/kernel-vs-best/Cargo.toml
 valgrind --tool=cachegrind --cache-sim=yes --LL=2097152,16,64 perf/kernel-vs-best/target/release/kernel-vs-best count kernel 64 200
 ```
 
-A side's count a record is its run with 200 steps less its run with 0, over 51,200 records, less the same for its client (`kernel-client`, `best-client`). On the kernel's side half of `wire::crc::update` is the CRC timed again outside the step; take it out. `follower` less `follower-leader`, both at 1 writer and 200 steps, is PK4's kernel side alone. The last cache level is set to 2 MiB, one core's own.
+A side's count a record is its run with 200 steps less its run with 0, over 51,200 records, less the same for its client (`kernel-client`, `best-client`). The lock side is read the same way, each run with `names`, and its last-level misses from cachegrind's `DLmr`, `DLmw` and `ILmr`. On the kernel's side half of `wire::crc::update` is the CRC timed again outside the step; take it out. `follower` less `follower-leader`, both at 1 writer and 200 steps, is PK4's kernel side alone. The last cache level is set to 2 MiB, one core's own.
 
 ## What every frame holds alike
 

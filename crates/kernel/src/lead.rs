@@ -14,8 +14,9 @@
 //! committed or as a rest, goes now as `unknown`, in the order judged: the
 //! copy cannot know whether its entry will commit (`writer-judging.3`).
 //! Then the log end goes back to the applied state where the tail names
-//! it: each tail row's place, its stream and its slot, and the writer
-//! time (`writer-judging.5`, the reset). So a loss costs the tail, never a
+//! it: each tail row's place, its stream and its slot, each fence a tail
+//! row raised (`fences.rs`), and the writer time (`writer-judging.5`, the
+//! reset). So a loss costs the tail, never a
 //! walk of every place (PK7). The overlay is dropped, and its ids leave
 //! the key index (`writer-judging.5`). Every tail row, batch row and rest
 //! goes, so a row judged in one term never applies in another
@@ -27,11 +28,12 @@
 //!
 //! **A gain** (E8). Before any judgement the log end is built again
 //! (`writer-judging.5`). Every stream's log-end layer, every slot's
-//! sequence and the writer time go back to their applied layers, since a
-//! follower's apply moves only those; the places, whose log end the
+//! sequence, every fence and the writer time go back to their applied
+//! layers, since a follower's apply moves only those; the places, whose log end the
 //! apply writes too, are never walked. Then each entry of the tail, the
 //! log past the applied state, is folded from its own bytes, in order.
 //! Per record: its slot's sequence at the log end raised to the record's;
+//! its lock, if it carries one, raising its fence at the log end;
 //! its number noted on its stream's log-end layer, with the answer a
 //! repeat of it gets and its entry's index; for a change, the key's
 //! log-end facts moved on its place, its overlay entry, or a new overlay
@@ -206,18 +208,23 @@ impl Group {
 
     /// Puts the log end back to the applied state where the tail names it:
     /// each tail row's place (found through its overlay id once its key
-    /// left the overlay), its stream's log-end layer and its slot's
-    /// sequence; and the writer time. With `all`, every stream's and every
-    /// slot's too, as at a gain's start. It counts the tail rows it walks,
+    /// left the overlay), its stream's log-end layer, its slot's sequence
+    /// and the fence its record raised; and the writer time. With `all`,
+    /// every stream's, every slot's and every fence's too, as at a gain's
+    /// start. It counts the tail rows it walks,
     /// and the chunks count the places it reads and writes (PK7).
     fn reset_end(&mut self, c: &mut Chunks, all: bool) {
-        let Group { overlay, seq, streams, time, tail, lapses, expiry, .. } = self;
+        let Group { overlay, seq, streams, time, tail, lapses, expiry, fences, .. } = self;
         let mut rows = 0u64;
         // Off, the log end stays as it was.
         rule!("writer-judging.5", {
             if all {
                 streams.reset_ends();
                 seq.reset_ends();
+                fences.reset_ends();
+            } else {
+                // The fences a tail row raised, back to the applied layer.
+                fences.reset_raised();
             }
             // The sessions ended past the applied state: a fold of what is
             // left of the tail puts back those still in it (DESIGN 6).
@@ -283,7 +290,7 @@ impl Group {
         }
         // Only this copy writes entries of the term it leads in.
         let mine = self.term == Some(e.term);
-        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, .. } = self;
+        let Group { opts, index, big, room, overlay, seq, streams, time, tail, lapses, expiry, fences, .. } = self;
         let batch = match room.read(e.data) {
             Ok(b) => b,
             Err(why) => panic!("batch-checksum.1: entry {} of the tail does not read as a batch: {why:?}", e.index),
@@ -322,6 +329,11 @@ impl Group {
             let v = version(e.index, rec.seq);
             let slot = row.slot(mask).unwrap_or_default();
             seq.set_end(slot, seq.end(slot).max(rec.seq));
+            // Its lock raises the fence at the log end, kept with the tail
+            // row this record pushes (`fence-tokens.2`).
+            if let Some(l) = rec.lock() {
+                fences.raise_end(slot, l.name, l.token, tail.pushed(), None);
+            }
             let key = row.bytes();
             let h = index.hash(key);
             let kw = KeyWords::pack(key);

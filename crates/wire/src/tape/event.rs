@@ -259,6 +259,9 @@ pub enum Event<'a> {
         /// The disk's snapshot room, in bytes: its threads' largest.
         room: u64,
     },
+    /// Kind 27: a seal held, with no body. It stands just before the input
+    /// it holds, whose step seals nothing at its end (spec/SHELL.md 2.2).
+    Held,
 }
 
 impl Event<'_> {
@@ -291,6 +294,7 @@ impl Event<'_> {
             Event::Called { .. } => kind::CALL,
             Event::Part { .. } | Event::PartPointed { .. } => kind::PART,
             Event::Free { .. } => kind::FREE,
+            Event::Held => kind::HELD,
         }
     }
 
@@ -334,6 +338,7 @@ impl Event<'_> {
             Event::PartPointed { list, count, rows, frame, .. } => {
                 4 + len64(list) + v(*count) + len64(rows) + len64(frame)
             }
+            Event::Held => 0,
         }
     }
 }
@@ -449,6 +454,7 @@ pub fn put_event(out: &mut Vec<u8>, e: &Event<'_>) {
             out.extend_from_slice(rows);
             out.extend_from_slice(frame);
         }
+        Event::Held => {}
     }
 }
 

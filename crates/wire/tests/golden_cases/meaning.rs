@@ -162,9 +162,10 @@ pub struct RBack<'a> {
 
 impl<'a> R<'a> {
     /// Writes the record. One with no more flags and no tail is written by
-    /// wire's record writers, which set bit 6 from the stream; wire writes
-    /// no more flags, so the others are laid out here, field by field, from
-    /// wire's field writers.
+    /// wire's record writers, which set bit 6 from the stream. The others
+    /// are laid out here, field by field, from wire's field writers, since
+    /// a tail may hold fields no writer makes (`tests/record.rs` checks the
+    /// writers of fields 12 and 13).
     pub fn write(&self, out: &mut Vec<u8>) {
         let plain = self.more.is_empty() && self.tail.is_empty();
         match (&self.body, self.numbers, plain) {

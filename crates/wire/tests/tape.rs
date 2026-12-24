@@ -220,7 +220,7 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-log-past-pointer-first", BadEvent(Bad::EmptyPointer)),
     ("bad-tape-kind-0", BadEvent(Bad::Kind)),
     ("bad-tape-kind-18", BadEvent(Bad::Kind)),
-    ("bad-tape-kind-27", BadEvent(Bad::Kind)),
+    ("bad-tape-kind-28", BadEvent(Bad::Kind)),
     // Kinds 23 to 25 (SHAPES 10.4).
     ("tape-hand-leader", Case::Event(Event::Hand(Hand::Leader { resource: 3, group: G_BACK, term: 300, leader: 2 }))),
     ("tape-hand-coming", Case::Event(Event::Hand(Hand::Coming { resource: 300, sessions: SESSIONS_TWO }))),
@@ -282,6 +282,9 @@ const CASES: &[(&str, Case)] = &[
     ("bad-tape-part-past", BadEvent(Bad::Part)),
     ("bad-tape-part-falls", BadEvent(Bad::Part)),
     ("bad-tape-part-frame-short", BadEvent(Bad::NotOneFrame)),
+    // Kind 27 (SHAPES 10.4): no body.
+    ("tape-held", Case::Event(Event::Held)),
+    ("bad-tape-held-trailing", BadEvent(Bad::Trailing)),
     (
         "tape-part-pointed",
         Case::Event(Event::PartPointed {
@@ -447,6 +450,7 @@ mod json {
                 hex(rows),
                 hex(frame)
             ),
+            Event::Held => "{\"kind\":\"held\"}".to_owned(),
         }
     }
 
@@ -725,6 +729,7 @@ fn one_of_each() -> Vec<Event<'static>> {
             frame: PART_POINTED_FRAME,
         },
         Event::Free { free: u64::MAX, written: 1 << 40, reserve: 64 << 20, threads: u32::MAX, room: u64::MAX },
+        Event::Held,
     ]
 }
 
@@ -881,7 +886,8 @@ fn the_kinds_read_are_those_of_shapes_11_10() {
         .split(", ")
         .map(|item| item.split(' ').next().unwrap().parse().unwrap_or_else(|_| panic!("`{item}`")))
         .collect();
-    assert_eq!(numbers, (1..=kind::LAST).collect::<Vec<_>>(), "SHAPES 11.10 gives other kinds than this crate knows");
+    let drawn: Vec<u8> = (1..=kind::LAST).collect();
+    assert_eq!(numbers, drawn, "SHAPES 11.10 gives other kinds than this crate knows");
     // The retired kind keeps its place in the list, and the page says it is
     // retired; it is refused (`bad-tape-kind-18`).
     let note = format!("{} a Raft fact (", kind::RETIRED);

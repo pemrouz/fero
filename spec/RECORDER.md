@@ -318,6 +318,7 @@ For each configuration it prints what the configuration does, its chaos in words
 
 - **Whole frames.** The link threads cut frames by length and hand each on whole, so a socket's pieces never reach a tape. A test splits frames on a real socket and holds each to one event.
 - **One order.** Every input reaches Node on its kernel thread, `flow`'s and the line calls' too, so a tape's order is the order the thread stepped.
+- **A seal held.** When the loop holds a step's seal, it says so on the tape first (kind 27), so a replay seals where the life did.
 - **Several threads.** The front records each line call before any thread runs its part (kind 24). What passes between threads is an input of the one that takes it (kind 23). A frame for two threads is one part on each (kind 25).
 - **A fault on one thread stops them all**, and every thread's tape is written first.
 

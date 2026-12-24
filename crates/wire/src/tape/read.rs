@@ -61,8 +61,8 @@ pub enum Bad {
     Reserved,
     /// A header whose checksum is not the CRC of its fields 1 to 6.
     HeaderCrc,
-    /// An event kind this reader does not know: 0, past [`kind::LAST`], or
-    /// [`kind::RETIRED`], which SHAPES 11.10 keeps only so no later kind
+    /// An event kind this reader does not know: 0, past [`kind::LAST`],
+    /// or [`kind::RETIRED`], which SHAPES 11.10 keeps only so no later kind
     /// takes it.
     Kind,
     /// An event's body with bytes after its fields.
@@ -425,6 +425,7 @@ fn body<'a>(k: u8, b: &mut Reader<'a>, keys: &mut Keys) -> Result<Event<'a>, Bad
             }
             Event::Part { link, list, frame: b.take(b.left())? }
         }
+        kind::HELD => Event::Held,
         _ => return Err(Bad::Kind),
     })
 }

@@ -39,8 +39,9 @@ use wire::change::{Change, Steps};
 use wire::crc::crc32;
 use wire::num::{ix, len32, len64, put_u32, varint_len};
 use wire::record::{
-    key_bytes, put_change_record, put_change_record_ending, put_expiry_record, put_mark_record, put_outcome_record,
-    put_set_record, put_set_record_ending, Numbers, Outcome, Reason, HEAD_MOST,
+    key_bytes, put_change_record, put_change_record_ending, put_change_record_more, put_expiry_record, put_mark_record,
+    put_outcome_record, put_outcome_record_locked, put_set_record, put_set_record_ending, put_set_record_more, Lock,
+    More, Numbers, Outcome, Reason, HEAD_MOST,
 };
 
 use crate::chunks::Chunks;
@@ -180,41 +181,16 @@ impl Open {
     /// numbers `n`. Gives the sequence it took and where its field path and
     /// value sit.
     pub(crate) fn put(&mut self, seq: &mut Seq, slot: u16, n: &Numbers, body: Put<'_>) -> Written {
-        if self.count == 0 {
-            begin(&mut self.bytes);
-        }
-        // The slot's next sequence, from the log end. Off, from the
-        // applied one.
-        let last = rule!("slot-sequence.1", seq.end(slot), off = seq.applied_all()[ix(u32::from(slot))]);
-        let s = last + 1;
-        seq.set_end(slot, s);
-        // The record carries the writer's number, so the mark moves with
-        // it on every copy. Off, the number is written as 0.
-        let number = rule!("stream-numbers.5", n.number, off = 0);
-        let n = Numbers { stream: n.stream, number, floor: n.floor };
-        let from = len64(&self.bytes);
+        let (s, n, from) = self.next(seq, slot, n);
         // The one copy of a change: `wire`'s writer appends its bytes whole.
         let (change, path, value) = match body {
             Put::Change(c) => {
                 put_change_record(&mut self.bytes, s, &n, c);
-                // The change's bytes end the record: its row key, its field
-                // path, then its value, so each sits at a length from the
-                // end.
-                let end = self.end();
-                let start = end - len32_of(c.bytes());
-                let at = start + len32_of(c.rows().bytes());
-                let path = Bytes { at, len: len32_of(c.path().bytes()) };
-                let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
-                (len64(c.bytes()), path, value)
+                self.change_spans(c, 0)
             }
             Put::Set(c, value) => {
                 put_set_record(&mut self.bytes, s, &n, c, value);
-                // The key, then the value, end the record.
-                let end = self.end();
-                let at = end - len32_of(value);
-                let path_len = len32_of(c.path().bytes());
-                let path = Bytes { at: at - path_len, len: path_len };
-                (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
+                self.set_spans(c, value, 0)
             }
             Put::Outcome(row, o) => {
                 put_outcome_record(&mut self.bytes, s, &n, row, o);
@@ -226,21 +202,11 @@ impl Open {
             }
             Put::Ending(c, ends) => {
                 put_change_record_ending(&mut self.bytes, s, &n, c, ends);
-                // As a change's, the end's bytes after them.
-                let end = self.end() - varint_len(ends);
-                let start = end - len32_of(c.bytes());
-                let at = start + len32_of(c.rows().bytes());
-                let path = Bytes { at, len: len32_of(c.path().bytes()) };
-                let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
-                (len64(c.bytes()), path, value)
+                self.change_spans(c, varint_len(ends))
             }
             Put::SetEnding(c, value, ends) => {
                 put_set_record_ending(&mut self.bytes, s, &n, c, value, ends);
-                let end = self.end() - varint_len(ends);
-                let at = end - len32_of(value);
-                let path_len = len32_of(c.path().bytes());
-                let path = Bytes { at: at - path_len, len: path_len };
-                (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
+                self.set_spans(c, value, varint_len(ends))
             }
             Put::Expiry(row, why) => {
                 put_expiry_record(&mut self.bytes, s, &n, row, why);
@@ -252,6 +218,102 @@ impl Open {
         self.count += 1;
         self.count_wrote(len64(&self.bytes) - from, change);
         Written { seq: s, path, value }
+    }
+
+    /// [`Open::put`] of a write's first record under `lock`: with more-flags
+    /// bit 2 and field 13, after field 12 when it has an end (SHAPES 5.2;
+    /// spec/SURFACE.md 5.16). A data change, or a remove of nothing's
+    /// outcome, the one outcome that carries a lock.
+    ///
+    /// # Panics
+    /// On any other record: the judge's fault.
+    #[cold]
+    pub(crate) fn put_locked(
+        &mut self,
+        seq: &mut Seq,
+        slot: u16,
+        n: &Numbers,
+        body: Put<'_>,
+        lock: Lock<'_>,
+    ) -> Written {
+        let (s, n, from) = self.next(seq, slot, n);
+        let at = |end| More { end, lock: Some(lock) };
+        let (change, path, value) = match body {
+            Put::Change(c) => {
+                put_change_record_more(&mut self.bytes, s, &n, c, &at(None));
+                self.change_spans(c, len32_of_u64(at(None).len()))
+            }
+            Put::Set(c, value) => {
+                put_set_record_more(&mut self.bytes, s, &n, c, value, &at(None));
+                self.set_spans(c, value, len32_of_u64(at(None).len()))
+            }
+            Put::Ending(c, ends) => {
+                put_change_record_more(&mut self.bytes, s, &n, c, &at(Some(ends)));
+                self.change_spans(c, len32_of_u64(at(Some(ends)).len()))
+            }
+            Put::SetEnding(c, value, ends) => {
+                put_set_record_more(&mut self.bytes, s, &n, c, value, &at(Some(ends)));
+                self.set_spans(c, value, len32_of_u64(at(Some(ends)).len()))
+            }
+            Put::Outcome(row, Outcome::Nothing) => {
+                put_outcome_record_locked(&mut self.bytes, s, &n, row, lock);
+                (0, Bytes::default(), Bytes::default())
+            }
+            Put::Outcome(..) | Put::Mark(_) | Put::Expiry(..) => {
+                panic!("kernel: only a data change and a remove of nothing carry a lock (SHAPES 5.2)")
+            }
+        };
+        self.count += 1;
+        self.count_wrote(len64(&self.bytes) - from, change);
+        Written { seq: s, path, value }
+    }
+
+    /// What every record takes before its bytes: the batch opened with its
+    /// first, the slot's next sequence and the writer's numbers as the
+    /// record carries them. Gives those and where the record starts.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn next(&mut self, seq: &mut Seq, slot: u16, n: &Numbers) -> (u64, Numbers, u64) {
+        if self.count == 0 {
+            begin(&mut self.bytes);
+        }
+        // The slot's next sequence, from the log end. Off, from the
+        // applied one.
+        let last = rule!("slot-sequence.1", seq.end(slot), off = seq.applied_all()[ix(u32::from(slot))]);
+        let s = last + 1;
+        seq.set_end(slot, s);
+        // The record carries the writer's number, so the mark moves with
+        // it on every copy. Off, the number is written as 0.
+        let number = rule!("stream-numbers.5", n.number, off = 0);
+        (s, Numbers { stream: n.stream, number, floor: n.floor }, len64(&self.bytes))
+    }
+
+    /// The bytes of a change record just written, `after` bytes of more
+    /// fields past its change: the change's length, and where its field
+    /// path and value sit. The change's bytes end the record but for those:
+    /// its row key, its field path, then its value, so each sits at a
+    /// length from the end.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn change_spans(&self, c: &Change<'_>, after: u32) -> (u64, Bytes, Bytes) {
+        let end = self.end() - after;
+        let start = end - len32_of(c.bytes());
+        let at = start + len32_of(c.rows().bytes());
+        let path = Bytes { at, len: len32_of(c.path().bytes()) };
+        let value = c.value().map_or(Bytes::default(), |v| Bytes { at: end - len32_of(v), len: len32_of(v) });
+        (len64(c.bytes()), path, value)
+    }
+
+    /// The same of a set record of `value` on `c`'s key: the key, then the
+    /// value, end it but for `after` bytes.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn set_spans(&self, c: &Change<'_>, value: &[u8], after: u32) -> (u64, Bytes, Bytes) {
+        let end = self.end() - after;
+        let at = end - len32_of(value);
+        let path_len = len32_of(c.path().bytes());
+        let path = Bytes { at: at - path_len, len: path_len };
+        (len64(key_bytes(c)), path, Bytes { at, len: len32_of(value) })
     }
 
     /// The open batch's length.
@@ -276,6 +338,11 @@ impl Open {
 /// A length in a batch, which is below 4 GiB (SHAPES 5.3 field 1).
 fn len32_of(b: &[u8]) -> u32 {
     len32(b).expect("kernel: a batch is below 4 GiB")
+}
+
+/// The same, of a count of bytes.
+fn len32_of_u64(n: u64) -> u32 {
+    u32::try_from(n).expect("kernel: a batch is below 4 GiB")
 }
 
 impl Group {

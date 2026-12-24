@@ -533,6 +533,16 @@ fn replay_with(
             }
             return Err(format!("differs at input {n} (event {e}, kind {}): its effects", kind::DIGEST));
         }
+        // Kind 27: the next step's seal held, as the life held it (spec/
+        // SHELL.md 2.2). It is no input of its own.
+        if let Event::Held = ev {
+            node.hold(&mut mine);
+            if mine.buf.get(pos..) != rest.get(..span) {
+                return Err(format!("differs at event {e} (kind {}): its record", kind::HELD));
+            }
+            e += 1;
+            continue;
+        }
         n += 1;
         let input = match ev {
             Event::Frame { link, frame } => NodeIn::Frame { link, bytes: frame },

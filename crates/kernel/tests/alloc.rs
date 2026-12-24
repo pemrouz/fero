@@ -47,7 +47,8 @@ use scan::heap::{Source, MAKES};
 /// The files a record runs through: the door, the judge and its walk of
 /// the log end, a call's take and the calls that run, a hand-in, a batch
 /// judged whole, the open batch and the seal, the tail, the apply and the
-/// fold, the window and the take, and the tables they read and write.
+/// fold, the window and the take, and the tables they read and write, the
+/// fence table among them.
 const FILES: &[&str] = &[
     "group.rs",
     "input.rs",
@@ -74,6 +75,7 @@ const FILES: &[&str] = &[
     "chunks.rs",
     "window.rs",
     "shape.rs",
+    "fences.rs",
 ];
 
 /// The items of a file the scan leaves out, by the line that starts each
@@ -88,6 +90,8 @@ const LEFT_OUT: &[(&str, &str, &str)] = &[
     ),
     ("streams.rs", "pub(crate) fn new(key: Key) -> Streams {", "a new group's stream table"),
     ("streams.rs", "fn grow(&mut self) {", "the stream index grows for new streams"),
+    ("fences.rs", "pub(crate) fn new(key: Key) -> Fences {", "a new group's fence table"),
+    ("fences.rs", "fn grow(&mut self) {", "the fence index grows for new locks, not for a known lock's write"),
     ("seq.rs", "pub(crate) fn new(slots: u32) -> Seq {", "a new group's slot sequences"),
     (
         "calls.rs",

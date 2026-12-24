@@ -21,13 +21,15 @@
 //!    mark is refused `gap` at once (`stream-numbers.6`);
 //! 2. what is not built yet, refused at once with [`LEFT_OUT`]: a count of
 //!    items not 1 on a single write, a bit 6 that does not match the
-//!    stream's bit 63, a `lock` guard, an op whose operand or bound is not
-//!    a number, a touch with no ttl, an insert or an order step, a write
-//!    that would nest past 60, whatever its path names; then a path that
+//!    stream's bit 63, an op whose operand or bound is not a number, a
+//!    touch with no ttl, an insert or an order step, a write that would
+//!    nest past 60, whatever its path names; then a path that
 //!    names `__proto__`, refused `bad-key` from the path alone
 //!    (`shape-rule.2`, V5-59), a final refusal; then a field path naming one
 //!    of the other eleven names a JavaScript value inherits, left out too. A
-//!    left-out ask changes nothing, not even the mark;
+//!    left-out ask changes nothing, not even the mark. Past `too-large`, a
+//!    `lock` guard whose token is below its fence at the log end is
+//!    refused `fenced` (`fence-tokens.1`, `fences.rs`);
 //! 3. the shape checks: a field write whose path steps below bytes by a
 //!    name that is not an index or `length` at the log end is refused
 //!    `bad-shape` (`shape-rule.3`, V5-50); then `shape-rule.2`'s walk of a
@@ -87,22 +89,23 @@ use wire::code::DONE;
 use wire::edit::{names_inherited_but_proto, names_proto};
 use wire::num::{ix, len64};
 use wire::op::{number_of, put_number, Op};
-use wire::record::{Numbers, Outcome};
+use wire::record::{Lock, Numbers, Outcome};
 use wire::value::{depth, BYTES, DEPTH_MAX, UNDEFINED};
 use wire::Version;
 
 use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
-use crate::end::{after, end_of, At, Store, Warmed};
-use crate::end_value::{work, EndRead, Found, Want};
+use crate::end::{after, end_of, At, End, Store, Warmed};
+use crate::end_value::{work, EndRead, Found, Sets, Want, ROW_NEAR};
+use crate::fences::Probe;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
 use crate::lapse::Lapse;
 use crate::lead::MOVED;
 use crate::place::KeyWords;
-use crate::reckon::{keys_of, most, write_most, TTL_MORE};
+use crate::reckon::{keys_of, lock_more, most, write_most, TTL_MORE};
 use crate::run_stream::RETRY;
 use crate::streams::{committed, Kept, Side};
 use crate::tail::{Kind, Made, Row, Spot, BATCH};
@@ -111,8 +114,8 @@ use crate::tally::size;
 use crate::whole::{Fact, Fail, Given, Taken};
 
 pub use wire::code::{
-    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FIELD_TTL, FORBIDDEN, GAP, ROOM_TOO_LARGE, SPARSE_HOLE,
-    TOO_LARGE, UNENCODABLE,
+    ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, CROSS_PARTITION, FENCED, FIELD_TTL, FORBIDDEN, GAP, ROOM_TOO_LARGE,
+    SPARSE_HOLE, TOO_LARGE, UNENCODABLE,
 };
 
 /// The code the judge refuses what slice 1 leaves out with. It is no code
@@ -197,9 +200,12 @@ pub(crate) struct Warm {
     /// An op's result, a number in its one legal form: made here, then
     /// copied into its record and its tail row.
     pub(crate) made: alloc::vec::Vec<u8>,
-    /// The row after an op's result, made only to measure it when the
-    /// row might pass 64 MiB (`writer-judging.8`).
+    /// The row after an op's result, a plain field write or a merge, made
+    /// only to measure it when the row might pass 64 MiB
+    /// (`writer-judging.8`).
     pub(crate) edit: alloc::vec::Vec<u8>,
+    /// The room a merge's keys are set in, to measure its row so.
+    pub(crate) each: wire::edit::EachRoom,
 }
 
 impl Warm {
@@ -207,7 +213,8 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + cap(&self.made) + cap(&self.edit)
+        let made = cap(&self.made) + cap(&self.edit) + self.each.room();
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + made
     }
 }
 
@@ -254,14 +261,15 @@ impl Group {
                     } else if self.open.level != crate::full::Level::Room && crate::full::refused(ask, w, fx) {
                         // A full disk (spec/HEAL.md 2.11): a data write is
                         // refused at once, before its stream is read.
-                    } else if ask.parts.count != 1 || (w.room | (w.ttl != 0)) {
+                    } else if ask.parts.count != 1 || (w.room | (w.ttl != 0) | matches!(w.guard, Guard::Lock(..))) {
                         // A batch, or a room write (spec/SURFACE.md 5.9),
                         // whose records the walk of its room tells: one
                         // that fills the batch while the open batch holds
                         // records stops the step, as `Fit::Full` does.
-                        // And, a write with a ttl, whose record holds the
-                        // row's end too (5.13 pick 8).
-                        if self.cold(c, ask, w, own, fit == Fit::Never, held, fx) {
+                        // And a write with a ttl, whose record holds the
+                        // row's end too (5.13 pick 8), or under a lock,
+                        // whose first record holds the lock (5.16).
+                        if self.cold(c, ask, w, k, own, fit == Fit::Never, held, fx) {
                             fx.full = Some(i);
                             return;
                         }
@@ -434,23 +442,28 @@ impl Group {
     ) {
         let Some(seat) = self.admit(ask, w, own, fx) else { return };
         let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
-        self.judge_one::<false, false>(c, ask, w, None, seat, found, never, held, fx);
+        self.judge_one::<false, false, false>(c, ask, w, None, seat, found, never, held, fx);
     }
 
-    /// A write with a ttl, `ask`'s one write `w` (`writer-time.4`;
-    /// spec/SURFACE.md 5.13 picks 1, 6, 8 and 9), off the plain write's
-    /// path: the cap reckoned again with the end's bytes ([`TTL_MORE`]),
-    /// then judged as [`Group::judge`] judges, with its ttl. Gives whether
+    /// A write whose record holds more fields, `ask`'s one write `w`, off
+    /// the plain write's path: a ttl, the row's end (`writer-time.4`;
+    /// spec/SURFACE.md 5.13 picks 1, 6, 8 and 9), or a lock, on its first
+    /// record (5.16; SHAPES 5.2 field 13). The cap is reckoned again with
+    /// their bytes ([`TTL_MORE`], [`lock_more`]), then the write is judged
+    /// as [`Group::judge`] judges, with its ttl and its lock. Gives whether
     /// the step stops here, as the door's cap stops it ([`Fit::Full`]). A
     /// hand-in's writes were reckoned together (`hand.rs`), so for one only
-    /// a write that could never fit is told here, as the door tells it.
+    /// a write that could never fit is told here, as the door tells it. It
+    /// is the `k`th of the step's asks with a key, whose hash and find the
+    /// warming made, as [`Group::judge`] takes them.
     #[cold]
     #[allow(clippy::too_many_arguments)]
-    fn ttl_write(
+    fn one(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        k: u32,
         own: bool,
         never: bool,
         held: &dyn Held,
@@ -458,7 +471,8 @@ impl Group {
     ) -> bool {
         let mut never = never;
         if !never {
-            match self.fit(write_most(w) + TTL_MORE) {
+            let more = if w.ttl != 0 { TTL_MORE } else { 0 } + lock_more(w);
+            match self.fit(write_most(w) + more) {
                 Fit::Never => never = true,
                 _ if own => {}
                 Fit::Full => return true,
@@ -470,9 +484,12 @@ impl Group {
             }
         }
         let Some(seat) = self.admit(ask, w, own, fx) else { return false };
-        let h = self.index.hash(w.change.rows().bytes());
-        let found = self.index.first(h);
-        self.judge_one::<false, true>(c, ask, w, None, seat, (h, found), never, held, fx);
+        let found = (self.warm.hashes[ix(k)], self.warm.found[ix(k)]);
+        if w.ttl != 0 {
+            self.judge_one::<false, true, true>(c, ask, w, None, seat, found, never, held, fx);
+        } else {
+            self.judge_one::<false, false, true>(c, ask, w, None, seat, found, never, held, fx);
+        }
         false
     }
 
@@ -486,10 +503,13 @@ impl Group {
     /// whole-row set's record holds the row's end, W + ttl
     /// (`writer-time.4`; spec/SURFACE.md 5.13). Without it, the plain
     /// write's path pays one test of a bit its place's word 4 holds, for a
-    /// whole-row write on a row with an end, which it clears.
+    /// whole-row write on a row with an end, which it clears. With `L`,
+    /// `w` may be under a lock (5.16): tested against its fence, and its
+    /// first record raises it and carries the lock. Without it, the plain
+    /// write's path holds none of that.
     #[inline(always)]
     #[allow(clippy::too_many_arguments, clippy::inline_always)]
-    pub(crate) fn judge_one<const B: bool, const T: bool>(
+    pub(crate) fn judge_one<const B: bool, const T: bool, const L: bool>(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
@@ -540,7 +560,7 @@ impl Group {
                     self.refuse(ask, w, seat, Spot::None, FIELD_TTL, Version::ZERO, fx);
                 } else {
                     let plain = Write { ttl: 0, ..*w };
-                    self.judge_one::<B, false>(c, ask, &plain, given, seat, (h, found), never, held, fx);
+                    self.judge_one::<B, false, L>(c, ask, &plain, given, seat, (h, found), never, held, fx);
                 }
                 return;
             }
@@ -579,6 +599,27 @@ impl Group {
             self.too_large(ask, w, seat, spot_of(end.at), fx);
             return;
         }
+        // A lock's token below its fence at the log end (`fence-tokens.1`;
+        // spec/SURFACE.md 5.16 pick 1): `fenced`, naming the fence, a final
+        // refusal, from the ask and the table before any read of the row,
+        // since a fence is about the writer. A token equal to it passes.
+        // Off, every token passes. The probe is kept for the raise, so the
+        // name is hashed once; a merge's first key was tested as its merge,
+        // whose probe it is given.
+        let mut probe = None;
+        if L {
+            if let Guard::Lock(name, token) = w.guard {
+                probe = given.and_then(|g| g.fence);
+                if probe.is_none() {
+                    let (fence, p) = self.fences.at_end(slot, name);
+                    if rule!("fence-tokens.1", token < fence, off = false) {
+                        self.refuse(ask, w, seat, spot_of(end.at), FENCED, fence, fx);
+                        return;
+                    }
+                    probe = Some(p);
+                }
+            }
+        }
         // The value at the log end, read once for every rule that needs it
         // (2.5; spec/SURFACE.md 5.6, pick 1): for a field write or
         // remove, `shape-rule.3` first, a write whose path steps below
@@ -605,7 +646,18 @@ impl Group {
             let field_guard = !whole && matches!(w.guard, Guard::Absent | Guard::Present | Guard::Equals(_));
             let equals = if let Guard::Equals(operand) = w.guard { Some(operand) } else { None };
             let want = Want { shape, field: field_guard, op: w.op.is_some(), equals };
-            self.read_end(c, end.at, ch.path(), remove, want, held)
+            let read = self.read_end(c, end.at, ch.path(), remove, want, held);
+            // A plain field write's row after it at most 64 MiB, else
+            // `too-large`, a final refusal (`writer-judging.8`;
+            // spec/SURFACE.md 5.16 pick 5): the row is made and measured
+            // only past one compare of the sizes of the row read and the
+            // change. Here, where only a write that reads its row comes, so
+            // a whole-row write's path holds none of it.
+            if !whole && w.op.is_none() && read.row + len64(ch.bytes()) > ROW_NEAR {
+                self.plain_past(c, w, &end, read, held)
+            } else {
+                read
+            }
         } else {
             EndRead::NOTHING
         };
@@ -624,49 +676,14 @@ impl Group {
             return;
         }
         // The guard, tested at the log end: whether it fails.
-        let failed = match w.guard {
-            Guard::Version(g) => {
-                if g == Version::ZERO && end.version == Version::ZERO {
-                    count!(self, never_written);
-                }
-                g != end.version
+        if let Guard::Version(g) = w.guard {
+            if g == Version::ZERO && end.version == Version::ZERO {
+                count!(self, never_written);
             }
-            // A row's `absent` and `present` (spec/SURFACE.md 5.5),
-            // tested on the row's presence at the log end, not on its
-            // version: a removed row is not there, though its version is
-            // not (0, 0).
-            Guard::Absent | Guard::Present => {
-                let want = matches!(w.guard, Guard::Present);
-                // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
-                // pick 2): the field at the log end, there when JavaScript
-                // reads anything but `undefined` at its path, and on a row
-                // not there no field is. Off, the row's presence, as a
-                // whole row's guard reads it.
-                let there =
-                    if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
-                there != want
-            }
-            // `expired` (spec/SURFACE.md 5.13 pick 10), on the row's end at
-            // the log end, on a field write too: it passes on a row not
-            // there, and on one whose end is below W, whose expiry waits;
-            // a row with no end, or an end not passed, is `conflict`. A row
-            // with an end before the term's first seal is `retry`.
-            Guard::Expired => {
-                let ends = if end.here { self.end_at(c, end.at) } else { 0 };
-                let now = self.expiry.now;
-                if ends != 0 && now.is_none() {
-                    self.retry::<B>(ask, mark, fx);
-                    return;
-                }
-                end.here && !now.is_some_and(|now| ends != 0 && ends < now)
-            }
-            // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
-            // the operand against what JavaScript reads at the log end, the
-            // row's value or the field's, compared deeply with an object's
-            // keys in any order (`wire::value::equals_in`); a row not there
-            // reads `undefined`.
-            Guard::Equals(operand) => !(if end.here { read.equal } else { operand == [UNDEFINED] }),
-            _ => false,
+        }
+        let Some(failed) = self.fails(c, w, &end, &read, whole) else {
+            self.retry::<B>(ask, mark, fx);
+            return;
         };
         // Off, every guard passes.
         if rule!("judged-writes.1", failed, off = false) {
@@ -676,7 +693,7 @@ impl Group {
         }
         if remove && !end.here {
             count!(self, nothing);
-            self.nothing(ask, w, seat, spot_of(end.at), end.version, fx);
+            self.nothing(ask, w, seat, spot_of(end.at), end.version, probe, fx);
             return;
         }
         // An op (`judged-writes.2`; spec/SURFACE.md 5.6, picks 3 to 9):
@@ -704,7 +721,8 @@ impl Group {
                     self.refuse(ask, w, seat, spot_of(end.at), ABSENT_ROW, end.version, fx);
                     return;
                 }
-                match self.touch_value(c, &ch, end.at, held) {
+                let more = if L { lock_more(w) } else { 0 };
+                match self.touch_value(c, &ch, end.at, more, held) {
                     Ok(holds) => touched = Some(holds),
                     Err(RETRY) => {
                         self.retry::<B>(ask, mark, fx);
@@ -727,7 +745,7 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, seat, held, fx);
+                            self.merge(c, ask, w, seat, (end.at, read.row), probe, held, fx);
                             return;
                         }
                         Found::Object => {}
@@ -748,9 +766,8 @@ impl Group {
                         put_number(&mut self.warm.made, bits);
                         // `writer-judging.8`: the record the result makes at
                         // most 1 MiB, and the row after it at most 64 MiB;
-                        // else `too-large`, a final refusal. Off, nothing
-                        // is checked.
-                        if rule!("writer-judging.8", self.too_big(c, &ch, end.at, read.row, held), off = false) {
+                        // else `too-large`, a final refusal.
+                        if self.too_big(c, &ch, Sets::Result, end.at, read.row, held) {
                             self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
                             return;
                         }
@@ -763,13 +780,18 @@ impl Group {
                     }
                 }
             }
+            // A plain write, whose row's size the read judged.
             _ => None,
         };
         // With a ttl, a whole-row set's record holds the row's end, W +
         // ttl (`writer-time.4`; 5.13 picks 1 and 6).
         let ending = T && !remove && !(B && given.is_some());
         let ends = if ending { self.expiry.now.unwrap_or_default().saturating_add(w.ttl) } else { 0 };
-        let w = if B && given.is_some() {
+        let lock = if L { lock_of(w) } else { None };
+        let w = if let (true, Some(lock)) = (L, lock) {
+            let set = made.is_some() || touched.is_some();
+            self.put_under(slot, &numbers, &ch, given, (ending, ends), set, (lock, probe))
+        } else if B && given.is_some() {
             // A merge's or a room write's set: its key, made in the judge's
             // room, and its value, the ask's own bytes (CP2).
             let value = given.map_or(&[][..], |g| g.value);
@@ -892,6 +914,69 @@ impl Group {
         }
     }
 
+    /// Whether `w`'s guard fails at the log end `end`, where `read` read
+    /// the row's value or the field's (step 7). None for an `expired` guard
+    /// on a row with an end before the term's first seal, which is `retry`.
+    #[inline(always)]
+    #[allow(clippy::inline_always)]
+    fn fails(&self, c: &Chunks, w: &Write<'_>, end: &End, read: &EndRead, whole: bool) -> Option<bool> {
+        Some(match w.guard {
+            Guard::Version(g) => g != end.version,
+            // A row's `absent` and `present` (spec/SURFACE.md 5.5),
+            // tested on the row's presence at the log end, not on its
+            // version: a removed row is not there, though its version is
+            // not (0, 0).
+            Guard::Absent | Guard::Present => {
+                let want = matches!(w.guard, Guard::Present);
+                // A field's (`field-guards.1`; spec/SURFACE.md 5.6, A2's
+                // pick 2): the field at the log end, there when JavaScript
+                // reads anything but `undefined` at its path, and on a row
+                // not there no field is. Off, the row's presence, as a
+                // whole row's guard reads it.
+                let there =
+                    if whole { end.here } else { rule!("field-guards.1", end.here && read.there, off = end.here) };
+                there != want
+            }
+            // `expired` (spec/SURFACE.md 5.13 pick 10), on the row's end at
+            // the log end, on a field write too: it passes on a row not
+            // there, and on one whose end is below W, whose expiry waits;
+            // a row with no end, or an end not passed, is `conflict`. A row
+            // with an end before the term's first seal is `retry`.
+            Guard::Expired => {
+                let ends = if end.here { self.end_at(c, end.at) } else { 0 };
+                let now = self.expiry.now;
+                if ends != 0 && now.is_none() {
+                    return None;
+                }
+                end.here && !now.is_some_and(|now| ends != 0 && ends < now)
+            }
+            // `equals` (spec/SURFACE.md 5.11, the guard's picks 1 to 3):
+            // the operand against what JavaScript reads at the log end, the
+            // row's value or the field's, compared deeply with an object's
+            // keys in any order (`wire::value::equals_in`); a row not there
+            // reads `undefined`.
+            Guard::Equals(operand) => !(if end.here { read.equal } else { operand == [UNDEFINED] }),
+            _ => false,
+        })
+    }
+
+    /// The read of a plain field write `w` whose row and change could pass
+    /// 64 MiB together ([`ROW_NEAR`]), which the judge judges as it reads
+    /// the row (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5): refused
+    /// `too-large` when the row after it passes 64 MiB. A refusal of the
+    /// read comes first, and a guard that fails or waits does too, so the
+    /// write is still `conflict` or `retry` (steps 6 and 7 before 9).
+    #[cold]
+    fn plain_past(&mut self, c: &Chunks, w: &Write<'_>, end: &End, read: EndRead, held: &dyn Held) -> EndRead {
+        if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
+            return read;
+        }
+        if self.too_big(c, &w.change, Sets::Value, end.at, read.row, held) {
+            return EndRead { refusal: Some(TOO_LARGE), ..read };
+        }
+        read
+    }
+
     /// The end at the log end of the key found at `at`, 0 for none
     /// (`writer-time.4`).
     fn end_at(&self, c: &Chunks, at: At) -> u64 {
@@ -925,11 +1010,11 @@ impl Group {
         }
     }
 
-    /// A batch, a room write or a write with a ttl, off the plain write's
-    /// path: gives whether the step stops here, a room write that fills
-    /// the open batch while it holds records ([`Group::room_write`]), or a
-    /// write with a ttl that does not fit what is left of it
-    /// ([`Group::ttl_write`]).
+    /// A batch, a room write, or a write with a ttl or a lock, off the
+    /// plain write's path: gives whether the step stops here, a room write
+    /// that fills the open batch while it holds records
+    /// ([`Group::room_write`]), or a write with a ttl or a lock that does
+    /// not fit what is left of it ([`Group::one`]).
     #[cold]
     #[allow(clippy::too_many_arguments)]
     fn cold(
@@ -937,6 +1022,7 @@ impl Group {
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
+        k: u32,
         own: bool,
         never: bool,
         held: &dyn Held,
@@ -946,10 +1032,42 @@ impl Group {
             return self.room_write(c, ask, w, own, never, held, fx);
         }
         if ask.parts.count == 1 {
-            return self.ttl_write(c, ask, w, own, never, held, fx);
+            return self.one(c, ask, w, k, own, never, held, fx);
         }
         self.batch(c, ask, w, own, never, held, fx);
         false
+    }
+
+    /// Puts the first record of a write taken under `lock` into the open
+    /// batch, the record [`Group::judge_one`] makes for it (a set `given`
+    /// apart, one with the row's end, `set` the judge's own value in
+    /// `warm.made`, or the change as the ask holds it), with the lock; and
+    /// first raises the lock's fence at the log end to its token, kept
+    /// with the place of the tail row the record is about to push
+    /// (`fence-tokens.2`; spec/SURFACE.md 5.16 pick 2), by the test's
+    /// `probe`.
+    #[cold]
+    #[allow(clippy::too_many_arguments)]
+    fn put_under(
+        &mut self,
+        slot: u16,
+        n: &Numbers,
+        ch: &wire::change::Change<'_>,
+        given: Option<Given<'_>>,
+        (ending, ends): (bool, u64),
+        set: bool,
+        (lock, probe): (Lock<'_>, Option<Probe>),
+    ) -> Written {
+        self.fences.raise_end(slot, lock.name, lock.token, self.tail.pushed(), probe);
+        let Group { open, seq, warm, .. } = self;
+        let body = match given {
+            Some(g) => Put::Set(ch, g.value),
+            None if ending && set => Put::SetEnding(ch, &warm.made, ends),
+            None if ending => Put::Ending(ch, ends),
+            None if set => Put::Set(ch, &warm.made),
+            None => Put::Change(ch),
+        };
+        open.put_locked(seq, slot, n, body, lock)
     }
 
     /// Pushes the tail row of a record just taken, whose answer names
@@ -1009,9 +1127,10 @@ impl Group {
     }
 
     /// A final refusal by `code` of `ask`, whose item is the write `w`;
-    /// `current` is the row's log-end version, which a `conflict` names. A
-    /// first send's leaves no record; a resend's is logged, and so is a
-    /// deriver's marked write's on any copy (`srchi-marks.6`).
+    /// `current` is the row's log-end version, which a `conflict` names, or
+    /// the fence a `fenced` names. A first send's leaves no record; a
+    /// resend's is logged, and so is a deriver's marked write's on any
+    /// copy (`srchi-marks.6`), but for `fenced`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn refuse(
         &mut self,
@@ -1029,18 +1148,22 @@ impl Group {
             self.whole.refuse(Fail::Refused { code });
             return;
         }
-        let current = (code == CONFLICT).then_some(current);
+        let current = matches!(code, CONFLICT | FENCED).then_some(current);
         let verdict = match current {
-            Some(v) => Verdict::Conflict(v),
-            None => Verdict::Refused(code),
+            Some(v) if code == CONFLICT => Verdict::Conflict(v),
+            _ => Verdict::Refused(code),
         };
         // A deriver's marked write refused on the row is logged on every
         // copy, the first included, so its mark commits with the refusal
         // (`left_out` let through a bit 6 only on a bit-63 stream). Off, it
         // is logged as a plain refusal. Any other first send's refusal is
-        // left out of the log. Off, every refusal is logged.
-        let logged = rule!("srchi-marks.6", w.marked, off = false)
-            || rule!("client-sessions.7", ask.parts.copy != 0, off = true);
+        // left out of the log. Off, every refusal is logged. A marked
+        // write refused `fenced` is logged on no copy, a resend's included,
+        // so its mark does not rise and the lock holder's copy of the same
+        // number lands (spec/SURFACE.md 5.16 pick 3; V5-20 item 16).
+        let logged = !(w.marked && code == FENCED)
+            && (rule!("srchi-marks.6", w.marked, off = false)
+                || rule!("client-sessions.7", ask.parts.copy != 0, off = true));
         if !logged {
             self.rest(Answer { current, ..ask.answer(code) }, fx);
             judged(fx, verdict, None, seat.mark);
@@ -1050,7 +1173,12 @@ impl Group {
         let n = ask.numbers();
         let w = self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, Outcome::Refusal(code)));
         touch!(self.tally, seqs, 8);
-        let kept = Kept::new(n.number, code, false, None, current, self.tail.open_mark());
+        // The kept answer names a `conflict`'s version and no fence: no
+        // copy reads a fence from a refusal's record, which holds no lock
+        // (SHAPES 5.2), so every copy keeps the same answer, and a repeat
+        // is told `fenced` with none. The tail row keeps the fence for the
+        // answer its commit sends.
+        let kept = Kept::new(n.number, code, false, None, current.filter(|_| code == CONFLICT), self.tail.open_mark());
         self.streams.note(seat.sid, Side::End, n.floor, kept, true);
         touch!(self.tally, streams, 8 + size::<Kept>());
         self.keep(ask, seat, Kind::Refusal(code), spot, w, current.unwrap_or(Version::ZERO), None, fx);
@@ -1075,6 +1203,8 @@ impl Group {
     /// A remove of a row not there at the log end, `ask`'s write `w`: a
     /// record with no change, answered done with the row's version as it
     /// stands. Off, nothing is logged, and the answer rests on the log end.
+    /// Under a lock, `probe` is its test's.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn nothing(
         &mut self,
         ask: &Ask<'_>,
@@ -1082,6 +1212,7 @@ impl Group {
         seat: Seat,
         spot: Spot,
         v: Version,
+        probe: Option<Probe>,
         fx: &mut Effects,
     ) {
         // Without the switch the block always runs, so the first value is
@@ -1114,7 +1245,17 @@ impl Group {
         let room = w.room;
         let outcome = if room { Outcome::RoomNothing } else { Outcome::Nothing };
         let n = ask.numbers();
-        let w = self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome));
+        // Under a lock, its outcome carries the lock and raises its fence,
+        // since a deriver's bump is a fenced write that may change nothing
+        // (`fence-tokens.2`; spec/SURFACE.md 5.16 pick 2). A room write
+        // takes no guard.
+        let w = match lock_of(w) {
+            Some(lock) => {
+                self.fences.raise_end(seat.slot, lock.name, lock.token, self.tail.pushed(), probe);
+                self.open.put_locked(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome), lock)
+            }
+            None => self.open.put(&mut self.seq, seat.slot, &n, Put::Outcome(&rows, outcome)),
+        };
         touch!(self.tally, seqs, 8);
         let at = self.tail.open_mark();
         let kept = Kept::new(n.number, DONE, false, Some(v), None, at);
@@ -1233,23 +1374,17 @@ fn keyed<'a>(asks: &[Ask<'a>], all: bool, at: &[u32], i: u32) -> &'a [u8] {
 
 /// Whether `p`'s write `w` is left out by anything but a name of its path:
 /// the judge refuses it by [`LEFT_OUT`] before it looks at the path's names
-/// or the row, so `bad-key` never wins over it (DESIGN 2.5). Of the guards,
-/// `lock` is left out: its bytes and state come with the fences
-/// (spec/SURFACE.md 5.11, what waits, item 1). An op whose operand or a
-/// bound is not a number is left out (5.6, held back 6), and a touch with
-/// no ttl (5.13 pick 7). A path naming one of the other eleven inherited
-/// names is left out after `bad-key`, by the caller. A deriver's marked
-/// write is judged as any write, but a bit 6 that does not match the
-/// stream's bit 63 is left out, as the whole ask's read refuses it
-/// (`check_mark`): the record writers set bit 6 from the stream (the
-/// deriver's design, 2.9).
+/// or the row, so `bad-key` never wins over it (DESIGN 2.5). An op whose
+/// operand or a bound is not a number is left out (5.6, held back 6), and
+/// a touch with no ttl (5.13 pick 7). A path naming one of the other
+/// eleven inherited names is left out after `bad-key`, by the caller. A
+/// deriver's marked write is judged as any write, but a bit 6 that does
+/// not match the stream's bit 63 is left out, as the whole ask's read
+/// refuses it (`check_mark`): the record writers set bit 6 from the stream
+/// (the deriver's design, 2.9).
 fn left_out(p: &AskParts<'_>, w: &Write<'_>) -> bool {
     let ch = &w.change;
     if p.count != 1 || check_mark(p.stream, w.marked).is_err() {
-        return true;
-    }
-    // Every guard is judged but `lock`.
-    if matches!(w.guard, Guard::Lock(..)) {
         return true;
     }
     if ch.ty() == Type::Insert || ch.at().is_some() {
@@ -1288,6 +1423,14 @@ fn op_left_out(op: Op<'_>, ch: &wire::change::Change<'_>, ttl: u64) -> bool {
         Op::Touch => return ttl == 0,
     };
     !bounds || ch.value().and_then(number_of).is_none()
+}
+
+/// The lock `w` is under, if it is (spec/SURFACE.md 5.16).
+pub(crate) fn lock_of<'a>(w: &Write<'a>) -> Option<Lock<'a>> {
+    match w.guard {
+        Guard::Lock(name, token) => Some(Lock { name, token }),
+        _ => None,
+    }
 }
 
 /// A record's version: its slot sequence under epoch 0 (`row-version.1`).

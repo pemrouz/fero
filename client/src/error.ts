@@ -96,7 +96,7 @@ export class FeroError extends Error {
   readonly resource: string
   readonly key?: readonly string[]
   readonly retryAfter?: number
-  /** The version the leader holds, as its text (SHAPES 3.2), on `conflict` and `fenced`. */
+  /** The version the leader holds, as its text (SHAPES 3.2), on `conflict` and `fenced`; none on a repeat of a logged `fenced`. */
   readonly current?: string
   readonly reason?: string
   readonly cause?: Code

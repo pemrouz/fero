@@ -9,9 +9,10 @@ use alloc::vec::Vec;
 use crate::words::{RESOURCE, SLOTS};
 use kernel::chunks::CHUNK;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
-use wire::ask::{put_ask_marked_write, put_ask_write, AskParts, Guard, Item};
+use wire::ask::{put_ask_marked_write, put_ask_op_write, put_ask_write, AskParts, Guard, Item};
 use wire::batch::{begin, seal, Head};
 use wire::change::{put_change, put_steps, Step, Type};
+use wire::op::Op;
 use wire::record::{put_change_record, put_outcome_record, Numbers, Outcome};
 use wire::slot::slot_of;
 use wire::value::{put_value, Value};
@@ -241,9 +242,9 @@ pub(super) struct Ask<'a> {
     pub(super) bare: Option<u16>,
     /// How many items the ask says it holds.
     pub(super) count: u64,
-    /// A `lock` guard in place of the version guard: left out until fences are
-    /// built (spec/SURFACE.md 2.1).
-    pub(super) lock: bool,
+    /// An add whose operand is a text in place of the set: left out until the
+    /// owner answers spec/SURFACE.md 7.3 item 11.
+    pub(super) text_add: bool,
 }
 
 /// A write of `value` at the field path `path` (a whole-row set when it is
@@ -262,7 +263,7 @@ pub(super) fn set<'a>(row: &'a str, path: &'a [&'a str], value: Value, number: u
         marked: false,
         bare: None,
         count: 1,
-        lock: false,
+        text_add: false,
     }
 }
 
@@ -293,8 +294,8 @@ impl Ask<'_> {
     pub(super) fn count(self, count: u64) -> Self {
         Ask { count, ..self }
     }
-    pub(super) fn lock(self) -> Self {
-        Ask { lock: true, ..self }
+    pub(super) fn text_add(self) -> Self {
+        Ask { text_add: true, ..self }
     }
 
     /// The write's bytes (SHAPES 7.5 fields 14 and 15), bit 6 set when it
@@ -302,14 +303,15 @@ impl Ask<'_> {
     pub(super) fn write(&self) -> Vec<u8> {
         let value = self.value.as_ref().map(bytes);
         let ty = if self.value.is_some() { Type::Update } else { Type::Remove };
-        let guard = match (self.lock, self.guard) {
-            (true, _) => Guard::Lock("l", version(1)),
-            (false, Some(seq)) => Guard::Version(version(seq)),
-            (false, None) => Guard::None,
-        };
+        let guard = self.guard.map_or(Guard::None, |seq| Guard::Version(version(seq)));
         let (rows, path) = (steps(&["p", self.row]), steps(self.path));
-        let put = if self.marked { put_ask_marked_write } else { put_ask_write };
         let mut out = Vec::new();
+        if self.text_add {
+            let text = bytes(&Value::Text("a".into()));
+            put_ask_op_write(&mut out, self.marked, &rows, &path, &text, guard, Op::Add);
+            return out;
+        }
+        let put = if self.marked { put_ask_marked_write } else { put_ask_write };
         put(&mut out, ty, &rows, &path, None, value.as_deref(), guard);
         out
     }

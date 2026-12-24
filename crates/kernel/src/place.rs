@@ -541,6 +541,7 @@ pub struct KeyWords<'k> {
 impl<'k> KeyWords<'k> {
     /// `key`, packed.
     #[must_use]
+    #[inline]
     pub fn pack(key: &'k [u8]) -> KeyWords<'k> {
         let len = len32(key).unwrap_or(u32::MAX);
         let mut w = [0; 11];

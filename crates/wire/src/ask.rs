@@ -129,8 +129,9 @@ pub enum Guard<'a> {
     Absent,
     /// 4: the path holds something.
     Present,
-    /// 5: the write is under this lock, at this token. Not judged yet: it
-    /// comes with the fences (spec/SURFACE.md 2.1).
+    /// 5: the write is under this lock, at this token: refused `fenced`
+    /// below the group's fence for the lock, and logged with the lock
+    /// (spec/SURFACE.md 5.16; SHAPES 5.2 field 13).
     Lock(&'a str, Version),
     /// 6: the row's time has passed.
     Expired,

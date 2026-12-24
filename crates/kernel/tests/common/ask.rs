@@ -112,7 +112,8 @@ pub enum G {
     Present,
     Equals(Value),
     Expired,
-    Lock,
+    /// `lock`: the lock's name and its token.
+    Lock(String, Version),
 }
 
 /// A guard given as a number is the row's version.
@@ -258,6 +259,10 @@ impl Ask {
     pub fn guard(self, guard: impl Into<G>) -> Ask {
         Ask { guard: guard.into(), ..self }
     }
+    /// Under the lock `name`, at `token` (spec/SURFACE.md 5.16).
+    pub fn under(self, name: &str, token: Version) -> Ask {
+        self.guard(G::Lock(name.into(), token))
+    }
     pub fn ttl(self, ttl: u64) -> Ask {
         Ask { ttl, ..self }
     }
@@ -328,14 +333,14 @@ impl Ask {
             O::Bounded(..) => Op::Bounded { min: min.as_deref(), max: max.as_deref() },
         });
         let operand = if let G::Equals(operand) = &self.guard { enc(operand) } else { Vec::new() };
-        let guard = match self.guard {
+        let guard = match &self.guard {
             G::None => Guard::None,
-            G::Version(seq) => Guard::Version(v(seq)),
+            G::Version(seq) => Guard::Version(v(*seq)),
             G::Absent => Guard::Absent,
             G::Present => Guard::Present,
             G::Equals(_) => Guard::Equals(&operand),
             G::Expired => Guard::Expired,
-            G::Lock => Guard::Lock("me", v(1)),
+            G::Lock(name, token) => Guard::Lock(name, *token),
         };
         let value = value.as_deref();
         let at = matches!(self.what, What::At(_)).then_some(Step::Number(0));

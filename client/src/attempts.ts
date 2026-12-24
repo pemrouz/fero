@@ -6,7 +6,7 @@
 import { rule } from './rule.ts'
 import { type AskBody, type AskHead } from './codec/ask.ts'
 import { type Answer } from './codec/answer.ts'
-import { DONE, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
+import { DONE, FENCED, GAP, MOVED, NO_LEADER, RETRY, UNKNOWN, WRONG_CLUSTER } from './codec/code.ts'
 import { VERSION } from './codec/frame.ts'
 import { slotOfStep } from './codec/slot.ts'
 import { acksOf } from './batch.ts'
@@ -300,8 +300,10 @@ export class Attempts {
     link.asks.delete(ans.ask)
     const res = this.#opens.get(a.resource)
     const fresh = ans.check === null || res === undefined ? [] : this.#opens.learn(res, link, ans.check)
-    // A position seen: a write's version, a refusal's current version (`positions.2`).
-    const seen = ans.code === DONE ? ans.version : ans.current
+    // A position seen: a write's version, a conflict's current version (`positions.2`). A
+    // fenced's current is a lock's token, a version of another row's write, maybe in another
+    // slot or group: no position here (spec/SURFACE.md 5.16).
+    const seen = ans.code === DONE ? ans.version : ans.code === FENCED ? null : ans.current
     if (seen !== null && res !== undefined && a.slot !== null) this.#reads.positions(res).see(a.slot, seen)
     if (a.state === 'done' || !isLatest(copy, a)) return
     a.last = ans.code

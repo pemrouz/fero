@@ -33,7 +33,7 @@ def run(folder, threads, records, run_ns, spin=10**8, seats=None):
         for (k, g), rec in zip(threads, records):
             head = '' if g == 'all' else 'thread=%d group=%s ' % (k, g)
             a = {'records': 0} if rec is not None else {}
-            b = {'spin_ns': spin, 'step_ns.client': 2 * 10**9, 'entries': 100, 'asks': 6400}
+            b = {'spin_ns': spin, 'step_ns.client': 2 * 10**9, 'entries': 100, 'asks': 6400, 'tape': 10**7}
             if rec is not None:
                 b['records'] = rec
             out += [line(10**9, a, head), line(11 * 10**9, b, head)]
@@ -79,6 +79,7 @@ want m.txt 'meter server 1 thread 1 (group ab12:0): 104000 records applied a sec
 want m.txt 'meter server 1 thread 1 (group ab12:0): 1.50 us on a processor less the spin a write answered'
 want m.txt 'meter server 1 thread 0 (group none): 0.20 us on a processor less the spin a write answered'
 want m.txt "meter server 1: the 3 kernel threads' work summed 3.10 us a write answered; the busiest 1.50 us"
+want m.txt 'meter server 1: the tape took 3.00 MB a second'
 want m.txt 'meter server 1: 4.20 us on a processor less the spin a write answered'
 python3 -I "$look" split "$fake"/one-meter-? -- "$fake"/group-meter-? >"$fake/s.txt"
 want s.txt "split server 1: one's kernel thread 4.20 us a write (middle of 4.00, 4.20, 4.40)"
@@ -171,13 +172,26 @@ mkdir -p "$fake/p"
 for form in base shared; do
   for r in 1 2 3; do
     case $form in base) b='100:99 700:1' ;; *) b='100:98 700:2' ;; esac
-    printf 'row p4-real\np4-real plain run 1: with the wake counted p50 0.0505 p99 0.0505 max 0.3505 ms\np4-real plain run 1: wake-buckets %s\np4-real plain run 1: stop: yes\nstatus 0\n' "$b" >"$fake/p/$form-$r.txt"
+    case $form in base) p50=0.04$r ;; *) p50=0.0505 ;; esac
+    printf 'row p4-real\np4-real plain run 1: with the wake counted p50 %s p99 0.0505 max 0.3505 ms\np4-real plain run 1: wake-buckets %s\np4-real plain run 1: stop: yes\nstatus 0\n' "$p50" "$b" >"$fake/p/$form-$r.txt"
   done
 done
 python3 -I "$here/turns.py" "$fake/p" addon:p4-real 3 base shared >"$fake/p4.txt"
 want p4.txt 'turns base plain: the wake counted, pooled over 3 runs: p99 0.0505 ms, within 0.3 ms'
 want p4.txt 'turns shared plain: the wake counted, pooled over 3 runs: p99 0.3505 ms, over 0.3 ms, a miss'
 want p4.txt "turns shared plain against base: middle 0.0505 against the base's worst 0.0505 ms, p99 with the wake, lower is better: not worse"
+want p4.txt "turns shared plain against base, p50: middle 0.0505 against the base's highest 0.043 ms with the wake: higher"
+# turns.py: PERF-08's p50 against the base's highest, beside its p99.
+mkdir -p "$fake/e"
+for r in 1 2 3; do
+  printf 'perf08: 9000 writes timed at server 1; p50 90%s us, p99 2000 us\nstatus 0\n' "$r" >"$fake/e/base-$r.txt"
+  printf 'perf08: 9000 writes timed at server 1; p50 8%s0 us, p99 1900 us\nstatus 0\n' "$r" >"$fake/e/shared-$r.txt"
+done
+python3 -I "$here/turns.py" "$fake/e" perf08 3 base shared >"$fake/p8.txt"
+want p8.txt "turns shared against base: middle 1900 against the base's worst 2000 us, p99, lower is better: not worse"
+want p8.txt "turns shared against base, p50: middle 820 against the base's highest 903 us: no higher"
+want p8.txt "turns shared against base: each run beats each of the base's: yes"
+want turns.txt "turns one against base: each run beats each of the base's: no"
 # turns.py: the time inside takes, with a take's p50 and p99 beside.
 mkdir -p "$fake/l"
 for form in base shared; do

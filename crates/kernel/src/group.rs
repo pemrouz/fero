@@ -10,6 +10,7 @@ use crate::calls::Calls;
 use crate::chunks::{Chunks, Share};
 use crate::effect::Effects;
 use crate::expiry::Expiry;
+use crate::fences::Fences;
 use crate::index::Index;
 use crate::input::{GroupOpts, Held, Input, NoneHeld};
 use crate::judge::Warm;
@@ -65,6 +66,9 @@ pub struct Group {
     /// at the log end.
     pub(crate) seq: Seq,
     pub(crate) streams: Streams,
+    /// The fence table: each lock's highest token, applied and at the log
+    /// end (`fence-tokens.1`, `.2`; `fences.rs`).
+    pub(crate) fences: Fences,
     pub(crate) time: Time,
     /// The open batch the judge writes its records into.
     pub(crate) open: Open,
@@ -132,6 +136,7 @@ impl Group {
             overlay: Overlay::default(),
             seq: Seq::new(o.slots),
             streams: Streams::new(o.key),
+            fences: Fences::new(o.key),
             time: Time::default(),
             open: Open::default(),
             tail: Tail::default(),

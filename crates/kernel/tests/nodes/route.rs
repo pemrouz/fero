@@ -91,6 +91,37 @@ fn n_route_a_write_at_the_leader_is_answered_at_its_commit() {
     t.done();
 }
 
+/// A held step seals nothing: its write waits in the open batch, and the
+/// step after it seals what both touched, here two writes in one batch and
+/// then a write alone at a tick, which touches nothing (spec/SHELL.md 2.2).
+/// Each hold is on the tape just before the input it holds (kind 27).
+#[test]
+fn n_route_a_held_seal_goes_with_the_next_step() {
+    let mut t = T::cluster();
+    t.gain(0, 1);
+    t.client(1);
+    t.node.hold(&mut t.tape);
+    assert_eq!(t.send(1, &[w(0, 0, 1)]), []);
+    assert_eq!(t.proposed(), [], "a held step seals nothing");
+    assert_eq!(t.send(1, &[w(1, 0, 2).plain()]), []);
+    let p = t.proposed();
+    assert_eq!(p.iter().map(|b| b.0).collect::<Vec<_>>(), [0], "one batch for the two steps");
+    assert_eq!(expiries(&p[0].1).len(), 2, "both writes in it");
+    let want = [a(1, 0, DONE).version(1).hints(ME_0).sent(), a(1, 1, DONE).version(2).sent()];
+    assert_eq!(t.commits(0), want);
+    t.node.hold(&mut t.tape);
+    assert_eq!(t.send(1, &[w(2, 0, 3).plain()]), []);
+    assert_eq!(t.proposed(), []);
+    t.tick(10);
+    assert_eq!(t.proposed().iter().map(|b| b.0).collect::<Vec<_>>(), [0], "the tick seals the held group");
+    let read = tape::read(&t.tape.buf).unwrap();
+    let kinds: Vec<u8> = read.iter().map(|e| e.kind()).collect();
+    let held: Vec<usize> = (0..kinds.len()).filter(|&i| kinds[i] == tape::kind::HELD).collect();
+    assert_eq!(held.len(), 2, "{kinds:?}");
+    assert!(held.iter().all(|&i| kinds[i + 1] == tape::kind::FRAME), "each hold just before its frame: {kinds:?}");
+    t.done();
+}
+
 #[test]
 fn n_route_each_write_goes_to_the_group_its_slot_names() {
     let mut t = T::cluster();

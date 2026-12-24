@@ -243,6 +243,14 @@ impl Group {
         f(TableItem::Time(self.time.applied));
     }
 
+    /// The fence table (DESIGN 2.5, "Fences"): each lock its slot, its
+    /// name, and its fence applied and at the log end, in the order the
+    /// locks were first raised. A follower's log end is stale until a gain
+    /// builds it again from the applied layer.
+    pub fn fences(&self, f: &mut dyn FnMut(u16, &str, Version, Version)) {
+        self.fences.each(f);
+    }
+
     /// The log end the judge reads: each place's key with its log-end
     /// version and presence, in the order places were given; each key in
     /// the overlay, in the order judged; each slot's sequence; each stream
@@ -447,6 +455,7 @@ impl Group {
             window: self.window.room(),
             calls: self.calls.room(),
             walk: self.walk.room(),
+            fences: self.fences.room(),
         }
     }
 

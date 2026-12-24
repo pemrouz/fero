@@ -201,7 +201,10 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
         let all: Vec<u8> = (1..=3_000).flat_map(write_frame).collect();
         c.write_all(&all).unwrap();
         let asks = |s: &Server| s.views().iter().map(|v| v.stats.asks.load(Ordering::Acquire)).sum::<u64>();
-        assert!(turn_until(&s, 10_000, |s| asks(s) > 3_000), "{threads:?}: {} inputs stepped", asks(&s));
+        // The disk goes before a red, whose server's drop would wait on it.
+        let stepped = turn_until(&s, 10_000, |s| asks(s) > 3_000);
+        slow.held.store(stepped, Ordering::Release);
+        assert!(stepped, "{threads:?}: {} inputs stepped", asks(&s));
         let stopper = thread::spawn(move || s.stop());
         thread::sleep(Duration::from_millis(300));
         slow.held.store(false, Ordering::Release);
@@ -210,9 +213,18 @@ fn a_clean_stop_s_rows_all_reach_the_journal() {
         let trace = Trace::read(&RealDisk, dir.path()).unwrap();
         let link = |e: &(u8, u32, Vec<u8>)| e.0 == kind::FRAME;
         let taken: usize = trace.lives.iter().map(|l| events_of(&l.tape).iter().filter(|e| link(e)).count()).sum();
-        let rows: usize = trace.journals.iter().map(|j| j.2.len()).sum();
+        // A row's batch may hold several frames' writes, since the loop
+        // holds a seal while more inputs wait (spec/SHELL.md 2.2).
+        let mut keys = wire::Keys::new();
+        let mut writes = 0;
+        for row in trace.journals.iter().flat_map(|j| &j.2) {
+            let r = wire::Reader::new(row).journal_row().unwrap();
+            if let Some(batch) = r.entry().and_then(|e| e.batch) {
+                writes += wire::batch::read(batch, &mut keys).unwrap().records().count();
+            }
+        }
         assert!(taken >= 3_000, "{threads:?}: {taken} frames on the tapes");
-        assert!(rows >= taken, "{threads:?}: {rows} rows in the journal, {taken} writes on the tapes");
+        assert!(writes >= taken, "{threads:?}: {writes} writes in the journal, {taken} on the tapes");
         for (epoch, r) in replay_dir(dir.path()).unwrap() {
             assert!(matches!(r, Replayed::Same(n) if n > 0), "{threads:?} life {epoch}: {r:?}");
         }
@@ -235,6 +247,10 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
         let slow = Arc::new(Slow::default());
         let mut o = Opts { threads, ..opts(&dir, &hosts, slow.disk(), &halts) };
         o.run.outbox = 4 << 10;
+        // One seal a frame, so the frames' rows pass the journal's queue
+        // and its outbox's cap, as a held seal's fewer and larger rows do
+        // not (spec/SHELL.md 2.2).
+        o.run.hold = 0;
         let s = led(o);
         let mut c = TcpStream::connect(&hosts[0]).unwrap();
         c.write_all(&hello()).unwrap();
@@ -248,7 +264,9 @@ fn a_clean_stop_steps_the_asks_a_pause_holds() {
         }
         c.write_all(&all).unwrap();
         let paused = |s: &Server| s.views().iter().filter(|v| v.stats.paused.load(Ordering::Acquire)).count();
-        assert!(turn_until(&s, 10_000, |s| paused(s) == 2), "{threads:?}: {} threads paused, not 2", paused(&s));
+        let both = turn_until(&s, 10_000, |s| paused(s) == 2);
+        slow.held.store(both, Ordering::Release);
+        assert!(both, "{threads:?}: {} threads paused, not 2", paused(&s));
         let stopper = thread::spawn(move || s.stop());
         thread::sleep(Duration::from_millis(300));
         slow.held.store(false, Ordering::Release);
@@ -586,9 +604,13 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
         assert!(p.stop(), "server {i} did not stop cleanly");
     }
 
-    // Every life of every dir, replayed from the dir alone.
+    // Every life of every dir, replayed from the dir alone, some steps
+    // with their seal held (kind 27, spec/SHELL.md 2.2).
+    let mut holds = 0;
     for (i, d) in dirs.iter().enumerate() {
         let trace = Trace::read(&RealDisk, d.path()).unwrap();
+        holds +=
+            trace.lives.iter().map(|l| events_of(&l.tape).iter().filter(|e| e.0 == kind::HELD).count()).sum::<usize>();
         assert_eq!(epochs(&trace), if i == k { 2 } else { 1 }, "server {i}'s lives");
         let replayed = replay_dir(d.path()).unwrap();
         for ((epoch, r), life) in replayed.iter().zip(&trace.lives) {
@@ -596,7 +618,8 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
             // thread handed its tape and replays `same`.
             if i == k && *epoch == trace.lives[0].epoch && life.thread == 0 {
                 let events = events_of(&life.tape);
-                let inputs = u64::try_from(events.iter().filter(|e| e.0 != kind::DIGEST).count()).unwrap();
+                let inputs = events.iter().filter(|e| e.0 != kind::DIGEST && e.0 != kind::HELD).count();
+                let inputs = u64::try_from(inputs).unwrap();
                 let last = events.last().map(|e| e.0);
                 assert_eq!(last, Some(kind::FRESH), "server {i}'s faulted life: its tape's last event");
                 assert_eq!(*r, Replayed::Fault(inputs, FAULT.into()), "server {i}'s faulted life {epoch}");
@@ -605,6 +628,7 @@ fn a_kernel_fault_in_three_processes_loses_no_write() {
             }
         }
     }
+    assert!(holds > 0, "no life held a seal, so none replayed one");
 
     // Each dir booted: nothing told `done` is lost (BUILD 4.3).
     let logs: Vec<_> = (0..3).map(|i| logs(&boot_dir(dirs[i].path(), &hosts, i))).collect();

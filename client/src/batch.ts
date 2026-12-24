@@ -24,7 +24,7 @@ import { type AskBody, encodeAskItems } from './codec/ask.ts'
 import { readPosition, versionText } from './codec/version.ts'
 import { FeroError, refused } from './error.ts'
 import { type Key } from './key.ts'
-import { TTL_MORE, changeBytes, pastCap, pastRoom } from './size.ts'
+import { TTL_MORE, changeBytes, lockMore, pastCap, pastRoom } from './size.ts'
 import { type Item, type Tally, askOf, durationOf, guardOf } from './write.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
 import { isFn, isLens } from './lens.ts'
@@ -138,10 +138,11 @@ export const batchAtIssue = (resource: string, writes: unknown, opts: unknown, t
   try {
     const body = encodeAskItems(items.map((i) => askOf(i)))
     // Its records past what an empty batch takes in, summed as the kernel reckons a batch taken
-    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1). Off, only the frame's cap.
+    // whole (`write-surface.4`; spec/SURFACE.md 5.10 pick 1), an item's ttl and lock among them.
+    // Off, only the frame's cap.
     const ops = items.filter((i) => i.op !== undefined).length
-    const ttls = items.filter((i) => i.ttl !== undefined).length * TTL_MORE
-    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), ttls), false)) {
+    const more = items.filter((i) => i.ttl !== undefined).length * TTL_MORE + items.reduce((n, i) => n + lockMore(i.guard), 0)
+    if (rule('write-surface.4', () => pastRoom(body.bytes.length, items.length, ops, () => items.reduce((n, i) => n + changeBytes(i.change), 0), more), false)) {
       return refused('too-large', resource, { detail: `a batch of ${items.length} items past the 1 MiB a batch holds`, hint: 'Write less in one batch: a batch holds at most 1 MiB.' })
     }
     // The count takes a byte in the head already; one of 128 items or more takes more.

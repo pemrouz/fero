@@ -239,6 +239,28 @@ pub fn stream_hash(key: &Key, stream: u64, slot: u16) -> u64 {
     finish(v)
 }
 
+/// SipHash-1-3 under `key` of a slot's two bytes, little-endian, then a
+/// lock's name: where the fence table starts its probe (`fences.rs`;
+/// DESIGN 2.5, "Fences"), keyed as the stream table's start is, so names
+/// a writer picks cannot be made to start in one place. It is [`sip13`]
+/// over those bytes, taken a byte at a time into its words with no
+/// buffer.
+#[must_use]
+pub fn lock_hash(key: &Key, slot: u16, name: &[u8]) -> u64 {
+    let mut v = state(key.k);
+    let (mut word, mut fill) = (u64::from(slot), 2u32);
+    for &b in name {
+        word |= u64::from(b) << (8 * fill);
+        fill += 1;
+        if fill == 8 {
+            compress(&mut v, word);
+            (word, fill) = (0, 0);
+        }
+    }
+    compress(&mut v, word | (2 + len64(name)) << 56);
+    finish(v)
+}
+
 /// The state SipHash starts from under the key `k`.
 #[inline]
 fn state(k: [u64; 2]) -> [u64; 4] {

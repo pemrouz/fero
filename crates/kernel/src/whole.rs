@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
-use wire::code::DONE;
+use wire::code::{DONE, TOO_LARGE};
 use wire::num::{ix64, len64, put_varint, Reader};
 use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
@@ -32,11 +32,15 @@ use wire::Version;
 use crate::batch::{Fit, OpenMark, RECORD_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
-use crate::end::{end_of, Store};
+use crate::end::{end_of, At, Store};
+use crate::end_value::Sets;
+use crate::fences::Probe;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
-use crate::judge::{judged, leave_out, retry, spot_of, version_of, Seat, CROSS_PARTITION, ROOM_TOO_LARGE, UNENCODABLE};
+use crate::judge::{
+    judged, leave_out, retry, spot_of, version_of, Seat, CROSS_PARTITION, FENCED, ROOM_TOO_LARGE, UNENCODABLE,
+};
 use crate::place::KeyWords;
 use crate::streams::{Kept, Side};
 use crate::tail::{Made, Mark, Spot};
@@ -199,6 +203,8 @@ pub(crate) struct Given<'a> {
     pub(crate) value: &'a [u8],
     /// Whether it holds bytes at any depth (value tag `BYTES`).
     pub(crate) bytes: bool,
+    /// A merge's first key's: the probe of its merge's lock test.
+    pub(crate) fence: Option<Probe>,
 }
 
 impl Group {
@@ -261,9 +267,9 @@ impl Group {
             let h = self.index.hash(one.change.rows().bytes());
             let found = self.index.first(h);
             if one.ttl != 0 {
-                self.judge_one::<true, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
+                self.judge_one::<true, true, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
             } else {
-                self.judge_one::<true, false>(c, &a, &one, None, seat, (h, found), false, held, fx);
+                self.judge_one::<true, false, true>(c, &a, &one, None, seat, (h, found), false, held, fx);
             }
             if self.whole.fail.is_some() {
                 refused = Some(one);
@@ -336,7 +342,7 @@ impl Group {
             leave_out(ask, seat.mark, fx);
             return false;
         }
-        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = wire::code::TOO_LARGE);
+        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = TOO_LARGE);
         if never {
             self.refuse(ask, w, seat, Spot::None, too_large, Version::ZERO, fx);
             return false;
@@ -378,7 +384,7 @@ impl Group {
             buf.extend_from_slice(&rows[1..]);
             buf.extend_from_slice(&steps[ix64(from)..]);
             buf.push(0);
-            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value), fence: None };
             if !self.room_one(c, ask, w, &buf, Some(set), seat, held, fx) {
                 break;
             }
@@ -433,7 +439,7 @@ impl Group {
             // No record: one outcome record, as a remove of nothing logs,
             // answered with its own version (`judged-writes.4`).
             let v = version_of(self.seq.end(seat.slot) + 1);
-            self.nothing(ask, w, seat, Spot::None, v, fx);
+            self.nothing(ask, w, seat, Spot::None, v, None, fx);
             return false;
         }
         self.taken_whole(ask, &undo, fx);
@@ -465,7 +471,7 @@ impl Group {
         let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..ask.parts } };
         let h = self.index.hash(change.rows().bytes());
         let found = self.index.first(h);
-        self.judge_one::<true, false>(c, &a, &one, set, seat, (h, found), false, held, fx);
+        self.judge_one::<true, false, true>(c, &a, &one, set, seat, (h, found), false, held, fx);
         self.whole.fail.is_none()
     }
 
@@ -516,17 +522,25 @@ impl Group {
     /// stream's check and its guard: one field set a key of its operand,
     /// at path `[key]`, in the order its bytes hold them, each judged as a
     /// batch's item with the guard none and the ask's numbers, so the
-    /// records go in one entry, all or none (`whole.rs`). Taken, it is
+    /// records go in one entry, all or none (`whole.rs`); the first keeps a
+    /// `lock` guard, so it raises the fence and carries the lock
+    /// (spec/SURFACE.md 5.16 pick 2), its fence passed already. Taken, it is
     /// answered at the commit with its last record's version and no value
     /// (5.8 pick 15); refused, put back and answered by that key's
-    /// refusal, as the whole merge's.
+    /// refusal, as the whole merge's. Its row, found at `at` and `row` bytes
+    /// long at the log end, is at most 64 MiB after it, else it is
+    /// `too-large` whole (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5).
+    /// Its first key is given `probe`, its lock test's.
     #[cold]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
         seat: Seat,
+        (at, row): (At, u64),
+        mut probe: Option<Probe>,
         held: &dyn Held,
         fx: &mut Effects,
     ) {
@@ -536,6 +550,11 @@ impl Group {
             leave_out(ask, seat.mark, fx);
             return;
         };
+        // The row's size is reckoned on the row before the merge's first
+        // record, and told once every key is judged, so a key refused or
+        // left out by its name comes first, as a field write's path does
+        // (DESIGN 2.5's order).
+        let past = self.too_big(c, &w.change, Sets::Merge, at, row, held);
         let undo = self.undo_mark(seat.slot);
         self.whole.begin(true);
         // Its field sets, one text step deep on one row, are a run the
@@ -543,6 +562,7 @@ impl Group {
         self.tail.may_run();
         let mut buf = core::mem::take(&mut self.whole.key);
         let rows = w.change.rows().bytes();
+        let mut guard = if matches!(w.guard, Guard::Lock(..)) { w.guard } else { Guard::None };
         for field in fields {
             let Ok((key, value)) = field else {
                 self.whole.refuse(Fail::LeftOut);
@@ -559,15 +579,19 @@ impl Group {
                 self.whole.refuse(Fail::LeftOut);
                 break;
             };
-            let set = Given { value, bytes: self.holds_bytes(&w.change, value) };
-            let one = Write { change, guard: Guard::None, op: None, ttl: 0, next: &[], ..*w };
+            let set = Given { value, bytes: self.holds_bytes(&w.change, value), fence: probe.take() };
+            let one = Write { change, guard, op: None, ttl: 0, next: &[], ..*w };
+            guard = Guard::None;
             let a = Ask { reply: ask.reply, parts: AskParts { count: 1, item: Item::Write(one), ..*p } };
             let h = self.index.hash(rows);
             let found = self.index.first(h);
-            self.judge_one::<true, false>(c, &a, &one, Some(set), seat, (h, found), false, held, fx);
+            self.judge_one::<true, false, true>(c, &a, &one, Some(set), seat, (h, found), false, held, fx);
             if self.whole.fail.is_some() {
                 break;
             }
+        }
+        if past {
+            self.whole.refuse(Fail::Refused { code: TOO_LARGE });
         }
         self.whole.key = buf;
         self.whole.on = false;
@@ -616,9 +640,9 @@ impl Group {
         let h = self.index.hash(w.change.rows().bytes());
         let found = self.index.first(h);
         if w.ttl != 0 {
-            self.judge_one::<true, true>(c, ask, w, None, seat, (h, found), false, held, fx);
+            self.judge_one::<true, true, true>(c, ask, w, None, seat, (h, found), false, held, fx);
         } else {
-            self.judge_one::<true, false>(c, ask, w, None, seat, (h, found), false, held, fx);
+            self.judge_one::<true, false, true>(c, ask, w, None, seat, (h, found), false, held, fx);
         }
         Some(seat)
     }
@@ -629,7 +653,7 @@ impl Group {
     /// The item's key is found again at the log end put back, so a
     /// `conflict` names the row's version as it stands, never one an item
     /// before it gave and the put back took away, and a logged refusal's
-    /// tail row names where the key sits now.
+    /// tail row names where the key sits now. So does a `fenced`'s fence.
     pub(crate) fn refuse_item(
         &mut self,
         c: &mut Chunks,
@@ -649,7 +673,11 @@ impl Group {
                 let key = KeyWords::pack(rows);
                 let store = Store { chunks: c, big: &self.big, index: &self.index, overlay: &self.overlay };
                 let end = end_of(store, h, &key, found, w.change.ty() == Type::Remove);
-                self.refuse(ask, w, seat, spot_of(end.at), code, end.version, fx);
+                let current = match w.guard {
+                    Guard::Lock(name, _) if code == FENCED => self.fences.at_end(seat.slot, name).0,
+                    _ => end.version,
+                };
+                self.refuse(ask, w, seat, spot_of(end.at), code, current, fx);
             }
         }
     }
@@ -661,7 +689,8 @@ impl Group {
 
     /// Puts the group back where `u` was taken, in `u`'s slot: the batch's
     /// records leave the open batch, the slot's sequence goes back, each
-    /// log-end fact goes back, last first, and the tail rows go
+    /// log-end fact goes back, last first, the fences the records raised go
+    /// back (spec/SURFACE.md 5.16 pick 2), and the tail rows go
     /// (`writer-judging.6`). Off, nothing is put back, so the items before
     /// the refused one stay logged, their notes made (plant B1).
     pub(crate) fn undo_batch(&mut self, c: &mut Chunks, u: Undo) {
@@ -672,6 +701,7 @@ impl Group {
             }
             return;
         }
+        self.fences.undo(u.tail.pushed());
         self.tail.undo(u.tail, &mut self.overlay);
         self.open.undo(u.open);
         self.seq.set_end(u.slot, u.seq);

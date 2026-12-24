@@ -1,4 +1,4 @@
-// Guards at issue (spec/SURFACE.md 5.5, 5.11, 5.13): each kind on the wire, and what is refused.
+// Guards at issue (spec/SURFACE.md 5.5, 5.11, 5.13, 5.16): each kind on the wire, and what is refused.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { op } from '../src/index.ts'
@@ -33,7 +33,7 @@ test('a version guard that is not one version\'s one text is refused bad-positio
 
 // ---- Absent, present, equals, expired ----
 
-test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and a field\'s; any if but the five built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10)', async () => {
+test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and present as kind 4, on a row\'s lens and a field\'s; any if but the six built is bad-arg (spec/SURFACE.md 5.5 pick 5, 5.6 pick 12, 5.11, 5.13 pick 10, 5.16 pick 4)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
@@ -58,8 +58,8 @@ test('C5 and A2\'s C2: if: { absent: true } goes out as guard kind 3, and presen
     { expired: true, absent: true }, {}, null, 5]) {
     const e = await fails(f.set([k], 1, { if: cond }))
     assert.equal(e.code, 'bad-arg', JSON.stringify(cond))
-    for (const named of [/if: \{ version \}/, /if: \{ absent: true \}/, /if: \{ present: true \}/, /if: \{ expired: true \}/, /if: \{ equals: value \}/]) {
-      assert.match(e.hint, named, 'the hint names the five conditions built')
+    for (const named of [/if: \{ version \}/, /if: \{ absent: true \}/, /if: \{ present: true \}/, /if: \{ expired: true \}/, /if: \{ equals: value \}/, /if: \{ lock: \{ name, token \} \}/]) {
+      assert.match(e.hint, named, 'the hint names the six conditions built')
     }
   }
   assert.equal(s.kind('write').length, n, 'nothing sent')
@@ -154,4 +154,114 @@ test('C3: if: { expired: true } goes out as guard kind 6 on a row\'s lens, a fie
   assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', { kind: 'expired' }], 'a remove')
   await f.set([k], 1, { if: { expired: true }, ttl: '1h' })
   assert.deepEqual([lastWrite(s).write.guard, lastWrite(s).write.ttl], [{ kind: 'expired' }, 3_600_000], 'with a ttl')
+})
+
+// ---- A lock (spec/SURFACE.md 5.16 pick 4) ----
+
+/** The guard kinds a write and a batch's items went out with, the last ask's. */
+const guards = (s: Script): unknown[] => [s.last().ask.item, ...(s.last().ask.more ?? [])].map((i) => (i !== null && i.kind === 'write' ? i.write.guard : null))
+
+test('L1: if: { lock: { name, token } } goes out as guard kind 5, the name as text and the token as one version\'s position, on a row\'s lens, a field\'s, a remove, an op, a batch\'s items and a touch (spec/SURFACE.md 5.16 pick 4; SHAPES 7.5 field 15)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const data = f.data as Any
+  const lock = { name: 'job', token: versionText(1, 5) }
+  const want = { kind: 'lock', name: 'job', token: { epoch: 1, seq: 5 } }
+  await f.set([k], { n: 1 }, { if: { lock } })
+  assert.deepEqual(lastWrite(s).write.guard, want, 'a row\'s set')
+  await data[k].n.set(2, { if: { lock } })
+  assert.deepEqual([lastWrite(s).write.change.path, lastWrite(s).write.guard], [['n'], want], 'a field\'s lens')
+  await data[k].n.remove({ if: { lock } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', want], 'a field remove')
+  await f.remove([k], { if: { lock } })
+  assert.deepEqual([lastWrite(s).write.change.type, lastWrite(s).write.guard], ['remove', want], 'a row remove')
+  await data[k].n.set(op.incr(1), { if: { lock } })
+  assert.deepEqual([lastWrite(s).write.op, lastWrite(s).write.guard], [{ kind: 'add' }, want], 'an op')
+  await f.batch([{ key: [k, 'a'], value: 1, if: { lock } }, { key: [k, 'b'], remove: true }, { key: [k, 'c'], value: 3, if: { lock: { name: 'other', token: versionText(0, 1) } } }])
+  assert.deepEqual(guards(s), [want, { kind: 'none' }, { kind: 'lock', name: 'other', token: { epoch: 0, seq: 1 } }], 'a batch\'s items, each its own')
+  await f.touch([k], { ttl: 5, if: { lock } })
+  assert.deepEqual([lastWrite(s).write.op, lastWrite(s).write.guard], [{ kind: 'touch' }, want], 'a touch')
+  await f.set([k], 1, { if: { lock: { name: '', token: versionText(65_535, 2 ** 47 - 1) } } })
+  assert.deepEqual(lastWrite(s).write.guard, { kind: 'lock', name: '', token: { epoch: 65_535, seq: 2 ** 47 - 1 } }, 'an empty name, and a token past 2^53: no number is made')
+  // The bytes: kind 5, the name as text, then the token's two numbers, where the guard sits.
+  const item = (guard: Any): number[] => [...encodeAskItem({ kind: 'write', write: { change: { type: 'update', rows: [k], path: [], at: null, value: 1 }, guard, marked: false } }).bytes]
+  const none = item({ kind: 'none' })
+  const locked = item(want)
+  let i = 0
+  while (i < none.length && locked[i] === none[i]) i++
+  assert.deepEqual(locked.slice(i), [5, 3, ...new TextEncoder().encode('job'), 1, 5], 'kind 5, the name, the token')
+})
+
+test('L1: a lock whose token is not one version\'s one text is refused bad-position at issue, as if: { version } is, and nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const n = s.kind('write').length
+  for (const v of [2 ** 47 + 5, 5, '', '5', '15X', '205', '1I', '1i', '1 ', 'ZZZZZZZZZZZZZZ', null, undefined, {}, 5n]) {
+    const e = await fails(f.set([keyIn(0)], 1, { if: { lock: { name: 'job', token: v } } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-position', 'refused'], String(v))
+    assert.match(e.message, /if: \{ lock \}/)
+    const b = await fails(f.batch([{ key: [keyIn(0)], value: 1 }, { key: [keyIn(0), 'a'], value: 1, if: { lock: { name: 'job', token: v } } }]))
+    assert.equal(b.code, 'bad-position', `a batch's item, ${String(v)}`)
+  }
+  assert.equal(s.kind('write').length, n)
+})
+
+test('L1: any other lock form is bad-arg at issue, and a name the codec cannot write is unencodable; nothing is sent', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  const k = keyIn(0)
+  const v = versionText(0, 1)
+  const n = s.kind('write').length
+  for (const lock of ['x', null, 5, [], ['job', v], {}, { name: 'job' }, { token: v }, { name: 1, token: v }, { name: null, token: v },
+    { name: ['job'], token: v }, { name: 'job', token: v, x: 1 }, { name: 'job', token: v, version: v }]) {
+    const e = await fails(f.set([k], 1, { if: { lock } }))
+    assert.deepEqual([e.code, e.outcome], ['bad-arg', 'refused'], JSON.stringify(lock))
+    assert.match(e.hint, /if: \{ lock: \{ name, token \} \}/, JSON.stringify(lock))
+  }
+  const e = await fails(f.set([k], 1, { if: { lock: { name: 'job', token: v }, version: v } }))
+  assert.equal(e.code, 'bad-arg', 'a lock beside another condition')
+  const u = await fails(f.set([k], 1, { if: { lock: { name: '\uD800', token: v } } }))
+  assert.deepEqual([u.code, u.outcome], ['unencodable', 'refused'], 'a lone surrogate')
+  assert.equal(s.kind('write').length, n)
+})
+
+test('L1: a write or a batch refused fenced rejects with a FeroError whose current is the fence, as its text (spec/SURFACE.md 5.16 pick 4)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const k = keyIn(0)
+  const lock = { name: 'job', token: versionText(0, 2) }
+  const h = f.set([k], 1, { if: { lock } })
+  await settle()
+  s.reply(s.last(), { code: 51, current: { epoch: 0, seq: 9 } })
+  s.flush()
+  const e = await fails(h)
+  assert.deepEqual([e.code, e.outcome, e.current], ['fenced', 'refused', versionText(0, 9)])
+  const b = f.batch([{ key: [k], value: 1, if: { lock } }, { key: [k, 'a'], value: 2 }])
+  await settle()
+  s.reply(s.last(), { code: 51, current: { epoch: 3, seq: 4 } })
+  s.flush()
+  const be = await fails(b)
+  assert.deepEqual([be.code, be.outcome, be.current], ['fenced', 'refused', versionText(3, 4)])
+})
+
+test('L1: a repeat of a logged fenced, whose answer carries current (0, 0), rejects with no current (SHAPES 7.5 field 8)', async () => {
+  const s = new Script()
+  const f = await opened(s)
+  s.auto.writes = false
+  const lock = { name: 'job', token: versionText(0, 2) }
+  for (const write of [() => f.set([keyIn(0)], 1, { if: { lock } }), () => f.batch([{ key: [keyIn(0)], value: 1, if: { lock } }, { key: [keyIn(0), 'a'], value: 2 }])]) {
+    const h = write()
+    await settle()
+    const g = s.last()
+    assert.ok(g.ask.ask < 128, 'an ask number of one byte')
+    // An ANSWER as the server writes a repeat's: code 51, and field 8 written (0, 0), as no
+    // current is (crates/wire/src/answer.rs).
+    s.bytes(g.link, Uint8Array.of(0x21, 0x00, 0x06, 0x00, 0x00, 0x00, g.ask.ask, 0x00, 0x33, 0x00, 0x00, 0x00))
+    g.answered = true
+    s.flush()
+    const e = await fails(h)
+    assert.deepEqual([e.code, e.outcome, e.current], ['fenced', 'refused', undefined])
+  }
 })

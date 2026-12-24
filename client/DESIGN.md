@@ -134,7 +134,7 @@ A write is checked in full before it takes a number (`write-surface.3`). One tha
 - One write's records stay under the kernel's batch cut of 1 MiB, reckoned as the kernel reckons it: the change's bytes, `RECORD_MOST` 52, `OP_MORE` 8 for an op, `TTL_MORE` 11 for a ttl. A batch sums its items. A merge counts, a key, `RECORD_MOST`, the row key's bytes and `FIELD_MORE` 2.
 - One ask stays under the frame cap of 4 MiB.
 
-A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op whose result would pass it; a plain field write is not checked yet ([SURFACE.md](../spec/SURFACE.md) 7.2 item 16).
+A row's own bound of 64 MiB is not checked here: the client does not see the row. The kernel answers `too-large` to an op or a plain field write that would pass it ([SURFACE.md](../spec/SURFACE.md) 5.16 pick 5).
 
 **The queue** (`write-surface.12`). At 512 unanswered writes (`QUEUE_MOST`), or when a write would take their bytes past 64 MiB (`QUEUE_BYTES`), a write is refused `backpressure` with a retry-after of 50 ms. It counts a set, a remove, a touch, an op, a batch or a room write (as one) and each write of a `set(fn)`. It never counts fero's own (marked writes, bare marks, the lease's), calls, or a server's asks.
 
@@ -428,7 +428,7 @@ An option or a form that is not built is refused at issue by name, never dropped
 | Code | For |
 |---|---|
 | `config` | an open's keys but `hosts` and `server: false` |
-| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`, `lock`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
+| `bad-arg` | `get`'s arguments but `{ version: true }` on a row or a field (`get.5`); an `if` that is not one of 2.23's; a write's `while`, `once`, `timeout`; `lease` on a touch; any call option; `received`, `replicated`; `op.push`, `op.now`, `op.max` or `op.min` of text; a merge in a batch; a ttl on `set(fn)`; a `from` that is not a running deriver's; any other argument of `connect` (`connect.6`) |
 | `field-ttl` | a ttl or a `while` on a field; a ttl on a merge |
 | `bad-target` | `signal` and `until` on `connect` |
 | `bad-path` | `at()`; `for await` on a link; a write on the root; a call of the root lens itself; a key of one step where rows have two |
@@ -468,8 +468,9 @@ A deriver ([its page](../server/derive/DESIGN.md)) uses three things that no app
 | `{ present: true }` | something is there |
 | `{ equals: value }` | the value there is deeply this one, `undefined` allowed |
 | `{ expired: true }` | the row is not there, or is past its end |
+| `{ lock: { name, token } }` | the token is at least the lock's fence: the highest token the group has seen for that name in the row's slot (SURFACE 5.16) |
 
-It reads the row on a row's lens (`judged-writes.1`) and the field on a field's (`field-guards.1`); `version` and `expired` always read the row. An `equals` value is encoded once with the write, and one with no form is `unencodable`. A guard that fails is `conflict`, with the row's version as `current`. Any other key, or two, is `bad-arg`.
+It reads the row on a row's lens (`judged-writes.1`) and the field on a field's (`field-guards.1`); `version` and `expired` always read the row, and `lock` reads no row. An `equals` value is encoded once with the write, and one with no form is `unencodable`. A guard that fails is `conflict`, with the row's version as `current`. A lock's `name` is a string and its `token` one version's text, as `version`'s (`bad-position` else); a write under it is refused `fenced` below the fence, with the fence as `current`, which is no position of the write's slot (`positions.2`), since a token is another row's version. A lock's bytes count in a record's bound. Any other key, or two, or another lock form, is `bad-arg`.
 
 **An op** stands for a value that the leader works out at the log's end: `op.incr(n, { min, max })`, `op.max(x)`, `op.min(x)`, numbers only. It is a frozen value that never throws; it is checked where it is issued, and only as a set's whole value (inside a value it is `bad-arg`). The result comes back as `ack.value`. A repeat's answer has none, since the server keeps no result (SURFACE 7.3 item 12).
 
@@ -741,7 +742,6 @@ What this page designs is built, but for: `slow`, a world link that holds back w
 14. A record of a newer epoch reads as a gap on a whole's link: the client subscribes again with its cursor, and a server that resumes it sends the same record again, every 200 ms (`AGAIN_MS`), for ever. On a partition's link it is taken as the next. Nothing raises an epoch yet. Closes in slice 3, whose page must say how a reader crosses one.
 15. Bytes in a row are not frozen, since JavaScript cannot freeze them: app code that writes into them changes what every reader of the row sees until its next write. A copy on each read would break `data-store.5`. Closes when `data` or the platform gives bytes that cannot be written, or the API says a reader must not.
 16. A partition with its own `SUB` that hands over to a whole connected later meets only the scripted server. The world reaches the other way, a whole that ends under a held row (`selection.5`), on `churn`. Closes when a world client connects a partition first and its whole after.
-18. The client takes a `fenced` refusal's current version as a position in the write's slot, but it is a lock's token, so it could set a floor no copy ever reaches. No lock is judged yet. Closes when locks come and their page says what a token is (slice 4).
 19. `flow` reads an index past the next as a fault of the whole group. A copy that installs a snapshot skips indexes, so `flow` needs an input that gives each slot's sequence at the snapshot and starts its ring and floors again there. Closes with slice 2's snapshots ([HEAL](../spec/HEAL.md) 2.10).
 23. E-62 misses its bar at a raised epoch: 55 to 61 ns on the laptop, against 50 (5.5). Every epoch in use today is 0. Closes with a cut judged by 5.5's rule on a quieter box, or with a laptop reading of the code as it is that holds 50 ns.
 24. The client model's lapse part ([models/client](../models/client/README.md)) catches 16 of its 20 planted mistakes, below its bar of 17. It misses a renew's answer matched to the wrong ask (two mistakes), every waiting answer of `#sessions` sent at one commit, and the last renew sent again. The owner took 16 for slice 1, and the bar stays, as missed (V5-56, V5-57; [card 0016](../spec/cards/0016-lapse-plants-bar.md)). Closes when a step that widens the model reads it again and catches 17 or more.

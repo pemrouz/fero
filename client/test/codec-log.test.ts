@@ -6,7 +6,8 @@ import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
 import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf } from '../src/codec/record.ts'
+import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lockOf } from '../src/codec/record.ts'
+import { putPosition } from '../src/codec/version.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
@@ -75,7 +76,7 @@ test('records: the length is right at every size, in a writer of any room', () =
 })
 
 test('records: more flags, a tail, a wide stream and the skipped kinds round trip', () => {
-  const r1 = rec({ more: bytes('8101'), tail: bytes('aabb') })
+  const r1 = rec({ more: bytes('01'), tail: bytes('05aabb') })
   r1.body = { kind: 'change', numbers: { stream: 2n ** 63n - 1n, number: 2 ** 53 - 1, floor: 0 }, change: { type: 'remove', rows: [1, 'b'], path: [], at: null, value: undefined } }
   const r2: LogRecord = { seq: 2 ** 53 - 1, more: new Uint8Array(0), body: { kind: 'skipped', code: 6, bits: 0x61 }, tail: bytes('0102') }
   const r3: LogRecord = { seq: 0, more: new Uint8Array(0), body: { kind: 'outcome', numbers: { stream: 1n, number: 1, floor: 1 }, rows: ['eu', 'u1'], outcome: { kind: 'call-taken' } }, tail: new Uint8Array(0) }
@@ -396,7 +397,7 @@ test('records: BadMark is refused before the body is read, as wire refuses it', 
   readRefuses(bare, readRecord, 'BadMark')
 })
 
-test('records: a bare mark\'s kind byte takes no type, no at, and may take more flags', () => {
+test('records: a bare mark\'s kind byte takes no type, no at, and no more flags', () => {
   const head = (kind: number, more = ''): Uint8Array => write((w) => {
     const inner = write((v) => { v.u8(kind); v.raw(bytes(more)); v.varint(7); v.u64(DERIVER); v.varint(255); v.varint(255); v.u16(9) })
     w.varint(inner.length)
@@ -404,16 +405,20 @@ test('records: a bare mark\'s kind byte takes no type, no at, and may take more 
   })
   for (const kind of [0x49, 0x4a, 0x68, 0x69]) readRefuses(head(kind), readRecord, 'BadKind')
   readRefuses(head(0x4b), readRecord, 'MustUnderstand')
+  // No bare mark sets a more flag (SHAPES 5.2): BadKind, both ways.
   const withMore = rec({ seq: 7, more: bytes('01'), body: { kind: 'mark', numbers: { mark: true, stream: DERIVER, number: 255n, floor: 255n }, slot: 9 } })
-  assert.equal(hex(head(0xc8, '01')), hex(write((w) => putRecord(w, withMore))))
-  assert.deepEqual(readRecord(new Reader(head(0xc8, '01'))), withMore)
+  refuses(() => putRecord(new Writer(), withMore), 'BadKind')
+  readRefuses(head(0xc8, '01'), readRecord, 'BadKind')
+  const plain = { ...withMore, more: new Uint8Array(0) }
+  assert.equal(hex(head(0x48)), hex(write((w) => putRecord(w, plain))))
+  assert.deepEqual(readRecord(new Reader(head(0x48))), plain)
 })
 
 test('records: the tail and the more flags are copies, never views of the frame', () => {
-  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('aabb') })))
+  const frame = write((w) => putRecord(w, rec({ more: bytes('01'), tail: bytes('05aabb') })))
   const got = readRecord(new Reader(frame))
   frame.fill(0)
-  assert.equal(hex(got.tail), 'aabb')
+  assert.equal(hex(got.tail), '05aabb')
   assert.equal(hex(got.more), '01')
 })
 
@@ -468,4 +473,88 @@ test('records: a whole-row set\'s row end (field 12) rides in the tail, behind m
   }
   assert.equal(expiryOf(rec()), null, 'no bit 0: no end')
   assert.equal(expiryOf(rec({ more: bytes('02'), tail: bytes('05') })), null, 'another bit: no end')
+})
+
+/** Field 13's bytes: a lock's name as text, then its token as a position. */
+const lockBytes = (name: string, epoch: number, seq: number): Uint8Array => write((w) => { putText(w, name); putPosition(w, epoch, seq) })
+
+test('records: a lock (field 13) rides in the tail behind more-flags bit 2, after field 12', () => {
+  const lock = lockBytes('job', 1, 5)
+  const end = write((w) => w.varint(1000))
+  for (const [more, tail, ending] of [['04', lock, null], ['05', new Uint8Array([...end, ...lock]), 1000]] as const) {
+    const r = rec({ more: bytes(more), tail }, { path: [], value: null })
+    const back = readRecord(new Reader(write((w) => putRecord(w, r))))
+    assert.deepEqual(back, r)
+    assert.deepEqual(lockOf(back), { name: 'job', token: { epoch: 1, seq: 5 } })
+    assert.equal(expiryOf(back), ending)
+  }
+  // A remove of nothing under a lock: record-nothing-lock's bytes.
+  const nothing: LogRecord = { seq: 6, more: bytes('04'), body: { kind: 'outcome', numbers: { stream: 9n, number: 4, floor: 4 }, rows: ['u1'], outcome: { kind: 'nothing' } }, tail: lock }
+  const b = write((w) => putRecord(w, nothing))
+  assert.equal(hex(b), '1a' + '84' + '04' + '06' + '0900000000000000' + '04' + '04' + '010102753100' + '02' + '036a6f62' + '0105')
+  assert.deepEqual(lockOf(readRecord(new Reader(b))), { name: 'job', token: { epoch: 1, seq: 5 } })
+  assert.equal(lockOf(rec()), null, 'no bit 2: no lock')
+  assert.equal(lockOf(rec({ more: bytes('01'), tail: bytes('05') })), null, 'bit 0 alone: no lock')
+})
+
+test('records: a more flag a kind never sets is BadKind, and fields 12 and 13 read strictly, both ways', () => {
+  const lock = lockBytes('job', 0, 7)
+  const numbers = { stream: 1n, number: 1, floor: 1 }
+  const outcome = (o: Outcome, more: string, tail: Uint8Array): LogRecord => ({ seq: 1, more: bytes(more), body: { kind: 'outcome', numbers, rows: o.kind === 'nothing' && o.room ? ['g1'] : ['u1'], outcome: o }, tail })
+  const cases: [LogRecord, Why][] = [
+    [rec({ more: bytes('02'), tail: lock }), 'BadKind'],
+    [rec({ more: bytes('08'), tail: lock }), 'BadKind'],
+    [rec({ more: bytes('40'), tail: lock }), 'BadKind'],
+    [rec({ more: bytes('8104'), tail: lock }), 'BadKind'],
+    [outcome({ kind: 'nothing' }, '01', bytes('05')), 'BadKind'],
+    [outcome({ kind: 'nothing' }, '05', new Uint8Array([5, ...lock])), 'BadKind'],
+    [outcome({ kind: 'refusal', code: 50 }, '04', lock), 'BadKind'],
+    [outcome({ kind: 'call-taken' }, '04', lock), 'BadKind'],
+    [outcome({ kind: 'nothing', room: true }, '04', lock), 'BadKind'],
+    [{ seq: 1, more: bytes('04'), body: { kind: 'mark', numbers: { mark: true, stream: 1n << 63n, number: 1n, floor: 1n }, slot: 9 }, tail: lock }, 'BadKind'],
+    [rec({ more: bytes('01') }), 'PastEnd'],
+    [rec({ more: bytes('04') }), 'PastEnd'],
+    [rec({ more: bytes('04'), tail: lock.subarray(0, -1) }), 'PastEnd'],
+    [rec({ more: bytes('05'), tail: bytes('05') }), 'PastEnd'],
+    [rec({ more: bytes('04'), tail: bytes('01ff0000') }), 'NotUtf8'],
+    [rec({ more: bytes('04'), tail: bytes('00808080801000') }), 'EpochTooBig'],
+  ]
+  for (const [r, why] of cases) {
+    const w = new Writer()
+    w.u8(3)
+    refuses(() => putRecord(w, r), why)
+    assert.equal(w.n, 1)
+    // The same bytes laid out by hand, as the writer would put them, are refused by the read.
+    const lay = write((v) => {
+      const inner = write((x) => {
+        const body = r.body
+        const kind = body.kind === 'change' ? 0x80 : body.kind === 'outcome' ? 0x84 : 0xc8
+        x.u8(kind)
+        x.raw(r.more)
+        x.varint(r.seq)
+        if (body.kind === 'mark') {
+          x.u64(body.numbers.stream)
+          x.varintBig(body.numbers.number as bigint)
+          x.varintBig(body.numbers.floor as bigint)
+          x.u16(body.slot)
+        } else if (body.kind !== 'skipped') {
+          x.u64(body.numbers.stream)
+          x.varint(body.numbers.number as number)
+          x.varint(body.numbers.floor as number)
+          if (body.kind === 'change') putChange(x, body.change)
+          else {
+            putSteps(x, body.rows)
+            x.varint(0)
+            const o = body.outcome
+            if (o.kind === 'refusal') x.raw(new Uint8Array([1, o.code]))
+            else x.u8(o.kind === 'call-taken' ? 3 : o.room ? 4 : 2)
+          }
+        }
+        x.raw(r.tail)
+      })
+      v.varint(inner.length)
+      v.raw(inner)
+    })
+    readRefuses(lay, readRecord, why)
+  }
 })

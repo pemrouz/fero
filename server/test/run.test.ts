@@ -14,7 +14,7 @@ import { ANSWERS, CALL, LEADERSHIP, OPENED } from '../items.ts'
 import type { Ctx } from '../run.ts'
 import { answer, answerItem, aroundMain, callItem, leadership, opened, outcome, settle, take, type Hand, type Own, type Script } from './stub.ts'
 import { Client } from '../../client/src/client.ts'
-import { CONFLICT, DONE, UNKNOWN } from '../../client/src/codec/code.ts'
+import { CONFLICT, DONE, FENCED, UNKNOWN } from '../../client/src/codec/code.ts'
 import { FeroError, refused } from '../../client/src/error.ts'
 import { slotOfStep } from '../../client/src/codec/slot.ts'
 import { versionText } from '../../client/src/codec/version.ts'
@@ -71,7 +71,7 @@ const brief = (h: Hand): unknown => [
 
 /** A turn that takes a kind 9 item for write `number` of the call `ask` on link 9. */
 const answerWrite = async (line: Script, m: Main, ask: number, number: number, c = DONE, seq = 1): Promise<void> => {
-  const more = c === DONE ? { version: { epoch: 0, seq } } : c === CONFLICT ? { current: { epoch: 0, seq } } : {}
+  const more = c === DONE ? { version: { epoch: 0, seq } } : c === CONFLICT || c === FENCED ? { current: { epoch: 0, seq } } : {}
   line.takes.push(take([ANSWERS, answerItem(9, answer(ask, c, more), ask, number)]))
   m.turn()
   await settle()
@@ -301,7 +301,7 @@ test('S1, and A2\'s S1: a handler\'s write takes if: { absent: true } and { pres
     const h = hands[0] as Hand
     assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
       [['update', { kind: 'absent' }], ['remove', { kind: 'present' }], ['update', { kind: 'absent' }], ['remove', { kind: 'present' }]])
-    assert.match(got[1] as string, /if: \{ equals: value \}: the other conditions are not built yet/, 'the hint names the ones built')
+    assert.match(got[1] as string, /if: \{ lock: \{ name, token \} \}: the other conditions are not built yet/, 'the hint names the ones built')
   })
 })
 
@@ -324,6 +324,38 @@ test('S2 (spec/SURFACE.md 5.11): a handler\'s write takes if: { equals: v } on a
     const h = hands[0] as Hand
     assert.deepEqual(h.changes.map((c) => [c.write.change.type, c.write.guard]),
       [['update', { kind: 'equals', value: { b: [1, 'x'], a: null } }], ['update', { kind: 'equals', value: 4 }], ['remove', { kind: 'equals', value: undefined }]])
+  })
+})
+
+test('S3 (spec/SURFACE.md 5.16 pick 4): a handler\'s write takes if: { lock: { name, token } } through the same reader, on a row, a field, an op and a batch\'s item, as guard kind 5 in its hand-in; a token that is not one version\'s text is bad-position, any other form bad-arg; a fenced answer rejects with the fence as current', async () => {
+  await withMain(async (line, m) => {
+    const lock = { name: 'job', token: versionText(0, 3) }
+    let fenced: PromiseLike<Ack> | null = null
+    await open(line, m, {
+      guards(_v: unknown, ctx: Ctx) {
+        type W = { set(v: unknown, o?: unknown): PromiseLike<Ack>, remove(o?: unknown): PromiseLike<Ack> }
+        const root = ctx.data as Record<string, W & Record<string, W>>
+        const row = root[P0] as W & Record<string, W>
+        fenced = row.set(1, { if: { lock } })
+        void row.n!.remove({ if: { lock } })
+        void row.n!.set(op.incr(1), { if: { lock } })
+        const refusedHere: PromiseLike<unknown>[] = [row.set(1, { if: { lock: { name: 'job', token: 3 } } }), row.set(1, { if: { lock: { name: 'job' } } }),
+          (ctx.batch as Batch)([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2, if: { lock: { name: 7, token: lock.token } } }])]
+        return Promise.all(refusedHere.map((r) => outcome(r).then(code)))
+      },
+    })
+    await call(line, m, 3, 'guards', null)
+    const hands = finish(line, m)
+    const want = { kind: 'lock', name: 'job', token: { epoch: 0, seq: 3 } }
+    assert.deepEqual(hands.map(brief), [[['ended', ['bad-position refused', 'bad-arg refused', 'bad-arg refused']],
+      [[1, [P0], [], 1], [2, [P0], ['n'], undefined], [3, [P0], ['n'], 1]]]])
+    const h = hands[0] as Hand
+    assert.deepEqual(h.changes.map((c) => c.write.guard), [want, want, want])
+    assert.deepEqual(h.changes.map((c) => c.write.op ?? null), [null, null, { kind: 'add' }])
+    await answerWrite(line, m, 3, 1, FENCED)
+    const e = await outcome(fenced!)
+    assert.ok(e instanceof FeroError)
+    assert.deepEqual([e.code, e.outcome, e.current], ['fenced', 'refused', versionText(0, 1)], 'the fence as current')
   })
 })
 
