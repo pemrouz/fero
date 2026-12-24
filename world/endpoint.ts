@@ -16,7 +16,7 @@ import { App, Draw, PART_LINK, type Still, TakeAway } from './app.ts'
 import { type History } from './history.ts'
 import { Watch, awayOf, callKey } from './watch.ts'
 import { SCRIPTED_LINK, Scripted } from './scripted.ts'
-import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, resourceId, rests } from './wasm.ts'
+import { ADDRESSES, CLIENT_TICK, CONFIG, DELIVER, type ConfigName, PROJECT, type Sim, namesOf, resourceId, rests } from './wasm.ts'
 
 /**
  * The world clients' `session.ms`: a renew every 500 ms of world time (client DESIGN 5.1), and,
@@ -102,7 +102,7 @@ export class Endpoint {
     this.#sim = sim
     this.#history = history
     this.watch = new Watch(this.at, () => history.at)
-    this.watch.members = CONFIG[config].servers
+    this.watch.members = namesOf(config)
     this.watch.partCap = sim.flowDial(config, 1)
     const own = lifeSeedOf(seed, this.at, 1)
     this.fill = seeded(own)
@@ -119,7 +119,7 @@ export class Endpoint {
     } finally {
       setCurrent(null)
     }
-    const servers = ADDRESSES.slice(0, cfg.servers)
+    const servers = ADDRESSES.slice(0, namesOf(config))
     // The reads draw from a stream of their own, so the writes keep the draws they had.
     // On `methods`, the calls draw from a third stream, so the writes and reads keep theirs.
     const calls = config === 'methods' ? new Draw(mix(mix(mix(own)))) : null

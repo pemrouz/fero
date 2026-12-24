@@ -3,16 +3,20 @@
 //! else, so a planted mistake can be told by the rows it turns red
 //! (`tests/full.rs`).
 //!
-//! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed and
-//!   band, and one group that leads, judging each kind of write while its
-//!   flag says space is short and once it is freed, within one batch and
-//!   across batches.
+//! - [`rows`]: a thread's [`Space`] alone, its posts, rows handed, its two
+//!   lines and their band, and one group that leads, judging each kind of
+//!   write and a call's take at each level and once it is freed, within
+//!   one batch and across batches; the level of `#sessions`, and the wait
+//!   `disk-full` names.
 //! - [`follow`]: a full follower on healing's worlds (`heals`): kept out
 //!   of "answers now", gone past `evict.after`, and a full leader.
-//! - [`props`]: plain property checks over drawn runs. A group told short
-//!   and freed at drawn times, fed writes of every kind, is held to a twin
-//!   fed only what it took; and healing's step on drawn worlds whose
-//!   machines say full and stop saying it never promotes a full follower.
+//! - [`away`]: a short leader on healing's worlds, handing its group to a
+//!   voter with room.
+//! - [`props`]: plain property checks over drawn runs. A group given drawn
+//!   levels, fed writes of every kind and calls, is held to a twin fed
+//!   only what it took; and healing's step on drawn worlds whose machines
+//!   say full and stop saying it, its own thread short at drawn times,
+//!   never promotes a full follower nor hands the group to one.
 //!
 //! A group here ([`J`]) leads in term 1 and has sealed once (so a write
 //! with a ttl has a writer time), every batch applied before the next ask:
@@ -20,10 +24,12 @@
 
 #![allow(dead_code)]
 
+pub mod away;
 pub mod follow;
 pub mod props;
 pub mod rows;
 
+pub use kernel::full::Level;
 use kernel::full::Space;
 use kernel::Input;
 use wire::hand::Outcome;
@@ -34,7 +40,7 @@ use crate::common::bench::{self, hand_in, head, Bench, Said};
 
 pub use rule::plants::{hold, same, Table};
 
-pub use wire::code::{CROSS_PARTITION, DISK_FULL};
+pub use wire::code::{CROSS_PARTITION, DISK_FULL, RETRY};
 
 /// The partition of [`It::Elsewhere`]'s row; every other row is in the
 /// bench's.
@@ -53,9 +59,16 @@ pub const RESERVE: u64 = 1 << 20;
 pub const ROOM: u64 = 9 << 20;
 pub const THRESHOLD: u64 = RESERVE + ROOM;
 
-/// How far past the threshold free space comes before short goes (HEAL
-/// 2.11: one batch's cap, 1 MiB), written out as [`DISK_FULL`] is.
+/// How far past its line free space comes before a level goes (HEAL
+/// 2.11: one batch's cap, 1 MiB).
 pub const BAND: u64 = 1 << 20;
+
+/// The small room above the threshold (HEAL 2.11: 1 MiB): short comes
+/// below the threshold plus it, low below the threshold.
+pub const SMALL: u64 = 1 << 20;
+
+/// The wait `disk-full`'s answer names (HEAL 2.11: 1,000 ms).
+pub const WAIT_MS: u64 = 1_000;
 
 /// A thread's space with the reserve and the room above, nothing posted.
 #[must_use]
@@ -104,6 +117,8 @@ pub enum It {
     RoomRemove(&'static str),
     /// A whole-row set of an int on the row `[Q, row]`, another partition.
     Elsewhere(&'static str, i32),
+    /// A whole-row set of a text of this many bytes, to fill a batch.
+    Big(&'static str, usize),
 }
 
 impl It {
@@ -153,6 +168,7 @@ impl It {
             }
             It::RoomRemove(room) => ask::room(None).part(room),
             It::Elsewhere(r, n) => ask::set(r, &[], int(n)).part(Q),
+            It::Big(r, n) => ask::set(r, &[], Value::Text("x".repeat(n))),
         };
         a.stream(if self.marked() { MARKS } else { 1 })
     }
@@ -204,9 +220,32 @@ impl J {
         j
     }
 
-    /// The group's flag: its thread's space is short, or not.
-    pub fn short(&mut self, short: bool) {
-        self.g.short(short);
+    /// The group's level, as its thread's space gives it.
+    pub fn level(&mut self, level: Level) {
+        self.g.level(level);
+    }
+
+    /// The open batch filled with records, at room, until a bare mark,
+    /// the least an item takes (SHAPES 5.2), no longer fits what is left:
+    /// a call's take or a data write that comes next stops the step for
+    /// the seal, or with the batch before waiting for its place is
+    /// refused `retry` (`links.4`).
+    pub fn fill(&mut self) {
+        self.level(Level::Room);
+        let mut size = 64 << 10;
+        let mut k = 0usize;
+        while size > 0 {
+            const NAMES: [&str; 4] = ["f0", "f1", "f2", "f3"];
+            let it = if size > 1 { It::Big(NAMES[k % NAMES.len()], size) } else { It::Bare(0) };
+            k += 1;
+            let (_, now) = self.ask(&it);
+            if self.fx.full.is_some() || now.iter().any(|a| a.code == RETRY) {
+                size /= 2;
+            } else {
+                assert!(now.is_empty(), "a filler is taken: {now:?}");
+            }
+            assert!(k < 10_000, "the batch fills");
+        }
     }
 
     /// One ask of `it` with the next number of its stream, on link 1 with
@@ -249,9 +288,16 @@ impl J {
     pub fn call(&mut self, row: &'static str) -> (Call, Vec<Said>) {
         let number = self.calls;
         self.calls += 1;
+        ((3, number), self.call_as(row, number))
+    }
+
+    /// A call as [`J::call`], numbered `number` in its stream, the number
+    /// before it 0: the answers at once.
+    pub fn call_as(&mut self, row: &'static str, number: u64) -> Vec<Said> {
         let call = ask::ask(row, &[], What::Call).part(&*format!("call-{number}")).stream(CALLS);
         let call = Ask { number: Some(number), ..call };
-        (call.name(), self.judge(&call))
+        assert_eq!(call.name(), (3, number), "a call goes on link 3 as its number");
+        self.judge(&call)
     }
 
     /// A call taken, its take record through, and the call handed up.
@@ -323,9 +369,14 @@ impl Default for J {
     }
 }
 
+/// A refusal by `code` to a token's link and ask number, at once.
+pub fn refusal((link, number): Call, code: u8) -> Said {
+    Said { link, ..bench::refused(number, code) }
+}
+
 /// A `disk-full` refusal to a token's link and ask number.
-pub fn full((link, number): Call) -> Said {
-    Said { link, ..bench::refused(number, DISK_FULL) }
+pub fn full(call: Call) -> Said {
+    refusal(call, DISK_FULL)
 }
 
 /// A row's check: `answers` are one `disk-full` refusal to ask `number`
@@ -337,4 +388,9 @@ pub fn refused(what: &str, answers: &[Said], link: u32, number: u64) -> Result<(
 /// A row's check: no answer in `answers` is `disk-full`.
 pub fn not_refused(what: &str, answers: &[Said]) -> Result<(), String> {
     hold(answers.iter().all(|a| a.code != DISK_FULL), &format!("{what}: refused disk-full: {answers:?}"))
+}
+
+/// A call's end answered at its commit, with its value.
+pub fn ended((link, number): Call, value: Vec<u8>) -> Said {
+    Said { link, value: Some(value), ..bench::refused(number, 0) }
 }

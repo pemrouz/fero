@@ -4,7 +4,8 @@
 //! comes back as a new life that stops no more, as a drained server does
 //! once it exits), machines down for good, writes, and calls running at a
 //! stopping leader. Each group's leader is a `Heal` fed the world's
-//! answers, each leaver's group a `Going`, and each stopper's `Stop` takes
+//! answers, each leaver's group a `Going` (its held copy takes no entry
+//! past its log's end), and each stopper's `Stop` takes
 //! its threads' report from the world's own truth. The world holds the
 //! page's properties on every run, read from that truth, never from what
 //! the kernel says:
@@ -359,12 +360,22 @@ fn run(seed: u64) -> Result<(), String> {
                 let li = usize::from(l);
                 w.groups[g].log[li] += 1;
             }
-            // Appends reach the followers the leader reaches.
+            // Appends reach the followers the leader reaches; a leaver's
+            // held copy takes no entry past its log's end (HEAL 2.7).
             let members: Vec<u8> = w.groups[g].voters.iter().chain(&w.groups[g].learners).copied().collect();
+            let commit = w.groups[g].commit;
             for &m in &members {
                 if m != l && w.reach(l, m) && (calm || !d.one_in(4)) {
                     let top = w.groups[g].log[usize::from(l)];
-                    w.groups[g].log[usize::from(m)] = top;
+                    let past = top > w.groups[g].log[usize::from(m)];
+                    let held = past
+                        && w.stoppers
+                            .iter_mut()
+                            .find(|s| s.m == m && s.stopping())
+                            .is_some_and(|s| !s.going[g].takes(now, crate::heals::AGAIN, commit, top));
+                    if !held {
+                        w.groups[g].log[usize::from(m)] = top;
+                    }
                 }
             }
             w.groups[g].commit = w.commit_of(g).max(w.groups[g].commit);

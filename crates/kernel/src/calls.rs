@@ -480,6 +480,11 @@ impl Group {
             leave_out_own(call.reply, call.copy, fx);
             return;
         }
+        // A full disk (spec/HEAL.md 2.11): once low, a call's take is
+        // refused at once, before its stream is read, as a data write is.
+        if self.open.level == crate::full::Level::Low && crate::full::call_refused(call, fx) {
+            return;
+        }
         let sent = Sent {
             reply: call.reply,
             copy: call.copy,

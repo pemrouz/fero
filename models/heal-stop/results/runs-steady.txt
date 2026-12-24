@@ -1,0 +1,30 @@
+ok Steady s-three: pass (want pass); 13284 generated, 5701 distinct; depth 30; 18 s
+ok Steady s-learner: pass (want pass); 5318 generated, 2575 distinct; depth 25; 6 s
+ok Steady s-solo: pass (want pass); 8252 generated, 4161 distinct; depth 30; 9 s
+ok Steady s-solo0: pass (want pass); 414 generated, 220 distinct; depth 20; 2 s
+ok Steady s-spare0: pass (want pass); 5971 generated, 1639 distinct; depth 34; 5 s
+ok Steady s-m-dead: pass (want pass); 15497 generated, 7630 distinct; depth 33; 17 s
+ok Steady s-m-absent: pass (want pass); 35101 generated, 14326 distinct; depth 39; 37 s
+ok Steady s-dead: pass (want pass); 49510 generated, 22970 distinct; depth 32; 57 s
+ok Steady s-absent: pass (want pass); 121150 generated, 49875 distinct; depth 36; 174 s
+ok Steady s-lead: pass (want pass); 287039 generated, 113362 distinct; depth 38; 472 s
+ok Steady s-pair: pass (want pass); 974461 generated, 332823 distinct; depth 51; 2149 s
+ok Steady s-lrn3: pass (want pass); 68762 generated, 21179 distinct; depth 39; 79 s
+ok Steady s-spare: pass (want pass); 292383 generated, 94820 distinct; depth 53; 489 s
+ok Steady s-crash: pass (want pass); 2507918 generated, 951560 distinct; depth 50; 2053 s
+ok Steady s-u-absent: pass (want pass); 213666 generated, 81061 distinct; depth 36; 107 s
+ok Steady s-u-dead: pass (want pass); 80341 generated, 32128 distinct; depth 32; 31 s
+ok Steady s-u-crash: pass (want pass); 2930245 generated, 1064526 distinct; depth 50; 1302 s
+ok Steady s-u-spare: pass (want pass); 584033 generated, 169756 distinct; depth 53; 228 s
+ok Steady s-asis: violated (want violated); 9393 generated, 3844 distinct; depth 28; 15 s; fails: Temporal property LeaveEnds, 19 states in the trace
+ok Steady s-asis-learner: violated (want violated); 2372 generated, 1212 distinct; depth 15; 4 s; fails: Temporal property LeaveEnds, 20 states in the trace
+ok Steady s-noagain: violated (want violated); 12389 generated, 5856 distinct; depth 16; 13 s; fails: Invariant NoStuck, 16 states in the trace
+ok Steady s-liftyes: violated (want violated); 137980 generated, 43433 distinct; depth 21; 196 s; fails: Temporal property LeaveEnds, 25 states in the trace
+ok Steady s-lrn3-weak: violated (want violated); 55766 generated, 16661 distinct; depth 24; 64 s; fails: Temporal property LeaveEnds, 18 states in the trace
+ok Steady s-lrn3-nohold: pass (want pass); 79193 generated, 23906 distinct; depth 38; 103 s
+ok Steady s-crash-stay: violated (want violated); 102361 generated, 37829 distinct; depth 15; 64 s; fails: Temporal property LeaveEnds, 15 states in the trace
+ok Steady s-reach-left: violated (want violated); 103 generated, 62 distinct; depth 7; 1 s; fails: Invariant NotLeft, 7 states in the trace
+ok Steady s-reach-heldleft: violated (want violated); 3345 generated, 1485 distinct; depth 15; 2 s; fails: Invariant NotHeldLeft, 15 states in the trace
+ok Steady s-reach-stall: violated (want violated); 5099 generated, 2467 distinct; depth 13; 2 s; fails: Invariant NotStalled, 13 states in the trace
+ok Steady s-reach-helddone: violated (want violated); 11611 generated, 4196 distinct; depth 13; 2 s; fails: Invariant NotHeldDone, 13 states in the trace
+ok Steady s-reach-swap: violated (want violated); 41134 generated, 13312 distinct; depth 25; 6 s; fails: Invariant NotSwapped, 25 states in the trace

@@ -11,15 +11,14 @@
 //!   finish a leave's group, and [`keeps`], whether the group keeps a
 //!   leave waiting past `leave.ms`, each also by the voters' row numbers
 //!   ([`free_rows`], [`carried_rows`], [`keeps_rows`]), which look up no
-//!   peer id; [`Going`], a leaver's ask of the group's
-//!   leader and the yes it takes; and in `heal.rs`, the stopping leader's
+//!   peer id; [`Going`], a leaver's ask of the group's leader, the yes
+//!   it takes and its copy's hold; and in `heal.rs`, the stopping leader's
 //!   hand-over and the leader's side of a leave, at the reads of this
 //!   file's functions, so every marker sits here.
 //!
 //! It is pure state: the time and every fact come in as numbers, so a life
-//! replays from its inputs. Node does not call it yet: step HT owns Node's
-//! files until it ends, so the wiring waits for it (HEAL 6), with kind 23's
-//! forms 22 and 23, drafts owed after HT.
+//! replays from its inputs. Node does not call it yet (HEAL 6, "Owed to
+//! Node and the front"), nor sends kind 23's forms 22 and 23.
 
 use alloc::vec::Vec;
 
@@ -344,8 +343,8 @@ pub fn writes(me: u64, voters: &[u64]) -> bool {
     rule!("clean-stop.6", voters.contains(&me), off = true)
 }
 
-/// A leaver's part in one group: its ask of the group's leader, and the
-/// yes it takes.
+/// A leaver's part in one group: its ask of the group's leader, the yes
+/// it takes, and its copy's hold.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Going {
     /// When the last ask went.
@@ -356,6 +355,13 @@ pub struct Going {
     index: u64,
     /// How many yeses were dropped (health).
     dropped: u32,
+    /// Whether its copy holds: from the first dropped yes it takes no
+    /// entry past its log's end (HEAL 2.7).
+    holds: bool,
+    /// The commit index the held copy's appends last named.
+    commit: u64,
+    /// Since when an append has offered an entry past that commit index.
+    since: Option<u64>,
 }
 
 impl Going {
@@ -395,8 +401,48 @@ impl Going {
             self.done = false;
             self.asked = None;
             self.dropped += 1;
+            self.holds = true;
+            self.since = None;
         }
         self.done
+    }
+
+    /// Whether this copy takes the entries past its own log's end of an
+    /// append from the leader at `now` that names the commit index
+    /// `commit` and ends at `last` (HEAL 2.7). Node steps in each append
+    /// that offers such entries and drops the append when told no, as a
+    /// message lost. A copy that holds takes none, a yes taken or not,
+    /// until the group cannot commit without it: the commit index has
+    /// stood still for `again_ms` while an append offered an entry past
+    /// it. It then takes them, and holds again at its next dropped yes.
+    pub fn takes(&mut self, now: u64, again_ms: u64, commit: u64, last: u64) -> bool {
+        if !self.holds {
+            return true;
+        }
+        if commit != self.commit {
+            self.commit = commit;
+            self.since = None;
+        }
+        if last > commit {
+            let since = self.since.unwrap_or(now);
+            self.since = Some(since);
+            if now >= since.saturating_add(again_ms) {
+                self.holds = false;
+                self.since = None;
+                return true;
+            }
+        }
+        // `clean-stop.2`, the clean-stop model's third reading: a held
+        // copy takes no entry past its log's end, so under writes that
+        // never stop the next yes names an index at or past it. Off, it
+        // takes every append, and drops every yes.
+        rule!("clean-stop.2", false, off = true)
+    }
+
+    /// Whether its copy holds.
+    #[must_use]
+    pub fn holds(&self) -> bool {
+        self.holds
     }
 
     /// Whether the group is done.

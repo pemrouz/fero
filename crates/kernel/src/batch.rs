@@ -115,9 +115,9 @@ pub(crate) enum Put<'a> {
 pub(crate) struct Open {
     pub(crate) bytes: Vec<u8>,
     pub(crate) count: u32,
-    /// Its thread's space is short (spec/HEAL.md 2.11; `full.rs`): the
-    /// one field the write path reads for a full disk.
-    pub(crate) short: bool,
+    /// Its thread's level of free space (spec/HEAL.md 2.11; `full.rs`):
+    /// the one byte the write path reads for a full disk.
+    pub(crate) level: crate::full::Level,
     /// What it wrote, when the tally is built (CP2).
     #[cfg(feature = "tally")]
     pub(crate) wrote: Wrote,

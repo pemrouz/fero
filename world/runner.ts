@@ -34,7 +34,7 @@ import { ServerApp } from './server-app.ts'
 import { type SeedTrace, Recorder } from './tape.ts'
 import {
   type ConfigName, type WasmModule, CLIENT_TICK, CONFIG, DELIVER, END, HAND_FORMS, PROJECT, START, START_MS, Sim,
-  TURN, resourceId, rests,
+  TURN, namesOf, resourceId, rests,
 } from './wasm.ts'
 import { type ClientReach, clientReach } from './watch.ts'
 
@@ -440,6 +440,8 @@ export class Runner {
       if (config === 'churn') E.takeAway(this.#endpoints)
     }
     await this.#run()
+    // A machine killed for good keeps no app: the heal waits on none of it, and the end checks none (spec/HEAL.md 5.1).
+    for (const s of this.#servers) if (this.sim.gone(s.at)) s.app = null
     this.sim.heal()
     this.#healing = true
     await this.#run()
@@ -533,6 +535,9 @@ export class Runner {
     this.waited = c(12)
     const cap = this.sim.flowDial(config, 2)
     if (this.peak > cap) throw new Red('at its end', `monitor: CL5: a link's queue in flow held ${this.peak} bytes, past its cap of ${cap}`)
+    // `voters` (2), the seed's last check (spec/HEAL.md 5.1).
+    const voters = this.sim.voters()
+    if (voters !== null) throw new Red('at its end', voters)
     return `${config} ${seed} ${events} ${this.sim.hash()} heal ${c(0)} crashes ${c(1)} cuts ${c(2)} lost ${c(3)} gains ${c(4)}`
   }
 
@@ -646,7 +651,7 @@ export class Runner {
     })
   }
 
-  /** `#groups`' two logs as server 0 holds them. */
+  /** `#groups`' two logs as the first machine not killed for good holds them (`FullWorld::log`). */
   #groupsLogs(): Uint8Array[] {
     return [0, 1].map((g) => this.sim.log(GROUPS, g))
   }
@@ -665,7 +670,7 @@ export class Runner {
   }
 
   /**
-   * Each resource's plain fold over its groups' logs as server 0 holds them now (client DESIGN
+   * Each resource's plain fold over its groups' logs as the first machine not killed for good holds them now (client DESIGN
    * 5.1); a log that does not read is red. Read only once the world has settled, when every server
    * is up, has opened every resource and holds each group at one index.
    */
@@ -873,7 +878,7 @@ export class Runner {
     const make = this.#makeClient
     const client = make === null ? {} : { client: d === null ? make : (o: Parameters<MakeClient>[0]) => this.#spied(make(o), s, d) }
     const data = this.#lifeData === null ? {} : { data: this.#lifeData() }
-    const main = new Main({ founding: { voters: cfg.servers }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
+    const main = new Main({ founding: { voters: namesOf(this.#config) }, print: () => { this.counts.faults++ }, ...say, ...client, ...data })
     s.main = main
     const deriving = d === null ? null : { d, derives: cfg.derivers.includes(s.at), pause: cfg.pause ?? null, cut: (name: string) => { this.#cut(name) }, ...(cfg.after === undefined ? {} : { after: cfg.after }) }
     s.app = new ServerApp(s.at, main, cfg.resources, cfg.servers === 1, this.#o.clients === 'typescript', s.life, this.#config === 'methods', deriving, cfg.points === true)

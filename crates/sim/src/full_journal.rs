@@ -123,6 +123,12 @@ impl Journal {
         self.segs.last().map_or(1, |s| s.first + len64(&s.rows))
     }
 
+    /// The first chain number of each segment, one a life, in order.
+    #[must_use]
+    pub fn firsts(&self) -> Vec<u64> {
+        self.segs.iter().map(|s| s.first).collect()
+    }
+
     /// The last segment, made with no head when there is none: a test's
     /// journal written with no life.
     fn last_seg(&mut self) -> &mut Seg {
