@@ -445,6 +445,39 @@ fn a_late_wake_holds_up_no_send() {
     assert!(s.stop());
 }
 
+/// A park that runs out while a send's wake is still to come, the wake
+/// then coming within 10 ms of the send, is no block: once its copies are
+/// quiet the thread parks past its tick (spec/HEAL.md 2.9, "A thread's
+/// turns and its park"; SHELL 2.1's block). Each send's wake comes 3 ms
+/// after it while the groups are still awake, so a 5 ms park runs out
+/// first now and then. Red when such a park keeps the thread on its tick.
+#[test]
+fn a_wake_late_but_within_its_bound_leaves_the_park_long() {
+    let dir = Scratch::new();
+    let hosts = ports(1);
+    let halts: Halts = Arc::default();
+    let s = led(opts(&dir, &hosts, 0, &halts));
+    let st = Arc::clone(s.stats());
+    for _ in 0..8 {
+        // Past the spin, so the loop parks first.
+        thread::sleep(Duration::from_millis(2));
+        s.post_unwoken(Call::Take(Room::new(64 << 10)));
+        thread::sleep(Duration::from_millis(3));
+        s.wake();
+        let _ = s.answer();
+    }
+    assert!(st.lates.load(Ordering::Acquire) > 0, "no park ran out before a wake");
+    // The groups go quiet, so the loop parks past its tick.
+    thread::sleep(Duration::from_secs(1));
+    let (ticks, t0) = (st.ticks.load(Ordering::Acquire), Instant::now());
+    thread::sleep(Duration::from_secs(1));
+    let (n, ms) = (st.ticks.load(Ordering::Acquire) - ticks, u64::try_from(t0.elapsed().as_millis()).unwrap());
+    assert_eq!(st.blocks.load(Ordering::Acquire), 0, "the counted block");
+    assert!(n * 10 < ms, "the kernel thread ticked {n} times in {ms} ms");
+    assert!(halts.lock().unwrap().is_empty(), "{:?}", halts.lock().unwrap());
+    assert!(s.stop());
+}
+
 /// The panic hook's choice (2.9): a panic on any thread but the kernel
 /// thread stops the process; the kernel thread's unwind to its catch.
 #[test]

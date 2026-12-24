@@ -32,10 +32,10 @@
 //! parks as when idle, until the next tick or a send counted after its
 //! pass began (SHELL 2.2). The counted block: before it parks the loop
 //! sees whether every item sent to it was taken, and does not park if one
-//! was not; a park that runs to its timeout while an item came during it,
-//! whose sender's unpark has still not come 10 ms later, is a block,
-//! counted, and the pin wants 0 (a sender counts and then unparks, so an
-//! unpark may land just after the timeout). Every count in `io` is
+//! was not; an item counted during a park whose sender's unpark comes 10
+//! ms or more after its count is a block, counted, and the pin wants 0 (a
+//! sender counts and then unparks, so an unpark may land just after the
+//! timeout). Every count in `io` is
 //! followed by its wake on the same thread, so a block is a wake 10 ms
 //! late, not a lost one (spec/SHELL.md 2.15).
 
@@ -57,7 +57,7 @@ use crate::lapse::Relay;
 use crate::lease::Toucher;
 use crate::links::{Arrived, Out, Outgoing, Returned, ToLinks};
 use crate::meter::{self, Meter};
-use crate::port::{Bell, Lane, PortBack, PortIn, PortOut};
+use crate::port::{Bell, Lane, PortBack, PortIn, PortOut, NONE};
 use crate::reader::{Asked, ReadAnswer, ReadAsk};
 use crate::steps::{Input, StepTimes};
 use crate::tape::TapeEnd;
@@ -292,8 +292,8 @@ struct Run {
     /// before any input (spec/HEAL.md 2.9, "A thread's turns and its
     /// park").
     plain: u64,
-    /// A park ran out while an item's wake had not come: the thread parks
-    /// no longer than its tick from then on (spec/HEAL.md 2.9).
+    /// A block was counted, a wake `LATE_NS` late: the thread parks no
+    /// longer than its tick from then on (spec/HEAL.md 2.9).
     late_seen: bool,
     /// When the lease was last touched by this loop.
     touched: u64,
@@ -313,8 +313,8 @@ struct Run {
     /// The last chain number planted durable (`early`).
     planted: u64,
     /// A park that ran out while items came whose wakes had not come: the
-    /// sends counted by then, and when it ran out. Judged a block, a late
-    /// wake, `LATE_NS` later, never waited for.
+    /// sends counted by then, and when the first of them was counted.
+    /// Judged a block, a late wake, `LATE_NS` after that, never waited for.
     late: Option<(u64, u64)>,
     /// The loop must end: a halt was given.
     done: bool,
@@ -857,7 +857,7 @@ impl Run {
     /// its park"): at the dial's tick, or, once Node's copies are all
     /// quiet, at the earliest of Node's `idle_until`, the tape's age and
     /// the lease's touch, never sooner than the dial's; at the dial's
-    /// always, once a park ran out with a wake still to come.
+    /// always, once a block was counted.
     fn until(&self) -> u64 {
         if self.late_seen || self.faulted {
             return self.plain;
@@ -1146,8 +1146,10 @@ impl Run {
             std::hint::spin_loop();
         }
         self.spun(from);
+        self.k.bell.parking();
         let sent = self.k.bell.sent();
         if sent > after {
+            let _ = self.k.bell.unparked();
             return;
         }
         let now = clock::steady_ns();
@@ -1156,21 +1158,33 @@ impl Run {
         self.k.stats.parks.fetch_add(1, Ordering::Relaxed);
         self.k.stats.owed.fetch_add(u64::from(!self.pieces.is_empty()), Ordering::Relaxed);
         thread::park_timeout(Duration::from_nanos(ns));
+        let (first, woke) = self.k.bell.unparked();
         if let Some(m) = &self.k.meter {
             meter::add(&m.parks, 1);
             meter::add(&m.park_ns, clock::steady_ns().saturating_sub(now));
         }
-        // A park that ran its whole length while items came: each must
-        // have its wake, given or about to be (a sender counts and then
-        // unparks, a link thread wakes at the end of its pass, and this
-        // thread may run late after its timeout). The items are taken at
-        // once; one whose wake has not come `LATE_NS` later is late: a
-        // block, judged at a later idle.
+        // Items came during the park: each must have its wake, given or
+        // about to be (a sender counts and then unparks, a link thread
+        // wakes at the end of its pass, and this thread may run late after
+        // its timeout). One whose wake came `LATE_NS` or more after its
+        // count is late, a block, even when another's wake ended the park.
+        // A park that ran out first takes the items at once and judges
+        // their wakes now or at a later idle, from the first count or, with
+        // none seen, from now.
         let came = self.k.bell.sent();
-        if clock::steady_ns() >= now + ns && came > sent && self.k.bell.woken() < came {
-            let at = clock::steady_ns();
-            self.late = Some(self.late.map_or((came, at), |(c, a)| (c.max(came), a)));
-            self.late_seen = true;
+        if came == sent {
+            return;
+        }
+        let at = clock::steady_ns();
+        if self.k.bell.woken() < came {
+            if at >= now + ns {
+                self.k.stats.lates.fetch_add(1, Ordering::Relaxed);
+                let from = if first == NONE { at } else { first };
+                self.late = Some(self.late.map_or((came, from), |(c, f)| (c.max(came), f.min(from))));
+                self.late_wakes();
+            }
+        } else if first != NONE && woke != NONE && woke >= first.saturating_add(LATE_NS) {
+            self.block();
         }
     }
 
@@ -1208,10 +1222,18 @@ impl Run {
             if self.k.bell.woken() >= came {
                 self.late = None;
             } else if clock::steady_ns() >= at + LATE_NS {
-                self.k.stats.blocks.fetch_add(1, Ordering::Relaxed);
                 self.late = None;
+                self.block();
             }
         }
+    }
+
+    /// A block, counted: the thread parks no longer than its tick from now
+    /// on (spec/HEAL.md 2.9, "A thread's turns and its park").
+    fn block(&mut self) {
+        self.k.stats.blocks.fetch_add(1, Ordering::Relaxed);
+        self.late_seen = true;
+        self.tick_at = self.tick_at.min(self.plain);
     }
 
     /// One item from a queue in, counted as taken; a queue whose senders
