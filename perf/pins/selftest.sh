@@ -172,13 +172,26 @@ mkdir -p "$fake/p"
 for form in base shared; do
   for r in 1 2 3; do
     case $form in base) b='100:99 700:1' ;; *) b='100:98 700:2' ;; esac
-    printf 'row p4-real\np4-real plain run 1: with the wake counted p50 0.0505 p99 0.0505 max 0.3505 ms\np4-real plain run 1: wake-buckets %s\np4-real plain run 1: stop: yes\nstatus 0\n' "$b" >"$fake/p/$form-$r.txt"
+    case $form in base) p50=0.04$r ;; *) p50=0.0505 ;; esac
+    printf 'row p4-real\np4-real plain run 1: with the wake counted p50 %s p99 0.0505 max 0.3505 ms\np4-real plain run 1: wake-buckets %s\np4-real plain run 1: stop: yes\nstatus 0\n' "$p50" "$b" >"$fake/p/$form-$r.txt"
   done
 done
 python3 -I "$here/turns.py" "$fake/p" addon:p4-real 3 base shared >"$fake/p4.txt"
 want p4.txt 'turns base plain: the wake counted, pooled over 3 runs: p99 0.0505 ms, within 0.3 ms'
 want p4.txt 'turns shared plain: the wake counted, pooled over 3 runs: p99 0.3505 ms, over 0.3 ms, a miss'
 want p4.txt "turns shared plain against base: middle 0.0505 against the base's worst 0.0505 ms, p99 with the wake, lower is better: not worse"
+want p4.txt "turns shared plain against base, p50: middle 0.0505 against the base's highest 0.043 ms with the wake: higher"
+# turns.py: PERF-08's p50 against the base's highest, beside its p99.
+mkdir -p "$fake/e"
+for r in 1 2 3; do
+  printf 'perf08: 9000 writes timed at server 1; p50 90%s us, p99 2000 us\nstatus 0\n' "$r" >"$fake/e/base-$r.txt"
+  printf 'perf08: 9000 writes timed at server 1; p50 8%s0 us, p99 1900 us\nstatus 0\n' "$r" >"$fake/e/shared-$r.txt"
+done
+python3 -I "$here/turns.py" "$fake/e" perf08 3 base shared >"$fake/p8.txt"
+want p8.txt "turns shared against base: middle 1900 against the base's worst 2000 us, p99, lower is better: not worse"
+want p8.txt "turns shared against base, p50: middle 820 against the base's highest 903 us: no higher"
+want p8.txt "turns shared against base: each run beats each of the base's: yes"
+want turns.txt "turns one against base: each run beats each of the base's: no"
 # turns.py: the time inside takes, with a take's p50 and p99 beside.
 mkdir -p "$fake/l"
 for form in base shared; do
