@@ -903,9 +903,11 @@ The bytes are SHAPES 5.2 (more-flags bit 1, no field) and 7.5 (field 14's bit 1)
 
 | Reading | Line | Read |
 |---|---|---|
-| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base | −14.32; +3.01, +3.01; +2.91, +2.90; −0.01 |
-| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses | 15,022, 15,018, 16,381 (plain 10,932 to 11,175), LL misses 6.5, 5.8, 0.1; 8,149 (plain 5,382) |
-| A lapse fed with 1, 100 and 10,000 rows tied: the leader's instructions a row removed | recorded | 37,197, 6,002, 6,375 |
+| A plain write, `Group::step_held` an ask; a record at 1 and 64 writers, at a million rows and at PK2's; a follower's record | within 5 of the base | −17.66; +1.54, +1.53; +2.35, +2.36; −0.50 |
+| A tied write, an ask, with 1, 1,000 and 100,000 sessions known; a follower's tied record | recorded, with its misses | 14,333, 13,962, 14,459 (plain 10,944 to 11,188), LL misses 6.8, 5.6, 0.1; 6,671 (plain 5,390) |
+| A lapse fed with 1, 100 and 10,000 rows tied: the leader's instructions a row removed | recorded | 37,417, 5,570, 5,731 |
+
+As read, the ends and the ties sit in two side tables of one kind (`side.rs`), each found once where a write moves it; one table of both would hold 69 bytes a row with an end on a follower, past 5.13's 64, where two hold 40. A tied record's check reads only what its read has already read (`wire::record::ties`), and the index by session is one set of pairs. The tied counts are `Node::run`'s in `tieds/time.rs`, under callgrind on the ship build.
 
 ## 6. Order of work
 
