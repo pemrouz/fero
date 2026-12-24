@@ -24,7 +24,9 @@ import { type Counts, check, checkTrace, isDone, pick, sealLost } from '../view.
 import { lostOf } from '../debug.ts'
 import { ROOT, Sim, THREADS, type Threads, loadModule, modulePath } from '../wasm.ts'
 import { readAsk } from '../../client/src/codec/ask.ts'
-import { ASK } from '../../client/src/codec/frame.ts'
+import { ASK, HEAD, PING, beginFrame, beginMessage, endMessage, sealFrame } from '../../client/src/codec/frame.ts'
+import { Writer } from '../../client/src/codec/num.ts'
+import { crc32, crcUpdate } from '../../client/src/codec/crc.ts'
 import { versionText } from '../../client/src/codec/version.ts'
 
 const wasm = modulePath()
@@ -640,6 +642,27 @@ test('a frame in its pointer form is walked past an APPEND\'s context too, and o
   const frame = Uint8Array.from([...head, ...kept, ...beat, ...ask])
   assert.deepEqual(messagesOf(frame, true, new Set([1, 2])), want)
   assert.deepEqual(messagesOf(frame, true, new Set([1])), [{ ...want[0], mine: false }])
+})
+
+test('a member\'s PING that says its disk is full or its stop drained is read, and a bit no PING names is still refused', () => {
+  // A whole frame of one PING of 8 bytes, its flags set after the seal and its checksum made again.
+  const frame = (flags: number): Uint8Array => {
+    const w = new Writer()
+    beginFrame(w)
+    const at = beginMessage(w, PING, 0)
+    for (let k = 1; k <= 8; k++) w.u8(k)
+    endMessage(w, at)
+    sealFrame(w)
+    const b = w.bytes().slice()
+    b[HEAD + 1] = flags
+    new DataView(b.buffer).setUint32(8, crcUpdate(crc32(b, 0, 8), b, HEAD, b.length), true)
+    return b
+  }
+  // SHAPES 7.2 field 2: bit 2 the disk full, bit 3 the stop drained, beside bits 0 and 1.
+  for (const flags of [0b0100, 0b1000, 0b1101]) {
+    assert.deepEqual(messagesOf(frame(flags)), [{ verb: PING, flags, body: Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]), mine: true, place: 0 }], `flags ${flags}`)
+  }
+  assert.throws(() => messagesOf(frame(0b10000)), /BadFlags/)
 })
 
 for (const threads of THREADS) test(`hop 9 on derive seed 1: the deriver's take, its marked write, that write's record and its answer, under ${threads}`, async (t) => {
