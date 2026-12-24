@@ -360,10 +360,10 @@ fn the_write_path_times() {
 #[allow(clippy::print_stdout)]
 fn the_refusal_times() {
     let mut s = Side::new();
-    s.g.short(kernel::full::Level::Short);
+    s.g.level(kernel::full::Level::Short);
     read("refused", &mut s, Side::sets, |s, b| s.judge(b, kernel::full::DISK_FULL));
     read("removes, short", &mut s, Side::removes, |s, b| s.judge(b, 0));
-    s.g.short(kernel::full::Level::Room);
+    s.g.level(kernel::full::Level::Room);
     let mut space = kernel::full::Space::new();
     space.reserve(1 << 20);
     let n = 1u64 << 22;

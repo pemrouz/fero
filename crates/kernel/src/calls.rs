@@ -431,6 +431,12 @@ impl Calls {
     }
 }
 
+/// A call's answer of `code` at once, with no version: the cap's `retry`,
+/// `too-large`, and a full disk's `disk-full` once low (`full.rs`).
+pub(crate) fn call_answer(call: &CallAsk<'_>, code: u8) -> Answer {
+    Answer { reply: call.reply, copy: call.copy, code, version: None, current: None, skipped: false, server: None }
+}
+
 impl Group {
     /// E2: judges one call at the log end: the stream check, then the
     /// check for a live run of its stream to its partition, which refuses
@@ -473,16 +479,7 @@ impl Group {
                 return;
             }
             Fit::Wait => {
-                let a = Answer {
-                    reply: call.reply,
-                    copy: call.copy,
-                    code: RETRY,
-                    version: None,
-                    current: None,
-                    skipped: false,
-                    server: None,
-                };
-                fx.answers.push(a);
+                fx.answers.push(call_answer(call, RETRY));
                 judged(fx, Verdict::Retry, None, 0);
                 return;
             }
@@ -515,16 +512,7 @@ impl Group {
         // either, so it is never logged: it rests on the log end as a first
         // send's does, and starts no run.
         if fit == Fit::Never {
-            let a = Answer {
-                reply: call.reply,
-                copy: call.copy,
-                code: TOO_LARGE,
-                version: None,
-                current: None,
-                skipped: false,
-                server: None,
-            };
-            self.tail.rest(a, self.open.count, true, fx);
+            self.tail.rest(call_answer(call, TOO_LARGE), self.open.count, true, fx);
             judged(fx, Verdict::Refused(TOO_LARGE), None, mark);
             return;
         }

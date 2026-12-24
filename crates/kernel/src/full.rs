@@ -9,13 +9,13 @@
 //!   by [`BAND`]. None posted has room, so slice 1, which posts none, is
 //!   never short.
 //! - Each group's level, one byte of its open batch, set by
-//!   [`Group::short`] from its thread's [`Space`]: short or low, a data
+//!   [`Group::level`] from its thread's [`Space`]: short or low, a data
 //!   write is refused [`DISK_FULL`] at once at the door (`judge.rs`), and
 //!   a hand-in taken whole beside its `too-large` (`hand.rs`); [`data`]
 //!   says which writes count. Once low a call's take is refused too
 //!   (`calls.rs`, [`call_refused`]). A group of `#sessions` takes its
 //!   level from [`Level::sessions`]: low alone, never short.
-//! - A short leader: [`hands_away`], read by `Heal::short`, so a step
+//! - A short leader: [`short_hands_away`], read by `Heal::short`, so a step
 //!   that leads hands the group to a voter with room.
 //! - A full follower: [`says`], whether a machine's pings say its disk is
 //!   full, so it does not answer now, and [`gone`], whether they have said
@@ -33,7 +33,8 @@ use wire::ask::Write;
 use wire::change::Type;
 use wire::hand::Writes;
 
-use crate::effect::{Answer, Effects, Verdict};
+use crate::calls::call_answer;
+use crate::effect::{Effects, Verdict};
 use crate::group::Group;
 use crate::input::{Ask, CallAsk};
 use crate::judge::{answer, judged};
@@ -190,10 +191,11 @@ impl Space {
 }
 
 impl Group {
-    /// Its thread's [`Space`]'s level, or for a group of `#sessions` the
-    /// level [`Level::sessions`] gives: Node calls it at each change, for
-    /// every group of the thread, and for each group it makes.
-    pub fn short(&mut self, level: Level) {
+    /// Sets its level, one byte of its open batch: its thread's
+    /// [`Space`]'s, or for a group of `#sessions` the level
+    /// [`Level::sessions`] gives. Node calls it at each change, for every
+    /// group of the thread, and for each group it makes.
+    pub fn level(&mut self, level: Level) {
         self.open.level = level;
     }
 }
@@ -237,9 +239,7 @@ pub(crate) fn call_refused(call: &CallAsk<'_>, fx: &mut Effects) -> bool {
     if !rule!("journal.15", true, off = false) {
         return false;
     }
-    let (reply, copy) = (call.reply, call.copy);
-    let refusal = Answer { reply, copy, code: DISK_FULL, version: None, current: None, skipped: false, server: None };
-    fx.answers.push(refusal);
+    fx.answers.push(call_answer(call, DISK_FULL));
     judged(fx, Verdict::Refused(DISK_FULL), None, 0);
     true
 }
@@ -247,7 +247,7 @@ pub(crate) fn call_refused(call: &CallAsk<'_>, fx: &mut Effects) -> bool {
 /// Whether a leader whose thread is short or low hands its groups away
 /// (HEAL 2.11; `Heal::short`): `short`, as Node tells it. Off, never.
 #[must_use]
-pub(crate) fn hands_away(short: bool) -> bool {
+pub(crate) fn short_hands_away(short: bool) -> bool {
     rule!("journal.15", short, off = false)
 }
 

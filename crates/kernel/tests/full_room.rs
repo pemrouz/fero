@@ -36,7 +36,7 @@ mod heals;
 /// The heap words `src/full.rs` names: a data write's refusal, pushed
 /// into the effects' answers, and a call's take's refusal once low.
 const ANSWER: &str = "fx.answers.push(answer(ask, DISK_FULL, None, None, false));";
-const CALL: &str = "fx.answers.push(refusal);";
+const CALL: &str = "fx.answers.push(call_answer(call, DISK_FULL));";
 
 #[test]
 fn a_full_disk_s_code_names_no_heap_word() {
@@ -64,7 +64,7 @@ fn a_short_group_s_refusals_take_no_room() {
     j.ask(&It::Merge("o", "f", 1));
     j.ask(&It::Set("a", 1));
     j.through();
-    j.short(fulls::Level::Short);
+    j.level(fulls::Level::Short);
     let sets = [It::Set("a", 2), It::Field("o", "f", 3), It::Add("o", "f", 1), It::Ttl("a", 4, 60_000)];
     let mut held = None;
     for round in 0..=100u64 {
@@ -113,7 +113,7 @@ fn a_low_group_s_call_refusals_take_no_room() {
     };
     let mut j = J::new();
     j.through();
-    j.short(fulls::Level::Low);
+    j.level(fulls::Level::Low);
     let mut held = None;
     for round in 0..=100u64 {
         let now = j.call_as("c", 0);

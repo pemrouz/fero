@@ -296,8 +296,8 @@ impl J {
     }
 
     /// The group's level, as its thread's space gives it.
-    pub fn short(&mut self, level: Level) {
-        self.g.short(level);
+    pub fn level(&mut self, level: Level) {
+        self.g.level(level);
     }
 
     /// The answers the last step gave.

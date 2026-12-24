@@ -167,7 +167,7 @@ impl Run {
         same("the space's level", self.space.level(), now)?;
         same("told changed", changed, was != now)?;
         if changed {
-            self.short.short(self.space.level());
+            self.short.level(self.space.level());
         }
         if was != Level::Room && now == Level::Room {
             self.freed = true;

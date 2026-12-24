@@ -550,7 +550,7 @@ impl Heal {
     /// hands the group away by the watchdog's hand-away, which `handed`
     /// does not count. Kept across a gain; a heal starts with room.
     pub fn short(&mut self, yes: bool) {
-        self.short = full::hands_away(yes);
+        self.short = full::short_hands_away(yes);
         self.rest = false;
     }
 

@@ -282,7 +282,7 @@ fn space_rows_before_the_first_post_count_from_it() -> Result<(), String> {
 fn a_group_never_told_short_takes_every_kind() -> Result<(), String> {
     let mut j = ready();
     let s = space();
-    j.short(s.level());
+    j.level(s.level());
     for it in KINDS {
         let (now, _, sent) = one(&mut j, it);
         not_refused(&format!("{it:?} at once"), &now)?;
@@ -297,7 +297,7 @@ fn each_data_write_is_refused_at_both_levels() -> Result<(), String> {
     for level in [Level::Short, Level::Low] {
         for it in KINDS.iter().filter(|it| it.data()) {
             let mut j = ready();
-            j.short(level);
+            j.level(level);
             let (number, now) = j.ask(it);
             refused(&format!("{level:?}: {it:?}"), &now, 1, number)?;
             same(&format!("{level:?}: {it:?}: records"), j.records(), 0)?;
@@ -314,7 +314,7 @@ fn each_remove_and_bare_mark_is_taken_at_any_level() -> Result<(), String> {
     for level in [Level::Short, Level::Low] {
         for it in KINDS.iter().filter(|it| !it.data()) {
             let (mut short, mut plain) = (ready(), ready());
-            short.short(level);
+            short.level(level);
             let what = format!("{level:?}: {it:?}");
             let a = one(&mut short, it);
             let b = one(&mut plain, it);
@@ -333,13 +333,13 @@ fn each_remove_and_bare_mark_is_taken_at_any_level() -> Result<(), String> {
 fn a_refused_write_changes_nothing() -> Result<(), String> {
     let mut j = ready();
     let (end, rows) = (j.end(), j.rows());
-    j.short(Level::Short);
+    j.level(Level::Short);
     let number = j.next;
     let now = j.ask_as(&It::Set("s", 1), number);
     refused("the set", &now, 1, number)?;
     same("log end", j.end(), end)?;
     same("rows", j.rows(), rows)?;
-    j.short(Level::Room);
+    j.level(Level::Room);
     let again = j.ask_as(&It::Set("s", 1), number);
     same("sent again", again, Vec::new())?;
     same("records", j.records(), 1)?;
@@ -354,17 +354,17 @@ fn a_write_is_taken_again_once_freed() -> Result<(), String> {
     let mut j = ready();
     let mut s = space();
     if s.post(THRESHOLD - 1, 0) {
-        j.short(s.level());
+        j.level(s.level());
     }
     let (n, now) = j.ask(&It::Set("s", 1));
     refused("while low", &now, 1, n)?;
     if s.post(THRESHOLD + BAND, 0) {
-        j.short(s.level());
+        j.level(s.level());
     }
     let (n, now) = j.ask(&It::Set("s", 1));
     refused("short again", &now, 1, n)?;
     if s.post(THRESHOLD + SMALL + BAND, 0) {
-        j.short(s.level());
+        j.level(s.level());
     }
     let (_, now) = j.ask(&It::Set("s", 1));
     same("freed", now, Vec::new())?;
@@ -377,11 +377,11 @@ fn a_write_at_exactly_the_short_line_is_taken() -> Result<(), String> {
     let mut j = ready();
     let mut s = space();
     s.post(THRESHOLD + SMALL, 0);
-    j.short(s.level());
+    j.level(s.level());
     let (_, now) = j.ask(&It::Set("s", 1));
     same("at the line", now, Vec::new())?;
     s.post(THRESHOLD + SMALL - 1, 0);
-    j.short(s.level());
+    j.level(s.level());
     let (n, now) = j.ask(&It::Set("s", 2));
     refused("one byte under", &now, 1, n)
 }
@@ -399,7 +399,7 @@ fn the_rows_taken_between_two_posts_stop_at_the_short_line() -> Result<(), Strin
     s.reserve(RESERVE);
     s.room(64 << 10);
     s.post(RESERVE + (64 << 10) + SMALL + MARGIN, 0);
-    j.short(s.level());
+    j.level(s.level());
     let (mut taken, mut last) = (0u64, 0u64);
     for k in 0..200 {
         let answers: Vec<Said> = NAMES.iter().flat_map(|r| j.ask(&It::Set(r, k)).1).collect();
@@ -414,7 +414,7 @@ fn the_rows_taken_between_two_posts_stop_at_the_short_line() -> Result<(), Strin
         last = u64::try_from(data.len()).unwrap();
         taken += last;
         if s.spent(last) {
-            j.short(s.level());
+            j.level(s.level());
         }
     }
     Err(format!("never refused: {taken} bytes taken with no post, past a margin of {MARGIN}"))
@@ -427,12 +427,12 @@ fn short_and_freed_within_one_batch() -> Result<(), String> {
     let mut j = ready();
     let (a, now) = j.ask(&It::Set("a", 1));
     same("a", now, Vec::new())?;
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (b, now) = j.ask(&It::Set("b", 2));
     refused("b", &now, 1, b)?;
     let (ra, now) = j.ask(&It::Remove("r1"));
     same("the remove", now, Vec::new())?;
-    j.short(Level::Room);
+    j.level(Level::Room);
     let (c, now) = j.ask(&It::Set("c", 3));
     same("c", now, Vec::new())?;
     same("records", j.records(), 3)?;
@@ -449,7 +449,7 @@ fn short_and_freed_across_batches() -> Result<(), String> {
     j.ask(&It::Set("a", 1));
     let (one_batch, _) = j.through();
     hold(!one_batch.is_empty(), "the first batch")?;
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (b, now) = j.ask(&It::Set("b", 2));
     refused("b while short", &now, 1, b)?;
     j.ask(&It::Remove("a"));
@@ -458,7 +458,7 @@ fn short_and_freed_across_batches() -> Result<(), String> {
     same("the short batch's answers", codes(&sent), vec![0])?;
     let (_, now) = j.ask(&It::Set("b", 2));
     refused("b still short", &now, 1, j.next - 1)?;
-    j.short(Level::Room);
+    j.level(Level::Room);
     let (_, now) = j.ask(&It::Set("b", 2));
     same("b freed", now, Vec::new())?;
     let (_, sent) = j.through();
@@ -469,7 +469,7 @@ fn short_and_freed_across_batches() -> Result<(), String> {
 /// takes it.
 fn a_batch_of_removes_is_taken_while_short() -> Result<(), String> {
     let (mut short, mut plain) = (ready(), ready());
-    short.short(Level::Short);
+    short.level(Level::Short);
     let its = [It::Remove("r1"), It::Unset("o", "f"), It::GuardedRemove("r2")];
     let a = short.batch(&its).1;
     let b = plain.batch(&its).1;
@@ -485,7 +485,7 @@ fn a_batch_of_removes_is_taken_while_short() -> Result<(), String> {
 fn a_batch_with_one_set_is_refused_whole() -> Result<(), String> {
     let mut j = ready();
     let rows = j.rows();
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (n, now) = j.batch(&[It::Remove("r1"), It::Set("s", 1), It::Remove("r2")]);
     refused("the batch", &now, 1, n)?;
     same("records", j.records(), 0)?;
@@ -497,7 +497,7 @@ fn a_batch_with_one_set_is_refused_whole() -> Result<(), String> {
 /// write is read, not the first alone.
 fn a_batch_whose_last_write_is_a_set_is_refused() -> Result<(), String> {
     let mut j = ready();
-    j.short(Level::Low);
+    j.level(Level::Low);
     let (n, now) = j.batch(&[It::Remove("r1"), It::Unset("o", "f"), It::Field("o", "q", 1)]);
     refused("the batch", &now, 1, n)?;
     same("records", j.records(), 0)
@@ -506,7 +506,7 @@ fn a_batch_whose_last_write_is_a_set_is_refused() -> Result<(), String> {
 /// A room's set is data and refused; its remove is taken.
 fn a_room_set_is_refused_and_its_remove_taken() -> Result<(), String> {
     let mut j = ready();
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (n, now) = j.ask(&It::RoomSet("room1", &[("w", 1)]));
     refused("the room's set", &now, 1, n)?;
     same("records after the set", j.records(), 0)?;
@@ -519,7 +519,7 @@ fn a_room_set_is_refused_and_its_remove_taken() -> Result<(), String> {
 /// are taken.
 fn a_deriver_s_set_is_refused_its_remove_and_bare_mark_taken() -> Result<(), String> {
     let mut j = ready();
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (n, now) = j.ask(&It::MarkedSet("d3", 1));
     refused("the marked set", &now, 1, n)?;
     let (_, now) = j.ask(&It::MarkedRemove("d2"));
@@ -533,7 +533,7 @@ fn a_deriver_s_set_is_refused_its_remove_and_bare_mark_taken() -> Result<(), Str
 /// call goes up at the next take, as with room.
 fn a_call_is_taken_while_short() -> Result<(), String> {
     let mut j = ready();
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (call, now) = j.call("c");
     same("at once", now, Vec::new())?;
     same("records", j.records(), 1)?;
@@ -548,7 +548,7 @@ fn a_call_is_taken_while_short() -> Result<(), String> {
 fn a_call_is_refused_once_low() -> Result<(), String> {
     let mut j = ready();
     let end = j.end();
-    j.short(Level::Low);
+    j.level(Level::Low);
     let ((link, number), now) = j.call("c");
     refused("the call", &now, link, number)?;
     same("records", j.records(), 0)?;
@@ -566,12 +566,12 @@ fn a_call_refused_once_low_is_taken_again_once_freed() -> Result<(), String> {
     let mut j = ready();
     let mut s = space();
     if s.post(THRESHOLD - 1, 0) {
-        j.short(s.level());
+        j.level(s.level());
     }
     let ((link, number), now) = j.call("c");
     refused("while low", &now, link, number)?;
     if s.post(THRESHOLD + BAND, 0) {
-        j.short(s.level());
+        j.level(s.level());
     }
     same("short", s.level(), Level::Short)?;
     let now = j.call_as("c", number);
@@ -588,10 +588,10 @@ fn a_call_refused_once_low_is_taken_again_once_freed() -> Result<(), String> {
 fn a_call_resent_while_low_is_refused_then_answered_as_a_repeat() -> Result<(), String> {
     let mut j = ready();
     let (link, number) = j.running("c");
-    j.short(Level::Low);
+    j.level(Level::Low);
     let now = j.call_as("c", number);
     refused("the resend while low", &now, link, number)?;
-    j.short(Level::Room);
+    j.level(Level::Room);
     let mut answered = j.call_as("c", number);
     answered.extend(j.waiting());
     hold(!answered.is_empty() && answered.iter().all(|a| a.3 != DISK_FULL), &format!("a repeat: {answered:?}"))?;
@@ -604,7 +604,7 @@ fn a_call_resent_while_low_is_refused_then_answered_as_a_repeat() -> Result<(), 
 fn a_call_s_end_and_its_removes_are_taken_while_low() -> Result<(), String> {
     let mut j = ready();
     let call = j.running("c");
-    j.short(Level::Low);
+    j.level(Level::Low);
     let value = enc(&Value::Int(7));
     let changes = [(1, It::Remove("r1")), (2, It::Set("h", 1)), (3, It::Unset("o", "f"))];
     let (now, numbers) = j.hand_ending(call, &changes, false, &Outcome::Ended(&value));
@@ -622,7 +622,7 @@ fn a_hand_in_s_sets_are_refused_and_its_removes_taken() -> Result<(), String> {
     for level in [Level::Short, Level::Low] {
         let mut j = ready();
         let call = j.running("c");
-        j.short(level);
+        j.level(level);
         let (now, numbers) =
             j.hand(call, &[(1, It::Set("h", 1)), (2, It::Remove("r1")), (3, It::Field("o", "q", 1))], false);
         same(&format!("{level:?}: the refusals"), now, vec![(call.0, call.1, 0, DISK_FULL, None, None); 2])?;
@@ -639,7 +639,7 @@ fn a_whole_hand_in_with_a_set_is_refused_whole() -> Result<(), String> {
         let mut j = ready();
         let call = j.running("c");
         let rows = j.rows();
-        j.short(level);
+        j.level(level);
         let (now, numbers) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Set("h", 1))], true);
         same(&format!("{level:?}: the refusal"), now, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
         same(&format!("{level:?}: answered at its first change"), numbers, vec![1])?;
@@ -658,7 +658,7 @@ fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(),
     let call = j.running("c");
     let (_, now) = j.ask(&It::Set("x", 1));
     same("an earlier set taken", now, Vec::new())?;
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (split, _) = j.hand(call, &[(1, It::Set("h", 1))], false);
     same("a split one's, at once", split, vec![(call.0, call.1, 0, DISK_FULL, None, None)])?;
     let (whole, numbers) = j.hand(call, &[(2, It::Set("h", 2))], true);
@@ -673,7 +673,7 @@ fn a_whole_hand_in_s_refusal_goes_at_once_behind_a_write_waiting() -> Result<(),
 fn a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short() -> Result<(), String> {
     let mut j = ready();
     let call = j.running("c");
-    j.short(Level::Short);
+    j.level(Level::Short);
     let (now, numbers) = j.hand(call, &[(1, It::Set("h", 1)), (2, It::Elsewhere("h", 2))], true);
     let mut answered = now;
     answered.extend(j.waiting());
@@ -687,7 +687,7 @@ fn a_whole_hand_in_across_partitions_is_refused_cross_partition_while_short() ->
 /// 2.3 pick 17: a not-now refusal of a later copy is `unknown`).
 fn a_later_copy_refused_while_short_names_its_copy() -> Result<(), String> {
     let mut j = ready();
-    j.short(Level::Short);
+    j.level(Level::Short);
     let number = j.next;
     let now = j.ask_copy(&It::Set("s", 1), number, 2);
     same("the refusal", now, vec![(1, number, 2, DISK_FULL, None, None)])?;
@@ -700,7 +700,7 @@ fn a_whole_hand_in_of_removes_is_taken_at_any_level() -> Result<(), String> {
     for level in [Level::Short, Level::Low] {
         let mut j = ready();
         let call = j.running("c");
-        j.short(level);
+        j.level(level);
         let (now, _) = j.hand(call, &[(1, It::Remove("r1")), (2, It::Unset("o", "f"))], true);
         not_refused(&format!("{level:?}: at once"), &now)?;
         same(&format!("{level:?}: records"), j.records(), 2)?;
@@ -713,7 +713,7 @@ fn a_whole_hand_in_of_removes_is_taken_at_any_level() -> Result<(), String> {
 fn a_call_s_end_is_taken_while_short() -> Result<(), String> {
     let mut j = ready();
     let call = j.running("c");
-    j.short(Level::Short);
+    j.level(Level::Short);
     let value = enc(&Value::Int(7));
     let (now, _) = j.hand_ending(call, &[(1, It::Remove("r1"))], false, &Outcome::Ended(&value));
     let (_, sent) = j.through();
@@ -731,7 +731,7 @@ fn an_expiry_is_taken_at_any_level() -> Result<(), String> {
         j.ask(&It::Ttl("t", 1, 1_000));
         let at = j.clock;
         j.through();
-        j.short(level);
+        j.level(level);
         let data = j.seal_at(at + 5_000);
         hold(!data.is_empty(), &format!("{level:?}: the expiry sealed"))?;
         j.land(data);
@@ -750,10 +750,10 @@ fn a_resend_while_short_is_refused_then_answered_as_a_repeat() -> Result<(), Str
     let (_, sent) = j.through();
     let version = sent.first().and_then(|a| a.4);
     hold(version.is_some(), "taken with a version")?;
-    j.short(Level::Short);
+    j.level(Level::Short);
     let now = j.ask_as(&It::Set("s", 1), n);
     refused("the resend while short", &now, 1, n)?;
-    j.short(Level::Room);
+    j.level(Level::Room);
     let now = j.ask_as(&It::Set("s", 1), n);
     let mut answered = now;
     answered.extend(j.waiting());
@@ -772,11 +772,11 @@ fn a_sessions_group_is_set_low_alone() -> Result<(), String> {
     let mut s = space();
     s.post(THRESHOLD + SMALL - 1, 0);
     same("the thread", s.level(), Level::Short)?;
-    j.short(s.level().sessions());
+    j.level(s.level().sessions());
     let (_, now) = j.ask(&It::Set("session", 1));
     same("a renew while short", now, Vec::new())?;
     s.post(THRESHOLD - 1, 0);
-    j.short(s.level().sessions());
+    j.level(s.level().sessions());
     let (n, now) = j.ask(&It::Set("session", 2));
     refused("a renew once low", &now, 1, n)
 }
