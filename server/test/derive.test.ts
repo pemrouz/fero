@@ -1,8 +1,8 @@
-// R4a (server/derive/DESIGN.md 1.2): `derive()` on a server's main thread, on the scripted line.
+// server/derive/DESIGN.md 1.2: `derive()` on a server's main thread, on the scripted line.
 // The seams it finds there: the source's id from kind 10, fresh sub numbers and a close for call
-// 3, R2's reads over call 6 in forms 1, 3 and 5, a wait for the next take (no listen: a notice
+// 3, the marks' reads over call 6 in forms 1, 3 and 5, a wait for the next take (no listen: a notice
 // wakes the main thread anyway), and a tick at each step's start. The deriver's lives themselves
-// are R3's (loop.test.ts); the world runs them whole from R4b.
+// are loop.test.ts's; the world runs them whole.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fero, type ServerOpened } from '../open.ts'

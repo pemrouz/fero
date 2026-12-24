@@ -584,7 +584,7 @@ fn v10_what_is_not_built_yet_is_left_out() {
     assert_eq!((j.count(), j.end_seq("x")), (1, end), "an op on an insert changed nothing");
 }
 
-/// A field op may carry a guard, judged before the op (A2's pick 10).
+/// A field op may carry a guard, judged before the op (pick 10).
 #[test]
 fn a_guard_on_an_op_is_judged_before_it() {
     let mut j = Bench::lead(1);

@@ -741,6 +741,12 @@ impl Run {
             Arrived::Part { link, list, frame, mut parts } => {
                 if let (Input::Client, Some(m)) = (input, &self.k.meter) {
                     meter::add(&m.frames, 1);
+                    // The asks at this thread's places alone: the parts are
+                    // the whole frame's.
+                    let ask = |i: u64| {
+                        usize::try_from(i).ok().and_then(|i| parts.messages.get(i)).is_some_and(|p| p.ask.is_some())
+                    };
+                    meter::add(&m.asks, wire::tape::rising(&list).filter(|&i| ask(i)).count() as u64);
                 }
                 // The link thread's parts: no frame is read again here
                 // (spec/SHELL.md 2.15).

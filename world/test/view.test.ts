@@ -118,7 +118,7 @@ for (const threads of THREADS) test(`TEST-08: every write answered done on base 
   // A world's check never passes a write by a lost tape end (spec/DEBUGGER.md 4).
   assert.equal(sum.lost, 0)
   assert.ok(sum.own - sum.lease > 0, 'own writes done')
-  assert.ok(sum.lease > 0, 'a lease\'s write done (S5b)')
+  assert.ok(sum.lease > 0, 'a lease\'s write done')
   assert.ok(sum.forwards > 0, 'a forward')
   assert.ok(sum.shared > 0, 'an ask number another link of the same server life carried (RP10\'s ground)')
   assert.ok(sum.delta > 0, 'a write in another client\'s DELTA')

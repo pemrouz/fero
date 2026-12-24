@@ -655,30 +655,8 @@ fn every_kernel_rule_bites_in_its_pinned_tables_and_no_other() {
         ("writer-judging.9", &["hand (E3)"]),
         ("writer-time.3", &["seal (E5)"]),
     ];
-    let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src")];
-    let mut files = Vec::new();
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(&dir).expect("the kernel's source") {
-            let path = entry.expect("a source entry").path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else {
-                files.push(path);
-            }
-        }
-    }
-    let mut ids: Vec<String> = Vec::new();
-    for file in files {
-        let text = std::fs::read_to_string(file).expect("a source file reads");
-        for (at, _) in text.match_indices("rule!(") {
-            let rest = text[at + "rule!(".len()..].trim_start();
-            if let Some(id) = rest.strip_prefix('"').and_then(|r| r.split('"').next()) {
-                ids.push(id.to_string());
-            }
-        }
-    }
-    ids.sort();
-    ids.dedup();
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../kernel/src");
+    let ids: Vec<String> = rule::plants::marked(&src).into_iter().collect();
     let mut named: Vec<String> = pinned.iter().map(|(id, _)| (*id).to_string()).collect();
     let quiet = || node_only.iter().chain(&unfed).chain(&undrawn).chain(&unfilled).chain(&unstored).chain(&healing);
     named.extend(quiet().map(|id| (*id).to_string()));

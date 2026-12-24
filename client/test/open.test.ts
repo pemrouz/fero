@@ -221,7 +221,7 @@ test('a failed check answers wrong-cluster, and the open ends with it', async ()
   assert.deepEqual([e.code, e.outcome], ['wrong-cluster', 'refused'])
 })
 
-test('a check a server answers timeout keeps its code\'s hint: it left the client (C4b\'s recheck)', async () => {
+test('a check a server answers timeout keeps its code\'s hint: it left the client', async () => {
   const s = new Script()
   s.auto.hints = false
   const p = open('orders', { hosts: 'a' }, s.client)

@@ -255,9 +255,9 @@ Beside them the 20 scripts are green, and T4's bar is met (DESIGN 4.2).
 ## What it does not cover
 
 - **Threads.** M6 and M7 have races this world cannot show. [rowstore-mark](../rowstore-mark/README.md) models M6's, and leaves the notices out.
-- **A dropped batch in a seed.** Only `transfer-drop` drops one, and no call is in it. The rest of `writer-judging.11` rests on unit tests (the kernel's `calls.rs` and `hand.rs`).
+- **A dropped batch in a seed.** Only `transfer-drop` drops one, and no call is in it. The rest of `writer-judging.11` rests on `crates/sim/tests/kernel_beside/`, whose seeds drop batches that hold calls and hand-ins, and on unit tests (the kernel's `calls.rs` and `hand.rs`).
 - **Most of the write surface**: ops, batches, ttls, guards other than the version, marks, lapses, membership, and Node (links, routing, transfers).
-- **A judgement between a batch's seal and its place in the log**, which `crates/sim/tests/kernel_beside/` holds; a listener that stops; and any read but by key.
+- **What `crates/sim/tests/kernel_beside/` holds instead**: a judgement between a batch's seal and its place in the log; a listener that stops; a read of the whole table and its count; paths through arrays, bytes and inherited names.
 - **`skipped` as fero's client reads it.** Here a call's `skipped` reads as `unknown`, there as `ok` (V5-45). The `calls` monitor has no clause on it.
 
 **Still owed:**

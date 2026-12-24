@@ -203,7 +203,7 @@ test('a kept trace of a cut seed names the ring the module gives its configurati
     assert.match(readFileSync(path.join(at, 'run.txt'), 'utf8'), /^config cut seed 1 every 1 ring-cap 8192 /)
     assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
     // Take the cap out of the run.txt: the folder still replays, from the configuration's own dials
-    // in the module (since the client's C9c).
+    // in the module.
     writeFileSync(path.join(at, 'run.txt'), readFileSync(path.join(at, 'run.txt'), 'utf8').replace('ring-cap 8192', 'ring-cap none'))
     assert.doesNotMatch(replayTrace(module, readTrace(at).trace), /differs|fault/)
     // A ring cap the run.txt names is the one used, and it matters: another one differs.

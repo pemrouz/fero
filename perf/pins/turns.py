@@ -1,5 +1,5 @@
 """Reads the runs perf/pins/turns.sh made (spec/SHELL.md 5.5, "Turns of builds and thread
-settings" and "The laptop's next sitting").
+settings").
 
   python3 -I perf/pins/turns.py <out> <pin> <rounds> <form>...
 

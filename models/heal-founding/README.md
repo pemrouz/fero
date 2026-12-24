@@ -2,6 +2,8 @@
 
 A model study. No product code. Two TLA+ models of [spec/HEAL.md](../../spec/HEAL.md) 5.2 items 2 and 3, one `.cfg` a bound, [run.sh](run.sh), results in `results/`.
 
+`results/` keeps a line for each run and a row for each mutant. The other files this page names there (traces, each run's JSON, the tools' last lines, earlier readings) are in git: `git show f266ec3c:models/heal-founding/results/`.
+
 - [HealFound.tla](HealFound.tla): founding through the store (HEAL 2.3), the preferred member (2.2), growth from one voter (2.4), and the directory's machine listing with the dials (LAYERS 8.2 step 9).
 - [HealFind.tla](HealFind.tla): finding a resource through the soft directory (2.13; E-51's D1 and fix 2).
 

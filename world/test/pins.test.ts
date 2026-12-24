@@ -1,4 +1,4 @@
-// world/pins.ts (the recorder's R6): its counts on bytes made by hand, its bars on counts made by
+// world/pins.ts (RECORDER 5.4): its counts on bytes made by hand, its bars on counts made by
 // hand, and a small `still` run, whole, with each listener: the bars hold on it, and a late
 // listener's two views are marked.
 import { test } from 'node:test'

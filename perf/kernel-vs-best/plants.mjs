@@ -82,7 +82,7 @@ const CLOCK = 'the clock check: ';
 // pattern, at least once.
 const PLANTS = [
   {
-    name: 'the byte form with no #[inline] marks, as before step B3\'s review',
+    name: 'the byte form with no #[inline] marks',
     edits: [[BYTES, /^\s*#\[inline\]\n/gm, '']],
   },
   {
@@ -106,12 +106,12 @@ const PLANTS = [
     runSh: true,
   },
   {
-    name: 'the cold form run on the store of words, as before step B3\'s review',
+    name: 'the cold form run on the store of words',
     edits: [[MAIN, 'Form::Cold => cold_round(st.cold, a),', 'Form::Cold => cold_round(st.words, a),']],
     check: true,
   },
   {
-    name: 'the kernel\'s asks with no version guard, as before step B9a',
+    name: 'the kernel\'s asks with no version guard',
     edits: [
       [STEP, 'n: u32, guard: Version, field: bool) {', 'n: u32, _guard: Version, field: bool) {'],
       [STEP, 'Guard::Version(guard),', 'Guard::None,'],
@@ -119,7 +119,7 @@ const PLANTS = [
     stepCheck: true,
   },
   {
-    name: 'best\'s take left out, as before step B9a',
+    name: 'best\'s take left out',
     edits: [
       [STEP, 'let n = self.st.take(&mut self.dst).expect("a step\'s notices fit");', 'let n = usize::from(self.st.noticed > 0);'],
     ],

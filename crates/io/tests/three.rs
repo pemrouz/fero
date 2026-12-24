@@ -344,7 +344,8 @@ fn field(line: &str, name: &str) -> Option<u64> {
 /// the groups run, `shared` when unset, and any other value is refused
 /// before the server starts. Under `shared` and `group` a `node-1-<k>`
 /// record a kernel thread says which, and the meter prints a line a
-/// kernel thread, each naming its thread and group, with its `records=`;
+/// kernel thread, each naming its thread and group, with its `records=`
+/// and its `asks=`, a frame's part counting the asks in it;
 /// the journal's counts and the applied indexes are on the front's
 /// (thread 0's) alone, and the groups' records are on their own threads.
 /// Under `one` there is one record and one line, with no `thread=`.
@@ -366,7 +367,10 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
         let mut p = Proc::start(dir.path(), &hosts, 0, &env);
         assert!(until(|| p.up()), "up");
         assert!(until(|| p.leads(0) && p.leads(1)), "it leads both groups");
-        let mut l = Load::new(load::Opts::new(PROJECT, &hosts, NAME, 0x7468));
+        // Rows in partitions of their own land in both groups, so a frame
+        // of 8 asks is mostly split between the group threads.
+        let o = load::Opts { rows: 16, spread: true, ..load::Opts::new(PROJECT, &hosts, NAME, 0x7468) };
+        let mut l = Load::new(o);
         l.run(40, &AtomicBool::new(false), true).unwrap();
         assert_eq!(l.done().len(), 40, "each write answered");
         // A thread's counts are as its last tick saw them: the meter is
@@ -385,6 +389,10 @@ fn bare_s_threads_switch_picks_where_the_groups_run_and_meters_each() {
             thread::sleep(Duration::from_millis(100));
         }
         assert!(records >= 40, "{threads:?}: {records} records for 40 writes: {m:?}");
+        // Each write is an ask a kernel thread counts, whether its frame
+        // came whole or in parts (kind 25).
+        let asks: u64 = m.iter().map(|l| field(l, "asks").expect("asks=")).sum();
+        assert!(asks >= 40, "{threads:?}: {asks} asks for 40 writes: {m:?}");
         let nodes = files_under(dir.path(), "node-1-");
         let names: Vec<&str> = nodes.iter().map(|n| n.0.as_str()).collect();
         if lines == 1 {

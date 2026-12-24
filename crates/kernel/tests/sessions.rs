@@ -46,7 +46,7 @@ const MEMBERS: [Member<'static>; 3] = [
     Member { peer: 20, id: [8; 16], address: "other:3" },
 ];
 
-/// The world's spans (S5b's pick 4).
+/// The world's spans.
 const SESSION_MS: u64 = 1_500;
 const ELECTION_MS: u64 = 10;
 
@@ -57,7 +57,7 @@ const ORDERS: &str = "orders";
 const LINK: u32 = 1;
 
 /// The lapse writer's stream for a life of `seed`: the low 63 bits of
-/// FNV-1a 64 over the seed and the word `lapse` (S5b's pick 6).
+/// FNV-1a 64 over the seed and the word `lapse`.
 fn writer(seed: u8) -> u64 {
     let mut b = vec![seed; 16];
     b.extend_from_slice(b"lapse");

@@ -9,7 +9,7 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 | Slice | State |
 |---|---|
 | 0, ground | Done. Its verdicts are on [one sheet](probes/README.md). Owed: P7, the commit path on three separate disks, before the first release. |
-| 1, one write | Built, and its [first example](examples/01/README.md) runs: three servers, a leader killed, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed, read on the laptop. |
+| 1, one write | Built, and its [first example](examples/01/README.md) runs: three servers, a leader killed, no write lost. A server's groups share a fixed set of kernel threads (V5-71). Left: its speed. On the laptop PERF-09 misses on shared threads, which is the owner's ([card 0024](spec/cards/0024-shared-speed.md)). |
 | 2, groups that heal | Under way ([spec/HEAL.md](spec/HEAL.md) 6). The kernel's half of G2 to G5 and G8 to G13 is built as pure state. Of it, a full disk works in a running server: data writes are refused `disk-full` while the disk is short and taken again once space is freed, and the test world's `short` is green; nothing else is called yet. G1 is built: the test world's machines start late, die for good or come back wiped, and its `grow`, `heal` and `wipe` stay red until Node heals. G1's speed reading by HEAL 5.1's method missed, 4.6 % slower against a 2 % bar (the method's spread between rounds is about 3.5 %, and callgrind counts 0.66 % more instructions); the miss waits on the owner. |
 | 3, slot move | Not started. Two models hold ([models/slot-move](models/slot-move/README.md)). |
 | 4, full API | Under way ([spec/SURFACE.md](spec/SURFACE.md) 6). Built: config, versions on reads, ops and guards, batches, merges, rooms, `set(fn)`, `ttl` and `touch`, one notice a row a take (V5-72). |
@@ -17,19 +17,19 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 `data` 5's first part is built on its `data-5` branch, at the pin in `tools/data.mjs`, and is not on npm yet. Its second part is not built ([spec/SURFACE.md](spec/SURFACE.md) 2.15).
 
-**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md) and [2026-12-21](perf/laptop/results/2026-12-21/README.md).
+**Speed.** Bars are judged on the owner's laptop alone (V5-41); a cloud number is advice. The last sittings are [2026-12-20](perf/laptop/results/2026-12-20/README.md), [2026-12-21](perf/laptop/results/2026-12-21/README.md) and, on shared threads, [2026-12-23](perf/laptop/results/2026-12-23/README.md).
 
 | Bar | Asked | Last read there |
 |---|---|---|
-| PERF-09, writes a second for each server | 500,000 | 244,000 to 270,000, before shared threads |
-| PERF-11, deliveries a second for each core | 3,000,000 | 746,000 |
-| P4's batch line in a live server, p99 | 0.3 ms | 0.33 ms plain, 1.39 ms with calls |
+| PERF-09, writes a second for each server | 500,000 | 313,000 on shared threads |
+| PERF-11, deliveries a second for each core | 3,000,000 | 637,000 on shared threads |
+| P4's batch line in a live server, p99 | 0.3 ms | 0.74 ms plain, 1.30 ms with calls, on shared threads |
 | PK1 to PK3 and PK6, the kernel beside the best probe | [kernel DESIGN](crates/kernel/DESIGN.md) 5.6 | missed; owed by the first release (V5-63) |
 | E-62, a version's text | 50 ns | 55 to 61 ns |
 
 ## Next
 
-1. **The laptop's next sitting** reads PERF-09, PERF-11, PERF-08 and P4 on shared threads, each with one kernel thread beside it, the link-thread dial again, and the kernel thread's spin as a dial ([spec/SHELL.md](spec/SHELL.md) 5.5, "The laptop's next sitting"). A miss of PERF-09 goes to the owner.
+1. **Slice 1's speed:** PERF-09's miss on shared threads waits on the owner ([card 0024](spec/cards/0024-shared-speed.md)). Then the cut rounds owed, PERF-11 first, then P4's batch line ([spec/SHELL.md](spec/SHELL.md) 5.5, "What is owed").
 2. **Healing:** the recover command (G14), then the kernel's pieces wired into Node, the shell and the test world, one example that kills a server and heals.
 3. **Full API:** locks and fences, rows tied to a session, `rows: false` ([spec/SURFACE.md](spec/SURFACE.md) section 6), then app rules, credits, and methods that act alone (V5-69).
 4. **Clean-up:** the pages say what is true now; the code follows, a small step at a time. [tools/tidy.json](tools/tidy.json) names the files still over their cap.
@@ -45,5 +45,6 @@ The plan is ten slices ([spec/slices.json](spec/slices.json)). `node tools/grid.
 
 Each is written out, with a lean, in section 7.3 of its page, and is asked when its step is near.
 
+- **Slice 1's speed** ([card 0024](spec/cards/0024-shared-speed.md)): PERF-09 on shared threads, one cut round at the work the split adds, or the miss accepted for slice 1.
 - **Full API** ([spec/SURFACE.md](spec/SURFACE.md) 7.3): the words users read in hints and refusals, a room write's answer, which web pages may open a link, a live `ctx.now()`.
 - **Healing** ([spec/HEAL.md](spec/HEAL.md) 7.3): the hint call, the directory's port, defaults users see, a power cut of a whole box.

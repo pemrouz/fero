@@ -34,7 +34,7 @@ const leaseOf = (g: Got): { key: string, value: unknown, version: string | null,
   return { key: w.change.rows[0] as string, value: w.change.value, version, stream: g.ask.numbers.stream, number: g.ask.numbers.number }
 }
 
-test('the register: one plain write of count 0 to the session\'s row, at the first open (2.19 picks 2, 3)', async () => {
+test('the register: one plain write of count 0 to the session\'s row, at the first open', async () => {
   const { s } = await leased()
   const asks = leaseAsks(s)
   assert.equal(asks.length, 1)
@@ -82,7 +82,7 @@ test('a renew: a span after the last done, the count plus 1, guarded by that don
   assert.equal(s.client.leaseWrites, 4)
 })
 
-test('a renew\'s conflict is the lapse: a new session at once, its register alone, and its own count from 0 (2.19 pick 5)', async () => {
+test('a renew\'s conflict is the lapse: a new session at once, its register alone, and its own count from 0', async () => {
   const { s } = await leased(3_000)
   s.auto.writes = false
   const old = s.client.session
@@ -142,7 +142,7 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   assert.deepEqual([e.code, e.outcome], ['lapsed', 'refused'])
   assert.match(e.hint, /lapsed before a server took it/)
   assert.equal(e.attempt, `${streamHex(old)}-${gb.ask.callId}`)
-  // Its last write ended: the old session is let go (2.19 pick 5).
+  // Its last write ended: the old session is let go.
   s.turn()
   assert.equal(s.client.streamIds, ids)
   // A write made after the lapse rides the new session.
@@ -152,7 +152,7 @@ test('at a lapse no open write is told anything: each goes again in its old sess
   assert.equal(fresh.ask.numbers.stream, s.client.session.id)
 })
 
-test('a conflict on an app\'s write is no lapse (2.19 pick 6)', async () => {
+test('a conflict on an app\'s write is no lapse', async () => {
   const { s, f } = await leased(3_000)
   s.auto.writes = false
   const id = s.client.session.id
@@ -220,7 +220,7 @@ test('a renew answered unknown, gap or retry goes again as the same attempt, and
   assert.deepEqual([leaseAsks(s).length, leaseOf(leaseAsks(s).at(-1) as Got).value, leaseOf(leaseAsks(s).at(-1) as Got).version], [n + 1, 2, versionText(0, 50)])
 })
 
-test('a destroy stops the lease and ends a renew out; the next first open registers a new session (2.19 pick 9)', async () => {
+test('a destroy stops the lease and ends a renew out; the next first open registers a new session', async () => {
   const { s, f } = await leased(3_000)
   s.auto.writes = false
   const id = s.client.session.id
@@ -274,7 +274,7 @@ test('a client with no span of its own renews at a third of 10,000 ms, and a `se
   }
 })
 
-test('the lease is off on the line and when asked (2.19 picks 8, 13): no write to #sessions', async () => {
+test('the lease is off on the line and when asked: no write to #sessions', async () => {
   const s = new Script({ lease: false })
   await opened(s)
   s.tick(5_000)

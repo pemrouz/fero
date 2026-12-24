@@ -2,10 +2,13 @@ target/
 node_modules/
 examples/01/data/
 __pycache__/
-# Made by the models' own scripts (models/call-stream/configs.py, each mutate.py).
+# Made by the models' own scripts (models/call-stream/configs.py, each run.sh and mutate.py).
 models/call-stream/*.cfg
 models/call-stream/runs.list
 models/call-stream/results/mutants.md
-models/call-stream/results/traces/
 models/leader-path/results/
-models/*/results/*.json
+models/*/results/**/*.json
+models/*/results/traces/
+models/*/results/runs/
+models/*/results/runs-picked.txt
+probes/*/results/*.json

@@ -1853,7 +1853,7 @@ fn partition_late_joiner_makes_its_part() -> Result<(), String> {
     same("parts built", l.counts().parts, 1)
 }
 
-/// F2's picks 3 and 4: a batch keeps only the parts that hold a record,
+/// A batch keeps only the parts that hold a record,
 /// of the partitions the group's members hold; none for a partition held
 /// that it has no record of, and none at all while no partition is held.
 fn partition_keeps_only_parts_with_records() -> Result<(), String> {
@@ -1878,7 +1878,7 @@ fn partition_keeps_only_parts_with_records() -> Result<(), String> {
     same("no part held has a record", l.parts(RingAt { group: G, n: 2 }), (0, 0))
 }
 
-/// F2's pick 3: the walk that reads a batch builds the parts of the
+/// The walk that reads a batch builds the parts of the
 /// partitions held; a later need, of a batch last walked before its
 /// partition's hold began, walks it once more and builds the part of every
 /// partition held then. Subscribers that join in one step share that walk,
@@ -1915,7 +1915,7 @@ fn partition_walks_once_a_hold() -> Result<(), String> {
     same("a walk of each batch for it", l.counts().walks, 6)
 }
 
-/// F2's pick 4: the ring's cap counts what the ring keeps, not only its
+/// The ring's cap counts what the ring keeps, not only its
 /// batches' bytes: each batch's bytes, 16 for each slot it touched and its
 /// entry, and each part's records, its partition's step and the part. So
 /// a ring of small batches, or of batches whose partitions are held, drops
@@ -1939,7 +1939,7 @@ fn ring_counts_what_it_keeps() -> Result<(), String> {
     same("the ring", l.ring(G), (2, plain(&first) + plain(&second) + parts))
 }
 
-/// F2's pick 4: a part a late walk builds counts from then, while the ring
+/// A part a late walk builds counts from then, while the ring
 /// holds its batch, and the ring drops its oldest batches to fit at the
 /// next batch it takes.
 fn late_parts_count_from_their_walk() -> Result<(), String> {
@@ -1957,7 +1957,7 @@ fn late_parts_count_from_their_walk() -> Result<(), String> {
     same("fit at the next batch", l.ring(G), (2, 2 * held(&one(1)) + 2 * part))
 }
 
-/// F2's pick 3: a need of a partition held since before a batch walks
+/// A need of a partition held since before a batch walks
 /// nothing more; a need of one held later walks the batch once, however
 /// many subscribers of it join in the step; and the last subscriber's
 /// `END` lets the partition go, so the next batch keeps no part of it.
@@ -2037,7 +2037,7 @@ fn one_time_read_leaves_the_members() -> Result<(), String> {
     same("after", l.members(G), 0)
 }
 
-/// F2's pick 3: a late walk builds the parts of the partitions held, and
+/// A late walk builds the parts of the partitions held, and
 /// none of a partition no member holds: a subscriber of a partition with
 /// no record in the ring walks it and leaves no part behind.
 fn partition_late_walk_builds_only_held_parts() -> Result<(), String> {

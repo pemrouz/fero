@@ -70,7 +70,7 @@ const outsOf = (p: readonly Planned[]): Out[] => {
   })
 }
 
-/** A cursor from a slot's lowest mark (2.4 step 4), the world's own: records at or below it are done; R5's done mark may raise it (`#lowOf`). */
+/** A cursor from a slot's lowest mark (2.4 step 4), the world's own: records at or below it are done; the slot's done mark may raise it (`#lowOf`). */
 const cursorOf = (m: bigint): bigint => {
   const r = m >> 8n
   return r === 0n ? 0n : r - 1n
@@ -162,7 +162,7 @@ export class Derivation {
   readonly #recs = new Map<number, { readonly q: number, readonly outs: readonly Out[] }[]>()
   /** How many of `dones` a step's end has checked. */
   #donesSeen = 0
-  /** Each done stream's last number sent, by server, life and source slot (R5's pick 7, chained). */
+  /** Each done stream's last number sent, by server, life and source slot. */
   readonly #chain = new Map<string, bigint>()
   /** The target's changes and outcomes on the name's streams, `<o>/<stream>/<number>`. */
   readonly #held = new Set<string>()
@@ -233,7 +233,7 @@ export class Derivation {
   /**
    * A life client's bare mark, as it goes: its server, stream, output slot and number, and the
    * life it went in (`life`: the server's life and its stream's, so one deriver life on one
-   * client). A done mark must rise on its stream within a life (R5's pick 7, chained).
+   * client). A done mark must rise on its stream within a life.
    */
   sent(at: number, stream: bigint, o: number, number: bigint, life = ''): void {
     if (this.#isDone(stream)) {
@@ -500,7 +500,7 @@ export class Derivation {
           at = o
         }
       }
-      // R5's amendment: the restart point is the record after pick 2's cursor, so a done mark
+      // The restart point is the record after the slot's cursor, so a done mark
       // raises it past an output whose bare mark was lost with its life.
       const d = done.get(s) ?? 0n
       const r = (low ?? 0n) >> 8n
@@ -516,7 +516,7 @@ export class Derivation {
       // A ticker's due, not the life's lease's, which is always due.
       if (main.tickersDue() !== null) return 'a deriver waits for its pause to end'
     }
-    // R4c's pick 6: after a stop for good, with no deriver running, nothing is left to wait for.
+    // After a stop for good, with no deriver running, nothing is left to wait for.
     if (this.stops > 0 && !running) return null
     for (const p of this.points(source, target, this.joins(groups))) {
       if (p.r < BigInt(p.last)) return `D-done: source slot ${p.s}'s restart point is record ${p.r}, below its last change record ${p.last} (output slot ${p.o}'s mark ${p.m})`

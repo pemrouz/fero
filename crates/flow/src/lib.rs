@@ -87,7 +87,7 @@ pub const RING_CAP: u64 = 4 << 20;
 /// What the ring's cap counts for each batch beside its bytes: its entry,
 /// the entry's two counts, its place in the ring and 16 bytes of the
 /// allocator's own for each of its four blocks, as a 64-bit build lays
-/// them out (F2's pick 4). A fixed number, so the ring drops the same
+/// them out. A fixed number, so the ring drops the same
 /// batches on every machine.
 pub const ENTRY_COST: u64 = 256;
 /// What the ring's cap counts for each slot a batch touched.

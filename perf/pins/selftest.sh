@@ -1,6 +1,6 @@
 #!/bin/sh
 # The self-test of perf/pins's readers (spec/SHELL.md 5.5, "Turns of
-# builds and thread settings" and "The laptop's next sitting"), on made-up
+# builds and thread settings"), on made-up
 # readings: a server's `meter` lines and snaps under one kernel thread,
 # under a thread a group and under shared threads, `look.py split`'s (a)
 # to (c) with each bar met and each missed, `ran.sh`'s check of the

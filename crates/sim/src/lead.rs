@@ -29,7 +29,7 @@
 use crate::exec::{Chaos, Exec, Out, Outcome, World};
 use crate::lead_client::{fixed_keys, Client, Final, Made, ServerSession, Session, Status};
 use crate::lead_monitor::{CurrentCheck, Digest, Finish, Order, RaftMonitor, RowBytes, Seen, Watch};
-use crate::lead_plain::Plain;
+use crate::lead_plain::{Moved, Plain};
 use crate::lead_script::{handler_step, Act, HandlerRun, StandIn, Transit, Wait};
 use crate::num::{ix, ix64, len32, len64};
 use crate::rng::{mix, Rng};
@@ -83,6 +83,9 @@ pub const NO_LEADER: u8 = 140;
 pub const MOVED: u8 = 141;
 pub const RETRY: u8 = 142;
 pub const GAP: u8 = 144;
+/// The kernel's own code, which no client is sent (its design, 2.5, "Left
+/// out").
+pub const LEFT_OUT: u8 = 255;
 
 // Trace tags of this world. The executive's own are below 0x20.
 const T_STEP: u8 = 0x40;
@@ -452,6 +455,7 @@ pub struct RecFact {
 pub struct EntryFacts {
     pub time: u64,
     pub recs: Vec<RecFact>,
+    pub moved: Vec<Moved>,
 }
 
 /// What a path counts, for the page's coverage minima.
@@ -509,8 +513,10 @@ pub struct Notice {
     pub row: u32,
     /// The row's version after the record.
     pub version: Version,
-    /// The record removed the row.
+    /// The record was a remove, of the row or of a field.
     pub remove: bool,
+    /// The record took the row out.
+    pub gone: bool,
     /// The record left the row's value as it was (flag bit 3): no bytes.
     pub same: bool,
     /// The row's bytes after the record, when something listens, the record
@@ -3515,7 +3521,7 @@ impl<P: Path> LeadWorld<P> {
                             self.watch.mirror_before(server, g, taken, n.row, had == &b[..]);
                         }
                         *rows.entry(n.row).or_insert(0u32) += 1;
-                        if n.remove {
+                        if n.gone {
                             m.remove(&n.row);
                         } else if let Some(b) = &n.bytes {
                             m.insert(n.row, (n.version, b.clone()));

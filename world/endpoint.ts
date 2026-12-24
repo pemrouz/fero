@@ -242,13 +242,13 @@ export class Endpoint {
   finish(): void {
     if (!this.#woken) return
     this.#woken = false
-    // C9b's pick 2: each lease write's first step among the open attempts is when it was made; a
+    // Each lease write's first step among the open attempts is when it was made; a
     // write made wakes the client, since its copy is to go.
     for (const a of this.client.open) {
       // Its own lease row only: a write of another row is no renew.
       if (a.resource === SESSIONS && a.kind === 'write' && a.key.length === 1 && a.key[0] === leaseKey(a.name.stream)) this.watch.leaseMade(a.name.stream, a.number)
     }
-    // C9c's pick 5: where each path call's copy is to go, as the client's routes name it now; the
+    // Where each path call's copy is to go, as the client's routes name it now; the
     // drain puts the copies and changes no route.
     const targets = new Map<string, string>()
     for (const a of this.client.open) {

@@ -41,8 +41,9 @@ const matches = (glob, file) => {
 }
 const capOf = (caps, file) => { for (const [glob, cap] of Object.entries(caps)) if (matches(glob, file)) return cap; return null }
 
-/** A line that names the build step that brought the code beside it. */
-const STORY = /\b(?:since|until|before|built at|steps?)\s+(?:HT\d|H\d[a-c]?|S\d[a-f]?|R\d|B\d+[a-c]?|D\d|A\d+|G\d+)\b/i
+/** A line that names the build step that brought the code beside it: "since S5a", "R4c's pick 3". */
+const STEP = '(?:HT\\d|H\\d[a-c]?|S\\d[a-f]?|R\\d[a-c]?|B\\d+[a-c]?|C\\d+[a-c]?|D\\d|A\\d+|G\\d+)'
+const STORY = new RegExp(`\\b(?:since|until|before|built at|steps?)\\s+${STEP}\\b|\\b${STEP}'s\\s+(?:own\\s+)?(?:pick|amend|review|recheck)`, 'i')
 
 /** A line of code whose text names a stage of the build. A line that is only a comment is no message. */
 const STAGE = /^(?!\s*(?:\/\/|\/?\*)).*["'`].*\bslice \d/
@@ -134,6 +135,7 @@ if (process.argv.includes('--selftest')) {
     ['a dead link', { 'A.md': '[b](b/D.md)\n' }, {}, /links to b\/D\.md/],
     ['a section that is gone, over a line end', { 'src/a.ts': '// see DESIGN\n// 1.3\nconst a = 1\n' }, {}, /a\.ts:1: points at DESIGN 1\.3/],
     ['a build step named', { 'src/a.ts': '// as it is since S5a\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
+    ['a build step\'s pick named', { 'src/a.ts': '// two layers (R4c\'s pick 3)\nconst a = 1\n' }, {}, /1 lines of code name the build step/],
     ['a stage named in a message', { 'src/a.ts': '// slice 1 has one\nconst a = `none in slice 1a`\n' }, {}, /a\.ts:2: a message names a stage/],
     ['a section that is gone', { 'src/a.ts': '// DESIGN 1.3\nconst a = 1\n' }, {}, /points at DESIGN 1\.3/],
   ]

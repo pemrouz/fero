@@ -143,8 +143,7 @@ test('solo seeds 339 and 351 with the Rust stand-in: a life the heal starts gets
   try {
     await r.load()
     for (const seed of [339, 351]) {
-      // Red before (server/DESIGN.md 2.1, "No turn owed at the end"; solo seed 385 so before the
-      // merge with C6): the heal restarted server 0 and ended in that tick, before the turn that
+      // Red before (server/DESIGN.md 2.1, "No turn owed at the end"): the heal restarted server 0 and ended in that tick, before the turn that
       // takes its kind 10 item, so `the open of orders never resolved by the end`. On these
       // two seeds the restarted life is owed its turn at the heal's
       // start (crates/sim/tests/full_world.rs), and the heal also waits for its
@@ -261,8 +260,8 @@ test('the command: a plant red at its monitor, one that stays green, and the ref
   let r = cli(['--plant', 'base', '--seeds', '1..2'], { RULE_OFF: 'links.2:rust' })
   assert.equal(r.code, 0, r.out + r.err)
   assert.match(r.out, /^ok plant links\.2: red on base seed 1, monitor: world: /m)
-  // `solo` has one server, so no copy is ever forwarded: N4 off stays green there. (This row
-  // read `subscribe.6` off until the client's C6, whose whole link on `orders` catches it.)
+  // `solo` has one server, so no copy is ever forwarded: N4 off stays green there. (Not
+  // `subscribe.6`: the whole link on `orders` catches it.)
   r = cli(['--plant', 'solo', '--seeds', '1..1'], { RULE_OFF: 'client-sessions.14:rust' })
   assert.equal(r.code, 1, r.out + r.err)
   assert.match(r.out, /^FAIL plant client-sessions\.14: no seed of 1 red$/m)
