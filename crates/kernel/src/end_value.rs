@@ -8,7 +8,7 @@
 use rule::rule;
 use wire::change::Change;
 use wire::code::{ABSENT_ROW, BAD_SHAPE, CONFLICT, SPARSE_HOLE, TOO_LARGE};
-use wire::edit::{leaf_at, set_at, shape_at, Edit, FieldPath, Leaf, Shape};
+use wire::edit::{leaf_at, set_at, set_each, shape_at, Edit, FieldPath, Leaf, Shape};
 use wire::flow::ROW_CAP;
 use wire::num::{ix, len64, Reader};
 use wire::op::{add, less, max, min, number_of, of_i32, Op};
@@ -24,7 +24,7 @@ use crate::group::Group;
 use crate::input::Held;
 use crate::overlay::Overlay;
 use crate::place::INLINE;
-use crate::reckon::TTL_MORE;
+use crate::reckon::{keys_of, TTL_MORE};
 use crate::run_stream::RETRY;
 use crate::shape::Walk;
 use crate::tail::{Spot, Tail};
@@ -55,6 +55,18 @@ pub(crate) struct Want<'o> {
     pub(crate) op: bool,
     /// An `equals` guard's operand, compared with what the path holds.
     pub(crate) equals: Option<&'o [u8]>,
+}
+
+/// What a write sets, as [`Group::too_big`] reckons its row after it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sets {
+    /// An op's result, in the judge's room, at the change's path.
+    Result,
+    /// A plain field write's own value at its path (spec/SURFACE.md 5.16
+    /// pick 5).
+    Value,
+    /// A merge's operand: a field set on its row for each key (5.9).
+    Merge,
 }
 
 /// One read of a key's value at the log end, for every rule that needs
@@ -211,42 +223,56 @@ impl Group {
         read
     }
 
-    /// Whether an op's result, in `self.warm.made`, would make a record
-    /// past 1 MiB, or for the field write `ch` a row past 64 MiB, the
-    /// units V5-59 read (`writer-judging.8`; spec/SURFACE.md 5.6, A2's
-    /// pick 9); with `plain`, whether `ch` itself, a plain field write,
-    /// would make its row past 64 MiB (5.16 pick 5), its record reckoned
-    /// at the door. The row's value at the log end was `row` bytes long. A
-    /// field's value grows the row by at most its path's names, a few
-    /// bytes a step and the value; only when that could pass 64 MiB is the
-    /// row after it made, to measure. The record's half is reached only by
-    /// a hand-in's op that could never fit any batch, judged while the
+    /// Whether what `ch` sets, as `sets` says, would make a record past 1
+    /// MiB, or a row past 64 MiB, the units V5-59 read (`writer-judging.8`;
+    /// spec/SURFACE.md 5.6, A2's pick 9): an op's result, in
+    /// `self.warm.made`; a plain field write's own value, its record
+    /// reckoned at the door (5.16 pick 5); or a merge's keys, each a field
+    /// set on its row (5.9). The row's value at the log end was `row` bytes
+    /// long. A field's value grows the row by at most its path's names, a
+    /// few bytes a step and the value, and a merge's keys by at most the
+    /// operand's bytes and a step each; only when that could pass 64 MiB is
+    /// the row after it made, to measure. The record's half is reached only
+    /// by a hand-in's op that could never fit any batch, judged while the
     /// batch before waits (spec/SHELL.md 2.6): everywhere else the cap has
-    /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which
-    /// holds the record (`tests/cap.rs`). Off, nothing is checked.
+    /// reckoned the op's change and 8 bytes more ([`OP_MORE`]), which holds
+    /// the record (`tests/cap.rs`). Off, nothing is checked.
     pub(crate) fn too_big(
         &mut self,
         c: &Chunks,
         ch: &Change<'_>,
-        plain: bool,
+        sets: Sets,
         at: At,
         row: u64,
         held: &dyn Held,
     ) -> bool {
-        rule!("writer-judging.8", self.past_caps(c, ch, plain, at, row, held), off = false)
+        rule!("writer-judging.8", self.past_caps(c, ch, sets, at, row, held), off = false)
     }
 
     /// [`Group::too_big`]'s reckoning.
-    fn past_caps(&mut self, c: &Chunks, ch: &Change<'_>, plain: bool, at: At, row: u64, held: &dyn Held) -> bool {
+    fn past_caps(&mut self, c: &Chunks, ch: &Change<'_>, sets: Sets, at: At, row: u64, held: &dyn Held) -> bool {
         let path = ch.path();
-        if plain {
-            // A remove only shrinks its row, and a whole-row set's row is
-            // its record's value.
-            let (Some(value), true) = (ch.value(), path.left() != 0) else { return false };
-            if row + len64(path.bytes()) + path.left() * STEP_MORE + len64(value) <= ROW_CAP {
-                return false;
+        match sets {
+            Sets::Value => {
+                // A remove only shrinks its row, and a whole-row set's row is
+                // its record's value.
+                let (Some(value), true) = (ch.value(), path.left() != 0) else { return false };
+                if row + len64(path.bytes()) + path.left() * STEP_MORE + len64(value) <= ROW_CAP {
+                    return false;
+                }
+                return self.row_after(c, path, Some(value), at, held) > ROW_CAP;
             }
-            return self.row_after(c, path, Some(value), at, held) > ROW_CAP;
+            Sets::Merge => {
+                // Each key sets a field one step deep, so it adds at most its
+                // name and value as the operand holds them and a step's more,
+                // against the bound a field write's row is held to.
+                let (Some(operand), Some(keys)) = (ch.value(), keys_of(ch.value())) else { return false };
+                if row + len64(operand) + keys * STEP_MORE <= ROW_NEAR {
+                    return false;
+                }
+                return self.merged_after(c, operand, at, held) > ROW_CAP;
+            }
+            Sets::Result => {}
         }
         let made = len64(&self.warm.made);
         if RECORD_MOST + len64(key_bytes(ch)) + made > CAP {
@@ -285,6 +311,24 @@ impl Group {
             Ok(Edit::Changed) => len64(&warm.edit),
             // The same value, or one the fold refuses: the row as it is.
             Ok(Edit::Same) | Err(_) => len64(row),
+        }
+    }
+
+    /// The length of the object row at `at` after a merge of `operand`'s
+    /// keys, each a field set one step deep, as the apply's fold of their
+    /// run makes it (`wire::edit::set_each`, one pass over the row; the
+    /// rows `set_at` of each in turn makes, byte for byte).
+    #[cold]
+    fn merged_after(&mut self, c: &Chunks, operand: &[u8], at: At, held: &dyn Held) -> u64 {
+        let Group { walk, big, overlay, tail, open, warm, .. } = self;
+        let mut room = [0; ix(INLINE)];
+        let (row, _) = end_value(c, at, true, walk, big, overlay, tail, &open.bytes, &mut room, held);
+        let (Some(row), Ok(Part::Object(fields))) = (row, part(operand)) else { return 0 };
+        warm.edit.clear();
+        let sets = fields.map_while(Result::ok).map(|(key, value)| (key.as_bytes(), value));
+        match set_each(row, sets, &mut warm.each, &mut warm.edit) {
+            (_, Some(Edit::Changed)) => len64(&warm.edit),
+            _ => len64(row),
         }
     }
 

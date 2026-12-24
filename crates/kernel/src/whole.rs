@@ -22,7 +22,7 @@ use alloc::vec::Vec;
 use rule::rule;
 use wire::ask::{check_mark, AskParts, Guard, Item, Write};
 use wire::change::{put_step, Step, Type};
-use wire::code::DONE;
+use wire::code::{DONE, TOO_LARGE};
 use wire::num::{ix64, len64, put_varint, Reader};
 use wire::text::put_bytes;
 use wire::value::{part, Part, ARRAY, BYTES, UNDEFINED};
@@ -32,7 +32,8 @@ use wire::Version;
 use crate::batch::{Fit, OpenMark, RECORD_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Verdict};
-use crate::end::{end_of, Store};
+use crate::end::{end_of, At, Store};
+use crate::end_value::Sets;
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
@@ -338,7 +339,7 @@ impl Group {
             leave_out(ask, seat.mark, fx);
             return false;
         }
-        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = wire::code::TOO_LARGE);
+        let too_large = rule!("room-write.2", ROOM_TOO_LARGE, off = TOO_LARGE);
         if never {
             self.refuse(ask, w, seat, Spot::None, too_large, Version::ZERO, fx);
             return false;
@@ -523,14 +524,18 @@ impl Group {
     /// (spec/SURFACE.md 5.16 pick 2), its fence passed already. Taken, it is
     /// answered at the commit with its last record's version and no value
     /// (5.8 pick 15); refused, put back and answered by that key's
-    /// refusal, as the whole merge's.
+    /// refusal, as the whole merge's. Its row, found at `at` and `row` bytes
+    /// long at the log end, is at most 64 MiB after it, else it is
+    /// `too-large` whole (`writer-judging.8`; spec/SURFACE.md 5.16 pick 5).
     #[cold]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn merge(
         &mut self,
         c: &mut Chunks,
         ask: &Ask<'_>,
         w: &Write<'_>,
         seat: Seat,
+        (at, row): (At, u64),
         held: &dyn Held,
         fx: &mut Effects,
     ) {
@@ -540,6 +545,11 @@ impl Group {
             leave_out(ask, seat.mark, fx);
             return;
         };
+        // The row's size is reckoned on the row before the merge's first
+        // record, and told once every key is judged, so a key refused or
+        // left out by its name comes first, as a field write's path does
+        // (DESIGN 2.5's order).
+        let past = self.too_big(c, &w.change, Sets::Merge, at, row, held);
         let undo = self.undo_mark(seat.slot);
         self.whole.begin(true);
         // Its field sets, one text step deep on one row, are a run the
@@ -574,6 +584,9 @@ impl Group {
             if self.whole.fail.is_some() {
                 break;
             }
+        }
+        if past {
+            self.whole.refuse(Fail::Refused { code: TOO_LARGE });
         }
         self.whole.key = buf;
         self.whole.on = false;

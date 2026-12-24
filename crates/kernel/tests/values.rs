@@ -31,7 +31,7 @@
 //! used again.
 #![allow(clippy::float_arithmetic)]
 
-use kernel::judge::{ABSENT_ROW, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
+use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, LEFT_OUT, TOO_LARGE};
 use kernel::{EndItem, Input, Reply};
 #[cfg(feature = "switch")]
 use rule::copy::{bites, bites_each};
@@ -512,6 +512,58 @@ fn v8_a_plain_field_write_keeps_its_row_within_64_mib() {
     assert_eq!(j.answer(n), done(n, seq + 3));
 }
 
+/// V8, a merge (spec/SURFACE.md 5.16 pick 5; 5.9): a merge whose field
+/// sets would take its row past 64 MiB is `too-large` whole, a final
+/// refusal, and one that brings it to 64 MiB is taken; a key set over a
+/// field is reckoned with the field it replaces.
+#[test]
+fn v8_a_merge_keeps_its_row_within_64_mib() {
+    const ROW_CAP: usize = 64 << 20;
+    let merge = |fields: &[(&str, Value)]| op("big", &[], O::Merge, obj(fields));
+    let mut j = Bench::lead(1);
+    j.ask(set("big", &[], obj(&[("n", Value::Int(1))])));
+    j.through();
+    let each = 1_000_000;
+    for k in 0..67 {
+        j.ask(set("big", &[&format!("f{k:02}")], Value::Bytes(vec![7; each])));
+        j.through();
+    }
+    let now = j.value("big").unwrap().len();
+    // A 900,000-byte key on a row of 67,000,000 bytes and more.
+    let n = j.ask(merge(&[("zz", Value::Bytes(vec![7; 900_000]))]));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE));
+    assert_eq!(j.count(), 0, "a first send's refusal leaves no record");
+    // A new key: its name's length and 2 bytes, the bytes' tag, and a
+    // 3-byte length; `n` set again to a number of its own size. One byte
+    // more passes 64 MiB.
+    let last = ROW_CAP - now - 1 - 2 - 1 - 3;
+    let n = j.ask(merge(&[("n", Value::Int(2)), ("zz", Value::Bytes(vec![7; last + 1]))]));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE));
+    // A key's name is judged first, as a field write's path is.
+    let n = j.ask(merge(&[("zz", Value::Bytes(vec![7; last + 1])), ("__proto__", Value::Int(1))]));
+    assert_eq!(j.answer(n), refused(n, BAD_KEY));
+    let seq = j.end_seq("big") + 2;
+    let n = j.ask(merge(&[("n", Value::Int(2)), ("zz", Value::Bytes(vec![7; last]))]));
+    assert_eq!(j.answer(n), done(n, seq));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
+    // Over a field of its own length: still 64 MiB, taken; a byte longer
+    // is not.
+    let n = j.ask(merge(&[("f00", Value::Bytes(vec![8; each]))]));
+    assert_eq!(j.answer(n), done(n, seq + 1));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP);
+    let n = j.ask(merge(&[("f00", Value::Bytes(vec![8; each + 1]))]));
+    assert_eq!(j.answer(n), refused(n, TOO_LARGE));
+    // The row after the whole merge, one write in one entry: a key that
+    // alone would pass 64 MiB, then one that makes the row smaller, is
+    // taken.
+    let n = j.ask(merge(&[("f00", Value::Bytes(vec![8; each + 1])), ("f01", Value::Int(1))]));
+    assert_eq!(j.answer(n), done(n, seq + 3));
+    j.through();
+    assert_eq!(j.value("big").unwrap().len(), ROW_CAP + 1 - (1 + 3 + each) + 2);
+}
+
 /// V8, the record: an op whose ask could never fit a batch with 8 bytes
 /// more is `too-large`, where the same ask as a plain set is taken.
 #[test]
@@ -682,6 +734,7 @@ fn v11_writer_judging_8_switched_off_bites() {
         &[
             "v8_a_field_op_keeps_its_row_within_64_mib",
             "v8_a_plain_field_write_keeps_its_row_within_64_mib",
+            "v8_a_merge_keeps_its_row_within_64_mib",
             "v8_an_op_that_could_never_fit_with_8_bytes_more_is_too_large",
         ],
     );

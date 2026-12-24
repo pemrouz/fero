@@ -929,7 +929,7 @@ The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the tab
 2. **What raises.** Every write taken: a set or remove of a row or a field, an op, a merge, a touch, an item of a batch, a change of a hand-in, and a remove of nothing, since a deriver's bump is a fenced write that may change nothing (API.md 3.11). A refusal raises nothing. A batch or a whole hand-in refused or put back leaves every fence as it was.
 3. **A marked write** refused `fenced` is logged on no copy, a resend's included: it leaves no mark, so the right writer's copy lands (V5-20 item 16). Any other `fenced` is logged as other refusals are.
 4. **The client's form.** `if: { lock: l }`, `l` being `{ name, token }`: a string, and one version's text read as `if: { version }` reads one (`bad-position` else); any other form `bad-arg`. On any lens, with an op, as a batch's item and on a touch; `set(fn)` takes no `if`, and a room write no guard. `fenced` comes back with `current`, the fence; a repeat of a logged one, without. A handler's writes take the same form through the same reader (`guardOf`).
-5. **7.2 item 16.** A plain field write whose row's size and value could pass 64 MiB is reckoned as an op's result is (`row_after`), `too-large` past it: one compare of sizes already read.
+5. **7.2 item 16.** A plain field write, or a merge, whose row's size and value could pass 64 MiB is reckoned as an op's result is, `too-large` past it: one compare of sizes already read. A merge's is its row after every key.
 
 **The tests.** `crates/kernel/tests/fences.rs`: F1, a seeded run against a model of the table, over slots, names, tokens that rise and go back, marked and plain writers, every write of pick 2, wholes put back, losses, drops and gains, on a leader and a follower, checking every answer, every record's lock and both layers after each step; F2, each case by name. `wire`'s goldens gain a record and a remove of nothing with a lock. Each red on the code before or a planted form, and with each rule off.
 
@@ -1028,7 +1028,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 Closed, and still cited by number:
 - **1.** The log end is read by a walk (5.6 pick 1).
 - **14.** Twelve rules turn no table of the simulator red, since no world draws what they judge. `crates/sim-run/tests/kernel.rs` pins them so (`undrawn`), and each bites in the kernel's own tests.
-- **16.** A plain field write's row is checked (5.16 pick 5).
+- **16.** A plain field write's row is checked, and a merge's (5.16 pick 5).
 - **29.** The writer time a ttl counts from never goes back in a term (5.13).
 - **31.** A quiet group's row expires at a tick, with no write to wake it (5.13).
 

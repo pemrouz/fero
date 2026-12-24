@@ -92,7 +92,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 76] = [
+const COPY_SITES: [(&str, &str, usize, &str); 77] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -269,6 +269,13 @@ const COPY_SITES: [(&str, &str, usize, &str); 76] = [
         "set_at",
         2,
         "brought in and called: the row after an op's result, made only to measure it when it might pass 64 MiB \
+         (`writer-judging.8`), into the judge's own room, never into the batch",
+    ),
+    (
+        "end_value.rs",
+        "set_each",
+        2,
+        "brought in and called: the row after a merge's keys, made only to measure it when it might pass 64 MiB \
          (`writer-judging.8`), into the judge's own room, never into the batch",
     ),
     (

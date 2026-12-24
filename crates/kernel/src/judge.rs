@@ -97,7 +97,7 @@ use crate::batch::{Fit, Put, Written, RECORD_MOST, ROOM_MOST};
 use crate::chunks::Chunks;
 use crate::effect::{Answer, Effects, Reply, Verdict};
 use crate::end::{after, end_of, At, End, Store, Warmed};
-use crate::end_value::{work, EndRead, Found, Want, ROW_NEAR};
+use crate::end_value::{work, EndRead, Found, Sets, Want, ROW_NEAR};
 use crate::group::Group;
 use crate::index::Id;
 use crate::input::{Ask, Held};
@@ -199,9 +199,12 @@ pub(crate) struct Warm {
     /// An op's result, a number in its one legal form: made here, then
     /// copied into its record and its tail row.
     pub(crate) made: alloc::vec::Vec<u8>,
-    /// The row after an op's result, made only to measure it when the
-    /// row might pass 64 MiB (`writer-judging.8`).
+    /// The row after an op's result, a plain field write or a merge, made
+    /// only to measure it when the row might pass 64 MiB
+    /// (`writer-judging.8`).
     pub(crate) edit: alloc::vec::Vec<u8>,
+    /// The room a merge's keys are set in, to measure its row so.
+    pub(crate) each: wire::edit::EachRoom,
 }
 
 impl Warm {
@@ -209,7 +212,8 @@ impl Warm {
     #[cfg(feature = "tally")]
     pub(crate) fn room(&self) -> u64 {
         use crate::tally::cap;
-        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + cap(&self.made) + cap(&self.edit)
+        let made = cap(&self.made) + cap(&self.edit) + self.each.room();
+        cap(&self.hashes) + cap(&self.order) + cap(&self.found) + cap(&self.keyed) + made
     }
 }
 
@@ -731,7 +735,7 @@ impl Group {
                 if end.here {
                     match read.found {
                         Found::Object if rule!("field-records.1", true, off = false) => {
-                            self.merge(c, ask, w, seat, held, fx);
+                            self.merge(c, ask, w, seat, (end.at, read.row), held, fx);
                             return;
                         }
                         Found::Object => {}
@@ -753,7 +757,7 @@ impl Group {
                         // `writer-judging.8`: the record the result makes at
                         // most 1 MiB, and the row after it at most 64 MiB;
                         // else `too-large`, a final refusal.
-                        if self.too_big(c, &ch, false, end.at, read.row, held) {
+                        if self.too_big(c, &ch, Sets::Result, end.at, read.row, held) {
                             self.refuse(ask, w, seat, spot_of(end.at), TOO_LARGE, end.version, fx);
                             return;
                         }
@@ -957,7 +961,7 @@ impl Group {
         if read.refusal.is_some() || self.fails(c, w, end, &read, false) != Some(false) {
             return read;
         }
-        if self.too_big(c, &w.change, true, end.at, read.row, held) {
+        if self.too_big(c, &w.change, Sets::Value, end.at, read.row, held) {
             return EndRead { refusal: Some(TOO_LARGE), ..read };
         }
         read
