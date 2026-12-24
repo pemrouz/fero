@@ -102,7 +102,7 @@ use alloc::vec::Vec;
 
 use crate::ask::TTL_MOST;
 use crate::change::{Change, Steps, Type};
-use crate::num::{len64, put_u16, put_u64, put_varint, varint_len, Reader};
+use crate::num::{len64, put_u16, put_u64, put_varint, varint_into, varint_len, Reader};
 use crate::slot::SLOTS;
 use crate::text::put_text;
 use crate::value::{Check, Keys};
@@ -473,15 +473,26 @@ impl More<'_> {
     /// Appends fields 12, 13 and 15, each when it is there: the length
     /// last, after the lock, as SHAPES 11.11 rule 1 puts a new field.
     fn put(&self, out: &mut Vec<u8>) {
-        if let Some(e) = self.end {
-            put_varint(out, e.end);
-        }
-        if let Some(l) = self.lock {
-            put_text(out, l.name);
-            put_position(out, l.token);
-        }
-        if let Some(e) = self.end {
-            put_varint(out, e.length);
+        match (self.end, self.lock) {
+            // The two numbers in one copy: a ttl's record pays one.
+            (Some(e), None) => {
+                let mut buf = [0u8; 20];
+                let n = varint_into(&mut buf, e.end);
+                let m = varint_into(&mut buf[n..], e.length);
+                out.extend_from_slice(&buf[..n + m]);
+            }
+            (end, lock) => {
+                if let Some(e) = end {
+                    put_varint(out, e.end);
+                }
+                if let Some(l) = lock {
+                    put_text(out, l.name);
+                    put_position(out, l.token);
+                }
+                if let Some(e) = end {
+                    put_varint(out, e.length);
+                }
+            }
         }
     }
 }
