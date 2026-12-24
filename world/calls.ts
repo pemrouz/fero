@@ -37,7 +37,7 @@ import { ASK, beginFrame, readFrame, sealFrame } from '../client/src/codec/frame
 import { slotOfStep } from '../client/src/codec/slot.ts'
 import { install, uninstall } from '../client/src/world.ts'
 import { readCall } from './bytes.ts'
-import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, layout, lineView } from './tape.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, entriesOf, events, isInput, layout, lineView } from './tape.ts'
 import { type RunInfo, type Sim, type Threads, PROJECT } from './wasm.ts'
 import { OWN, methodTable } from './server-app.ts'
 
@@ -502,7 +502,7 @@ const replayLife = async (feed: Feed, run: RunInfo, server: number, life: number
 
   let k = 0, input = 0
   for (const [e, ev] of evs.entries()) {
-    if (ev.kind !== TAPE.digest) input++
+    if (isInput(ev.kind)) input++
     if (ev.kind === TAPE.tick) {
       lastTick = Number(new DataView(ev.body.buffer, ev.body.byteOffset + 8, 8).getBigUint64(0, true))
       continue

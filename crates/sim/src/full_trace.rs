@@ -233,6 +233,10 @@ fn read_tape(life: u64, member: [u8; 16], every: u32, bytes: &[u8], view: &View<
             owed = false;
             continue;
         }
+        // A seal held is no input of its own (SHAPES 10.4, kind 27).
+        if let Event::Held = e {
+            continue;
+        }
         if owed {
             return Err(format!("event {n}: input {} came before the digest owed after input {inputs}", inputs + 1));
         }

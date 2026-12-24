@@ -17,7 +17,7 @@ import { ASK } from '../client/src/codec/frame.ts'
 import { frameEvent, messagesOf } from './frames.ts'
 import { readArgs } from './options.ts'
 import { Red, Runner } from './runner.ts'
-import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, segments } from './tape.ts'
+import { CALL_KINDS, type SeedTrace, type ServerTrace, TAPE, calledOf, events, isInput, segments } from './tape.ts'
 import { readCall } from './bytes.ts'
 import { DEFAULT_THREADS, ROOT, THREADS, type Threads, loadModule, modulePath } from './wasm.ts'
 
@@ -73,7 +73,7 @@ export const countServer = (t: ServerTrace): ServerCount => {
     tape += tp.length
     for (const e of events(tp)) {
       if (e.kind === TAPE.digest) digests++
-      else inputs++
+      else if (isInput(e.kind)) inputs++
       add(kinds, e.kind === TAPE.frame || e.kind === TAPE.part ? `${e.kind} ${frameSort(e.body, e.kind === TAPE.part)}` : String(e.kind), e.bytes.length)
     }
   }

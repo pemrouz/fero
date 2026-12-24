@@ -632,7 +632,7 @@ mod tests {
         let (mut inputs, mut named, mut marks) = (0, Vec::new(), Vec::new());
         for (from, _) in ends(tape) {
             match wire::Reader::new(&tape[from..]).tape_event().expect("an event reads") {
-                Event::Digest { .. } => continue,
+                Event::Digest { .. } | Event::Held => continue,
                 Event::Pointed { rows, .. } | Event::PartPointed { rows, .. } => {
                     named.extend(wire::tape::chains(rows).next().map(|n| (from, inputs, n)));
                 }

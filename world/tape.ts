@@ -36,10 +36,12 @@ const ROW_HEAD = 40
 const MAGIC_0 = 0xf5
 /**
  * The tape's event kinds the world's tools read (SHAPES 11.10): the line's calls, as the line names
- * them; a frame, taken whole or in part; the effects digest, which is no input; a hand-off between a
- * life's threads; and the front's record of a line call, where a life has several.
+ * them; a frame, taken whole or in part; the effects digest and a seal held, which are no inputs; a
+ * hand-off between a life's threads; and the front's record of a line call, where a life has several.
  */
-export const TAPE = { ...KIND, frame: 1, tick: 3, boot: 6, linkUp: 9, linkDown: 10, digest: 17, hand: 23, called: 24, part: 25 } as const
+export const TAPE = { ...KIND, frame: 1, tick: 3, boot: 6, linkUp: 9, linkDown: 10, digest: 17, hand: 23, called: 24, part: 25, held: 27 } as const
+/** Whether an event of kind `kind` is an input: neither a digest nor a seal held (SHAPES 10.4). */
+export const isInput = (kind: number): boolean => kind !== TAPE.digest && kind !== TAPE.held
 /** The kinds of the line's calls but a read of health, which the world's main threads never make and no line view holds. */
 export const CALL_KINDS: ReadonlySet<number> = new Set(Object.values(KIND).filter((k) => k !== KIND.health))
 /** The form of a hand-off that gathers a thread for a take. */
