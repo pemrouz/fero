@@ -119,6 +119,13 @@ impl<'a> Hello<'a> {
         }
     }
 
+    /// A member's `HELLO` of protocol `version`, its lowest too: member id
+    /// `member` and disk id `disk`, no code hash and no fold version.
+    #[must_use]
+    pub const fn member(project: &'a str, version: u8, member: [u8; 16], disk: [u8; 16], nonce: [u8; 16]) -> Hello<'a> {
+        Hello { role: Role::Member, member, disk, ..Hello::client(project, version, nonce) }
+    }
+
     /// Its code hashes, each 16 bytes.
     pub fn hashes(&self) -> impl Iterator<Item = &[u8]> {
         self.hashes.chunks(16)

@@ -21,7 +21,7 @@ use common::jr::{booted, journal, mark, rows_of, send, Machine, Rows, GA, GB, GC
 use kernel::{resource_id, Dials, LineCall, Node, NodeIn, NodeOpts, NodeOut, Restore, Row, Tape};
 use wire::answer::Member;
 use wire::frame;
-use wire::link::{put_hello, Hello, Role};
+use wire::link::{put_hello, Hello};
 use wire::raft::{self as rv, AppendHead, Data, Head, Kind, Vote};
 use wire::tape::{Group, Hand, Header};
 
@@ -56,7 +56,7 @@ fn head(from: u64, to: u64, term: u64) -> Head {
 
 fn hello(member: [u8; 16]) -> Vec<u8> {
     let mut m = Vec::new();
-    let h = Hello { role: Role::Member, member, ..Hello::client("shop", 1, [5; 16]) };
+    let h = Hello::member("shop", 1, member, [0; 16], [5; 16]);
     put_hello(&mut m, &h).unwrap();
     m[6..].to_vec()
 }

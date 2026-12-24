@@ -407,7 +407,7 @@ impl<'a> Iterator for Asks<'a> {
 /// sends it once, first.
 pub(crate) fn hello(project: &str, member: [u8; 16], disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello { role: Role::Member, member, disk, ..Hello::client(project, VERSION, nonce(seed, link)) };
+    let h = Hello::member(project, VERSION, member, disk, nonce(seed, link));
     put_hello(out, &h).expect("kernel: a project's name past 4 GiB does not fit a HELLO");
     seal(out, &[]);
 }

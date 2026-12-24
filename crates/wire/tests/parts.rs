@@ -212,7 +212,7 @@ fn a_member_may_send_answers_and_raft_verbs_and_a_client_may_not() {
 #[test]
 fn a_hello_a_picture_or_a_delta_is_never_taken() {
     let mut hello = Vec::new();
-    let h = Hello { role: Role::Member, member: [9; 16], ..Hello::client("shop", 1, [5; 16]) };
+    let h = Hello::member("shop", 1, [9; 16], [0; 16], [5; 16]);
     put_hello(&mut hello, &h).unwrap();
     let mut snap = Vec::new();
     let at = begin_snap(&mut snap, 1, false, true, &[]);

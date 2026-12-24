@@ -275,12 +275,7 @@ impl Inbound {
 /// id, life's seed and link.
 pub fn hello(c: &Cluster, disk: [u8; 16], seed: &[u8; 16], link: u32, out: &mut Vec<u8>) {
     frame::begin(out);
-    let h = Hello {
-        role: Role::Member,
-        member: c.mine().name,
-        disk,
-        ..Hello::client(&c.project, VERSION, nonce(seed, link))
-    };
+    let h = Hello::member(&c.project, VERSION, c.mine().name, disk, nonce(seed, link));
     // A project's name past 4 GiB is no project `hosts` names.
     let _ = put_hello(out, &h);
     let _ = frame::seal(out, VERSION, &[]);
