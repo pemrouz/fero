@@ -59,6 +59,10 @@
 //!   the flushed log of a majority of the servers.
 //! - `flow`: `Node::faults()` stays empty. Its watch of local readers is
 //!   the world's (`full.rs`), since it reads the disks.
+//! - `new-peer` and `voters` are the world's (`full_machines.rs`), since
+//!   they read which machine is at each link's other end, which started
+//!   and which were killed for good; `frames` hands `new-peer` each Raft
+//!   message's head as it reads the verb ([`Monitor::raft_heads`]).
 //!
 //! `finish` is the world's own, at the end of a seed (`full.rs`).
 
@@ -243,6 +247,10 @@ pub struct Monitor {
     /// How many answers a client link or a kind 9 item carried with each
     /// refusal code (spec/SHELL.md 2.15).
     pub refused: BTreeMap<u8, u64>,
+    /// The head of each Raft message the step sent, for `new-peer`: its
+    /// link, field 2 (the sender's peer id), field 3 (the receiver's), and
+    /// whether it is a read index's ask.
+    pub(crate) raft_heads: Vec<(u32, u64, u64, bool)>,
 }
 
 /// What the monitors saw, for the tests' coverage.
@@ -348,6 +356,7 @@ impl Monitor {
         self.sessions = resource_id(PROJECT, "#sessions");
         self.counts = Counts::default();
         self.refused.clear();
+        self.raft_heads.clear();
     }
 
     /// The world counts the bytes a server's kernel thread handed out on
@@ -887,6 +896,10 @@ impl Monitor {
                         let rv = wire::raft::read(v, m.flags, m.body, wire::raft::MOST).unwrap_or_else(|e| {
                             panic!("monitor: frames: server {server} sent Raft verb {v:#x} that does not read: {e:?}")
                         });
+                        let h = rv.head();
+                        let asks =
+                            matches!(&rv, wire::raft::Raft::Append(a) if a.fields.kind == wire::raft::Kind::ReadIndex);
+                        self.raft_heads.push((*link, h.from, h.to, asks));
                         if let wire::raft::Raft::Append(a) = rv {
                             for e in a.entries().filter_map(|e| e.batch) {
                                 let _ = wire::batch::read(e, &mut self.keys).unwrap_or_else(|e| {

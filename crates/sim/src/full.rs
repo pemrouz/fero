@@ -10,10 +10,10 @@
 //! `s` has peer id `s + 1`, a member id of 16 bytes each `s + 1`, and the
 //! address `s<s>`. The project is `shop`.
 //!
-//! **Lives.** A server's life is 1 at `reset` and one more at each
-//! `restart`; each life has its own seed, Node and tape (`every` 1), whose
-//! header holds the life and the member id. Every life's tape is kept until
-//! the next `reset`.
+//! **Lives.** A server's life is 1 at `reset` (0 until its first start, on
+//! a machine that starts late) and one more at each `restart`; each life
+//! has its own seed, Node and tape (`every` 1), whose header holds the life
+//! and the member id. Every life's tape is kept until the next `reset`.
 //!
 //! **Links.** A network message is a dial, a frame or an end. The server dialed sends its own `HELLO` first; a server's end takes
 //! the other end's first frame apart, its `HELLO` into `LinkUp` and the
@@ -47,9 +47,10 @@
 //! one whose cursor starts every slot at 0 skips none and, at `finish`, has
 //! every batch up to its group's applied index.
 
-use crate::exec::{Chaos, Out, World};
+use crate::exec::{Change, Chaos, Out, World};
 use crate::full_disk::{first_applied, flush_ticks, pieces, spread, Disk as Store, Held, Piece, PIECE};
 use crate::full_journal::{Journal, Rot};
+pub use crate::full_machines::{Changes, Machines};
 use crate::full_monitor::{Monitor, Role, Seen};
 use crate::full_threads::{self as threads, Heard, Hub};
 use crate::num::{ix, ix64, len64};
@@ -74,11 +75,11 @@ pub const START_MS: u64 = 1_700_000_000_000;
 /// The project every Node serves.
 pub const PROJECT: &str = "shop";
 
-/// The servers' addresses, by server number.
-pub const ADDRESSES: [&str; 3] = ["s0", "s1", "s2"];
+/// The addresses machines run under, by name (`full_machines`).
+pub const ADDRESSES: [&str; 4] = ["s0", "s1", "s2", "s3"];
 
-/// The most servers and clients a configuration has.
-pub const MAX_SERVERS: u32 = 3;
+/// The most servers (machines) and clients a configuration has.
+pub const MAX_SERVERS: u32 = 4;
 
 /// The trap table's words a kernel thread: the tape's address, its length
 /// before the step under way, the end of the room kept for that step, and
@@ -174,6 +175,8 @@ pub struct FullConfig {
     /// Whether a flush takes one of E-01's one-writer times, drawn, not
     /// one tick (`disk`).
     pub e01: bool,
+    /// The changes its seeds make to its machines (spec/HEAL.md 5.1).
+    pub changes: Changes,
 }
 
 impl FullConfig {
@@ -206,6 +209,7 @@ impl FullConfig {
         thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
+        changes: Changes::None,
     };
 
     /// `solo`: one server, one client, `orders`; crashes, no cut, no loss,
@@ -236,6 +240,7 @@ impl FullConfig {
         thread_queue_cap: kernel::flow::QUEUE_CAP,
         frame_budget: kernel::flow::FRAME_BUDGET,
         e01: false,
+        changes: Changes::None,
     };
 
     /// `derive`: `base`, where server 0's lives run a deriver outside Rust
@@ -344,8 +349,10 @@ impl FullConfig {
     }
 
     /// The configurations, by name, in the WASM build's order.
-    pub const ALL: [&'static str; 12] =
-        ["base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk"];
+    pub const ALL: [&'static str; 15] = [
+        "base", "solo", "derive", "crash", "two", "methods", "behind", "cut", "cut-one", "churn", "still", "disk",
+        "grow", "heal", "wipe",
+    ];
 
     /// A configuration by its name.
     #[must_use]
@@ -363,6 +370,9 @@ impl FullConfig {
             "churn" => Some(FullConfig::CHURN),
             "still" => Some(FullConfig::STILL),
             "disk" => Some(FullConfig::DISK),
+            "grow" => Some(FullConfig::GROW),
+            "heal" => Some(FullConfig::HEAL),
+            "wipe" => Some(FullConfig::WIPE),
             _ => None,
         }
     }
@@ -392,7 +402,7 @@ pub enum ClientEvent {
 
 /// One end of a link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EndAt {
+pub(crate) enum EndAt {
     /// A server's end, by Node's link number; none until the dial comes.
     Server { server: u32, link: Option<u32> },
     /// A client's end, by the client's own link number.
@@ -400,7 +410,7 @@ enum EndAt {
 }
 
 impl EndAt {
-    fn endpoint(self) -> u32 {
+    pub(crate) fn endpoint(self) -> u32 {
         match self {
             EndAt::Server { server, .. } => server,
             EndAt::Client { client, .. } => client,
@@ -420,7 +430,7 @@ enum Item {
 /// A link of the world. End 0 dialed end 1.
 #[derive(Debug)]
 pub(crate) struct Link {
-    ends: [EndAt; 2],
+    pub(crate) ends: [EndAt; 2],
     pub(crate) member: bool,
     /// The next place to send from each end.
     sent: [u32; 2],
@@ -737,6 +747,8 @@ pub struct FullWorld {
     /// The member links' messages the chaos lost, each to go again at its
     /// sender's next tick: sender, receiver, message (spec/SHELL.md 5.1).
     again: Vec<(u32, u32, Msg)>,
+    /// This seed's machines: their names, changes and kills.
+    pub machines: Machines,
 }
 
 /// A local reader in log mode the `flow` monitor watches: each batch it
@@ -784,6 +796,7 @@ impl FullWorld {
             rot: Rot::default(),
             fresh: BTreeMap::new(),
             again: Vec::new(),
+            machines: Machines::default(),
         };
         w.reset(0);
         w
@@ -1023,7 +1036,7 @@ impl FullWorld {
         let life = u64::from(s.life);
         // A life numbers its points from 1: the last life's are gone.
         self.fresh.retain(|&(at, _), _| at != server);
-        self.journals[ix(server)].segment_at(life, member_id(server), first);
+        self.journals[ix(server)].segment_at(life, member_id(self.machines.name(server)), first);
         for t in 0..TRAP_THREADS {
             let at = ix(trap_row(server, t));
             self.trap[at..at + 4].fill(0);
@@ -1038,12 +1051,14 @@ impl FullWorld {
         let thread = crate::num::len32(&s.threads);
         assert!(thread < TRAP_THREADS, "monitor: world: server {server}'s life made more than {TRAP_THREADS} threads");
         let (_, seed) = life_seed_of(self.seed, server, s.life);
-        let members = members(self.cfg.servers);
+        let members = members(self.cfg.names());
+        let member = member_id(self.machines.name(server));
+        self.machines.made(server, self.cfg.names());
         let d = inside_dials(s.first, self.setting);
         let raft = kernel::Dials { memory_cap: self.memory_cap.unwrap_or(d.memory_cap), ..d };
         let mut node = Node::new(&NodeOpts {
             project: PROJECT,
-            member: member_id(server),
+            member,
             seed,
             index_key: kernel::index::Key::FIXED,
             members: &members,
@@ -1067,7 +1082,7 @@ impl FullWorld {
             links: BTreeSet::new(),
             pinged: BTreeMap::new(),
         });
-        let header = Header { epoch: u64::from(s.life), member: member_id(server) };
+        let header = Header { epoch: u64::from(s.life), member };
         let tape = self.every.map_or_else(Tape::off, |every| Tape::new(&header, every));
         // The trap table names the thread's tape at once, with no step
         // under way: an empty room, so a trap before its first step reads
@@ -1087,6 +1102,7 @@ impl FullWorld {
     /// its monitors, then what it handed out.
     pub(crate) fn node_step(&mut self, server: u32, thread: u32, input: NodeIn<'_>, room: u64, out: &mut Out<'_, Msg>) {
         self.arm();
+        self.machines.voters_started();
         self.told(server, thread, &input);
         let kind = kind_of(&input);
         let seen = seen(&input);
@@ -1156,6 +1172,7 @@ impl FullWorld {
         out.trace.u64(tape.digest());
         let role = |l: u32| roles.get(&l).copied();
         self.monitor.step((server, thread), &seen, waiting, nout, node, &role);
+        self.new_peers(server);
         if self.setting != Setting::One {
             self.stepped(server, thread, &seen, &role);
         }
@@ -1301,19 +1318,20 @@ impl FullWorld {
 
     /// `durable` (spec/SHELL.md 5.1), under `Inside`: an entry a copy
     /// applied, of group `key` at `index` in `term`, is in the flushed log
-    /// of a majority of the servers. Checked at each apply, after each
-    /// crash, and at the seed's end.
+    /// of a majority of the names, each the first machine under it, which
+    /// keeps what it flushed when killed (spec/HEAL.md 5.1). Checked at
+    /// each apply, after each crash, and at the seed's end.
     ///
     /// # Panics
     /// `monitor: durable: ...` when it is not.
     fn durable(&self, key: ([u8; 16], u16), index: u64, term: u64) {
         let held = |d: &Store| d.flushed.get(&key).and_then(|l| l.entries.get(&index)).is_some_and(|e| e.0 == term);
-        let n = len64(&self.store.iter().filter(|d| held(d)).collect::<Vec<_>>());
+        let names = self.cfg.names();
+        let n = len64(&self.store.iter().take(ix(names)).filter(|d| held(d)).collect::<Vec<_>>());
         assert!(
-            2 * n > u64::from(self.cfg.servers),
-            "monitor: durable: group {} index {index} of term {term}, applied, is in the flushed log of {n} of {} servers",
+            2 * n > u64::from(names),
+            "monitor: durable: group {} index {index} of term {term}, applied, is in the flushed log of {n} of {names} servers",
             key.1,
-            self.cfg.servers
         );
     }
 
@@ -2375,7 +2393,7 @@ impl FullWorld {
         out.trace.u8(1);
         out.trace.varint(u64::from(link));
         out.trace.bytes(address);
-        let server = (0..self.cfg.servers).find(|&k| ADDRESSES[ix(k)].as_bytes() == address);
+        let server = self.machines.at(address);
         let c = &mut self.clients[ix(client - self.cfg.servers)];
         let Some(server) = server.filter(|_| !c.links.contains_key(&link)) else {
             c.inbox.push_back(ClientEvent::Down { link });
@@ -2434,7 +2452,7 @@ impl FullWorld {
     pub fn unsettled(&self) -> Option<String> {
         let mut last: BTreeMap<([u8; 16], u16), (u32, u64)> = BTreeMap::new();
         let mut opened = None;
-        for k in 0..self.cfg.servers {
+        for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
             let s = &self.servers[ix(k)];
             if !s.up {
                 return Some(format!("server {k} is down"));
@@ -2535,7 +2553,7 @@ impl FullWorld {
             self.durable(key, index, term);
         }
         let mut rows: BTreeMap<([u8; 16], u16), Rows> = BTreeMap::new();
-        for k in 0..self.cfg.servers {
+        for k in (0..self.cfg.servers).filter(|&k| !self.machines.is_gone(k)) {
             let s = &self.servers[ix(k)];
             assert!(s.up, "monitor: finish: a server is down");
             for (number, id) in &s.numbers {
@@ -2608,35 +2626,37 @@ impl FullWorld {
         self.monitor.last_owed(server, now)
     }
 
-    /// The committed log of group `group` of resource `name`, as server 0's
-    /// copy applied it, for the client's monitors at a seed's end (client
-    /// DESIGN 5.1): the bytes of each entry that holds a batch, from index
-    /// 1 to the copy's applied index, one after another into `out`, which
-    /// is cleared first. Each batch starts with its own length (SHAPES 5.3
-    /// field 1). It reads the world and changes nothing.
+    /// The committed log of group `group` of resource `name`, as the first
+    /// machine not killed for good applied it (spec/HEAL.md 5.1), for the
+    /// client's monitors at a seed's end (client DESIGN 5.1): the bytes of
+    /// each entry that holds a batch, from index 1 to the copy's applied
+    /// index, one after another into `out`, which is cleared first. Each
+    /// batch starts with its own length (SHAPES 5.3 field 1). It reads the
+    /// world and changes nothing.
     ///
     /// # Errors
-    /// What is missing, in words: server 0 down, the resource not open
+    /// What is missing, in words: that server down, the resource not open
     /// there, or an entry at or below the applied index its disk lacks.
     pub fn log(&self, name: &str, group: u16, out: &mut Vec<u8>) -> Result<(), String> {
         out.clear();
         let id = resource_id(PROJECT, name);
-        let s = &self.servers[0];
+        let k = (0..self.cfg.servers).find(|&k| !self.machines.is_gone(k)).unwrap_or(0);
+        let s = &self.servers[ix(k)];
         if !s.up {
-            return Err(String::from("server 0 is down"));
+            return Err(format!("server {k} is down"));
         }
         let number = s.numbers.iter().find(|(_, r)| **r == id).map(|(n, _)| *n);
-        let number = number.ok_or_else(|| format!("{name} is not open on server 0"))?;
+        let number = number.ok_or_else(|| format!("{name} is not open on server {k}"))?;
         let held = s.holder(number, group).and_then(|n| n.group(number, group));
-        let (g, _) = held.ok_or_else(|| format!("{name} has no group {group} on server 0"))?;
+        let (g, _) = held.ok_or_else(|| format!("{name} has no group {group} on server {k}"))?;
         let applied = g.applied();
-        if self.hard_commit(0, id, group).is_none() {
-            return Err(format!("group {group} of {name} has no disk on server 0"));
+        if self.hard_commit(k, id, group).is_none() {
+            return Err(format!("group {group} of {name} has no disk on server {k}"));
         }
         for index in 1..=applied {
             let e = self
-                .entry_data(0, id, group, index)
-                .ok_or_else(|| format!("group {group} of {name}: server 0's disk lacks index {index}"))?;
+                .entry_data(k, id, group, index)
+                .ok_or_else(|| format!("group {group} of {name}: server {k}'s disk lacks index {index}"))?;
             out.extend_from_slice(&e);
         }
         Ok(())
@@ -2966,9 +2986,20 @@ impl World for FullWorld {
         for t in &mut self.trap {
             *t = 0;
         }
+        self.machines.reset(&self.cfg, seed);
         for s in 0..self.cfg.servers {
-            self.new_life(s);
+            if self.machines.starts_at_once(s) {
+                self.new_life(s);
+            }
         }
+    }
+
+    fn changes(&self) -> Vec<Change> {
+        self.machines.changes.clone()
+    }
+
+    fn gone(&mut self, server: u32) {
+        self.machines.kill(server);
     }
 
     fn tick(&mut self, server: u32, out: &mut Out<'_, Msg>) {

@@ -20,6 +20,9 @@
 //! client is lost by a chance of its own. A world with no clients runs exactly
 //! as before: none of this draws from the seed or enters the trace.
 //!
+//! A world may plan **changes to its machines** ([`World::changes`], spec/HEAL.md
+//! 5.1): a late first start, and a kill for good. They draw nothing.
+//!
 //! A scripted run, or a world's own trigger, can act at once between ticks:
 //! [`Exec::crash_now`], [`Exec::cut_now`], [`Exec::cut_peers_now`],
 //! [`Exec::restart_now`] and [`Exec::heal`]. None of them draws from the
@@ -85,6 +88,14 @@ impl Chaos {
         delay_min: 1,
         delay_span: 1,
     };
+}
+
+/// A change a seed plans to a world's machines: a first start in phase 3 of
+/// tick `at`, down until then, or a kill for good in phase 1 of tick `at`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Start { at: u32, server: u32 },
+    Kill { at: u32, server: u32 },
 }
 
 /// A message a world wants sent.
@@ -195,6 +206,12 @@ pub trait World {
     fn cut(&mut self, server: u32, now: u32, until: u32, peers: bool) {
         let _ = (server, now, until, peers);
     }
+    /// This seed's changes to its machines, asked after [`World::reset`].
+    fn changes(&self) -> Vec<Change> {
+        Vec::new()
+    }
+    /// A machine killed for good, after its crash if it was up.
+    fn gone(&mut self, _server: u32) {}
     /// Back to the first state, for this seed.
     fn reset(&mut self, seed: u64);
     /// One tick of the clock on one live server.
@@ -238,6 +255,7 @@ const T_CLIENT_TICK: u8 = 0x0c;
 const T_CUT_PEERS: u8 = 0x0d;
 const T_START: u8 = 0x0e;
 const T_TURN: u8 = 0x0f;
+const T_KILL: u8 = 0x10;
 
 /// Where a run stands between two calls of [`Exec::step`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -268,6 +286,9 @@ pub struct Exec<W: World> {
     now: u32,
     alive: Vec<bool>,
     down_until: Vec<u32>,
+    /// The machines killed for good, and this seed's kills: tick, server.
+    gone: Vec<bool>,
+    kills: Vec<(u32, u32)>,
     outbox: Vec<Outgoing<W::Msg>>,
     due: Vec<Envelope<W::Msg>>,
     /// The world's answer to [`World::starts_outside`].
@@ -285,9 +306,6 @@ impl<W: World> Exec<W> {
     pub fn new(world: W) -> Exec<W> {
         let n = world.servers();
         let k = world.clients();
-        // Clients are never down, so they are alive for good.
-        let alive = vec![true; ix(n + k)];
-        let down_until = vec![0; ix(n + k)];
         let outside = world.starts_outside();
         let clients_out = world.clients_outside();
         Exec {
@@ -298,8 +316,11 @@ impl<W: World> Exec<W> {
             trace: Trace::new(),
             events: 0,
             now: 0,
-            alive,
-            down_until,
+            // Clients are never down, so they are alive for good.
+            alive: vec![true; ix(n + k)],
+            down_until: vec![0; ix(n + k)],
+            gone: vec![false; ix(n + k)],
+            kills: Vec::new(),
             outbox: Vec::new(),
             due: Vec::new(),
             outside,
@@ -363,23 +384,28 @@ impl<W: World> Exec<W> {
         self.trace = Trace::new();
         self.events = 0;
         self.now = 0;
-        for a in &mut self.alive {
-            *a = true;
-        }
-        for d in &mut self.down_until {
-            *d = 0;
-        }
+        self.alive.fill(true);
+        self.down_until.fill(0);
+        self.gone.fill(false);
         self.outbox.clear();
         self.due.clear();
         self.at = At::Between;
         self.starts.clear();
         self.world.reset(seed);
+        self.kills.clear();
+        for c in self.world.changes() {
+            match c {
+                Change::Start { at, server } => (self.alive[ix(server)], self.down_until[ix(server)]) = (false, at),
+                Change::Kill { at, server } => self.kills.push((at, server)),
+            }
+        }
         self.outside = self.world.starts_outside();
         self.clients_out = self.world.clients_outside();
         self.trace.u8(T_SEED);
         self.trace.varint(seed);
         if self.outside {
-            self.starts.extend(0..self.world.servers());
+            let alive = &self.alive;
+            self.starts.extend((0..self.world.servers()).filter(|&s| alive[ix(s)]));
         }
     }
 
@@ -453,6 +479,10 @@ impl<W: World> Exec<W> {
         let c = self.chaos;
         self.trace.u8(T_TICK);
         self.trace.varint(u64::from(now));
+        let due: Vec<u32> = self.kills.iter().filter(|k| k.0 == now).map(|k| k.1).collect();
+        for server in due {
+            self.kill(server);
+        }
 
         if self.rng.chance(c.crash_per_1000) {
             let s = self.rng.below(n);
@@ -485,7 +515,7 @@ impl<W: World> Exec<W> {
     fn restarts(&mut self, from: u32) {
         let now = self.now;
         for s in from..self.world.servers() {
-            if !self.alive[ix(s)] && self.down_until[ix(s)] == now {
+            if !self.alive[ix(s)] && !self.gone[ix(s)] && self.down_until[ix(s)] == now {
                 self.alive[ix(s)] = true;
                 self.trace.u8(T_RESTART);
                 self.trace.varint(u64::from(s));
@@ -629,13 +659,22 @@ impl<W: World> Exec<W> {
         self.world.cut(server, self.now, until, true);
     }
 
+    /// Kills a server for good: crashed if up, never restarted, not by heal.
+    fn kill(&mut self, server: u32) {
+        self.trace.u8(T_KILL);
+        self.trace.varint(u64::from(server));
+        let _ = self.crash_now(server, u32::MAX);
+        self.gone[ix(server)] = true;
+        self.world.gone(server);
+    }
+
     /// Restarts a server that is down, at once. The same effect and trace as
     /// a restart at the end of a crash; in a world whose starts run outside,
     /// the next [`Exec::step`] gives its start first. Returns false if it was
-    /// up.
+    /// up or is gone for good.
     pub fn restart_now(&mut self, server: u32) -> bool {
         assert!(server < self.world.servers(), "only a server restarts");
-        if self.alive[ix(server)] {
+        if self.alive[ix(server)] || self.gone[ix(server)] {
             return false;
         }
         self.alive[ix(server)] = true;
@@ -772,6 +811,7 @@ mod tests {
         /// Each cut the world was told of: server, now, until, peers.
         cuts: Vec<(u32, u32, u32, bool)>,
         log: Vec<Ev>,
+        changes: Vec<Change>,
     }
 
     /// What the toy saw, in order.
@@ -829,8 +869,12 @@ mod tests {
         fn cut(&mut self, server: u32, now: u32, until: u32, peers: bool) {
             self.cuts.push((server, now, until, peers));
         }
+        fn changes(&self) -> Vec<Change> {
+            self.changes.clone()
+        }
         fn reset(&mut self, _seed: u64) {
-            *self = Tiny { outside: self.outside, clients_out: self.clients_out, ..Tiny::default() };
+            let changes = core::mem::take(&mut self.changes);
+            *self = Tiny { outside: self.outside, clients_out: self.clients_out, changes, ..Tiny::default() };
         }
         fn tick(&mut self, server: u32, out: &mut Out<'_, u32>) {
             assert!(out.now < 100_000, "the run did not end by tick 100,000");
@@ -880,8 +924,7 @@ mod tests {
 
     #[test]
     fn clients_are_ticked_after_the_servers_and_told_the_tick() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, Chaos::CALM);
+        let mut e = begun(Tiny::default(), Chaos::CALM);
         run(&mut e, 3);
         let want = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1), (0, 2), (1, 2), (2, 2)];
         assert_eq!(e.world().ticks, want);
@@ -891,8 +934,7 @@ mod tests {
 
     #[test]
     fn a_peers_cut_keeps_the_client_links() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, Chaos::CALM);
+        let mut e = begun(Tiny::default(), Chaos::CALM);
         e.cut_peers_now(0, 100);
         run(&mut e, 5);
         assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (0, 4, 4));
@@ -901,8 +943,7 @@ mod tests {
 
     #[test]
     fn a_plain_cut_blocks_the_client_links_too() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, Chaos::CALM);
+        let mut e = begun(Tiny::default(), Chaos::CALM);
         e.cut_now(0, 100);
         run(&mut e, 5);
         assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (0, 0, 0));
@@ -910,8 +951,7 @@ mod tests {
 
     #[test]
     fn heal_ends_the_cuts_and_restarts() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, Chaos::CALM);
+        let mut e = begun(Tiny::default(), Chaos::CALM);
         e.cut_now(0, 100);
         e.cut_peers_now(1, 100);
         assert!(e.crash_now(1, u32::MAX));
@@ -931,8 +971,7 @@ mod tests {
 
     #[test]
     fn a_crash_now_restarts_at_its_tick() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, Chaos::CALM);
+        let mut e = begun(Tiny::default(), Chaos::CALM);
         assert!(e.crash_now(0, 2));
         run(&mut e, 3);
         assert_eq!(e.world().restarted, [0]);
@@ -940,11 +979,22 @@ mod tests {
     }
 
     #[test]
+    fn a_late_start_waits_for_its_tick_and_a_kill_is_for_good() {
+        let changes = vec![Change::Start { at: 2, server: 1 }, Change::Kill { at: 3, server: 0 }];
+        let mut e = begun(Tiny { changes, ..Tiny::outside() }, calm(5));
+        assert_eq!(skip(&mut e), [0, 1]);
+        let want = [(0, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (2, 2), (1, 3), (2, 3), (1, 4), (2, 4)];
+        assert_eq!(e.world().ticks, want, "server 1 ticks from tick 2, server 0 to tick 2");
+        assert_eq!((&e.world().crashed[..], &e.world().restarted[..]), (&[0][..], &[1][..]));
+        e.heal();
+        assert!(!e.is_up(0) && !e.restart_now(0) && !e.crash_now(0, u32::MAX));
+    }
+
+    #[test]
     fn each_loss_chance_is_drawn_for_its_own_links() {
         let mut c = Chaos::CALM;
         c.client_loss_per_1000 = 1000;
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, c);
+        let mut e = begun(Tiny::default(), c);
         run(&mut e, 5);
         assert_eq!((got(&e, 0, 1), got(&e, 0, 2), got(&e, 2, 0)), (4, 0, 0));
         c.client_loss_per_1000 = 0;
@@ -958,8 +1008,7 @@ mod tests {
     fn the_longest_delay_arrives() {
         let mut c = Chaos::CALM;
         c.delay_min = MAX_DELAY;
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, c);
+        let mut e = begun(Tiny::default(), c);
         run(&mut e, MAX_DELAY + 1);
         assert_eq!(got(&e, 0, 1), 1);
     }
@@ -974,6 +1023,12 @@ mod tests {
 
     fn calm(ticks: u32) -> Chaos {
         Chaos { ticks, ..Chaos::CALM }
+    }
+
+    fn begun(w: Tiny, chaos: Chaos) -> Exec<Tiny> {
+        let mut e = Exec::new(w);
+        e.begin(1, chaos);
+        e
     }
 
     /// Steps to the end, and at each start runs `app`. Returns the starts,
@@ -1013,8 +1068,7 @@ mod tests {
 
     #[test]
     fn each_server_starts_after_begin_before_the_first_tick() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(2));
+        let mut e = begun(Tiny::outside(), calm(2));
         assert_eq!(e.step(), Outside::Start { server: 0 });
         assert!(e.world().log.is_empty(), "nothing runs before the first start");
         e.act(|w, out| w.hello(0, out));
@@ -1038,8 +1092,7 @@ mod tests {
 
     #[test]
     fn a_restart_stops_for_its_start_before_the_next_restart_and_the_messages() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(3));
+        let mut e = begun(Tiny::outside(), calm(3));
         assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
         assert!(e.crash_now(0, 2) && e.crash_now(1, 2));
         assert_eq!(drive(&mut e), [0, 1]);
@@ -1062,8 +1115,7 @@ mod tests {
 
     #[test]
     fn a_restart_between_steps_starts_at_the_next_step_and_a_crash_takes_it_back() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(2));
+        let mut e = begun(Tiny::outside(), calm(2));
         assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
         assert!(e.crash_now(1, u32::MAX) && e.restart_now(1));
         assert_eq!(e.step(), Outside::Start { server: 1 });
@@ -1078,8 +1130,7 @@ mod tests {
 
     #[test]
     fn end_comes_between_ticks_puts_nothing_in_the_trace_and_comes_again() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(0));
+        let mut e = begun(Tiny::outside(), calm(0));
         assert_eq!(drive(&mut e), [0, 1], "a run of no tick still starts each life");
         assert_eq!(e.now(), 0, "and runs no tick");
         e.begin(1, calm(2));
@@ -1133,8 +1184,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::tick`")]
     fn tick_refuses_a_world_whose_starts_run_outside() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(1));
+        let mut e = begun(Tiny::outside(), calm(1));
         e.tick();
     }
 
@@ -1168,8 +1218,7 @@ mod tests {
 
     #[test]
     fn a_crash_takes_back_its_own_servers_start_alone() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(1));
+        let mut e = begun(Tiny::outside(), calm(1));
         assert!(e.crash_now(1, u32::MAX));
         assert_eq!(skip(&mut e), [0]);
     }
@@ -1196,13 +1245,11 @@ mod tests {
 
     #[test]
     fn begin_drops_the_starts_waiting_and_a_tick_half_run() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(1));
+        let mut e = begun(Tiny::outside(), calm(1));
         e.begin(1, calm(1));
         assert_eq!(skip(&mut e), [0, 1]);
         // From a start in phase 3, a new run is a fresh one.
-        let mut fresh = Exec::new(Tiny::outside());
-        fresh.begin(1, calm(3));
+        let mut fresh = begun(Tiny::outside(), calm(3));
         let want = (drive(&mut fresh), fresh.end(), fresh.world().log.clone());
         both_down_until_2(&mut e, 4);
         assert_eq!(e.step(), Outside::Start { server: 0 });
@@ -1284,8 +1331,7 @@ mod tests {
 
     #[test]
     fn restarts_between_steps_start_in_their_order() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(1));
+        let mut e = begun(Tiny::outside(), calm(1));
         assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
         assert!(e.crash_now(0, u32::MAX) && e.crash_now(1, u32::MAX));
         assert!(e.restart_now(1) && e.restart_now(0));
@@ -1300,8 +1346,7 @@ mod tests {
 
     #[test]
     fn a_restart_or_a_crash_between_steps_inside_a_tick() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(4));
+        let mut e = begun(Tiny::outside(), calm(4));
         assert_eq!((e.step(), e.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
         assert!(e.crash_now(0, 2) && e.crash_now(1, u32::MAX));
         assert_eq!(e.step(), Outside::Start { server: 0 });
@@ -1318,8 +1363,7 @@ mod tests {
     /// away, the end never looked for; this test fails at once, by name.
     #[test]
     fn a_tick_leaves_the_run_between_ticks() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, calm(2));
+        let mut e = begun(Tiny::default(), calm(2));
         e.tick();
         assert_eq!(e.at, At::Between);
     }
@@ -1327,8 +1371,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "a world whose starts run outside runs by `Exec::step`, not `Exec::run`")]
     fn run_refuses_a_world_whose_starts_run_outside() {
-        let mut e = Exec::new(Tiny::outside());
-        e.begin(1, calm(1));
+        let mut e = begun(Tiny::outside(), calm(1));
         e.run();
     }
 
@@ -1368,8 +1411,7 @@ mod tests {
 
     #[test]
     fn a_world_whose_clients_run_outside_stops_after_each_delivery_and_tick() {
-        let mut e = Exec::new(Tiny::clients_out());
-        e.begin(1, calm(3));
+        let mut e = begun(Tiny::clients_out(), calm(3));
         let got = steps(&mut e);
         // Server 0 sends to the client at each tick, with one tick of
         // delay: a delivery in ticks 1 and 2, before the client's tick.
@@ -1400,8 +1442,7 @@ mod tests {
 
     #[test]
     fn a_woken_server_gets_its_turn_after_the_clients_ticks() {
-        let mut e = Exec::new(Tiny { clients_out: true, ..Tiny::outside() });
-        e.begin(1, calm(3));
+        let mut e = begun(Tiny { clients_out: true, ..Tiny::outside() }, calm(3));
         let got = steps(&mut e);
         // The client sends to server 0 at each tick; it lands in the next.
         let want = [
@@ -1435,8 +1476,7 @@ mod tests {
         assert_eq!(b.trace_value(), t.value());
         assert_eq!(b.step(), Outside::End);
         // A server down has no turn, though woken.
-        let mut c = Exec::new(Tiny::outside());
-        c.begin(1, calm(2));
+        let mut c = begun(Tiny::outside(), calm(2));
         assert_eq!((c.step(), c.step()), (Outside::Start { server: 0 }, Outside::Start { server: 1 }));
         assert!(c.crash_now(1, u32::MAX));
         c.world_mut().woke.push(1);
@@ -1466,8 +1506,7 @@ mod tests {
 
     #[test]
     fn the_world_is_told_of_each_cut() {
-        let mut e = Exec::new(Tiny::default());
-        e.begin(1, calm(5));
+        let mut e = begun(Tiny::default(), calm(5));
         e.tick();
         e.cut_now(0, 4);
         e.cut_peers_now(1, 3);
