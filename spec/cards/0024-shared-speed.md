@@ -1,6 +1,6 @@
 # Question 24. One server's write speed on shared kernel threads
 
-**Open from 2026-12-24.** One question, yours under V5-40 (a speed bar). V5-68 said PERF-09 is read again on the laptop once a server's groups have their own kernel threads, and that a miss there comes back to you. This is that card. Its numbers are of commit `3cb44d19` ([perf/laptop/results/2026-12-23](../../perf/laptop/results/2026-12-23/README.md)).
+**Answered 2026-12-24 (see the end); open from 2026-12-24.** One question, yours under V5-40 (a speed bar). V5-68 said PERF-09 is read again on the laptop once a server's groups have their own kernel threads, and that a miss there comes back to you. This is that card. Its numbers are of commit `3cb44d19` ([perf/laptop/results/2026-12-23](../../perf/laptop/results/2026-12-23/README.md)).
 
 **PERF-09 still misses on shared threads.** What next?
 
@@ -37,3 +37,7 @@ Slice 1 ends with PERF-09 at 313,302, 63 % of the bar. The cut rounds go in the 
 The case for it: no step waits on a bar that one cut round likely cannot reach. PERF-11's and P4's rounds may cut the same extra work.
 
 The case against: a bar is missed at a slice's end, and the later slices add work to the same threads. The split's extra work stays until a round happens to cut it.
+
+## Answer
+
+2026-12-24: A, recorded as V5-79 (docs/DECISIONS.md).
