@@ -34,15 +34,12 @@
 //!
 //! **Switching.** The id is hashed while compiling (FNV-1a, 64 bits). One
 //! atomic holds the hash of the rule that is off; 0 means none.
-//! `rule::switch_off("id")` sets it. With `switch-env` the first marker reached
-//! reads the id from the `RULE_OFF` environment variable, and if
-//! `RULE_HIT_FILE` is set, the first time the switched-off marker is reached
-//! an empty file of that name is made (so a runner can tell "no test reaches
-//! this rule" from "tests reach it and stay green").
+//! `rule::switch_off("id")` sets it, and nothing else does: no marker reads
+//! the shell's environment.
 //!
 //! `tools/rule-scan.mjs` checks that no two ledger ids share a hash.
 
-#![cfg_attr(not(any(feature = "switch-env", feature = "plants")), no_std)]
+#![cfg_attr(not(feature = "plants"), no_std)]
 
 #[cfg(feature = "plants")]
 pub mod copy;
@@ -60,8 +57,8 @@ pub const fn hash(id: &str) -> u64 {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
         i += 1;
     }
-    // 0 means "no rule is off" and all ones means "not read yet".
-    if h == 0 || h == u64::MAX {
+    // 0 means "no rule is off".
+    if h == 0 {
         1
     } else {
         h
@@ -72,13 +69,8 @@ pub const fn hash(id: &str) -> u64 {
 mod switch {
     use core::sync::atomic::{AtomicU64, Ordering};
 
-    /// The hash of the rule that is off. 0: none. All ones: not read yet.
-    static OFF: AtomicU64 = AtomicU64::new(START);
-
-    #[cfg(feature = "switch-env")]
-    const START: u64 = u64::MAX;
-    #[cfg(not(feature = "switch-env"))]
-    const START: u64 = 0;
+    /// The hash of the rule that is off. 0: none, which no id hashes to.
+    static OFF: AtomicU64 = AtomicU64::new(0);
 
     /// Switches one rule off, by id. It stays off until `switch_all_on`.
     pub fn switch_off(id: &str) {
@@ -95,36 +87,7 @@ mod switch {
     #[inline]
     #[must_use]
     pub fn on(h: u64) -> bool {
-        let off = OFF.load(Ordering::Relaxed);
-        if off == 0 {
-            return true;
-        }
-        slow(h, off)
-    }
-
-    #[cfg(not(feature = "switch-env"))]
-    fn slow(h: u64, off: u64) -> bool {
-        off != h
-    }
-
-    #[cfg(feature = "switch-env")]
-    #[cold]
-    fn slow(h: u64, mut off: u64) -> bool {
-        if off == u64::MAX {
-            off = std::env::var("RULE_OFF").map_or(0, |id| if id.is_empty() { 0 } else { super::hash(&id) });
-            OFF.store(off, Ordering::Relaxed);
-        }
-        if off != h {
-            return true;
-        }
-        static HIT: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
-        if !HIT.swap(true, Ordering::Relaxed) {
-            if let Some(path) = std::env::var_os("RULE_HIT_FILE") {
-                // A marker file for the test runner; a failure to write it changes nothing.
-                let _ = std::fs::File::create(path);
-            }
-        }
-        false
+        OFF.load(Ordering::Relaxed) != h
     }
 }
 

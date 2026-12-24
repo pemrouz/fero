@@ -11,7 +11,7 @@ A method call goes up to JavaScript, and its handler's writes come down later. A
 How sure it is:
 
 - TLC walked every state of 21 small worlds: one process, and at most five asks, two copies of an ask, two leader changes and one lost link. `kag-c0` keeps every required property there. On the first 13 a writer's order also holds after an `unknown`.
-- [models/leader-path](../leader-path/README.md) runs the same form, now the kernel's own code, over the real Raft port, on seeds.
+- [models/leader-path](../leader-path/README.md) ran the same form, with the kernel's own code, over the real Raft port, on seeds.
 - The model catches 37 of its 50 one-line mistakes (74 %). DEV-03 asks 85 %. V5-45 accepts that for this model alone: "DEV-03 not met, accepted".
 
 **A change at a `stream-numbers` marker** runs the 30 [required runs](#the-required-runs) below, and the two models of [probes/p5](../../probes/p5/README.md). That is gate 11 ([kernel DESIGN](../../crates/kernel/DESIGN.md) 5.4).
@@ -66,7 +66,7 @@ The rows above `O1Def` are the **safety set**: a break of any drops a form.
 
 ## The candidates
 
-A form's name is its kernel side and its client side. `C0` sends each ask at once. `C1` holds a later ask in the client until the writer's earlier call to that partition is answered. Every form passed the safety set with rechain. Cost: the extra copies and commits of two writes behind a call (models/leader-path, `call-behind`).
+A form's name is its kernel side and its client side. `C0` sends each ask at once. `C1` holds a later ask in the client until the writer's earlier call to that partition is answered. Every form passed the safety set with rechain. Cost: the extra copies and commits of two writes behind a call ([models/leader-path](../leader-path/README.md), "What it found that still binds").
 
 | Form | The call's number counts | A later ask of its writer meanwhile | Own rules | Cost | Why it lost |
 |---|---|---|---|---|---|
@@ -76,7 +76,7 @@ A form's name is its kernel side and its client side. `C0` sends each ask at onc
 | `kah-c0` | when taken | held in Rust | 3 | | The order of `kag-c0`, plus asks held in memory and a rule to drop them at a lost leadership |
 | `kbh-c0` | at the end | held in Rust | 4 | | `kbg-c0` and holding |
 | `kbg-c1`, `kbh-c1` | at the end | waits in the client | 3 and 5 | | The kernel side already keeps the order |
-| `ka-c0` | when taken | nothing | 0 | 0 | Breaks `O1Def` on 10 of 13 worlds: the write behind the call lands before the call's own writes. `sim-run` keeps it as the control |
+| `ka-c0` | when taken | nothing | 0 | 0 | Breaks `O1Def` on 10 of 13 worlds: the write behind the call lands before the call's own writes. |
 
 All four forms that count the number at the end (`kb...`) also run a call twice if it is ever sent again with its number.
 
@@ -95,11 +95,11 @@ All four forms that count the number at the end (`kb...`) also run a call twice 
 
 ## What is not modelled
 
-- Rows, guards and real Raft: models/leader-path has them. Here every taken write applies, and no handler throws.
-- Two servers' sessions: that world's script `cross-trees` ([lead_script.rs](../../crates/sim/src/lead_script.rs)) has them.
+- Rows, guards and real Raft: the runs beside a plain model and the full-stack world have them (kernel DESIGN 5.3, [server DESIGN](../../server/DESIGN.md) 5). Here every taken write applies, and no handler throws.
+- Two servers' sessions: the full-stack world has them.
 - Restarts, session lapses, slot moves and floors: probes/p5 checks them on the same take rule. Every answer is kept here.
 - Once names, and a root call, which has no slot and so no stream.
-- A method that acts alone and may run again (V5-69): models/leader-path takes it before its code ([SURFACE](../../spec/SURFACE.md) 5.2).
+- A method that acts alone and may run again (V5-69): the plain model the kernel runs beside takes it before its code ([SURFACE](../../spec/SURFACE.md) 5.2).
 - An answer as a message. The model reads answers from shared state, so it cannot show a deposed leader still answering (left open by V5-45).
 
 **Owed, by the step that first sends a call again with its old number:** the two unwritten rules (V5-45 item 3), and with them the resend runs `kag-c0r-rs-crash`, `-rs-loss` and `-rs-other` passing. Code with both rules on is the frame as run, so its accepted rate is 67.3 % (35 of 52), and the record must say so. Nothing else is owed here.

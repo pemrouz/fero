@@ -1,6 +1,6 @@
 //! `full`: seeds of the full-stack world under the Rust driver.
 
-use crate::args::{flag, panic_text, quiet_hook};
+use crate::args::{flag, panic_text, quiet_hook, rule_off};
 use sim::exec::Exec;
 use sim::full::{FullConfig, FullWorld, Setting};
 use sim::full_client::{run_full_seed, Driver};
@@ -46,7 +46,10 @@ pub(crate) fn full(args: &[String]) -> ExitCode {
         eprintln!("sim-run full: --threads is one, group, or shared2 to shared4");
         return ExitCode::from(2);
     };
-    let plant: Option<&'static str> = flag(args, "--plant").map(|id| &*String::leak(id.to_string()));
+    let plant = match rule_off(args, "full", "--plant") {
+        Ok(plant) => plant,
+        Err(refused) => return refused,
+    };
     let readers = args.iter().any(|a| a == "--readers");
     quiet_hook();
     let new = || {

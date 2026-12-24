@@ -8,7 +8,7 @@
 //! keeps its answer, and drops the answers below the writer's floor
 //! (`stream-numbers.9`).
 //!
-//! **Two layers, as the model's two tables.** Each stream keeps its mark
+//! **Two layers.** Each stream keeps its mark
 //! and its kept answers twice: as applied, which the apply notes, and at
 //! the log end, which the judge and a gain's fold note. A loss and a drop
 //! set the log end of each stream a tail row names back to the applied
@@ -567,7 +567,7 @@ impl Streams {
     }
 
     /// The mark the judge reads: the stream's at the log end. Off, the
-    /// applied one (the leader-path page's plant M1m).
+    /// applied one.
     pub(crate) fn mark(&self, id: u32) -> u64 {
         self.hand(1);
         let s = &self.list[ix(id)];
@@ -628,7 +628,7 @@ impl Streams {
 
 /// Whether a kept answer's record has committed, when entries up to
 /// `commit` have: one named by its batch has not. Off, every kept answer
-/// is taken as committed (the leader-path page's plant s10).
+/// is taken as committed.
 pub(crate) fn committed(k: &Kept, commit: u64) -> bool {
     rule!("stream-numbers.8", k.at & BATCH == 0 && k.at <= commit, off = true)
 }

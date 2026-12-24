@@ -6,7 +6,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::lead::{RESOURCE, SLOTS};
+use crate::words::{RESOURCE, SLOTS};
 use kernel::chunks::CHUNK;
 use kernel::{Answer, Chunks, Effects, EndItem, Entry, Group, GroupOpts, Input, Reply, TableItem, Verdict};
 use wire::ask::{put_ask_marked_write, put_ask_write, AskParts, Guard, Item};
@@ -31,8 +31,8 @@ pub struct Bench {
 }
 
 impl Bench {
-    /// A new group of the world's shape: the world's resource id, group 0,
-    /// the world's two slots.
+    /// A new group of the tables' shape: their resource id, group 0, and two
+    /// slots.
     #[must_use]
     pub fn new() -> Bench {
         let o =
@@ -93,7 +93,7 @@ pub(super) enum Rec<'a> {
     Call(&'a str),
     /// The record a handed-in write leaves: this record in the slot
     /// leader's own stream, 0, its number its sequence and its floor that
-    /// number (the kernel's design, 2.8).
+    /// number (the kernel's design, 3.2).
     Own(&'a Rec<'a>),
 }
 
@@ -414,7 +414,7 @@ pub(super) fn end_mark(b: &Bench) -> Option<u64> {
     found
 }
 
-/// The slot of partition `p` in the world's two slots.
+/// The slot of partition `p` in the tables' two slots.
 pub(super) fn p_slot() -> u32 {
     u32::from(slot_of(b"p", 1))
 }

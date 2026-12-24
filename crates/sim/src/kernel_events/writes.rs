@@ -14,7 +14,7 @@ use super::bench::{
     verdicts, version, waiting, want, want_end_applied, want_end_is_applied, want_judged, want_rows, want_waiting,
     Bench, Rec, Said,
 };
-use crate::lead::{MOVED, NO_LEADER, RESOURCE, UNKNOWN};
+use crate::words::{MOVED, NO_LEADER, RESOURCE, UNKNOWN};
 use kernel::judge::{ABSENT_ROW, BAD_KEY, BAD_SHAPE, CONFLICT, GAP, SPARSE_HOLE};
 use kernel::{EndItem, Entry, Input, TableItem, Verdict};
 use wire::record::Body;

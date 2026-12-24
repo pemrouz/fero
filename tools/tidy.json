@@ -7,7 +7,7 @@
   "trees": {
     "crates/kernel/src/**": 24000, "crates/wire/src/**": 11000, "crates/flow/src/**": 2500, "crates/directory/src/**": 1500,
     "crates/raft/src/**": 6000, "crates/io/src/**": 14000, "crates/node/src/**": 600, "crates/wasm/src/**": 1000,
-    "crates/sim/src/**": 28000, "crates/sim-run/src/**": 2600,
+    "crates/sim/src/**": 19500, "crates/sim-run/src/**": 400,
     "client/src/**": 8500, "server/*.ts": 3500, "server/derive/*.ts": 1500, "world/**": 15000, "tools/**": 3000
   },
   "story": 7,
@@ -27,10 +27,7 @@
     "crates/raft/src/raft.rs": 2650,
     "crates/sim/src/full.rs": 3650,
     "crates/sim/src/full_threads.rs": 2150,
-    "crates/sim/src/lead.rs": 4650,
-    "crates/sim/src/lead_kernel.rs": 1700,
-    "crates/sim/src/lead_plain.rs": 1750,
-    "crates/sim/src/lead_plain_shapes.rs": 1550,
+    "crates/sim/src/beside/shapes.rs": 1550,
     "crates/wire/tests/edit.rs": 1700,
     "perf/laptop/results/2026-12-20/sheet.md": 90,
     "spec/HEAL.md": 340,

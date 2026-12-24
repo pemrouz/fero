@@ -139,9 +139,9 @@ World time is `START_MS` plus 1 ms a tick on the wall clock, and it stands still
 
 **Not built yet:** `fero.now()`, `fero.id()`, `ctx.now()` and `ctx.id()`. As drawn, `ctx.now()` is the time of the step it is called in, so it moves across awaits; what it reads on a live server is an owner's point of [SURFACE.md](../spec/SURFACE.md) (7.3 item 8). `ctx.id()` is drawn from a seed made of the life's seed and the call's link and ask number, which no two calls of a life share (`world.5`).
 
-### 2.3 Where the leader-path world stops
+### 2.3 Below this world
 
-The other world over the same executive, the leader-path world ([the kernel's page](../crates/kernel/DESIGN.md) 5), starts at one group's leader step (`trait Path`, `crates/sim/src/lead.rs`) and checks each judgement against a plain model. This world starts at the process and has no plain model, only monitors (5.2). They share the Raft monitor.
+One group alone is held by the runs beside a plain model and by the event tables ([the kernel's page](../crates/kernel/DESIGN.md) 5.2, 5.3), which check each judgement. This world starts at the process and has no plain model, only monitors (5.2).
 
 ### 2.4 Founding and the slot table
 
@@ -855,7 +855,7 @@ What this page designs is built, but for:
 
 - **1. The world is slow.** It misses TEST-01's bar (5.4). Most of a seed is the checks, the client's monitors and Porcupine first; the drain is about a third (provisional).
 - **2. App code awaits something that is not fero's**, such as a timer or a file. The run then ends at no fixed place, and a replay of it breaks. In the world `finish`, TEST-02 and the call replay see it. Nothing sees it in a live server.
-- **3. One change, several worlds.** A change to the executive (`crates/sim/src/exec.rs`) can move the leader-path world's bytes: the kernel page's gate 6 and the row `lead-sweep` hold it. This page and the client's share `client/`: the rows `walls`, `ts-client` and `ts-server` run on a change to either.
+- **3. One change, several pages.** This page and the client's share `client/`: the rows `walls`, `ts-client` and `ts-server` run on a change to either.
 
 ### 7.2 Open points (the builder's)
 
@@ -883,7 +883,7 @@ What this page designs is built, but for:
 - **Chaos is shorter than the resend span.** A seed has 400 ticks of chaos, and a client resends after 1 to 2 s, so most resends come in the calm heal: up to 4,300 ticks, and 10,300 on `methods`, whose calls may wait out their 10 s deadline. A dial for the deadline would shorten it.
 - **A right `churn` seed can end red.** The runner wants at least one answered write handed to `finish`. The writes on rows later removed are left out (`keepOf`, `world/app.ts`), so a seed whose every `done` write is on such a row is red with nothing wrong. Closed when `churn` draws one write that is kept, or when the check counts the ones left out.
 - **A server's own write told `lapsed`.** The world counts it as ended and does not look for it in its group's log, as it does for a client's.
-- **A model bound owed.** No model runs this case: a resend refused outside the log and told `unknown`, while an earlier copy of the same ask is in flight, and the hole that follows (2.5; [models/leader-path](../models/leader-path/README.md)). It is due before a leader answers any not-now code (70 to 89).
+- **A model bound owed.** No model runs this case: a resend refused outside the log and told `unknown`, while an earlier copy of the same ask is in flight, and the hole that follows (2.5). The plain model the kernel runs beside takes it (`crates/sim/src/beside.rs`). It is due before a leader answers any not-now code (70 to 89).
 
 ### 7.3 Owner points
 

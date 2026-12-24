@@ -8,7 +8,7 @@
 //! multiplies by `0x100000001b3`, keeping the low 64 bits. The slot is the
 //! hash masked by a power-of-two count less one: the low 12 bits for SHAPES's
 //! 4,096 slots, so no division is needed; the low bit for the simulator's
-//! world, which has 2.
+//! runs of one group, which have 2.
 //!
 //! The page's check values: the text `café` (`63 61 66 c3 a9`) hashes to
 //! `0x48e8823acfa40d89`, slot 3,465; the number 300 (`ac 02`) hashes to
@@ -40,7 +40,7 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 /// The slot of a partition, from its step's payload: a text's UTF-8 bytes or
 /// a number's `varint`, with no tag and no length. `mask` is a power-of-two
 /// count of slots less one: [`SLOT_MASK`] for a resource, 1 for the
-/// simulator's world.
+/// simulator's runs of one group.
 #[inline]
 #[must_use]
 pub fn slot_of(payload: &[u8], mask: u16) -> u16 {

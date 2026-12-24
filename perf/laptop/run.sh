@@ -315,7 +315,7 @@ dials() {
   done
 }
 
-# The sitting on shared kernel threads (5.5, "The laptop's next sitting"): the base built once at
+# The sitting on shared kernel threads (5.5, "Turns of builds and thread settings"): the base built once at
 # its commit; each series by perf/pins/turns.sh, each run after `run.sh before`, the checks a timed
 # run makes; the link threads and the spin as dials; then the free processors, only for a row where
 # shared read worse than the base, and the take times. Its runs and marks are its own (shared/,

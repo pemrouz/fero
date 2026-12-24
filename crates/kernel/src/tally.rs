@@ -1,13 +1,12 @@
-//! The counters the simulator's coverage minima read (DESIGN 1.3, 2.2).
+//! The counters the counted pins and the simulator's runs read (DESIGN
+//! 1.3, 5.3, 5.5).
 //!
 //! Built only with the `tally` feature. Off, the module, the group's
 //! counters and [`crate::Effects`]'s judgements compile to nothing, so a
 //! build that ships pays for none of them (CP6). Each counter rises at the
 //! site that does what it names, from the step that builds that site.
 
-/// What one group counted. The names are the leader-path page's, as the
-/// simulator's path tally has them, less the free list's two: slice 1
-/// gives no place to another key (`row-store.7` is slice 3).
+/// What one group counted.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     /// Repeats: asks at or below their stream's mark.

@@ -8,30 +8,26 @@
 //! Four parts, kept apart:
 //! - the executive: [`rng`], [`trace`], [`net`], [`exec`]. It knows nothing
 //!   about Raft.
-//! - the leader-path world of the model study `models/leader-path`: [`lead`]
-//!   (the world, the trait a copy's path plugs into), [`lead_plain`] (the
-//!   plain model, which shares no code with the path), [`lead_plain_shapes`] (the plain model's own codec for
-//!   SHAPES's bytes, which shares no code with `wire`), [`lead_monitor`]
-//!   (the monitors), [`lead_client`] (clients, and each server's own
-//!   session), [`lead_script`] (the scripted scenarios). Three servers, two
-//!   groups and three clients on the fake network.
-//! - the kernel's side: [`lead_kernel`] (the path a copy runs: the `kernel`
-//!   crate, driven through its door) and
-//!   [`kernel_events`] (the kernel's event tables, which drive it alone).
+//! - the runs beside a plain model: [`beside`] (two copies of one group, a
+//!   seed's steps, the kernel's group driven through its door, and the plain
+//!   model, which shares no code with the kernel) and [`words`] (the types
+//!   both sides of a run speak).
+//! - the kernel's event tables, which drive one group alone:
+//!   [`kernel_events`].
 //! - the full-stack world (server/DESIGN.md 2.1): [`full`] (the world: each
 //!   server's Node with its groups and `flow`, the network of links that
 //!   carries Node's frames, the configurations), [`full_disk`] (the disk
 //!   under Node's Raft), [`full_journal`] (the journal's stand-in, in
-//!   SHAPES's bytes), [`full_monitor`] (its monitors, with [`full_lapse`],
-//!   `after-lapse`'s Node half), [`full_machines`] (machines that start
-//!   late, die for good or come back wiped, and the monitors that read
-//!   them), [`full_threads`] (a server of several
+//!   SHAPES's bytes), [`full_monitor`] (its monitors, with [`full_raft`],
+//!   Raft's own, and [`full_lapse`], `after-lapse`'s Node half),
+//!   [`full_machines`] (machines that start late, die for good or come back
+//!   wiped, and the monitors that read them), [`full_threads`] (a server of several
 //!   kernel threads), [`full_trace`] (`tape-read`, the check of a seed's
 //!   tapes and journals) and [`full_client`] (the Rust driver and the
 //!   scripted client, the stand-ins for `world/run.ts` and the TypeScript
 //!   client). Its starts, turns and clients run outside ([`exec::Outside`]).
 //!
-//! `lead_kernel`, `kernel_events`, `replay*` and the `full*` files are the
+//! `beside::kernel_copy`, `kernel_events`, `replay*` and the `full*` files are the
 //! only ones that name the `kernel` and `wire` crates.
 //!
 //! Rules this crate keeps: no `std`, no `unsafe`, no outside crates, no hashed
@@ -43,6 +39,7 @@
 
 extern crate alloc;
 
+pub mod beside;
 pub mod exec;
 pub mod full;
 pub mod full_client;
@@ -51,19 +48,14 @@ pub mod full_journal;
 pub mod full_lapse;
 pub mod full_machines;
 pub mod full_monitor;
+pub mod full_raft;
 pub mod full_threads;
 pub mod full_trace;
 pub mod kernel_events;
-pub mod lead;
-pub mod lead_client;
-pub mod lead_kernel;
-pub mod lead_monitor;
-pub mod lead_plain;
-pub mod lead_plain_shapes;
-pub mod lead_script;
 pub mod net;
 pub mod num;
 pub mod replay;
 pub mod replay_hub;
 pub mod rng;
 pub mod trace;
+pub mod words;

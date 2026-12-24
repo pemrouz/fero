@@ -20,8 +20,8 @@ What sits above a group or beside it has its own page. Below, each goes by the s
 
 Three names used throughout:
 
-- **The page** is the leader-path model's, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E13, its plants and how its record is judged.
-- **The plain model** is `crates/sim/src/lead_plain.rs`, the simple form the world's monitors compare the kernel with.
+- **The page** is the study the leader's path came from, [models/leader-path/README.md](../../models/leader-path/README.md): its events E1 to E13.
+- **The plain model** is `crates/sim/src/beside/plain.rs`, a second, simple form of one copy of a group that decides the same things another way. Seeded runs hold the kernel to it step by step (5.3).
 - **Best** is the fastest form probe P4 found, kept in `perf/kernel-vs-best/best`, which the timed pins read against (5.6).
 
 ## 1. Crate shape
@@ -31,13 +31,13 @@ Three names used throughout:
 | Crate | std | Depends on | Holds |
 |---|---|---|---|
 | `wire` | `no_std` + `alloc` | nothing | the bytes of SHAPES and the edit laws (2.1, 3.6). No state, no decision, no rule marker |
-| `rule` | `no_std` (std only under `switch-env`) | nothing | the rule marker |
+| `rule` | `no_std` (std only under `plants`, which tests use) | nothing | the rule marker |
 | `raft` | `no_std` + `alloc` | nothing | etcd's Raft, ported, and one file that is not Go's: `seeded.rs`, a seeded random source |
 | `flow` | `no_std` + `alloc` | `wire`, `rule` | the live link's server half (the client's DESIGN 2.10) |
 | `kernel` | `no_std` + `alloc` | `wire`, `rule`, `flow`, `raft` | the group machine, and Node above the groups (2.2, 2.10) |
-| `sim` | `no_std` + `alloc` | `raft`, `kernel`, `wire`, `rule` | the worlds; for this page `lead_kernel.rs` (`KernelPath`, 2.9), `lead_plain_shapes.rs` (3.4) and `kernel_events.rs` (5.2) |
-| `sim-run` | std | `sim`, `rule` (`switch-env`), `flow` (`tally`) | the command line: `lead-sweep`, `lead-plants`, `kernel-events`, `full` |
-| `wasm` | std | `sim`, `flow` (`tally`) | the worlds as a WASM module, so the two builds can be compared (5.4) |
+| `sim` | `no_std` + `alloc` | `raft`, `kernel`, `wire`, `rule` | the runs beside the plain model (5.3), the event tables (5.2) and the full-stack world |
+| `sim-run` | std | `sim`, `flow` (`tally`) | the command line: `beside`, `kernel-events`, `full` |
+| `wasm` | std | `sim`, `flow` (`tally`) | the same as a WASM module, so the two builds can be compared (5.4) |
 
 Of these only `wasm` has `unsafe`, where an export needs it. The shell's crates, `io` and `node`, sit above the kernel (SHELL 1.1), which never names them or `sim`.
 
@@ -49,7 +49,7 @@ Each crate reads its own source in `tests/rules.rs`. The head of each file lists
 |---|---|
 | `crates/wire/tests/rules.rs` | no `std`, hashed container, float, `unsafe`, dependency, build-time setting or included file; `usize` and `isize` only in `src/num.rs`, the one bridge to slice positions |
 | `crates/kernel/tests/rules.rs` | the same, and no kernel file names `usize`. The deps are exactly `wire`, `rule`, `flow` and `raft`. No file names `sim`, a clock or a random source |
-| `crates/sim/tests/rules.rs` | the plain model (`lead_plain.rs`, `lead_plain_shapes.rs`) and the path side (`lead_kernel.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
+| `crates/sim/tests/rules.rs` | the plain model's files (`PLAIN`) and the kernel's side (`beside/kernel_copy.rs` and the event tables) never name each other, and the plain side never names `kernel` or `wire`. Only the files in `DRIVES_THE_KERNEL` may name those two crates |
 
 What the kernel's wall is for:
 - **A replay is byte for byte.** The kernel reads only its inputs: a time or a random number comes in as a number. This holds `fold-all.3`, and the part of `writer-judging.4` that is structure.
@@ -57,22 +57,20 @@ What the kernel's wall is for:
 - **Only `src/consensus/`, Node's Raft drive, may name `raft`.** The port's random source needs an atomic, so that sits in the `raft` crate's `seeded.rs`, touched by one thread. Node seeds it from `NodeOpts.seed`, the resource and the group, so a replay draws the same election timeouts.
 - **No code picked by the target.** The native build is 64-bit and the WASM one 32-bit, and both must give the same bytes. A `cfg` reads only a feature or `test`. A scan of words cannot see a `usize` the compiler infers (7.1, risk 10), so the backstop is the compare of the two builds (5.4).
 - **Two counted promises rest on the scan.** It lists each place that copies bytes on the take's path (CP2) and each way to a stream's layers (PK7). A new one turns it red until it is listed with its reason (5.5).
-- **Kernel tests make a group only through `common::group`**, which first switches every rule on. A workspace-wide test run builds `rule` with `switch-env`, so a stray `RULE_OFF` in the shell could turn a test red. A store test that reaches a marker with no group calls `common::arm` first.
 
 ### 1.3 Features, and the switch that must not leak
 
 | Feature of `kernel` | Turns on | Who asks for it |
 |---|---|---|
 | `switch` | `rule/switch`: one rule marker can be switched off. `kernel::SWITCHED` says so | `sim`, `codec-guard`: test builds only |
-| `tally` | the counters the minima and the counted pins read, and `Effects.judged` for the `judge` monitor. `kernel::TALLIED` says so | `sim` |
+| `tally` | the counters the counted pins read, and `Effects.judged` for the runs beside the plain model. `kernel::TALLIED` says so | `sim` |
 | `overlay` | a second way to keep the log-end value, for one timed test (SURFACE 5.6) | nobody that ships |
 
 None is on by default. Off, each compiles to nothing.
 
 Cargo unifies features over one build, so a workspace-wide build turns the kernel's switch on too, and a test inside `kernel` cannot assert `!SWITCHED`. The guards are:
 - the bench, `perf/kernel-vs-best`, lives outside the workspace, and does not compile with `SWITCHED` or `TALLIED` true (CP6);
-- `node tools/kernel-switch.mjs` reads `cargo tree` for the kernel's own graph and fails if any package in it has `switch` or `switch-env` on. It reads each package's features, since the root's own default features draw no edge. It runs again with `--features switch` and must see the switch there;
-- the WASM crate is built alone (`-p wasm`), since `switch-env` would bring `std` into `rule`.
+- `node tools/kernel-switch.mjs` reads `cargo tree` for the kernel's own graph and fails if any package in it has `switch` on. It reads each package's features, since the root's own default features draw no edge. It runs again with `--features switch` and must see the switch there.
 
 ## 2. Modules and types
 
@@ -198,7 +196,7 @@ Not built yet: a bound on a window that is never taken (`row-store.8`, HEAL 2.16
 
 The leader judges each ask at the **log end**: the applied state and every record judged since, committed or not (`writer-judging.1`). The checks run in one fixed order (`writer-judging.7`). An ask is answered, or taken as records of the open batch, and the next ask sees what it left. No answer that says what the log holds leaves before the log does (`writer-judging.2`, `.10`).
 
-`judge.rs` holds the order. The simulator's worlds draw no op, batch, ttl or guard but `version`, so the kernel's own tests alone hold those until the world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
+`judge.rs` holds the order. The simulator draws no op, batch, ttl or guard but `version`, so the kernel's own tests alone hold those until the full-stack world's `judge` configuration (SURFACE 5.1). Codes and their numbers are SHAPES 11.7's.
 
 #### The order of checks
 
@@ -420,7 +418,7 @@ A drop is 2.7's.
 
 Two cuts that read the name only when the ask's own stream has a live run were built, counted and taken out. The first cost a plain write more with link-time optimisation. The second saved 158 to 284 instructions an ask at 1 to 64 running calls and cost 226 more at 256; 5.6's rule cannot keep it, since PK1's frame runs no call. Whether to take it is 7.3 item 17.
 
-This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by `crates/sim/tests/kernel_beside/`.
+This section is held by `tests/judge.rs`, `calls.rs`, `hand.rs`, `run_stream.rs`, `lapse.rs`, `values.rs`, `batches.rs`, `expand.rs`, `ttl.rs` and `cap.rs`, by Node's door row in `tests/node.rs`, and against the plain model by the runs of `crates/sim/src/beside.rs`.
 
 ### 2.6 The tail
 
@@ -461,35 +459,7 @@ Raft may drop the batch just sealed, at a leader transfer for one. A drop with n
 
 Every other waiting answer stays, as a rest on its entry's index. Then the log end is built again: what the tail names is reset, the overlay and the tail go, and the log's tail is folded as at a gain, with no walk of the streams and slots. A drop is rare, so this beats keeping overlay ids alive. An entry of the term this copy leads in folds as its own and applies from the rows the fold gave, which are the rows its judge gave.
 
-The world never judges between a seal and its `Appended`; `crates/sim/tests/kernel_beside/` does. Node refuses a write that comes during a transfer before the judge (4.3). The leader-path world has no Node, so there this table refuses it, with the same answer.
-
-### 2.8 Path method to kernel function
-
-`Path` (`crates/sim/src/lead.rs`) is what one copy runs in the leader-path world. The adapter maps it to the kernel's door:
-
-| `Path` method | Kernel | The adapter's own work |
-|---|---|---|
-| `new_copy` | `Chunks::new`, `Group::new` | `kag-c0`, or its control `ka-c0`, which switches `stream-numbers.16` off for the whole run |
-| `judge` | `Asks`, or `Call` | writes the ask as SHAPES 7.5's bytes and reads them back strictly. A guard's sequence past 47 bits goes as the largest a version holds, which matches none either. A call's token gets a link number of its own, since the world's endpoint and ask count may name two asks |
-| `batch` | `Seal` | keeps a copy until its apply, for the judge's reads (`Held`, 2.5) |
-| `appended`, `dropped`, `committed`, `gained`, `lost`, `cut`, `listen` | the input of that name | none |
-| `apply` | `Apply` | checks no CRC: the kernel's read is the one check (`batch-checksum.1`). Node hands on a batch it has read as `Opened`, so the checksum runs once |
-| `hand_in` | `HandIn` | writes SHAPES 10.2's bytes, a write's number in its run as the model's count plus 1, since 0 is refused. A call never taken goes under a token no call has |
-| `take` | `Take` | finds each call's ask by its token |
-| the reads and dumps (`read`, `rows`, `table`, `log_end` and the rest) | the views in `view.rs`; reads are as of the last take (`row-store.3`) | sorts none: each monitor sorts both sides |
-| `set_plant` | none | 2.9 |
-
-The kernel's batches equal the plain model's byte for byte. Both write a resource id that is not zero: zero with group 0 is group "none", which takes no hand-in.
-
-### 2.9 The adapter
-
-`KernelPath` (`crates/sim/src/lead_kernel.rs`) drives one `Group` through its door and shares no code with the plain model.
-
-- Every `Path` call first arms the switch, with the planted rule off or every rule on, since planted and clean worlds run in turn on one thread.
-- A copy under `ka-c0` runs with `stream-numbers.16` off (`CONTROL_OFF`). The switch holds one id, so it refuses a kernel plant by name.
-- It takes the page's s01, s02, s13 and s17 with no switch, since the client and the world carry them.
-- After each step it stops the run if the kernel filled a part of `Effects` that this call does not hand on (`reads`, one mask an input).
-- It counts the steps it puts through the door (`door_steps`), which the runner reads (5.3).
+The full-stack world never judges between a seal and its `Appended`; the runs beside the plain model do. Node refuses a write that comes during a transfer before the judge (4.3).
 
 ### 2.10 What the kernel holds for the other pages
 
@@ -524,13 +494,13 @@ SHAPES 5.1 to 5.3 hold the tables. These are the points where the kernel narrows
 
 A record's key is the row at depth 1, and the partition and the row at depth 2, then its fields (`record-key.1`). The bytes say where the row's key ends: a key is two lists, the row key's steps, then the field path's steps, each with its count. The ask carries the same form, so a change is copied once from ask to record (CP2). `data` sees one list, since a client's decoder joins the two (`data-lane.3`).
 
-The other way is one list, with the resource's depth saying where the row's key ends. It saves a byte a record and needs one depth a resource, which the simulator's world breaks. The choice is a draft that gets hard to undo (SHAPES question 34; 7.2).
+The other way is one list, with the resource's depth saying where the row's key ends. It saves a byte a record and needs one depth a resource, which the simulator's runs break. The choice is a draft that gets hard to undo (SHAPES question 34; 7.2).
 
 ### 3.4 The plain model reads SHAPES too
 
-`sim`'s `lead_plain_shapes.rs` is a second SHAPES codec, written from the tables and sharing no code with `wire` (1.2). It is a test oracle and never ships. It is built another way on purpose (trees that own their bytes, a CRC a bit at a time), so that it does not repeat a mistake of `wire`'s.
+`sim`'s `beside/shapes.rs` is a second SHAPES codec, written from the tables and sharing no code with `wire` (1.2). It is a test oracle and never ships. It is built another way on purpose (trees that own their bytes, a CRC a bit at a time), so that it does not repeat a mistake of `wire`'s.
 
-The plain model writes the whole batch, with its own term, checksum and base offset, which it gets by counting records, and the `append` monitor compares it with the kernel's byte for byte.
+The plain model writes the whole batch, with its own term, checksum and base offset, which it gets by counting records, and a run compares it with the kernel's byte for byte.
 
 ### 3.5 Goldens and fuzz
 
@@ -559,112 +529,70 @@ The form is slice-by-8 in safe Rust, with tables made at compile time. Slice-by-
 
 ## 4. Rules and plants
 
-### 4.1 Stage B: 30 switchable ids
+### 4.1 The switchable ids
 
 An off form is a block (skipped), a guard (lets all through) or a value (the plain input). An `off` expression reads only values the marked code reads too, since without the `switch` feature the macro drops it. A marker lands in the commit that writes its site. `node tools/rule-scan.mjs` lists every site.
 
-| Id | Site | Off form | Page plants | Monitors expected |
-|---|---|---|---|---|
-| `writer-judging.1` | `end.rs` | value: `va` and `pa` for every read | M1, G1 | judge, guard, current |
-| `judged-writes.4` | `judge.rs` (the record), `end.rs` (presence for a remove) | block: a remove of nothing logs nothing; and a remove reads `pa` | G2, M1p | judge, append, streams, finish, answers |
-| `fold-all.2` | `end.rs` | guard: the overlay not looked at | M1o | judge, guard |
-| `slot-sequence.1` | `batch.rs` | value: the applied sequence | M1s | judge, positions |
-| `stream-numbers.4` | `streams.rs` | value: the applied mark | M1m | judge, streams |
-| `stream-numbers.5` | `batch.rs` (the record's number), `apply.rs` (the applied mark) | value: the number written as 0; the mark not raised at apply | none | append, streams |
-| `stream-numbers.6` | `judge.rs` | guard: no gap check | none | streams, order, judge |
-| `stream-numbers.7` | `judge.rs` | guard: a repeat judged again | none | judge, streams |
-| `stream-numbers.8` | `streams.rs` | value: a kept answer taken as committed | s10 | answers, calls |
-| `stream-numbers.9` | `streams.rs` prune | value: prune everything | none | answers, rows |
-| `client-sessions.7` | `judge.rs` | value: every refusal logged | none | judge, append |
-| `judged-writes.1` | `judge.rs` | guard: every guard passes | none | guard, judge |
-| `judged-writes.6` | `judge.rs` | guard: the field write is taken | G3 | judge |
-| `record-key.1` | `judge.rs`, `apply.rs` | value: the slot from the whole row key | none | positions, append, judge |
-| `writer-time.3` | `batch.rs` | value: the clock as given | none | time, append |
-| `batch-checksum.1` | `batch.rs` | value: CRC 0 | none | append; the apply's read, a kernel fault that names the id |
-| `writer-judging.2` | `tail.rs`, a resend's refusal | value: answered at once | X5 | answers |
-| `writer-judging.10` | `tail.rs`, a taken answer | value: answered at once | X5 | answers |
-| `writer-judging.3` | `lead.rs` lost | block: no `unknown` | X6 | answers |
-| `writer-judging.5` | `lead.rs`: the reset, the tail fold, the overlay drop | block | M2, M2r, X3 | judge, gain, guard |
-| `writer-judging.11` | `lead.rs` dropped | block: the dropped batch's log end kept | D1 | judge, gain |
-| `row-store.1` | `place.rs`, `apply.rs` | value and guard: the new place takes the record's version; the index skipped | X1, X2 | judge, guard, rows |
-| `row-store.2` | `apply.rs` | value: always from bytes | none | the `from-parts` minimum; CP4 |
-| `row-store.9` | `apply.rs`, `lead.rs` | guard: tail rows matched by index alone, kept across a loss | M3 | rows; a kernel fault naming `row-store.2` (a span outside its entry) |
-| `fold-all.1` | `fold.rs` | block: field writes and field removes skipped, the version still moved | X7 | rows |
-| `row-version.1` | `fold.rs` | value: a field write or a field remove leaves the version | none | rows |
-| `row-store.3` | `window.rs` | value: read as applied now | M6 | reads |
-| `row-store.4` | `window.rs` | block: no notice at a listened take | M7 | mirror |
-| `shape-rule.3` | `end_value.rs` | guard: the field write is taken | none | judge |
-| `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken | none | judge |
-
-An id with no plant of the page gets the off form above. A row's monitors are written before its first run, and only the owner widens one after a run (V5-47).
-
-- **Sites the table leaves out.** `fold-all.1` and `row-version.1` are also read in `apply.rs`: off, a run of field sets folds a record at a time, so the site in `fold.rs` still bites. `batch-checksum.1` also guards a member's entries at the link's read (`consensus/verbs.rs`). `row-store.4` is read twice in `window.rs`, both at the take: at a listened take's notices, and at the choice to read again. `row-store.9`'s site at the loss is seen alone only by `tests/lead.rs`, with `tally`, since the apply's own check of the term covers for it.
-- **`row-store.3` and `.4` in the world.** No copy of the leader-path world stops listening, and it reads between takes only by key, in the `listen` configuration and two scripts. So plants M6 and M7 lean on E13's event tables (5.2). `row-store.3` off turns off only the read by key.
-- **Counted only if reached:** `shape-rule.3`, and `stream-numbers.8` writes-only, where s10's script cannot run. Reached by no part, a row reads `unproven`, never caught.
-- **`row-store.2`** is caught by a minimum counted on the branch its switch turns off, which is no catch by the world.
-- **Two configurations of their own**, outside the page's eight, so no sweep runs them. `shape-rule.3` runs on `bytes`: `base`, but a one-step field write draws bytes one time in two, so later writes step below them (V5-51). `shape-rule.2` runs on `shapes`, which does the same with arrays (V5-59).
-
-### 4.2 Stage D: 4 more ids, 2 more sites
-
-| Id | Site | Off form | Page plants |
-|---|---|---|---|
-| `stream-numbers.12` | `hand.rs` | value: the call's stream and number | s04 |
-| `stream-numbers.13` | `hand.rs` | guard: a late hand-in judged, while the copy leads | X4 |
-| `writer-judging.9` | `hand.rs` | guard: no guard check on a hand-in | M5 |
-| `stream-numbers.16` | `run_stream.rs` | guard: not refused, so the steps below judge the ask | s19, and the control |
-| `stream-numbers.5`, one more | `calls.rs` | block: no take record; the call still runs | s03 |
-| `writer-judging.10`, one more | `calls.rs` | value: a call answered at its handler's end | s15 |
-
-*At D4, before its code and before any run of it:* no site and no id is new. `KERNEL_PLANTS` holds 4.1's 30 rows, read writes-only. `KERNEL_PLANTS_CALLS` holds 34, read with calls: 4.1's 30 in order, then the four ids above. Seven rows change or are new, each the union of the rows of the page's plants it carries:
-
-| Id | Page plants | Monitors expected with calls |
+| Id | Site | Off form |
 |---|---|---|
-| `stream-numbers.5` | s03 | judge, append, calls, streams, finish |
-| `stream-numbers.8` | s10 | answers, calls |
-| `writer-judging.10` | X5, s15 | answers, calls |
-| `stream-numbers.12` | s04 | judge, calls, streams |
-| `stream-numbers.13` | X4 | judge, calls, streams, answers |
-| `writer-judging.9` | M5 | judge, guard |
-| `stream-numbers.16` | s19 | order, judge |
+| `writer-judging.1` | `end.rs` | value: `va` and `pa` for every read |
+| `judged-writes.4` | `judge.rs` (the record), `end.rs` (presence for a remove) | block: a remove of nothing logs nothing; and a remove reads `pa` |
+| `fold-all.2` | `end.rs` | guard: the overlay not looked at |
+| `slot-sequence.1` | `batch.rs` | value: the applied sequence |
+| `stream-numbers.4` | `streams.rs` | value: the applied mark |
+| `stream-numbers.5` | `batch.rs` (the record's number), `apply.rs` (the applied mark) | value: the number written as 0; the mark not raised at apply |
+| `stream-numbers.6` | `judge.rs` | guard: no gap check |
+| `stream-numbers.7` | `judge.rs` | guard: a repeat judged again |
+| `stream-numbers.8` | `streams.rs` | value: a kept answer taken as committed |
+| `stream-numbers.9` | `streams.rs` prune | value: prune everything |
+| `client-sessions.7` | `judge.rs` | value: every refusal logged |
+| `judged-writes.1` | `judge.rs` | guard: every guard passes |
+| `judged-writes.6` | `judge.rs` | guard: the field write is taken |
+| `record-key.1` | `judge.rs`, `apply.rs` | value: the slot from the whole row key |
+| `writer-time.3` | `batch.rs` | value: the clock as given |
+| `batch-checksum.1` | `batch.rs` | value: CRC 0 |
+| `writer-judging.2` | `tail.rs`, a resend's refusal | value: answered at once |
+| `writer-judging.10` | `tail.rs`, a taken answer | value: answered at once |
+| `writer-judging.3` | `lead.rs` lost | block: no `unknown` |
+| `writer-judging.5` | `lead.rs`: the reset, the tail fold, the overlay drop | block |
+| `writer-judging.11` | `lead.rs` dropped | block: the dropped batch's log end kept |
+| `row-store.1` | `place.rs`, `apply.rs` | value and guard: the new place takes the record's version; the index skipped |
+| `row-store.2` | `apply.rs` | value: always from bytes |
+| `row-store.9` | `apply.rs`, `lead.rs` | guard: tail rows matched by index alone, kept across a loss |
+| `fold-all.1` | `fold.rs` | block: field writes and field removes skipped, the version still moved |
+| `row-version.1` | `fold.rs` | value: a field write or a field remove leaves the version |
+| `row-store.3` | `window.rs` | value: read as applied now |
+| `row-store.4` | `window.rs` | block: no notice at a listened take |
+| `shape-rule.3` | `end_value.rs` | guard: the field write is taken |
+| `shape-rule.2` | `judge.rs` | guard: the write or the remove is taken |
+| `stream-numbers.12` | `hand.rs` | value: the call's stream and number |
+| `stream-numbers.13` | `hand.rs` | guard: a late hand-in judged, while the copy leads |
+| `writer-judging.9` | `hand.rs` | guard: no guard check on a hand-in |
+| `stream-numbers.16` | `run_stream.rs` | guard: not refused, so the steps below judge the ask |
+| `stream-numbers.5`, one more | `calls.rs` | block: no take record; the call still runs |
+| `writer-judging.10`, one more | `calls.rs` | value: a call answered at its handler's end |
 
-Their configurations and scripts are on the leader-path page (its frame of the kernel's record with calls, (b)). `crates/sim/tests/kernel_plants_page.rs` holds both tables to both pages, and cuts this page by the sentence before the table and the one after it. With calls `stream-numbers.8` counts whether reached or not.
+Each of these 34 ids turns the runs beside the plain model red when it is off (`crates/sim/tests/kernel_beside/switches.rs`), and at least one event table (5.2) or a named kernel test (5.4, gate 10). A deriver's sites are 4.2's.
 
-**T4's bar** is 85 % of the rows a run reads, rounded up (`t4_bar`): 26 of 30 writes-only, 29 of 34 with calls.
+**Sites the table leaves out.** `fold-all.1` and `row-version.1` are also read in `apply.rs`: off, a run of field sets folds a record at a time, so the site in `fold.rs` still bites. `batch-checksum.1` also guards a member's entries at the link's read (`consensus/verbs.rs`). `row-store.4` is read twice in `window.rs`, both at the take: at a listened take's notices, and at the choice to read again. `row-store.9`'s site at the loss is seen alone only by `tests/lead.rs`, with `tally`, since the apply's own check of the term covers for it. `row-store.3` off turns off only the read by key. `row-store.2` off changes no answer, so only a count shows it.
 
-**A deriver's sites.** `srchi-marks.12` (`judge.rs`, `bare`; off: no record), `srchi-marks.14` (`streams.rs`, `marks_of`; off: the log end's marks) and `srchi-marks.6` (`judge.rs`, `refuse`; off: a marked refusal goes as a plain one, so a first send's leaves no record). `bare` also gives `stream-numbers.6` and `.7` a second site each. The deriver's DESIGN 4.1 counts these ids, not T4. The leader-path world sends no marked write, so only the tables KM1 to KM7 reach them (5.2).
+### 4.2 A deriver's sites
+
+`srchi-marks.12` (`judge.rs`, `bare`; off: no record), `srchi-marks.14` (`streams.rs`, `marks_of`; off: the log end's marks) and `srchi-marks.6` (`judge.rs`, `refuse`; off: a marked refusal goes as a plain one, so a first send's leaves no record). `bare` also gives `stream-numbers.6` and `.7` a second site each. The runs beside the plain model send no marked write, so only the tables KM1 to KM7 reach them (5.2). The deriver's DESIGN 4.1 counts these ids.
 
 ### 4.3 Ids held without a switch
 
-- `writer-judging.7`, the order: one stage list in `judge.rs`, and the `judge` monitor, since the plain model judges in the same order.
+- `writer-judging.7`, the order: one stage list in `judge.rs`, and the runs beside the plain model, which judges in the same order.
 - `fold-all.3` and `writer-judging.4`: by structure (`tests/rules.rs`).
 - `slot-table.1`: an ask for a slot the group does not hold is `moved` (`GroupOpts.held`, 2.10); unit tests hold it.
 - `slot-table.2`: the same act as `writer-judging.2` and `.10`, in `tail.rs`.
 - `writer-time.1`, `.2`: Node's, in `time.rs`: the median of the members' clocks. A group takes the clock its seal is given.
 - `raft-leader-transfer.2`: Node's, in `route.rs`: a write during a transfer is `moved`, before the judge.
-- `client-sessions.5` and `.9` have switches, but the leader-path world and the event tables feed no lapse. `tests/lapse.rs` holds each with its switch off.
+- `client-sessions.5` and `.9` have switches, but the event tables and the runs beside the plain model feed no lapse. `tests/lapse.rs` holds each with its switch off.
 
-### 4.4 The page's plants on `kag-c0`
+### 4.4 A rule switched off in a test
 
-35 of the study's 37 plants apply to `kag-c0`. 27 sit on a kernel switch (4.1, 4.2), and s01, s02 (`stream-numbers.14`) and s13 (`stream-numbers.15`) are the client's or the world's. Five cannot be planted on the kernel:
-
-- M4: the free list, `row-store.7`, is slice 3's. That step brings back the script `remove-add-write` and the two minima that count reuse (`git show 06104b4d:crates/sim/src/lead_script.rs`).
-- M2c and M2t: partial forms of `writer-judging.5`, which need code of their own.
-- s14: the slot leader's counter is the slot sequence, so there is no separate counter to forget.
-- s09: it needs the run stream off, and then the kernel cannot tell an ask made inside a run's own handler, so `judge` would fire for the wrong reason.
-
-So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants that share an id cannot be shown apart.
-
-### 4.5 The runner
-
-- `sim-run lead-plants --option kag-c0 [--writes-only] [--only <id>]` runs each part of a row, a configuration's seeds or a script, in a process of its own with the id off. `RULE_HIT_FILE` names a fresh file, so a catch counts only where that process reached the marker.
-- A part is caught when its first panic is a monitor of its row, or a kernel fault naming an id its row names. A row is caught when every part is.
-- A part's hunt tries seeds from 1 until one is red with the id off and green with every rule on, at most 200 (`--max`). A seed that is red without the plant too is skipped, at most as many as the hunt may try, so it ends.
-- Write a row's off form, configurations and monitors before its first run, and change none of them after.
-- No `cargo test` switches a rule off in its own process: tests run on threads, and the switch is one atomic. A test that needs a rule off runs a copy of its own binary, by `rule::copy`.
-
-### 4.6 Model names to ledger ids
-
-`PLANTS` names each plant by the ledger id it breaks. They are those of the client and the world: s01, s02, s13 and s17.
+The switch is one atomic for the whole process, and the tests of one binary run on threads. So no `cargo test` switches a rule off in its own process: a test that needs a rule off runs a copy of its own binary, by `rule::copy`. Write what must go red before the first run, and change it after only with a reason.
 
 ## 5. Tests and gates
 
@@ -673,15 +601,15 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 | Tier | What holds it |
 |---|---|
 | T0 | the lints; `tests/rules.rs` in `wire`, `kernel` and `sim` (1.2); `node tools/kernel-switch.mjs` (1.3) |
-| T1 | the crates' own tests; seeded runs beside the plain model (`crates/sim/tests/kernel_beside/`), with restarts, takes and reads |
-| T2 | the leader-path world (5.3) |
-| T4 | 4.1 to 4.5; `kernel_beside/switches.rs`, which holds that its runs go red for 4.2's 34 ids and no other |
+| T1 | the crates' own tests; the event tables (5.2) |
+| T2 | the runs beside the plain model (5.3); the full-stack world (the server's DESIGN 5.1) |
+| T4 | 4.1 to 4.4 |
 | T6 | the codec guard, `node world/guard.ts` (SHELL 5.6) |
 | T7 | the fuzz loop, `crates/wire/tests/fuzz.rs` |
 
 ### 5.2 Event tables
 
-`crates/sim/src/kernel_events.rs` lists 37 tables, and its folder holds them: 30 for the leader-path page's events E2 to E13, and the deriver's seven, KM1 to KM7 (not the plants M1 to M7). Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
+`crates/sim/src/kernel_events.rs` lists 37 tables, and its folder holds them: 30 for the page's events E2 to E13, and the deriver's seven, KM1 to KM7. Each is a list of inputs through the door and the facts expected after each, with no Raft and no world.
 
 - Write the expected facts by hand from the page, 2.5 and 2.7, never from what the kernel gives.
 - `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` (`crates/sim-run/tests/kernel.rs`) pins which tables each id turns red, and which ids turn none red. A new step in a table may not change that list without a reason.
@@ -692,17 +620,15 @@ So 30 of 35 can run, 85.7 %: one miss puts the page's plants under 85 %. Plants 
 
 **The names' room.** A partition's name left behind when a run leaves (2.5) changes no answer and shows only as room, which only the `tally` feature reads. `run_stream.rs` holds it where that feature is on; `tests/alloc.rs`, whose gate names the feature, holds the end answered at once and the drop.
 
-### 5.3 The leader-path record with the kernel
+### 5.3 The runs beside the plain model
 
-**The runner.** `models/leader-path/run.sh` runs the whole record and gives each reading its own folder under `results/`; `lead-cover` refuses shards of another reading or option. The control runs only with `--control`, and `--control` only with it. The world was first a study of its own, with a path that was a model; the kernel has taken that path's place, and it is in git (`git show 06104b4d:crates/sim/src/lead_path.rs`).
+`crates/sim/src/beside.rs` runs two copies of one group, with no Raft and no world. A seed draws each step: a batch of asks, a hand-in, a seal, an append, a commit, a gain, a loss, a drop, a cut, a restart, a take or a read. After it the kernel and the plain model must agree on the judgements, the answers at once and those that waited, the log end, the batch byte for byte, the rows, and what a take tells.
 
-**Writes-only.** `--writes-only` turns each call into a whole-row set and server code off. The draws stay, so a seed changes only where it drew a call. It asks, for `kag-c0`: 1,000 seeds of each of the 8 configurations green, the 19 minima that need no call, the 10 scripts with no call, and 4.1's rows at T4's bar. It never stands for the record with calls. Its last whole run, from before `shape-rule.2` had its row, was all green, 19 of 19.
-
-**With calls.** `sh models/leader-path/run.sh`, judged by the page's six conditions and its frame: 8,000 seeds of each option and 20,000 deep seeds of `kag-c0` green; the 31 minima; the 30 plants of 4.4; T4's bar; the cost behind a call recorded. `order` never breaks after a definite answer for `kag-c0`, and does for the control, or the monitor saw nothing.
-
-**No copy of a call a leader took may be judged a repeat** (V5-52): above 0, that count alone fails the cover. The count of every call ask judged a repeat judges nothing, since the rules ask for some: a client gives a call up at its deadline, its next write passes the hole, and the late copy is told `skipped`.
-
-Read on the cloud box: every seed green, that count 0, 31 of 31 minima, 30 of 30 plants, a cost of 12 behind a call (`git show 06104b4d:models/leader-path/results/kernel/README.md`). T4 reads 34 of 34, 32 by a monitor in every part (`world/sweep/tally.txt`).
+- **Four kinds of run**: `writes`; `calls`, which adds calls; `hands`, which adds hand-ins too; and `many`, writes with up to 64 asks a step on 1,200 keys.
+- **What the runs must see.** `crates/sim/tests/kernel_beside/` pins a list of cases for each kind, such as a repeat told from a call still running or a guard read on a row not yet applied, and is red when one is not met.
+- **They can fail.** The same tests run each id of 4.1 switched off: the runs must go red for those and for no other id the kernel marks.
+- **No client sends a call again once a leader took it** (V5-52). That needs a real client, so the full-stack world holds it: a call told `skipped` has no value, and `call-ends` wants each call's own (the server's DESIGN 5.2).
+- **By hand**: `sim-run beside <kind> <first seed> <count> [--off <id>]`. A seed's line ends with a hash of all it did, so a refactor can be held to the build before.
 
 ### 5.4 Gates on every change
 
@@ -717,19 +643,19 @@ The gates are rows of [tools/gates.mjs](../../tools/gates.mjs): the quick set be
 | 5 | none: it was probe P2's world, which is gone |
 | 6, 10, 11 | none: run by hand, below |
 | 7 | `rule-scan`, `ledger` |
-| 8 | `lead-sweep`: a shard of 104 writes-only seeds (7.2, "The 30-second loop") |
+| 8 | none: it was a shard of a world that is gone. Gate 2 holds the runs beside the plain model |
 | 9 | `kernel-vs-best`, timed |
 | 12 | `alloc`, `kernel-switch` |
 
 The kernel has rows of its own in gates 1 and 2 because a workspace build turns `switch` and `tally` on for it: only a build of the kernel alone checks it without them (1.3). What the rows cannot say:
 
 - **Gate 4** shows that the kernel runs the same native and as WASM. `wasm-trap` plants a machine-sized number, and the lines must then differ, so the compare can fail. After a change to `crates/wasm/compare.sh`, run its `selftest` too.
-- **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the leader-path world's lines stay the same byte for byte, unless the commit says which move and why. The block is `sim-run lead <config> 1 50 --option <O>` for each of the 8 configurations with each of `kag-c0` and `ka-c0`, and with `--option kag-c0 --writes-only`: 24 runs, stdout and stderr, against a build of the commit before.
+- **Gate 6: trace hashes do not move.** On a commit that touches `sim`, the lines of `sim-run beside` and the full-stack world's kept lines ([world/sweep/](../../world/sweep)) stay the same byte for byte, unless the commit says which move and why.
 - **Gate 9** runs on every change to `wire` or `kernel`. The run ends `FAIL kernel-vs-best` while any pin is over its bar, so it is read line by line (5.6, "How a run is read").
-- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>`, and `sim-run lead-plants --option kag-c0 --only <id>`, with and without `--writes-only`. Each ends `ok`, with the id's line `caught` and every part reached. The tables each id turns red are pinned by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`; an id with no list is red. `cargo test --release -p sim --test kernel_beside switches::` does the same with the seeded runs beside the plain model.
+- **Gate 10: a touched rule must bite**, from the commit that adds its marker on. For each id whose marker the diff adds or moves (`rule-scan --list` on both sides), switch it off: `sim-run kernel-events --off <id>` must end `ok`, and `sim-run beside hands 1 20 --off <id>` must end `FAIL`. Both are pinned: the tables each id turns red by `every_kernel_rule_bites_in_its_pinned_tables_and_no_other` in `sim-run`, where an id with no list is red, and the ids that turn the runs red by `kernel_beside/switches.rs`.
   - A site that no door input reaches bites in a named kernel test, which runs a copy of its own binary with the id off.
-  - The deriver's mark sites bite in `kernel-events` alone; the world has no marks. `srchi-marks.6` bites only in table KM3.
-  - Some sites have one witness in a kernel test: `row-store.1` where a place is read (`tests/store.rs`), `row-store.9` at a loss (`tests/lead.rs`, with `tally`). `row-store.2` is seen by its counter alone, which the world does not count as a catch.
+  - The deriver's mark sites bite in `kernel-events` alone. `srchi-marks.6` bites only in table KM3.
+  - Some sites have one witness in a kernel test: `row-store.1` where a place is read (`tests/store.rs`), `row-store.9` at a loss (`tests/lead.rs`, with `tally`). `row-store.2` is seen by its counter alone.
 - **Gate 11**: a commit that touches a `stream-numbers` site runs P5's two models ([probes/p5](../../probes/p5/README.md)) and the required runs of [models/call-stream](../../models/call-stream/README.md) before it merges.
 
 ### 5.5 Counted pins
@@ -743,7 +669,7 @@ These pins are counts, so they bite the same on any machine. The counters are th
 | CP3 | A judged record makes one key-index find and one stream-table find. The slots a find reads are counted too, so a walk begun again shows. A bare mark makes one stream find and no key find. | `tests/judge.rs`, `tests/tail.rs` |
 | CP4 | A leader's apply of its own entry hashes no key and parses no record. | `tests/tail.rs`; a scan |
 | CP5 | While nothing listens, a notice is flags, place and version, 40 bytes in memory (`row-store.4`). | `window.rs` |
-| CP6 | The bench runs with `kernel::SWITCHED` and `kernel::TALLIED` false, checked as it compiles. The kernel's own graph has no package with `switch` or `switch-env` on. | the bench; `tools/kernel-switch.mjs` |
+| CP6 | The bench runs with `kernel::SWITCHED` and `kernel::TALLIED` false, checked as it compiles. The kernel's own graph has no package with `switch` on. | the bench; `tools/kernel-switch.mjs` |
 | CP7 | The kernel has no lock, atomic, `Arc`, static or use of an address, and builds without `std`. The one atomic is in `crates/raft/src/seeded.rs`, touched by the kernel thread alone. | a scan in `tests/rules.rs` |
 | CP8 | A plain write is never handed up: `Effects::calls` holds only calls (`writer-judging.9`). | `calls.rs`, the one place that fills it |
 | CP9 | A steady record touches at most 6 tables (key index, places, stream table, slot sequences, tail rows, window) and a batch 2 more (batch rows, writer time); never the overlay, long rows or rests. Outside the batch it writes its value once and a fixed part. With a take each step: 7 tables, and a 32-byte `Saved` with the row's old value. It reads 306 and 338 bytes a record; no bar on that number (7.3 item 8). | `tests/tail.rs` |
@@ -809,7 +735,7 @@ A later reading must match all of this, or it is a new frame and says so.
 
 A change made for speed is kept only if all four hold.
 
-- **(a)** Every gate is green and no answer changes (gates 6 and 8, the kernel's tests).
+- **(a)** Every gate is green and no answer changes (gate 6, the kernel's tests).
 - **(b)** The cut names the writer count it aims at and what it should save, before its runs. Then at least five kept runs of the cut and five of its base (the commit before), in turn, each way; only these count. At the aimed count every run of the cut is below every run of the base, each way. At each other count the cut's median is not above the base's highest run.
 - **(c)** Cachegrind's counts at the aimed count bear the median time saved, as built. The most they bear is the instructions saved times the base's time an instruction, plus the last-level misses saved times the base's time a miss, where each of those times is the base's whole step over that count. A rise in either is taken off.
 - **(d)** It changes nothing that is the owner's: a byte shape, a promise, a rule's text or a new id, a rule budget, a bar, a refusal's name outside SHAPES 11.7, a second `unsafe`. If it does, it is a card first.
@@ -869,10 +795,9 @@ What this page designs is built, but for:
 
 ### 7.1 Risks
 
-- **2. Plants that ride one switch.** The page has more plants than the kernel has switches, so some share one and cannot be shown caught apart (4.4). The off forms of M3, M7 and X7 also differ a little from the model's. So each row of 4.1 lists every monitor that may catch it, written before the row's first run.
-- **3. Two codecs by one hand.** The plain model's own SHAPES codec may repeat a mistake of `wire`'s. Three things hold this: golden files made by hand, which both codecs and the TypeScript client's read; a different structure on purpose (3.4); and the import walls of [crates/sim/tests/rules.rs](../sim/tests/rules.rs). Two gaps stay. A mistake in a golden file itself passes. And a scan of words cannot follow a call through a method of a type `lead.rs` defines, nor through a module it names: only a reader of types could.
+- **3. Two codecs by one hand.** The plain model's own SHAPES codec may repeat a mistake of `wire`'s. Three things hold this: golden files made by hand, which both codecs and the TypeScript client's read; a different structure on purpose (3.4); and the import walls of [crates/sim/tests/rules.rs](../sim/tests/rules.rs). Two gaps stay. A mistake in a golden file itself passes. And a scan of words cannot follow a call through a method of a type `words.rs` defines, nor through a module it names: only a reader of types could.
 - **6. The checksum runs on the group's kernel thread.** It took about 13 % of a record's time in the probe (provisional). Moving it to the journal thread would reword `batch-checksum.1`, whose text stays as it is (V5-63). The move comes back only if PERF-09 misses because of it.
-- **10. Native and WASM may split.** The WASM build is 32-bit. The walls ban `usize`, floats and target `cfg`s, but cannot see a `usize` the compiler infers. The backstop is gate 4 (5.4), which runs the same seeds on both builds: [crates/wasm/compare.sh](../wasm/compare.sh) for the leader-path world and [full-compare.sh](../wasm/full-compare.sh) for the full-stack world. A split that only other seeds reach is not ruled out.
+- **10. Native and WASM may split.** The WASM build is 32-bit. The walls ban `usize`, floats and target `cfg`s, but cannot see a `usize` the compiler infers. The backstop is gate 4 (5.4), which runs the same seeds on both builds: [crates/wasm/compare.sh](../wasm/compare.sh) for the runs beside the plain model and [full-compare.sh](../wasm/full-compare.sh) for the full-stack world. A split that only other seeds reach is not ruled out.
 
 ### 7.2 Open points (the builder's)
 
@@ -896,7 +821,7 @@ Points about speed:
 - **What code shared with calls and marks costs a plain write.** Three parts, counted on the cloud box: the stream check a write and a call share (2.5), about 52 instructions a record; the commit's pass over waiting calls' ends when there are none, about 21; and the bare mark's slot bound with the warming's list of asks that have a key, about 43 in PK1's frame. A write's own stream check would give `record-key.1`, `stream-numbers.6` and `.7` a second site each. The third part is mostly where the compiler puts `Window::save` and `Window::notice`; a form that paid only when a bare mark came did not reach its aim. Belongs to PK1's cuts.
 - **The apply from bytes warms nothing.** `apply.rs` finds and folds one record at a time. A trial that warmed took PK4 from about 4.2 to 2.7 on a cloud box (provisional), but made each find twice. To build it: carry each find on, as the judge does with `Index::resume`, so a record still costs one find (CP3); keep `row-store.1`'s second site biting; write the aim before the runs, and judge it by 5.6's rule. If it is kept, PK4's bar may only tighten.
 - **The log-end read has no timed frame.** A field write reads the value at the log end through the records not yet applied (2.5). A counted test holds that to about one index step, one drop and one fold a tail row, at any lag of the apply. No bench frame times it with a lag, nor on a key that holds bytes: PK3 has no lag, and PK6 writes whole rows. A bar for one is the owner's (7.3 item 8).
-- **The 30-second loop.** One kernel rule edited, both builds of the simulator, then seeds, should take 30 s in all. It is not shown to hold gate 8's shard. On the cloud box the 104 seeds took 17 s and the two rebuilds 46 s (provisional). The laptop read a close cousin, one Raft line edited and 200 seeds of an older world, at 16.49 s projected, which passes, but that is not the kernel's own path. Closes with one laptop reading of gate 8's shard beside the rebuild. If it does not fit, the shard gets smaller or runs nightly.
+- **The 30-second loop.** One kernel rule edited, both builds of the simulator, then seeds of the runs beside the plain model, should take 30 s in all. It is not shown to hold. On the cloud box the two rebuilds alone took 46 s (provisional). The laptop read a close cousin, one Raft line edited and 200 seeds of an older world, at 16.49 s projected, which passes, but that is not the kernel's own path. Closes with one laptop reading of gate 2's `kernel_beside` with both rebuilds. If it does not fit, fewer seeds run on each edit.
 - **Three dials hold their first values**: `CHUNK`, 1,024 places a chunk; `TABLES`, 64 tables a key index; `HOME`, 1 kept answer a layer in the stream's own record. The bench does not tell their values apart. What does: the unused room of a small region, the pause while one table doubles, and how many answers spill. `HOME` at 2 would push the log-end layer past the stream's first cache line, so it needs more than a few in a hundred answers spilling. Closes with runs on real regions.
 
 ### 7.3 Owner points

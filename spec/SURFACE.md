@@ -116,7 +116,7 @@ Slice 4 makes no need of the hosted stage harder:
 3. The write comes back down, and is judged against the version its row went up at as well as its own guard (`app-judging.3`).
 4. The hold ends when the write is back, or when its clock runs out (`app-judging.4`): a time tied to the watchdog's wait (slice 2, HEAL 2.8; 7.2 item 3).
 
-**The model comes first.** Before any hold is coded, the leader's lockstep model ([models/leader-path](../models/leader-path/README.md)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
+**The model comes first.** Before any hold is coded, the plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of six planted mistakes:
 1. a held row's write is let through;
 2. a write is let in after its hold's clock ran out;
 3. a hold is kept across a lost leadership;
@@ -406,7 +406,7 @@ No world draws an op, a batch, a merge, a room write, a ttl, a touch, or a guard
 
 Not built yet. Each model runs before the code it is for, by a reading written before the run.
 
-- **The hold** (before app rules, 2.2). The leader's lockstep model ([models/leader-path](../models/leader-path/README.md)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
+- **The hold** (before app rules, 2.2). The plain model the kernel runs beside ([beside.rs](../crates/sim/src/beside.rs)) gains the hold, with the commit lagging. It must catch each of the six planted mistakes that 2.2 names.
 - **The step** (before a method that acts alone, 2.17). The same model gains the step, with the commit lagging. It must catch each of ten planted mistakes:
   1. the check of a row it read is skipped;
   2. a new row in the partition is not seen;
@@ -500,12 +500,12 @@ The judge's steps and tables are in the kernel's [DESIGN](../crates/kernel/DESIG
 
 **Held back, not built yet.** The numbers are the ones other places cite. Items 1, 3, 4 and 5 are built: `equals` (5.11), batches (5.8) and merges (5.9), `touch` and the refusal of a field's ttl (5.13).
 
-- **2. The shape rule's first half** (`shape-rule.1`): a field write whose parent is missing is to be refused `absent-path`. Today the kernel takes it and makes a clean `{}` there. The simulator's worlds draw such writes, so its plain model must learn the rule in the same change, and the worlds' kept lines move once (7.2 item 13).
+- **2. The shape rule's first half** (`shape-rule.1`): a field write whose parent is missing is to be refused `absent-path`. Today the kernel takes it and makes a clean `{}` there. The simulator's runs beside the plain model draw such writes, so the model must learn the rule in the same change, and the runs' lines move once (7.2 item 13).
 - **6. `op.max` and `op.min` on texts**, which API.md takes. The result may be the row's own text, which the ask's bytes do not bound, so the batch's cap cannot be reckoned before the row is read. Left out by the judge, `bad-arg` where it is issued. To be weighed again once a step reckons the cap after the read, as `touch` now does (5.13 pick 7).
 - **7. `op.push` and `op.now`**: `bad-arg` where they are issued, the hint saying they are not built yet.
 - **8. The world's `judge` configuration** (5.1). No world draws an op or a field's guard yet; the tests below are what holds them.
 
-**A gap, not fixed yet.** While the batch before waits for its place in the log, a plain handed-in write that no batch could hold is taken, and its record passes 1 MiB; it should be `too-large` (7.2 item 34). Node's own copies never get into that state; only a caller that places its batch in a later step does, as the simulator's leader-path world does ([SHELL](SHELL.md) 2.6, "A batch is at most 1 MiB").
+**A gap, not fixed yet.** While the batch before waits for its place in the log, a plain handed-in write that no batch could hold is taken, and its record passes 1 MiB; it should be `too-large` (7.2 item 34). Node's own copies never get into that state; only a caller that places its batch in a later step does, as the simulator's runs beside the plain model do ([SHELL](SHELL.md) 2.6, "A batch is at most 1 MiB").
 
 **The timed reading** (pick 1; 7.2 item 1). `crates/kernel/tests/log_end_time.rs` times an op beside a plain write through the leader's whole step; its head describes the frames: H and F, one row written over and over, whole and at a field, and S, 10,000 rows in turn.
 - *The rule.* The walk misses on a frame when (a) an op reads above 500 ns an ask (PERF-09's 2 million writes a second for one writer) where the plain write reads below it; or (b), on H or F, the time an op adds at 64 asks a step with the commit 4 steps late is more than twice what it adds at 1 ask with the commit at once, and at least 50 ns more. Rule (b) would show a cost that grows with what is pending. A reading is the middle of three runs.
@@ -917,7 +917,7 @@ A **notice** tells the main thread that a row changed since the last **take**, t
 
 ### 5.16 Locks and fences
 
-A **lock** is a named row a writer holds for a while; its **token** is the version of the write that took it, so a later holder's is larger. The group's leader keeps a **fence**, the highest token it has seen for each lock in each slot, and refuses `fenced` a write under a token below it (`fence-tokens.1`), so a holder that lost its lock unknowing cannot write over the next one's work. Each write taken under a lock raises the fence, which stays after the lock row is gone (`fence-tokens.2`). The lock library, `lock(name)`, is later (`lock-rows`); until then a token is any version a writer hands in.
+A **lock** is a named row a writer holds a while; its **token** is the version of the write that took it, so a later holder's is larger. The group's leader keeps a **fence**, the highest token it has seen for each lock in each slot, and refuses `fenced` a write under a token below it (`fence-tokens.1`), so a holder that lost its lock unawares cannot write over the next one's work. Each write taken under a lock raises the fence, which stays after the lock row is gone (`fence-tokens.2`). The lock library, `lock(name)`, is later (`lock-rows`); until then a token is any version a writer hands in.
 
 The bytes are SHAPES 5.2 (more-flags bit 2, field 13) and 7.5 (guard 5); the table and the judge's order, the kernel page ([DESIGN](../crates/kernel/DESIGN.md) 2.5, "Fences").
 
@@ -962,7 +962,7 @@ Each step has a short code, which comments, tests and other pages use.
 
 | Step | What is left | What turns it green | Waits on |
 |---|---|---|---|
-| AM | the hold in the leader's lockstep model (5.2) | its reading; six planted mistakes caught | |
+| AM | the hold in the plain model the kernel runs beside (5.2) | its reading; six planted mistakes caught | |
 | AN | the step in the same model (5.2) | its reading; ten planted mistakes caught | AM |
 | AD | `data` 5's second part (2.15): the lens handle (`data-lens.1`, `.2`), path subscriptions found by key (`data-paths.1`), sources of two levels (`data-store.6`, `.7`), bytes a row (`data-store.9`), views owned by their handle (`data-views.1`), the schedule version (`data-contract.2`) | `data`'s suite and pins; fero's pin moved | |
 | A2 | `shape-rule.1` (7.2 item 13); a merge as a batch's item (7.2 item 17); `op.max` and `op.min` on texts, `op.push` and `op.now` (5.6); the world's `judge` configuration (5.1) | `judge` without rooms or expiry, with `log-end`; PERF-09's per-writer reading | |
@@ -1008,7 +1008,7 @@ The step's own are 2.17's (a) to (l), and close at A9's frame. A **frame** is th
 - **9. Where `ctx.now()`'s time comes from on a real tape** (2.7): the last tick's time before the take, if a real tape's ticks carry it, else the take's own. Closes at A9's frame, before J12's run.
 - **10. Which side refuses an op on a `rows: false` resource** (2.1). The judge, which moves `stream-rows.1` to the Rust list of the [README](README.md), or the client and the server's TypeScript, which leaves that list as it is. Closes at A3's next frame.
 - **12. What `get({ version: true })` answers on the root.** API.md allows it on every lens and does not say what the root gives. Until it is built it is `bad-arg`, its hint saying it is not built on the root yet (5.5 pick 3). Closes at A7's frame. An answer that is a new name or value users read goes to 7.3.
-- **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/lead_plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
+- **13. `shape-rule.1`, not built yet.** A field write whose parent is missing is to be refused `absent-path`. The kernel, the simulator's plain model (`crates/sim/src/beside/plain.rs`) and the kernel's event tables learn it in one change. The seed lines then move once, and are read against a reading written before that run.
 - **17. A merge as a batch's item, not built yet**: left out at the judge, `bad-arg` where it is issued. The way: the judge expands it inside the batch's own undo, and the batch's answer list gives it one entry, its last record's version. Closes before A16's tour.
 - **18. A room write walks every row of its group**, as does a server's read of one partition, since no index goes from a partition to its rows. It is not timed. Closes before any bar reads a room write: an index by partition that the apply keeps, or a reading that shows the walk is cheap enough at the sizes the owner names.
 - **19. No user resource has depth 2 yet**, keys of a partition and a row. The client holds each at depth 1 (`depthOf` in `client/src/key.ts`), so an app cannot reach a room. Only the tests can, by a list of names held at depth 2. It needs slice 2's settings record and `data-store.6`, and no step builds it: which one does is the owner's (7.3 item 22).

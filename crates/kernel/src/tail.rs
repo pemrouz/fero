@@ -422,11 +422,11 @@ impl Tail {
     pub(crate) fn push(&mut self, mut row: Row, reply: Reply, copy: u64, made: Option<Made>, fx: &mut Effects) {
         let waits = match row.kind {
             // A logged refusal leaves once its record has committed.
-            // Off, it goes at once (the leader-path page's plant X5).
+            // Off, it goes at once.
             Kind::Refusal(_) => rule!("writer-judging.2", true, off = false),
             // A taken write's answer, a remove of nothing's, a room write's
             // that made no record and a bare mark's leave once their record
-            // has committed. Off, they go at once (X5).
+            // has committed. Off, they go at once.
             Kind::Update(_) | Kind::Ending(_) | Kind::Remove | Kind::Nothing(_) | Kind::Mark => {
                 rule!("writer-judging.10", true, off = false)
             }

@@ -31,7 +31,7 @@ One warm-up run was not counted. The number is the median of five runs, or of te
 
 ## What it does not cover
 
-- **The kernel's own path.** The probe edited Raft, and its seeds were P2's stand-in world, with no kernel in them. The real check is still owed: one kernel rule edited, both builds, then gate 8's 104 seeds, in 30 s. On the cloud box the seeds took 17 s and the builds 46 s. It closes with one laptop reading ([kernel DESIGN](../../crates/kernel/DESIGN.md) 7.2, "The 30-second loop"). If it does not fit, the shard gets smaller or runs nightly.
+- **The kernel's own path.** The probe edited Raft, and its seeds were P2's stand-in world, with no kernel in them. The real check is still owed: one kernel rule edited, both builds, then seeds of the kernel, in 30 s. On the cloud box the builds alone took 46 s. It closes with one laptop reading ([kernel DESIGN](../../crates/kernel/DESIGN.md) 7.2, "The 30-second loop").
 - **The kernel's size today.** It is far past 10,000 lines, so a pass at 10,000 says less than it did.
 - **The kernel's lines were not counted.** `sim` depends on `kernel`, so on the laptop each build compiled it too, but the harness divided by the lines of the other crates only. That makes a line look dearer than it is, so the true projection is lower than 16.49 s.
 - **Other edits.** Only one place was edited. The straight line from today's size to 10,000 is an assumption.

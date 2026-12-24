@@ -131,6 +131,6 @@ pub use view::{EndItem, NumberedVisit, PassVisit, RowVisit, TableItem};
 pub const SWITCHED: bool = cfg!(feature = "switch");
 
 /// True when the kernel is built with its `tally` feature: the counters
-/// the simulator's minima read. A build that ships, and the bench
+/// the simulator's runs read. A build that ships, and the bench
 /// against best (DESIGN 5.5, CP6), has it false.
 pub const TALLIED: bool = cfg!(feature = "tally");

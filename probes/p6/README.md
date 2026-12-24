@@ -42,7 +42,6 @@ What the owner's reading fixed:
 
 ## What it does not cover, and what is owed
 
-- **The nightly pass that fills the ledger is not built.** `spec/ledger.json` has a `tests` and a `proof` field for each rule, and no run writes them.
 - **The 30 minutes were never read on the real tests.** The projection rests on Raft's tests and on nine rules of a TypeScript prototype. V5-32 asks for it to be measured again.
 - **A mistake on an unmarked line.** The plan's second net, small changes to lines outside every marker, was not part of the probe.
 
@@ -53,7 +52,7 @@ What the owner's reading fixed:
 | `node tools/rule-scan.mjs` | lists the markers against the ledger; ends `ok rule-scan` |
 | `node tools/bite.mjs` | switches each TypeScript id off under its own tests: the gate `bite` |
 | `sim-run kernel-events --off <id>` | one kernel rule off, on the tables of events |
-| `sim-run lead-plants --option kag-c0 --only <id>` | one kernel rule off, on the seeds |
+| `sim-run beside hands 1 20 --off <id>` | one kernel rule off, on seeds beside a plain model |
 | `RULE_OFF=<id> node world/run.ts --plant <config>` | one id off, on the test world's seeds |
 | `node world/tally.ts` | counts how many of slice 1's switched ids some test or seed catches ([server DESIGN](../../server/DESIGN.md) 4.4) |
 

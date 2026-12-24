@@ -6,7 +6,6 @@ __pycache__/
 models/call-stream/*.cfg
 models/call-stream/runs.list
 models/call-stream/results/mutants.md
-models/leader-path/results/
 models/*/results/**/*.json
 models/*/results/traces/
 models/*/results/runs/

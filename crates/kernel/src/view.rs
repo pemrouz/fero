@@ -1,11 +1,11 @@
-//! A group's read views (DESIGN 2.4, 2.8): what a caller may read without
+//! A group's read views (DESIGN 2.4): what a caller may read without
 //! changing the group.
 //!
-//! The simulator's monitors read them after each event and compare them with
-//! the plain model's. Each view gives its items in the kernel's own order:
-//! the monitors compare them as sets, so neither the kernel nor the
-//! simulator's adapter sorts them. The simulator's trace hashes the rows
-//! in this order, so a change of it moves every seed's line.
+//! The simulator's runs beside the plain model read them after each step and
+//! compare them with the model's. Each view gives its items in the kernel's
+//! own order: the runs compare them as sets, so the kernel sorts nothing. A
+//! run's hash takes the rows in this order, so a change of it moves every
+//! seed's line.
 //!
 //! A new group has no rows, and its tables and log end hold only each
 //! slot's sequence and writer time, all 0.
@@ -227,7 +227,7 @@ impl Group {
     /// stream the apply has noted, its mark and its kept answers by rising
     /// number, each with the index of the entry that holds its record;
     /// then writer time. A new group shows each slot's sequence and the
-    /// time, all 0, as the model's new copy does.
+    /// time, all 0.
     pub fn table(&self, f: &mut dyn FnMut(TableItem)) {
         for (slot, &seq) in (0u32..).zip(self.seq.applied_all()) {
             f(TableItem::Seq { slot, seq });
@@ -459,7 +459,7 @@ impl Group {
         }
     }
 
-    /// What the group counted, for the simulator's coverage minima.
+    /// What the group counted, for the simulator's runs.
     #[cfg(feature = "tally")]
     #[must_use]
     pub fn tally(&self) -> Tally {

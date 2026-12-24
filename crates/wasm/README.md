@@ -6,11 +6,11 @@ The simulator ([sim](../sim/README.md)) built as a WASM module for Node: the byt
 
 | File | What it holds |
 |---|---|
-| `src/lib.rs` | the leader-path world, one seed a call (`lead_*`), and a panic's message (`panic_ptr`, `panic_len`) |
+| `src/lib.rs` | the runs beside the plain model, one seed a call (`beside_*`), and a panic's message (`panic_ptr`, `panic_len`) |
 | `src/full.rs` | the full-stack world (`full_*`, and `rule_off`): begin a seed, step, make a line call, act as a client, heal, finish, read the tapes, the journal and the counts, set the dials |
 | `src/replay.rs` | a server's tapes replayed, and the fault seed's dial |
 | `src/views.rs` | a replayed life's line view and its sent view |
-| `lead.mjs`, `full.mjs` | print the seed lines of each world through the module |
+| `beside.mjs`, `full.mjs` | print the seed lines of those runs, and of the full-stack world, through the module |
 | `compare.sh`, `full-compare.sh` | the two compares |
 
 Each file's head lists its exports and their bytes. `world/wasm.ts` is the typed side of them.
@@ -30,7 +30,7 @@ Each file's head lists its exports and their bytes. `world/wasm.ts` is the typed
 
 The crate has no unit tests; the compares and the world's runs are its tests.
 
-- `compare.sh` runs a writes-only shard of the leader-path world's eight configurations, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants the lines to differ; `compare.sh selftest` checks the verdict alone.
+- `compare.sh` runs 610 seeds of the kernel beside the plain model, of writes, removes, calls and hand-ins, native and as WASM, and wants every line the same and none red. It is the backstop for a machine-sized number the source scans cannot see. `compare.sh trap` plants such a number and wants every line to differ; `compare.sh selftest` checks the verdict alone.
 - `full-compare.sh` runs `base` and `solo` native, whole in the module, step by step from JavaScript, and through `world/run.ts` with the Rust clients, with a kernel thread a group and with one, and wants the same lines from all. It also checks the client calls and the exports only a run by steps reaches.
 
 ## Walls

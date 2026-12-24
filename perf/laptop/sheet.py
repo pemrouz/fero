@@ -414,7 +414,7 @@ SERIES = (
 
 
 def sitting(d, warn):
-    """The sitting on shared kernel threads (5.5, "The laptop's next sitting"): each series as `turns.py` read it, then the
+    """The sitting on shared kernel threads (5.5, "Turns of builds and thread settings"): each series as `turns.py` read it, then the
     dials' judges; nothing if it has not run."""
     if not os.path.isdir(d):
         return []

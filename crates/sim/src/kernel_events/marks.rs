@@ -1,7 +1,5 @@
 //! The tables of the deriver's design's kernel rows (its 5.4): a deriver's
-//! marked writes and bare marks through the same door. They are named `KM1`
-//! to `KM7`, so they do not clash with the leader-path page's planted
-//! mistakes M1 to M7.
+//! marked writes and bare marks through the same door, `KM1` to `KM7`.
 
 use alloc::format;
 use alloc::string::String;
@@ -13,7 +11,7 @@ use super::bench::{
     seal_through, sealed_parts, set, steps, table_of, verdicts, version, waiting, want, want_judged, want_rows,
     want_waiting, Ask, Bench, Said,
 };
-use crate::lead::SLOTS;
+use crate::words::SLOTS;
 use kernel::judge::{ABSENT_ROW, CONFLICT, GAP, LEFT_OUT};
 use kernel::{EndItem, Entry, Input, TableItem, Verdict};
 use wire::ask::{begin_ask, put_ask_marked_write, put_ask_write, AskHead, AskKind, Guard, NO_PATH};
@@ -42,7 +40,7 @@ fn bare(slot: u16, number: u64, before: u64) -> Ask<'static> {
     Ask { stream: deriver(7), bare: Some(slot), before, ..set("x", &[], Value::Null, number) }
 }
 
-/// The other of the world's two slots from partition `p`'s: a bare mark's
+/// The other of the tables' two slots from partition `p`'s: a bare mark's
 /// output slot that no row here takes, so its sequence counts bare marks.
 fn q_slot() -> u16 {
     u16::try_from(p_slot() ^ 1).unwrap_or_default()

@@ -62,7 +62,7 @@
 # its addon runs in place of the tree's, with the tree's TypeScript and
 # `load`.
 #
-# For the laptop's next sitting (spec/SHELL.md 5.5): ADDON_RUNS=<n> runs
+# For the turns and the dials (spec/SHELL.md 5.5): ADDON_RUNS=<n> runs
 # each case n times (3; 1 when short), each run also printing its windows'
 # buckets with the wake counted, so a reader may pool runs made apart;
 # ADDON_CASES picks p4-real's cases (plain calls sum); ADDON_DIALS goes to

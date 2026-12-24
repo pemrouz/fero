@@ -1,4 +1,4 @@
-//! The plain model's codec (`lead_plain_shapes`) against the golden files
+//! The plain model's codec (`beside::shapes`) against the golden files
 //! of `crates/wire/golden`: the second reader of those files.
 //!
 //! Each file is one case. Its first line is `= ` and the case's meaning as
@@ -20,7 +20,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sim::lead_plain_shapes::{
+use sim::beside::shapes::{
     ask_write_fault, code_name, crc32, hand_in_fault, put_ask_mark, put_ask_write, put_batch, put_bytes, put_change,
     put_hand_in, put_int, put_outcome, put_position, put_record, put_u16, put_u32, put_u64, put_value, put_varint,
     read_batch, read_hand_in, slot, AskWrite, Body, Change, Guard, HandIn, Head, Numbers, Op, Outcome, Position,

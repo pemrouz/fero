@@ -66,7 +66,7 @@ Each file's head says how it works.
 It is a library with two ways in. Each takes one input at a time and fills buffers the caller owns.
 
 - **`Node::step`** is a server's. The shell's kernel threads, the full-stack world and a replay call it, and carry out what it gives back.
-- **`Group::step`** is one group's alone. `step_held` also lends the judge the sealed batches not applied yet. The leader-path world, the event tables and the bench use them. DESIGN 2.4 lists each input and what the caller owes.
+- **`Group::step`** is one group's alone. `step_held` also lends the judge the sealed batches not applied yet. The runs beside the plain model, the event tables and the bench use them. DESIGN 2.4 lists each input and what the caller owes.
 
 A mistake of the caller's, or a log that cannot be right, is a panic that names it, never an answer.
 
@@ -113,7 +113,7 @@ Each file of healing has a set named after it. `<name>.rs` runs its rows, kept i
 
 The timed readings, `*_speed.rs` and `*_time.rs`, are ignored in the suite. Each one's head has its command.
 
-`common::group` makes a test's group with every rule on, so a stray `RULE_OFF` in the shell turns no test red, and `rules.rs` fails a test file that makes one itself. A test that reaches a marker with no group must call `common::arm` first: nothing checks that. `common/peers.rs` plays a Node's Raft peers.
+A test shows that a rule bites by running itself again in a process of its own with the rule off ([copy](../rule/src/copy.rs)). `common::group` switches the rule off there, and a test that reaches a marker with no group calls `common::arm`. `common/peers.rs` plays a Node's Raft peers.
 
 A test of one group builds its asks with `common/ask.rs` and gives them on the bench of `common/bench.rs`, which keeps the log beside the group and reads each answer into named fields. `common/notices.rs` is the plain model of a take, and `common/timing.rs` the loops of the timed readings.
 

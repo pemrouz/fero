@@ -127,7 +127,7 @@ pub(crate) fn fold<'s>(
         return Folded::Nothing;
     }
     // Off, the field edit is skipped: the row keeps its bytes, and its
-    // version moves as for a change (X7's kernel form, DESIGN 4.1).
+    // version moves as for a change.
     let done = rule!("fold-all.1", edit(place, big, buf, path, value), off = Ok(Way::Whole));
     let Ok(way) = done else { return Folded::Nothing };
     // Off, a field write leaves the row's version as it was.
@@ -234,8 +234,6 @@ mod tests {
     /// One field edit on a place that holds `row`: how it went, the bytes
     /// the place holds after it, and the row `wire`'s edits give.
     fn edited(row: &[u8], path: &[Step<'_>], new: Option<&[u8]>) -> (Result<Way, Refused>, Vec<u8>, Vec<u8>) {
-        #[cfg(feature = "switch")]
-        rule::switch_all_on();
         let (mut big, mut place, mut buf) = (Big::new(), Place::EMPTY, Buffers::default());
         let v = Version::new(0, 1).unwrap();
         place.make(&mut big, b"k", row, v, (v, true));
