@@ -10,10 +10,9 @@
 //! `s` has peer id `s + 1`, a member id of 16 bytes each `s + 1`, and the
 //! address `s<s>`. The project is `shop`.
 //!
-//! **Lives.** A server's life is 1 at `reset` (0 until its first start, on
-//! a machine that starts late) and one more at each `restart`; each life
-//! has its own seed, Node and tape (`every` 1), whose header holds the life
-//! and the member id. Every life's tape is kept until the next `reset`.
+//! **Lives.** A server's life is 1 at `reset` (0 until a late machine's
+//! first start) and one more at each `restart`, each with its own seed, Node
+//! and tape (`every` 1, header: life, member id), kept until the next `reset`.
 //!
 //! **Links.** A network message is a dial, a frame or an end. The server dialed sends its own `HELLO` first; a server's end takes
 //! the other end's first frame apart, its `HELLO` into `LinkUp` and the
@@ -1301,10 +1300,9 @@ impl FullWorld {
     }
 
     /// `durable` (spec/SHELL.md 5.1): an entry a copy applied, of group
-    /// `key` at `index` in `term`, is in the flushed log of a majority of
-    /// the names, each the first machine under it, which keeps what it
-    /// flushed when killed (spec/HEAL.md 5.1). Checked at each apply, after
-    /// each crash, and at the seed's end.
+    /// `key` at `index` in `term`, is flushed on a majority of the names,
+    /// each read at its first machine, which keeps its flush when killed
+    /// (spec/HEAL.md 5.1). Checked at each apply, crash and seed's end.
     ///
     /// # Panics
     /// `monitor: durable: ...` when it is not.
@@ -2626,12 +2624,10 @@ impl FullWorld {
     }
 
     /// The committed log of group `group` of resource `name`, as the first
-    /// machine not killed for good applied it (spec/HEAL.md 5.1), for the
-    /// client's monitors at a seed's end (client DESIGN 5.1): the bytes of
-    /// each entry that holds a batch, from index 1 to the copy's applied
-    /// index, one after another into `out`, which is cleared first. Each
-    /// batch starts with its own length (SHAPES 5.3 field 1). It reads the
-    /// world and changes nothing.
+    /// machine not killed applied it (spec/HEAL.md 5.1), for the client's
+    /// monitors at a seed's end (client DESIGN 5.1): each batch entry's
+    /// bytes from index 1 to that copy's applied index, each led by its
+    /// length (SHAPES 5.3 field 1), into `out`, cleared first.
     ///
     /// # Errors
     /// What is missing, in words: that server down, the resource not open
@@ -3002,14 +2998,11 @@ impl World for FullWorld {
         self.counters = Counters::default();
         self.rot.reset();
         self.applied.clear();
-        for t in &mut self.trap {
-            *t = 0;
-        }
+        self.trap.fill(0);
         self.machines.reset(&self.cfg, seed);
-        for s in 0..self.cfg.servers {
-            if self.machines.starts_at_once(s) {
-                self.new_life(s);
-            }
+        let first: Vec<u32> = (0..self.cfg.servers).filter(|&s| self.machines.starts_at_once(s)).collect();
+        for s in first {
+            self.new_life(s);
         }
     }
 
