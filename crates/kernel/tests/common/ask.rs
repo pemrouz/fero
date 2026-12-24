@@ -2,7 +2,7 @@
 //! from [`set`], [`remove`], [`add`] and the rest, and turned into the
 //! bytes of SHAPES 7.5 by `wire`'s own writer.
 
-use wire::ask::{put_ask_more_write, put_ask_room_write, Guard};
+use wire::ask::{put_ask_more_write, put_ask_room_write, put_ask_tied_write, Guard};
 use wire::change::{put_steps, Step, Type};
 use wire::op::{put_number, Op};
 use wire::record::MARK_STREAM;
@@ -168,6 +168,9 @@ pub struct Ask {
     pub ttl: u64,
     /// A deriver's write, bit 6 of its kind byte.
     pub marked: bool,
+    /// Whether it ties its row to its stream, more-flags bit 1
+    /// (spec/SURFACE.md 5.17).
+    pub tie: bool,
     /// A batch's writes after the first; only what they do is read.
     pub more: Vec<Ask>,
     /// How many writes the ask says it holds.
@@ -195,6 +198,7 @@ pub fn ask(row: &str, path: &[&str], what: What) -> Ask {
         guard: G::None,
         ttl: 0,
         marked: false,
+        tie: false,
         more: Vec::new(),
         count: 1,
         stream: 1,
@@ -268,6 +272,10 @@ impl Ask {
     }
     pub fn count(self, count: u64) -> Ask {
         Ask { count, ..self }
+    }
+    /// Ties its row to its stream (spec/SURFACE.md 5.17).
+    pub fn tied(self) -> Ask {
+        Ask { tie: true, ..self }
     }
     pub fn marked(self) -> Ask {
         Ask { marked: true, ..self }
@@ -346,6 +354,8 @@ impl Ask {
         let at = matches!(self.what, What::At(_)).then_some(Step::Number(0));
         if let What::Room(_) = self.what {
             put_ask_room_write(&mut out, ty, &rows[..1], &path, None, value, guard);
+        } else if self.tie {
+            put_ask_tied_write(&mut out, self.marked, ty, &rows, &path, at, value, guard, self.ttl, o);
         } else {
             put_ask_more_write(&mut out, self.marked, ty, &rows, &path, at, value, guard, self.ttl, o);
         }

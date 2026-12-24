@@ -4,7 +4,8 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { type Change } from '../src/codec/change.ts'
-import { type Guard, type AskItem, type AskWrite, type Op, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage, encodeAskItems, TTL_MOST } from '../src/codec/ask.ts'
+import { type Guard, type AskItem, type AskWrite, type Op, type Ask, putAskWrite, readAskWrite, putAskMark, readAskItem, checkMark, readStage, encodeAskItem, encodeAskItems, beginAsk, putAsk, readAsk, TTL_MOST } from '../src/codec/ask.ts'
+import { readMessage } from '../src/codec/frame.ts'
 import { hex, bytes, refuses, readRefuses, write } from './bytes.ts'
 
 test('asks: every guard round trips, marked or not', () => {
@@ -86,18 +87,18 @@ test('asks: a change of an unknown type writes nothing', () => {
 
 test('asks: change type 3 is refused before any other fault in a write\'s kind byte', () => {
   // The write after the kind byte: row key "u1", a field path of 0 steps, the value null, no
-  // guard; 0x83 carries a more-flags byte of bit 1 first, which no write has (bit 0 is a
-  // ttl's). SHAPES 11.11 rule 3: a code a reader must understand wins over the record kind
-  // and bit 7, as wire's ask_write reads it.
+  // guard; 0x83 carries a more-flags byte of bit 3 first, which no write has (bit 0 is a
+  // ttl's, bit 1 a tie's). SHAPES 11.11 rule 3: a code a reader must understand wins over the
+  // record kind and bit 7, as wire's ask_write reads it.
   const body = '010102753100' + '01' + '00'
   for (const kind of [0x03, 0x07, 0x0b, 0x0f, 0x43, 0x47, 0x83, 0xc7]) {
-    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '02' : '') + body)
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '08' : '') + body)
     readRefuses(b, readAskWrite, 'MustUnderstand')
     readRefuses(b, readAskItem, 'MustUnderstand')
   }
   // The same bytes without type 3 keep their own faults.
   for (const kind of [0x04, 0x0c, 0x44, 0x80, 0xc4]) {
-    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '02' : '') + body)
+    const b = bytes(hex(Uint8Array.of(kind)) + (kind & 0x80 ? '08' : '') + body)
     readRefuses(b, readAskWrite, 'BadKind')
     readRefuses(b, readAskItem, 'BadKind')
   }
@@ -153,8 +154,8 @@ test('asks: an op\'s refusals: on a change that is not an update with no at (Bad
   // is not undefined.
   for (const k of [0, 6, 7, 255]) readRefuses(at(kindAt, k), readAskWrite, 'BadOp')
   for (const which of [0, 4, 7]) readRefuses(at(kindAt + 1, which), readAskWrite, 'BadOp')
-  // Bit 0 is a ttl's (spec/SURFACE.md 5.13): the other bits stay refused.
-  for (const more of [0x00, 0x02, 0x04, 0x41, 0x60, 0x61, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
+  // Bit 0 is a ttl's (spec/SURFACE.md 5.13) and bit 1 a tie's (5.17): the other bits stay refused.
+  for (const more of [0x00, 0x04, 0x08, 0x41, 0x42, 0x60, 0x61, 0x62, 0xa0]) readRefuses(at(1, more), readAskWrite, 'BadKind')
   // Bit 6 alone is a room write's (spec/SURFACE.md 5.9), and this one's value is no object.
   readRefuses(at(1, 0x40), readAskWrite, 'BadRoom')
   readRefuses(good.subarray(0, good.length - 1), readAskWrite, 'PastEnd')
@@ -290,4 +291,93 @@ test('asks: a ttl\'s and a touch\'s refusals by wire\'s names, at the writer and
   field[field.length - 1] = 6
   readRefuses(field, readAskWrite, 'BadOp')
   readRefuses(Uint8Array.of(...t.subarray(0, t.length - 3), 0x01, 0x00, 0x06), readAskWrite, 'BadOp')
+})
+
+test('asks: a tie (more-flags bit 1, spec/SURFACE.md 5.17) round trips alone and with a ttl, an op or both', () => {
+  // wire's tests/tie.rs I1.
+  const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: { a: 1 } }
+  const field: Change = { ...set, path: ['x'], value: 2 }
+  const cases: [AskWrite, number][] = [
+    [{ change: set, guard: { kind: 'none' }, tie: true }, 0x02],
+    [{ change: set, guard: { kind: 'absent' }, ttl: 1000, tie: true }, 0x03],
+    [{ change: set, guard: { kind: 'none' }, op: { kind: 'add' }, tie: true }, 0x22],
+    [{ change: set, guard: { kind: 'none' }, ttl: 300, op: { kind: 'max' }, tie: true }, 0x23],
+    // A field write may carry one: the leader refuses it `field-ttl`.
+    [{ change: field, guard: { kind: 'none' }, tie: true }, 0x02],
+  ]
+  for (const [a, more] of cases) {
+    const x = { ...a, marked: false }
+    const b = write((w) => putAskWrite(w, x))
+    assert.equal(b[1], more, 'the more-flags byte')
+    const r = new Reader(b)
+    assert.deepEqual(readAskWrite(r), x)
+    assert.ok(r.done())
+    // The same write untied differs by the bit alone, or by the byte when the tie is alone.
+    const plain = write((w) => putAskWrite(w, { ...x, tie: undefined }))
+    if (more === 0x02) assert.equal(hex(Uint8Array.of((plain[0] as number) | 0x80, 0x02, ...plain.subarray(1))), hex(b))
+    else assert.equal(hex(Uint8Array.of(plain[0] as number, (plain[1] as number) | 0x02, ...plain.subarray(2))), hex(b))
+  }
+  // A batch's row items each carry their own, and its body says it holds one.
+  const items = encodeAskItems([{ change: set, guard: { kind: 'none' }, tie: true }, { change: set, guard: { kind: 'none' } }])
+  assert.equal(items.kind === 'item' && items.tied, true)
+  const r = new Reader(items.bytes)
+  assert.equal(readAskWrite(r).tie, true)
+  assert.equal(readAskWrite(r).tie, undefined)
+})
+
+test('asks: a tie\'s refusals by wire\'s names, at the writer and the read, its stream among them', () => {
+  // wire's tests/tie.rs I2.
+  const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }
+  const remove: Change = { type: 'remove', rows: ['u1'], path: [], at: null, value: undefined }
+  const touch: Change = { ...set, value: undefined }
+  const w = new Writer()
+  const none: Guard = { kind: 'none' }
+  refuses(() => putAskWrite(w, { change: remove, guard: none, tie: true }), 'BadKind', 'a remove')
+  refuses(() => putAskWrite(w, { change: { ...set, type: 'insert', at: 0 }, guard: none, tie: true }), 'BadKind', 'an insert')
+  refuses(() => putAskWrite(w, { change: { ...set, at: 2 }, guard: none, tie: true }), 'BadKind', 'at')
+  refuses(() => putAskWrite(w, { change: remove, guard: none, ttl: 5, tie: true }), 'BadTtl', 'a remove with a ttl')
+  refuses(() => putAskWrite(w, { change: remove, guard: none, op: { kind: 'add' }, tie: true }), 'BadOp', 'a remove with an op')
+  refuses(() => putAskWrite(w, { change: set, guard: none, marked: true, tie: true }), 'BadKind', 'marked')
+  refuses(() => putAskWrite(w, { change: { ...set, rows: ['g1'], value: {} }, guard: none, room: true, tie: true }), 'BadKind', 'a room write')
+  refuses(() => putAskWrite(w, { change: touch, guard: none, op: { kind: 'touch' }, ttl: 5, tie: true }), 'BadOp', 'a touch')
+  refuses(() => putAskWrite(w, { change: set, guard: none, tie: 1 as unknown as boolean }), 'Unencodable', 'not a boolean')
+  assert.equal(w.n, 0, 'a refusal leaves the writer as it was')
+  // The read.
+  const good = write((w2) => putAskWrite(w2, { change: set, guard: none, tie: true }))
+  const rm = write((w2) => putAskWrite(w2, { change: remove, guard: none }))
+  readRefuses(Uint8Array.of((rm[0] as number) | 0x80, 0x02, ...rm.subarray(1)), readAskWrite, 'BadKind')
+  readRefuses(Uint8Array.of((good[0] as number) | 0x40, ...good.subarray(1)), readAskWrite, 'BadKind')
+  for (const more of [0x06, 0x0a, 0x12, 0x42, 0x43, 0x62]) readRefuses(Uint8Array.of(good[0] as number, more, ...good.subarray(2)), readAskWrite, 'BadKind')
+  const t = write((w2) => putAskWrite(w2, { change: touch, guard: none, op: { kind: 'touch' } }))
+  readRefuses(Uint8Array.of(t[0] as number, 0x22, ...t.subarray(2)), readAskWrite, 'BadOp')
+})
+
+test('asks: a tied write in stream 0 or of a stream with bit 63 is BadKind, first or later in a batch, written or read', () => {
+  // wire's tests/tie.rs I2: no lease binds those streams; bit 63 is refused so before the mark's check.
+  const set: Change = { type: 'update', rows: ['u1'], path: [], at: null, value: 1 }
+  const tied: AskItem = { kind: 'write', write: { change: set, guard: { kind: 'none' }, tie: true } }
+  const plain: AskItem = { kind: 'write', write: { change: set, guard: { kind: 'none' } } }
+  const ask = (stream: bigint, item: AskItem, more: AskItem[]): Ask => ({
+    ask: 1, kind: 'write', resource: new Uint8Array(16), check: null,
+    numbers: (stream & (1n << 63n)) !== 0n ? { mark: true, stream, number: 1n, floor: 0n, before: 0n } : { stream, number: 1, floor: 0, before: 0 },
+    copy: 0, callId: 1, timeLeft: 0, stage: 0, rows: [], path: [], item, more, call: null,
+  })
+  for (const [item, more] of [[tied, []], [tied, [plain]], [plain, [tied]]] as [AskItem, AskItem[]][]) {
+    refuses(() => putAsk(new Writer(64), ask(0n, item, more)), 'BadKind', 'stream 0')
+    // An untied first write on a stream with bit 63 meets the mark's check first.
+    refuses(() => putAsk(new Writer(64), ask((1n << 63n) | 9n, item, more)), item === tied ? 'BadKind' : 'BadMark', 'bit 63')
+    // The same bytes, read: a session's stream writes them, and the head is laid over.
+    const out = new Writer(64)
+    putAsk(out, ask(9n, item, more))
+    const m = readMessage(new Reader(out.copy()))
+    const back = readAsk(m.flags, m.body)
+    assert.equal(back.item?.kind === 'write' && (back.item.write.tie === true) === (item === tied), true)
+    const body = m.body.slice()
+    body.fill(0, 18, 26)
+    refuses(() => readAsk(m.flags, body), 'BadKind', 'stream 0, read')
+  }
+  // A body encoded once and its fresh head: the head's stream is checked against the tie it holds.
+  refuses(() => beginAsk(new Writer(64), ask(0n, tied, []), encodeAskItem(tied)), 'BadKind', 'beginAsk, one write')
+  refuses(() => beginAsk(new Writer(64), ask(0n, plain, []), encodeAskItems([plain.write, tied.write])), 'BadKind', 'beginAsk, a batch')
+  assert.doesNotThrow(() => beginAsk(new Writer(64), ask(0n, plain, []), encodeAskItem(plain)))
 })

@@ -37,6 +37,10 @@ pub mod hand {
     pub const FRESH: u8 = 11;
     /// A gather, from the line's hub.
     pub const GATHER: u8 = 12;
+    /// Sessions known: a register applied on a `#sessions` thread, to every
+    /// other thread; or the life's known sessions, from `io` right after a
+    /// thread's first open (spec/SURFACE.md 5.17).
+    pub const KNOWN: u8 = 24;
 }
 
 /// One hand-off (SHAPES 10.4, kind 23): what crosses from one kernel thread
@@ -148,6 +152,12 @@ pub enum Hand<'a> {
     },
     /// Form 12: a gather.
     Gather,
+    /// Form 24: sessions known, each a session whose lease row's register
+    /// a `#sessions` thread applied and whose lapse it has not.
+    Known {
+        /// The sessions.
+        sessions: &'a [u8],
+    },
 }
 
 impl Hand<'_> {
@@ -167,6 +177,7 @@ impl Hand<'_> {
             Hand::Open { .. } | Hand::Close { .. } => hand::OPEN,
             Hand::Fresh { .. } => hand::FRESH,
             Hand::Gather => hand::GATHER,
+            Hand::Known { .. } => hand::KNOWN,
         }
     }
 
@@ -208,6 +219,7 @@ impl Hand<'_> {
             Hand::Close { resource } => 1 + v(*resource),
             Hand::Fresh { resource, point } => v(*resource) + v(*point),
             Hand::Gather => 0,
+            Hand::Known { sessions } => len64(sessions),
         }
     }
 }
@@ -271,6 +283,7 @@ pub fn put_hand(out: &mut Vec<u8>, h: &Hand<'_>) {
             put_varint(out, *point);
         }
         Hand::Gather => {}
+        Hand::Known { sessions } => out.extend_from_slice(sessions),
     }
 }
 
@@ -335,6 +348,7 @@ pub(super) fn hand_body<'a>(b: &mut Reader<'a>, keys: &mut Keys) -> Result<Hand<
         },
         hand::FRESH => Hand::Fresh { resource: b.varint()?, point: b.varint()? },
         hand::GATHER => Hand::Gather,
+        hand::KNOWN => Hand::Known { sessions: session_list(b)? },
         _ => return Err(Bad::HandOff),
     })
 }

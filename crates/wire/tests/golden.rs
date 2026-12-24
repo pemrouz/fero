@@ -119,8 +119,9 @@ mod json {
     /// write with none prints as it did before them.
     fn more(x: X<'_>) -> String {
         let ttl = if x.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(x.ttl)) };
+        let tie = if x.tie { ",\"tie\":true" } else { "" };
         let op = x.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o)));
-        format!("{ttl}{op}{}", if x.room { ",\"room\":true" } else { "" })
+        format!("{ttl}{tie}{op}{}", if x.room { ",\"room\":true" } else { "" })
     }
 
     pub fn form(f: Form) -> &'static str {

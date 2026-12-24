@@ -58,6 +58,9 @@ export interface Ask {
   readonly told?: Told | undefined
 }
 
+/** Whether an attempt's body ties its row, or a batch's ties one of its rows, to its session (spec/SURFACE.md 5.17). */
+const tiedBody = (body: AskBody): boolean => body.kind === 'item' && body.tied === true
+
 /** No steps: a write's head carries none, since its key rides its body. */
 const NONE: readonly never[] = []
 
@@ -84,6 +87,10 @@ export class Attempts {
   #open: Attempt[] = []
   /** The copies waiting out a not-now wait. */
   readonly #notNow = new Set<Attempt>()
+  /** The sessions whose lease's register is `done` (2.7): a tied write of any other waits (spec/SURFACE.md 5.17 pick 2). */
+  readonly #leased = new WeakSet<Stream>()
+  /** How many attempts wait in `lease`: while none does, an untied issue looks no further. */
+  #held = 0
 
   constructor(net: Net, links: Links, opens: Opens, streams: Streams, reads: Selections, behind: Behind, tally: Tally, lineWait: number) {
     this.#net = net
@@ -140,11 +147,13 @@ export class Attempts {
     const { now } = this.#net
     const handle = new Handle<unknown>(res.name)
     const call = ++stream.calls
+    const waits = this.#waitsLease(stream, res.name, slot, tiedBody(body))
+    if (waits) this.#held++
     this.#open.push({
       kind, stream, slot, number, call, life: stream.life, marked: ask.marked, body,
       rows: kind === 'call' ? key.rows : NONE, path: kind === 'call' ? key.path : NONE, key: key.text, items,
       name: { stream: stream.id, call },
-      resource: res.name, holder, made: now, queued, copies: 0, state: 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
+      resource: res.name, holder, made: now, queued, copies: 0, state: waits ? 'lease' : 'new', at: now, wait: null, left: false, clear: false, unsure: false, last: null, turn: 0,
       end: (ok, value) => {
         handle.end(ok, value)
         told?.(ok, value)
@@ -153,6 +162,79 @@ export class Attempts {
     if (queued >= 0) this.#queue.add(queued)
     this.#net.poke()
     return handle
+  }
+
+  // ---- The lease's wait (spec/SURFACE.md 5.17 pick 2) ----
+
+  /**
+   * Whether an attempt made now waits for its session's register: a tied write of a session whose
+   * register is not `done` yet, as a write waits for its link; and any attempt of a stream, a
+   * resource and a slot where one waits already, so the stream's numbers still go in the order
+   * made and none meets `gap` behind one that waits.
+   */
+  #waitsLease(stream: Stream, resource: string, slot: number | null, tied: boolean): boolean {
+    if (!tied && this.#held === 0) return false
+    // Off, a tied write goes at once, and its leader refuses it `retry` until its server has
+    // applied the register (`presence-rows.5`, the kernel's half).
+    return rule('presence-rows.5', () => (tied && !this.#leased.has(stream))
+      || this.#open.some((b) => b.state === 'lease' && b.stream === stream && b.resource === resource && b.slot === slot), false)
+  }
+
+  /** `stream`'s register is `done` (2.7): what waits on it goes at the next drain, in the order made. */
+  leased(stream: Stream): void {
+    this.#leased.add(stream)
+    this.#release(stream)
+  }
+
+  /**
+   * Each attempt of `stream` that waits for its register goes at the next drain. With none, no
+   * drain is asked for, so a client that ties nothing steps as it did before ties.
+   */
+  #release(stream: Stream): void {
+    if (this.#held === 0) return
+    let any = false
+    for (const a of this.#open) {
+      if (a.state !== 'lease' || a.stream !== stream) continue
+      a.state = 'new'
+      this.#held--
+      any = true
+    }
+    if (any) this.#net.poke()
+  }
+
+  /**
+   * The session moved on from `old` to `fresh` (2.7: a lapse, or a register that got no `done`).
+   * Each tied write of `old` with no copy put on a link yet goes under `fresh` instead, with its
+   * next number and call id, and waits for its register: under `old` it would only meet `lapsed`,
+   * or wait for a register that never comes. So does every attempt of `old` with no copy out made
+   * after it in its resource and slot, in the order made, since each waits behind it (spec/SURFACE.md
+   * 5.17 pick 2): under `old` it would land before the tied write, as a remove the tied set then
+   * undoes. Each moved number in `old` is a hole, since no server has it; an attempt made before
+   * the first moved one goes as it is. An attempt with a copy out goes on under `old`, to its own
+   * answer (`client-sessions.5`): a copy is put and leaves in one drain, and a session moves on
+   * only between drains.
+   */
+  moved(old: Stream, fresh: Stream): void {
+    // Per resource, the slots where a tied write moved: from it on, each attempt there moves.
+    const from = new Map<string, Set<number>>()
+    for (const a of this.#open) {
+      if (a.state === 'done' || a.stream !== old || a.copies > 0 || a.slot === null) continue
+      let slots = from.get(a.resource)
+      if (!tiedBody(a.body) && slots?.has(a.slot) !== true) continue
+      if (slots === undefined) from.set(a.resource, slots = new Set())
+      slots.add(a.slot)
+      if (a.life === old.life) old.settle(a.resource, a.slot, a.number, true)
+      if (a.state !== 'lease') this.#held++
+      a.stream = fresh
+      a.number = fresh.take(a.resource, a.slot)
+      a.call = ++fresh.calls
+      a.life = fresh.life
+      a.name = { stream: fresh.id, call: a.call }
+      a.wait = null
+      a.state = this.#leased.has(fresh) ? 'new' : 'lease'
+      if (a.state === 'new') this.#held--
+    }
+    this.#release(old)
   }
 
   // ---- Sending ----
@@ -392,6 +474,7 @@ export class Attempts {
    */
   #end(a: Attempt, ok: boolean, value: unknown, hole: boolean, waits = false): void {
     if (a.state === 'done') return
+    if (a.state === 'lease') this.#held--
     a.state = 'done'
     if (a.queued >= 0) {
       this.#queue.drop(a.queued)

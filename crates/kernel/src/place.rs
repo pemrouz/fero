@@ -103,6 +103,10 @@ const BP: u64 = 1 << 60;
 /// (`expiry.rs`), so a row with none costs no byte.
 const EA: u64 = 1 << 61;
 const EE: u64 = 1 << 62;
+/// The row is tied to a session, applied or at the log end
+/// (`presence-rows.4`; spec/SURFACE.md 5.17). The ties sit in the
+/// group's table of ties (`ties.rs`), so an untied row costs no byte.
+const TT: u64 = 1 << 63;
 
 /// Word 4's two lengths.
 const VALUE_LEN: u64 = (1 << 32) - 1;
@@ -205,6 +209,33 @@ impl Place {
     #[must_use]
     pub fn ends(&self) -> bool {
         self.meta() & (EA | EE) != 0
+    }
+
+    /// Whether the row has an end at the log end or a tie: whether a
+    /// whole-row write moves what the group's side tables hold for it. One
+    /// read of word 4, as [`Place::ends_at_end`] is.
+    #[must_use]
+    pub fn whole_moves(&self) -> bool {
+        self.meta() & (EE | TT) != 0
+    }
+
+    /// Whether the row has an end or a tie, in either layer: whether a
+    /// side table holds an entry for it.
+    #[must_use]
+    pub fn side_tables(&self) -> bool {
+        self.meta() & (EA | EE | TT) != 0
+    }
+
+    /// Whether the row is tied to a session, applied or at the log end:
+    /// whether the group's table of ties holds an entry for it.
+    #[must_use]
+    pub fn tied(&self) -> bool {
+        self.meta() & TT != 0
+    }
+
+    /// Sets whether the row is tied to a session, in either layer.
+    pub fn set_tied(&mut self, on: bool) {
+        self.set_flag(TT, on);
     }
 
     /// Sets whether the row has an end as applied.

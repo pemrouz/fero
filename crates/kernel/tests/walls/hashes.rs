@@ -13,9 +13,10 @@ use scan::{is_ident, names, shipped, Line};
 /// table and the window among them.
 /// The judge's files hash each ask's key by design, and the apply reaches
 /// none of them.
-const APPLY_FILES: [&str; 14] = [
+const APPLY_FILES: [&str; 15] = [
     "group.rs",
     "apply.rs",
+    "apply/run.rs",
     "tail.rs",
     "fold.rs",
     "streams.rs",
@@ -55,7 +56,7 @@ const HASH_READ_WORDS: [&str; 11] =
 /// hash and the apply's read see a hash or a read made through them; this
 /// scan sees one made around them, with `wire`'s own functions or the
 /// index's free hash.
-const HASH_READ_SITES: [(&str, &str, usize, &str); 14] = [
+const HASH_READ_SITES: [(&str, &str, usize, &str); 15] = [
     (
         "apply.rs",
         "read",
@@ -80,8 +81,14 @@ const HASH_READ_SITES: [(&str, &str, usize, &str); 14] = [
     (
         "apply.rs",
         "Reader",
-        4,
-        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record; and the same read in `path_of`, of a run's later rows' paths (spec/SURFACE.md 5.14), each once as the run's one pass takes its set, or, on a row that is not an object, as each is folded alone; and a whole-row set's end read as one number right after its value's span, only for a tail row that has one (`Kind::Ending`): a number, not a record",
+        3,
+        "brought in, and the field path read over its tail row's span, once, for the fold: the one read the apply from tail rows makes, of a path, not a record; and a whole-row set's end read as one number right after its value's span, only for a tail row that has one (`Kind::Ending`): a number, not a record",
+    ),
+    (
+        "apply/run.rs",
+        "Reader",
+        2,
+        "brought in, and the field path read in `path_of`, of a run's later rows' paths (spec/SURFACE.md 5.14), each once as the run's one pass takes its set, or, on a row that is not an object, as each is folded alone: a path, not a record",
     ),
     ("overlay.rs", "hash", 1, "the hash the judge kept for an overlay key, given back, not made"),
     (

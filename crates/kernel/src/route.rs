@@ -36,6 +36,10 @@
 //! hand-in of group "none", is answered at once (`line.rs`). An own call
 //! from the line is routed as a client's, so a handler's nested call needs
 //! nothing more.
+//!
+//! A tied write (spec/SURFACE.md 5.17) of a session its thread neither
+//! knows nor saw lapse is answered `retry` before any group judges it
+//! (`presence-rows.5`; `sessions.rs`).
 
 use alloc::vec::Vec;
 
@@ -43,6 +47,7 @@ use rule::rule;
 use wire::answer::{put_answer, put_check_answer, Answer as Said, Group as CheckGroup, Member, Run, NO_LEADER_HINT};
 use wire::answer::{DONE, WRONG_CLUSTER};
 use wire::ask::{ask as read_ask, Ask, AskKind, Item};
+use wire::code::RETRY;
 use wire::frame::{self, ANSWER, ASK, CAP, END, HEAD, SUB};
 use wire::line::item;
 use wire::link::Role;
@@ -220,6 +225,14 @@ impl Node {
             // 2.15).
             if parts.is_some() && self.lapse.holds(a.stream) && !self.sessions.is(number) {
                 self.lapse.held.push((number, link, flags, body.to_vec()));
+                return;
+            }
+            // A tied write of a session this thread neither knows nor saw
+            // lapse is `retry`, judged by no group and logged nowhere: its
+            // register is one apply behind (`presence-rows.5`; spec/SURFACE.md
+            // 5.17 pick 3). Off, it goes on to the judge.
+            if a.tied && rule!("presence-rows.5", !self.takes_tie(a.stream), off = false) {
+                self.answer_code(link, a.ask, RETRY, owed.then_some(number), out);
                 return;
             }
             let reply = Reply { link, tag: if owed { OWED } else { 0 }, ask: a.ask, session: a.stream };

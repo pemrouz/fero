@@ -80,6 +80,8 @@ export const readHand = (b: Uint8Array): Hand => {
     if (write.room === true) throw new Error('a hand-in\'s change that is a room write (BadRoom)')
     // Nor a touch (BadOp): its record would hold the row's value, which a hand-in's cap cannot count.
     if (write.op?.kind === 'touch') throw new Error('a hand-in\'s change that is a touch (BadOp)')
+    // Nor a tie (BadKind): a handler's stream has no lease (spec/SURFACE.md 5.17 pick 1).
+    if (write.tie === true) throw new Error('a hand-in\'s change that is tied to a session (BadKind)')
     changes.push({ number, write })
   }
   if (!r.done()) throw new Error('bytes after a hand-in\'s last change')

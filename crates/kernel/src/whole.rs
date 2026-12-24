@@ -72,6 +72,8 @@ pub(crate) enum Fact {
     /// A row's end at the log end, 0 for none (`writer-time.4`): a place's
     /// or a key in the overlay's.
     Ending { spot: Spot, end: u64 },
+    /// A row's tie at the log end, 0 for none (`presence-rows.4`; `ties.rs`).
+    Tie { spot: Spot, tie: u64 },
 }
 
 /// What one taken item gives its answer, its version and its op's result,
@@ -721,11 +723,18 @@ impl Group {
                     self.overlay.unput(id);
                 }
                 Fact::Ending { spot: Spot::Row(row), end } => {
-                    let (a, _) = self.expiry.of(c, row);
-                    self.expiry.put(c, row, (a, end));
+                    self.expiry.put_end(c, row, end);
                 }
-                Fact::Ending { spot: Spot::Overlay(id), end } => self.expiry.put_overlay(id, end),
-                Fact::Ending { spot: Spot::None, .. } => {}
+                Fact::Ending { spot: Spot::Overlay(id), end } => {
+                    self.expiry.put_overlay(id, end);
+                }
+                Fact::Ending { spot: Spot::None, .. } | Fact::Tie { spot: Spot::None, .. } => {}
+                Fact::Tie { spot: Spot::Row(row), tie } => {
+                    self.ties.put_end(c, row, tie);
+                }
+                Fact::Tie { spot: Spot::Overlay(id), tie } => {
+                    self.ties.put_overlay(id, tie);
+                }
             }
         }
     }

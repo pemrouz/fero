@@ -32,9 +32,16 @@
 // **A ttl and a touch** (spec/SURFACE.md 5.13 picks 7 and 8; wire's ask.rs). More-flags bit 0
 // (MORE_TTL) says field 20, the write's ttl in milliseconds, follows the guard, before an op: on
 // an update with no `at` (else BadTtl), from 1 to 2^53 − 1 (else BadTtl). The legal more-flags
-// bytes are 0x01, 0x20, 0x21 and 0x40; any other is BadKind. A field write may carry a ttl: the
-// leader refuses it `field-ttl`. Op kind 6 is `touch`: its change an update of a whole row, no
-// `at`, its value undefined, in an ask of one write (each else BadOp).
+// bytes are 0x01, 0x20, 0x21 and 0x40, and with the tie below 0x02, 0x03, 0x22 and 0x23; any
+// other is BadKind. A field write may carry a ttl: the leader refuses it `field-ttl`. Op kind 6
+// is `touch`: its change an update of a whole row, no `at`, its value undefined, in an ask of
+// one write (each else BadOp).
+//
+// **A tie** (spec/SURFACE.md 5.17; wire's ask.rs). More-flags bit 1 (MORE_TIE) says the write ties
+// its row to the ask's stream, its session, with no field, alone or with a ttl, an op or both: on
+// an update with no `at` (else the ttl's or the op's refusal, or BadKind alone), never marked, and
+// never on a touch (BadOp); in an ask whose stream is not 0 and has no bit 63 (BadKind, before the
+// mark's check). A field write may carry one: the leader refuses it `field-ttl`.
 //
 // **A room write** (spec/SURFACE.md 5.9, since the merges' and rooms' step; wire's ask.rs). Its
 // kind byte sets bit 7 and the more-flags byte after it is exactly bit 6 (MORE_ROOM), the ask's
@@ -89,8 +96,9 @@ export type Op =
  * it. `op` is field 16, absent when the write has none; a read gives it only when there is one.
  * `room` is more-flags bit 6, a room write; a read gives it only when it is set. `ttl` is field
  * 20, the row's ttl in milliseconds, 1 to 2^53 − 1; a read gives it only when there is one.
+ * `tie` is more-flags bit 1, the row tied to the ask's stream; a read gives it only when it is set.
  */
-export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean, ttl?: number }
+export interface AskWrite { change: Change, guard: Guard, marked?: boolean, op?: Op, room?: boolean, ttl?: number, tie?: boolean }
 
 /** More-flags bit 5 (field 14): an op follows the guard. */
 export const MORE_OP = 0x20
@@ -100,6 +108,9 @@ export const MORE_ROOM = 0x40
 
 /** More-flags bit 0 (field 14; spec/SURFACE.md 5.13 pick 8): the ttl, field 20, follows the guard. */
 export const MORE_TTL = 0x01
+
+/** More-flags bit 1 (field 14; spec/SURFACE.md 5.17): the write ties its row to its session, with no field. */
+export const MORE_TIE = 0x02
 
 /** The most a ttl may be: 2^53 − 1 milliseconds (SHAPES 7.5 field 20). */
 export const TTL_MOST = SAFE_END - 1
@@ -268,20 +279,27 @@ export const putAskWrite = (w: Writer, a: AskWrite): void => {
     const ttl = a.ttl === undefined ? 0 : checkTtl(a.ttl)
     const bits = changeBits(a.change) | (a.marked === true ? HAS_MARK : 0)
     if (a.room !== undefined && typeof a.room !== 'boolean') throw new Refused('Unencodable', `room of ${String(a.room)}`)
+    if (a.tie !== undefined && typeof a.tie !== 'boolean') throw new Refused('Unencodable', `tie of ${String(a.tie)}`)
+    const tie = a.tie === true
     if (a.room === true) {
-      if (op !== undefined || ttl !== 0) throw new Refused('BadKind', 'an op or a ttl on a room write')
+      if (op !== undefined || ttl !== 0 || tie) throw new Refused('BadKind', 'an op, a ttl or a tie on a room write')
       if (a.marked === true) throw new Refused('BadMark', 'a marked room write')
       roomForm(a.change, a.guard)
       w.u8(bits | HAS_MORE)
       w.u8(MORE_ROOM)
-    } else if (op === undefined && ttl === 0) {
+    } else if (op === undefined && ttl === 0 && !tie) {
       w.u8(bits)
     } else {
-      if (ttl !== 0 && (a.change.type !== 'update' || a.change.at !== null)) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
-      if (a.change.type !== 'update' || a.change.at !== null) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
-      if (op?.kind === 'touch') touchForm(a.change)
+      const update = a.change.type === 'update' && a.change.at === null
+      if (ttl !== 0 && !update) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
+      if (op !== undefined && !update) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+      if (tie && (!update || a.marked === true)) throw new Refused('BadKind', 'a tie on a change that is not an update with no at, or on a marked write')
+      if (op?.kind === 'touch') {
+        if (tie) throw new Refused('BadOp', 'a touch with a tie')
+        touchForm(a.change)
+      }
       w.u8(bits | HAS_MORE)
-      w.u8((ttl !== 0 ? MORE_TTL : 0) | (op !== undefined ? MORE_OP : 0))
+      w.u8((ttl !== 0 ? MORE_TTL : 0) | (tie ? MORE_TIE : 0) | (op !== undefined ? MORE_OP : 0))
     }
     putChange(w, a.change)
     putGuard(w, a.guard)
@@ -303,10 +321,14 @@ export const readAskWrite = (r: Reader): AskWrite => {
     const type = typeOf(kind)
     if (recordKind(kind) !== KIND_CHANGE) throw new Refused('BadKind')
     const more = (kind & HAS_MORE) !== 0 ? r.u8() : 0
-    const legal = more === MORE_OP || more === MORE_ROOM || more === MORE_TTL || more === (MORE_TTL | MORE_OP)
-    if ((kind & HAS_MORE) !== 0 && !legal) throw new Refused('BadKind', 'a more-flags byte other than 0x01, 0x20, 0x21 or 0x40')
-    if ((more & MORE_TTL) !== 0 && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
-    if (more === MORE_OP && (type !== 'update' || kind & HAS_AT)) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    const tie = more !== MORE_ROOM && (more & MORE_TIE) !== 0
+    const rest = tie ? more & ~MORE_TIE : more
+    const legal = rest === MORE_OP || more === MORE_ROOM || rest === MORE_TTL || rest === (MORE_TTL | MORE_OP) || (tie && rest === 0)
+    if ((kind & HAS_MORE) !== 0 && !legal) throw new Refused('BadKind', 'a more-flags byte other than 0x01 to 0x03, 0x20 to 0x23 or 0x40')
+    const update = type === 'update' && (kind & HAS_AT) === 0
+    if ((rest & MORE_TTL) !== 0 && !update) throw new Refused('BadTtl', 'a ttl on a change that is not an update with no at')
+    if (rest === MORE_OP && !update) throw new Refused('BadOp', 'an op on a change that is not an update with no at')
+    if (tie && (!update || (kind & HAS_MARK) !== 0)) throw new Refused('BadKind', 'a tie on a change that is not an update with no at, or on a marked write')
     if (more === MORE_ROOM) {
       if (kind & HAS_MARK) throw new Refused('BadMark', 'a marked room write')
       if (type === 'insert' || kind & HAS_AT) throw new Refused('BadRoom', 'a room write with at, or an insert')
@@ -325,8 +347,12 @@ export const readAskWrite = (r: Reader): AskWrite => {
     }
     if ((more & MORE_OP) !== 0) {
       write.op = readOp(r)
-      if (write.op.kind === 'touch') touchForm(change)
+      if (write.op.kind === 'touch') {
+        if (tie) throw new Refused('BadOp', 'a touch with a tie')
+        touchForm(change)
+      }
     }
+    if (tie) write.tie = true
     return write
   } catch (e) {
     r.at = at
@@ -370,6 +396,14 @@ export const readAskItem = (r: Reader): AskItem => {
  * always is). BadMark when they do not.
  */
 export const checkMark = (stream: bigint, item: AskItem): void => markAgrees(stream, isMarked(item))
+
+/** Whether an item is a tied write (more-flags bit 1). */
+const isTied = (item: AskItem): boolean => item.kind === 'write' && item.write.tie === true
+
+/** BadKind unless a tied write's stream is one a lease may bind: not 0, and with no bit 63 (spec/SURFACE.md 5.17). */
+const tieStream = (stream: bigint): void => {
+  if (stream === 0n || isMarkStream(stream)) throw new Refused('BadKind', 'a tie in stream 0 or of a stream with bit 63')
+}
 
 /** Whether an item is marked: a marked write, or a bare mark, which always is. */
 const isMarked = (item: AskItem): boolean => item.kind === 'mark' || item.write.marked === true
@@ -478,7 +512,7 @@ export type AskHead = Omit<Ask, 'item' | 'more' | 'call'>
  * beginAsk checks again only what a head must agree with: that an item has its kind byte, and
  * that `marked` is that byte's bit 6, the bit it checks against the stream.
  */
-export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number } | { kind: 'call', bytes: Uint8Array }
+export type AskBody = { kind: 'item', marked: boolean, bytes: Uint8Array, count?: number, tied?: boolean } | { kind: 'call', bytes: Uint8Array }
 
 /** ASK's flag bit 0: the resource check (field 4) follows field 3. */
 const HAS_CHECK = 1
@@ -613,7 +647,7 @@ const checkInBatch = (x: AskWrite): void => {
 export const encodeAskItem = (item: AskItem): AskBody => {
   const w = new Writer(64)
   putAskItem(w, item)
-  return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy() })
+  return Object.freeze({ kind: 'item', marked: isMarked(item), bytes: w.copy(), ...(isTied(item) ? { tied: true } : {}) })
 }
 
 /**
@@ -628,7 +662,8 @@ export const encodeAskItems = (writes: readonly AskWrite[]): AskBody => {
     checkInBatch(x)
     putAskWrite(w, x)
   }
-  return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length })
+  const tied = writes.some(x => x.tie === true)
+  return Object.freeze({ kind: 'item', marked: false, bytes: w.copy(), count: writes.length, ...(tied ? { tied } : {}) })
 }
 
 /** Encodes a call's method and argument once (field 18), for heads to come before (`write-surface.2`). */
@@ -666,7 +701,10 @@ export const beginAsk = (w: Writer, h: AskHead, body: AskBody | null): number =>
     const { at, wide } = askHead(w, h, items)
     switch (h.kind) {
       case 'write':
-        if (body !== null && body.kind === 'item') markAgrees(h.numbers.stream, body.marked)
+        if (body !== null && body.kind === 'item') {
+          if (body.tied === true) tieStream(h.numbers.stream)
+          markAgrees(h.numbers.stream, body.marked)
+        }
         break
       case 'call':
         if (body === null) throw new Refused('Unencodable', 'a call with no method')
@@ -700,6 +738,7 @@ export const putAsk = (w: Writer, a: Ask): void => {
       case 'write': {
         const item = a.item as AskItem
         putAskItem(w, item)
+        if (isTied(item)) tieStream(a.numbers.stream)
         checkMark(a.numbers.stream, item)
         // A batch's writes, as wire's `batch` reads them: no bare mark, no mark (srchi-marks.15).
         if (more.length > 0) {
@@ -709,6 +748,7 @@ export const putAsk = (w: Writer, a: Ask): void => {
             if (x.kind !== 'write') throw new Refused('BadCount', 'a bare mark in a batch')
             putAskWrite(w, x.write)
             checkInBatch(x.write)
+            if (x.write.tie === true) tieStream(a.numbers.stream)
           }
         }
         if (a.call !== null) throw new Refused('Unencodable', 'a call on a write')
@@ -772,6 +812,7 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
       if (count === 0 || callId === 0) throw new Refused('BadCount', count === 0 ? 'a write\'s count of 0' : 'a write\'s call id of 0')
       if (!noPath) throw new Refused('NotZero', 'a write\'s path')
       item = readAskItem(r)
+      if (isTied(item)) tieStream(stream)
       checkMark(stream, item)
       if (count > 1) {
         // A batch, as wire's `batch` reads it: its first item a write with no mark, then each
@@ -783,6 +824,7 @@ export const readAsk = (flags: number, body: Uint8Array): Ask => {
           if (recordKind(r.b[r.at] as number) === KIND_MARK) throw new Refused('BadCount', 'a bare mark in a batch')
           const write = readAskWrite(r)
           checkInBatch(write)
+          if (write.tie === true) tieStream(stream)
           more.push({ kind: 'write', write })
         }
       }

@@ -4,9 +4,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Reader, Writer, type Why } from '../src/codec/num.ts'
 import { crc32 } from '../src/codec/crc.ts'
-import { type Change, type Step, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
+import { type Change, type Step, changeBits, putChange, readChange, putStep, putSteps, putKey, readKey } from '../src/codec/change.ts'
 import { switchOff, switchAllOn, offHits } from '../src/rule.ts'
-import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lockOf } from '../src/codec/record.ts'
+import { type LogRecord, type Outcome, putRecord, readRecord, readOutputSlot, expiryOf, lockOf, tiedOf } from '../src/codec/record.ts'
 import { putPosition } from '../src/codec/version.ts'
 import { type Head, putBatch, readBatch } from '../src/codec/batch.ts'
 import { putText } from '../src/codec/text.ts'
@@ -497,12 +497,35 @@ test('records: a lock (field 13) rides in the tail behind more-flags bit 2, afte
   assert.equal(lockOf(rec({ more: bytes('01'), tail: bytes('05') })), null, 'bit 0 alone: no lock')
 })
 
+test('records: a tie (more-flags bit 1) rides with no field on a whole-row update, beside an end and a lock', () => {
+  const lock = lockBytes('job', 1, 5)
+  const end = write((w) => w.varint(1000))
+  const cases = [['02', new Uint8Array(0)], ['03', end], ['06', lock], ['07', new Uint8Array([...end, ...lock])]] as const
+  for (const [more, tail] of cases) {
+    const r = rec({ more: bytes(more), tail }, { path: [], value: { at: 1 } })
+    const back = readRecord(new Reader(write((w) => putRecord(w, r))))
+    assert.deepEqual(back, r)
+    assert.equal(tiedOf(back), true)
+    assert.equal(expiryOf(back), more === '03' || more === '07' ? 1000 : null)
+  }
+  assert.equal(tiedOf(rec({}, { path: [] })), false, 'no bit 1: no tie')
+  assert.equal(tiedOf(rec({ more: bytes('01'), tail: end }, { path: [] })), false, 'bit 0 alone: no tie')
+})
+
 test('records: a more flag a kind never sets is BadKind, and fields 12 and 13 read strictly, both ways', () => {
   const lock = lockBytes('job', 0, 7)
   const numbers = { stream: 1n, number: 1, floor: 1 }
   const outcome = (o: Outcome, more: string, tail: Uint8Array): LogRecord => ({ seq: 1, more: bytes(more), body: { kind: 'outcome', numbers, rows: o.kind === 'nothing' && o.room ? ['g1'] : ['u1'], outcome: o }, tail })
+  const tied = (stream: bigint, change: Partial<Change>): LogRecord => ({ seq: 1, more: bytes('02'), tail: new Uint8Array(0), body: { kind: 'change', numbers: { stream, number: 1, floor: 1 }, change: { type: 'update', rows: ['u1'], path: [], at: null, value: 1, ...change } } })
   const cases: [LogRecord, Why][] = [
     [rec({ more: bytes('02'), tail: lock }), 'BadKind'],
+    [rec({ more: bytes('02') }), 'BadKind'],
+    [tied(0n, {}), 'BadKind'],
+    [tied(9n, { type: 'insert' }), 'BadKind'],
+    [tied(9n, { type: 'remove', value: undefined }), 'BadKind'],
+    [tied(9n, { type: 'insert', rows: ['#groups', 7], at: 2 }), 'BadKind'],
+    [outcome({ kind: 'nothing' }, '02', new Uint8Array(0)), 'BadKind'],
+    [outcome({ kind: 'nothing' }, '06', lock), 'BadKind'],
     [rec({ more: bytes('08'), tail: lock }), 'BadKind'],
     [rec({ more: bytes('40'), tail: lock }), 'BadKind'],
     [rec({ more: bytes('8104'), tail: lock }), 'BadKind'],
@@ -528,7 +551,7 @@ test('records: a more flag a kind never sets is BadKind, and fields 12 and 13 re
     const lay = write((v) => {
       const inner = write((x) => {
         const body = r.body
-        const kind = body.kind === 'change' ? 0x80 : body.kind === 'outcome' ? 0x84 : 0xc8
+        const kind = body.kind === 'change' ? 0x80 | changeBits(body.change) : body.kind === 'outcome' ? 0x84 : 0xc8
         x.u8(kind)
         x.raw(r.more)
         x.varint(r.seq)

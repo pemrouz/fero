@@ -862,6 +862,11 @@ impl Door for At<'_> {
         lists
     }
 
+    /// Form 24's list, under the hold [`Door::lapses`] took.
+    fn known(&mut self) -> Vec<u64> {
+        self.opening.as_ref().expect("io: form 24 is read after form 4, in its hold").known()
+    }
+
     fn durable(&mut self) -> u64 {
         self.env.journal.durable()
     }

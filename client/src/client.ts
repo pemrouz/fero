@@ -31,7 +31,7 @@ import { type Attempt } from './attempt.ts'
 import { Stream, Streams } from './stream.ts'
 import { Ack, Handle, ended } from './handle.ts'
 import { depthOf, noKey, textKey } from './key.ts'
-import { type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
+import { GIVEN, MARKED, NO_LEASE, type NoTie, type Tally, encodeMark, encodeWrite, hookOf, type Issued, type Item, itemAtIssue, optsOf, touchAtIssue } from './write.ts'
 import { type Batched, batchAtIssue } from './batch.ts'
 import { roomAtIssue } from './room.ts'
 import { callAtIssue } from './call.ts'
@@ -252,13 +252,21 @@ export class Client {
     if (o.from !== undefined && hook === null) {
       return refused('bad-arg', name, { detail: 'a from that is not a running deriver\'s', hint: 'Leave from out: only a running deriver\'s write carries it.' })
     }
-    const item = itemAtIssue(name, steps, type, value, o)
+    const item = itemAtIssue(name, steps, type, value, o, this.#noTie(hook !== null || given?.stream.mark === true, given !== undefined))
     if (item instanceof FeroError) return item
     if (hook === null) return this.#issueWrite(to, item, given?.stream ?? this.session, given?.number, told)
     // Only a deriver's e carries a hook, so the write it takes is marked, and encoded once here
     // (2.15): `writeGiven` sends it later.
     const body = encodeWrite(name, item, true, this.tally)
     return body instanceof FeroError ? body : hook({ ...item, resource: name, body })
+  }
+
+  /**
+   * Why a write here may tie no row (spec/SURFACE.md 5.17 pick 1), null where it may: a marked
+   * write, one on a stream its caller gave, and any on a client with no lease.
+   */
+  #noTie(marked: boolean, given: boolean): NoTie | null {
+    return marked ? MARKED : given ? GIVEN : this.#lease === null ? NO_LEASE : null
   }
 
   /** A write with its checks made goes on `stream`, marked on a deriver's: its one encode, then its issue. */
@@ -345,7 +353,7 @@ export class Client {
   batch(at: Resource | Holder, writes: unknown, opts: unknown): Handle<Ack[]> | FeroError {
     const to = this.#to(at, 'a batch', 'write')
     if (to instanceof FeroError) return to
-    const b = batchAtIssue(to.res.name, writes, opts, this.tally)
+    const b = batchAtIssue(to.res.name, writes, opts, this.tally, this.#noTie(false, false))
     return b instanceof FeroError ? b : this.#issueBatch(to, b, this.session)
   }
 
@@ -445,10 +453,16 @@ export class Client {
    * and a new first open, or a register that got no `done`, take a new one.
    */
   #leaseRegister(): void {
-    if (this.#leaseSession === this.session.id) this.#streams.renew()
+    if (this.#leaseSession === this.session.id) this.#moved(this.#streams.renew())
     this.#leaseSession = this.session.id
     this.#leaseWrite((this.#lease as Lease).start())
   }
+
+  /**
+   * The session moved on from `old`: a tied write of it that never left goes under the new one,
+   * and waits for its register (spec/SURFACE.md 5.17 pick 2).
+   */
+  #moved(old: Stream): void { this.#attempts.moved(old, this.session) }
 
   /**
    * Writes the lease row of the session now in `#sessions`: the register, a plain write, or a
@@ -462,9 +476,12 @@ export class Client {
       lease.failed(this.#now)
       return
     }
+    const session = this.session
     const told: Told = (ok, value) => {
       if (ok) {
         lease.done((value as Ack).version, this.#now)
+        // The register's done: the session's tied writes go (spec/SURFACE.md 5.17 pick 2).
+        if (w.count === 0) this.#attempts.leased(session)
         return
       }
       // A renew of the session now answered `conflict`: its lapse has committed. Any other end
@@ -494,6 +511,7 @@ export class Client {
     // Off, each open attempt of the old session ends `unknown`, as before V5-54.
     if (!rule('client-sessions.5', () => true, false)) this.#attempts.drop((a) => a.stream === old, 'unknown', 'its session lapsed')
     this.#leaseRegister()
+    this.#moved(old)
   }
 
   // ---- Handles and destroy (`open.6`'s half) ----

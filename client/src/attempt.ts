@@ -12,26 +12,30 @@ import { type Stream } from './stream.ts'
 export type AttemptKind = 'write' | 'mark' | 'call'
 
 /**
- * Where an attempt stands: made; waiting for its link to come up; a copy out; to go again at
- * `at`; or ended.
+ * Where an attempt stands: made; waiting for its session's register to be `done` (`lease`;
+ * spec/SURFACE.md 5.17 pick 2); waiting for its link to come up; a copy out; to go again at `at`;
+ * or ended.
  */
-export type AttemptState = 'new' | 'wait' | 'out' | 'again' | 'done'
+export type AttemptState = 'new' | 'lease' | 'wait' | 'out' | 'again' | 'done'
 
 /**
  * One attempt (client DESIGN, Words): one write, bare mark or call, encoded once at issue and
- * sent as copies. The fields its routing and links need are its own.
+ * sent as copies. The fields its routing and links need are its own. Its stream, number, call id,
+ * life and name are fixed at issue, but for a tied write with no copy sent when its session moved
+ * on, and each attempt behind it in its slot: it goes under the new session instead
+ * (spec/SURFACE.md 5.17 pick 2; `Attempts.moved`).
  */
 export interface Attempt {
   readonly kind: AttemptKind
-  readonly stream: Stream
+  stream: Stream
   /** The slot of its partition (a bare mark's output slot); null for a root call. */
   readonly slot: number | null
   /** Its number in the stream; 0 for a root call. */
-  readonly number: bigint
+  number: bigint
   /** Its call id: the stream's count of its attempts in this life, from 1 (SHAPES 7.5 field 19). */
-  readonly call: number
+  call: number
   /** The stream's life it was made in. */
-  readonly life: number
+  life: number
   /** Bit 6: a deriver's marked write, or a bare mark. */
   readonly marked: boolean
   /** The item or the call's method and argument, encoded once (`write-surface.2`). */
@@ -46,8 +50,8 @@ export interface Attempt {
    * any other attempt. A batch's FeroError names no key (7.3 item 15).
    */
   readonly items?: readonly (readonly string[])[] | undefined
-  /** What names it in an Ack and a FeroError, fixed at issue (SHAPES 2). */
-  readonly name: AttemptName
+  /** What names it in an Ack and a FeroError (SHAPES 2). */
+  name: AttemptName
   /** The resource's name. */
   readonly resource: string
   /** The handle that issued it, if one did: its destroy() answers it (`open.6`). */

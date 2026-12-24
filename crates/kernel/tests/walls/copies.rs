@@ -25,11 +25,12 @@ use scan::{is_ident, shipped, Line};
 /// copies only the partition's name of a call taken. The walk of the log
 /// end (`shape.rs`) reads a key's records in the batches, folding them into
 /// buffers of its own to read, never into the batch, and the seal's
-/// expiries (`expiry.rs`) write records that hold a row key and no change:
-/// both are listed so a new site is seen. `group.rs` only hands the asks
-/// on; every other file gets from the judge a key, a hash or numbers,
-/// never the change.
-const TAKE_FILES: [&str; 11] = [
+/// expiries (`expiry.rs`) write records that hold a row key and no change,
+/// and the side tables (`side.rs`) the judge sets a row's ends and tie in
+/// hold numbers: all three are listed so a new site is seen. `group.rs`
+/// only hands the asks on; every other file gets from the judge a key, a
+/// hash or numbers, never the change.
+const TAKE_FILES: [&str; 12] = [
     "batch.rs",
     "calls.rs",
     "end_value.rs",
@@ -39,6 +40,7 @@ const TAKE_FILES: [&str; 11] = [
     "reckon.rs",
     "run_stream.rs",
     "shape.rs",
+    "side.rs",
     "tail.rs",
     "whole.rs",
 ];
@@ -92,7 +94,7 @@ const COPY_WORDS: [&str; 37] = [
 /// times, and why none of them is a second copy of a change. A word named
 /// more or fewer times than this, or one not listed, turns the scan red, so
 /// a new copy is seen, and is given its reason here or taken out.
-const COPY_SITES: [(&str, &str, usize, &str); 77] = [
+const COPY_SITES: [(&str, &str, usize, &str); 81] = [
     ("batch.rs", "Vec", 2, "the open batch's bytes, brought in and held"),
     ("batch.rs", "vec", 1, "the path that brings `Vec` in"),
     ("batch.rs", "put", 1, "`Open::put` itself, which writes one record"),
@@ -126,7 +128,7 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
          change, only its numbers, a path of one byte and the reason",
     ),
     ("batch.rs", "put_outcome_record", 2, "a record with no change, which copies its row key, brought in and called"),
-    ("batch.rs", "put_locked", 1, "`Open::put_locked` itself, which writes one record, a write's first under a lock"),
+    ("batch.rs", "put_more", 1, "`Open::put_more` itself, which writes one record, a write's first under a lock or a tied one"),
     (
         "batch.rs",
         "put_change_record_more",
@@ -205,43 +207,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
     ),
     (
         "expiry.rs",
-        "copied",
-        2,
-        "a row's two ends read out of the side table by place, and an overlay key's end out of the one by id: numbers",
-    ),
-    (
-        "expiry.rs",
         "put",
-        3,
-        "`Expiry::put` made, which sets a row's two ends, and called once; and the expiry record into the open \
-         batch: numbers, and a record that copies a row key and no change",
+        1,
+        "the expiry record into the open batch: a record that copies a row key and no change",
     ),
-    (
-        "expiry.rs",
-        "put_place",
-        5,
-        "`Expiry::put_place` made, `Expiry::put` on a place already found, and called four times: a row's two \
-         ends, numbers",
-    ),
-    (
-        "expiry.rs",
-        "insert",
-        3,
-        "a row's two ends into the side table by place, as they change and as a loss's or a drop's reset puts \
-         them back; and an overlay key's end into the one by id: numbers",
-    ),
-    (
-        "expiry.rs",
-        "put_overlay",
-        2,
-        "`Expiry::put_overlay` made, which sets an overlay key's end, and called once: a number",
-    ),
-    (
-        "expiry.rs",
-        "push",
-        3,
-        "an end and its row into the heap, as it is put and twice as the heap is made again: numbers",
-    ),
+    ("expiry.rs", "put_end", 1, "a row's ends cleared in the side table as its expiry record is written: numbers"),
+    ("expiry.rs", "put_overlay", 1, "an overlay key's end cleared as its expiry record is written: a number"),
+    ("expiry.rs", "push", 1, "an end and its row into the heap, as it is put: numbers"),
+    ("expiry.rs", "extend", 1, "the heap made again from the side table's ends: numbers"),
     (
         "expiry.rs",
         "extend_from_slice",
@@ -299,11 +272,12 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
     (
         "judge.rs",
         "put",
-        11,
+        10,
         "records into the open batch, one an ask (a take, an op's or a given set, one with an end, a logged refusal, \
-         a session's end, a remove of nothing, a bare mark), a new key into the overlay and its entry into the key \
-         index, and a row's two ends as a write moves them",
+         a session's end, a remove of nothing, a bare mark), and a new key into the overlay and its entry into the \
+         key index",
     ),
+    ("judge.rs", "put_end", 1, "a row's two ends set in the side table as a write moves them: numbers"),
     ("judge.rs", "put_overlay", 1, "an overlay key's end set as a write moves it: a number"),
     (
         "judge.rs",
@@ -316,14 +290,14 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
         "judge.rs",
         "put_under",
         2,
-        "the judge's own `put_under`, defined and called: a take's first record under a lock, through `put_locked`",
+        "the judge's own `put_under`, defined and called: a take's first record under a lock or tied, through `put_more`",
     ),
     (
         "judge.rs",
-        "put_locked",
+        "put_more",
         2,
-        "records into the open batch under a lock, one an ask: a take's first (in `put_under`) and a remove of \
-         nothing's",
+        "records into the open batch under a lock or tied, one an ask: a take's first (in `put_under`) and a remove \
+         of nothing's",
     ),
     ("judge.rs", "pack", 1, "the row key packed into words on the stack, to compare: the key, not the change"),
     (
@@ -439,6 +413,16 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
          the bytes let go pass theirs: versions and op results the judge made, never a change, and at most as \
          many bytes moved as were let go",
     ),
+    ("side.rs", "copied", 2, "a row's two values read out of the side table by place, and an overlay key's out of the one by id: numbers"),
+    (
+        "side.rs",
+        "insert",
+        4,
+        "a row's two values into the side table by place, into the entry found, a new one, or one for a place \
+         that held none; and an overlay key's value into the one by id: numbers",
+    ),
+    ("side.rs", "put_end", 1, "`Side::put_end` made, which sets a row's value at the log end: numbers"),
+    ("side.rs", "put_overlay", 1, "`Side::put_overlay` made, which sets an overlay key's value: a number"),
     ("tail.rs", "copied", 2, "a batch row read out of its deque: numbers"),
     ("whole.rs", "vec", 1, "the path that brings `Vec` in"),
     (
@@ -477,8 +461,8 @@ const COPY_SITES: [(&str, &str, usize, &str); 77] = [
          copied twice (7.3 item 23), never a value: a set's value is the ask's own bytes, given apart, which the \
          record writer copies once, as it copies a plain write's change",
     ),
-    ("whole.rs", "put", 1, "a place's ends put back with the batch: numbers"),
-    ("whole.rs", "put_overlay", 1, "an overlay key's end put back with the batch: a number"),
+    ("whole.rs", "put_end", 2, "a row's ends and its tie put back in the side tables with the batch: numbers"),
+    ("whole.rs", "put_overlay", 2, "an overlay key's end and its tie put back with the batch: numbers"),
     (
         "whole.rs",
         "pack",
@@ -620,7 +604,7 @@ fn the_copy_scan_can_fail() {
             "batch.rs: `put_set_record_ending` 0 times, not 2",
             "batch.rs: `put_expiry_record` 0 times, not 2",
             "batch.rs: `put_outcome_record` 0 times, not 2",
-            "batch.rs: `put_locked` 0 times, not 1",
+            "batch.rs: `put_more` 0 times, not 1",
             "batch.rs: `put_change_record_more` 0 times, not 3",
             "batch.rs: `put_set_record_more` 0 times, not 3",
             "batch.rs: `put_outcome_record_locked` 0 times, not 2",

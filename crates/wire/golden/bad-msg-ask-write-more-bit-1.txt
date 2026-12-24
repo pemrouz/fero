@@ -5,7 +5,7 @@
 03                                               # SHAPES 7.5 ASK field 1 ask number: 3
 01                                               # SHAPES 7.5 ASK field 2 ask kind: 1, write
 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07 07  # SHAPES 7.5 ASK field 3 resource id: id16
-09 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x9
+00 00 00 00 00 00 00 00                          # SHAPES 7.5 ASK field 5 stream: u64, 0x0, the slot leader's own
 04                                               # SHAPES 7.5 ASK field 6 number: 4
 02                                               # SHAPES 7.5 ASK field 7 floor: 2
 00                                               # SHAPES 7.5 ASK field 8 copy number: 0
@@ -17,7 +17,7 @@
 00                                               # SHAPES 7.5 ASK field 12 path: the field path's list, 0 steps
 01                                               # SHAPES 7.5 ASK field 13 count: 1
 80                                               # SHAPES 7.5 field 14 kind byte, as SHAPES 5.2 field 2: type 0 update, record kind 0, no at, no mark, bit 7 more flags
-02                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 1, a session tie, whose field an ask has not drawn yet; refused
+02                                               # SHAPES 7.5 field 14 more flags, as SHAPES 5.2 field 3: bit 1, a session tie, in stream 0, which no lease binds; refused
 01 01 02 75 31                                   # SHAPES 7.5 field 14 the change, as SHAPES 5.1: row key, 1 step, "u1"
 00                                               # SHAPES 7.5 field 14 the change, as SHAPES 5.1: field path, 0 steps
 05 02                                            # SHAPES 7.5 field 14 the change, as SHAPES 5.1: the value, int 1

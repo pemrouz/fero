@@ -254,8 +254,11 @@ const CASES: &[(&str, Case)] = &[
     ("tape-hand-close", Case::Event(Event::Hand(Hand::Close { resource: 3 }))),
     ("tape-hand-fresh", Case::Event(Event::Hand(Hand::Fresh { resource: 3, point: 300 }))),
     ("tape-hand-gather", Case::Event(Event::Hand(Hand::Gather))),
+    ("tape-hand-known", Case::Event(Event::Hand(Hand::Known { sessions: SESSIONS_TWO }))),
     ("bad-tape-hand-form-0", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-form-13", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-23", BadEvent(Bad::HandOff)),
+    ("bad-tape-hand-form-25", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-open-code-3", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-group-2", BadEvent(Bad::HandOff)),
     ("bad-tape-hand-half-reserved", BadEvent(Bad::HandOff)),
@@ -512,6 +515,7 @@ mod json {
                 format!("\"form\":\"fresh\",\"resource\":{},\"point\":{}", num(resource), num(point))
             }
             Hand::Gather => "\"form\":\"gather\"".to_string(),
+            Hand::Known { sessions } => format!("\"form\":\"known\",\"sessions\":{}", hex(sessions)),
         };
         format!("{{\"kind\":\"hand\",{body}}}")
     }
@@ -718,6 +722,8 @@ fn one_of_each() -> Vec<Event<'static>> {
         Event::Hand(Hand::Close { resource: u64::MAX }),
         Event::Hand(Hand::Fresh { resource: 2, point: 1 << 33 }),
         Event::Hand(Hand::Gather),
+        Event::Hand(Hand::Known { sessions: SESSIONS_ONE }),
+        Event::Hand(Hand::Known { sessions: &[0] }),
         Event::Called { call: 2, input: &[0x80, 0x80, 0x04], threads: &[3, 0, 0x80, 0x01, 0x81, 0x01] },
         Event::Called { call: 1, input: &[9; 200], threads: &[] },
         Event::Called { call: 3, input: &[0, 0, 0, 0, 0x33, 0, 0, 0, 0, 0], threads: &[] },

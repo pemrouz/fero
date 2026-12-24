@@ -14,7 +14,7 @@ use wire::num::{len64, put_u64, put_varint};
 use wire::record::{
     put_change_record, put_change_record_more, put_mark_record, put_outcome, put_outcome_record,
     put_outcome_record_locked, put_set_record_more, record_kind, Body, Lock, More, Numbers, Outcome, Record, HAS_AT,
-    HAS_MARK, HAS_MORE, HEAD_MOST, MARK_STREAM, MORE_EXPIRY, MORE_LOCK,
+    HAS_MARK, HAS_MORE, HEAD_MOST, MARK_STREAM, MORE_EXPIRY, MORE_LOCK, MORE_TIE,
 };
 use wire::text::put_text;
 use wire::value::{put_value, Value};
@@ -112,6 +112,8 @@ const N: Numbers = Numbers { stream: 0x0102_0304_0506_0708, number: 300, floor: 
 /// A deriver reader's numbers: the stream of the name "totals" from source
 /// slot 7 (bit 63, the name's 51-bit hash, the slot), and a mark of source
 /// sequence 300, write 1.
+/// The slot leader's own stream, 0, which no lease binds.
+const OWN: Numbers = Numbers { stream: 0, number: 1, floor: 1 };
 const M: Numbers = Numbers { stream: MARK_STREAM | (0x3_9cf6_1f15_2e4a << 12) | 7, number: 300 * 256 + 1, floor: 1 };
 
 #[test]
@@ -326,32 +328,35 @@ fn a_lock_is_written_as_field_13_after_field_12() {
     let value = enc(&Value::Int(9));
     for end in [None, Some(0), Some(1 << 40)] {
         for with_lock in [None, Some(lock)] {
-            let more = More { end, lock: with_lock };
-            assert_eq!(more.is_empty(), end.is_none() && with_lock.is_none());
-            let fields = [
-                end.map(|e| {
-                    let mut b = Vec::new();
-                    put_varint(&mut b, e);
-                    b
-                })
-                .unwrap_or_default(),
-                with_lock.map(|l| lock_bytes(l.name, l.token)).unwrap_or_default(),
-            ]
-            .concat();
-            assert_eq!(more.len(), len64(&fields));
-            let flags: &[u8] = if more.is_empty() { &[] } else { &[more.flags()] };
-            let kind = if more.is_empty() { 0 } else { HAS_MORE };
-            // A change whole, and a set of a value at its key.
-            let mut out = Vec::new();
-            put_change_record_more(&mut out, 4, &N, &change, &more);
-            assert_eq!(out, lay(kind, flags, 4, Some(&N), &change_b, &fields));
-            let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
-            assert_eq!((rec.expiry(), rec.lock()), (end, with_lock));
-            let mut out = Vec::new();
-            put_set_record_more(&mut out, 4, &N, &change, &value, &more);
-            let set_b = [&rows[..], &[0], &value].concat();
-            assert_eq!(out, lay(kind, flags, 4, Some(&N), &set_b, &fields));
-            assert_eq!(Reader::new(&out).record(&mut Keys::new()).unwrap().lock(), with_lock);
+            for tie in [false, true] {
+                let more = More { end, tie, lock: with_lock };
+                assert_eq!(more.is_empty(), end.is_none() && !tie && with_lock.is_none());
+                let fields = [
+                    end.map(|e| {
+                        let mut b = Vec::new();
+                        put_varint(&mut b, e);
+                        b
+                    })
+                    .unwrap_or_default(),
+                    with_lock.map(|l| lock_bytes(l.name, l.token)).unwrap_or_default(),
+                ]
+                .concat();
+                assert_eq!(more.len(), len64(&fields));
+                let flags: &[u8] = if more.is_empty() { &[] } else { &[more.flags()] };
+                let kind = if more.is_empty() { 0 } else { HAS_MORE };
+                // A change whole, and a set of a value at its key.
+                let mut out = Vec::new();
+                put_change_record_more(&mut out, 4, &N, &change, &more);
+                assert_eq!(out, lay(kind, flags, 4, Some(&N), &change_b, &fields));
+                let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
+                assert_eq!((rec.expiry(), rec.tied(), rec.lock()), (end, tie, with_lock));
+                let mut out = Vec::new();
+                put_set_record_more(&mut out, 4, &N, &change, &value, &more);
+                let set_b = [&rows[..], &[0], &value].concat();
+                assert_eq!(out, lay(kind, flags, 4, Some(&N), &set_b, &fields));
+                let rec = Reader::new(&out).record(&mut Keys::new()).unwrap();
+                assert_eq!((rec.tied(), rec.lock()), (tie, with_lock));
+            }
         }
     }
     // A remove of nothing under a lock, and the same with no lock.
@@ -392,6 +397,9 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
     let room = outcome_of(&[4], &[Step::Text("g1")]);
     let lock = lock_bytes("job", Version::new(0, 7).unwrap());
     let end_lock = [&[0x05][..], &lock].concat();
+    let remove = change_bytes(&[Step::Text("u1")], &[], None, None);
+    let insert_at = change_bytes(&[Step::Text("u1")], &[], Some(Step::Number(0)), Some(&Value::Null));
+    let field = change_bytes(&[Step::Text("u1")], &[Step::Text("x")], None, Some(&Value::Null));
     let n = Some(&N);
     let m = Some(&M);
     let slot = 9u16.to_le_bytes();
@@ -424,9 +432,20 @@ fn each_refusal_is_named_and_leaves_the_reader_where_it_was() {
         (lay(HAS_MORE, &[0x00], 1, n, &change, &[]), Refused::EmptyFlags),
         (lay(HAS_MORE, &[0x81, 0x00], 1, n, &change, &[]), Refused::EmptyFlags),
         // A more flag the record's kind never sets: on a data change any
-        // but bits 0 and 2, or a second byte; on a remove of nothing any
+        // but bits 0 to 2, or a second byte; on a remove of nothing any
         // but bit 2; on any other outcome and on a bare mark, any.
-        (lay(HAS_MORE, &[0x02], 1, n, &change, &lock), Refused::BadKind),
+        // Bit 1, a tie, only on a whole-row update with no `at`, in a
+        // stream not 0 and with no bit 63 (spec/SURFACE.md 5.17).
+        (lay(2 | HAS_MORE, &[0x02], 1, n, &remove, &[]), Refused::BadKind),
+        (lay(1 | HAS_MORE, &[0x02], 1, n, &change, &[]), Refused::BadKind),
+        (lay(1 | HAS_AT | HAS_MORE, &[0x02], 1, n, &insert_at, &[]), Refused::BadKind),
+        (lay(HAS_MORE, &[0x02], 1, n, &field, &[]), Refused::BadKind),
+        (lay(HAS_MORE, &[0x03], 1, n, &field, &[0x05]), Refused::BadKind),
+        (lay(HAS_MORE, &[0x02], 1, Some(&OWN), &change, &[]), Refused::BadKind),
+        (lay(HAS_MARK | HAS_MORE, &[0x02], 1, m, &change, &[]), Refused::BadKind),
+        (lay((1 << 2) | HAS_MORE, &[0x02], 1, n, &outcome, &[]), Refused::BadKind),
+        (lay((1 << 2) | HAS_MORE, &[0x06], 1, n, &outcome, &lock), Refused::BadKind),
+        (lay((2 << 2) | HAS_MARK | HAS_MORE, &[0x02], 1, m, &slot, &[]), Refused::BadKind),
         (lay(HAS_MORE, &[0x08], 1, n, &change, &lock), Refused::BadKind),
         (lay(HAS_MORE, &[0x40], 1, n, &change, &lock), Refused::BadKind),
         (lay(HAS_MORE, &[0x81, 0x04], 1, n, &change, &lock), Refused::BadKind),
@@ -570,11 +589,9 @@ impl Rng {
             3 if outcome == Outcome::Nothing => MORE_LOCK,
             _ => 0,
         };
-        let (more, fields) = self.more(may);
+        let (mut more, fields) = self.more(may);
         let tail = if self.below(3) == 0 { [fields, self.bytes(3)].concat() } else { fields };
-        let more_bit = if more.is_empty() { 0 } else { HAS_MORE };
         let mark_bit = if n.is_mark() { HAS_MARK } else { 0 };
-        let plain = more.is_empty() && tail.is_empty();
         match kind {
             0..=2 => {
                 let ty = *self.pick(&[Type::Update, Type::Insert, Type::Remove]);
@@ -583,6 +600,17 @@ impl Rng {
                     (ty != Type::Remove).then(|| self.pick(&[Value::Null, Value::Int(-1), Value::Bool(true)]).clone());
                 let rows = self.steps(1);
                 let path = self.steps(0);
+                // A tie, bit 1 with no field, on a whole-row update in a
+                // stream a lease may bind (spec/SURFACE.md 5.17).
+                let ties = ty == Type::Update && path.is_empty() && n.stream != 0 && !n.is_mark();
+                if ties && self.below(3) == 0 {
+                    match more.first_mut() {
+                        Some(f) => *f |= MORE_TIE,
+                        None => more.push(MORE_TIE),
+                    }
+                }
+                let more_bit = if more.is_empty() { 0 } else { HAS_MORE };
+                let plain = more.is_empty() && tail.is_empty();
                 let body = change_bytes(&rows, &path, at, v.as_ref());
                 if plain {
                     let change: Change<'_> = Reader::new(&body).change(ty, at.is_some(), &mut Keys::new()).unwrap();
@@ -595,6 +623,8 @@ impl Rng {
                 }
             }
             3 => {
+                let more_bit = if more.is_empty() { 0 } else { HAS_MORE };
+                let plain = more.is_empty() && tail.is_empty();
                 let mut steps = self.steps(1);
                 if outcome == Outcome::RoomNothing {
                     steps.truncate(1);
@@ -612,6 +642,8 @@ impl Rng {
                 }
             }
             _ => {
+                let more_bit = if more.is_empty() { 0 } else { HAS_MORE };
+                let plain = more.is_empty() && tail.is_empty();
                 let n = self.mark();
                 let slot = *self.pick(&[0u16, 9, 4095]);
                 if plain {

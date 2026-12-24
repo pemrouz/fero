@@ -152,8 +152,18 @@ impl Group {
     }
 
     /// Node takes the wake it is owed: the group's earliest end, if any.
+    /// A lapsed session's tied rows need none: each step that leaves them
+    /// waiting is one Node notes (`ties.rs`, "The removes").
     pub(crate) fn take_wake(&mut self) -> Option<u64> {
         self.expiry.take_wake()
+    }
+
+    /// Whether a lapsed session's tied rows wait to go on this copy, which
+    /// leads (`presence-rows.6`; `ties.rs`): its next seal removes them.
+    #[inline]
+    #[must_use]
+    pub(crate) fn ties_wait(&self) -> bool {
+        self.ties.waiting()
     }
 
     /// The group's wake passed: its next seal owes Node its earliest end.
@@ -415,6 +425,25 @@ impl Group {
         }
     }
 
+    /// The ties of the row whose key's bytes are `key` (`presence-rows.4`),
+    /// applied and at the log end, each a session, 0 for none, as
+    /// [`Group::ends`] gives its ends.
+    #[must_use]
+    pub fn ties(&self, c: &Chunks, key: &[u8]) -> Option<(u64, u64)> {
+        match self.find(c, key)? {
+            Id::Row(r) => Some(self.ties.of(c, r)),
+            Id::Overlay(o) => Some((0, self.ties.ending(o))),
+        }
+    }
+
+    /// The ties' tables as they stand (`ties.rs`): the entries by place
+    /// and by overlay id, the rows the index by session holds, and the
+    /// sessions the leader's queue holds.
+    #[must_use]
+    pub fn tied(&self) -> [u64; 4] {
+        self.ties.held()
+    }
+
     /// The table of ends as it stands (`expiry.rs`): W, the largest writer
     /// time of the leader's seals in its term (none before the first); the
     /// pairs its heap holds, live or not; the two side tables' entries, by
@@ -422,7 +451,7 @@ impl Group {
     #[must_use]
     pub fn expiry(&self) -> (Option<u64>, u64, u64, u64) {
         let (pairs, entries, live) = self.expiry.held();
-        (self.expiry.now, pairs, entries, live)
+        (self.expiry.hook.now, pairs, entries, live)
     }
 
     /// The notices made since the last take, in the order made, when the

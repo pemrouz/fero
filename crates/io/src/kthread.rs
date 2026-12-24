@@ -93,7 +93,7 @@ pub struct Loop {
     /// brings find it awake: 500 µs, a guess H11 sets; 0 for none.
     pub after_wake_ns: u64,
     /// The most inputs in a row whose seal the loop holds while it has the
-    /// next in hand: 16, a guess; 0 for none.
+    /// next in hand: 16, the value the laptop read (V5-82); 0 for none.
     pub hold: u32,
 }
 
@@ -988,6 +988,13 @@ impl Run {
             let hands = std::mem::take(&mut self.out.hands);
             for (to, bytes) in hands {
                 gone |= self.hand_out(to, bytes);
+            }
+        }
+        // The registers this step applied, to every other thread as form
+        // 24, after the step's other hand-offs (`presence-rows.5`).
+        if !self.node.registers().is_empty() {
+            if let Some(g) = &self.k.group {
+                g.relay.registered(self.k.thread, self.node.registers());
             }
         }
         self.owed |= self.out.wake;

@@ -220,24 +220,26 @@ impl Open {
         Written { seq: s, path, value }
     }
 
-    /// [`Open::put`] of a write's first record under `lock`: with more-flags
-    /// bit 2 and field 13, after field 12 when it has an end (SHAPES 5.2;
-    /// spec/SURFACE.md 5.16). A data change, or a remove of nothing's
-    /// outcome, the one outcome that carries a lock.
+    /// [`Open::put`] of a write's first record under `lock`, or that ties
+    /// its row to its stream (`tie`; spec/SURFACE.md 5.17): with more-flags
+    /// bit 2 and field 13, after field 12 when it has an end, and with bit
+    /// 1, which has no field (SHAPES 5.2; spec/SURFACE.md 5.16). A data
+    /// change, or a remove of nothing's outcome under a lock, the one
+    /// outcome that carries one.
     ///
     /// # Panics
     /// On any other record: the judge's fault.
     #[cold]
-    pub(crate) fn put_locked(
+    pub(crate) fn put_more(
         &mut self,
         seq: &mut Seq,
         slot: u16,
         n: &Numbers,
         body: Put<'_>,
-        lock: Lock<'_>,
+        (tie, lock): (bool, Option<Lock<'_>>),
     ) -> Written {
         let (s, n, from) = self.next(seq, slot, n);
-        let at = |end| More { end, lock: Some(lock) };
+        let at = |end| More { end, tie, lock };
         let (change, path, value) = match body {
             Put::Change(c) => {
                 put_change_record_more(&mut self.bytes, s, &n, c, &at(None));
@@ -256,11 +258,14 @@ impl Open {
                 self.set_spans(c, value, len32_of_u64(at(Some(ends)).len()))
             }
             Put::Outcome(row, Outcome::Nothing) => {
+                let Some(lock) = lock.filter(|_| !tie) else {
+                    panic!("kernel: a remove of nothing carries a lock, and no tie (SHAPES 5.2)")
+                };
                 put_outcome_record_locked(&mut self.bytes, s, &n, row, lock);
                 (0, Bytes::default(), Bytes::default())
             }
             Put::Outcome(..) | Put::Mark(_) | Put::Expiry(..) => {
-                panic!("kernel: only a data change and a remove of nothing carry a lock (SHAPES 5.2)")
+                panic!("kernel: only a data change and a remove of nothing carry a lock, and only a change a tie (SHAPES 5.2)")
             }
         };
         self.count += 1;
@@ -378,7 +383,8 @@ impl Group {
         // last time at the log end. Off, the clock as given.
         let time = rule!("writer-time.3", clock.max(self.time.end), off = clock);
         if self.term.is_some() && !self.tail.unplaced() {
-            self.expiry.now = Some(self.expiry.now.map_or(time, |w| w.max(time)));
+            let w = &mut self.expiry.hook.now;
+            *w = Some(w.map_or(time, |w| w.max(time)));
         }
         time
     }
@@ -400,6 +406,11 @@ impl Group {
         let time = self.clocked(clock);
         if self.term.is_some() && !self.tail.unplaced() && self.expiry.due(time).is_some() {
             self.expire(c, time);
+        }
+        // Then a lapsed session's tied rows (`presence-rows.6`; `ties.rs`):
+        // queued only on the leader's copy.
+        if self.ties.waiting() && !self.tail.unplaced() {
+            self.remove_tied(c);
         }
         let count = self.open.count;
         if count == 0 {

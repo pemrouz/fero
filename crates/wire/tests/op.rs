@@ -264,8 +264,10 @@ fn the_reads_refuse_an_op_out_of_its_one_form() {
     let read = |w: &[u8]| Reader::new(w).ask_write(&mut Keys::new()).map(|_| ());
     // The more-flags byte: 0, or another bit beside or in place of bit 5,
     // bit 6 beside it among them (spec/SURFACE.md 5.9). Bit 0 is a ttl,
-    // alone or beside bit 5 (`tests/ttl.rs`).
-    for more in [0u8, 2, 4, 8, 16, 128, MORE_OP | 2, MORE_OP | MORE_ROOM, MORE_OP | MORE_ROOM | 1, 3] {
+    // alone or beside bit 5 (`tests/ttl.rs`), and bit 1 a tie, alone or
+    // beside either (`tests/tie.rs`).
+    for more in [0u8, 4, 8, 16, 128, MORE_OP | 8, MORE_OP | MORE_ROOM, MORE_OP | MORE_ROOM | 1, MORE_OP | MORE_ROOM | 2]
+    {
         let mut w = good(Op::Add);
         w[1] = more;
         assert_eq!(read(&w), Err(Refused::BadKind), "more flags {more:#x}");

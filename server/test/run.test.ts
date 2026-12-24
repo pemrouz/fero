@@ -1139,7 +1139,7 @@ test('A2\'s S1: on the root, or on the other group\'s rows, ctx.batch is one own
   })
 })
 
-test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a field write\'s or a field item\'s ttl or while is field-ttl; nothing goes down (5.8 picks 9 and 10; field-records.2)', async () => {
+test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a field write\'s or a field item\'s ttl or while is field-ttl, a row\'s or a row item\'s while bad-arg in either group; nothing goes down (5.8 picks 9 and 10, 5.17 pick 1; field-records.2)', async () => {
   await withMain(async (line, m) => {
     const got: unknown[] = []
     await open(line, m, {
@@ -1153,7 +1153,7 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
           batch([{ key: [P0, 'a'], value: 1 }, { key: [P1, 'a'], value: 2 }]),
           batch([{ key: [P0, 'a'], value: 1 }, { key: [P0, 'b'], value: 2 }], { from: {} }),
           batch([{ key: [P0, 'a'] }]),
-          batch([]),
+          batch([]), ...[P0, P1].flatMap((p) => [(ctx.data as typeof at)[p]!.set(1, { while: 'session' }), batch([{ key: [p], value: 1, while: 'session' }, { key: [p, 'b'], value: 2 }])]),
         ]
         for (const p of all) got.push(await Promise.resolve(p).then((v) => v, (e: unknown) => e))
         return 'ok'
@@ -1161,9 +1161,9 @@ test('A2\'s S1 and C2: in a handler, a batch is checked as a client\'s, and a fi
     })
     await call(line, m, 7, 'bad', 0)
     assert.deepEqual(got.map((x) => (Array.isArray(x) ? x : code(x))), [
-      'field-ttl refused', 'field-ttl refused', 'field-ttl refused', 'cross-partition refused', 'bad-arg refused', 'bad-arg refused', [],
+      'field-ttl refused', 'field-ttl refused', 'field-ttl refused', 'cross-partition refused', 'bad-arg refused', 'bad-arg refused', [], ...Array(4).fill('bad-arg refused'),
     ])
-    assert.deepEqual((got[2] as FeroError).key, [P0, 'a'])
+    assert.deepEqual([(got[2] as FeroError).key, got.slice(7).every((e) => /a handler's writes ride no session with a lease/.test((e as FeroError).hint))], [[P0, 'a'], true])
     const s = step(line, m)
     assert.deepEqual(s.hands.map(brief), [[['ended', 'ok'], []]], 'nothing but the end goes down')
     assert.deepEqual(s.own.filter((o) => o.ask.kind === 'write'), [])

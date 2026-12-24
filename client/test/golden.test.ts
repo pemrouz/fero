@@ -131,6 +131,7 @@ const opJson = (o: Op): J => o.kind === 'bounded'
 const writeJson = (w: AskWrite): J => {
   const j: J = { change: changeJson(w.change), guard: guardJson(w.guard), mark: w.marked }
   if (w.ttl !== undefined) j.ttl = String(w.ttl)
+  if (w.tie === true) j.tie = true
   if (w.op !== undefined) j.op = opJson(w.op)
   if (w.room === true) j.room = true
   return j

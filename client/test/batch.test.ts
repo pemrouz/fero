@@ -100,8 +100,9 @@ test('C1: each refusal at issue rejects with its code and sends nothing (5.8 pic
     [[{ key: [k], value: 1, if: { lock: 'x' } }], undefined, 'bad-arg', /if: \{ equals: value \}/],
     [[{ key: [k], value: 1, if: { equals: 1, absent: true } }], undefined, 'bad-arg'],
     [[{ key: [k], value: 1, if: { equals: () => 1 } }, { key: [k, 'a'], value: 1 }], undefined, 'unencodable'],
-    [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
-    [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /not built yet/],
+    // This client has no lease, so no row of it is tied (spec/SURFACE.md 5.17 pick 1).
+    [[{ key: [k], value: 1, while: 'session' }], undefined, 'bad-arg', /with its lease/],
+    [[{ key: [k], value: 1, while: 'row' }], undefined, 'bad-arg', /while: 'session'/],
     [[{ key: [k, 'a'], value: { b: op.incr(1) } }, { key: [k, 'c'], value: 1 }], undefined, 'bad-arg', /whole value/],
     [[{ key: [k, 'a'], value: op.push(1) }], undefined, 'bad-arg', /not built yet/],
     // A merge goes on its own, not as an item yet (spec/SURFACE.md 5.9, merges, item 1).
@@ -208,7 +209,7 @@ test('C1: the codec puts a batch\'s writes once and reads them back; a count pas
   assert.throws(() => putAsk(new Writer(64), { ...ask, more: [{ kind: 'write', write: { ...w('b', 2), marked: true } }] }), /marked/)
 })
 
-test('C2: a field write and a field item given ttl or while are field-ttl, before not built; a row\'s while stays bad-arg (5.8 pick 10, 5.13 pick 12; field-records.2)', async () => {
+test('C2: a field write and a field item given ttl or while are field-ttl, before anything else; a row\'s while on a client with no lease is bad-arg (5.8 pick 10, 5.13 pick 12, 5.17 pick 1; field-records.2)', async () => {
   const s = new Script()
   const f = await opened(s)
   const k = keyIn(0)
@@ -220,8 +221,8 @@ test('C2: a field write and a field item given ttl or while are field-ttl, befor
     assert.match(e.hint, /a row's: a field takes none/)
     assert.equal((await fails(data[k].a.b.set(1, opts))).code, 'field-ttl')
     assert.equal((await fails(f.remove([k, 'a'], opts))).code, 'field-ttl')
-    // A row's ttl is taken (C3 of 5.13); its while is not built yet.
-    if (!('ttl' in opts)) assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s while is not built yet')
+    // A row's ttl is taken (C3 of 5.13); its while is bad-arg on a client with no lease (5.17 pick 1).
+    if (!('ttl' in opts)) assert.equal((await fails(f.set([k], 1, opts))).code, 'bad-arg', 'a row\'s while on a client with no lease')
   }
   for (const tie of [{ ttl: 5 }, { while: 'session' }]) {
     const e = await fails(f.batch([{ key: [k], value: 1 }, { key: [k, 'a'], value: 2, ...tie }]))

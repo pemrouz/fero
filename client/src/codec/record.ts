@@ -34,9 +34,14 @@
 // more-flags bit 2 and field 13 on its first record: the lock's name as text, then its token as
 // a position, after field 12 when bit 0 is set too; a remove of nothing taken under one carries
 // it on its outcome. The read keeps it in the tail, and `lockOf` reads it from there. Of the more
-// flags a data change sets only bits 0 and 2, a remove of nothing only bit 2, no other outcome
+// flags a data change sets only bits 0 to 2, a remove of nothing only bit 2, no other outcome
 // nor a bare mark any (BadKind else, both ways), and fields 12 and 13 are read strictly when
 // their bits say they follow.
+//
+// **A tie** (spec/SURFACE.md 5.17; wire's record.rs). A whole-row set written `while: 'session'`
+// has more-flags bit 1, with no field: the record's stream names the session (`tiedOf`). Only a
+// whole-row update with no `at`, in a stream not 0 and with no bit 63, sets it (BadKind else,
+// both ways).
 //
 // **Marks** (SHAPES 5.2 fields 2, 5 and 6; server/derive/DESIGN.md 3). A deriver reader writes
 // on a stream of its own, bit 63 set, and its numbers are its marks: the source record's
@@ -77,6 +82,8 @@ export const KIND_EXPIRY = 3
 
 /** A record's more-flags bit 0 (SHAPES 5.2 field 3): field 12, the row's end, follows the change. */
 export const MORE_EXPIRY = 0x01
+/** A record's more-flags bit 1 (SHAPES 5.2 field 3): the row is tied to the record's stream, with no field. */
+export const MORE_TIE = 0x02
 /** A record's more-flags bit 2 (SHAPES 5.2 field 3): field 13, the lock, follows, after field 12 when bit 0 is set too. */
 export const MORE_LOCK = 0x04
 
@@ -157,14 +164,22 @@ export const lockOf = (rec: LogRecord): { name: string, token: Parts } | null =>
   }
 }
 
+/** Whether a record ties its row to its stream (more-flags bit 1), which a strict read took only on a whole-row update. */
+export const tiedOf = (rec: LogRecord): boolean => rec.more.length > 0 && ((rec.more[0] as number) & MORE_TIE) !== 0
+
+/** Whether a data change may tie its row: a whole-row update with no `at`, in a stream not 0 and with no bit 63. */
+const mayTie = (numbers: Numbers, c: Change): boolean =>
+  c.type === 'update' && c.at === null && c.path.length === 0 && numbers.stream !== 0n && numbers.mark !== true
+
 /**
  * Checks a record's more flags against what it holds, and reads the fields they say follow from
- * its tail, strictly (SHAPES 5.2): a data change sets only bits 0 and 2, a remove of nothing only
- * bit 2, no other outcome nor a bare mark any (BadKind). A skipped kind is not checked.
+ * its tail, strictly (SHAPES 5.2): a data change sets only bits 0 to 2, bit 1 as `mayTie` says, a
+ * remove of nothing only bit 2, no other outcome nor a bare mark any (BadKind). A skipped kind is
+ * not checked.
  */
 const checkMoreFields = (more: Uint8Array, body: Body, tail: Uint8Array): void => {
   if (more.length === 0 || body.kind === 'skipped') return
-  const may = body.kind === 'change' ? MORE_EXPIRY | MORE_LOCK
+  const may = body.kind === 'change' ? MORE_EXPIRY | MORE_LOCK | (mayTie(body.numbers, body.change) ? MORE_TIE : 0)
     : body.kind === 'outcome' && body.outcome.kind === 'nothing' && body.outcome.room !== true ? MORE_LOCK : 0
   const flags = more[0] as number
   if (more.length !== 1 || (flags & ~may) !== 0) throw new Refused('BadKind', 'a more flag the record\'s kind never sets')

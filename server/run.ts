@@ -32,7 +32,7 @@ import { DONE, NO_SUCH_METHOD, THREW, UNENCODABLE, UNKNOWN, codeNumber } from '.
 import { FeroError, fromWire, refused } from '../client/src/error.ts'
 import { type Ack, Handle, asHandle, ended } from '../client/src/handle.ts'
 import { depthOf, stepOf } from '../client/src/key.ts'
-import { type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
+import { IN_HANDLER, type Tally, ackOf, encodeWrite, itemAtIssue, optsOf, refusalOf } from '../client/src/write.ts'
 import { batchAtIssue } from '../client/src/batch.ts'
 import type { Step } from '../client/src/codec/change.ts'
 import type { AskBody } from '../client/src/codec/ask.ts'
@@ -295,7 +295,8 @@ export class Run {
     const o = optsOf(name, opts, steps.length > depthOf(name))
     if (o instanceof FeroError) return o
     if (o.from !== undefined) return refused('bad-arg', name, { detail: 'a from in a handler', hint: 'Leave from out: only a running deriver\'s write carries it.' })
-    const w = itemAtIssue(name, steps, type, value, o)
+    // A handler's stream has no lease yet, so its while is bad-arg (spec/SURFACE.md 5.17 pick 1; the server page's 2.12).
+    const w = itemAtIssue(name, steps, type, value, o, IN_HANDLER)
     if (w instanceof FeroError) return w
     // A row of the run's own group goes down in a hand-in, in its slot leader's stream; any other
     // write is an own ask in the run's stream (`stream-numbers.12`). Every check comes first, so a
@@ -318,7 +319,7 @@ export class Run {
     const name = this.place.name
     const late = this.#late('batch')
     if (late !== null) return ended(name, false, late)
-    const b = batchAtIssue(name, writes, opts, this.#tally)
+    const b = batchAtIssue(name, writes, opts, this.#tally, IN_HANDLER)
     if (b instanceof FeroError) return ended(name, false, b)
     const first = b.items[0]
     if (first === undefined) return ended(name, true, [])

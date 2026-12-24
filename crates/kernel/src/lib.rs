@@ -88,6 +88,7 @@ mod run_stream;
 mod seq;
 mod sessions;
 mod shape;
+mod side;
 pub mod snap;
 mod space;
 pub mod stop;
@@ -96,6 +97,7 @@ mod tail;
 #[cfg(feature = "tally")]
 pub mod tally;
 pub mod tape;
+mod ties;
 mod time;
 pub mod version;
 pub mod view;

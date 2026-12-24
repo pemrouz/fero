@@ -147,6 +147,10 @@ const CASES: &[&str] = &[
     "bad-msg-ask-write-ttl-remove",
     "bad-msg-ask-write-ttl-insert",
     "bad-msg-ask-write-more-bit-1",
+    "msg-ask-write-tie",
+    "msg-ask-write-tie-ttl",
+    "msg-ask-write-tie-op",
+    "bad-msg-ask-write-tie-mark-stream",
     "bad-msg-ask-room-ttl",
     "bad-msg-ask-touch-field",
     "bad-msg-ask-touch-value",
@@ -516,13 +520,14 @@ fn message_line(bytes: &[u8]) -> Result<String, Refused> {
             });
             let write = |w: &ask::Write<'_>| {
                 format!(
-                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}{}}}]",
+                    "[\"write\",{{\"change\":{},\"guard\":{},\"mark\":{}{}{}{}{}}}]",
                     change(&w.change),
                     guard(w.guard),
                     w.marked,
-                    // A ttl prints only when given, so a file of before
-                    // reads as it did.
+                    // A ttl and a tie print only when given, so a file of
+                    // before reads as it did.
                     if w.ttl == 0 { String::new() } else { format!(",\"ttl\":{}", num(w.ttl)) },
+                    if w.tie { ",\"tie\":true" } else { "" },
                     w.op.map_or_else(String::new, |o| format!(",\"op\":{}", op(o))),
                     if w.room { ",\"room\":true" } else { "" }
                 )

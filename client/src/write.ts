@@ -21,7 +21,7 @@ import { type Key, depthOf, keyAtIssue } from './key.ts'
 import { type Attempt } from './attempt.ts'
 import { isFn } from './lens.ts'
 import { changeAtIssue, holdsOp } from './op.ts'
-import { TTL_MORE, changeBytes, lockMore, mergeMore, pastCap, pastRoom } from './size.ts'
+import { TIE_MORE, TTL_MORE, changeBytes, lockMore, mergeMore, pastCap, pastRoom } from './size.ts'
 
 /** The hint of a write past a record's bound (`write-surface.4`; spec/SURFACE.md 7.3 item 19). */
 export const RECORD_HINT = 'Write less in one write: a write holds at most 1 MiB.'
@@ -32,9 +32,10 @@ export const FROM = Symbol('fero.from')
 /**
  * One write as its checks leave it, a batch's item too: its key, what it changes, its guard. `op`
  * is its op's kind and bounds, when its value was an op (op.ts): its change's value is then the
- * operand. `ttl` is its row's ttl in milliseconds, when it has one.
+ * operand. `ttl` is its row's ttl in milliseconds, when it has one; `tie`, whether it ties its row
+ * to the session (spec/SURFACE.md 5.17).
  */
-export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined }
+export interface Item { key: Key, change: Change, guard: Guard, op?: Op | undefined, ttl?: number | undefined, tie?: boolean | undefined }
 
 /** A write, checked and encoded, as the deriver's hook takes it. */
 export interface Issued extends Item { resource: string, body: AskBody }
@@ -98,31 +99,66 @@ const lockOf = (resource: string, l: unknown): Guard | FeroError => {
   return at instanceof FeroError ? at : { kind: 'lock', name, token: at }
 }
 
-/** A write's options, read: its `if`, its `from`, its ttl in milliseconds. */
-export interface Opts { cond: unknown, from: unknown, ttl: number | undefined }
+/** A write's options, read: its `if`, its `from`, its ttl in milliseconds, and whether it ties its row. */
+export interface Opts { cond: unknown, from: unknown, ttl: number | undefined, tie: boolean }
 
 /**
  * The options a write takes: `if`, a deriver's `from` (2.11) and, on a row, `ttl` (spec/SURFACE.md
- * 5.13 pick 12), read by [`durationOf`]. On a field write (`field`), a `ttl` or a `while` is
- * `field-ttl` before it is looked at (`field-records.2`, its issuing half; 5.8 pick 10). `ttl` is
- * the row's ttl in whole milliseconds, undefined when there is none; the caller refuses it where a
- * write takes none (a remove, `set(fn)`).
+ * 5.13 pick 12), read by [`durationOf`], and `while: 'session'` (5.17 pick 1), read by
+ * [`whileOf`]. On a field write (`field`), a `ttl` or a `while` is `field-ttl` before it is looked
+ * at (`field-records.2`, its issuing half; 5.8 pick 10). `ttl` is the row's ttl in whole
+ * milliseconds, undefined when there is none; `tie` whether the row is tied. The caller refuses
+ * either where a write takes none (a remove, `set(fn)`, a touch, ...).
  */
 export const optsOf = (resource: string, opts: unknown, field = false): Opts | FeroError => {
-  if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined }
+  if (opts === undefined) return { cond: undefined, from: undefined, ttl: undefined, tie: false }
   if (opts === null || typeof opts !== 'object') return refused('bad-arg', resource, { detail: 'options that are not an object' })
   for (const k of Object.keys(opts)) {
     if (k === 'if' || k === 'from') continue
     const tie = fieldTie(resource, field, k)
     if (tie !== null) return tie
-    if (k === 'ttl') continue
+    if (k === 'ttl' || k === 'while') continue
     return refused('bad-arg', resource, { detail: `the option ${k}`, hint: `Leave ${k} out: it is not built yet.` })
   }
-  const o = opts as { if?: unknown, from?: unknown, ttl?: unknown }
+  const o = opts as { if?: unknown, from?: unknown, ttl?: unknown, while?: unknown }
   const ttl = Object.hasOwn(o, 'ttl') ? durationOf(resource, o.ttl) : undefined
   if (ttl instanceof FeroError) return ttl
-  return { cond: o.if, from: o.from, ttl }
+  const tie = Object.hasOwn(o, 'while') ? whileOf(resource, o.while) : false
+  if (tie instanceof FeroError) return tie
+  return { cond: o.if, from: o.from, ttl, tie }
 }
+
+/**
+ * A row's `while` (spec/SURFACE.md 5.17 pick 1): `'session'` ties the row to the writer's
+ * session, so it goes when the session's lease lapses. Any other value is `bad-arg`.
+ */
+export const whileOf = (resource: string, v: unknown): true | FeroError =>
+  v === 'session' ? true : refused('bad-arg', resource, { detail: `a while of ${typeof v === 'string' ? `'${v}'` : typeof v}`, hint: WHILE_HINT })
+
+/** The hint of a `while` that is not `'session'`. */
+const WHILE_HINT = 'Give while: \'session\': a row is tied only to the writer\'s session.'
+
+/**
+ * Why a write here takes no `while` (spec/SURFACE.md 5.17 pick 1), as its refusal's detail and
+ * hint; null where it may tie its row. A tie is the client's session, which only its lease keeps.
+ */
+export interface NoTie { readonly detail: string, readonly hint: string }
+
+/** A client made without a lease: no session of it is ever registered, so no row could be tied to one. */
+export const NO_LEASE: NoTie = { detail: 'while on a client with no lease', hint: 'Make the client with its lease to tie a row to its session: while needs a session the servers know.' }
+
+/** A deriver's marked write: it rides the deriver's stream, which no lease covers. */
+export const MARKED: NoTie = { detail: 'while on a marked write', hint: 'Leave while out: a deriver\'s write rides its own stream, which no lease covers.' }
+
+/** A write on a stream its caller gave (2.4): no lease covers it. */
+export const GIVEN: NoTie = { detail: 'while on a stream its caller gave', hint: 'Leave while out: no lease covers a stream its caller gives.' }
+
+/** A handler's write: its stream has no lease yet (the server page's 2.12). */
+export const IN_HANDLER: NoTie = { detail: 'while in a handler', hint: 'Leave while out: a handler\'s writes ride no session with a lease.' }
+
+/** The `bad-arg` of a `while` on a write that takes none, `what` saying which. */
+export const noWhile = (resource: string, key: readonly string[] | undefined, what: string): FeroError =>
+  refused('bad-arg', resource, { key, detail: `while on ${what}`, hint: `Leave while out of ${what}: only a whole row's set ties the row.` })
 
 /** Each `Duration` unit's milliseconds (API 3.1's `Duration`). */
 const UNITS: Readonly<Record<string, number>> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }
@@ -200,6 +236,7 @@ export const askOf = (w: Item, marked = false): AskWrite => {
   const ask: AskWrite = { change: w.change, guard: w.guard, marked }
   if (w.op !== undefined) ask.op = w.op
   if (w.ttl !== undefined) ask.ttl = w.ttl
+  if (w.tie === true) ask.tie = true
   return ask
 }
 
@@ -216,12 +253,12 @@ export const encodeWrite = (resource: string, w: Item, marked: boolean, tally: T
     // The record it makes past what an empty batch takes in (`write-surface.4`, its record half;
     // spec/SURFACE.md 5.10 pick 1): what the kernel refuses as never fitting; a merge by its keys'
     // records, as the kernel reckons it (5.12); a ttl by its end's bytes (5.13 pick 8); a lock by
-    // its record's field 13 (5.16). A touch's
+    // its record's field 13 (5.16); a tie by its more-flags byte (5.17). A touch's
     // record holds the row's value, which only the leader reads: its op adds no result. Off, only
     // the frame's cap.
     const merge = op?.kind === 'merge'
     const ops = op === undefined || merge || op.kind === 'touch' ? 0 : 1
-    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0) + lockMore(w.guard)
+    const more = (merge ? mergeMore(change) : 0) + (ttl !== undefined ? TTL_MORE : 0) + lockMore(w.guard) + (w.tie === true ? TIE_MORE : 0)
     if (rule('write-surface.4', () => pastRoom(body.bytes.length, 1, ops, () => changeBytes(change), more), false)) {
       return refused('too-large', resource, { key: key.text, detail: 'a write past the 1 MiB a record holds', hint: RECORD_HINT })
     }
@@ -293,18 +330,24 @@ export const hookOf = (from: unknown): ((w: Issued) => unknown) | null => {
 
 /**
  * A write's checks at issue once its options are read (2.3, "What is checked at issue"): its ttl,
- * its guard, its op and its key. A client's write and a handler's (server/run.ts) both make them.
- * A function comes here only where `set(fn)` is not built: a client runs its own (2.27).
+ * its tie, its guard, its op and its key. A client's write and a handler's (server/run.ts) both
+ * make them. A function comes here only where `set(fn)` is not built: a client runs its own
+ * (2.27). `noTie` says why this write may tie no row, null where it may (spec/SURFACE.md 5.17
+ * pick 1): a tie on a remove or a merge is refused first, then `noTie`'s.
  */
-export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts): Item | FeroError => {
+export const itemAtIssue = (resource: string, steps: readonly unknown[], type: 'update' | 'remove', value: unknown, o: Opts, noTie: NoTie | null): Item | FeroError => {
   if (o.ttl !== undefined && type === 'remove') {
     return refused('bad-arg', resource, { detail: 'a ttl on a remove', hint: 'Leave ttl out of a remove: a ttl is a row\'s, given with its set.' })
   }
+  if (o.tie && type === 'remove') return noWhile(resource, undefined, 'a remove')
   const guard = guardOf(resource, o.cond)
   if (guard instanceof FeroError) return guard
   if (type === 'update' && isFn(value)) return refused('bad-arg', resource, { detail: 'set(fn)', hint: 'Set a value: set(fn) is not built yet.' })
   const w = changeAtIssue(resource, steps, type, value, o.ttl)
-  return w instanceof FeroError ? w : { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl }
+  if (w instanceof FeroError) return w
+  if (o.tie && w.op?.kind === 'merge') return noWhile(resource, w.key.text, 'op.merge')
+  if (o.tie && noTie !== null) return refused('bad-arg', resource, { key: w.key.text, ...noTie })
+  return { key: w.key, change: w.change, guard, op: w.op, ttl: o.ttl, tie: o.tie }
 }
 
 /**
@@ -324,6 +367,8 @@ export const touchAtIssue = (resource: string, steps: readonly unknown[], opts: 
   const o = optsOf(resource, opts)
   if (o instanceof FeroError) return o
   if (o.from !== undefined) return refused('bad-arg', resource, { detail: 'a from on a touch', hint: 'Leave from out: a touch carries no mark.' })
+  // A touch keeps its row's tie as it is (spec/SURFACE.md 5.17 pick 1).
+  if (o.tie) return noWhile(resource, undefined, 'a touch')
   if (o.ttl === undefined) {
     return refused('bad-arg', resource, { detail: 'touch() with no ttl', hint: 'Give the row\'s new ttl: touch({ ttl: \'30s\' }).' })
   }

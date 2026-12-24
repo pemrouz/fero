@@ -1,0 +1,4 @@
+= {"form":"tape-event","refused":"HandOff"}
+17                       # SHAPES 10.4 field 1 kind: 23, a hand-off (11.10)
+01                       # SHAPES 10.4 field 2 length: varint, 1 bytes of body
+17                       # SHAPES 10.4 body: form u8: 23, past 12 and not 24; refused

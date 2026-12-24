@@ -955,6 +955,32 @@ Consequences:
 - G1 stands as built; nothing in it changes.
 - No other bar, budget or byte shape moves.
 
+## V5-81 — `touch()` with no ttl: a record that sets an end keeps its length (2026-12-24; the owner's answer to card 0025)
+
+Context: API.md has `touch()` keep a row's value and reset its ttl. A record holds a row's end as a time (SHAPES 5.2 field 12), not the length it came from, so no copy knows the length, and `touch()` with no ttl was refused `bad-arg` (spec/SURFACE.md 5.13 pick 7, 7.3 item 26). Card 0025 weighed three ways.
+
+Decision: **a record that sets an end also carries the length it came from** (A): a new field after field 12, only when field 12 is there. The leader keeps each row's length beside its end. `touch()` with no ttl resets the end to writer time now plus that length. On a row with no end it stays `bad-arg`, until the rows rule gives one.
+
+REJECTED: B, the rows rule's ttl, which would touch a row given its own ttl to the rule's; C, taking the no-ttl form out of API.md.
+
+Consequences:
+- A byte shape moves: SHAPES 5.2 gains the field, the format's version rises and the golden byte files are made again. About 4 bytes more on each record with a ttl and about 16 bytes of memory for each row with an end; rows with no ttl pay nothing.
+- It is built after rows tied to a session (spec/SURFACE.md section 6, A3), framed on SURFACE first. When the byte change lands is agreed with whoever merges v5.
+- No rule, budget or bar moves.
+
+## V5-82 — The held seal is kept, though P4's plain case reads worse (2026-12-24; the owner's answer to card 0026, after the run)
+
+Context: V5-79 asked for one cut round at the work shared kernel threads add, each cut kept only by the dials' rule against the commit before it (spec/SHELL.md 5.5). The round's one cut holds a step's seal while the next input is in hand, at most `hold` (16) steps in a row (2.2). The laptop's fifth sitting ([perf/laptop/results/2026-12-24](../perf/laptop/results/2026-12-24/README.md)) read PERF-09 at 409,354 writes a second against 319,589, every run of the cut beating every run of the base. PERF-08 and PERF-11 did not move. P4's plain case read worse at its p99, 0.9595 ms against the base's worst 0.8225, so the rule did not keep the cut. Card 0026 weighed four ways.
+
+Decision: **keep the cut, with `hold` at 16, and go on to the owed rounds** (A): PERF-11's, then P4's batch line, which takes up the plain case's miss. This is a looser reading than the rule fixed before the run, chosen by the owner after it.
+
+REJECTED: B, a round at the journal before the owed rounds; C, dropping the cut; D, one more sitting to try smaller holds.
+
+Consequences:
+- PERF-09 still misses, at 82 % of its bar. The journal is the leader's nearest limit now: its writes and flushes take 92 to 94 % of the window. It waits for a round of its own after the owed rounds.
+- P4's plain case starts its round from 0.96 ms, not 0.74.
+- No bar, budget or byte shape moves.
+
 ## V5-83 — The directory's port, its projects and a cap on each link (2026-12-24; the owner's answers to spec/HEAL.md 7.3 items 7, 19 and 20, each the page's lean)
 
 Context: the soft directory (HEAL 2.13) runs on one server a machine and tells the processes on that machine where each project's servers are. Three points were the owner's before its host is built. `links.1` said a process listens on one port, but the directory is found at a fixed `rendezvous` address. `links.2` refuses a peer of another project, and a directory serves every project on its machine. And the directory took any number of entries from a link, of any size, from any process on the machine.
