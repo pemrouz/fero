@@ -966,7 +966,7 @@ impl Drive {
                     }
                 }
                 self.drain(key);
-                self.quiet_ticks(key, due);
+                self.feed(key, In::Tick(due));
             }
             self.turns[ix64(t)] = keys;
         }
@@ -1243,7 +1243,7 @@ impl Drive {
                     }
                 }
             } else {
-                self.send(h.key, &h.m);
+                self.send(h.key, &h.m, true);
             }
         }
     }
@@ -1268,14 +1268,15 @@ impl Drive {
     }
 
     /// A message to a peer, as its verb; dropped when it names no server
-    /// of the cluster or has no verb.
-    fn send(&mut self, key: Key, m: &pb::Message) {
+    /// of the cluster or has no verb, or when the copy's `Quiet` drops it,
+    /// asked only if the copy may be quiet (`hushed`).
+    fn send(&mut self, key: Key, m: &pb::Message, hushed: bool) {
         if m.get_type() == pb::MsgReadIndexResp {
             if let Some(c) = self.copies.get_mut(&key) {
                 c.reading = c.reading.saturating_sub(1);
             }
         }
-        let Some(to) = self.server(m.get_to()).filter(|_| self.quiet_sends(key, m)) else { return };
+        let Some(to) = self.server(m.get_to()).filter(|_| !hushed || self.quiet_sends(key, m)) else { return };
         let at = self.sent.len();
         if verbs::put(&mut self.sent, Group { resource: key.0, group: key.1 }, m) {
             let len = u32::try_from(self.sent.len() - at).expect("kernel: a verb is shorter than 4 GiB");
@@ -1331,12 +1332,14 @@ impl Drive {
             c.known = (term, leader);
             self.said.push((key, Said::Leader { term, leader }));
         }
+        // A copy awake here stays so through its messages: a send only wakes.
+        let hushed = !c.quiet.ticks();
         let mut apply = None;
         for m in rd.messages.drain(..) {
             match m.get_type() {
                 pb::MsgStorageAppend => self.append(key, m, rd.must_sync),
                 pb::MsgStorageApply => apply = Some(m),
-                _ => self.send(key, &m),
+                _ => self.send(key, &m, hushed),
             }
         }
         let c = self.copies.get_mut(&key).expect("kernel: the copy is here");

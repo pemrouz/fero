@@ -76,9 +76,27 @@ struct Leases {
     /// The lease rows, by session id: their key order, since the ids are
     /// written as fixed-width lower-case hex.
     rows: BTreeMap<u64, Lease>,
+    /// The same rows by writer time, then session: the first ends first.
+    ends: BTreeSet<(u64, u64)>,
     /// The steady clock at this copy's gain, while it leads; `u64::MAX`
     /// for a gain before the life's first tick, which counts from it.
     gained: Option<u64>,
+}
+
+impl Leases {
+    /// `session`'s lease row written, or removed for none, in both orders.
+    fn set(&mut self, session: u64, lease: Option<Lease>) {
+        let old = match lease {
+            Some(l) => self.rows.insert(session, l),
+            None => self.rows.remove(&session),
+        };
+        if let Some(o) = old {
+            self.ends.remove(&(o.time, session));
+        }
+        if let Some(l) = lease {
+            self.ends.insert((l.time, session));
+        }
+    }
 }
 
 /// Node's state for `#sessions`.
@@ -222,16 +240,16 @@ impl Node {
         let batch =
             read(entry, &mut self.keys).expect("kernel: an entry the group applied reads, as it did at its apply");
         let time = batch.head().time;
-        let table = &mut self.sessions.groups[ix(u32::from(group))].rows;
+        let table = &mut self.sessions.groups[ix(u32::from(group))];
         for rec in batch.records() {
             let Body::Change { change, .. } = rec.body else { continue };
             let Some(session) = session_of(change.rows()) else { continue };
             if change.ty() == Type::Remove && change.path().left() == 0 {
-                table.remove(&session);
+                table.set(session, None);
                 lapsed.push(session);
             } else {
                 let version = crate::apply::version(0, rec.seq);
-                table.insert(session, Lease { version, time });
+                table.set(session, Some(Lease { version, time }));
             }
         }
         lapsed
@@ -284,7 +302,7 @@ impl Node {
         let number = s.resource?;
         let ends = (0u32..).zip(&s.groups).filter_map(|(g, gs)| {
             let gained = gs.gained.filter(|&at| at != u64::MAX)?;
-            let first = gs.rows.values().map(|l| l.time.saturating_add(s.session_ms)).min()?;
+            let first = gs.ends.first().map(|&(time, _)| time.saturating_add(s.session_ms))?;
             let h = self.resources.get(&number)?.groups[ix(g)].as_ref()?;
             let stamp = self.wall.max(h.g.time.end);
             let end = self.now.saturating_add(first.saturating_sub(stamp)).saturating_add(1);
@@ -315,17 +333,20 @@ impl Node {
             // (`writer-time.3`).
             let stamp = self.wall.max(h.g.time.end);
             let s = &self.sessions;
-            let due: Vec<(u64, Version)> = s.groups[g]
-                .rows
-                .iter()
-                .filter(|&(&session, l)| {
-                    // A lease ends at its writer time and the span. Off
-                    // (N16), it never ends.
-                    let ended = rule!("writer-time.6", stamp > l.time.saturating_add(s.session_ms), off = false);
-                    ended && !s.out.values().any(|o| o.session == session)
-                })
-                .map(|(&session, l)| (session, l.version))
-                .collect();
+            let table = &s.groups[g];
+            let mut due: Vec<(u64, Version)> = Vec::new();
+            for &(time, session) in &table.ends {
+                // A lease ends at its writer time and the span. Off (N16),
+                // it never ends.
+                if !rule!("writer-time.6", stamp > time.saturating_add(s.session_ms), off = false) {
+                    break;
+                }
+                if !s.out.values().any(|o| o.session == session) {
+                    due.push((session, table.rows[&session].version));
+                }
+            }
+            // The removes go in the table's key order.
+            due.sort_unstable_by_key(|&(session, _)| session);
             if due.is_empty() {
                 continue;
             }

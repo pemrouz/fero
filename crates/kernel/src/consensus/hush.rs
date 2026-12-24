@@ -66,7 +66,8 @@ pub(crate) struct Hush {
 
 /// One input to a copy's `Quiet`.
 pub(crate) enum In<'a> {
-    Tick,
+    /// The count of Raft ticks the copy took in its turn.
+    Tick(u64),
     Write,
     Take(&'a Message<'a>),
     Asked,
@@ -102,10 +103,13 @@ impl Hush {
         })
     }
 
-    /// A copy's `Quiet`, awake, its voters the other servers.
+    /// A copy's `Quiet`, awake, its voters the other servers; with none
+    /// while the drive runs no quiet copy, so it holds no heap.
     pub(crate) fn quiet(&self, me: u64) -> Quiet {
         let mut q = Quiet::new(me, self.election);
-        q.voters(&self.others);
+        if self.on {
+            q.voters(&self.others);
+        }
         q
     }
 
@@ -132,6 +136,7 @@ impl Drive {
     }
 
     /// One input to `key`'s `Quiet`, its effects carried out or queued.
+    /// Only the inputs that read the copy's facts build them.
     pub(crate) fn feed(&mut self, key: Key, input: In<'_>) {
         if !self.hush.on {
             return;
@@ -139,28 +144,40 @@ impl Drive {
         let me = self.id();
         let Some(c) = self.copies.get_mut(&key) else { return };
         let h = &mut self.hush;
-        let st = c.node.basic_status();
-        let (term, lead) = (st.hard_state.get_term(), st.soft_state.lead);
         h.pings.clear();
         h.pings.extend(h.numbers.iter().map(|&n| h.heard[ix(n)]));
         h.matches.clear();
-        if lead == me {
-            h.matches.extend(h.others.iter().map(|id| c.matches.get(id).copied().unwrap_or(0)));
+        let mut f = Facts::default();
+        let reads = matches!(input, In::Tick(_) | In::Take(_) | In::Led(_) | In::Back(_));
+        if reads {
+            let st = c.node.basic_status();
+            let last = c.log.last();
+            if st.soft_state.lead == me {
+                h.matches.extend(h.others.iter().map(|id| c.matches.get(id).copied().unwrap_or(0)));
+            }
+            f = Facts {
+                term: st.hard_state.get_term(),
+                lead: st.soft_state.lead,
+                commit: st.hard_state.get_commit(),
+                last,
+                last_term: c.log.term(last).unwrap_or(0),
+                busy: c.reading > 0 || st.lead_transferee != 0,
+                matches: &h.matches,
+            };
         }
-        let last = c.log.last();
-        let f = Facts {
-            term,
-            lead,
-            commit: st.hard_state.get_commit(),
-            last,
-            last_term: c.log.term(last).unwrap_or(0),
-            busy: c.reading > 0 || st.lead_transferee != 0,
-            matches: &h.matches,
-        };
         let (now, q, fx) = (h.now, &mut c.quiet, &mut h.fx);
         fx.clear();
         match input {
-            In::Tick => q.tick(now, &f, &h.pings, fx),
+            // The facts hold through the turn's ticks, and a copy that went
+            // quiet takes no more.
+            In::Tick(n) => {
+                for _ in 0..n {
+                    q.tick(now, &f, &h.pings, fx);
+                    if !q.ticks() {
+                        break;
+                    }
+                }
+            }
             In::Write => q.write(now, &h.pings, fx),
             In::Take(m) => q.take(now, m, &f, &h.pings, fx),
             In::Asked => q.asked(now, &h.pings, fx),
@@ -169,6 +186,9 @@ impl Drive {
             In::Back(peer) => q.back(peer, &f, fx),
             In::Look => q.look(now, &h.pings, fx),
         }
+        // A `QUIET`'s head holds the term, which an input that reads no
+        // facts reads only when it sends.
+        let term = if reads || fx.sends.is_empty() { f.term } else { c.node.basic_status().hard_state.get_term() };
         let group = Group { resource: key.0, group: key.1 };
         for &(peer, said) in &fx.sends {
             let Some(at) = h.others.iter().position(|&p| p == peer) else { continue };
@@ -212,31 +232,22 @@ impl Drive {
         }
     }
 
-    /// After `due` Raft ticks of `key`'s copy in its turn, each its tick.
-    pub(crate) fn quiet_ticks(&mut self, key: Key, due: u64) {
-        if self.hush.on {
-            for _ in 0..due {
-                self.feed(key, In::Tick);
-            }
-        }
-    }
-
     /// A message Raft hands out for a peer: whether it goes. While `key`
     /// is quiet, the answer to its made-up heartbeat is dropped, an
-    /// append's answer goes as it is (an append at its term or above woke
-    /// it first, so this one is the rebuff), and any other wakes it first.
+    /// append's answer goes as it is, with no look at the copy (an append
+    /// at its term or above woke it first, so the answer is the rebuff of
+    /// an older leader's, or one the durable mark held from before it
+    /// went quiet), and any other wakes it first.
     pub(crate) fn quiet_sends(&mut self, key: Key, m: &pb::Message) -> bool {
-        if !self.hush.on || self.copies.get(&key).is_none_or(|c| c.quiet.ticks()) {
+        let t = m.get_type();
+        if !self.hush.on || t == pb::MsgAppResp || self.copies.get(&key).is_none_or(|c| c.quiet.ticks()) {
             return true;
         }
-        match m.get_type() {
-            pb::MsgHeartbeatResp if self.hush.beat == Some(key) => false,
-            pb::MsgAppResp => true,
-            _ => {
-                self.feed(key, In::Sends);
-                true
-            }
+        if t == pb::MsgHeartbeatResp && self.hush.beat == Some(key) {
+            return false;
         }
+        self.feed(key, In::Sends);
+        true
     }
 
     /// A peer's Raft message about to be stepped into `key`'s copy: a vote
